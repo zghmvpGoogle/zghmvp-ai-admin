@@ -1,0 +1,53 @@
+"""服务端会话撤销底座：供服务器命令、平台管理与改密流程共用。
+
+不注册为 AI 工具：会话撤销属于鉴权与账号安全操作，严禁开放给 AI 智能体调用。
+"""
+
+from datetime import UTC, datetime
+from typing import Final
+from uuid import UUID
+
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.platform.auth_sessions import ServerSession, SessionStatus
+
+CLI_PASSWORD_RESET_REASON: Final[str] = "cli_password_reset"
+_MAX_REVOKED_REASON_LENGTH: Final[int] = 128
+
+
+# 不注册为 AI 工具：鉴权与会话安全操作（撤销服务端会话）严禁开放给 AI 智能体调用。
+async def revoke_account_sessions(
+    session: AsyncSession,
+    account_id: UUID,
+    *,
+    reason: str,
+    revoked_at: datetime | None = None,
+) -> int:
+    """按账号原子撤销全部活跃服务端会话，写入撤销原因与时间，返回本次撤销的会话数。"""
+    clean_reason = reason.strip()
+    if not clean_reason:
+        raise ValueError("撤销会话原因不能为空")
+    if len(clean_reason) > _MAX_REVOKED_REASON_LENGTH:
+        raise ValueError(f"撤销会话原因长度不能超过 {_MAX_REVOKED_REASON_LENGTH} 个字符")
+
+    effective_revoked_at = datetime.now(UTC) if revoked_at is None else revoked_at
+    if effective_revoked_at.tzinfo is None:
+        raise ValueError("revoked_at 必须携带时区信息")
+
+    stmt = (
+        update(ServerSession)
+        .where(
+            ServerSession.account_id == account_id,
+            ServerSession.status == SessionStatus.ACTIVE,
+        )
+        .values(
+            status=SessionStatus.REVOKED,
+            revoked_reason=clean_reason,
+            revoked_at=effective_revoked_at,
+        )
+        .returning(ServerSession.id)
+        .execution_options(synchronize_session="evaluate")
+    )
+    result = await session.execute(stmt)
+    return len(result.scalars().all())
