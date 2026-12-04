@@ -1,9 +1,11 @@
-"""租户库逐库迁移执行器：平台库迁移咨询锁、版本记录、失败转维护中与单租户续跑（ADR 0006）。"""
+"""租户库逐库迁移执行器：平台库迁移咨询锁、同进程 Alembic 互斥、行锁状态流转与单租户续跑（ADR 0006）。"""
 
 import asyncio
 import copy
 import hashlib
 import logging
+import threading
+from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -15,7 +17,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import URL
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.db.platform import accounts as _platform_accounts  # noqa: F401  # 确保 Tenant 外键目标表已注册
@@ -29,8 +31,14 @@ from app.db.platform.audit import (
 )
 from app.db.platform.session import create_platform_session_factory
 from app.db.platform.tenants import Tenant, TenantLifecycleStatus, TenantMigrationStatus
-from app.tenancy.database import extract_url_secrets, format_safe_database_error
-from app.tenancy.naming import build_tenant_database_url, parse_platform_database_url
+from app.tenancy.database import (
+    TenantDatabaseIdentityMismatchError,
+    TenantMigrationRevisionError,
+    extract_pg_sqlstate,
+    format_safe_database_error,
+    is_platform_unavailable_error,
+)
+from app.tenancy.naming import build_tenant_database_url, parse_platform_database_url, tenant_identity_marker
 from app.tenancy.routing import TenantEnginePool, dispose_tenant_engine, open_tenant_provisioning_session
 from app.tenancy.schema_version import DEFAULT_ALEMBIC_INI, TENANT_ALEMBIC_SECTION
 
@@ -39,10 +47,19 @@ logger = logging.getLogger(__name__)
 _MIGRATION_LOCK_NAMESPACE: Final[str] = "zghmvp:tenant_migration:"
 _DEFAULT_SYSTEM_ACTOR_DESCRIPTION: Final[str] = "租户迁移执行器"
 _MIGRATION_IN_PROGRESS_MESSAGE: Final[str] = "迁移进行中"
+_CANCELLED_FAILURE_MESSAGE: Final[str] = "租户库迁移失败（CancelledError）：迁移任务被取消"
+
+# Alembic 的 context / op 代理挂在模块全局变量上（非线程隔离），同进程内必须全程串行互斥；
+# 跨进程不同租户仍通过平台库按租户维度的 PostgreSQL 咨询锁并行执行。
+_ALEMBIC_GLOBAL_EXECUTION_LOCK: Final[threading.Lock] = threading.Lock()
 
 
 class TenantNotFoundError(LookupError):
     """平台库中未找到目标租户记录。"""
+
+
+class _MigrationCancelledBeforeDdlError(Exception):
+    """调用方协程在同步线程实际开始执行 Alembic DDL 前已被取消。"""
 
 
 class TenantMigrationOutcome(StrEnum):
@@ -67,6 +84,7 @@ class TenantMigrationResult:
     lifecycle_status: TenantLifecycleStatus
     migration_status: TenantMigrationStatus
     recovered_from_maintenance: bool = False
+    status_persisted: bool = True
     error_message: str | None = None
 
 
@@ -109,7 +127,7 @@ class MigrateAllTenantsResult:
 
 
 def tenant_migration_lock_key(tenant_id: UUID) -> int:
-    """将租户编号确定性映射为 64 位有符号整型 PostgreSQL 咨询锁键（与开通锁命名空间隔离）。"""
+    """将租户编号确定性映射为 64 位有符号整型 PostgreSQL 咨询锁键（与开通锁、建删库锁命名空间隔离）。"""
     if not isinstance(tenant_id, UUID):
         raise TypeError("租户编号必须为 UUID")
     digest = hashlib.blake2b(
@@ -177,39 +195,123 @@ def _clone_and_validate_alembic_config(alembic_config: Config | None) -> tuple[C
     return resolved, heads[0]
 
 
+async def _await_uninterruptible[T](coro: Coroutine[object, object, T]) -> T:
+    """在取消收尾阶段屏蔽二次取消，确保同步 DDL 结束后的状态收尾与咨询锁释放完整完成且不阻塞事件循环。"""
+    task = asyncio.ensure_future(coro)
+    while True:
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            continue
+
+
+async def _lock_tenant_row(session: AsyncSession, tenant_id: UUID) -> Tenant:
+    """在当前事务内以 SELECT ... FOR UPDATE 锁定租户行并刷新最新状态，缺失时抛 TenantNotFoundError。"""
+    stmt = select(Tenant).where(Tenant.id == tenant_id).with_for_update().execution_options(populate_existing=True)
+    tenant = (await session.execute(stmt)).scalar_one_or_none()
+    if tenant is None:
+        raise TenantNotFoundError(f"未找到租户（编号：{tenant_id}）")
+    return tenant
+
+
+async def _safe_dispose_tenant_engine(
+    tenant_id: UUID,
+    *,
+    engine_pool: TenantEnginePool | None,
+) -> None:
+    """尽力释放该租户缓存连接池；仅记脱敏错误类型，不掩盖已有迁移结果。"""
+    try:
+        await dispose_tenant_engine(tenant_id, engine_pool=engine_pool)
+    except Exception as exc:
+        logger.warning(
+            "释放租户缓存连接池失败",
+            extra={"tenant_id": str(tenant_id), "error_type": type(exc).__name__},
+        )
+
+
+async def _release_lock_connection(
+    lock_conn: AsyncConnection,
+    *,
+    lock_key: int | None,
+    tenant_id: UUID,
+) -> None:
+    """显式释放平台库迁移咨询锁并关闭独立锁连接。"""
+    try:
+        if lock_key is not None:
+            try:
+                await lock_conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": lock_key})
+            except Exception as exc:
+                logger.warning(
+                    "显式释放租户迁移咨询锁失败，将随连接关闭自动释放",
+                    extra={"tenant_id": str(tenant_id), "error_type": type(exc).__name__},
+                )
+    finally:
+        await lock_conn.close()
+
+
 def _run_alembic_upgrade_sync(
     tenant_url: URL,
+    tenant_id: UUID,
     expected_database_name: str,
     alembic_config: Config,
     expected_head: str,
+    cancel_flag: threading.Event,
 ) -> str:
-    """在同步线程内执行真实 alembic upgrade head，并核对当前库名与升级后唯一版本号。"""
-    sync_engine = create_engine(tenant_url, poolclass=NullPool, hide_parameters=True)
-    try:
-        with sync_engine.connect() as sync_conn:
-            actual_db = sync_conn.execute(text("SELECT current_database()")).scalar_one()
-            sync_conn.commit()
-            if actual_db != expected_database_name:
-                raise RuntimeError("租户库连接核对失败：当前连接的数据库与登记库名不一致")
+    """在同进程全局 Alembic 互斥锁保护下，于同一物理连接上核对库身份标记后执行真实 alembic upgrade head。"""
+    expected_marker = tenant_identity_marker(tenant_id)
 
-            alembic_config.attributes["connection"] = sync_conn
-            try:
-                command.upgrade(alembic_config, "head")
-            finally:
-                alembic_config.attributes.pop("connection", None)
+    with _ALEMBIC_GLOBAL_EXECUTION_LOCK:
+        if cancel_flag.is_set():
+            raise _MigrationCancelledBeforeDdlError
 
-            revisions = [
-                str(row[0]) for row in sync_conn.execute(text("SELECT version_num FROM alembic_version")).all()
-            ]
-            sync_conn.commit()
+        sync_engine = create_engine(tenant_url, poolclass=NullPool, hide_parameters=True)
+        try:
+            with sync_engine.connect() as sync_conn:
+                # 在实际执行 DDL 的同一物理连接上核对当前库名与库身份标记，防止预检后同名换库
+                identity_row = sync_conn.execute(
+                    text(
+                        "SELECT current_database(), pg_catalog.shobj_description(oid, 'pg_database') "
+                        "FROM pg_catalog.pg_database "
+                        "WHERE datname = current_database()"
+                    )
+                ).one_or_none()
+                sync_conn.commit()
 
-        if len(revisions) != 1:
-            raise RuntimeError(f"迁移后版本核对失败：期望唯一版本 {expected_head}，实际读到 {len(revisions)} 条记录")
-        if revisions[0] != expected_head:
-            raise RuntimeError(f"迁移后版本核对失败：实际版本 {revisions[0]} 与目标 head {expected_head} 不一致")
-        return revisions[0]
-    finally:
-        sync_engine.dispose()
+                actual_db = str(identity_row[0]) if identity_row is not None and identity_row[0] is not None else ""
+                actual_marker = (
+                    str(identity_row[1]) if identity_row is not None and identity_row[1] is not None else None
+                )
+                if actual_db != expected_database_name:
+                    raise TenantDatabaseIdentityMismatchError("租户库连接核对失败：当前连接的数据库与登记库名不一致")
+                if actual_marker != expected_marker:
+                    logger.error(
+                        "实际迁移连接核对库身份标记失败，已拒绝执行 DDL",
+                        extra={
+                            "tenant_id": str(tenant_id),
+                            "database_name": expected_database_name,
+                            "marker_present": actual_marker is not None,
+                        },
+                    )
+                    raise TenantDatabaseIdentityMismatchError("租户库身份核对失败，已拒绝执行迁移")
+
+                if cancel_flag.is_set():
+                    raise _MigrationCancelledBeforeDdlError
+
+                alembic_config.attributes["connection"] = sync_conn
+                try:
+                    command.upgrade(alembic_config, "head")
+                    revisions = [
+                        str(row[0]) for row in sync_conn.execute(text("SELECT version_num FROM alembic_version")).all()
+                    ]
+                    sync_conn.commit()
+                finally:
+                    alembic_config.attributes.pop("connection", None)
+
+            if len(revisions) != 1 or revisions[0] != expected_head:
+                raise TenantMigrationRevisionError("迁移后版本号与目标迁移树 head 不一致")
+            return revisions[0]
+        finally:
+            sync_engine.dispose()
 
 
 async def migrate_tenant(
@@ -225,8 +327,13 @@ async def migrate_tenant(
 ) -> TenantMigrationResult:
     """对单个租户执行逐库迁移：取平台库咨询锁、核对库身份、升级到 head、记录版本/状态与审计。
 
-    并发语义：采用非阻塞 pg_try_advisory_lock；若同一租户已有迁移在进行中，直接返回 IN_PROGRESS
-    （error_message="迁移进行中"），绝不覆写正在迁移中的租户状态。
+    并发与锁约定：
+    - 跨进程并发：在平台库独立连接上采用非阻塞 pg_try_advisory_lock（按 tenant_id 隔离），同一租户
+      已有迁移在进行中时立即返回 IN_PROGRESS（"迁移进行中"），绝不覆写状态；不同租户跨进程可并行。
+    - 同进程并发：由于 Alembic 将 context / op 代理安装在模块全局变量上，进程内对 Alembic 环境的
+      建立、执行与卸载通过模块级互斥锁串行化，避免跨租户污染连接代理。
+    - 取消安全：若调用方协程在同步 DDL 运行期间被取消，将非阻塞等待同步线程退出并完成可确定状态
+      回写后，再释放平台库咨询锁并向上传播 CancelledError。
     """
     if not isinstance(tenant_id, UUID):
         raise TypeError("租户编号必须为 UUID")
@@ -234,245 +341,311 @@ async def migrate_tenant(
 
     isolated_cfg, expected_head = _clone_and_validate_alembic_config(alembic_config)
     platform_url = parse_platform_database_url(platform_engine.url)
-    secrets_to_redact = extract_url_secrets(platform_url)
     lock_key = tenant_migration_lock_key(tenant_id)
     session_factory = create_platform_session_factory(platform_engine)
 
-    # 独立 NullPool 连接持有会话级咨询锁，确保无论正常结束还是异常中断释放连接即释放锁
+    async def _persist_failure(
+        *,
+        safe_error: str,
+        previous_revision: str | None,
+    ) -> TenantMigrationResult:
+        async with session_factory() as p_sess:
+            failed_tenant = await _lock_tenant_row(p_sess, tenant_id)
+            from_lifecycle = failed_tenant.lifecycle_status
+            failed_tenant.migration_status = TenantMigrationStatus.FAILED
+            failed_tenant.migration_error = safe_error
+            failed_tenant.migration_status_changed_at = datetime.now(UTC)
+
+            # 仅 ready 转为 maintenance；disabled 保持 disabled；provisioning/failed 交由开通任务处理
+            should_audit = False
+            if from_lifecycle is TenantLifecycleStatus.READY:
+                failed_tenant.lifecycle_status = TenantLifecycleStatus.MAINTENANCE
+                should_audit = True
+            elif from_lifecycle in (
+                TenantLifecycleStatus.MAINTENANCE,
+                TenantLifecycleStatus.DISABLED,
+            ):
+                should_audit = True
+
+            to_lifecycle = failed_tenant.lifecycle_status
+            preserved_revision = failed_tenant.schema_revision
+
+            if should_audit:
+                resolved_desc, actor_detail = _build_audit_actor_fields(
+                    actor_type=actor_type,
+                    actor_description=actor_description,
+                    os_user=os_user,
+                    hostname=hostname,
+                )
+                await record_platform_audit(
+                    p_sess,
+                    actor_type=actor_type,
+                    actor_description=resolved_desc,
+                    action=AuditAction.TENANT_MIGRATION_FAILED,
+                    target_type="tenant",
+                    target_id=failed_tenant.id,
+                    outcome=AuditOutcome.ALLOWED,
+                    detail={
+                        "tenant_code": failed_tenant.code,
+                        "database_name": failed_tenant.database_name,
+                        "from_lifecycle_status": from_lifecycle.value,
+                        "to_lifecycle_status": to_lifecycle.value,
+                        "current_revision": preserved_revision,
+                        "error_summary": safe_error,
+                        **actor_detail,
+                    },
+                )
+            await p_sess.commit()
+
+            return TenantMigrationResult(
+                tenant_id=failed_tenant.id,
+                tenant_code=failed_tenant.code,
+                database_name=failed_tenant.database_name,
+                outcome=TenantMigrationOutcome.FAILED,
+                previous_revision=previous_revision,
+                schema_revision=preserved_revision,
+                previous_lifecycle_status=from_lifecycle,
+                lifecycle_status=to_lifecycle,
+                migration_status=TenantMigrationStatus.FAILED,
+                recovered_from_maintenance=False,
+                status_persisted=True,
+                error_message=safe_error,
+            )
+
+    async def _persist_success(
+        *,
+        migrated_revision: str,
+        previous_revision: str | None,
+    ) -> TenantMigrationResult:
+        async with session_factory() as p_sess:
+            succeeded_tenant = await _lock_tenant_row(p_sess, tenant_id)
+            from_lifecycle = succeeded_tenant.lifecycle_status
+            succeeded_tenant.schema_revision = migrated_revision
+            succeeded_tenant.migration_status = TenantMigrationStatus.COMPLETED
+            succeeded_tenant.migration_error = None
+            succeeded_tenant.migration_status_changed_at = datetime.now(UTC)
+
+            recovered = False
+            if from_lifecycle is TenantLifecycleStatus.MAINTENANCE:
+                succeeded_tenant.lifecycle_status = TenantLifecycleStatus.READY
+                recovered = True
+                resolved_desc, actor_detail = _build_audit_actor_fields(
+                    actor_type=actor_type,
+                    actor_description=actor_description,
+                    os_user=os_user,
+                    hostname=hostname,
+                )
+                await record_platform_audit(
+                    p_sess,
+                    actor_type=actor_type,
+                    actor_description=resolved_desc,
+                    action=AuditAction.TENANT_MIGRATION_RECOVERED,
+                    target_type="tenant",
+                    target_id=succeeded_tenant.id,
+                    outcome=AuditOutcome.ALLOWED,
+                    detail={
+                        "tenant_code": succeeded_tenant.code,
+                        "database_name": succeeded_tenant.database_name,
+                        "from_lifecycle_status": from_lifecycle.value,
+                        "to_lifecycle_status": TenantLifecycleStatus.READY.value,
+                        "previous_revision": previous_revision,
+                        "schema_revision": migrated_revision,
+                        **actor_detail,
+                    },
+                )
+
+            final_lifecycle = succeeded_tenant.lifecycle_status
+            await p_sess.commit()
+
+            return TenantMigrationResult(
+                tenant_id=succeeded_tenant.id,
+                tenant_code=succeeded_tenant.code,
+                database_name=succeeded_tenant.database_name,
+                outcome=TenantMigrationOutcome.SUCCEEDED,
+                previous_revision=previous_revision,
+                schema_revision=migrated_revision,
+                previous_lifecycle_status=from_lifecycle,
+                lifecycle_status=final_lifecycle,
+                migration_status=TenantMigrationStatus.COMPLETED,
+                recovered_from_maintenance=recovered,
+                status_persisted=True,
+                error_message=None,
+            )
+
+    # 独立 NullPool 连接持有会话级咨询锁，确保无论正常结束、异常还是取消收尾，最终必释放锁
     lock_engine = create_async_engine(
         platform_url,
         isolation_level="AUTOCOMMIT",
         poolclass=NullPool,
         hide_parameters=True,
     )
+    lock_conn: AsyncConnection | None = None
+    lock_acquired = False
     try:
-        async with lock_engine.connect() as lock_conn:
-            acquired = bool(
-                (await lock_conn.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": lock_key})).scalar_one()
+        lock_conn = await lock_engine.connect()
+        lock_acquired = bool(
+            (await lock_conn.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": lock_key})).scalar_one()
+        )
+        if not lock_acquired:
+            async with session_factory() as p_sess:
+                current = await p_sess.get(Tenant, tenant_id, populate_existing=True)
+                if current is None:
+                    raise TenantNotFoundError(f"未找到租户（编号：{tenant_id}）")
+                logger.warning(
+                    "租户迁移咨询锁已被占用，跳过重复执行",
+                    extra={"tenant_id": str(tenant_id), "tenant_code": current.code},
+                )
+                return TenantMigrationResult(
+                    tenant_id=current.id,
+                    tenant_code=current.code,
+                    database_name=current.database_name,
+                    outcome=TenantMigrationOutcome.IN_PROGRESS,
+                    previous_revision=current.schema_revision,
+                    schema_revision=current.schema_revision,
+                    previous_lifecycle_status=current.lifecycle_status,
+                    lifecycle_status=current.lifecycle_status,
+                    migration_status=current.migration_status,
+                    status_persisted=True,
+                    error_message=_MIGRATION_IN_PROGRESS_MESSAGE,
+                )
+
+        # 1. 行锁读取租户记录并独立提交 migration_status = 'migrating'
+        async with session_factory() as p_sess:
+            tenant = await _lock_tenant_row(p_sess, tenant_id)
+            tenant_code = tenant.code
+            database_name = tenant.database_name
+            previous_revision = tenant.schema_revision
+
+            tenant.migration_status = TenantMigrationStatus.MIGRATING
+            tenant.migration_status_changed_at = datetime.now(UTC)
+            await p_sess.commit()
+
+        # 2. 前置库身份核对（S2-T4 专用连接）+ 同物理连接二次身份核对与真实 Alembic upgrade head
+        cancel_flag = threading.Event()
+        ddl_future: asyncio.Future[str] | None = None
+        try:
+            async with (
+                session_factory() as p_sess,
+                open_tenant_provisioning_session(
+                    tenant_id,
+                    platform_session=p_sess,
+                    engine_pool=engine_pool,
+                ) as prov_sess,
+            ):
+                actual_db = (await prov_sess.execute(text("SELECT current_database()"))).scalar_one()
+                if actual_db != database_name:
+                    raise TenantDatabaseIdentityMismatchError("租户库连接核对失败：当前连接的数据库与登记库名不一致")
+
+            # 执行 DDL 前排空释放缓存引擎，避免残留连接或旧元数据缓存影响迁移
+            await dispose_tenant_engine(tenant_id, engine_pool=engine_pool)
+
+            tenant_url = build_tenant_database_url(platform_url, database_name)
+            loop = asyncio.get_running_loop()
+            ddl_future = loop.run_in_executor(
+                None,
+                _run_alembic_upgrade_sync,
+                tenant_url,
+                tenant_id,
+                database_name,
+                isolated_cfg,
+                expected_head,
+                cancel_flag,
             )
-            if not acquired:
-                async with session_factory() as p_sess:
-                    current = await p_sess.get(Tenant, tenant_id, populate_existing=True)
-                    if current is None:
-                        raise TenantNotFoundError(f"未找到租户（编号：{tenant_id}）")
-                    logger.warning(
-                        "租户迁移咨询锁已被占用，跳过重复执行",
-                        extra={"tenant_id": str(tenant_id), "tenant_code": current.code},
-                    )
-                    return TenantMigrationResult(
-                        tenant_id=current.id,
-                        tenant_code=current.code,
-                        database_name=current.database_name,
-                        outcome=TenantMigrationOutcome.IN_PROGRESS,
-                        previous_revision=current.schema_revision,
-                        schema_revision=current.schema_revision,
-                        previous_lifecycle_status=current.lifecycle_status,
-                        lifecycle_status=current.lifecycle_status,
-                        migration_status=current.migration_status,
-                        error_message=_MIGRATION_IN_PROGRESS_MESSAGE,
-                    )
+            migrated_revision = await asyncio.shield(ddl_future)
+        except asyncio.CancelledError:
+            # 取消路径：必须等待已启动的同步 DDL 线程完全退出并回写确定状态后，再释放咨询锁
+            cancel_flag.set()
+            if ddl_future is not None:
+                while not ddl_future.done():
+                    try:
+                        await asyncio.shield(ddl_future)
+                    except asyncio.CancelledError:
+                        continue
+                    except Exception:
+                        break
 
             try:
-                # 1. 读取租户记录并独立提交 migration_status = 'migrating'
-                async with session_factory() as p_sess:
-                    tenant = await p_sess.get(Tenant, tenant_id, populate_existing=True)
-                    if tenant is None:
-                        raise TenantNotFoundError(f"未找到租户（编号：{tenant_id}）")
-                    tenant_code = tenant.code
-                    database_name = tenant.database_name
-                    previous_revision = tenant.schema_revision
-                    previous_lifecycle = tenant.lifecycle_status
-
-                    tenant.migration_status = TenantMigrationStatus.MIGRATING
-                    tenant.migration_status_changed_at = datetime.now(UTC)
-                    await p_sess.commit()
-
-                # 2. 前置库身份核对（复用 S2-T4 开通/迁移专用连接）+ 执行真实 Alembic upgrade head
-                try:
-                    async with (
-                        session_factory() as p_sess,
-                        open_tenant_provisioning_session(
-                            tenant_id,
-                            platform_session=p_sess,
-                            engine_pool=engine_pool,
-                        ) as prov_sess,
-                    ):
-                        actual_db = (await prov_sess.execute(text("SELECT current_database()"))).scalar_one()
-                        if actual_db != database_name:
-                            raise RuntimeError("租户库连接核对失败：当前连接的数据库与登记库名不一致")
-
-                    # 执行 DDL 前排空释放缓存引擎，避免残留连接或旧元数据缓存影响迁移
-                    await dispose_tenant_engine(tenant_id, engine_pool=engine_pool)
-
-                    tenant_url = build_tenant_database_url(platform_url, database_name)
-                    migrated_revision = await asyncio.to_thread(
-                        _run_alembic_upgrade_sync,
-                        tenant_url,
-                        database_name,
-                        isolated_cfg,
-                        expected_head,
-                    )
-                except Exception as exc:
-                    safe_error = format_safe_database_error(
-                        exc,
-                        prefix="租户库迁移失败",
-                        secrets_to_redact=secrets_to_redact,
-                    )
-                    logger.error(
-                        "租户库迁移失败",
-                        extra={
-                            "tenant_id": str(tenant_id),
-                            "tenant_code": tenant_code,
-                            "database_name": database_name,
-                            "error_type": type(exc).__name__,
-                        },
-                    )
-                    await dispose_tenant_engine(tenant_id, engine_pool=engine_pool)
-
-                    async with session_factory() as p_sess:
-                        failed_tenant = await p_sess.get(Tenant, tenant_id, populate_existing=True)
-                        if failed_tenant is None:
-                            raise TenantNotFoundError(f"未找到租户（编号：{tenant_id}）") from None
-
-                        from_lifecycle = failed_tenant.lifecycle_status
-                        failed_tenant.migration_status = TenantMigrationStatus.FAILED
-                        failed_tenant.migration_error = safe_error
-                        failed_tenant.migration_status_changed_at = datetime.now(UTC)
-
-                        # 仅 ready 转为 maintenance；disabled 保持 disabled；provisioning/failed 交由开通任务处理
-                        should_audit = False
-                        if from_lifecycle is TenantLifecycleStatus.READY:
-                            failed_tenant.lifecycle_status = TenantLifecycleStatus.MAINTENANCE
-                            should_audit = True
-                        elif from_lifecycle in (
-                            TenantLifecycleStatus.MAINTENANCE,
-                            TenantLifecycleStatus.DISABLED,
-                        ):
-                            should_audit = True
-
-                        to_lifecycle = failed_tenant.lifecycle_status
-                        preserved_revision = failed_tenant.schema_revision
-
-                        if should_audit:
-                            resolved_desc, actor_detail = _build_audit_actor_fields(
-                                actor_type=actor_type,
-                                actor_description=actor_description,
-                                os_user=os_user,
-                                hostname=hostname,
+                await _await_uninterruptible(_safe_dispose_tenant_engine(tenant_id, engine_pool=engine_pool))
+                if ddl_future is not None and not ddl_future.cancelled():
+                    ddl_exc = ddl_future.exception()
+                    if ddl_exc is None:
+                        await _await_uninterruptible(
+                            _persist_success(
+                                migrated_revision=ddl_future.result(),
+                                previous_revision=previous_revision,
                             )
-                            await record_platform_audit(
-                                p_sess,
-                                actor_type=actor_type,
-                                actor_description=resolved_desc,
-                                action=AuditAction.TENANT_MIGRATION_FAILED,
-                                target_type="tenant",
-                                target_id=failed_tenant.id,
-                                outcome=AuditOutcome.ALLOWED,
-                                detail={
-                                    "tenant_code": failed_tenant.code,
-                                    "database_name": failed_tenant.database_name,
-                                    "from_lifecycle_status": from_lifecycle.value,
-                                    "to_lifecycle_status": to_lifecycle.value,
-                                    "current_revision": preserved_revision,
-                                    "error_summary": safe_error,
-                                    **actor_detail,
-                                },
+                        )
+                    elif isinstance(ddl_exc, _MigrationCancelledBeforeDdlError):
+                        await _await_uninterruptible(
+                            _persist_failure(
+                                safe_error=_CANCELLED_FAILURE_MESSAGE,
+                                previous_revision=previous_revision,
                             )
-                        await p_sess.commit()
-
-                    return TenantMigrationResult(
-                        tenant_id=tenant_id,
-                        tenant_code=tenant_code,
-                        database_name=database_name,
-                        outcome=TenantMigrationOutcome.FAILED,
-                        previous_revision=previous_revision,
-                        schema_revision=preserved_revision,
-                        previous_lifecycle_status=from_lifecycle,
-                        lifecycle_status=to_lifecycle,
-                        migration_status=TenantMigrationStatus.FAILED,
-                        recovered_from_maintenance=False,
-                        error_message=safe_error,
+                        )
+                    else:
+                        await _await_uninterruptible(
+                            _persist_failure(
+                                safe_error=format_safe_database_error(ddl_exc, prefix="租户库迁移失败"),
+                                previous_revision=previous_revision,
+                            )
+                        )
+                else:
+                    await _await_uninterruptible(
+                        _persist_failure(
+                            safe_error=_CANCELLED_FAILURE_MESSAGE,
+                            previous_revision=previous_revision,
+                        )
                     )
-
-                # 3. 迁移成功：记录新版本与完成状态；维护中自动恢复已就绪并写入恢复审计
-                async with session_factory() as p_sess:
-                    succeeded_tenant = await p_sess.get(Tenant, tenant_id, populate_existing=True)
-                    if succeeded_tenant is None:
-                        raise TenantNotFoundError(f"未找到租户（编号：{tenant_id}）")
-
-                    from_lifecycle = succeeded_tenant.lifecycle_status
-                    succeeded_tenant.schema_revision = migrated_revision
-                    succeeded_tenant.migration_status = TenantMigrationStatus.COMPLETED
-                    succeeded_tenant.migration_error = None
-                    succeeded_tenant.migration_status_changed_at = datetime.now(UTC)
-
-                    recovered = False
-                    if from_lifecycle is TenantLifecycleStatus.MAINTENANCE:
-                        succeeded_tenant.lifecycle_status = TenantLifecycleStatus.READY
-                        recovered = True
-                        resolved_desc, actor_detail = _build_audit_actor_fields(
-                            actor_type=actor_type,
-                            actor_description=actor_description,
-                            os_user=os_user,
-                            hostname=hostname,
-                        )
-                        await record_platform_audit(
-                            p_sess,
-                            actor_type=actor_type,
-                            actor_description=resolved_desc,
-                            action=AuditAction.TENANT_MIGRATION_RECOVERED,
-                            target_type="tenant",
-                            target_id=succeeded_tenant.id,
-                            outcome=AuditOutcome.ALLOWED,
-                            detail={
-                                "tenant_code": succeeded_tenant.code,
-                                "database_name": succeeded_tenant.database_name,
-                                "from_lifecycle_status": from_lifecycle.value,
-                                "to_lifecycle_status": TenantLifecycleStatus.READY.value,
-                                "previous_revision": previous_revision,
-                                "schema_revision": migrated_revision,
-                                **actor_detail,
-                            },
-                        )
-
-                    final_lifecycle = succeeded_tenant.lifecycle_status
-                    await p_sess.commit()
-
-                await dispose_tenant_engine(tenant_id, engine_pool=engine_pool)
-                logger.info(
-                    "租户库迁移成功",
+            except Exception as cleanup_exc:
+                logger.error(
+                    "租户迁移取消收尾回写失败",
                     extra={
                         "tenant_id": str(tenant_id),
                         "tenant_code": tenant_code,
-                        "database_name": database_name,
-                        "schema_revision": migrated_revision,
-                        "recovered_from_maintenance": recovered,
+                        "error_type": type(cleanup_exc).__name__,
+                        "sqlstate": extract_pg_sqlstate(cleanup_exc),
                     },
                 )
-                return TenantMigrationResult(
-                    tenant_id=tenant_id,
-                    tenant_code=tenant_code,
-                    database_name=database_name,
-                    outcome=TenantMigrationOutcome.SUCCEEDED,
-                    previous_revision=previous_revision,
-                    schema_revision=migrated_revision,
-                    previous_lifecycle_status=previous_lifecycle,
-                    lifecycle_status=final_lifecycle,
-                    migration_status=TenantMigrationStatus.COMPLETED,
-                    recovered_from_maintenance=recovered,
-                    error_message=None,
-                )
-            finally:
-                try:
-                    await lock_conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": lock_key})
-                except Exception:
-                    # 连接关闭会自动释放会话级咨询锁
-                    logger.warning(
-                        "显式释放租户迁移咨询锁失败，将随连接关闭自动释放",
-                        extra={"tenant_id": str(tenant_id)},
-                    )
+            raise
+        except Exception as exc:
+            safe_error = format_safe_database_error(exc, prefix="租户库迁移失败")
+            logger.error(
+                "租户库迁移失败",
+                extra={
+                    "tenant_id": str(tenant_id),
+                    "tenant_code": tenant_code,
+                    "database_name": database_name,
+                    "error_type": type(exc).__name__,
+                    "sqlstate": extract_pg_sqlstate(exc),
+                },
+            )
+            await _safe_dispose_tenant_engine(tenant_id, engine_pool=engine_pool)
+            return await _persist_failure(safe_error=safe_error, previous_revision=previous_revision)
+
+        # 3. 迁移成功：行锁回写新版本与完成状态；维护中自动恢复已就绪并写入恢复审计
+        result = await _persist_success(migrated_revision=migrated_revision, previous_revision=previous_revision)
+        await _safe_dispose_tenant_engine(tenant_id, engine_pool=engine_pool)
+        logger.info(
+            "租户库迁移成功",
+            extra={
+                "tenant_id": str(tenant_id),
+                "tenant_code": result.tenant_code,
+                "database_name": result.database_name,
+                "schema_revision": result.schema_revision,
+                "recovered_from_maintenance": result.recovered_from_maintenance,
+            },
+        )
+        return result
     finally:
-        await lock_engine.dispose()
+        if lock_conn is not None:
+            await _await_uninterruptible(
+                _release_lock_connection(
+                    lock_conn,
+                    lock_key=lock_key if lock_acquired else None,
+                    tenant_id=tenant_id,
+                )
+            )
+        await _await_uninterruptible(lock_engine.dispose())
 
 
 async def migrate_all_tenants(
@@ -485,20 +658,27 @@ async def migrate_all_tenants(
     os_user: str | None = None,
     hostname: str | None = None,
 ) -> MigrateAllTenantsResult:
-    """按租户编码升序逐个迁移全部租户库：跳过开通中/开通失败，单个失败不中断其余租户。"""
+    """按租户编码升序逐个迁移全部租户库：跳过开通中/开通失败，单租户局部故障不中断其余租户。"""
     _validate_actor_params(actor_type=actor_type, os_user=os_user)
     # 提前校验 Alembic 配置单 head，避免进入逐库循环后才发现配置损坏
     _clone_and_validate_alembic_config(alembic_config)
 
     session_factory = create_platform_session_factory(platform_engine)
     async with session_factory() as p_sess:
-        stmt = select(Tenant.id, Tenant.code, Tenant.lifecycle_status).order_by(Tenant.code)
+        stmt = select(
+            Tenant.id,
+            Tenant.code,
+            Tenant.database_name,
+            Tenant.lifecycle_status,
+            Tenant.schema_revision,
+            Tenant.migration_status,
+        ).order_by(Tenant.code)
         rows = (await p_sess.execute(stmt)).all()
 
     results: list[TenantMigrationResult] = []
     skipped: list[SkippedTenantMigration] = []
 
-    for row_tenant_id, row_code, row_lifecycle in rows:
+    for row_tenant_id, row_code, row_db_name, row_lifecycle, row_revision, row_migration_status in rows:
         if row_lifecycle is TenantLifecycleStatus.PROVISIONING:
             skipped.append(
                 SkippedTenantMigration(
@@ -539,6 +719,37 @@ async def migrate_all_tenants(
                     tenant_code=row_code,
                     lifecycle_status=row_lifecycle,
                     reason="租户记录已不存在，已跳过",
+                )
+            )
+        except Exception as exc:
+            # 平台库整体不可用属全局故障，必须立即中断；单租户局部故障（如行锁超时）隔离并继续后续租户
+            if is_platform_unavailable_error(exc):
+                raise
+            safe_error = format_safe_database_error(exc, prefix="租户库迁移失败")
+            logger.error(
+                "批量迁移中单租户发生局部执行失败，已隔离并继续处理后续租户",
+                extra={
+                    "tenant_id": str(row_tenant_id),
+                    "tenant_code": row_code,
+                    "database_name": row_db_name,
+                    "error_type": type(exc).__name__,
+                    "sqlstate": extract_pg_sqlstate(exc),
+                },
+            )
+            results.append(
+                TenantMigrationResult(
+                    tenant_id=row_tenant_id,
+                    tenant_code=row_code,
+                    database_name=row_db_name,
+                    outcome=TenantMigrationOutcome.FAILED,
+                    previous_revision=row_revision,
+                    schema_revision=row_revision,
+                    previous_lifecycle_status=row_lifecycle,
+                    lifecycle_status=row_lifecycle,
+                    migration_status=row_migration_status,
+                    recovered_from_maintenance=False,
+                    status_persisted=False,
+                    error_message=f"{safe_error}（平台库状态未更新）",
                 )
             )
 

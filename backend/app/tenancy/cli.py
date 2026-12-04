@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.db.platform.audit import AuditActorType
 from app.db.platform.session import create_platform_session_factory
 from app.db.platform.tenants import Tenant, TenantLifecycleStatus
+from app.tenancy.database import format_safe_database_error
 from app.tenancy.migrator import (
     MigrateAllTenantsResult,
     TenantMigrationOutcome,
@@ -129,24 +130,32 @@ async def run_tenants_migrate_cli(
             stderr.write(f"错误：未找到编码为 {clean_code} 的租户\n")
             return 1
 
-        result = await migrate_tenant(
-            tenant.id,
+        try:
+            result = await migrate_tenant(
+                tenant.id,
+                platform_engine=platform_engine,
+                alembic_config=alembic_config,
+                actor_type=AuditActorType.CLI,
+                os_user=os_user,
+                hostname=hostname,
+            )
+        except Exception as exc:
+            stderr.write(f"错误：{format_safe_database_error(exc, prefix='租户库迁移失败')}\n")
+            return 1
+        _write_single_summary(stdout, result)
+        return 0 if result.outcome is TenantMigrationOutcome.SUCCEEDED else 1
+
+    try:
+        summary = await migrate_all_tenants(
             platform_engine=platform_engine,
             alembic_config=alembic_config,
             actor_type=AuditActorType.CLI,
             os_user=os_user,
             hostname=hostname,
         )
-        _write_single_summary(stdout, result)
-        return 0 if result.outcome is TenantMigrationOutcome.SUCCEEDED else 1
-
-    summary = await migrate_all_tenants(
-        platform_engine=platform_engine,
-        alembic_config=alembic_config,
-        actor_type=AuditActorType.CLI,
-        os_user=os_user,
-        hostname=hostname,
-    )
+    except Exception as exc:
+        stderr.write(f"错误：{format_safe_database_error(exc, prefix='租户库批量迁移失败')}\n")
+        return 1
     _write_batch_summary(stdout, summary)
     return 0 if summary.all_succeeded else 1
 

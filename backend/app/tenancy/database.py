@@ -1,24 +1,24 @@
-"""租户库建库、删库原语与脱敏数据库错误格式化（仅在 app/tenancy 内执行）。"""
+"""租户库建库、删库原语、跨进程库名锁与受控中文错误映射（仅在 app/tenancy 内执行）。"""
 
+import hashlib
 import logging
-import re
-from collections.abc import Collection
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
-from urllib.parse import quote
 from uuid import UUID
 
 import psycopg
+from alembic.util.exc import CommandError as AlembicCommandError
 from psycopg import errors as pg_errors
 from psycopg import sql
 from sqlalchemy import text
 from sqlalchemy.engine import URL
+from sqlalchemy.exc import OperationalError as SAOperationalError
 from sqlalchemy.exc import StatementError
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.core.errors import AppError
+from app.core.errors import AppError, ErrorCode
 from app.tenancy.naming import (
     build_tenant_database_url,
     parse_platform_database_url,
@@ -31,24 +31,91 @@ from app.tenancy.routing import TenantEnginePool, dispose_tenant_engine
 logger = logging.getLogger(__name__)
 
 _PROTECTED_DATABASE_NAMES: Final[frozenset[str]] = frozenset({"postgres", "template0", "template1"})
-_URL_SCHEME_RE: Final[re.Pattern[str]] = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s'\"`]+")
-_KV_SECRET_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?i)\b(?:password|sslpassword|passwd|secret|token)\s*=\s*(?:'[^']*'|\"[^\"]*\"|\S+)"
-)
-_SA_NOISE_RE: Final[re.Pattern[str]] = re.compile(
-    r"\s*(?:\[SQL:.*|\[parameters:.*|\(Background on this error at:.*)",
-    re.DOTALL,
-)
-_MAX_ERROR_SUMMARY_LENGTH: Final[int] = 300
+_DATABASE_LIFECYCLE_LOCK_NAMESPACE: Final[str] = "zghmvp:tenant_database_lifecycle:"
 _CONFLICT_MESSAGE: Final[str] = "数据库已存在且不属于该租户"
 
+# 受控 PostgreSQL SQLSTATE -> 固定中文诊断原因（绝不转发数据库原始报错正文）
+_PG_SQLSTATE_MESSAGES: Final[dict[str, str]] = {
+    "08000": "数据库连接异常",
+    "08001": "无法建立数据库连接",
+    "08003": "数据库连接已断开",
+    "08004": "数据库拒绝建立连接",
+    "08006": "数据库连接中断",
+    "08007": "数据库连接事务状态未知",
+    "22P02": "数据类型或输入格式无效",
+    "23502": "违反非空约束",
+    "23503": "违反外键约束",
+    "23505": "违反唯一性约束",
+    "23514": "违反检查约束",
+    "28000": "数据库认证失败",
+    "28P01": "数据库口令认证失败",
+    "3D000": "目标数据库不存在",
+    "40001": "数据库事务序列化冲突",
+    "40P01": "检测到数据库死锁",
+    "42501": "数据库权限不足",
+    "42601": "SQL 语法错误",
+    "42701": "目标列已存在",
+    "42703": "引用的列不存在",
+    "42710": "目标数据库对象已存在",
+    "42P01": "引用的表或视图不存在",
+    "42P04": "目标数据库已存在",
+    "42P07": "目标对象已存在（重复表或索引）",
+    "53100": "数据库磁盘空间不足",
+    "53200": "数据库内存不足",
+    "53300": "数据库连接数已达上限",
+    "55006": "目标数据库或对象当前正被占用",
+    "55P03": "等待数据库锁超时或对象不可用",
+    "57014": "数据库语句执行超时或被取消",
+    "57P01": "数据库服务正在关闭",
+    "57P02": "数据库服务异常中止",
+    "57P03": "数据库服务暂不可连接",
+}
 
-class TenantDatabaseError(RuntimeError):
+_PG_SQLSTATE_CLASS_MESSAGES: Final[dict[str, str]] = {
+    "08": "数据库连接异常",
+    "22": "数据格式或类型转换错误",
+    "23": "数据完整性约束冲突",
+    "28": "数据库认证失败",
+    "40": "数据库事务回滚冲突",
+    "42": "数据库结构或语法错误",
+    "53": "数据库资源不足",
+    "55": "数据库对象状态不允许操作",
+    "57": "数据库操作被中断或服务不可用",
+    "58": "数据库系统错误",
+}
+
+# 仅允许转发本模块已知的静态安全中文 AppError 文案，其余一律按错误码归类
+_SAFE_APP_ERROR_MESSAGES: Final[frozenset[str]] = frozenset(
+    {
+        "租户库身份核对失败，已拒绝连接",
+        "租户库名配置异常，已拒绝连接",
+        "租户不存在或不可用",
+    }
+)
+
+
+class SafeTenancyError(RuntimeError):
+    """受控安全异常基类：safe_message 仅允许静态可信中文文案，不含任何原始诊断或连接信息。"""
+
+    def __init__(self, safe_message: str) -> None:
+        super().__init__(safe_message)
+        self.safe_message = safe_message
+
+
+class TenantDatabaseError(SafeTenancyError):
     """租户库建库或删库失败异常（消息始终为安全中文，不含连接串或口令）。"""
 
 
 class TenantDatabaseConflictError(TenantDatabaseError):
     """目标租户库已存在且不属于当前租户。"""
+
+
+class TenantDatabaseIdentityMismatchError(SafeTenancyError):
+    """物理数据库连接核对库名或库身份标记失败。"""
+
+
+class TenantMigrationRevisionError(SafeTenancyError):
+    """迁移前后 Alembic 版本号核对失败。"""
 
 
 class CreateTenantDatabaseOutcome(StrEnum):
@@ -89,50 +156,80 @@ class DropTenantDatabaseResult:
     engine_disposed: bool
 
 
-def extract_url_secrets(url: URL) -> tuple[str, ...]:
-    """提取连接地址中的口令及完整连接串，供异常脱敏替换使用。"""
-    secrets_list: list[str] = [url.render_as_string(hide_password=False)]
-    if url.password:
-        secrets_list.append(url.password)
-        encoded = quote(url.password, safe="")
-        if encoded != url.password:
-            secrets_list.append(encoded)
-    return tuple(item for item in secrets_list if item)
+def tenant_database_lock_key(database_name: str) -> int:
+    """将规范化租户库名确定性映射为 64 位有符号整型 PostgreSQL 咨询锁键（与迁移锁命名空间隔离）。"""
+    validated_db = validate_tenant_database_name(database_name)
+    digest = hashlib.blake2b(
+        f"{_DATABASE_LIFECYCLE_LOCK_NAMESPACE}{validated_db}".encode(),
+        digest_size=8,
+    ).digest()
+    return int.from_bytes(digest, byteorder="big", signed=True)
+
+
+def extract_pg_sqlstate(exc: BaseException) -> str | None:
+    """从异常及其底层驱动异常中提取 5 位 PostgreSQL SQLSTATE（无则返回 None）。"""
+    candidates: list[BaseException] = []
+    if isinstance(exc, StatementError) and exc.orig is not None:
+        candidates.append(exc.orig)
+    candidates.append(exc)
+    for item in candidates:
+        state = getattr(item, "sqlstate", None)
+        if isinstance(state, str) and len(state) == 5 and state.isalnum():
+            return state.upper()
+    return None
+
+
+def is_platform_unavailable_error(exc: BaseException) -> bool:
+    """判断异常是否表示平台库整体不可用（断连/关停），而非单租户局部执行故障（如行锁超时）。"""
+    sqlstate = extract_pg_sqlstate(exc)
+    if sqlstate is not None:
+        return sqlstate.startswith("08") or sqlstate in {"57P01", "57P02", "57P03"}
+    raw_orig: BaseException | None = exc.orig if isinstance(exc, StatementError) else None
+    target = raw_orig if raw_orig is not None else exc
+    return isinstance(target, (pg_errors.OperationalError, SAOperationalError))
 
 
 def format_safe_database_error(
     exc: BaseException,
     *,
     prefix: str = "数据库操作失败",
-    secrets_to_redact: Collection[str] = (),
 ) -> str:
-    """将数据库/迁移异常格式化为固定中文摘要（异常类型名 + 脱敏摘要），严禁包含连接串或口令。"""
+    """将数据库/迁移异常映射为受控固定中文分类（含安全异常类名与可选 SQLSTATE），绝不转发原始异常文本。"""
     raw_orig: BaseException | None = exc.orig if isinstance(exc, StatementError) else None
-    exc_type = type(raw_orig).__name__ if raw_orig is not None else type(exc).__name__
+    target_exc = raw_orig if raw_orig is not None else exc
+    exc_type = type(target_exc).__name__
+
+    if isinstance(exc, SafeTenancyError):
+        return f"{prefix}（{exc_type}）：{exc.safe_message}"
 
     if isinstance(exc, AppError):
-        raw_summary = exc.message
-    elif raw_orig is not None:
-        raw_summary = str(raw_orig)
-    else:
-        raw_summary = str(exc)
+        if exc.message in _SAFE_APP_ERROR_MESSAGES:
+            category = exc.message
+        elif exc.code is ErrorCode.TENANT_UNAVAILABLE:
+            category = "租户当前不可用"
+        else:
+            category = "内部校验未通过"
+        return f"{prefix}（{exc_type}）：{category}"
 
-    cleaned = _SA_NOISE_RE.sub("", raw_summary)
-    first_line = next((line.strip() for line in cleaned.splitlines() if line.strip()), "")
+    sqlstate = extract_pg_sqlstate(exc)
+    if sqlstate is not None:
+        category = (
+            _PG_SQLSTATE_MESSAGES.get(sqlstate) or _PG_SQLSTATE_CLASS_MESSAGES.get(sqlstate[:2]) or "数据库执行失败"
+        )
+        return f"{prefix}（{exc_type}，SQLSTATE {sqlstate}）：{category}"
 
-    # 先按精确密钥列表替换，再按 URL / 键值对模式兜底脱敏
-    for secret in sorted((item for item in secrets_to_redact if item), key=len, reverse=True):
-        first_line = first_line.replace(secret, "[已脱敏凭据]")
-    first_line = _URL_SCHEME_RE.sub("[已脱敏连接地址]", first_line)
-    first_line = _KV_SECRET_RE.sub("[已脱敏凭据]", first_line)
-    first_line = " ".join(first_line.split())
+    if isinstance(target_exc, (pg_errors.OperationalError, SAOperationalError)):
+        return f"{prefix}（{exc_type}）：数据库连接或通信异常"
+    if isinstance(target_exc, pg_errors.Error):
+        return f"{prefix}（{exc_type}）：数据库驱动执行失败"
+    if isinstance(exc, AlembicCommandError):
+        return f"{prefix}（{exc_type}）：迁移脚本或修订链校验失败"
+    if isinstance(exc, TimeoutError):
+        return f"{prefix}（{exc_type}）：操作执行超时"
+    if isinstance(exc, OSError):
+        return f"{prefix}（{exc_type}）：系统网络或 I/O 异常"
 
-    if len(first_line) > _MAX_ERROR_SUMMARY_LENGTH:
-        first_line = f"{first_line[: _MAX_ERROR_SUMMARY_LENGTH - 1]}…"
-
-    if first_line:
-        return f"{prefix}（{exc_type}）：{first_line}"
-    return f"{prefix}（{exc_type}）"
+    return f"{prefix}（{exc_type}）：未预期的内部异常"
 
 
 def _resolve_safe_tenant_database_name(
@@ -184,7 +281,7 @@ async def _fetch_database_status(
 
 
 async def _database_has_user_tables(platform_url: URL, database_name: str) -> bool:
-    """检查目标数据库除系统目录（pg_catalog / information_schema）外是否存在任何用户表。"""
+    """检查目标库非系统命名空间中是否存在任何普通表、分区表或外部表（relkind IN ('r', 'p', 'f')）。"""
     target_url = build_tenant_database_url(platform_url, database_name)
     inspect_engine = create_async_engine(target_url, poolclass=NullPool, hide_parameters=True)
     try:
@@ -193,8 +290,13 @@ async def _database_has_user_tables(platform_url: URL, database_name: str) -> bo
                 text(
                     "SELECT EXISTS ("
                     "    SELECT 1 "
-                    "    FROM pg_catalog.pg_tables "
-                    "    WHERE schemaname NOT IN ('pg_catalog', 'information_schema')"
+                    "    FROM pg_catalog.pg_class AS c "
+                    "    JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace "
+                    "    WHERE c.relkind IN ('r', 'p', 'f') "
+                    "      AND n.nspname NOT IN ('pg_catalog', 'information_schema') "
+                    "      AND n.nspname NOT LIKE 'pg_toast%' "
+                    "      AND n.nspname NOT LIKE 'pg_temp_%' "
+                    "      AND n.nspname NOT LIKE 'pg_toast_temp_%'"
                     ")"
                 )
             )
@@ -233,12 +335,12 @@ async def create_tenant_database(
     tenant_code: str,
     database_name: str | None = None,
 ) -> CreateTenantDatabaseResult:
-    """建库原语（按开通第 1 步可重复执行规则）。
+    """建库原语（按开通第 1 步可重复执行规则，按目标库名持有平台库跨进程咨询锁互斥）。
 
     - 不存在：创建数据库并立即写入库身份标记 zghmvp-tenant:<tenant_id>；
     - 已存在且身份标记等于本租户：幂等成功；
-    - 已存在、无身份标记且库内无任何用户表：补写本租户身份标记后成功；
-    - 其余情形（身份标记属他人，或无标记但库内已有用户表）：抛出 TenantDatabaseConflictError。
+    - 已存在、无身份标记且非系统命名空间无任何普通表/分区表/外部表：补写本租户身份标记后成功；
+    - 其余情形（身份标记属他人，或无标记但已有用户表/外部表）：抛出 TenantDatabaseConflictError。
     """
     expected_marker = tenant_identity_marker(tenant_id)
     platform_url = parse_platform_database_url(platform_database_url)
@@ -247,7 +349,7 @@ async def create_tenant_database(
         platform_url=platform_url,
         database_name=database_name,
     )
-    secrets_to_redact = extract_url_secrets(platform_url)
+    db_lock_key = tenant_database_lock_key(target_db)
 
     admin_engine = create_async_engine(
         platform_url,
@@ -260,72 +362,87 @@ async def create_tenant_database(
             driver_conn = await _get_psycopg_async_connection(sa_conn)
             await _assert_not_current_database(driver_conn, target_db)
 
-            exists, actual_marker = await _fetch_database_status(driver_conn, target_db)
-            if not exists:
-                created_now = False
-                try:
-                    create_stmt = sql.SQL("CREATE DATABASE {}").format(sql.Identifier(target_db))
-                    await driver_conn.execute(create_stmt)
-                    created_now = True
-                except pg_errors.DuplicateDatabase:
-                    # 并发创建竞态：转入已存在情形统一校验
-                    exists, actual_marker = await _fetch_database_status(driver_conn, target_db)
+            # 按规范化目标库名加跨进程咨询锁，覆盖建库/补标/冲突判定的完整临界区
+            await driver_conn.execute("SELECT pg_advisory_lock(%s)", (db_lock_key,))
+            try:
+                exists, actual_marker = await _fetch_database_status(driver_conn, target_db)
+                if not exists:
+                    created_now = False
+                    try:
+                        create_stmt = sql.SQL("CREATE DATABASE {}").format(sql.Identifier(target_db))
+                        await driver_conn.execute(create_stmt)
+                        created_now = True
+                    except pg_errors.DuplicateDatabase:
+                        exists, actual_marker = await _fetch_database_status(driver_conn, target_db)
 
-                if created_now:
-                    await _write_database_identity_comment(driver_conn, target_db, expected_marker)
-                    logger.info(
-                        "已创建租户数据库并写入库身份标记",
-                        extra={"tenant_id": str(tenant_id), "database_name": target_db},
-                    )
+                    if created_now:
+                        await _write_database_identity_comment(driver_conn, target_db, expected_marker)
+                        logger.info(
+                            "已创建租户数据库并写入库身份标记",
+                            extra={"tenant_id": str(tenant_id), "database_name": target_db},
+                        )
+                        return CreateTenantDatabaseResult(
+                            tenant_id=tenant_id,
+                            tenant_code=tenant_code,
+                            database_name=target_db,
+                            outcome=CreateTenantDatabaseOutcome.CREATED,
+                        )
+
+                # 已存在情形 1：标记匹配本租户 -> 幂等成功
+                if actual_marker == expected_marker:
                     return CreateTenantDatabaseResult(
                         tenant_id=tenant_id,
                         tenant_code=tenant_code,
                         database_name=target_db,
-                        outcome=CreateTenantDatabaseOutcome.CREATED,
+                        outcome=CreateTenantDatabaseOutcome.ALREADY_EXISTS_MATCHED,
                     )
 
-            # 已存在情形 1：标记匹配本租户 -> 幂等成功
-            if actual_marker == expected_marker:
-                return CreateTenantDatabaseResult(
-                    tenant_id=tenant_id,
-                    tenant_code=tenant_code,
-                    database_name=target_db,
-                    outcome=CreateTenantDatabaseOutcome.ALREADY_EXISTS_MATCHED,
+                # 已存在情形 2：无标记且无任何用户普通表/分区表/外部表 -> 补写标记后成功
+                if actual_marker is None:
+                    has_tables = await _database_has_user_tables(platform_url, target_db)
+                    if not has_tables:
+                        await _write_database_identity_comment(driver_conn, target_db, expected_marker)
+                        logger.info(
+                            "已为无标记空租户库补写库身份标记",
+                            extra={"tenant_id": str(tenant_id), "database_name": target_db},
+                        )
+                        return CreateTenantDatabaseResult(
+                            tenant_id=tenant_id,
+                            tenant_code=tenant_code,
+                            database_name=target_db,
+                            outcome=CreateTenantDatabaseOutcome.COMMENT_BACKFILLED,
+                        )
+
+                # 已存在情形 3：标记属他人，或无标记但已有用户表/外部表 -> 拒绝
+                logger.error(
+                    _CONFLICT_MESSAGE,
+                    extra={
+                        "tenant_id": str(tenant_id),
+                        "database_name": target_db,
+                        "marker_present": actual_marker is not None,
+                    },
                 )
-
-            # 已存在情形 2：无标记且库内无任何用户表 -> 补写标记后成功
-            if actual_marker is None:
-                has_tables = await _database_has_user_tables(platform_url, target_db)
-                if not has_tables:
-                    await _write_database_identity_comment(driver_conn, target_db, expected_marker)
-                    logger.info(
-                        "已为无标记空租户库补写库身份标记",
+                raise TenantDatabaseConflictError(_CONFLICT_MESSAGE)
+            finally:
+                try:
+                    await driver_conn.execute("SELECT pg_advisory_unlock(%s)", (db_lock_key,))
+                except Exception:
+                    logger.warning(
+                        "显式释放租户库生命周期咨询锁失败，将随连接关闭自动释放",
                         extra={"tenant_id": str(tenant_id), "database_name": target_db},
                     )
-                    return CreateTenantDatabaseResult(
-                        tenant_id=tenant_id,
-                        tenant_code=tenant_code,
-                        database_name=target_db,
-                        outcome=CreateTenantDatabaseOutcome.COMMENT_BACKFILLED,
-                    )
-
-            # 已存在情形 3：标记属他人，或无标记但已有用户表 -> 拒绝
-            logger.error(
-                _CONFLICT_MESSAGE,
-                extra={
-                    "tenant_id": str(tenant_id),
-                    "database_name": target_db,
-                    "marker_present": actual_marker is not None,
-                },
-            )
-            raise TenantDatabaseConflictError(_CONFLICT_MESSAGE)
     except TenantDatabaseError, ValueError, TypeError:
         raise
     except Exception as exc:
-        safe_msg = format_safe_database_error(exc, prefix="创建租户库失败", secrets_to_redact=secrets_to_redact)
+        safe_msg = format_safe_database_error(exc, prefix="创建租户库失败")
         logger.error(
             "创建租户库发生异常",
-            extra={"tenant_id": str(tenant_id), "database_name": target_db, "error_type": type(exc).__name__},
+            extra={
+                "tenant_id": str(tenant_id),
+                "database_name": target_db,
+                "error_type": type(exc).__name__,
+                "sqlstate": extract_pg_sqlstate(exc),
+            },
         )
         raise TenantDatabaseError(safe_msg) from None
     finally:
@@ -340,7 +457,7 @@ async def drop_tenant_database(
     database_name: str | None = None,
     engine_pool: TenantEnginePool | None = None,
 ) -> DropTenantDatabaseResult:
-    """删库原语：先释放该租户引擎；仅当库存在且身份标记严格等于 tenant_id 时 DROP DATABASE ... WITH (FORCE)。"""
+    """删库原语：按目标库名持有平台库跨进程咨询锁；先释放引擎，仅当身份标记严格等于 tenant_id 时删库。"""
     expected_marker = tenant_identity_marker(tenant_id)
     platform_url = parse_platform_database_url(platform_database_url)
     target_db = _resolve_safe_tenant_database_name(
@@ -348,10 +465,10 @@ async def drop_tenant_database(
         platform_url=platform_url,
         database_name=database_name,
     )
-    secrets_to_redact = extract_url_secrets(platform_url)
+    db_lock_key = tenant_database_lock_key(target_db)
 
-    # 删库前必须先排空并释放该租户缓存连接池
-    engine_disposed = await dispose_tenant_engine(tenant_id, engine_pool=engine_pool)
+    # 删库前先排空并释放该租户缓存连接池
+    disposed_before = await dispose_tenant_engine(tenant_id, engine_pool=engine_pool)
 
     admin_engine = create_async_engine(
         platform_url,
@@ -364,67 +481,87 @@ async def drop_tenant_database(
             driver_conn = await _get_psycopg_async_connection(sa_conn)
             await _assert_not_current_database(driver_conn, target_db)
 
-            exists, actual_marker = await _fetch_database_status(driver_conn, target_db)
-            if not exists:
-                return DropTenantDatabaseResult(
-                    tenant_id=tenant_id,
-                    tenant_code=tenant_code,
-                    database_name=target_db,
-                    deleted=False,
-                    outcome=DropTenantDatabaseOutcome.NOT_FOUND,
-                    engine_disposed=engine_disposed,
-                )
-
-            if actual_marker != expected_marker:
-                logger.warning(
-                    "目标库身份标记与租户编号不符，拒绝执行删库",
-                    extra={
-                        "tenant_id": str(tenant_id),
-                        "database_name": target_db,
-                        "marker_present": actual_marker is not None,
-                    },
-                )
-                return DropTenantDatabaseResult(
-                    tenant_id=tenant_id,
-                    tenant_code=tenant_code,
-                    database_name=target_db,
-                    deleted=False,
-                    outcome=DropTenantDatabaseOutcome.IDENTITY_MISMATCH,
-                    engine_disposed=engine_disposed,
-                )
-
+            # 按规范化目标库名加跨进程咨询锁，与同名建库/补标/删库严格串行互斥
+            await driver_conn.execute("SELECT pg_advisory_lock(%s)", (db_lock_key,))
             try:
-                drop_stmt = sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(target_db))
-                await driver_conn.execute(drop_stmt)
-            except pg_errors.InvalidCatalogName:
+                exists, actual_marker = await _fetch_database_status(driver_conn, target_db)
+                if not exists:
+                    return DropTenantDatabaseResult(
+                        tenant_id=tenant_id,
+                        tenant_code=tenant_code,
+                        database_name=target_db,
+                        deleted=False,
+                        outcome=DropTenantDatabaseOutcome.NOT_FOUND,
+                        engine_disposed=disposed_before,
+                    )
+
+                if actual_marker != expected_marker:
+                    logger.warning(
+                        "目标库身份标记与租户编号不符，拒绝执行删库",
+                        extra={
+                            "tenant_id": str(tenant_id),
+                            "database_name": target_db,
+                            "marker_present": actual_marker is not None,
+                        },
+                    )
+                    return DropTenantDatabaseResult(
+                        tenant_id=tenant_id,
+                        tenant_code=tenant_code,
+                        database_name=target_db,
+                        deleted=False,
+                        outcome=DropTenantDatabaseOutcome.IDENTITY_MISMATCH,
+                        engine_disposed=disposed_before,
+                    )
+
+                # 在锁内再次确认排空该租户缓存引擎，防止等锁期间重连
+                disposed_in_lock = await dispose_tenant_engine(tenant_id, engine_pool=engine_pool)
+                engine_disposed = disposed_before or disposed_in_lock
+
+                try:
+                    drop_stmt = sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(target_db))
+                    await driver_conn.execute(drop_stmt)
+                except pg_errors.InvalidCatalogName:
+                    return DropTenantDatabaseResult(
+                        tenant_id=tenant_id,
+                        tenant_code=tenant_code,
+                        database_name=target_db,
+                        deleted=False,
+                        outcome=DropTenantDatabaseOutcome.NOT_FOUND,
+                        engine_disposed=engine_disposed,
+                    )
+
+                logger.info(
+                    "已核对身份标记并删除租户数据库",
+                    extra={"tenant_id": str(tenant_id), "database_name": target_db},
+                )
                 return DropTenantDatabaseResult(
                     tenant_id=tenant_id,
                     tenant_code=tenant_code,
                     database_name=target_db,
-                    deleted=False,
-                    outcome=DropTenantDatabaseOutcome.NOT_FOUND,
+                    deleted=True,
+                    outcome=DropTenantDatabaseOutcome.DROPPED,
                     engine_disposed=engine_disposed,
                 )
-
-            logger.info(
-                "已核对身份标记并删除租户数据库",
-                extra={"tenant_id": str(tenant_id), "database_name": target_db},
-            )
-            return DropTenantDatabaseResult(
-                tenant_id=tenant_id,
-                tenant_code=tenant_code,
-                database_name=target_db,
-                deleted=True,
-                outcome=DropTenantDatabaseOutcome.DROPPED,
-                engine_disposed=engine_disposed,
-            )
+            finally:
+                try:
+                    await driver_conn.execute("SELECT pg_advisory_unlock(%s)", (db_lock_key,))
+                except Exception:
+                    logger.warning(
+                        "显式释放租户库生命周期咨询锁失败，将随连接关闭自动释放",
+                        extra={"tenant_id": str(tenant_id), "database_name": target_db},
+                    )
     except TenantDatabaseError, ValueError, TypeError:
         raise
     except Exception as exc:
-        safe_msg = format_safe_database_error(exc, prefix="删除租户库失败", secrets_to_redact=secrets_to_redact)
+        safe_msg = format_safe_database_error(exc, prefix="删除租户库失败")
         logger.error(
             "删除租户库发生异常",
-            extra={"tenant_id": str(tenant_id), "database_name": target_db, "error_type": type(exc).__name__},
+            extra={
+                "tenant_id": str(tenant_id),
+                "database_name": target_db,
+                "error_type": type(exc).__name__,
+                "sqlstate": extract_pg_sqlstate(exc),
+            },
         )
         raise TenantDatabaseError(safe_msg) from None
     finally:
@@ -436,10 +573,15 @@ __all__ = [
     "CreateTenantDatabaseResult",
     "DropTenantDatabaseOutcome",
     "DropTenantDatabaseResult",
+    "SafeTenancyError",
     "TenantDatabaseConflictError",
     "TenantDatabaseError",
+    "TenantDatabaseIdentityMismatchError",
+    "TenantMigrationRevisionError",
     "create_tenant_database",
     "drop_tenant_database",
-    "extract_url_secrets",
+    "extract_pg_sqlstate",
     "format_safe_database_error",
+    "is_platform_unavailable_error",
+    "tenant_database_lock_key",
 ]

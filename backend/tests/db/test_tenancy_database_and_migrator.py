@@ -3,6 +3,7 @@
 import asyncio
 import io
 import json
+import logging
 import os
 import pwd
 import secrets
@@ -48,6 +49,7 @@ from app.tenancy import (
     migrate_all_tenants,
     migrate_tenant,
     open_tenant_session,
+    tenant_database_lock_key,
     tenant_database_name,
     tenant_identity_marker,
     tenant_migration_lock_key,
@@ -59,9 +61,15 @@ _REAL_TENANT_MIGRATIONS_DIR = BACKEND_DIR / "migrations" / "tenant"
 _EXTRA_REVISION_ID = "9900aabbcc01"
 _LOCK_TEST_REVISION_ID = "9900aabbcc02"
 
-# 并发迁移锁测试使用的跨线程同步事件（由测试专用迁移脚本触发）
+# 并发迁移锁 / 并发 Alembic / 取消 / 行锁测试使用的跨线程同步对象
 _CONCURRENT_MIGRATION_ENTERED: threading.Event | None = None
 _CONCURRENT_MIGRATION_RELEASE: threading.Event | None = None
+_SERIAL_TRACE_LOCK = threading.Lock()
+_SERIAL_TRACE: list[tuple[str, str, int, int]] = []
+_CANCEL_ENTERED: threading.Event | None = None
+_CANCEL_RELEASE: threading.Event | None = None
+_ROW_LOCK_ENTERED: threading.Event | None = None
+_ROW_LOCK_RELEASE: threading.Event | None = None
 
 
 def _run_async[T](coro: Coroutine[object, object, T]) -> T:
@@ -715,20 +723,18 @@ def test_create_tenant_database_three_existing_cases_and_safety_guards(
 
     _assert_databases_absent(platform_admin_url, all_dbs)
 
-    # 额外验证错误脱敏工具绝不泄露连接串与口令
+    # 额外验证受控错误映射绝不转发原始异常文本、连接串或口令
     leaked_exc = RuntimeError(
         "could not connect to postgresql+psycopg://admin:TopSecret#99!@db.internal:5432/tenant_x "
-        "password=AnotherSecret123"
+        "host=db.internal port=5432 dbname=tenant_x user=admin password=AnotherSecret123"
     )
-    sanitized = format_safe_database_error(
-        leaked_exc,
-        prefix="租户库迁移失败",
-        secrets_to_redact=("TopSecret#99!", "AnotherSecret123"),
-    )
+    sanitized = format_safe_database_error(leaked_exc, prefix="租户库迁移失败")
     assert "TopSecret#99!" not in sanitized
     assert "AnotherSecret123" not in sanitized
     assert "postgresql+psycopg://" not in sanitized
-    assert sanitized.startswith("租户库迁移失败（RuntimeError）：")
+    assert "host=" not in sanitized
+    assert "db.internal" not in sanitized
+    assert sanitized == "租户库迁移失败（RuntimeError）：未预期的内部异常"
 
 
 def test_drop_tenant_database_safety_protection_and_engine_disposal(
@@ -1166,3 +1172,991 @@ def test_tenants_migrate_cli_errors_redaction_and_real_subprocess(
             _run_async(drop_tenant_database(platform_db_url, tenant_id=tenant_id, tenant_code=code))
 
     _assert_databases_absent(platform_admin_url, [db_name])
+
+
+def _count_advisory_lock_sync(db_url: str, lock_key: int) -> int:
+    eng = create_engine(db_url, poolclass=NullPool)
+    try:
+        with eng.connect() as conn:
+            return int(
+                conn.execute(
+                    text(
+                        "SELECT COUNT(*) FROM pg_locks "
+                        "WHERE locktype = 'advisory' AND objsubid = 1 "
+                        "AND ((classid::bigint << 32) | (objid::bigint & x'ffffffff'::bigint)) = :key"
+                    ),
+                    {"key": lock_key},
+                ).scalar_one()
+            )
+    finally:
+        eng.dispose()
+
+
+def test_regression_1_in_process_concurrent_migrate_serializes_alembic_and_recovers_after_error(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """【复核项 1】同进程并发 migrate_tenant(A)/migrate_tenant(B) 串行使用 Alembic 全局代理，互不串库且异常后可恢复。"""
+    code_a = _random_code("ser_a")
+    code_b = _random_code("ser_b")
+    id_a = uuid4()
+    id_b = uuid4()
+    db_a = tenant_database_name(code_a)
+    db_b = tenant_database_name(code_b)
+
+    cfg_a, head_a = _build_test_alembic_config_with_extra_revision(
+        tmp_path,
+        revision_id="9900aabbcc11",
+        upgrade_body=(
+            "    import time\n"
+            "    import tests.db.test_tenancy_database_and_migrator as mod\n"
+            "    start_ns = time.monotonic_ns()\n"
+            "    conn = op.get_bind()\n"
+            '    actual_db = conn.execute(sa.text("SELECT current_database()")).scalar_one()\n'
+            '    op.create_table("only_in_tenant_a", sa.Column("id", sa.Integer(), primary_key=True))\n'
+            "    time.sleep(0.15)\n"
+            "    end_ns = time.monotonic_ns()\n"
+            "    with mod._SERIAL_TRACE_LOCK:\n"
+            '        mod._SERIAL_TRACE.append(("A", str(actual_db), start_ns, end_ns))'
+        ),
+    )
+    cfg_b, head_b = _build_test_alembic_config_with_extra_revision(
+        tmp_path,
+        revision_id="9900aabbcc12",
+        upgrade_body=(
+            "    import time\n"
+            "    import tests.db.test_tenancy_database_and_migrator as mod\n"
+            "    start_ns = time.monotonic_ns()\n"
+            "    conn = op.get_bind()\n"
+            '    actual_db = conn.execute(sa.text("SELECT current_database()")).scalar_one()\n'
+            '    op.create_table("only_in_tenant_b", sa.Column("id", sa.Integer(), primary_key=True))\n'
+            "    time.sleep(0.15)\n"
+            "    end_ns = time.monotonic_ns()\n"
+            "    with mod._SERIAL_TRACE_LOCK:\n"
+            '        mod._SERIAL_TRACE.append(("B", str(actual_db), start_ns, end_ns))'
+        ),
+    )
+
+    # 异常恢复子场景：A 修订抛错退出后，同批次并发的 B 新修订仍须正常成功
+    cfg_a_fail, _ = _build_test_alembic_config_with_extra_revision(
+        tmp_path,
+        revision_id="9900aabbcc13",
+        upgrade_body=('    import time\n    time.sleep(0.05)\n    op.execute(sa.text("SELECT 1 / 0"))'),
+    )
+    # 接在 head_b 之后的 B 下一修订
+    b_next_dir = tmp_path / f"tenant_migrations_b_next_{uuid4().hex[:6]}"
+    shutil.copytree(Path(str(cfg_b.get_main_option("script_location"))), b_next_dir)
+    head_b_next = "9900aabbcc14"
+    (b_next_dir / "versions" / f"20261204_{head_b_next}_b_next.py").write_text(
+        f'''"""B 下一修订"""
+
+from collections.abc import Sequence
+
+import sqlalchemy as sa
+from alembic import op
+
+revision: str = "{head_b_next}"
+down_revision: str | Sequence[str] | None = "{head_b}"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+
+def upgrade() -> None:
+    op.create_table("only_in_tenant_b_step2", sa.Column("id", sa.Integer(), primary_key=True))
+
+
+def downgrade() -> None:
+    op.drop_table("only_in_tenant_b_step2")
+''',
+        encoding="utf-8",
+    )
+    cfg_b_next = Config()
+    cfg_b_next.set_main_option("script_location", str(b_next_dir))
+    cfg_b_next.set_main_option("prepend_sys_path", str(BACKEND_DIR))
+    cfg_b_next.set_main_option("path_separator", "os")
+
+    with temporary_platform_database(platform_admin_url) as (_platform_db, platform_db_url):
+        _SERIAL_TRACE.clear()
+        try:
+
+            async def _scenario() -> None:
+                platform_engine = create_platform_engine(platform_db_url)
+                factory = create_platform_session_factory(platform_engine)
+                try:
+                    await create_tenant_database(platform_db_url, tenant_id=id_a, tenant_code=code_a)
+                    await create_tenant_database(platform_db_url, tenant_id=id_b, tenant_code=code_b)
+                    async with factory() as sess:
+                        await _seed_tenant(
+                            sess, tenant_id=id_a, code=code_a, lifecycle_status=TenantLifecycleStatus.READY
+                        )
+                        await _seed_tenant(
+                            sess, tenant_id=id_b, code=code_b, lifecycle_status=TenantLifecycleStatus.READY
+                        )
+
+                    res_a, res_b = await asyncio.gather(
+                        migrate_tenant(id_a, platform_engine=platform_engine, alembic_config=cfg_a),
+                        migrate_tenant(id_b, platform_engine=platform_engine, alembic_config=cfg_b),
+                    )
+                    assert res_a.outcome is TenantMigrationOutcome.SUCCEEDED
+                    assert res_b.outcome is TenantMigrationOutcome.SUCCEEDED
+                    assert res_a.schema_revision == head_a
+                    assert res_b.schema_revision == head_b
+
+                    # 两次 upgrade 必须严格按各自目标库执行且执行区间不重叠
+                    assert len(_SERIAL_TRACE) == 2
+                    by_label = {
+                        label: (actual_db, start_ns, end_ns) for label, actual_db, start_ns, end_ns in _SERIAL_TRACE
+                    }
+                    assert by_label["A"][0] == db_a
+                    assert by_label["B"][0] == db_b
+                    ordered = sorted(_SERIAL_TRACE, key=lambda item: item[2])
+                    assert ordered[0][3] <= ordered[1][2], f"同进程并发 Alembic 执行区间发生重叠：{_SERIAL_TRACE}"
+
+                    # 核对两库表隔离及各自的 alembic_version
+                    for target_db, expected_tbl, forbidden_tbl, expected_rev in (
+                        (db_a, "only_in_tenant_a", "only_in_tenant_b", head_a),
+                        (db_b, "only_in_tenant_b", "only_in_tenant_a", head_b),
+                    ):
+                        eng = create_engine(make_url(platform_db_url).set(database=target_db), poolclass=NullPool)
+                        try:
+                            with eng.connect() as conn:
+                                assert (
+                                    conn.execute(text(f"SELECT to_regclass('{expected_tbl}')")).scalar_one()
+                                    == expected_tbl
+                                )
+                                assert conn.execute(text(f"SELECT to_regclass('{forbidden_tbl}')")).scalar_one() is None
+                                rev = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+                                assert rev == expected_rev
+                        finally:
+                            eng.dispose()
+
+                    # 异常恢复：将 A 降级到基础修订后故意执行失败修订，同时并发升级 B 到下一修订
+                    res_a2, res_b2 = await asyncio.gather(
+                        migrate_tenant(id_a, platform_engine=platform_engine, alembic_config=cfg_a_fail),
+                        migrate_tenant(id_b, platform_engine=platform_engine, alembic_config=cfg_b_next),
+                    )
+                    assert res_a2.outcome is TenantMigrationOutcome.FAILED
+                    assert res_b2.outcome is TenantMigrationOutcome.SUCCEEDED
+                    assert res_b2.schema_revision == head_b_next
+                finally:
+                    await dispose_all_tenant_engines()
+                    await platform_engine.dispose()
+
+            _run_async(_scenario())
+        finally:
+            _SERIAL_TRACE.clear()
+            _run_async(drop_tenant_database(platform_db_url, tenant_id=id_a, tenant_code=code_a))
+            _run_async(drop_tenant_database(platform_db_url, tenant_id=id_b, tenant_code=code_b))
+
+    _assert_databases_absent(platform_admin_url, [db_a, db_b])
+
+
+def test_regression_2_cancel_during_ddl_keeps_advisory_lock_until_thread_exits(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """【复核项 2】慢 DDL 运行期取消调用协程：DDL 线程退出前持续占锁，退出后锁释放、状态确定且可续跑。"""
+    global _CANCEL_ENTERED, _CANCEL_RELEASE
+
+    code_ok = _random_code("cnc_ok")
+    code_fail = _random_code("cnc_fl")
+    id_ok = uuid4()
+    id_fail = uuid4()
+    db_ok = tenant_database_name(code_ok)
+    db_fail = tenant_database_name(code_fail)
+
+    slow_ok_cfg, slow_ok_head = _build_test_alembic_config_with_extra_revision(
+        tmp_path,
+        revision_id="9900aabbcc21",
+        upgrade_body=(
+            "    import tests.db.test_tenancy_database_and_migrator as mod\n"
+            "    assert mod._CANCEL_ENTERED is not None and mod._CANCEL_RELEASE is not None\n"
+            "    mod._CANCEL_ENTERED.set()\n"
+            "    assert mod._CANCEL_RELEASE.wait(timeout=15)\n"
+            '    op.create_table("test_cancel_done", sa.Column("id", sa.Integer(), primary_key=True))'
+        ),
+    )
+    slow_fail_cfg, slow_fail_head = _build_test_alembic_config_with_extra_revision(
+        tmp_path,
+        revision_id="9900aabbcc22",
+        upgrade_body=(
+            "    import tests.db.test_tenancy_database_and_migrator as mod\n"
+            "    assert mod._CANCEL_ENTERED is not None and mod._CANCEL_RELEASE is not None\n"
+            "    mod._CANCEL_ENTERED.set()\n"
+            "    assert mod._CANCEL_RELEASE.wait(timeout=15)\n"
+            '    op.create_table("test_cancel_conflict", sa.Column("id", sa.Integer(), primary_key=True))'
+        ),
+    )
+
+    with temporary_platform_database(platform_admin_url) as (_platform_db, platform_db_url):
+        try:
+
+            async def _scenario() -> None:
+                global _CANCEL_ENTERED, _CANCEL_RELEASE
+                platform_engine = create_platform_engine(platform_db_url)
+                factory = create_platform_session_factory(platform_engine)
+                try:
+                    await create_tenant_database(platform_db_url, tenant_id=id_ok, tenant_code=code_ok)
+                    await create_tenant_database(platform_db_url, tenant_id=id_fail, tenant_code=code_fail)
+                    async with factory() as sess:
+                        await _seed_tenant(
+                            sess, tenant_id=id_ok, code=code_ok, lifecycle_status=TenantLifecycleStatus.READY
+                        )
+                        await _seed_tenant(
+                            sess, tenant_id=id_fail, code=code_fail, lifecycle_status=TenantLifecycleStatus.READY
+                        )
+                    await migrate_tenant(id_ok, platform_engine=platform_engine)
+                    await migrate_tenant(id_fail, platform_engine=platform_engine)
+
+                    # 场景 A：DDL 运行期间取消协程 -> DDL 线程仍运行时锁持续占用，DDL 成功后状态收尾为 completed
+                    entered_1 = threading.Event()
+                    release_1 = threading.Event()
+                    _CANCEL_ENTERED = entered_1
+                    _CANCEL_RELEASE = release_1
+                    lock_key_ok = tenant_migration_lock_key(id_ok)
+
+                    task_1 = asyncio.create_task(
+                        migrate_tenant(id_ok, platform_engine=platform_engine, alembic_config=slow_ok_cfg)
+                    )
+                    assert await asyncio.to_thread(entered_1.wait, 15.0)
+
+                    task_1.cancel()
+                    await asyncio.sleep(0.1)
+                    assert not task_1.done()
+                    assert _count_advisory_lock_sync(platform_db_url, lock_key_ok) == 1
+
+                    # 并发重入仍看到“迁移进行中”
+                    probe_in_prog = await migrate_tenant(
+                        id_ok, platform_engine=platform_engine, alembic_config=slow_ok_cfg
+                    )
+                    assert probe_in_prog.outcome is TenantMigrationOutcome.IN_PROGRESS
+
+                    release_1.set()
+                    with pytest.raises(asyncio.CancelledError):
+                        await task_1
+
+                    assert _count_advisory_lock_sync(platform_db_url, lock_key_ok) == 0
+                    async with factory() as sess:
+                        row_ok = await sess.get(Tenant, id_ok, populate_existing=True)
+                        assert row_ok is not None
+                        assert row_ok.migration_status is TenantMigrationStatus.COMPLETED
+                        assert row_ok.schema_revision == slow_ok_head
+                        assert row_ok.lifecycle_status is TenantLifecycleStatus.READY
+
+                    # 场景 B：预置冲突表使 DDL 在取消后失败 -> 锁释放、状态收尾为 maintenance/failed，修复后可正常续跑
+                    fail_eng = create_engine(make_url(platform_db_url).set(database=db_fail), poolclass=NullPool)
+                    try:
+                        with fail_eng.begin() as conn:
+                            conn.execute(text("CREATE TABLE test_cancel_conflict (id INT PRIMARY KEY)"))
+                    finally:
+                        fail_eng.dispose()
+
+                    entered_2 = threading.Event()
+                    release_2 = threading.Event()
+                    _CANCEL_ENTERED = entered_2
+                    _CANCEL_RELEASE = release_2
+                    lock_key_fail = tenant_migration_lock_key(id_fail)
+
+                    task_2 = asyncio.create_task(
+                        migrate_tenant(id_fail, platform_engine=platform_engine, alembic_config=slow_fail_cfg)
+                    )
+                    assert await asyncio.to_thread(entered_2.wait, 15.0)
+                    task_2.cancel()
+                    await asyncio.sleep(0.1)
+                    assert _count_advisory_lock_sync(platform_db_url, lock_key_fail) == 1
+
+                    release_2.set()
+                    with pytest.raises(asyncio.CancelledError):
+                        await task_2
+
+                    assert _count_advisory_lock_sync(platform_db_url, lock_key_fail) == 0
+                    async with factory() as sess:
+                        row_fail = await sess.get(Tenant, id_fail, populate_existing=True)
+                        assert row_fail is not None
+                        assert row_fail.migration_status is TenantMigrationStatus.FAILED
+                        assert row_fail.lifecycle_status is TenantLifecycleStatus.MAINTENANCE
+
+                    # 删除冲突并续跑 -> 正常恢复已就绪
+                    fix_eng = create_engine(make_url(platform_db_url).set(database=db_fail), poolclass=NullPool)
+                    try:
+                        with fix_eng.begin() as conn:
+                            conn.execute(text("DROP TABLE test_cancel_conflict"))
+                    finally:
+                        fix_eng.dispose()
+
+                    resumed = await migrate_tenant(
+                        id_fail, platform_engine=platform_engine, alembic_config=slow_fail_cfg
+                    )
+                    assert resumed.outcome is TenantMigrationOutcome.SUCCEEDED
+                    assert resumed.schema_revision == slow_fail_head
+                    assert resumed.lifecycle_status is TenantLifecycleStatus.READY
+                    assert resumed.recovered_from_maintenance is True
+                finally:
+                    if _CANCEL_RELEASE is not None:
+                        _CANCEL_RELEASE.set()
+                    _CANCEL_ENTERED = None
+                    _CANCEL_RELEASE = None
+                    await dispose_all_tenant_engines()
+                    await platform_engine.dispose()
+
+            _run_async(_scenario())
+        finally:
+            _run_async(drop_tenant_database(platform_db_url, tenant_id=id_ok, tenant_code=code_ok))
+            _run_async(drop_tenant_database(platform_db_url, tenant_id=id_fail, tenant_code=code_fail))
+
+    _assert_databases_absent(platform_admin_url, [db_ok, db_fail])
+
+
+def test_regression_3_concurrent_db_lifecycle_lock_and_same_conn_identity_check(
+    platform_admin_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """【复核项 3】同名库跨进程咨询锁（并发认领空库仅一胜出、迟到删库不伤重建新库）+ DDL 物理连接内二次核对标记。"""
+    code_claim = _random_code("clm_r")
+    code_rebuild = _random_code("reb_r")
+    code_swap = _random_code("swp_r")
+    db_claim = tenant_database_name(code_claim)
+    db_rebuild = tenant_database_name(code_rebuild)
+    db_swap = tenant_database_name(code_swap)
+    all_dbs = [db_claim, db_rebuild, db_swap]
+
+    id_1 = uuid4()
+    id_2 = uuid4()
+    id_old = uuid4()
+    id_new = uuid4()
+    id_swap_owner = uuid4()
+    id_swap_stranger = uuid4()
+
+    extra_cfg, _ = _build_test_alembic_config_with_extra_revision(
+        tmp_path,
+        revision_id="9900aabbcc31",
+        upgrade_body='    op.create_table("should_not_exist_on_swap", sa.Column("id", sa.Integer(), primary_key=True))',
+    )
+
+    with temporary_platform_database(platform_admin_url) as (_platform_db, platform_db_url):
+        try:
+
+            async def _scenario() -> None:
+                platform_engine = create_platform_engine(platform_db_url)
+                factory = create_platform_session_factory(platform_engine)
+                try:
+                    # 3a. 同编码不同 tenant_id 并发竞争同一无标记空库 -> 严格只有一个成功归属
+                    admin_eng = create_engine(platform_admin_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+                    try:
+                        with admin_eng.connect() as conn:
+                            conn.execute(text(f'CREATE DATABASE "{db_claim}"'))
+                    finally:
+                        admin_eng.dispose()
+
+                    outcomes = await asyncio.gather(
+                        create_tenant_database(platform_db_url, tenant_id=id_1, tenant_code=code_claim),
+                        create_tenant_database(platform_db_url, tenant_id=id_2, tenant_code=code_claim),
+                        return_exceptions=True,
+                    )
+                    successes = [item for item in outcomes if not isinstance(item, BaseException)]
+                    conflicts = [item for item in outcomes if isinstance(item, TenantDatabaseConflictError)]
+                    assert len(successes) == 1
+                    assert len(conflicts) == 1
+                    assert successes[0].outcome is CreateTenantDatabaseOutcome.COMMENT_BACKFILLED
+                    assert str(conflicts[0]) == "数据库已存在且不属于该租户"
+                    assert _count_advisory_lock_sync(platform_db_url, tenant_database_lock_key(db_claim)) == 0
+
+                    # 3b. 同名库重建后并发/迟到的旧租户删库绝不破坏新库及数据
+                    await create_tenant_database(platform_db_url, tenant_id=id_old, tenant_code=code_rebuild)
+                    drop_old_1 = await drop_tenant_database(platform_db_url, tenant_id=id_old, tenant_code=code_rebuild)
+                    assert drop_old_1.deleted is True
+
+                    create_new = await create_tenant_database(
+                        platform_db_url, tenant_id=id_new, tenant_code=code_rebuild
+                    )
+                    assert create_new.outcome is CreateTenantDatabaseOutcome.CREATED
+
+                    new_db_eng = create_engine(make_url(platform_db_url).set(database=db_rebuild), poolclass=NullPool)
+                    try:
+                        with new_db_eng.begin() as conn:
+                            conn.execute(text("CREATE TABLE precious_data (v TEXT PRIMARY KEY)"))
+                            conn.execute(text("INSERT INTO precious_data (v) VALUES ('new_owner_intact')"))
+                    finally:
+                        new_db_eng.dispose()
+
+                    # 并发重发旧删库与新租户幂等建库
+                    late_drop, repeat_new = await asyncio.gather(
+                        drop_tenant_database(platform_db_url, tenant_id=id_old, tenant_code=code_rebuild),
+                        create_tenant_database(platform_db_url, tenant_id=id_new, tenant_code=code_rebuild),
+                    )
+                    assert late_drop.deleted is False
+                    assert late_drop.outcome is DropTenantDatabaseOutcome.IDENTITY_MISMATCH
+                    assert repeat_new.outcome is CreateTenantDatabaseOutcome.ALREADY_EXISTS_MATCHED
+
+                    verify_new = create_engine(make_url(platform_db_url).set(database=db_rebuild), poolclass=NullPool)
+                    try:
+                        with verify_new.connect() as conn:
+                            assert conn.execute(text("SELECT v FROM precious_data")).scalar_one() == "new_owner_intact"
+                    finally:
+                        verify_new.dispose()
+
+                    # 3c. 模拟预检与实际 DDL 建连之间同名库身份标记被切换 -> 实际物理连接核对阶段拒绝执行 DDL
+                    await create_tenant_database(platform_db_url, tenant_id=id_swap_owner, tenant_code=code_swap)
+                    async with factory() as sess:
+                        await _seed_tenant(
+                            sess,
+                            tenant_id=id_swap_owner,
+                            code=code_swap,
+                            lifecycle_status=TenantLifecycleStatus.READY,
+                        )
+                    await migrate_tenant(id_swap_owner, platform_engine=platform_engine)
+
+                    import app.tenancy.migrator as migrator_mod
+
+                    original_dispose = migrator_mod.dispose_tenant_engine
+                    swapped = False
+
+                    async def _tamper_between_precheck_and_ddl(
+                        tid: UUID,
+                        *,
+                        engine_pool: TenantEnginePool | None = None,
+                    ) -> bool:
+                        nonlocal swapped
+                        res = await original_dispose(tid, engine_pool=engine_pool)
+                        if tid == id_swap_owner and not swapped:
+                            swapped = True
+                            tamper_eng = create_engine(
+                                platform_admin_url, isolation_level="AUTOCOMMIT", poolclass=NullPool
+                            )
+                            try:
+                                with tamper_eng.connect() as conn:
+                                    marker = tenant_identity_marker(id_swap_stranger)
+                                    conn.execute(text(f"COMMENT ON DATABASE \"{db_swap}\" IS '{marker}'"))
+                            finally:
+                                tamper_eng.dispose()
+                        return res
+
+                    monkeypatch.setattr(migrator_mod, "dispose_tenant_engine", _tamper_between_precheck_and_ddl)
+                    swap_res = await migrate_tenant(
+                        id_swap_owner,
+                        platform_engine=platform_engine,
+                        alembic_config=extra_cfg,
+                    )
+                    assert swapped is True
+                    assert swap_res.outcome is TenantMigrationOutcome.FAILED
+                    assert swap_res.lifecycle_status is TenantLifecycleStatus.MAINTENANCE
+                    assert swap_res.error_message is not None
+                    assert "租户库身份核对失败" in swap_res.error_message
+
+                    # 确认 DDL 绝未在被替换后的库上执行
+                    swap_check = create_engine(make_url(platform_db_url).set(database=db_swap), poolclass=NullPool)
+                    try:
+                        with swap_check.connect() as conn:
+                            assert (
+                                conn.execute(text("SELECT to_regclass('should_not_exist_on_swap')")).scalar_one()
+                                is None
+                            )
+                    finally:
+                        swap_check.dispose()
+                finally:
+                    await dispose_all_tenant_engines()
+                    await platform_engine.dispose()
+
+            _run_async(_scenario())
+        finally:
+            for db_name in all_dbs:
+                _force_drop_database_if_exists(platform_admin_url, db_name)
+
+    _assert_databases_absent(platform_admin_url, all_dbs)
+
+
+def test_regression_4_row_lock_prevents_overwriting_concurrent_disable(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """【复核项 4】成功/失败回写均用 SELECT ... FOR UPDATE，并发提交停用时绝不覆盖 disabled 或写虚假恢复审计。"""
+    global _ROW_LOCK_ENTERED, _ROW_LOCK_RELEASE
+
+    code_suc = _random_code("rlk_ok")
+    code_fai = _random_code("rlk_fl")
+    id_suc = uuid4()
+    id_fai = uuid4()
+    db_suc = tenant_database_name(code_suc)
+    db_fai = tenant_database_name(code_fai)
+
+    slow_suc_cfg, slow_suc_head = _build_test_alembic_config_with_extra_revision(
+        tmp_path,
+        revision_id="9900aabbcc41",
+        upgrade_body=(
+            "    import tests.db.test_tenancy_database_and_migrator as mod\n"
+            "    assert mod._ROW_LOCK_ENTERED is not None and mod._ROW_LOCK_RELEASE is not None\n"
+            "    mod._ROW_LOCK_ENTERED.set()\n"
+            "    assert mod._ROW_LOCK_RELEASE.wait(timeout=15)\n"
+            '    op.create_table("test_rlk_ok", sa.Column("id", sa.Integer(), primary_key=True))'
+        ),
+    )
+    slow_fai_cfg, _ = _build_test_alembic_config_with_extra_revision(
+        tmp_path,
+        revision_id="9900aabbcc42",
+        upgrade_body=(
+            "    import tests.db.test_tenancy_database_and_migrator as mod\n"
+            "    assert mod._ROW_LOCK_ENTERED is not None and mod._ROW_LOCK_RELEASE is not None\n"
+            "    mod._ROW_LOCK_ENTERED.set()\n"
+            "    assert mod._ROW_LOCK_RELEASE.wait(timeout=15)\n"
+            '    op.create_table("test_rlk_conflict", sa.Column("id", sa.Integer(), primary_key=True))'
+        ),
+    )
+
+    with temporary_platform_database(platform_admin_url) as (_platform_db, platform_db_url):
+        try:
+
+            async def _scenario() -> None:
+                global _ROW_LOCK_ENTERED, _ROW_LOCK_RELEASE
+                platform_engine = create_platform_engine(platform_db_url)
+                factory = create_platform_session_factory(platform_engine)
+                try:
+                    await create_tenant_database(platform_db_url, tenant_id=id_suc, tenant_code=code_suc)
+                    await create_tenant_database(platform_db_url, tenant_id=id_fai, tenant_code=code_fai)
+                    async with factory() as sess:
+                        await _seed_tenant(
+                            sess,
+                            tenant_id=id_suc,
+                            code=code_suc,
+                            lifecycle_status=TenantLifecycleStatus.MAINTENANCE,
+                            migration_status=TenantMigrationStatus.FAILED,
+                        )
+                        await _seed_tenant(
+                            sess,
+                            tenant_id=id_fai,
+                            code=code_fai,
+                            lifecycle_status=TenantLifecycleStatus.READY,
+                        )
+                    await migrate_tenant(id_fai, platform_engine=platform_engine)
+
+                    # 4a. 维护中租户迁移成功回写前被另开事务锁行停用 -> 保持 disabled，不写恢复审计
+                    entered_1 = threading.Event()
+                    release_1 = threading.Event()
+                    _ROW_LOCK_ENTERED = entered_1
+                    _ROW_LOCK_RELEASE = release_1
+
+                    task_suc = asyncio.create_task(
+                        migrate_tenant(id_suc, platform_engine=platform_engine, alembic_config=slow_suc_cfg)
+                    )
+                    assert await asyncio.to_thread(entered_1.wait, 15.0)
+
+                    async with factory() as disable_sess:
+                        locked = (
+                            await disable_sess.execute(select(Tenant).where(Tenant.id == id_suc).with_for_update())
+                        ).scalar_one()
+                        locked.lifecycle_status = TenantLifecycleStatus.DISABLED
+                        await disable_sess.commit()
+
+                    release_1.set()
+                    res_suc = await task_suc
+                    assert res_suc.outcome is TenantMigrationOutcome.SUCCEEDED
+                    assert res_suc.schema_revision == slow_suc_head
+                    assert res_suc.lifecycle_status is TenantLifecycleStatus.DISABLED
+                    assert res_suc.recovered_from_maintenance is False
+
+                    async with factory() as verify_sess:
+                        row_suc = await verify_sess.get(Tenant, id_suc, populate_existing=True)
+                        assert row_suc is not None
+                        assert row_suc.lifecycle_status is TenantLifecycleStatus.DISABLED
+                        assert row_suc.migration_status is TenantMigrationStatus.COMPLETED
+                        rec_audits = (
+                            (
+                                await verify_sess.execute(
+                                    select(PlatformAuditLog).where(
+                                        PlatformAuditLog.action == AuditAction.TENANT_MIGRATION_RECOVERED.value
+                                    )
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        assert rec_audits == []
+
+                    # 4b. 已就绪租户迁移失败回写前被另开事务锁行停用 -> 保持 disabled，失败审计 from/to 均为 disabled
+                    fai_eng = create_engine(make_url(platform_db_url).set(database=db_fai), poolclass=NullPool)
+                    try:
+                        with fai_eng.begin() as conn:
+                            conn.execute(text("CREATE TABLE test_rlk_conflict (id INT PRIMARY KEY)"))
+                    finally:
+                        fai_eng.dispose()
+
+                    entered_2 = threading.Event()
+                    release_2 = threading.Event()
+                    _ROW_LOCK_ENTERED = entered_2
+                    _ROW_LOCK_RELEASE = release_2
+
+                    task_fai = asyncio.create_task(
+                        migrate_tenant(id_fai, platform_engine=platform_engine, alembic_config=slow_fai_cfg)
+                    )
+                    assert await asyncio.to_thread(entered_2.wait, 15.0)
+
+                    async with factory() as disable_sess:
+                        locked = (
+                            await disable_sess.execute(select(Tenant).where(Tenant.id == id_fai).with_for_update())
+                        ).scalar_one()
+                        locked.lifecycle_status = TenantLifecycleStatus.DISABLED
+                        await disable_sess.commit()
+
+                    release_2.set()
+                    res_fai = await task_fai
+                    assert res_fai.outcome is TenantMigrationOutcome.FAILED
+                    assert res_fai.lifecycle_status is TenantLifecycleStatus.DISABLED
+                    assert res_fai.migration_status is TenantMigrationStatus.FAILED
+
+                    async with factory() as verify_sess:
+                        row_fai = await verify_sess.get(Tenant, id_fai, populate_existing=True)
+                        assert row_fai is not None
+                        assert row_fai.lifecycle_status is TenantLifecycleStatus.DISABLED
+                        assert row_fai.migration_status is TenantMigrationStatus.FAILED
+                        fail_audit = (
+                            await verify_sess.execute(
+                                select(PlatformAuditLog).where(
+                                    PlatformAuditLog.action == AuditAction.TENANT_MIGRATION_FAILED.value,
+                                    PlatformAuditLog.target_id == str(id_fai),
+                                )
+                            )
+                        ).scalar_one()
+                        assert fail_audit.detail["from_lifecycle_status"] == "disabled"
+                        assert fail_audit.detail["to_lifecycle_status"] == "disabled"
+                finally:
+                    if _ROW_LOCK_RELEASE is not None:
+                        _ROW_LOCK_RELEASE.set()
+                    _ROW_LOCK_ENTERED = None
+                    _ROW_LOCK_RELEASE = None
+                    await dispose_all_tenant_engines()
+                    await platform_engine.dispose()
+
+            _run_async(_scenario())
+        finally:
+            _run_async(drop_tenant_database(platform_db_url, tenant_id=id_suc, tenant_code=code_suc))
+            _run_async(drop_tenant_database(platform_db_url, tenant_id=id_fai, tenant_code=code_fai))
+
+    _assert_databases_absent(platform_admin_url, [db_suc, db_fai])
+
+
+def test_regression_5_zero_raw_exception_text_or_dsn_leak_across_all_channels(
+    platform_admin_url: str,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """【复核项 5】零转发原始异常正文：覆盖无口令关键字 DSN、跨行带引号凭据及含敏感字段值的 PG 报错。"""
+    # 1. 受控错误映射单元测试：覆盖无口令 libpq DSN、跨行带引号凭据及字段哨兵值
+    dsn_no_pwd = RuntimeError("connection failed: host=10.20.30.40 port=5432 dbname=prod_plat user=ops_admin")
+    dsn_quoted = RuntimeError("host=db.secret.internal user='ops' password='line1\nTOP_SECRET_CRED_99'")
+    for exc_sample in (dsn_no_pwd, dsn_quoted):
+        msg = format_safe_database_error(exc_sample, prefix="租户库迁移失败")
+        for sentinel in (
+            "10.20.30.40",
+            "prod_plat",
+            "ops_admin",
+            "host=",
+            "port=",
+            "dbname=",
+            "user=",
+            "db.secret.internal",
+            "TOP_SECRET_CRED_99",
+        ):
+            assert sentinel not in msg
+        assert "未预期的内部异常" in msg
+
+    # 2. 真实 PostgreSQL 18 迁移分别触发：
+    #    (a) 含敏感哨兵值的 PG 数据转换报错（SQLSTATE 22P02）
+    #    (b) 含无口令关键字 DSN 与跨行带引号凭据的原始异常
+    sentinel_value = "SENSITIVE_ID_CARD_110101199001019999"
+    dsn_sentinel_host = "10.20.30.40"
+    dsn_sentinel_cred = "TOP_SECRET_CRED_99"
+    code = _random_code("red_t")
+    tenant_id = uuid4()
+    db_name = tenant_database_name(code)
+
+    bad_data_cfg, _ = _build_test_alembic_config_with_extra_revision(
+        tmp_path,
+        revision_id="9900aabbcc51",
+        upgrade_body=f"    op.execute(sa.text(\"SELECT '{sentinel_value}'::integer\"))",
+    )
+    bad_dsn_cfg, _ = _build_test_alembic_config_with_extra_revision(
+        tmp_path,
+        revision_id="9900aabbcc52",
+        upgrade_body=(
+            f'    raise RuntimeError("host={dsn_sentinel_host} port=5432 dbname=prod_plat user=ops_admin '
+            f"password='line1\\n{dsn_sentinel_cred}'\")"
+        ),
+    )
+
+    with temporary_platform_database(platform_admin_url) as (_platform_db, platform_db_url):
+        settings = _make_settings(platform_db_url)
+        forbidden = [
+            *_collect_forbidden_url_fragments(platform_db_url),
+            sentinel_value,
+            dsn_sentinel_host,
+            dsn_sentinel_cred,
+            "prod_plat",
+            "ops_admin",
+            "host=",
+            "port=",
+            "dbname=",
+        ]
+        try:
+
+            async def _prep() -> None:
+                platform_engine = create_platform_engine(platform_db_url)
+                factory = create_platform_session_factory(platform_engine)
+                try:
+                    await create_tenant_database(platform_db_url, tenant_id=tenant_id, tenant_code=code)
+                    async with factory() as sess:
+                        await _seed_tenant(
+                            sess, tenant_id=tenant_id, code=code, lifecycle_status=TenantLifecycleStatus.READY
+                        )
+                    await migrate_tenant(tenant_id, platform_engine=platform_engine)
+                finally:
+                    await dispose_all_tenant_engines()
+                    await platform_engine.dispose()
+
+            _run_async(_prep())
+
+            # 分别验证批量 CLI 与单租户 CLI 输出流、日志、租户表、审计表全通道零泄露
+            with caplog.at_level(logging.DEBUG):
+                out_batch, err_batch = io.StringIO(), io.StringIO()
+                rc_batch = cli_main(
+                    ["tenants", "migrate"],
+                    settings=settings,
+                    alembic_config=bad_data_cfg,
+                    stdout=out_batch,
+                    stderr=err_batch,
+                )
+                out_single, err_single = io.StringIO(), io.StringIO()
+                rc_single = cli_main(
+                    ["tenants", "migrate", "--tenant", code],
+                    settings=settings,
+                    alembic_config=bad_dsn_cfg,
+                    stdout=out_single,
+                    stderr=err_single,
+                )
+
+            assert rc_batch == 1
+            assert rc_single == 1
+            for stream_text in (
+                out_batch.getvalue(),
+                err_batch.getvalue(),
+                out_single.getvalue(),
+                err_single.getvalue(),
+                caplog.text,
+            ):
+                _assert_no_secrets_in_text(stream_text, forbidden)
+                assert "user=" not in stream_text
+
+            assert "SQLSTATE 22P02" in out_batch.getvalue()
+            assert "数据类型或输入格式无效" in out_batch.getvalue()
+            assert "未预期的内部异常" in out_single.getvalue()
+
+            async def _verify_db_and_audits() -> None:
+                platform_engine = create_platform_engine(platform_db_url)
+                factory = create_platform_session_factory(platform_engine)
+                try:
+                    async with factory() as sess:
+                        row = await sess.get(Tenant, tenant_id, populate_existing=True)
+                        assert row is not None
+                        assert row.migration_error is not None
+                        assert "未预期的内部异常" in row.migration_error
+                        _assert_no_secrets_in_text(row.migration_error, forbidden)
+                        assert "user=" not in row.migration_error
+
+                        audits = (
+                            (await sess.execute(select(PlatformAuditLog).order_by(PlatformAuditLog.occurred_at)))
+                            .scalars()
+                            .all()
+                        )
+                        assert len(audits) == 2
+                        assert "SQLSTATE 22P02" in str(audits[0].detail["error_summary"])
+                        assert "未预期的内部异常" in str(audits[1].detail["error_summary"])
+                        for audit in audits:
+                            assert "user=" not in str(audit.detail["error_summary"])
+                            serialized = json.dumps(
+                                {
+                                    "actor_description": audit.actor_description,
+                                    "reason": audit.reason,
+                                    "detail": audit.detail,
+                                },
+                                ensure_ascii=False,
+                            )
+                            _assert_no_secrets_in_text(serialized, forbidden)
+                finally:
+                    await platform_engine.dispose()
+
+            _run_async(_verify_db_and_audits())
+        finally:
+            _run_async(drop_tenant_database(platform_db_url, tenant_id=tenant_id, tenant_code=code))
+
+    _assert_databases_absent(platform_admin_url, [db_name])
+
+
+def test_regression_6_unmarked_db_with_foreign_table_in_custom_schema_rejected(
+    platform_admin_url: str,
+) -> None:
+    """【复核项 6】非 public schema 中仅有外部表（FOREIGN TABLE）的无标记库必须被拒绝认领且原对象完好。"""
+    code = _random_code("ftbl_t")
+    tenant_id = uuid4()
+    db_name = tenant_database_name(code)
+
+    with temporary_platform_database(platform_admin_url) as (_platform_db, platform_db_url):
+        try:
+            admin_eng = create_engine(platform_admin_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+            try:
+                with admin_eng.connect() as conn:
+                    conn.execute(text(f'CREATE DATABASE "{db_name}"'))
+            finally:
+                admin_eng.dispose()
+
+            target_eng = create_engine(make_url(platform_db_url).set(database=db_name), poolclass=NullPool)
+            try:
+                with target_eng.begin() as conn:
+                    conn.execute(text("CREATE SCHEMA ext_ns"))
+                    conn.execute(text("CREATE FOREIGN DATA WRAPPER dummy_fdw"))
+                    conn.execute(text("CREATE SERVER dummy_srv FOREIGN DATA WRAPPER dummy_fdw"))
+                    conn.execute(text("CREATE FOREIGN TABLE ext_ns.remote_items (id INT) SERVER dummy_srv"))
+            finally:
+                target_eng.dispose()
+
+            with pytest.raises(TenantDatabaseConflictError, match=r"^数据库已存在且不属于该租户$"):
+                _run_async(create_tenant_database(platform_db_url, tenant_id=tenant_id, tenant_code=code))
+
+            # 核查原库注释仍为空且外部表定义完好
+            check_admin = create_engine(platform_admin_url, poolclass=NullPool)
+            try:
+                with check_admin.connect() as conn:
+                    comment = conn.execute(
+                        text(
+                            "SELECT pg_catalog.shobj_description(oid, 'pg_database') "
+                            "FROM pg_catalog.pg_database WHERE datname = :db"
+                        ),
+                        {"db": db_name},
+                    ).scalar_one()
+                    assert comment is None
+            finally:
+                check_admin.dispose()
+
+            check_ftbl = create_engine(make_url(platform_db_url).set(database=db_name), poolclass=NullPool)
+            try:
+                with check_ftbl.connect() as conn:
+                    relkind = conn.execute(
+                        text(
+                            "SELECT c.relkind FROM pg_catalog.pg_class AS c "
+                            "JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace "
+                            "WHERE n.nspname = 'ext_ns' AND c.relname = 'remote_items'"
+                        )
+                    ).scalar_one()
+                    assert relkind == "f"
+            finally:
+                check_ftbl.dispose()
+        finally:
+            _force_drop_database_if_exists(platform_admin_url, db_name)
+
+    _assert_databases_absent(platform_admin_url, [db_name])
+
+
+def test_regression_7_batch_migration_isolates_single_tenant_lock_timeout(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """【复核项 7】批量迁移时第一租户平台行锁超时（lock_timeout）不中断后续租户，汇总如实报错且退出码非 0。"""
+    base_head = get_tenant_schema_head()
+    code_1 = _random_code("a_lkt")
+    code_2 = _random_code("b_ok2")
+    id_1 = uuid4()
+    id_2 = uuid4()
+    db_1 = tenant_database_name(code_1)
+    db_2 = tenant_database_name(code_2)
+
+    extra_cfg, extra_head = _build_test_alembic_config_with_extra_revision(
+        tmp_path,
+        revision_id="9900aabbcc71",
+        upgrade_body='    op.create_table("test_batch_iso_ok", sa.Column("id", sa.Integer(), primary_key=True))',
+    )
+
+    with temporary_platform_database(platform_admin_url) as (platform_db_name, platform_db_url):
+        settings = _make_settings(platform_db_url)
+        forbidden = _collect_forbidden_url_fragments(platform_db_url)
+        try:
+
+            async def _setup() -> None:
+                platform_engine = create_platform_engine(platform_db_url)
+                factory = create_platform_session_factory(platform_engine)
+                try:
+                    await create_tenant_database(platform_db_url, tenant_id=id_1, tenant_code=code_1)
+                    await create_tenant_database(platform_db_url, tenant_id=id_2, tenant_code=code_2)
+                    async with factory() as sess:
+                        await _seed_tenant(
+                            sess, tenant_id=id_1, code=code_1, lifecycle_status=TenantLifecycleStatus.READY
+                        )
+                        await _seed_tenant(
+                            sess, tenant_id=id_2, code=code_2, lifecycle_status=TenantLifecycleStatus.READY
+                        )
+                    await migrate_tenant(id_1, platform_engine=platform_engine)
+                    await migrate_tenant(id_2, platform_engine=platform_engine)
+                finally:
+                    await dispose_all_tenant_engines()
+                    await platform_engine.dispose()
+
+            _run_async(_setup())
+
+            # 为本临时平台库配置有限 lock_timeout（仅作用于该临时平台库的新会话）
+            admin_eng = create_engine(platform_admin_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+            try:
+                with admin_eng.connect() as conn:
+                    conn.execute(text(f"ALTER DATABASE \"{platform_db_name}\" SET lock_timeout = '150ms'"))
+            finally:
+                admin_eng.dispose()
+
+            # 独立事务长期锁住第一租户的平台行，使第一租户行锁等待超时
+            holder_eng = create_engine(platform_db_url, poolclass=NullPool)
+            try:
+                with holder_eng.begin() as holder_conn:
+                    holder_conn.execute(
+                        text("SELECT id FROM tenants WHERE id = :tid FOR UPDATE"),
+                        {"tid": id_1},
+                    )
+                    out_buf, err_buf = io.StringIO(), io.StringIO()
+                    exit_code = cli_main(
+                        ["tenants", "migrate"],
+                        settings=settings,
+                        alembic_config=extra_cfg,
+                        stdout=out_buf,
+                        stderr=err_buf,
+                    )
+            finally:
+                holder_eng.dispose()
+
+            cli_out = out_buf.getvalue()
+            cli_err = err_buf.getvalue()
+            assert exit_code != 0
+            assert cli_err == ""
+            assert "总计：2，执行：2，成功：1，失败：1，跳过：0" in cli_out
+            assert f"[失败] {code_1}" in cli_out
+            assert "SQLSTATE 55P03" in cli_out
+            assert "平台库状态未更新" in cli_out
+            assert f"[成功] {code_2}" in cli_out
+            _assert_no_secrets_in_text(cli_out, forbidden)
+
+            # 校验第二租户确实升级到新 head，第一租户未被虚假标为已完成
+            async def _verify() -> None:
+                platform_engine = create_platform_engine(platform_db_url)
+                factory = create_platform_session_factory(platform_engine)
+                try:
+                    async with factory() as sess:
+                        t_1 = await sess.get(Tenant, id_1, populate_existing=True)
+                        t_2 = await sess.get(Tenant, id_2, populate_existing=True)
+                        assert t_1 is not None
+                        assert t_2 is not None
+                        assert t_1.schema_revision == base_head
+                        assert t_2.schema_revision == extra_head
+                        assert t_2.migration_status is TenantMigrationStatus.COMPLETED
+                        assert t_2.lifecycle_status is TenantLifecycleStatus.READY
+                finally:
+                    await platform_engine.dispose()
+
+            _run_async(_verify())
+        finally:
+            _run_async(drop_tenant_database(platform_db_url, tenant_id=id_1, tenant_code=code_1))
+            _run_async(drop_tenant_database(platform_db_url, tenant_id=id_2, tenant_code=code_2))
+
+    _assert_databases_absent(platform_admin_url, [db_1, db_2])
