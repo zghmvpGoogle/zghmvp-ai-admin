@@ -3,6 +3,7 @@
 import importlib
 import logging
 from collections.abc import Iterable
+from uuid import UUID
 
 import procrastinate
 from procrastinate import PsycopgConnector
@@ -84,6 +85,9 @@ def _bind_single_task(procrastinate_app: procrastinate.App, registered: Register
         logger.info("开始执行任务", extra={**base_extra, "status": "doing"})
         try:
             payload = registered.parse_payload(raw_payload)
+            payload_tenant_id = getattr(payload, "tenant_id", None)
+            if isinstance(payload_tenant_id, UUID):
+                base_extra["tenant_id"] = str(payload_tenant_id)
             if registered.pass_context:
                 result = await registered.handler(context, payload)
             else:

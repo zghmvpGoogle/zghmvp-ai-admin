@@ -20,6 +20,7 @@ _SAFE_EXTRA_FIELDS: tuple[str, ...] = (
     "current_revision",
     "current_revisions",
     "job_id",
+    "business_op_id",
     "task_name",
     "queue",
     "status",

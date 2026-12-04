@@ -17,9 +17,17 @@ SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY = "session.absolute_timeout_seconds"
 TENANT_POOL_SIZE_KEY = "tenancy.tenant_pool_size"
 TENANT_POOL_MAX_OVERFLOW_KEY = "tenancy.tenant_pool_max_overflow"
 WORKER_CONCURRENCY_KEY = "tasks.worker_concurrency"
+OUTBOX_RELAY_INTERVAL_SECONDS_KEY = "tasks.outbox_relay_interval_seconds"
+OUTBOX_RELAY_BATCH_SIZE_KEY = "tasks.outbox_relay_batch_size"
 
 DEFAULT_TENANT_POOL_SIZE = 3
 DEFAULT_TENANT_POOL_MAX_OVERFLOW = 2
+DEFAULT_OUTBOX_RELAY_INTERVAL_SECONDS = 5
+MIN_OUTBOX_RELAY_INTERVAL_SECONDS = 1
+MAX_OUTBOX_RELAY_INTERVAL_SECONDS = 60
+DEFAULT_OUTBOX_RELAY_BATCH_SIZE = 100
+MIN_OUTBOX_RELAY_BATCH_SIZE = 10
+MAX_OUTBOX_RELAY_BATCH_SIZE = 1000
 
 
 class ConfigValueType(StrEnum):
@@ -203,6 +211,24 @@ for _default_declaration in (
         description="平台任务队列 worker 默认并发任务数",
         value_type=ConfigValueType.INT,
         default=4,
+        allow_tenant_override=False,
+        sensitive=False,
+        stricter_direction=StricterDirection.NONE,
+    ),
+    ConfigDeclaration(
+        name=OUTBOX_RELAY_INTERVAL_SECONDS_KEY,
+        description="租户发件箱转交循环轮询间隔（秒，允许范围 1–60，平台级，不允许租户覆盖）",
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_OUTBOX_RELAY_INTERVAL_SECONDS,
+        allow_tenant_override=False,
+        sensitive=False,
+        stricter_direction=StricterDirection.NONE,
+    ),
+    ConfigDeclaration(
+        name=OUTBOX_RELAY_BATCH_SIZE_KEY,
+        description="租户发件箱转交单批扫描条数（允许范围 10–1000，平台级，不允许租户覆盖）",
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_OUTBOX_RELAY_BATCH_SIZE,
         allow_tenant_override=False,
         sensitive=False,
         stricter_direction=StricterDirection.NONE,
