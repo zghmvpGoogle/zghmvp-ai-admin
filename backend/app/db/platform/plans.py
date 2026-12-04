@@ -17,6 +17,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.ext.mutable import MutableList
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.platform.base import PlatformBase
@@ -81,7 +82,7 @@ class Plan(PlatformBase):
         server_default=text("'enabled'"),
     )
     permission_codes: Mapped[list[str]] = mapped_column(
-        JSONB,
+        MutableList.as_mutable(JSONB),
         nullable=False,
         default=list,
         server_default=text("'[]'::jsonb"),
