@@ -155,16 +155,82 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
                         {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
                         {"from_status": "enabled", "to_status": "disabled", "revoked_platform_session_count": 1},
                     ),
+                    (
+                        AuditAction.TENANT_MIGRATION_FAILED,
+                        {"actor_type": AuditActorType.CLI, "actor_account_id": None},
+                        {
+                            "tenant_code": "demo_a",
+                            "database_name": "tenant_demo_a",
+                            "from_lifecycle_status": "ready",
+                            "to_lifecycle_status": "maintenance",
+                            "current_revision": "ff414822ff18",
+                            "error_summary": "租户库迁移失败（DuplicateTable）：表已存在",
+                            "os_user": "ops",
+                            "hostname": "host-1",
+                        },
+                    ),
+                    (
+                        AuditAction.TENANT_MIGRATION_FAILED,
+                        {
+                            "actor_type": AuditActorType.SYSTEM,
+                            "actor_account_id": None,
+                            "actor_description": "租户迁移执行器",
+                        },
+                        {
+                            "tenant_code": "demo_a",
+                            "database_name": "tenant_demo_a",
+                            "from_lifecycle_status": "disabled",
+                            "to_lifecycle_status": "disabled",
+                            "current_revision": "ff414822ff18",
+                            "error_summary": "租户库迁移失败（ProgrammingError）：语句失败",
+                        },
+                    ),
+                    (
+                        AuditAction.TENANT_MIGRATION_RECOVERED,
+                        {"actor_type": AuditActorType.CLI, "actor_account_id": None},
+                        {
+                            "tenant_code": "demo_a",
+                            "database_name": "tenant_demo_a",
+                            "from_lifecycle_status": "maintenance",
+                            "to_lifecycle_status": "ready",
+                            "previous_revision": "ff414822ff18",
+                            "schema_revision": "rev_next_001",
+                            "os_user": "ops",
+                            "hostname": "host-1",
+                        },
+                    ),
+                    (
+                        AuditAction.TENANT_MIGRATION_RECOVERED,
+                        {
+                            "actor_type": AuditActorType.SYSTEM,
+                            "actor_account_id": None,
+                            "actor_description": "租户迁移执行器",
+                        },
+                        {
+                            "tenant_code": "demo_a",
+                            "database_name": "tenant_demo_a",
+                            "from_lifecycle_status": "maintenance",
+                            "to_lifecycle_status": "ready",
+                            "previous_revision": "ff414822ff18",
+                            "schema_revision": "rev_next_001",
+                        },
+                    ),
                 ]
                 assert {action for action, _, _ in samples} == set(AuditAction)
 
                 written: list[tuple[UUID, AuditAction, dict[str, AuditDetailScalar]]] = []
                 for action, kwargs, detail in samples:
                     outcome = kwargs.pop("outcome", AuditOutcome.ALLOWED)
+                    if action.value.startswith("platform_admin."):
+                        target_type = "platform_admin"
+                    elif action.value.startswith("tenant."):
+                        target_type = "tenant"
+                    else:
+                        target_type = "session"
                     row = await record_platform_audit(
                         session,
                         action=action,
-                        target_type="platform_admin" if action.value.startswith("platform_admin.") else "session",
+                        target_type=target_type,
                         target_id=uuid4(),
                         outcome=outcome,
                         detail=detail,
@@ -189,6 +255,11 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
                         and persisted.actor_type is AuditActorType.CLI
                     ):
                         assert persisted.actor_description == "os_user=ops, operator=运维张三"
+                    elif (
+                        action in (AuditAction.TENANT_MIGRATION_FAILED, AuditAction.TENANT_MIGRATION_RECOVERED)
+                        and persisted.actor_type is AuditActorType.CLI
+                    ):
+                        assert persisted.actor_description == "os_user=ops"
         finally:
             await engine.dispose()
 
@@ -289,6 +360,16 @@ def test_audit_writer_reads_only_http_context_and_forbids_override_params(
         (AuditAction.SESSION_LOGIN_SUCCEEDED, AuditActorType.ACCOUNT, {"access_token": "jwt.payload.sig"}),
         (AuditAction.SESSION_LOGGED_OUT, AuditActorType.ACCOUNT, {"cookie": "refresh=secret"}),
         (AuditAction.PLATFORM_ADMIN_CREATED, AuditActorType.CLI, {"os_user": "ops", "secret": "top-secret"}),
+        (
+            AuditAction.TENANT_MIGRATION_FAILED,
+            AuditActorType.CLI,
+            {"os_user": "ops", "database_url": "postgresql+psycopg://u:p@localhost/db"},
+        ),
+        (
+            AuditAction.TENANT_MIGRATION_RECOVERED,
+            AuditActorType.SYSTEM,
+            {"connection_string": "postgresql://u:p@localhost/db"},
+        ),
         # 跨动作字段也不允许混用
         (AuditAction.SESSION_LOGGED_OUT, AuditActorType.ACCOUNT, {"username": "admin"}),
     ],
