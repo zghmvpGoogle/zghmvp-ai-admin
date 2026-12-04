@@ -22,6 +22,7 @@ Before editing files for a substantial task:
 - `pnpm lint` / `pnpm typecheck` / `pnpm format:check`
 - `pnpm test`（Vitest）/ `pnpm test:e2e`（Playwright）
 - `pnpm dev` / `pnpm build`
+- `pnpm api:generate`（导出后端 OpenAPI → Orval 生成 → 样例 MSW，需本机有 uv）
 
 ## UI 开发规则
 - 使用 HeroUI 组件前，先读 node_modules/@heroui/react/docs/llms.txt 及该组件对应页面。
@@ -65,6 +66,8 @@ Before editing files for a substantial task:
 ## 接口契约
 
 后端方案“前后端契约也提供给 AI”要求：写页面前先从后端 OpenAPI 重新生成接口类型（Orval，输出到 `src/api/generated/`，禁止手改）。
+
+改后端 schema、`operationId` 或错误码枚举时，同一 PR 内运行 `pnpm api:generate` 并修好调用处；CI 重新生成并要求 `backend/openapi.json` 与 `src/api/generated/` 和提交完全一致。
 
 ## AI 工具清单
 
