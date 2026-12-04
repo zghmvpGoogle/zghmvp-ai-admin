@@ -35,7 +35,7 @@
 
 启动检查方法：用 MCP 的 stdio 协议发送 `initialize` 和 `tools/list`，确认能返回服务器信息和工具列表；远程服务用 `curl` 发送 `initialize`。Claude Code 中可用 `claude mcp list` 查看状态（首次需在 `claude` 里批准项目级 MCP）；Codex 中用 `codex mcp list` 查看登记结果。
 
-**TanStack MCP 的密钥（可选）**：TanStack 远程 MCP 现在要求 API Key（在 https://tanstack.com/account/api-keys 申请），以 `Authorization: Bearer <key>` 传入。是否申请尚未决定，所以这一项是可选的：
+**TanStack MCP 的密钥（可选）**：TanStack 远程 MCP 现在要求 API Key（先登录 tanstack.com，再在 https://tanstack.com/account/integrations 的 API Keys 区创建；未登录时该页会跳转到登录页。MCP 报错文案里的 `/account/api-keys` 地址已过时，打开是 404），以 `Authorization: Bearer <key>` 传入。是否申请尚未决定，所以这一项是可选的：
 
 - 两个客户端都从环境变量 `TANSTACK_API_KEY` 取密钥：`.mcp.json` 写成 `Bearer ${TANSTACK_API_KEY:-}`，`.codex/config.toml` 用 `bearer_token_env_var = "TANSTACK_API_KEY"`。
 - 密钥写在本地 `.env.local`（不入库，变量名见 `.env.example`）。MCP 客户端不会自动读取 `.env.local`，要用 `scripts/with-agent-env.sh claude` 或 `scripts/with-agent-env.sh codex` 启动：脚本只从 `.env.local` 取出 `TANSTACK_API_KEY` 注入环境，不加载其他变量（例如开发用模型密钥）。也可以直接在自己的 shell 里 `export TANSTACK_API_KEY=...`。
