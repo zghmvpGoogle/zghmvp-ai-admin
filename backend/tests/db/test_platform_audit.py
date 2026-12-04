@@ -125,7 +125,6 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
                         {
                             "actor_type": AuditActorType.CLI,
                             "actor_account_id": None,
-                            "actor_description": "ops",
                             "reason": None,
                         },
                         {"username": "root_admin", "email": "root@example.com", "os_user": "ops"},
@@ -142,7 +141,6 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
                         {
                             "actor_type": AuditActorType.CLI,
                             "actor_account_id": None,
-                            "actor_description": "ops / 运维张三",
                             "reason": "管理员忘记密码",
                         },
                         {"revoked_session_count": 2, "source": "cli", "os_user": "ops", "operator": "运维张三"},
@@ -184,6 +182,13 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
                     assert persisted.request_id is None
                     assert persisted.client_ip is None
                     assert persisted.occurred_at is not None
+                    if action is AuditAction.PLATFORM_ADMIN_CREATED:
+                        assert persisted.actor_description == "os_user=ops"
+                    elif (
+                        action is AuditAction.PLATFORM_ADMIN_PASSWORD_RESET
+                        and persisted.actor_type is AuditActorType.CLI
+                    ):
+                        assert persisted.actor_description == "os_user=ops, operator=运维张三"
         finally:
             await engine.dispose()
 
@@ -232,11 +237,10 @@ def test_audit_writer_reads_only_http_context_and_forbids_override_params(
                 assert row.request_id == custom_req_id
                 assert row.client_ip == "testclient"
 
-                # CLI 调用（非 HTTP 上下文）两列必须为 None
+                # CLI 调用（非 HTTP 上下文）两列必须为 None，且 actor_description 由已校验字段自动生成
                 cli_row = await record_platform_audit(
                     session,
                     actor_type=AuditActorType.CLI,
-                    actor_description="ops",
                     action=AuditAction.PLATFORM_ADMIN_CREATED,
                     target_type="platform_admin",
                     outcome=AuditOutcome.ALLOWED,
@@ -245,6 +249,7 @@ def test_audit_writer_reads_only_http_context_and_forbids_override_params(
                 await session.commit()
                 persisted_cli = await session.get(PlatformAuditLog, cli_row.id)
                 assert persisted_cli is not None
+                assert persisted_cli.actor_description == "os_user=ops"
                 assert persisted_cli.request_id is None
                 assert persisted_cli.client_ip is None
 
@@ -307,7 +312,6 @@ def test_audit_writer_rejects_non_whitelisted_detail_keys_fail_fast(
                         session,
                         actor_type=actor_type,
                         actor_account_id=account_id,
-                        actor_description="ops" if actor_type is AuditActorType.CLI else None,
                         action=action,
                         target_type="session",
                         outcome=AuditOutcome.ALLOWED,
@@ -392,7 +396,6 @@ def test_audit_writer_enforces_action_actor_and_required_field_contracts(platfor
                     await record_platform_audit(
                         session,
                         actor_type=AuditActorType.CLI,
-                        actor_description="ops / 运维张三",
                         action=AuditAction.PLATFORM_ADMIN_PASSWORD_RESET,
                         target_type="platform_admin",
                         outcome=AuditOutcome.ALLOWED,
@@ -404,7 +407,6 @@ def test_audit_writer_enforces_action_actor_and_required_field_contracts(platfor
                     await record_platform_audit(
                         session,
                         actor_type=AuditActorType.CLI,
-                        actor_description="ops",
                         action=AuditAction.PLATFORM_ADMIN_PASSWORD_RESET,
                         target_type="platform_admin",
                         outcome=AuditOutcome.ALLOWED,
@@ -417,7 +419,6 @@ def test_audit_writer_enforces_action_actor_and_required_field_contracts(platfor
                     await record_platform_audit(
                         session,
                         actor_type=AuditActorType.CLI,
-                        actor_description="运维张三",
                         action=AuditAction.PLATFORM_ADMIN_PASSWORD_RESET,
                         target_type="platform_admin",
                         outcome=AuditOutcome.ALLOWED,
@@ -430,23 +431,76 @@ def test_audit_writer_enforces_action_actor_and_required_field_contracts(platfor
                     await record_platform_audit(
                         session,
                         actor_type=AuditActorType.CLI,
-                        actor_description="ops",
                         action=AuditAction.PLATFORM_ADMIN_CREATED,
                         target_type="platform_admin",
                         outcome=AuditOutcome.ALLOWED,
                         detail={"username": "admin1"},
                     )
 
-                # CLI 创建管理员缺 actor_description 拒写
+                # CLI 显式传入矛盾的 actor_description 拒写（创建与重置）
                 with pytest.raises(ValueError, match="actor_description"):
                     await record_platform_audit(
                         session,
                         actor_type=AuditActorType.CLI,
+                        actor_description="定时任务",
                         action=AuditAction.PLATFORM_ADMIN_CREATED,
                         target_type="platform_admin",
                         outcome=AuditOutcome.ALLOWED,
                         detail={"os_user": "ops"},
                     )
+                with pytest.raises(ValueError, match="actor_description"):
+                    await record_platform_audit(
+                        session,
+                        actor_type=AuditActorType.CLI,
+                        actor_description="定时任务",
+                        action=AuditAction.PLATFORM_ADMIN_PASSWORD_RESET,
+                        target_type="platform_admin",
+                        outcome=AuditOutcome.ALLOWED,
+                        reason="忘记密码",
+                        detail={"os_user": "ops", "operator": "运维张三"},
+                    )
+
+                # login_failed / login_locked 未知账号归因收紧
+                for login_action, denied_code in (
+                    (AuditAction.SESSION_LOGIN_FAILED, "AUTH_INVALID_CREDENTIALS"),
+                    (AuditAction.SESSION_LOGIN_LOCKED, "RATE_LIMITED"),
+                ):
+                    # 已知账号（account_exists=True）缺 actor_account_id 拒写
+                    with pytest.raises(ValueError, match="actor_account_id"):
+                        await record_platform_audit(
+                            session,
+                            actor_type=AuditActorType.ACCOUNT,
+                            actor_account_id=None,
+                            action=login_action,
+                            target_type="login_identifier",
+                            outcome=AuditOutcome.DENIED,
+                            denied_reason=denied_code,
+                            detail={"account_exists": True, "failure_count": 1},
+                        )
+                    # 未明确标记未知账号（缺 account_exists）缺 actor_account_id 拒写
+                    with pytest.raises(ValueError, match="actor_account_id"):
+                        await record_platform_audit(
+                            session,
+                            actor_type=AuditActorType.ACCOUNT,
+                            actor_account_id=None,
+                            action=login_action,
+                            target_type="login_identifier",
+                            outcome=AuditOutcome.DENIED,
+                            denied_reason=denied_code,
+                            detail={"failure_count": 1},
+                        )
+                    # 标记未知账号（account_exists=False）却携带 actor_account_id 拒写
+                    with pytest.raises(ValueError, match="actor_account_id"):
+                        await record_platform_audit(
+                            session,
+                            actor_type=AuditActorType.ACCOUNT,
+                            actor_account_id=account_id,
+                            action=login_action,
+                            target_type="login_identifier",
+                            outcome=AuditOutcome.DENIED,
+                            denied_reason=denied_code,
+                            detail={"account_exists": False, "failure_count": 1},
+                        )
 
                 # SYSTEM 携带 actor_account_id 拒写
                 with pytest.raises(ValueError, match="actor_account_id"):

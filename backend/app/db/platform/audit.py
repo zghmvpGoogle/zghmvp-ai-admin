@@ -273,8 +273,21 @@ async def record_platform_audit(
         allowed = "、".join(sorted(item.value for item in policy.allowed_actor_types))
         raise ValueError(f"平台审计动作 {action.value} 仅允许执行者类型 {allowed}，收到 {actor_type.value}")
 
+    validated_detail = _validate_detail(action, detail)
+
     if actor_type is AuditActorType.ACCOUNT:
-        if not policy.allow_empty_account_id and actor_account_id is None:
+        if policy.allow_empty_account_id:
+            is_unknown_account = validated_detail.get("account_exists") is False
+            if is_unknown_account and actor_account_id is not None:
+                raise ValueError(
+                    f"平台审计动作 {action.value} 标记未知账号（account_exists=False）时不得填写 actor_account_id"
+                )
+            if not is_unknown_account and actor_account_id is None:
+                raise ValueError(
+                    f"平台审计动作 {action.value} 未明确标记未知账号（account_exists=False）时"
+                    "必须提供非空 actor_account_id"
+                )
+        elif actor_account_id is None:
             raise ValueError(f"平台审计动作 {action.value} 必须提供非空 actor_account_id")
     elif actor_account_id is not None:
         raise ValueError(f"执行者类型为 {actor_type.value} 时不得填写 actor_account_id")
@@ -288,17 +301,26 @@ async def record_platform_audit(
     if outcome is AuditOutcome.ALLOWED and clean_denied_reason:
         raise ValueError("允许结果（allowed）不得填写 denied_reason")
 
-    validated_detail = _validate_detail(action, detail)
-
     if actor_type is AuditActorType.CLI:
-        if not clean_actor_desc:
-            raise ValueError("服务器命令审计必须提供非空 actor_description（操作系统用户与执行人）")
         if policy.cli_requires_reason and not clean_reason:
             raise ValueError(f"服务器命令执行 {action.value} 必须提供非空 reason")
+        cli_fields: dict[str, str] = {}
         for required_key in sorted(policy.cli_required_detail_keys):
             raw_val = validated_detail.get(required_key)
             if not isinstance(raw_val, str) or not raw_val.strip():
                 raise ValueError(f"服务器命令执行 {action.value} 必须在 detail 中提供非空字符串字段 {required_key}")
+            cli_fields[required_key] = raw_val.strip()
+
+        generated_desc = (
+            f"os_user={cli_fields['os_user']}, operator={cli_fields['operator']}"
+            if "operator" in cli_fields
+            else f"os_user={cli_fields['os_user']}"
+        )
+        if actor_description is not None and clean_actor_desc != generated_desc:
+            raise ValueError(
+                f"服务器命令执行 {action.value} 的 actor_description 与已校验字段矛盾，期望 {generated_desc!r}"
+            )
+        clean_actor_desc = generated_desc
 
     normalized_target_id = str(target_id) if isinstance(target_id, UUID) else target_id
 
