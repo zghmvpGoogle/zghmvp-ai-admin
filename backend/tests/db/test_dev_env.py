@@ -10,13 +10,14 @@ import pwd
 import re
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from urllib.parse import quote
 from uuid import uuid4
@@ -88,101 +89,148 @@ def _find_local_pg18_bin_dir() -> Path | None:
     return None
 
 
+def _assert_ephemeral_pg18_requires_password(*, user: str, port: int, valid_url: str) -> None:
+    """确认临时 PG 18 TCP 实例版本为 18 且拒绝无口令与错误口令连接。"""
+    with psycopg.connect(_to_psycopg_dsn(valid_url), autocommit=True) as conn:
+        ver_num = conn.execute("SHOW server_version_num").fetchone()
+        assert ver_num is not None
+        assert int(ver_num[0]) // 10000 == 18
+
+    no_pwd_dsn = f"postgresql://{user}@127.0.0.1:{port}/postgres"
+    wrong_pwd_dsn = f"postgresql://{user}:wrong_{secrets.token_hex(8)}@127.0.0.1:{port}/postgres"
+    with pytest.raises(psycopg.OperationalError):
+        psycopg.connect(no_pwd_dsn, autocommit=True).close()
+    with pytest.raises(psycopg.OperationalError):
+        psycopg.connect(wrong_pwd_dsn, autocommit=True).close()
+
+
+def _stop_local_pg18_reliably(pg_ctl_bin: Path, data_dir: Path, pg_env: dict[str, str]) -> None:
+    """可靠停止临时本地 PG 18 实例；若 pg_ctl 未能退出则按 postmaster.pid 强制终止，绝不遗留存活进程。"""
+    subprocess.run(
+        [str(pg_ctl_bin), "-D", str(data_dir), "-m", "immediate", "stop"],
+        env=pg_env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    pid_file = data_dir / "postmaster.pid"
+    if not pid_file.is_file():
+        return
+    with suppress(OSError, ValueError):
+        pid = int(pid_file.read_text(encoding="utf-8").splitlines()[0].strip())
+        if pid > 0:
+            os.kill(pid, signal.SIGKILL)
+
+
 @contextmanager
 def _ephemeral_second_pg18_instance(tmp_path: Path) -> Generator[tuple[str, int]]:
-    """启动第二个真实 PostgreSQL 18 临时实例（优先本机 initdb/pg_ctl，其次 Docker postgres:18），退出时彻底停止清理。"""
+    """启动第二个强制 scram-sha-256 认证的真实 PG 18 临时实例（优先 initdb/pg_ctl，其次 Docker），退出时彻底停止。"""
     port = _pick_free_local_port()
-    user = "pg18_inst_b"
+    user = f"pg18_b_{uuid4().hex[:8]}"
+    ephemeral_pwd = f"Pg18B#{secrets.token_urlsafe(18)}"
     pg18_bin = _find_local_pg18_bin_dir()
 
     if pg18_bin is not None and os.geteuid() != 0:
         data_dir = tmp_path / "pg18_b_data"
         log_file = tmp_path / "pg18_b.log"
+        pw_file = tmp_path / f".pg18_b_pw_{uuid4().hex}"
         pg_env = {**os.environ, "LC_ALL": "C"}
-        subprocess.run(
-            [
-                str(pg18_bin / "initdb"),
-                "-D",
-                str(data_dir),
-                "-U",
-                user,
-                "--auth=trust",
-                "--encoding=UTF8",
-                "--locale=C",
-            ],
-            env=pg_env,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        subprocess.run(
-            [
-                str(pg18_bin / "pg_ctl"),
-                "-D",
-                str(data_dir),
-                "-l",
-                str(log_file),
-                "-o",
-                f"-h 127.0.0.1 -p {port} -c unix_socket_directories=''",
-                "start",
-            ],
-            env=pg_env,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        inst_b_url = f"postgresql+psycopg://{user}@127.0.0.1:{port}/postgres"
+
+        fd = os.open(pw_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
-            with psycopg.connect(_to_psycopg_dsn(inst_b_url), autocommit=True) as conn:
-                ver_num = conn.execute("SHOW server_version_num").fetchone()
-                assert ver_num is not None
-                assert int(ver_num[0]) // 10000 == 18
-            yield inst_b_url, port
-        finally:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(f"{ephemeral_pwd}\n")
+                fh.flush()
             subprocess.run(
-                [str(pg18_bin / "pg_ctl"), "-D", str(data_dir), "-m", "immediate", "stop"],
+                [
+                    str(pg18_bin / "initdb"),
+                    "-D",
+                    str(data_dir),
+                    "-U",
+                    user,
+                    f"--pwfile={pw_file}",
+                    "--auth=scram-sha-256",
+                    "--encoding=UTF8",
+                    "--locale=C",
+                ],
                 env=pg_env,
-                check=False,
+                check=True,
                 capture_output=True,
                 text=True,
             )
+        finally:
+            with suppress(FileNotFoundError):
+                pw_file.unlink()
+        assert not pw_file.exists()
+
+        # 核验 pg_hba.conf 严禁存在任何 trust 认证行，仅允许 scram-sha-256
+        hba_lines = [
+            line.strip()
+            for line in (data_dir / "pg_hba.conf").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        assert hba_lines
+        for line in hba_lines:
+            auth_method = line.split()[-1]
+            assert auth_method == "scram-sha-256", f"pg_hba.conf 出现非 scram-sha-256 认证行：{line}"
+
+        inst_b_url = f"postgresql+psycopg://{user}:{quote(ephemeral_pwd, safe='')}@127.0.0.1:{port}/postgres"
+        try:
+            subprocess.run(
+                [
+                    str(pg18_bin / "pg_ctl"),
+                    "-D",
+                    str(data_dir),
+                    "-l",
+                    str(log_file),
+                    "-o",
+                    f"-h 127.0.0.1 -p {port} -c unix_socket_directories=''",
+                    "start",
+                ],
+                env=pg_env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            _assert_ephemeral_pg18_requires_password(user=user, port=port, valid_url=inst_b_url)
+            yield inst_b_url, port
+        finally:
+            _stop_local_pg18_reliably(pg18_bin / "pg_ctl", data_dir, pg_env)
         return
 
     docker_bin = shutil.which("docker")
     if docker_bin is None:
         raise RuntimeError("未找到可用的 PostgreSQL 18 双实例启动工具（initdb/pg_ctl 或 docker）")
 
-    container_pwd = f"Pg18B#{secrets.token_urlsafe(10)}"
     container_name = f"test-dev-env-pg18-{uuid4().hex[:10]}"
-    subprocess.run(
-        [
-            docker_bin,
-            "run",
-            "-d",
-            "--rm",
-            "--name",
-            container_name,
-            "-e",
-            f"POSTGRES_USER={user}",
-            "-e",
-            f"POSTGRES_PASSWORD={container_pwd}",
-            "-p",
-            f"127.0.0.1:{port}:5432",
-            "postgres:18",
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    inst_b_url = f"postgresql+psycopg://{user}:{quote(container_pwd, safe='')}@127.0.0.1:{port}/postgres"
+    inst_b_url = f"postgresql+psycopg://{user}:{quote(ephemeral_pwd, safe='')}@127.0.0.1:{port}/postgres"
     try:
+        subprocess.run(
+            [
+                docker_bin,
+                "run",
+                "-d",
+                "--rm",
+                "--name",
+                container_name,
+                "-e",
+                f"POSTGRES_USER={user}",
+                "-e",
+                f"POSTGRES_PASSWORD={ephemeral_pwd}",
+                "-e",
+                "POSTGRES_INITDB_ARGS=--auth=scram-sha-256",
+                "-p",
+                f"127.0.0.1:{port}:5432",
+                "postgres:18",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
         deadline = time.monotonic() + 30.0
         while True:
             try:
-                with psycopg.connect(_to_psycopg_dsn(inst_b_url), autocommit=True) as conn:
-                    ver_num = conn.execute("SHOW server_version_num").fetchone()
-                    assert ver_num is not None
-                    assert int(ver_num[0]) // 10000 == 18
+                _assert_ephemeral_pg18_requires_password(user=user, port=port, valid_url=inst_b_url)
                 break
             except psycopg.Error:
                 if time.monotonic() >= deadline:
@@ -1113,8 +1161,29 @@ def test_concurrent_reset_and_foreign_setup_serialized_by_pg_advisory_lock(
                 t2.start()
                 start_barrier.wait(timeout=10)
 
-                # 短暂等待确认经 /other_maint_db 发起的 reset 确已阻塞在 postgres 锁域上（尚未结束）
-                time.sleep(0.15)
+                # 有界轮询 postgres 库的 pg_locks，明确确认两条竞争会话均正等待 holder 在 postgres 库持有的该咨询锁
+                expected_classid = (lock_key >> 32) & 0xFFFFFFFF
+                expected_objid = lock_key & 0xFFFFFFFF
+                wait_deadline = time.monotonic() + 10.0
+                waiting_count = 0
+                while time.monotonic() < wait_deadline:
+                    with holder.cursor() as cur:
+                        cur.execute(
+                            "SELECT COUNT(*) FROM pg_catalog.pg_locks "
+                            "WHERE locktype = 'advisory' "
+                            "  AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = 'postgres') "
+                            "  AND classid = %s::oid "
+                            "  AND objid = %s::oid "
+                            "  AND objsubid = 1 "
+                            "  AND granted = false",
+                            (expected_classid, expected_objid),
+                        )
+                        row = cur.fetchone()
+                        waiting_count = int(row[0]) if row is not None else 0
+                    if waiting_count == 2:
+                        break
+                    time.sleep(0.025)
+                assert waiting_count == 2, f"预期 2 个竞争会话在 postgres 库等待咨询锁，实际等待数：{waiting_count}"
                 assert t1.is_alive()
                 assert t2.is_alive()
 
@@ -1335,6 +1404,9 @@ def test_dual_pg18_instances_same_db_name_rejects_omitted_port_pgport_and_routin
             cur.execute("INSERT INTO _inst_a_sentinel VALUES ('a-intact')")
             cur.execute("SELECT COUNT(*) FROM platform_accounts")
             assert cur.fetchone() == (1,)
+            cur.execute("SELECT version_num FROM alembic_version ORDER BY version_num")
+            before_versions_a = [row[0] for row in cur.fetchall()]
+            assert before_versions_a
 
         # 2. 实例 B 建立同名库（写入哨兵表、无迁移无账号；即便带上相同注释也不应被跨实例触碰）
         _, comment_a = _read_database_comment(inst_a_admin, same_db_name)
@@ -1420,6 +1492,9 @@ def test_dual_pg18_instances_same_db_name_rejects_omitted_port_pgport_and_routin
             assert cur.fetchall() == [("a-intact",)]
             cur.execute("SELECT COUNT(*) FROM platform_accounts")
             assert cur.fetchone() == (1,)
+            cur.execute("SELECT version_num FROM alembic_version ORDER BY version_num")
+            after_versions_a = [row[0] for row in cur.fetchall()]
+            assert after_versions_a == before_versions_a
 
         with psycopg.connect(_to_psycopg_dsn(inst_b_db_url), autocommit=True) as conn_b, conn_b.cursor() as cur:
             cur.execute("SELECT val FROM _inst_b_sentinel")
