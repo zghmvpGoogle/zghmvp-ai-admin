@@ -38,12 +38,12 @@ frontend/src/themes/brand/
 ├── variables.css             # brand-light 与 brand-dark 完整 OKLCH 令牌集（含计算令牌与图表色板）
 └── components/
     ├── index.css             # 组件覆写汇总
-    ├── button.css            # Button / ToggleButton：32px 高度、6px 圆角、主按钮轻阴影、描边次按钮、AA 实心危险按钮
+    ├── button.css            # Button / ToggleButton / ButtonGroup / ToggleButtonGroup：32px 高度、6px 圆角（sm 4px / 内接角 0px）、主按钮轻阴影、描边次按钮、AA 实心危险按钮
     ├── card.css              # Card：8px 圆角、1px separator 细边、重申 secondary/tertiary/transparent 变体
     ├── chip.css              # Chip / Tag：4px 微圆角、AntD 5 浅底细边语义色
     ├── field.css             # Input / TextArea / InputGroup / Select / SearchField / NumberField / Checkbox：32px 高度、6px 输入框圆角、4px 复选框圆角
     ├── overlay.css           # Popover / Select / Dropdown / ComboBox / Autocomplete / Modal / AlertDialog / Drawer / Tooltip / Toast / Alert / MenuItem / ListBoxItem：收敛至 6px/8px 微圆角
-    └── navigation.css        # Pagination / Tabs / Table：6px 分页块与选中框、6px 标签页、44px 标准表行与 8px 表格白卡
+    └── navigation.css        # Pagination / Tabs / Table：6px 分页块与选中框、6px 标签页、44px 标准表行、8px 表格白卡与 selected / drop-target 独立状态底色
 ```
 
 ### 根节点激活方式
@@ -89,8 +89,8 @@ frontend/src/themes/brand/
 | 浮层表面 | `bg-overlay` | `--overlay` | `oklch(1 0 0)` (`#FFFFFF`) | `oklch(0.2393 0 0)` (`#1F1F1F`) | Modal、Popover、Dropdown、Select 列表、Tooltip |
 | 遮罩层 | `bg-backdrop` | `--backdrop` | `oklch(0 0 0 / 0.45)` | `oklch(0 0 0 / 0.6)` | Modal / AlertDialog / Drawer 背景遮罩 |
 | 中性填充 | `bg-default` | `--default` | `oklch(0.9551 0 0)` (`#F0F0F0`) | `oklch(0.2686 0 0)` (`#262626`) | 悬停底色、Tabs 轨道、中性控件背景 |
-| 控件边框 | `border-border` | `--border` / `--field-border` | `oklch(0.8853 0 0)` (`#D9D9D9`) | `oklch(0.3791 0 0)` (`#424242`) | 输入框、选择框、描边按钮、中性 Tag 边框 |
-| 分隔线 | `border-separator` | `--separator` | `oklch(0.9551 0 0)` (`#F0F0F0`) | `oklch(0.2686 0 0)` (`#262626`) | 卡片外框细边、表格行分隔线、表头列间竖线 |
+| 控件边框 | `border-border` | `--border` / `--field-border` | `oklch(0.64 0 0)` (`#8C8C8C`) | `oklch(0.53 0 0)` (`#6C6C6C`) | 输入框、选择框、复选框、描边按钮、中性 Tag 边框（满足 WCAG 1.4.11：亮 3.36:1 / 暗 3.49:1） |
+| 分隔线 | `border-separator` | `--separator` | `oklch(0.9551 0 0)` (`#F0F0F0`) | `oklch(0.2686 0 0)` (`#262626`) | 装饰性卡片外框细边、表格行分隔线、表头列间竖线 |
 
 ### 3.2 品牌极客蓝与状态语义色
 
@@ -103,7 +103,7 @@ frontend/src/themes/brand/
 | 成功（软态） | `bg-success-soft text-success-soft-foreground` | `--success-soft` / `--success-soft-foreground` | `oklch(0.9884 0.0254 128.75)` (`#F6FFED`) / `oklch(0.5022 0.1597 140.04)` (`#237804`) | `oklch(0.2385 0.0362 138.53)` (`#162312`) / `oklch(0.7739 0.2017 136.45)` (`#73D13D`) | 成功 Tag、状态文字（亮 5.44:1 / 暗 8.51:1） |
 | 警告（实色） | `bg-warning text-warning-foreground` | `--warning` / `--warning-foreground` | `oklch(0.8016 0.1651 76)` (`#FAAD14`) / `var(--eclipse)` | `oklch(0.7201 0.147 76.41)` (`#D89614`) / `var(--eclipse)` | 告警圆点、注意图标 |
 | 警告（软态） | `bg-warning-soft text-warning-soft-foreground` | `--warning-soft` / `--warning-soft-foreground` | `oklch(0.9856 0.0278 98.05)` (`#FFFBE6`) / `oklch(0.526 0.119 64.01)` (`#995900`) | `oklch(0.255 0.0311 78.43)` (`#2B2111`) / `oklch(0.8537 0.1572 84.13)` (`#FFC53D`) | 警告 Tag、告警说明文字（亮 5.34:1 / 暗 10.02:1） |
-| 危险（实色） | `bg-danger text-danger-foreground` | `--danger` / `--danger-foreground` | `oklch(0.6732 0.2143 24.47)` (`#FF4D4F`) / `var(--snow)` | `oklch(0.6055 0.1887 24.1)` (`#DC4446`) / `var(--snow)` | 错误圆点、表单校验框；实心危险按钮自动读取 AA 校准色 `--brand-danger-solid`（亮 4.85:1 / 暗 4.85:1） |
+| 危险（实色） | `bg-danger text-danger-foreground` | `--danger` / `--danger-foreground` | `oklch(0.56 0.215 25.5)` (`#D61B28`) / `var(--snow)` | `oklch(0.7 0.185 24)` (`#FC6663`) / `var(--eclipse)` | 错误文案（`FieldError` / 无效 `Label`）、实心 danger `Chip` 与校验框（亮 5.20:1 / 5.07:1；暗 6.34:1 / 6.48:1）；实心危险按钮读取 `--brand-danger-solid` + `--snow`（亮 5.07:1 / 暗 4.85:1） |
 | 危险（软态） | `bg-danger-soft text-danger-soft-foreground` | `--danger-soft` / `--danger-soft-foreground` | `oklch(0.9708 0.0143 28.01)` (`#FFF2F0`) / `oklch(0.5434 0.2132 25.86)` (`#CF1322`) | `oklch(0.2189 0.0398 12.97)` (`#2A1215`) / `oklch(0.7309 0.1655 23.3)` (`#FF7875`) | 危险 Tag、错误提示文案（亮 5.10:1 / 暗 6.85:1） |
 
 ### 3.3 品牌扩展语义令牌（`utilities.css` 已映射为 Tailwind 工具类）
@@ -200,7 +200,7 @@ frontend/src/themes/brand/
 
 1. **工具栏**：左侧「表格标题 + 总记录数（`tabular-nums`）」，右侧「主操作按钮 + 次操作按钮 + 刷新 / 密度切换 / 列设置三联图标按钮」；存在批量勾选时，在工具栏下方展示 `bg-accent-soft` + `border-accent-border` 批量操作提示条。
 2. **表头**：`bg-surface-secondary`（亮 `#FAFAFA` / 暗 `#1F1F1F`），`13px font-semibold text-foreground`，列间保留 **`1px × 16px` 经典细竖线**（HeroUI `.table__column::after` 已内置，自建 TanStack Table 同样保留）。
-3. **表行与单元格**：标准行高 `44px`，行底 `1px border-separator`，悬停 `bg-surface-secondary`；状态列使用 **`6px` 实心圆点（`rounded-full`）+ 状态文案**；脱敏策略/角色/权限标签使用 **`4px` 微圆角 `<Chip variant="soft">`**；操作列使用 `text-link` 行内文字链接。
+3. **表行与单元格**：标准行高 `44px`，行底 `1px border-separator`，普通行悬停 `bg-surface-secondary`（不覆盖选中行 `bg-accent-soft` 与拖放目标 `bg-accent-soft-hover` 状态底色）；状态列使用 **`6px` 实心圆点（`rounded-full`）+ 状态文案**；脱敏策略/角色/权限标签使用 **`4px` 微圆角 `<Chip variant="soft">`**；操作列使用 `text-link` 行内文字链接。
 4. **分页器**：位于表格白卡底部，完整展示「共 N 条」、每页条数选择器、页码块（`32px`、`6px` 圆角，当前页 `border-accent text-link bg-surface`）与快速跳转；全部列表默认服务端分页。
 
 ---

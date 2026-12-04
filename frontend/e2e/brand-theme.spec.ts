@@ -1,12 +1,46 @@
 /// <reference lib="dom" />
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
-test.describe('极客蓝混合品牌主题运行时计算样式校验', () => {
-  test('brand-light 与 brand-dark 令牌与组件微圆角生效且控制台零报错', async ({ page }) => {
+const HARNESS_URL = '/e2e/brand-theme-harness.html'
+
+interface RadiusCorners {
+  topLeft: string
+  topRight: string
+  bottomRight: string
+  bottomLeft: string
+}
+
+async function readCorners(page: Page, testId: string): Promise<RadiusCorners> {
+  return page.evaluate((id) => {
+    const el = document.querySelector(`[data-testid="${id}"]`)
+    if (!el) throw new Error(`未找到测试节点: ${id}`)
+    const style = getComputedStyle(el)
+    return {
+      topLeft: style.borderTopLeftRadius,
+      topRight: style.borderTopRightRadius,
+      bottomRight: style.borderBottomRightRadius,
+      bottomLeft: style.borderBottomLeftRadius,
+    }
+  }, testId)
+}
+
+async function tabToElement(page: Page, testId: string, maxTabs = 25): Promise<void> {
+  for (let i = 0; i < maxTabs; i += 1) {
+    await page.keyboard.press('Tab')
+    const matched = await page.evaluate((id) => document.activeElement?.getAttribute('data-testid') === id, testId)
+    if (matched) return
+  }
+  throw new Error(`键盘 Tab 未能在 ${String(maxTabs)} 次内聚焦至 ${testId}`)
+}
+
+test.describe('极客蓝混合品牌主题运行时计算样式与交互回归', () => {
+  test('独立夹具在 brand-light 与 brand-dark 下令牌、对比色、微圆角、表格状态、焦点环与 Portal 弹层全部生效', async ({
+    page,
+  }) => {
     const consoleErrors: string[] = []
     const pageErrors: string[] = []
 
-    // 关闭过渡动画以即时读取切主题后的稳态计算样式
+    // 关闭过渡动画以即时读取稳态计算样式
     await page.emulateMedia({ reducedMotion: 'reduce' })
 
     page.on('console', (msg) => {
@@ -18,19 +52,31 @@ test.describe('极客蓝混合品牌主题运行时计算样式校验', () => {
       pageErrors.push(err.message)
     })
 
-    await page.goto('/')
+    await page.goto(HARNESS_URL)
     await expect(page.getByTestId('brand-surface-card')).toBeVisible()
+    await expect(page.getByTestId('brand-field-error')).toBeVisible()
 
     const readSnapshot = () =>
       page.evaluate(() => {
         const root = document.documentElement
         const rootStyle = getComputedStyle(root)
         const bodyStyle = getComputedStyle(document.body)
-        const card = document.querySelector('[data-testid="brand-surface-card"]')
-        const primaryBtn = document.querySelector('[data-testid="brand-primary-button"]')
-        const outlineBtn = document.querySelector('[data-testid="brand-outline-button"]')
-        const chip = document.querySelector('[data-testid="brand-status-chip"]')
-        const input = document.querySelector('[data-testid="brand-field-input"]')
+
+        const styleOf = (testId: string) => {
+          const el = document.querySelector(`[data-testid="${testId}"]`)
+          if (!el) throw new Error(`缺少测试元素: ${testId}`)
+          return getComputedStyle(el)
+        }
+
+        const card = styleOf('brand-surface-card')
+        const primaryBtn = styleOf('brand-primary-button')
+        const outlineBtn = styleOf('brand-outline-button')
+        const dangerBtn = styleOf('brand-danger-button')
+        const chip = styleOf('brand-status-chip')
+        const dangerSolidChip = styleOf('brand-danger-solid-chip')
+        const input = styleOf('brand-field-input')
+        const invalidLabel = styleOf('brand-invalid-label')
+        const fieldError = styleOf('brand-field-error')
 
         return {
           theme: root.getAttribute('data-theme'),
@@ -38,33 +84,44 @@ test.describe('极客蓝混合品牌主题运行时计算样式校验', () => {
           backgroundVar: rootStyle.getPropertyValue('--background').trim(),
           surfaceVar: rootStyle.getPropertyValue('--surface').trim(),
           accentVar: rootStyle.getPropertyValue('--accent').trim(),
+          dangerVar: rootStyle.getPropertyValue('--danger').trim(),
+          borderVar: rootStyle.getPropertyValue('--border').trim(),
+          fieldBorderVar: rootStyle.getPropertyValue('--field-border').trim(),
           radiusVar: rootStyle.getPropertyValue('--radius').trim(),
           fieldRadiusVar: rootStyle.getPropertyValue('--field-radius').trim(),
           fieldBorderWidthVar: rootStyle.getPropertyValue('--field-border-width').trim(),
           surfaceShadowVar: rootStyle.getPropertyValue('--surface-shadow').trim(),
           bodyBg: bodyStyle.backgroundColor,
           bodyColor: bodyStyle.color,
-          cardBg: card ? getComputedStyle(card).backgroundColor : '',
-          cardRadius: card ? getComputedStyle(card).borderRadius : '',
-          cardBorderColor: card ? getComputedStyle(card).borderTopColor : '',
-          primaryBtnBg: primaryBtn ? getComputedStyle(primaryBtn).backgroundColor : '',
-          primaryBtnRadius: primaryBtn ? getComputedStyle(primaryBtn).borderRadius : '',
-          primaryBtnHeight: primaryBtn ? getComputedStyle(primaryBtn).height : '',
-          outlineBtnBg: outlineBtn ? getComputedStyle(outlineBtn).backgroundColor : '',
-          outlineBtnRadius: outlineBtn ? getComputedStyle(outlineBtn).borderRadius : '',
-          chipBg: chip ? getComputedStyle(chip).backgroundColor : '',
-          chipColor: chip ? getComputedStyle(chip).color : '',
-          chipRadius: chip ? getComputedStyle(chip).borderRadius : '',
-          inputBg: input ? getComputedStyle(input).backgroundColor : '',
-          inputRadius: input ? getComputedStyle(input).borderRadius : '',
-          inputHeight: input ? getComputedStyle(input).height : '',
-          inputBorderWidth: input ? getComputedStyle(input).borderTopWidth : '',
+          cardBg: card.backgroundColor,
+          cardRadius: card.borderRadius,
+          primaryBtnBg: primaryBtn.backgroundColor,
+          primaryBtnRadius: primaryBtn.borderRadius,
+          primaryBtnHeight: primaryBtn.height,
+          outlineBtnBg: outlineBtn.backgroundColor,
+          outlineBtnRadius: outlineBtn.borderRadius,
+          outlineBtnBorderColor: outlineBtn.borderTopColor,
+          dangerBtnBg: dangerBtn.backgroundColor,
+          dangerBtnColor: dangerBtn.color,
+          chipBg: chip.backgroundColor,
+          chipColor: chip.color,
+          chipRadius: chip.borderRadius,
+          dangerSolidChipBg: dangerSolidChip.backgroundColor,
+          dangerSolidChipColor: dangerSolidChip.color,
+          dangerSolidChipRadius: dangerSolidChip.borderRadius,
+          inputBg: input.backgroundColor,
+          inputRadius: input.borderRadius,
+          inputHeight: input.height,
+          inputBorderWidth: input.borderTopWidth,
+          inputBorderColor: input.borderTopColor,
+          invalidLabelColor: invalidLabel.color,
+          fieldErrorColor: fieldError.color,
+          fieldErrorOpacity: fieldError.opacity,
         }
       })
 
-    // 1. 默认 brand-light 校验
+    // 1. brand-light 基准、danger AA 与静止描边校验
     const light = await readSnapshot()
-
     expect(light.theme).toBe('brand-light')
     expect(light.colorScheme).toBe('light')
     expect(light.backgroundVar).toMatch(/oklch\((0\.9702|97\.02%)\s+0\s+0\)/)
@@ -81,20 +138,192 @@ test.describe('极客蓝混合品牌主题运行时计算样式校验', () => {
     expect(light.primaryBtnHeight).toBe('32px')
     expect(light.outlineBtnBg).toBe('oklch(1 0 0)')
     expect(light.outlineBtnRadius).toBe('6px')
+    expect(light.outlineBtnBorderColor).toBe('oklch(0.64 0 0)')
+    expect(light.dangerBtnBg).toBe('oklch(0.56 0.215 25.5)')
+    expect(light.dangerBtnColor).toBe('oklch(0.9911 0 0)')
     expect(light.chipBg).toBe('oklch(0.9693 0.0144 264.5)')
     expect(light.chipRadius).toBe('4px')
+    expect(light.dangerSolidChipBg).toBe('oklch(0.56 0.215 25.5)')
+    expect(light.dangerSolidChipColor).toBe('oklch(0.9911 0 0)')
+    expect(light.dangerSolidChipRadius).toBe('4px')
     expect(light.inputBg).toBe('oklch(1 0 0)')
     expect(light.inputRadius).toBe('6px')
     expect(light.inputHeight).toBe('32px')
     expect(light.inputBorderWidth).toBe('1px')
+    expect(light.inputBorderColor).toBe('oklch(0.64 0 0)')
+    expect(light.invalidLabelColor).toBe('oklch(0.56 0.215 25.5)')
+    expect(light.fieldErrorColor).toBe('oklch(0.56 0.215 25.5)')
+    expect(light.fieldErrorOpacity).toBe('1')
 
-    // 2. 切换至 brand-dark 并校验全部令牌与组件计算样式同步生效
+    // 2. ButtonGroup & ToggleButtonGroup 微圆角与内接角 0px 校验
+    expect(await readCorners(page, 'brand-bg-h-first')).toEqual({
+      topLeft: '6px',
+      topRight: '0px',
+      bottomRight: '0px',
+      bottomLeft: '6px',
+    })
+    expect(await readCorners(page, 'brand-bg-h-middle')).toEqual({
+      topLeft: '0px',
+      topRight: '0px',
+      bottomRight: '0px',
+      bottomLeft: '0px',
+    })
+    expect(await readCorners(page, 'brand-bg-h-last')).toEqual({
+      topLeft: '0px',
+      topRight: '6px',
+      bottomRight: '6px',
+      bottomLeft: '0px',
+    })
+    expect(await readCorners(page, 'brand-bg-sm-first')).toEqual({
+      topLeft: '4px',
+      topRight: '0px',
+      bottomRight: '0px',
+      bottomLeft: '4px',
+    })
+    expect(await readCorners(page, 'brand-bg-sm-last')).toEqual({
+      topLeft: '0px',
+      topRight: '4px',
+      bottomRight: '4px',
+      bottomLeft: '0px',
+    })
+    expect(await readCorners(page, 'brand-bg-v-first')).toEqual({
+      topLeft: '6px',
+      topRight: '6px',
+      bottomRight: '0px',
+      bottomLeft: '0px',
+    })
+    expect(await readCorners(page, 'brand-bg-v-last')).toEqual({
+      topLeft: '0px',
+      topRight: '0px',
+      bottomRight: '6px',
+      bottomLeft: '6px',
+    })
+    expect(await readCorners(page, 'brand-bg-single')).toEqual({
+      topLeft: '6px',
+      topRight: '6px',
+      bottomRight: '6px',
+      bottomLeft: '6px',
+    })
+    expect(await readCorners(page, 'brand-tbg-first')).toEqual({
+      topLeft: '6px',
+      topRight: '0px',
+      bottomRight: '0px',
+      bottomLeft: '6px',
+    })
+    expect(await readCorners(page, 'brand-tbg-middle')).toEqual({
+      topLeft: '0px',
+      topRight: '0px',
+      bottomRight: '0px',
+      bottomLeft: '0px',
+    })
+    expect(await readCorners(page, 'brand-tbg-last')).toEqual({
+      topLeft: '0px',
+      topRight: '6px',
+      bottomRight: '6px',
+      bottomLeft: '0px',
+    })
+    expect(await readCorners(page, 'brand-tbg-sm-first')).toEqual({
+      topLeft: '4px',
+      topRight: '0px',
+      bottomRight: '0px',
+      bottomLeft: '4px',
+    })
+    expect(await readCorners(page, 'brand-tbg-detached-first')).toEqual({
+      topLeft: '6px',
+      topRight: '6px',
+      bottomRight: '6px',
+      bottomLeft: '6px',
+    })
+
+    // 3. Table selected 行在 hover 时保持选中底色，普通行 hover 展示次级底色
+    const selectedRow = page.getByTestId('brand-table-row-1')
+    const selectedCell = page.getByTestId('brand-table-row-1-cell')
+    const normalRow = page.getByTestId('brand-table-row-2')
+    const normalCell = page.getByTestId('brand-table-row-2-cell')
+
+    await expect(selectedRow).toHaveAttribute('data-selected', 'true')
+    const lightSelectedBg = await selectedCell.evaluate((el) => getComputedStyle(el).backgroundColor)
+    expect(lightSelectedBg).toBe('oklch(0.9693 0.0144 264.5)')
+
+    await selectedCell.hover()
+    const lightSelectedHoverBg = await selectedCell.evaluate((el) => getComputedStyle(el).backgroundColor)
+    expect(lightSelectedHoverBg).toBe(lightSelectedBg)
+
+    await normalCell.hover()
+    await expect(normalRow).not.toHaveAttribute('data-selected', 'true')
+    const lightNormalHoverBg = await normalCell.evaluate((el) => getComputedStyle(el).backgroundColor)
+    expect(lightNormalHoverBg).toBe('oklch(0.9851 0 0)')
+
+    // 4. 键盘 Tab 聚焦焦点环校验（主按钮与输入框均呈现真实可见焦点环）
+    await tabToElement(page, 'brand-primary-button')
+    const primaryFocusStyle = await page.getByTestId('brand-primary-button').evaluate((el) => {
+      const style = getComputedStyle(el)
+      return {
+        boxShadow: style.boxShadow,
+        outlineStyle: style.outlineStyle,
+        outlineWidth: style.outlineWidth,
+        dataFocusVisible: el.getAttribute('data-focus-visible'),
+      }
+    })
+    expect(primaryFocusStyle.dataFocusVisible).toBe('true')
+    const hasVisiblePrimaryRing =
+      (primaryFocusStyle.boxShadow !== 'none' &&
+        !/^0px 0px 0px 0px (transparent|rgba\(0,\s*0,\s*0,\s*0\))$/.test(primaryFocusStyle.boxShadow)) ||
+      (primaryFocusStyle.outlineStyle !== 'none' && primaryFocusStyle.outlineWidth !== '0px')
+    expect(hasVisiblePrimaryRing, `主按钮焦点环丢失: ${JSON.stringify(primaryFocusStyle)}`).toBe(true)
+
+    await tabToElement(page, 'brand-field-input')
+    const inputFocusStyle = await page.getByTestId('brand-field-input').evaluate((el) => {
+      const style = getComputedStyle(el)
+      return {
+        boxShadow: style.boxShadow,
+        borderColor: style.borderTopColor,
+      }
+    })
+    expect(inputFocusStyle.boxShadow).not.toBe('none')
+    expect(inputFocusStyle.boxShadow).not.toMatch(/^0px 0px 0px 0px (transparent|rgba\(0,\s*0,\s*0,\s*0\))$/)
+    expect(inputFocusStyle.borderColor).toBe('oklch(0.5218 0.2301 266.85)')
+
+    // 5. 真实 Portal 弹层在 brand-light 下挂载于 document.body 且样式正确
+    await page.getByTestId('brand-popover-trigger').click()
+    const popoverContent = page.getByTestId('brand-popover-content')
+    await expect(popoverContent).toBeVisible()
+
+    const readPopoverStyle = () =>
+      popoverContent.evaluate((el) => {
+        const style = getComputedStyle(el)
+        return {
+          inAppRoot: el.closest('#root') !== null,
+          inBody: document.body.contains(el),
+          bg: style.backgroundColor,
+          color: style.color,
+          radius: style.borderRadius,
+        }
+      })
+
+    const lightPopover = await readPopoverStyle()
+    expect(lightPopover.inBody).toBe(true)
+    expect(lightPopover.inAppRoot).toBe(false)
+    expect(lightPopover.bg).toBe('oklch(1 0 0)')
+    expect(lightPopover.color).toBe('oklch(0.18 0 0)')
+    expect(lightPopover.radius).toBe('8px')
+
+    // 6. 切换至 brand-dark 并校验主体控件、表格状态与已挂载 Portal 弹层同步生效
     await page.evaluate(() => {
       document.documentElement.setAttribute('data-theme', 'brand-dark')
     })
 
-    const dark = await readSnapshot()
+    const darkPopover = await readPopoverStyle()
+    expect(darkPopover.inBody).toBe(true)
+    expect(darkPopover.inAppRoot).toBe(false)
+    expect(darkPopover.bg).toBe('oklch(0.2393 0 0)')
+    expect(darkPopover.color).toBe('oklch(0.93 0 0)')
+    expect(darkPopover.radius).toBe('8px')
 
+    await page.keyboard.press('Escape')
+    await expect(popoverContent).not.toBeVisible()
+
+    const dark = await readSnapshot()
     expect(dark.theme).toBe('brand-dark')
     expect(dark.colorScheme).toBe('dark')
     expect(dark.backgroundVar).toMatch(/oklch\((0\.1448|14\.48%)\s+0\s+0\)/)
@@ -111,13 +340,27 @@ test.describe('极客蓝混合品牌主题运行时计算样式校验', () => {
     expect(dark.primaryBtnHeight).toBe('32px')
     expect(dark.outlineBtnBg).toBe('oklch(0.1913 0 0)')
     expect(dark.outlineBtnRadius).toBe('6px')
+    expect(dark.outlineBtnBorderColor).toBe('oklch(0.53 0 0)')
+    expect(dark.dangerBtnBg).toBe('oklch(0.5673 0.1905 24.17)')
+    expect(dark.dangerBtnColor).toBe('oklch(0.9911 0 0)')
     expect(dark.chipBg).toBe('oklch(0.2077 0.038 275.77)')
     expect(dark.chipColor).toBe('oklch(0.7357 0.1357 268.13)')
     expect(dark.chipRadius).toBe('4px')
+    expect(dark.dangerSolidChipBg).toBe('oklch(0.7 0.185 24)')
+    expect(dark.dangerSolidChipColor).toBe('oklch(0.18 0 0)')
+    expect(dark.dangerSolidChipRadius).toBe('4px')
     expect(dark.inputBg).toBe('oklch(0.1913 0 0)')
     expect(dark.inputRadius).toBe('6px')
     expect(dark.inputHeight).toBe('32px')
     expect(dark.inputBorderWidth).toBe('1px')
+    expect(dark.inputBorderColor).toBe('oklch(0.53 0 0)')
+    expect(dark.invalidLabelColor).toBe('oklch(0.7 0.185 24)')
+    expect(dark.fieldErrorColor).toBe('oklch(0.7 0.185 24)')
+
+    // 7. brand-dark 下再次验证 selected 行 hover 保持暗色选中底色
+    await selectedCell.hover()
+    const darkSelectedHoverBg = await selectedCell.evaluate((el) => getComputedStyle(el).backgroundColor)
+    expect(darkSelectedHoverBg).toBe('oklch(0.2077 0.038 275.77)')
 
     expect(consoleErrors).toEqual([])
     expect(pageErrors).toEqual([])

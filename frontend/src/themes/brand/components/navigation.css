@@ -68,9 +68,34 @@
 
 .table__row {
   @media (hover: hover) {
-    &:hover .table__cell,
-    &[data-hovered='true'] .table__cell {
+    &:not([data-selected='true']):not([data-drop-target='true']):hover .table__cell,
+    &[data-hovered='true']:not([data-selected='true']):not([data-drop-target='true']) .table__cell {
       background-color: var(--surface-secondary);
     }
+  }
+
+  &[data-selected='true'] .table__cell {
+    background-color: var(--accent-soft);
+  }
+
+  &[data-drop-target='true'] .table__cell {
+    background-color: var(--accent-soft-hover);
+  }
+}
+
+.table-root--secondary .table__row {
+  @media (hover: hover) {
+    &:not([data-selected='true']):not([data-drop-target='true']):hover .table__cell,
+    &[data-hovered='true']:not([data-selected='true']):not([data-drop-target='true']) .table__cell {
+      background-color: var(--surface-secondary);
+    }
+  }
+
+  &[data-selected='true'] .table__cell {
+    background-color: var(--accent-soft);
+  }
+
+  &[data-drop-target='true'] .table__cell {
+    background-color: var(--accent-soft-hover);
   }
 }

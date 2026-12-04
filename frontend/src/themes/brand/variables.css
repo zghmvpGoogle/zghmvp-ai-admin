@@ -58,9 +58,11 @@
   --warning-soft-foreground: oklch(0.526 0.119 64.01); /* #995900（对比度 5.34:1） */
   --warning-soft-hover: color-mix(in oklab, var(--warning) 18%, var(--surface));
 
-  --danger: oklch(0.6732 0.2143 24.47); /* #FF4D4F 状态圆点与校验框 */
+  --danger: oklch(
+    0.56 0.215 25.5
+  ); /* #D61B28 错误文案、实心 danger Chip 与校验框（白底 5.20:1 / 浅灰底 4.77:1 / --snow 5.07:1） */
   --danger-foreground: var(--snow);
-  --danger-hover: color-mix(in oklab, var(--danger) 90%, var(--eclipse) 10%);
+  --danger-hover: color-mix(in oklab, var(--danger) 88%, var(--eclipse) 12%);
   --danger-soft: oklch(0.9708 0.0143 28.01); /* #FFF2F0 */
   --danger-soft-foreground: oklch(0.5434 0.2132 25.86); /* #CF1322（对比度 5.10:1） */
   --danger-soft-hover: color-mix(in oklab, var(--danger) 16%, var(--surface));
@@ -69,8 +71,8 @@
   --default-soft-foreground: var(--muted);
   --default-soft-hover: var(--default);
 
-  /* 线条、边框与焦点 */
-  --border: oklch(0.8853 0 0); /* #D9D9D9 控件描边 */
+  /* 线条、边框与焦点（交互控件边框满足 WCAG 1.4.11 ≥ 3:1，装饰分隔线保持柔和） */
+  --border: oklch(0.64 0 0); /* #8C8C8C 交互控件静止态描边（白底 3.36:1 / 浅灰底 3.09:1） */
   --separator: oklch(0.9551 0 0); /* #F0F0F0 卡片细边与表格分隔线 */
   --focus: var(--accent);
   --link: var(--accent); /* 5.85:1 / 白底 */
@@ -121,8 +123,8 @@
   --brand-success-border: oklch(0.8827 0.1314 132.55); /* #B7EB8F */
   --brand-warning-border: oklch(0.9248 0.1095 93.16); /* #FFE58F */
   --brand-danger-border: oklch(0.8884 0.0586 24.81); /* #FFCCC7 */
-  --brand-danger-solid: oklch(0.568 0.205 24); /* 实心危险按钮 AA 校准（与 --snow ≥ 4.85:1） */
-  --brand-danger-solid-hover: oklch(0.5141 0.1796 23.74);
+  --brand-danger-solid: var(--danger); /* 实心危险按钮（与 --snow 对比度 5.07:1） */
+  --brand-danger-solid-hover: oklch(0.505 0.195 25.5);
   --brand-ai-user-bg: oklch(0.9708 0.0137 272.69); /* #F2F5FF */
   --brand-ai-user-border: oklch(0.9167 0.0399 263.66); /* #D6E4FF */
   --brand-button-primary-shadow: 0 2px 0 color-mix(in oklch, var(--accent) 16%, transparent);
@@ -199,8 +201,10 @@
   --warning-soft-foreground: oklch(0.8537 0.1572 84.13); /* #FFC53D（对比度 10.02:1） */
   --warning-soft-hover: color-mix(in oklab, var(--warning) 20%, var(--surface));
 
-  --danger: oklch(0.6055 0.1887 24.1); /* #DC4446 */
-  --danger-foreground: var(--snow);
+  --danger: oklch(
+    0.7 0.185 24
+  ); /* #FC6663 错误文案、实心 danger Chip 与校验框（#141414 6.34:1 / #1F1F1F 5.68:1 / --eclipse 6.48:1） */
+  --danger-foreground: var(--eclipse);
   --danger-hover: color-mix(in oklab, var(--danger) 90%, var(--snow) 10%);
   --danger-soft: oklch(0.2189 0.0398 12.97); /* #2A1215 */
   --danger-soft-foreground: oklch(0.7309 0.1655 23.3); /* #FF7875（对比度 6.85:1） */
@@ -210,8 +214,8 @@
   --default-soft-foreground: var(--muted);
   --default-soft-hover: var(--surface-tertiary);
 
-  /* 线条、边框与焦点 */
-  --border: oklch(0.3791 0 0); /* #424242 */
+  /* 线条、边框与焦点（交互控件边框满足 WCAG 1.4.11 ≥ 3:1，装饰分隔线保持柔和） */
+  --border: oklch(0.53 0 0); /* #6C6C6C 交互控件静止态描边（#141414 3.49:1 / #1F1F1F 3.12:1） */
   --separator: oklch(0.2686 0 0); /* #262626 */
   --focus: var(--accent);
   --link: var(--accent-soft-foreground); /* #85A5FF（对比度 7.74:1 / #141414） */
