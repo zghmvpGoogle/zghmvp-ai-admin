@@ -24,21 +24,36 @@ FIELD_LEVEL_RANK: Final[Mapping[FieldPolicyLevel, int]] = MappingProxyType(
 )
 
 
+def _require_field_policy_level(level: object) -> FieldPolicyLevel:
+    """严格校验枚举实例类型，拒绝裸字符串与异源 StrEnum。"""
+    if not isinstance(level, FieldPolicyLevel):
+        raise ValueError(f"非法字段策略级别：{level!r}，必须为 FieldPolicyLevel 枚举")
+    return level
+
+
 def widest_field_level(levels: Iterable[FieldPolicyLevel]) -> FieldPolicyLevel:
     """同域多角色字段策略取最宽；未声明时默认 hide。"""
-    return max(levels, key=FIELD_LEVEL_RANK.__getitem__, default=FieldPolicyLevel.HIDE)
+    widest = FieldPolicyLevel.HIDE
+    for level in levels:
+        checked = _require_field_policy_level(level)
+        if FIELD_LEVEL_RANK[checked] > FIELD_LEVEL_RANK[widest]:
+            widest = checked
+    return widest
 
 
 def cap_field_level(level: FieldPolicyLevel, cap: FieldPolicyLevel) -> FieldPolicyLevel:
     """将字段级别压制到不超过指定上限。"""
-    return level if FIELD_LEVEL_RANK[level] <= FIELD_LEVEL_RANK[cap] else cap
+    checked_level = _require_field_policy_level(level)
+    checked_cap = _require_field_policy_level(cap)
+    return checked_level if FIELD_LEVEL_RANK[checked_level] <= FIELD_LEVEL_RANK[checked_cap] else checked_cap
 
 
 def field_deny_cap(denied_level: FieldPolicyLevel) -> FieldPolicyLevel:
     """字段拒绝规则对应的最高输出级别：拒 plain -> mask，拒 mask -> hide。"""
-    if denied_level is FieldPolicyLevel.PLAIN:
+    checked = _require_field_policy_level(denied_level)
+    if checked is FieldPolicyLevel.PLAIN:
         return FieldPolicyLevel.MASK
-    if denied_level is FieldPolicyLevel.MASK:
+    if checked is FieldPolicyLevel.MASK:
         return FieldPolicyLevel.HIDE
     raise ValueError("字段拒绝规则仅允许拒绝 plain 或 mask 级别")
 
@@ -50,7 +65,9 @@ def degrade_field_level(level: FieldPolicyLevel, denied_level: FieldPolicyLevel)
 
 def is_field_level_at_least(current: FieldPolicyLevel, required: FieldPolicyLevel) -> bool:
     """判断当前字段级别是否不严于要求级别。"""
-    return FIELD_LEVEL_RANK[current] >= FIELD_LEVEL_RANK[required]
+    checked_current = _require_field_policy_level(current)
+    checked_required = _require_field_policy_level(required)
+    return FIELD_LEVEL_RANK[checked_current] >= FIELD_LEVEL_RANK[checked_required]
 
 
 def mask_phone(value: str) -> str:
@@ -66,6 +83,10 @@ class FieldDescriptor:
     label: str
     allowed_levels: tuple[FieldPolicyLevel, ...]
     mask_fn: FieldMaskFn
+
+    def __post_init__(self) -> None:
+        for level in self.allowed_levels:
+            _require_field_policy_level(level)
 
 
 FIELD_CATALOG: Final[Mapping[str, FieldDescriptor]] = MappingProxyType(
@@ -102,11 +123,18 @@ def apply_field_value(
     *,
     catalog: Mapping[str, FieldDescriptor] = FIELD_CATALOG,
 ) -> str | None:
-    """按字段策略级别处理单个敏感字段值。"""
+    """按字段策略级别处理单个敏感字段值（严格校验枚举并在允许级别内穷尽分派）。"""
+    checked = _require_field_policy_level(level)
     descriptor = get_field_descriptor(field_key, catalog)
-    if level is FieldPolicyLevel.HIDE or value is None:
+    if checked not in descriptor.allowed_levels:
+        raise ValueError(f"字段 {field_key} 不支持策略级别：{checked.value}")
+    if checked is FieldPolicyLevel.HIDE:
         return None
-    return value if level is FieldPolicyLevel.PLAIN else descriptor.mask_fn(value)
+    if checked is FieldPolicyLevel.PLAIN:
+        return value
+    if checked is FieldPolicyLevel.MASK:
+        return None if value is None else descriptor.mask_fn(value)
+    raise ValueError(f"未处理的字段策略级别：{checked!r}")
 
 
 def apply_field_policy_to_record(
@@ -120,11 +148,11 @@ def apply_field_policy_to_record(
     result = dict(record)
     for attr_name, field_key in field_mapping.items():
         get_field_descriptor(field_key, catalog)
+        level = _require_field_policy_level(levels.get(field_key, FieldPolicyLevel.HIDE))
         if attr_name not in result:
             continue
         raw = result[attr_name]
         if raw is not None and not isinstance(raw, str):
             raise TypeError(f"敏感字段 {attr_name}（{field_key}）期望字符串或 None，实际为 {type(raw).__name__}")
-        level = levels.get(field_key, FieldPolicyLevel.HIDE)
         result[attr_name] = apply_field_value(field_key, raw, level, catalog=catalog)
     return result

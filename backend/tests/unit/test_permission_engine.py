@@ -1,25 +1,35 @@
-"""逐域权限判定纯引擎单测与属性测试（无需数据库）。"""
+"""逐域权限判定纯引擎单测、回归测试、性能基准与属性测试（无需数据库）。"""
 
 from __future__ import annotations
 
 import operator
 import random
+import time
 from collections.abc import Sequence
 from dataclasses import fields as dataclass_fields
-from uuid import uuid4
+from enum import StrEnum
+from types import MappingProxyType
+from typing import Any, cast
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.sql.elements import BinaryExpression, BooleanClauseList, False_
 
 from app.auth.field_policy import (
     FIELD_CATALOG,
     FIELD_EMPLOYEE_PHONE,
+    FieldDescriptor,
     FieldPolicyLevel,
     apply_field_value,
+    cap_field_level,
     degrade_field_level,
+    is_field_level_at_least,
+    list_field_descriptors,
     mask_phone,
+    widest_field_level,
 )
 from app.auth.permission_engine import (
     CASBIN_MODEL_PATH,
@@ -35,10 +45,12 @@ from app.auth.permission_engine import (
     RoleAssignment,
     RoleDefinition,
     RoleInheritanceCycleError,
+    _assignment_coverage,
     _ReadOnlyPolicyAdapter,
     build_scope_filter,
     evaluate_effective_grants,
 )
+from app.db.tenant.employees import Employee
 
 PERM_READ = "user:employee:read"
 PERM_EDIT = "user:employee:edit"
@@ -51,6 +63,33 @@ EMPLOYEES_TABLE = sa.table(
     sa.column("id", sa.String),
     sa.column("primary_department_id", sa.String),
 )
+
+
+class _ProbeBase(DeclarativeBase):
+    pass
+
+
+class _ProbeEmployee(_ProbeBase):
+    __tablename__ = "probe_employees"
+
+    id: Mapped[UUID] = mapped_column(sa.Uuid(as_uuid=True), primary_key=True)
+    primary_department_id: Mapped[UUID] = mapped_column(sa.Uuid(as_uuid=True), nullable=False)
+
+
+class _ForeignLevel(StrEnum):
+    PLAIN = "plain"
+    MASK = "mask"
+    HIDE = "hide"
+
+
+class _ForeignScope(StrEnum):
+    DEPARTMENT = "department"
+    SELF = "self"
+
+
+class _ForeignDeny(StrEnum):
+    PERMISSION = "permission"
+    FIELD = "field"
 
 
 def _alpha_departments() -> DepartmentClosure:
@@ -111,7 +150,7 @@ def _compile_pg(expr: sa.ColumnElement[bool]) -> tuple[str, dict[str, object]]:
 
 
 def _eval_sql_expr(expr: sa.ColumnElement[bool], *, dom: str, owner: str) -> bool:
-    """无数据库求值 SQLAlchemy 过滤表达式，用于属性测试核对与 authorize_record 等价性。"""
+    """无数据库求值 SQLAlchemy 过滤表达式，用于属性测试与回归核对与 authorize_record 等价性。"""
     if isinstance(expr, False_):
         return False
     if isinstance(expr, BooleanClauseList):
@@ -204,6 +243,14 @@ def test_golden_matrix_adr_0014_cell_by_cell() -> None:
     assert wangfang.authorize_record(PERM_EXPORT, domain_id="east", owner_employee_id="emp_east") is True
     assert wangfang.field_level(FIELD_EMPLOYEE_PHONE, domain_id="east") is FieldPolicyLevel.PLAIN
 
+    # domain_grant / has_permission_in_domain 正常域与未知域默认全 HIDE
+    assert zhangming.has_permission_in_domain(PERM_EXPORT, "sales_1") is True
+    assert zhangming.has_permission_in_domain(PERM_EXPORT, "sales_2") is False
+    assert zhangming.has_permission_in_domain(PERM_READ, "unknown_dept") is False
+    unknown_grant = zhangming.domain_grant("unknown_dept")
+    assert unknown_grant.permissions == frozenset()
+    assert unknown_grant.field_levels == {FIELD_EMPLOYEE_PHONE: FieldPolicyLevel.HIDE}
+
 
 def test_five_data_scope_coverage_sets_and_uuid_ids() -> None:
     """五种数据范围覆盖集（含 custom_departments 含下级、self 仅本人）及 UUID 键兼容。"""
@@ -254,7 +301,6 @@ def test_five_data_scope_coverage_sets_and_uuid_ids() -> None:
         FieldPolicyLevel.HIDE
     )
 
-    # 校验 UUID 类型可直接驱动引擎（对接 S3A-T4 真实租户库）
     root_id, child_id, role_id, emp_id = uuid4(), uuid4(), uuid4(), uuid4()
     uuid_depts = DepartmentClosure.from_parent_map({root_id: None, child_id: root_id})
     uuid_role = RoleDefinition(
@@ -265,7 +311,7 @@ def test_five_data_scope_coverage_sets_and_uuid_ids() -> None:
 
 
 def test_deny_rules_scoped_unscoped_and_field_degradation_matrix() -> None:
-    """不限域拒绝覆盖全部域与 @self；有域拒绝覆盖下级、不影响兄弟；字段降级全组合。"""
+    """不限域拒绝覆盖全部域与 @self；有域拒绝覆盖下级、不影响兄弟；字段降级与比较全组合。"""
     depts = _alpha_departments()
     roles = (
         RoleDefinition(
@@ -337,7 +383,7 @@ def test_deny_rules_scoped_unscoped_and_field_degradation_matrix() -> None:
             FieldPolicyLevel.HIDE
         )
 
-    # 字段降级全 6 组合 + 非法拒绝 hide
+    # 字段降级全 6 组合 + 级别比较全 9 组合
     assert degrade_field_level(FieldPolicyLevel.PLAIN, FieldPolicyLevel.PLAIN) is FieldPolicyLevel.MASK
     assert degrade_field_level(FieldPolicyLevel.PLAIN, FieldPolicyLevel.MASK) is FieldPolicyLevel.HIDE
     assert degrade_field_level(FieldPolicyLevel.MASK, FieldPolicyLevel.PLAIN) is FieldPolicyLevel.MASK
@@ -347,9 +393,14 @@ def test_deny_rules_scoped_unscoped_and_field_degradation_matrix() -> None:
     with pytest.raises(ValueError, match="仅允许拒绝"):
         degrade_field_level(FieldPolicyLevel.PLAIN, FieldPolicyLevel.HIDE)
 
+    ordered = (FieldPolicyLevel.HIDE, FieldPolicyLevel.MASK, FieldPolicyLevel.PLAIN)
+    for i, cur in enumerate(ordered):
+        for j, req in enumerate(ordered):
+            assert is_field_level_at_least(cur, req) is (i >= j)
 
-def test_plan_ceiling_multilevel_inheritance_and_cycle_detection() -> None:
-    """套餐封顶、多级继承（只继承权限码，不继承数据范围/字段策略）与成环报错。"""
+
+def test_plan_ceiling_multilevel_inheritance_deep_1200_and_cycles() -> None:
+    """套餐封顶、多级继承、1200 层深继承（双序迭代无栈溢出）与尾部成环报错。"""
     depts = _alpha_departments()
     roles = (
         RoleDefinition(
@@ -401,6 +452,105 @@ def test_plan_ceiling_multilevel_inheritance_and_cycle_detection() -> None:
         with pytest.raises(RoleInheritanceCycleError, match="成环"):
             _eval("alice", depts, cyclic_roles, ())
 
+    # 1200 层合法继承链（父在前与子在前两种输入顺序）
+    depth = 1200
+    parent_first = tuple(
+        RoleDefinition(
+            f"r{i}",
+            f"r{i}",
+            frozenset({PERM_READ}) if i == 0 else (frozenset({PERM_EDIT}) if i == depth - 1 else frozenset()),
+            parent_role_id=None if i == 0 else f"r{i - 1}",
+            data_scope_type=DataScopeType.DEPARTMENT,
+        )
+        for i in range(depth)
+    )
+    for ordered_roles in (parent_first, tuple(reversed(parent_first))):
+        deep_grants = _eval("alice", depts, ordered_roles, (RoleAssignment("alice", f"r{depth - 1}", "sales_1"),))
+        assert deep_grants.authorize_record(PERM_READ, domain_id="sales_1", owner_employee_id="bob") is True
+        assert deep_grants.authorize_record(PERM_EDIT, domain_id="sales_1", owner_employee_id="bob") is True
+
+    # 1200 层尾部成环（r0 -> r2）准确抛 InvalidAuthorizationDataError / RoleInheritanceCycleError
+    tail_cyclic = (
+        RoleDefinition("r0", "r0", frozenset({PERM_READ}), parent_role_id="r2"),
+        *parent_first[1:],
+    )
+    with pytest.raises(InvalidAuthorizationDataError, match="成环"):
+        _eval("alice", depts, tuple(reversed(tail_cyclic)), ())
+
+
+def test_strict_enum_validation_custom_departments_and_exhaustive_dispatch() -> None:
+    """严格拒绝裸字符串与异源 StrEnum、custom_departments 双向校验、穷尽分派。"""
+    depts = _alpha_departments()
+
+    # 1. RoleDefinition 与 EmployeeDenyRule 拒绝裸字符串和异源 StrEnum
+    for bad_scope in ("department", "self", _ForeignScope.DEPARTMENT, _ForeignScope.SELF):
+        with pytest.raises(InvalidAuthorizationDataError):
+            RoleDefinition("r", "r", frozenset({PERM_READ}), data_scope_type=cast(Any, bad_scope))
+
+    for bad_level in ("hide", "mask", "plain", _ForeignLevel.HIDE, _ForeignLevel.PLAIN):
+        with pytest.raises(InvalidAuthorizationDataError):
+            RoleDefinition(
+                "r", "r", frozenset({PERM_READ}), field_policies={FIELD_EMPLOYEE_PHONE: cast(Any, bad_level)}
+            )
+        with pytest.raises(InvalidAuthorizationDataError):
+            EmployeeDenyRule(
+                "alice", DenyRuleType.FIELD, field_key=FIELD_EMPLOYEE_PHONE, denied_level=cast(Any, bad_level)
+            )
+        with pytest.raises(ValueError, match="FieldPolicyLevel"):
+            widest_field_level([cast(Any, bad_level)])
+        with pytest.raises(ValueError, match="FieldPolicyLevel"):
+            cap_field_level(cast(Any, bad_level), FieldPolicyLevel.MASK)
+        with pytest.raises(ValueError, match="FieldPolicyLevel"):
+            cap_field_level(FieldPolicyLevel.PLAIN, cast(Any, bad_level))
+        with pytest.raises(ValueError, match="FieldPolicyLevel"):
+            is_field_level_at_least(cast(Any, bad_level), FieldPolicyLevel.HIDE)
+        with pytest.raises(ValueError, match="FieldPolicyLevel"):
+            is_field_level_at_least(FieldPolicyLevel.PLAIN, cast(Any, bad_level))
+        with pytest.raises(ValueError, match="FieldPolicyLevel"):
+            apply_field_value(FIELD_EMPLOYEE_PHONE, "13800138001", cast(Any, bad_level))
+
+    for bad_rule_type in ("permission", "field", _ForeignDeny.PERMISSION, _ForeignDeny.FIELD):
+        with pytest.raises(InvalidAuthorizationDataError):
+            EmployeeDenyRule("alice", cast(Any, bad_rule_type), permission_code=PERM_READ)
+
+    # 2. custom_departments 双向校验：空部门集拒绝；非 custom_departments 带部门集拒绝
+    with pytest.raises(InvalidAuthorizationDataError, match="至少指定一个部门"):
+        RoleDefinition("r_empty", "r_empty", frozenset({PERM_READ}), data_scope_type=DataScopeType.CUSTOM_DEPARTMENTS)
+    with pytest.raises(InvalidAuthorizationDataError, match="不得指定部门范围"):
+        RoleDefinition(
+            "r_extra",
+            "r_extra",
+            frozenset({PERM_READ}),
+            data_scope_type=DataScopeType.DEPARTMENT,
+            scope_department_ids=frozenset({"sales_1"}),
+        )
+
+    # 3. apply_field_value 校验 allowed_levels，绝不经 else 兜底走 mask_fn
+    restricted_catalog = MappingProxyType(
+        {
+            FIELD_EMPLOYEE_PHONE: FieldDescriptor(
+                key=FIELD_EMPLOYEE_PHONE,
+                label="手机号",
+                allowed_levels=(FieldPolicyLevel.MASK, FieldPolicyLevel.HIDE),
+                mask_fn=mask_phone,
+            )
+        }
+    )
+    with pytest.raises(ValueError, match="不支持策略级别"):
+        apply_field_value(FIELD_EMPLOYEE_PHONE, "13800138001", FieldPolicyLevel.PLAIN, catalog=restricted_catalog)
+
+    # 4. _assignment_coverage 穷尽分派，绕过 __post_init__ 的非法 scope 必须抛错而非落入 SELF
+    corrupted_role = object.__new__(RoleDefinition)
+    object.__setattr__(corrupted_role, "role_id", "bad")
+    object.__setattr__(corrupted_role, "code", "bad")
+    object.__setattr__(corrupted_role, "permission_codes", frozenset({PERM_READ}))
+    object.__setattr__(corrupted_role, "parent_role_id", None)
+    object.__setattr__(corrupted_role, "data_scope_type", "self")
+    object.__setattr__(corrupted_role, "scope_department_ids", frozenset())
+    object.__setattr__(corrupted_role, "field_policies", MappingProxyType({}))
+    with pytest.raises(InvalidAuthorizationDataError, match="不支持的数据范围类型"):
+        _assignment_coverage(RoleAssignment("alice", "bad", "sales_1"), corrupted_role, depts)
+
 
 def test_no_global_merged_structure_casbin_readonly_and_phone_masking() -> None:
     """无全局合并权限结构、只读 Casbin 适配器拒写、手机号三类长度脱敏与字段目录。"""
@@ -415,6 +565,8 @@ def test_no_global_merged_structure_casbin_readonly_and_phone_masking() -> None:
 
     adapter = _ReadOnlyPolicyAdapter((), ())
     with pytest.raises(NotImplementedError):
+        adapter.save_policy(cast(Any, object()))
+    with pytest.raises(NotImplementedError):
         adapter.add_policy("p", "p", ["a", "b", "c", "allow"])
     with pytest.raises(NotImplementedError):
         adapter.remove_policy("p", "p", ["a", "b", "c", "allow"])
@@ -422,6 +574,7 @@ def test_no_global_merged_structure_casbin_readonly_and_phone_masking() -> None:
         adapter.remove_filtered_policy("p", "p", 0, "a")
 
     assert FIELD_EMPLOYEE_PHONE in FIELD_CATALOG
+    assert list_field_descriptors() == (FIELD_CATALOG[FIELD_EMPLOYEE_PHONE],)
     assert FIELD_CATALOG[FIELD_EMPLOYEE_PHONE].label == "手机号"
     assert mask_phone("13800138002") == "138****8002"
     assert mask_phone("12345678") == "123****5678"
@@ -439,8 +592,8 @@ def test_no_global_merged_structure_casbin_readonly_and_phone_masking() -> None:
         apply_field_value("unknown.field", "123", FieldPolicyLevel.MASK)
 
 
-def test_sqlalchemy_scope_filter_builder_and_fail_fast_inputs() -> None:
-    """SQLAlchemy 数据范围过滤构造器（空集恒假 / 部门 / 本人 / 并集 / 交集）与非法输入报错。"""
+def test_sqlalchemy_scope_filter_self_unknown_domain_and_orm_columns() -> None:
+    """SQLAlchemy 过滤：基本构造、本人分支限制在已判定域内（拒未知新部门 B）与 ORM 列类型兼容。"""
     dom_col = EMPLOYEES_TABLE.c.primary_department_id
     owner_col = EMPLOYEES_TABLE.c.id
 
@@ -484,20 +637,56 @@ def test_sqlalchemy_scope_filter_builder_and_fail_fast_inputs() -> None:
     assert ["sales_1"] in params_both.values()
     assert "a" in params_both.values()
 
-    zhangming = _eval(
-        "zhangming",
-        _alpha_departments(),
-        _golden_roles(),
-        (RoleAssignment("zhangming", "dept_manager", "sales_1"), RoleAssignment("zhangming", "staff", "sales_2")),
+    # 回归（项 2）：快照仅含 dept_A，本人记录归属新部门 dept_B 时单权限码与 read+export 均一致拒绝
+    snap_a = DepartmentClosure.from_parent_map({"dept_A": None})
+    self_role = RoleDefinition(
+        "r_self", "r_self", frozenset({PERM_READ, PERM_EXPORT}), data_scope_type=DataScopeType.SELF
     )
-    sql_export, params_export = _compile_pg(
-        zhangming.scope_filter_all([PERM_READ, PERM_EXPORT], domain_column=dom_col, owner_column=owner_col)
+    self_grants = _eval("alice", snap_a, (self_role,), (RoleAssignment("alice", "r_self", "dept_A"),))
+    f_read = self_grants.scope_filter(PERM_READ, domain_column=dom_col, owner_column=owner_col)
+    f_export = self_grants.scope_filter_all([PERM_READ, PERM_EXPORT], domain_column=dom_col, owner_column=owner_col)
+
+    for expr, code in ((f_read, PERM_READ), (f_export, PERM_EXPORT)):
+        sql_text, _ = _compile_pg(expr)
+        assert "primary_department_id IN" in sql_text
+        assert self_grants.authorize_record(code, domain_id="dept_A", owner_employee_id="alice") is True
+        assert _eval_sql_expr(expr, dom="dept_A", owner="alice") is True
+        assert self_grants.authorize_record(code, domain_id="dept_B", owner_employee_id="alice") is False
+        assert _eval_sql_expr(expr, dom="dept_B", owner="alice") is False
+        assert self_grants.authorize_record(code, domain_id="dept_A", owner_employee_id="bob") is False
+        assert _eval_sql_expr(expr, dom="dept_A", owner="bob") is False
+
+    # 回归（项 5）：直接传入 DeclarativeBase ORM Mapped[UUID] 列（含真实租户模型 Employee.id）
+    dept_u, emp_u, role_u = uuid4(), uuid4(), uuid4()
+    orm_depts = DepartmentClosure.from_parent_map({dept_u: None})
+    orm_role = RoleDefinition(
+        role_u, "mgr", frozenset({PERM_READ, PERM_EXPORT}), data_scope_type=DataScopeType.DEPARTMENT
     )
-    assert "primary_department_id IN" in sql_export
-    assert list(params_export.values()) == [["sales_1"]]
+    orm_grants = _eval(emp_u, orm_depts, (orm_role,), (RoleAssignment(emp_u, role_u, dept_u),))
+
+    orm_sql, orm_params = _compile_pg(
+        orm_grants.scope_filter(
+            PERM_READ, domain_column=_ProbeEmployee.primary_department_id, owner_column=_ProbeEmployee.id
+        )
+    )
+    assert "probe_employees.primary_department_id IN" in orm_sql
+    assert list(orm_params.values()) == [[dept_u]]
+
+    real_emp_sql, _ = _compile_pg(
+        build_scope_filter(
+            (dept_u,),
+            include_self=True,
+            subject_employee_id=emp_u,
+            domain_column=_ProbeEmployee.primary_department_id,
+            owner_column=Employee.id,
+        )
+    )
+    assert "employees.id =" in real_emp_sql
 
     with pytest.raises(ValueError, match="权限码列表不能为空"):
-        zhangming.scope_filter_all([], domain_column=dom_col, owner_column=owner_col)
+        orm_grants.scope_filter_all(
+            [], domain_column=_ProbeEmployee.primary_department_id, owner_column=_ProbeEmployee.id
+        )
     with pytest.raises(InvalidAuthorizationDataError):
         EmployeeDenyRule("alice", DenyRuleType.PERMISSION, permission_code=None)
     with pytest.raises(InvalidAuthorizationDataError):
@@ -506,6 +695,61 @@ def test_sqlalchemy_scope_filter_builder_and_fail_fast_inputs() -> None:
         )
     with pytest.raises(InvalidAuthorizationDataError):
         _eval("alice", _alpha_departments(), _golden_roles(), (RoleAssignment("bob", "staff", "sales_1"),))
+
+
+def test_large_tenant_performance_linear_under_budget() -> None:
+    """回归（项 3）：10/50/100 部门 × 14 权限码在全局角色与全异签名下均快速线性完成（远低于 0.5s）。"""
+    perms_14 = frozenset(f"mod:res:act_{i}" for i in range(14))
+
+    for dept_count in (10, 50, 100):
+        parent_map: dict[str, str | None] = {"d0": None}
+        for i in range(1, dept_count):
+            parent_map[f"d{i}"] = f"d{(i - 1) // 3}"
+        closure = DepartmentClosure.from_parent_map(parent_map)
+
+        # 场景 A：ALL 角色 + 子树拒绝
+        admin_role = RoleDefinition("admin", "admin", perms_14, data_scope_type=DataScopeType.ALL)
+        t0 = time.perf_counter()
+        grants_a = _eval(
+            "u",
+            closure,
+            (admin_role,),
+            (RoleAssignment("u", "admin", "d0"),),
+            deny_rules=(
+                EmployeeDenyRule("u", DenyRuleType.PERMISSION, department_id="d1", permission_code="mod:res:act_0"),
+            ),
+            plan_permissions=perms_14,
+        )
+        elapsed_a = time.perf_counter() - t0
+        assert elapsed_a < 0.5, f"{dept_count} 部门场景 A 耗时过长：{elapsed_a:.3f}s"
+        assert grants_a.authorize_record("mod:res:act_0", domain_id="d1", owner_employee_id="x") is False
+        assert grants_a.authorize_record("mod:res:act_0", domain_id="d0", owner_employee_id="x") is True
+        assert grants_a.authorize_record("mod:res:act_1", domain_id="d1", owner_employee_id="x") is True
+
+        # 场景 B（最坏情况）：每个部门有独立角色与独立拒绝签名（注意拒绝会覆盖其下级）
+        distinct_roles = tuple(
+            RoleDefinition(f"r{i}", f"r{i}", perms_14, data_scope_type=DataScopeType.DEPARTMENT)
+            for i in range(dept_count)
+        )
+        distinct_assigns = tuple(RoleAssignment("u", f"r{i}", f"d{i}") for i in range(dept_count))
+        distinct_denies = tuple(
+            EmployeeDenyRule(
+                "u", DenyRuleType.PERMISSION, department_id=f"d{i}", permission_code=f"mod:res:act_{i % 14}"
+            )
+            for i in range(dept_count)
+        )
+        t1 = time.perf_counter()
+        grants_b = _eval("u", closure, distinct_roles, distinct_assigns, distinct_denies, plan_permissions=perms_14)
+        elapsed_b = time.perf_counter() - t1
+        assert elapsed_b < 0.5, f"{dept_count} 部门全异签名耗时过长：{elapsed_b:.3f}s"
+        for i in range(dept_count):
+            dom = f"d{i}"
+            # 自身与全部祖先上拒绝的权限码在该域均被拒，其余权限码允许
+            denied_here = {f"mod:res:act_{j % 14}" for j in range(dept_count) if dom in closure.subtree(f"d{j}")}
+            for perm in perms_14:
+                assert grants_b.authorize_record(perm, domain_id=dom, owner_employee_id="x") is (
+                    perm not in denied_here
+                )
 
 
 def test_property_random_trees_invariants_and_filter_equivalence() -> None:
@@ -606,11 +850,16 @@ def test_property_random_trees_invariants_and_filter_equivalence() -> None:
         read_filter = grants.scope_filter(PERM_READ, domain_column=dom_col, owner_column=owner_col)
         export_filter = grants.scope_filter_all([PERM_READ, PERM_EXPORT], domain_column=dom_col, owner_column=owner_col)
 
+        # 含快照外未知部门 d_unknown：本人与非本人均必须一致拒绝
+        for owner in ("other", "subj"):
+            assert grants.authorize_record(PERM_READ, domain_id="d_unknown", owner_employee_id=owner) is False
+            assert _eval_sql_expr(read_filter, dom="d_unknown", owner=owner) is False
+            assert _eval_sql_expr(export_filter, dom="d_unknown", owner=owner) is False
+
         for dom in dept_ids:
             for owner in ("other", "subj"):
                 participating = [a for a in assignments if oracle_covers(role_map, closure, a, dom, owner == "subj")]
 
-                # 不变量 1（域间不外溢）：无覆盖分配时全部功能拒绝且敏感字段 hide
                 if not participating:
                     for perm in perm_universe:
                         assert grants.authorize_record(perm, domain_id=dom, owner_employee_id=owner) is False
@@ -618,7 +867,6 @@ def test_property_random_trees_invariants_and_filter_equivalence() -> None:
                         FieldPolicyLevel.HIDE
                     )
 
-                # 不变量 2（拒绝优先于允许 + 套餐封顶）
                 for perm in perm_universe:
                     denied = any(
                         dr.rule_type is DenyRuleType.PERMISSION
@@ -633,13 +881,11 @@ def test_property_random_trees_invariants_and_filter_equivalence() -> None:
                         assert actual is False, f"case {case_idx}: 拒绝或套餐封顶未生效"
                     assert actual is expected, f"case {case_idx} dom={dom} owner={owner} perm={perm}"
 
-                # SQLAlchemy 过滤表达式与 authorize_record 完全等价
                 can_read = grants.authorize_record(PERM_READ, domain_id=dom, owner_employee_id=owner)
                 can_export = grants.authorize_record(PERM_EXPORT, domain_id=dom, owner_employee_id=owner)
                 assert _eval_sql_expr(read_filter, dom=dom, owner=owner) is can_read
                 assert _eval_sql_expr(export_filter, dom=dom, owner=owner) is (can_read and can_export)
 
-                # 字段策略不变量：同域取最宽 + 拒绝降级优先
                 expected_level = FieldPolicyLevel.HIDE
                 for a in participating:
                     cand = role_map[str(a.role_id)].field_policies.get(FIELD_EMPLOYEE_PHONE, FieldPolicyLevel.HIDE)

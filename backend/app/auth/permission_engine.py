@@ -12,7 +12,7 @@ import casbin
 import sqlalchemy as sa
 from casbin.model import Model as CasbinModel
 from casbin.persist import Adapter as CasbinAdapter
-from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.elements import ColumnElement, SQLColumnExpression
 
 from app.auth.field_policy import (
     FIELD_CATALOG,
@@ -36,16 +36,16 @@ class PermissionEngineError(ValueError):
     """权限引擎输入或规则非法时抛出的明确异常基类。"""
 
 
-class RoleInheritanceCycleError(PermissionEngineError):
-    """角色继承链成环时抛出。"""
+class InvalidAuthorizationDataError(PermissionEngineError):
+    """内存授权数据不合法、引用悬空或继承成环时抛出。"""
+
+
+class RoleInheritanceCycleError(InvalidAuthorizationDataError):
+    """角色继承链成环时抛出（同时为 InvalidAuthorizationDataError 子类）。"""
 
     def __init__(self, cycle: tuple[EntityId, ...]) -> None:
         self.cycle = cycle
         super().__init__(f"角色继承链成环：{' -> '.join(str(item) for item in cycle)}")
-
-
-class InvalidAuthorizationDataError(PermissionEngineError):
-    """内存授权数据不合法或引用悬空时抛出。"""
 
 
 class DataScopeType(StrEnum):
@@ -130,9 +130,23 @@ class RoleDefinition:
     field_policies: Mapping[str, FieldPolicyLevel] = field(default_factory=lambda: MappingProxyType({}))
 
     def __post_init__(self) -> None:
-        if self.data_scope_type is not DataScopeType.CUSTOM_DEPARTMENTS and self.scope_department_ids:
+        if not isinstance(self.data_scope_type, DataScopeType):
+            raise InvalidAuthorizationDataError(
+                f"角色 {self.code} 的数据范围类型必须为 DataScopeType 枚举：{self.data_scope_type!r}"
+            )
+        is_custom = self.data_scope_type is DataScopeType.CUSTOM_DEPARTMENTS
+        if is_custom and not self.scope_department_ids:
+            raise InvalidAuthorizationDataError(f"custom_departments 角色必须至少指定一个部门：{self.code}")
+        if not is_custom and self.scope_department_ids:
             raise InvalidAuthorizationDataError(f"非 custom_departments 角色不得指定部门范围：{self.code}")
-        object.__setattr__(self, "field_policies", MappingProxyType(dict(self.field_policies)))
+        validated_policies: dict[str, FieldPolicyLevel] = {}
+        for field_key, level in self.field_policies.items():
+            if not isinstance(level, FieldPolicyLevel):
+                raise InvalidAuthorizationDataError(
+                    f"角色 {self.code} 字段 {field_key} 的策略级别必须为 FieldPolicyLevel 枚举：{level!r}"
+                )
+            validated_policies[field_key] = level
+        object.__setattr__(self, "field_policies", MappingProxyType(validated_policies))
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +170,8 @@ class EmployeeDenyRule:
     denied_level: FieldPolicyLevel | None = None
 
     def __post_init__(self) -> None:
+        if not isinstance(self.rule_type, DenyRuleType):
+            raise InvalidAuthorizationDataError(f"拒绝规则类型必须为 DenyRuleType 枚举：{self.rule_type!r}")
         if self.rule_type is DenyRuleType.PERMISSION:
             if (
                 not self.permission_code
@@ -169,11 +185,12 @@ class EmployeeDenyRule:
                 self.permission_code is not None
                 or not self.field_key
                 or not self.field_key.strip()
+                or not isinstance(self.denied_level, FieldPolicyLevel)
                 or self.denied_level not in {FieldPolicyLevel.PLAIN, FieldPolicyLevel.MASK}
             ):
-                raise InvalidAuthorizationDataError("字段拒绝规则必须提供 field_key 且被拒级别仅限 plain 或 mask")
+                raise InvalidAuthorizationDataError("字段拒绝规则必须提供 field_key 且被拒级别仅限 plain 或 mask 枚举")
         else:
-            raise InvalidAuthorizationDataError(f"不支持的拒绝规则类型：{self.rule_type}")
+            raise InvalidAuthorizationDataError(f"不支持的拒绝规则类型：{self.rule_type!r}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,8 +221,8 @@ def build_scope_filter(
     *,
     include_self: bool,
     subject_employee_id: EntityId,
-    domain_column: ColumnElement[Any],
-    owner_column: ColumnElement[Any],
+    domain_column: SQLColumnExpression[Any],
+    owner_column: SQLColumnExpression[Any],
     self_department_ids: Iterable[EntityId] | None = None,
 ) -> ColumnElement[bool]:
     """构造 SQLAlchemy 数据范围布尔表达式；允许集合为空且不含本人时返回恒假。"""
@@ -264,9 +281,7 @@ class EffectiveGrants:
             return True
         if permission_code not in self._self_grant.permissions:
             return False
-        return not self._domain_grants or any(
-            permission_code not in grant._denied_permissions for grant in self._domain_grants.values()
-        )
+        return any(permission_code not in grant._denied_permissions for grant in self._domain_grants.values())
 
     def authorize_record(
         self,
@@ -275,7 +290,7 @@ class EffectiveGrants:
         domain_id: EntityId,
         owner_employee_id: EntityId | None = None,
     ) -> bool:
-        """逐条记录功能权限判定（含同域拒绝优先覆盖 @self 语义）。"""
+        """逐条记录功能权限判定（含同域拒绝优先覆盖 @self 语义，快照外未知域一律拒绝）。"""
         grant = self._domain_grants.get(domain_id)
         if grant is None:
             return False
@@ -328,8 +343,8 @@ class EffectiveGrants:
         self,
         permission_code: str,
         *,
-        domain_column: ColumnElement[Any],
-        owner_column: ColumnElement[Any],
+        domain_column: SQLColumnExpression[Any],
+        owner_column: SQLColumnExpression[Any],
     ) -> ColumnElement[bool]:
         """生成单个权限码对应的 SQLAlchemy 数据范围过滤表达式。"""
         return self.scope_filter_all((permission_code,), domain_column=domain_column, owner_column=owner_column)
@@ -338,8 +353,8 @@ class EffectiveGrants:
         self,
         permission_codes: Sequence[str],
         *,
-        domain_column: ColumnElement[Any],
-        owner_column: ColumnElement[Any],
+        domain_column: SQLColumnExpression[Any],
+        owner_column: SQLColumnExpression[Any],
     ) -> ColumnElement[bool]:
         """生成同时满足多个权限码（如读 + 导出）的 SQLAlchemy 交集过滤表达式。"""
         if not permission_codes:
@@ -357,15 +372,15 @@ class EffectiveGrants:
             else:
                 self_allowed_depts &= code_depts
 
+        # 本人分支始终限制在本次已判定的部门域集合内，与 authorize_record 拒绝快照外未知域严格一致
         include_self = bool(self_allowed_depts) and not self_allowed_depts.issubset(allowed_depts)
-        restricted_self = None if (not include_self or self_allowed_depts == all_depts) else self_allowed_depts
         return build_scope_filter(
             allowed_depts,
             include_self=include_self,
             subject_employee_id=self.subject_employee_id,
             domain_column=domain_column,
             owner_column=owner_column,
-            self_department_ids=restricted_self,
+            self_department_ids=self_allowed_depts if include_self else None,
         )
 
 
@@ -404,7 +419,7 @@ def _index_and_resolve_roles(
     departments: DepartmentClosure,
     field_catalog: Mapping[str, FieldDescriptor],
 ) -> tuple[dict[EntityId, RoleDefinition], dict[EntityId, frozenset[str]]]:
-    """校验角色并展开多级继承链权限码并集；发现重复编号或继承成环立即报错。"""
+    """校验角色并以显式栈迭代展开多级继承链权限码并集；成环或引用悬空立即报错。"""
     role_by_id: dict[EntityId, RoleDefinition] = {}
     for role in roles:
         if role.role_id in role_by_id:
@@ -418,29 +433,27 @@ def _index_and_resolve_roles(
         role_by_id[role.role_id] = role
 
     resolved: dict[EntityId, frozenset[str]] = {}
-    visiting: list[EntityId] = []
-    visiting_set: set[EntityId] = set()
-
-    def dfs(role_id: EntityId) -> frozenset[str]:
-        if role_id in resolved:
-            return resolved[role_id]
-        if role_id in visiting_set:
-            raise RoleInheritanceCycleError((*visiting[visiting.index(role_id) :], role_id))
-        role = role_by_id[role_id]
-        visiting.append(role_id)
-        visiting_set.add(role_id)
-        perms = set(role.permission_codes)
-        if role.parent_role_id is not None:
-            if role.parent_role_id not in role_by_id:
+    for start_role_id in role_by_id:
+        if start_role_id in resolved:
+            continue
+        path: list[EntityId] = []
+        path_index: dict[EntityId, int] = {}
+        current: EntityId | None = start_role_id
+        while current is not None and current not in resolved:
+            if current in path_index:
+                raise RoleInheritanceCycleError((*path[path_index[current] :], current))
+            role = role_by_id[current]
+            path_index[current] = len(path)
+            path.append(current)
+            if role.parent_role_id is not None and role.parent_role_id not in role_by_id:
                 raise InvalidAuthorizationDataError(f"角色 {role.code} 引用了未知上级角色：{role.parent_role_id}")
-            perms.update(dfs(role.parent_role_id))
-        visiting.pop()
-        visiting_set.remove(role_id)
-        resolved[role_id] = frozenset(perms)
-        return resolved[role_id]
+            current = role.parent_role_id
 
-    for role_id in role_by_id:
-        dfs(role_id)
+        inherited: frozenset[str] = resolved[current] if current is not None else frozenset()
+        for node_id in reversed(path):
+            inherited = inherited | role_by_id[node_id].permission_codes
+            resolved[node_id] = inherited
+
     return role_by_id, resolved
 
 
@@ -449,7 +462,7 @@ def _assignment_coverage(
     role: RoleDefinition,
     departments: DepartmentClosure,
 ) -> tuple[frozenset[EntityId], bool]:
-    """第 1 步：计算单条角色分配覆盖的部门集合与是否覆盖保留域 @self。"""
+    """第 1 步：计算单条角色分配覆盖的部门集合与是否覆盖保留域 @self（穷尽分派）。"""
     if role.data_scope_type is DataScopeType.ALL:
         return departments.department_ids, False
     if role.data_scope_type is DataScopeType.DEPARTMENT_AND_BELOW:
@@ -459,7 +472,38 @@ def _assignment_coverage(
     if role.data_scope_type is DataScopeType.CUSTOM_DEPARTMENTS:
         covered = set().union(*(departments.subtree(dept_id) for dept_id in role.scope_department_ids))
         return frozenset(covered), False
-    return frozenset(), True
+    if role.data_scope_type is DataScopeType.SELF:
+        return frozenset(), True
+    raise InvalidAuthorizationDataError(f"不支持的数据范围类型：{role.data_scope_type!r}")
+
+
+def _enforce_domain_slice(
+    *,
+    emp_sub: str,
+    dom_token: str,
+    role_ids: frozenset[EntityId],
+    resolved_role_perms: Mapping[EntityId, frozenset[str]],
+    denied_perms: frozenset[str],
+    plan_perms: frozenset[str],
+) -> frozenset[str]:
+    """对单域（或同策略签名等价类）构造局部只读 PyCasbin enforcer，消除 O(D²·P) 扫描瓶颈。"""
+    candidates: set[str] = set()
+    g_rules: list[tuple[str, str, str]] = []
+    p_rules: set[tuple[str, str, str, str]] = set()
+    for role_id in sorted(role_ids, key=str):
+        role_sub = f"role:{role_id}"
+        g_rules.append((emp_sub, role_sub, dom_token))
+        role_perms = resolved_role_perms[role_id] & plan_perms
+        candidates.update(role_perms)
+        p_rules.update((role_sub, dom_token, perm, "allow") for perm in role_perms)
+    if not candidates:
+        return frozenset()
+    for code in denied_perms:
+        p_rules.add((emp_sub, dom_token, code, "deny"))
+    model = CasbinModel()
+    model.load_model_from_text(_CASBIN_MODEL_TEXT)
+    enforcer = casbin.Enforcer(model, _ReadOnlyPolicyAdapter(sorted(p_rules), g_rules))
+    return frozenset(perm for perm in candidates if enforcer.enforce(emp_sub, dom_token, perm))
 
 
 def evaluate_effective_grants(auth_input: AuthorizationInput) -> EffectiveGrants:
@@ -470,13 +514,8 @@ def evaluate_effective_grants(auth_input: AuthorizationInput) -> EffectiveGrants
     role_by_id, resolved_role_perms = _index_and_resolve_roles(auth_input.roles, departments, field_catalog)
 
     emp_sub = f"emp:{subject_id}"
-    dom_token_by_id: dict[EntityId, str] = {dept_id: f"dom:{dept_id}" for dept_id in departments.department_ids}
     roles_by_dept: dict[EntityId, list[RoleDefinition]] = {dept_id: [] for dept_id in departments.department_ids}
     self_roles: list[RoleDefinition] = []
-    g_rules: set[tuple[str, str, str]] = set()
-    p_rules: set[tuple[str, str, str, str]] = set()
-    cand_perms_by_dept: dict[EntityId, set[str]] = {dept_id: set() for dept_id in departments.department_ids}
-    cand_self_perms: set[str] = set()
 
     for assignment in auth_input.assignments:
         if assignment.employee_id != subject_id:
@@ -487,24 +526,14 @@ def evaluate_effective_grants(auth_input: AuthorizationInput) -> EffectiveGrants
             raise InvalidAuthorizationDataError(f"角色分配引用了未知部门域：{assignment.department_id}")
 
         role = role_by_id[assignment.role_id]
-        role_sub = f"role:{role.role_id}"
-        role_perms = resolved_role_perms[role.role_id]
         covered_depts, covers_self = _assignment_coverage(assignment, role, departments)
-
         for dept_id in covered_depts:
             roles_by_dept[dept_id].append(role)
-            dom_token = dom_token_by_id[dept_id]
-            g_rules.add((emp_sub, role_sub, dom_token))
-            p_rules.update((role_sub, dom_token, perm, "allow") for perm in role_perms)
-            cand_perms_by_dept[dept_id].update(role_perms)
-
         if covers_self:
             self_roles.append(role)
-            g_rules.add((emp_sub, role_sub, SELF_DOMAIN))
-            p_rules.update((role_sub, SELF_DOMAIN, perm, "allow") for perm in role_perms)
-            cand_self_perms.update(role_perms)
 
     denied_perms_by_dept: dict[EntityId, set[str]] = {dept_id: set() for dept_id in departments.department_ids}
+    unscoped_denied_perms: set[str] = set()
     field_caps_by_dept: dict[EntityId, dict[str, FieldPolicyLevel]] = {
         dept_id: {} for dept_id in departments.department_ids
     }
@@ -522,10 +551,9 @@ def evaluate_effective_grants(auth_input: AuthorizationInput) -> EffectiveGrants
             code = rule.permission_code
             assert code is not None
             for dept_id in target_depts:
-                p_rules.add((emp_sub, dom_token_by_id[dept_id], code, "deny"))
                 denied_perms_by_dept[dept_id].add(code)
             if affects_self:
-                p_rules.add((emp_sub, SELF_DOMAIN, code, "deny"))
+                unscoped_denied_perms.add(code)
         else:
             fkey = rule.field_key
             dlevel = rule.denied_level
@@ -541,10 +569,8 @@ def evaluate_effective_grants(auth_input: AuthorizationInput) -> EffectiveGrants
                 prev_self = self_field_caps.get(fkey)
                 self_field_caps[fkey] = cap if prev_self is None else cap_field_level(prev_self, cap)
 
-    model = CasbinModel()
-    model.load_model_from_text(_CASBIN_MODEL_TEXT)
-    enforcer = casbin.Enforcer(model, _ReadOnlyPolicyAdapter(sorted(p_rules), sorted(g_rules)))
     plan_perms = auth_input.plan_permissions
+    sig_cache: dict[tuple[frozenset[EntityId], frozenset[str]], frozenset[str]] = {}
 
     def _compute_fields(
         participating_roles: Sequence[RoleDefinition],
@@ -559,23 +585,37 @@ def evaluate_effective_grants(auth_input: AuthorizationInput) -> EffectiveGrants
             levels[fkey] = cap_field_level(level, cap) if cap is not None else level
         return MappingProxyType(levels)
 
-    domain_grants = {
-        dept_id: DomainGrant(
-            permissions=frozenset(
-                perm
-                for perm in (cand_perms_by_dept[dept_id] & plan_perms)
-                if enforcer.enforce(emp_sub, dom_token_by_id[dept_id], perm)
-            ),
+    domain_grants: dict[EntityId, DomainGrant] = {}
+    for dept_id in departments.department_ids:
+        role_ids = frozenset(role.role_id for role in roles_by_dept[dept_id])
+        denied_perms = frozenset(denied_perms_by_dept[dept_id])
+        sig = (role_ids, denied_perms)
+        if sig not in sig_cache:
+            sig_cache[sig] = _enforce_domain_slice(
+                emp_sub=emp_sub,
+                dom_token=f"dom:{dept_id}",
+                role_ids=role_ids,
+                resolved_role_perms=resolved_role_perms,
+                denied_perms=denied_perms,
+                plan_perms=plan_perms,
+            )
+        domain_grants[dept_id] = DomainGrant(
+            permissions=sig_cache[sig],
             field_levels=_compute_fields(roles_by_dept[dept_id], field_caps_by_dept[dept_id]),
-            _denied_permissions=frozenset(denied_perms_by_dept[dept_id]),
+            _denied_permissions=denied_perms,
             _field_caps=MappingProxyType(dict(field_caps_by_dept[dept_id])),
         )
-        for dept_id in departments.department_ids
-    }
+
+    allowed_self_perms = _enforce_domain_slice(
+        emp_sub=emp_sub,
+        dom_token=SELF_DOMAIN,
+        role_ids=frozenset(role.role_id for role in self_roles),
+        resolved_role_perms=resolved_role_perms,
+        denied_perms=frozenset(unscoped_denied_perms),
+        plan_perms=plan_perms,
+    )
     self_grant = DomainGrant(
-        permissions=frozenset(
-            perm for perm in (cand_self_perms & plan_perms) if enforcer.enforce(emp_sub, SELF_DOMAIN, perm)
-        ),
+        permissions=allowed_self_perms,
         field_levels=_compute_fields(self_roles, self_field_caps),
         _field_caps=MappingProxyType(dict(self_field_caps)),
     )
