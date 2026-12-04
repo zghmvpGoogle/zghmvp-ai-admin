@@ -1,0 +1,182 @@
+"""Procrastinate 异步应用装配：使用异步 PsycopgConnector 连接平台库并绑定已登记任务。"""
+
+import importlib
+import logging
+from collections.abc import Iterable
+
+import procrastinate
+from procrastinate import PsycopgConnector
+from procrastinate.job_context import JobContext
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
+
+from app.core.config_registry import WORKER_CONCURRENCY_KEY, get_config_value
+from app.tasks.registry import (
+    DEFAULT_QUEUE,
+    DEFAULT_TASK_REGISTRY,
+    InvalidTaskPayloadError,
+    PlatformRetryStrategy,
+    RegisteredTask,
+    TaskNonRetryableError,
+    TaskRegistry,
+    UnregisteredPayloadVersionError,
+)
+
+logger = logging.getLogger(__name__)
+
+# 由 worker 入口显式导入的任务模块清单（后续切片新增任务模块时追加到此处；app/tasks/__init__.py 不导入它们）
+TASK_MODULE_PATHS: tuple[str, ...] = ()
+
+
+def suppress_procrastinate_logging() -> None:
+    """拦截 Procrastinate 内部 logger，禁止输出含 job.call_string（原始载荷）与任务返回值的日志。"""
+    proc_logger = logging.getLogger("procrastinate")
+    proc_logger.handlers.clear()
+    # 挂载 NullHandler 且关闭 propagate，既阻止向根日志传播，又避免 ERROR 触发 Python lastResort 打到 stderr
+    proc_logger.addHandler(logging.NullHandler())
+    proc_logger.propagate = False
+
+
+suppress_procrastinate_logging()
+
+
+def get_worker_concurrency() -> int:
+    """从配置声明读取 worker 默认并发数（禁止硬编码）。"""
+    raw = get_config_value(WORKER_CONCURRENCY_KEY)
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        raise RuntimeError(f"配置项 {WORKER_CONCURRENCY_KEY} 必须为正整数")
+    return raw
+
+
+def sqlalchemy_url_to_psycopg_conninfo(database_url: str) -> str:
+    """将 SQLAlchemy postgresql+psycopg 地址转换为 psycopg 连接串（异常信息绝不包含原始 URL）。"""
+    try:
+        parsed = make_url(database_url)
+    except ArgumentError, ValueError:
+        raise ValueError("平台库连接地址格式无效") from None
+    if parsed.drivername not in {"postgresql+psycopg", "postgresql"} or not parsed.database:
+        raise ValueError("平台库连接地址必须为有效的 postgresql+psycopg 或 postgresql 连接串并包含数据库名")
+    return parsed.set(drivername="postgresql").render_as_string(hide_password=False)
+
+
+def create_psycopg_connector(database_url: str) -> PsycopgConnector:
+    """创建连接平台库的 Procrastinate 异步 PsycopgConnector。"""
+    return PsycopgConnector(conninfo=sqlalchemy_url_to_psycopg_conninfo(database_url))
+
+
+def import_task_modules(module_paths: Iterable[str] = TASK_MODULE_PATHS) -> None:
+    """按显式清单导入任务模块，使各模块内的任务完成登记。"""
+    for module_path in module_paths:
+        importlib.import_module(module_path)
+
+
+def _bind_single_task(procrastinate_app: procrastinate.App, registered: RegisteredTask) -> None:
+    strategy = PlatformRetryStrategy(registered.retry_policy)
+
+    async def _runner(context: JobContext, /, **raw_payload: object) -> object:
+        job = context.job
+        base_extra: dict[str, object] = {
+            "job_id": job.id,
+            "task_name": registered.name,
+            "queue": job.queue,
+            "attempts": job.attempts + 1,
+        }
+        logger.info("开始执行任务", extra={**base_extra, "status": "doing"})
+        try:
+            payload = registered.parse_payload(raw_payload)
+            if registered.pass_context:
+                result = await registered.handler(context, payload)
+            else:
+                result = await registered.handler(payload)
+        except UnregisteredPayloadVersionError as exc:
+            logger.error(
+                "任务参数结构版本未登记或非法，已终止且不重试",
+                extra={
+                    **base_extra,
+                    "status": "failed",
+                    "exception_type": type(exc).__qualname__,
+                },
+            )
+            raise
+        except InvalidTaskPayloadError as exc:
+            logger.error(
+                "任务参数校验失败，已终止且不重试",
+                extra={
+                    **base_extra,
+                    "status": "failed",
+                    "exception_type": type(exc).__qualname__,
+                },
+            )
+            raise
+        except TaskNonRetryableError as exc:
+            logger.error(
+                "任务命中不可重试错误，已终止且不重试",
+                extra={
+                    **base_extra,
+                    "status": "failed",
+                    "exception_type": type(exc).__qualname__,
+                },
+            )
+            raise
+        except Exception as exc:
+            will_retry = strategy.get_retry_decision(exception=exc, job=job) is not None
+            if will_retry:
+                logger.warning(
+                    "任务执行异常，将按声明重试",
+                    extra={
+                        **base_extra,
+                        "status": "retrying",
+                        "exception_type": type(exc).__qualname__,
+                    },
+                )
+            else:
+                logger.error(
+                    "任务执行失败（重试已用尽或禁止重试）",
+                    extra={
+                        **base_extra,
+                        "status": "failed",
+                        "exception_type": type(exc).__qualname__,
+                    },
+                )
+            raise
+
+        logger.info("任务执行成功", extra={**base_extra, "status": "succeeded"})
+        return result
+
+    _runner.__name__ = registered.name.replace(".", "_")
+    procrastinate_app.task(
+        name=registered.name,
+        queue=registered.queue,
+        retry=strategy,
+        pass_context=True,
+        lock=registered.lock,
+        lock_mode=registered.lock_mode,
+    )(_runner)
+
+
+def bind_tasks_to_app(procrastinate_app: procrastinate.App, registry: TaskRegistry) -> None:
+    """将登记表中的全部任务绑定到 Procrastinate 应用实例。"""
+    for registered in registry.list_tasks():
+        _bind_single_task(procrastinate_app, registered)
+
+
+def create_procrastinate_app(
+    database_url: str,
+    *,
+    registry: TaskRegistry = DEFAULT_TASK_REGISTRY,
+    import_paths: Iterable[str] | None = None,
+) -> procrastinate.App:
+    """创建已绑定平台库连接器与已登记任务的 Procrastinate 异步应用。"""
+    suppress_procrastinate_logging()
+    if import_paths is not None:
+        import_task_modules(import_paths)
+
+    app = procrastinate.App(
+        connector=create_psycopg_connector(database_url),
+        worker_defaults={
+            "queues": [DEFAULT_QUEUE],
+            "concurrency": get_worker_concurrency(),
+        },
+    )
+    bind_tasks_to_app(app, registry)
+    return app
