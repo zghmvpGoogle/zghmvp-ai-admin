@@ -47,6 +47,7 @@
         "type": "string",
         "enum": [
           "AUTH_REQUIRED",
+          "AUTH_INVALID_CREDENTIALS",
           "AUTH_TOKEN_EXPIRED",
           "AUTH_SESSION_REVOKED",
           "AUTH_SESSION_STALE",
@@ -57,9 +58,14 @@
           "PERMISSION_DENIED",
           "PLAN_LIMIT_EXCEEDED",
           "ANNOUNCEMENT_ACK_REQUIRED",
+          "NOT_FOUND",
+          "METHOD_NOT_ALLOWED",
           "AI_CONFIRMATION_INVALID",
           "OBJECT_VERSION_CONFLICT",
-          "VALIDATION_FAILED"
+          "LAST_PLATFORM_ADMIN",
+          "VALIDATION_FAILED",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR"
         ],
         "title": "ErrorCode"
       },

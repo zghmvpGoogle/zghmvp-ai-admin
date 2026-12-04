@@ -1,16 +1,51 @@
 """FastAPI 入口。"""
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
 from fastapi import APIRouter, FastAPI
 
 from app.core.errors import ErrorResponse, register_error_handlers
+from app.core.logging import configure_logging
+from app.core.request_id import RequestIdMiddleware
+from app.core.settings import AUTO_ENV_FILE, Settings, load_settings
+from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.modules.health.router import router as health_router
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(health_router)
 
-app = FastAPI(
-    title="数据分析后台",
-    responses={"default": {"model": ErrorResponse, "description": "错误：按 code 分支处理，message 可直接展示"}},
-)
-register_error_handlers(app)
-app.include_router(api_router)
+
+def create_app(
+    *,
+    settings: Settings | None = None,
+    env_file: Path | object | None = AUTO_ENV_FILE,
+) -> FastAPI:
+    """创建 FastAPI 应用实例：启动时校验配置并初始化异步平台库引擎与会话工厂。"""
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
+        configure_logging()
+        resolved = settings if settings is not None else load_settings(env_file=env_file)
+        engine = create_platform_engine(resolved.platform_database_url)
+        application.state.settings = resolved
+        application.state.platform_engine = engine
+        application.state.platform_session_factory = create_platform_session_factory(engine)
+        try:
+            yield
+        finally:
+            await engine.dispose()
+
+    application = FastAPI(
+        title="数据分析后台",
+        lifespan=lifespan,
+        responses={"default": {"model": ErrorResponse, "description": "错误：按 code 分支处理，message 可直接展示"}},
+    )
+    application.add_middleware(RequestIdMiddleware)
+    register_error_handlers(application)
+    application.include_router(api_router)
+    return application
+
+
+app = create_app()
