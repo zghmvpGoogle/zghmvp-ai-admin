@@ -1,0 +1,148 @@
+/**
+ * 从 backend/openapi.json 中的契约样例生成 MSW 处理器与样例映射表。
+ * 由 Node 26 原生执行（仅使用可擦除 TS 语法）。
+ */
+
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+type HttpMethod = 'get' | 'post' | 'put' | 'patch' | 'delete'
+
+interface MediaTypeObject {
+  example?: unknown
+}
+
+interface ResponseObject {
+  content?: Record<string, MediaTypeObject>
+}
+
+interface OperationObject {
+  operationId?: string
+  responses?: Record<string, ResponseObject>
+}
+
+interface OpenApiDocument {
+  paths?: Record<string, Partial<Record<HttpMethod, OperationObject>>>
+}
+
+interface OperationEntry {
+  operationId: string
+  method: HttpMethod
+  path: string
+  successStatus: number
+  examples: Record<string, unknown>
+}
+
+const METHODS: readonly HttpMethod[] = ['get', 'post', 'put', 'patch', 'delete']
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
+const FRONTEND_DIR = resolve(SCRIPT_DIR, '..')
+const OPENAPI_PATH = resolve(FRONTEND_DIR, '../backend/openapi.json')
+const OUTPUT_PATH = resolve(FRONTEND_DIR, 'src/api/generated/msw/handlers.ts')
+
+function toMswPath(openApiPath: string): string {
+  return `*${openApiPath.replaceAll(/\{([^}]+)\}/g, ':$1')}`
+}
+
+function main(): void {
+  const raw = readFileSync(OPENAPI_PATH, 'utf8')
+  const doc = JSON.parse(raw) as OpenApiDocument
+  const paths = doc.paths ?? {}
+
+  const entries: OperationEntry[] = []
+  const missingOperationIds: string[] = []
+  const missingExamples: string[] = []
+
+  for (const [path, pathItem] of Object.entries(paths)) {
+    for (const method of METHODS) {
+      const operation = pathItem[method]
+      if (!operation) continue
+
+      if (!operation.operationId) {
+        missingOperationIds.push(`${method.toUpperCase()} ${path}`)
+        continue
+      }
+
+      const responses = operation.responses ?? {}
+      const examples: Record<string, unknown> = {}
+      let successStatus: number | null = null
+      let has204 = false
+
+      const sortedResponses = Object.entries(responses).sort(([a], [b]) => a.localeCompare(b))
+      for (const [statusKey, response] of sortedResponses) {
+        if (statusKey === '204') {
+          has204 = true
+        }
+        const jsonMedia = response.content?.['application/json']
+        if (jsonMedia && 'example' in jsonMedia) {
+          examples[statusKey] = jsonMedia.example
+          if (successStatus === null && /^2\d\d$/.test(statusKey)) {
+            successStatus = Number(statusKey)
+          }
+        }
+      }
+
+      if (successStatus === null) {
+        if (has204) {
+          successStatus = 204
+        } else {
+          missingExamples.push(`${operation.operationId} (${method.toUpperCase()} ${path})`)
+          continue
+        }
+      }
+
+      entries.push({
+        operationId: operation.operationId,
+        method,
+        path,
+        successStatus,
+        examples,
+      })
+    }
+  }
+
+  if (missingOperationIds.length > 0 || missingExamples.length > 0) {
+    if (missingOperationIds.length > 0) {
+      console.error(`以下接口缺少 operationId：\n- ${missingOperationIds.join('\n- ')}`)
+    }
+    if (missingExamples.length > 0) {
+      console.error(`以下接口缺少 2xx application/json 契约样例：\n- ${missingExamples.join('\n- ')}`)
+    }
+    process.exitCode = 1
+    return
+  }
+
+  entries.sort((a, b) => a.operationId.localeCompare(b.operationId))
+
+  const examplesMap: Record<string, Record<string, unknown>> = {}
+  for (const entry of entries) {
+    examplesMap[entry.operationId] = entry.examples
+  }
+
+  const handlerLines = entries.map((entry) => {
+    const mswPath = JSON.stringify(toMswPath(entry.path))
+    if (entry.successStatus === 204) {
+      return `  http.${entry.method}(${mswPath}, () => new HttpResponse(null, { status: 204 })),`
+    }
+    const opKey = JSON.stringify(entry.operationId)
+    const statusKey = JSON.stringify(String(entry.successStatus))
+    return `  http.${entry.method}(${mswPath}, () => HttpResponse.json(responseExamples[${opKey}][${statusKey}], { status: ${String(entry.successStatus)} })),`
+  })
+
+  const output = [
+    '// 由 scripts/gen-msw.ts 从 backend/openapi.json 的契约样例生成，禁止手改',
+    "import { http, HttpResponse } from 'msw'",
+    '',
+    `export const responseExamples = ${JSON.stringify(examplesMap, null, 2)} as const`,
+    '',
+    'export const handlers = [',
+    ...handlerLines,
+    ']',
+    '',
+  ].join('\n')
+
+  mkdirSync(dirname(OUTPUT_PATH), { recursive: true })
+  writeFileSync(OUTPUT_PATH, output, 'utf8')
+}
+
+main()
