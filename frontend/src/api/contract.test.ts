@@ -2,6 +2,7 @@ import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { z } from 'zod'
 
+import { ErrorCode } from '@/api/generated/model'
 import { handlers, responseExamples } from '@/api/generated/msw/handlers'
 import { getHealth } from '@/api/generated/react-query/health/health'
 import type { OperationContract } from '@/api/generated/response-schemas'
@@ -227,6 +228,39 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
         error.response.message === '无权限'
       )
     })
+  })
+
+  test('生成的 ErrorCode 包含 Q2 新增错误码且 apiFetch 将 404/405/429/500 统一错误体转为 ApiError', async () => {
+    expect(ErrorCode.AUTH_INVALID_CREDENTIALS).toBe('AUTH_INVALID_CREDENTIALS')
+    expect(ErrorCode.NOT_FOUND).toBe('NOT_FOUND')
+    expect(ErrorCode.METHOD_NOT_ALLOWED).toBe('METHOD_NOT_ALLOWED')
+    expect(ErrorCode.LAST_PLATFORM_ADMIN).toBe('LAST_PLATFORM_ADMIN')
+    expect(ErrorCode.RATE_LIMITED).toBe('RATE_LIMITED')
+    expect(ErrorCode.INTERNAL_ERROR).toBe('INTERNAL_ERROR')
+
+    const cases = [
+      { status: 404, code: ErrorCode.NOT_FOUND, message: '请求的资源不存在', detail: null },
+      { status: 405, code: ErrorCode.METHOD_NOT_ALLOWED, message: '请求方法不被允许', detail: null },
+      {
+        status: 429,
+        code: ErrorCode.RATE_LIMITED,
+        message: '请求过于频繁，请稍后重试',
+        detail: { retry_after_seconds: 900 },
+      },
+      { status: 500, code: ErrorCode.INTERNAL_ERROR, message: '系统内部错误，请稍后重试', detail: null },
+    ] as const
+
+    for (const item of cases) {
+      server.use(
+        http.get('*/api/v1/health', () =>
+          HttpResponse.json({ code: item.code, message: item.message, detail: item.detail }, { status: item.status }),
+        ),
+      )
+
+      await expect(getHealth()).rejects.toSatisfy((error: unknown) => {
+        return error instanceof ApiError && error.status === item.status && error.code === item.code
+      })
+    }
   })
 
   test('非 2xx 响应携带非法 detail（如数组）时抛出 ContractError', async () => {
