@@ -1,12 +1,27 @@
 from pathlib import Path
 
-from tests.architecture.import_rules import collect_imports, import_violations
+from tests.architecture.import_rules import (
+    collect_forbidden_table_string_violations,
+    collect_imports,
+    import_violations,
+)
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
 def test_app_imports_follow_layering() -> None:
     assert import_violations(collect_imports(BACKEND_DIR / "app", "app")) == []
+
+
+def test_tasks_package_init_does_not_import_task_modules() -> None:
+    edges = collect_imports(BACKEND_DIR / "app" / "tasks", "app.tasks")
+    init_edges = [edge for edge in edges if edge.importer == "app.tasks"]
+    assert init_edges == [], f"app/tasks/__init__.py 禁止导入任何任务模块：{init_edges}"
+
+
+def test_no_forbidden_queue_table_literals_outside_allowed_paths() -> None:
+    assert collect_forbidden_table_string_violations(BACKEND_DIR / "app", "app") == []
+    assert collect_forbidden_table_string_violations(BACKEND_DIR / "scripts", "scripts") == []
 
 
 def _write_tree(root: Path, files: dict[str, str]) -> Path:
@@ -26,10 +41,24 @@ def test_import_guard_allows_valid_layering(tmp_path: Path) -> None:
             "main.py": "from app.modules.alpha.router import router\n",
             "ai/__init__.py": "",
             "ai/tools/__init__.py": "from app.modules.alpha import tools\n",
+            "db/__init__.py": "",
+            "db/platform/__init__.py": "",
+            "db/platform/task_dispatches.py": 'TABLE = "task_dispatches"\n',
+            "db/platform/models.py": "from app.db.platform.task_dispatches import TaskDispatch\n",
+            "db/tenant/__init__.py": "",
+            "db/tenant/outbox.py": 'TABLE = "tenant_outbox"\n',
+            "db/tenant/models.py": "from app.db.tenant.outbox import TenantOutbox\n",
             "tasks/__init__.py": "",
+            "tasks/dispatch.py": (
+                "import procrastinate\n"
+                "from app.db.platform.task_dispatches import TaskDispatch\n"
+                "from app.db.tenant.outbox import TenantOutbox\n"
+                'SQL = "SELECT * FROM procrastinate_jobs"\n'
+            ),
             "tasks/jobs.py": (
                 "import procrastinate\n"
                 "from app.db.platform.task_dispatches import TaskDispatch\n"
+                "from app.db.tenant.outbox import TenantOutbox\n"
                 "from app.modules.alpha import service\n"
                 "from app.modules.alpha.schemas import Item\n"
             ),
@@ -37,7 +66,10 @@ def test_import_guard_allows_valid_layering(tmp_path: Path) -> None:
             "modules/alpha/__init__.py": "",
             "modules/alpha/schemas.py": "",
             "modules/alpha/service.py": (
-                "from app.modules.beta import service\nfrom app.modules.beta.schemas import B\n"
+                "from app.modules.beta import service\n"
+                "from app.modules.beta.schemas import B\n"
+                "from app.tasks import dispatch\n"
+                "from app.tasks.dispatch import defer_platform_task\n"
             ),
             "modules/alpha/router.py": (
                 "from app.auth.routes import RouteCategory\n"
@@ -52,6 +84,7 @@ def test_import_guard_allows_valid_layering(tmp_path: Path) -> None:
         },
     )
     assert import_violations(collect_imports(app_root, "app")) == []
+    assert collect_forbidden_table_string_violations(app_root, "app") == []
 
 
 def test_import_guard_catches_all_rule_violations(tmp_path: Path) -> None:
@@ -60,7 +93,16 @@ def test_import_guard_catches_all_rule_violations(tmp_path: Path) -> None:
         {
             "__init__.py": "",
             "core/__init__.py": "",
-            "core/bad.py": "import procrastinate\nfrom app.modules.alpha import service\n",
+            "core/bad.py": (
+                "import procrastinate\n"
+                "from app.db.tenant.outbox import TenantOutbox\n"
+                "from app.modules.alpha import service\n"
+            ),
+            "db/__init__.py": "",
+            "db/platform/__init__.py": "",
+            "db/platform/bad.py": ("from procrastinate import App\nfrom app.db.tenant.outbox import TenantOutbox\n"),
+            "db/tenant/__init__.py": "",
+            "db/tenant/bad.py": "from app.db.platform.task_dispatches import TaskDispatch\n",
             "tasks/__init__.py": "",
             "tasks/bad.py": "from app.modules.alpha import router\n",
             "modules/__init__.py": "",
@@ -75,9 +117,14 @@ def test_import_guard_catches_all_rule_violations(tmp_path: Path) -> None:
             "modules/alpha/service.py": (
                 "from app.db.platform import task_dispatches\n"
                 "from app.db.platform.task_dispatches import TaskDispatch\n"
+                "from app.db.tenant import outbox\n"
+                "from app.db.tenant.outbox import TenantOutbox\n"
                 "from app.modules.alpha import router\n"
                 "from app.modules import beta\n"
                 "from app.modules.beta.internal import secret\n"
+                "import app.tasks\n"
+                "from app.tasks import worker\n"
+                "from app.tasks.registry import TaskRegistry\n"
             ),
             "modules/alpha/tools.py": "",
             "modules/beta/__init__.py": "",
@@ -105,10 +152,14 @@ def test_import_guard_catches_all_rule_violations(tmp_path: Path) -> None:
     assert any("[R4]" in item and "app.core.bad" in item for item in violations)
     # R4b: 任务层导入非 service/schemas
     assert any("[R4b]" in item and "app.tasks.bad" in item for item in violations)
-    # R5: app.tasks 之外导入 procrastinate 或平台派发登记模型（含 from app.db.platform import task_dispatches）
-    assert any("[R5]" in item and "app.core.bad" in item for item in violations)
+    # R5: 队列库与派发/发件箱模型导入隔离
+    assert any("[R5]" in item and "app.core.bad" in item and "procrastinate" in item for item in violations)
+    assert any("[R5]" in item and "app.db.platform.bad" in item and "procrastinate" in item for item in violations)
     assert any(
-        "[R5]" in item and "app.modules.alpha.service" in item and "app.db.platform.task_dispatches" in item
+        "[R5]" in item and "app.db.platform.bad" in item and "app.db.tenant.outbox" in item for item in violations
+    )
+    assert any(
+        "[R5]" in item and "app.db.tenant.bad" in item and "app.db.platform.task_dispatches" in item
         for item in violations
     )
     assert (
@@ -118,3 +169,57 @@ def test_import_guard_catches_all_rule_violations(tmp_path: Path) -> None:
         )
         == 2
     )
+    assert (
+        sum(
+            "[R5]" in item and "app.modules.alpha.service" in item and "app.db.tenant.outbox" in item
+            for item in violations
+        )
+        == 2
+    )
+    # R6: 业务模块从 app.tasks 只能导入 app.tasks.dispatch
+    assert any("[R6]" in item and "app.modules.alpha.service" in item and "app.tasks " in item for item in violations)
+    assert any(
+        "[R6]" in item and "app.modules.alpha.service" in item and "app.tasks.worker" in item for item in violations
+    )
+    assert any(
+        "[R6]" in item and "app.modules.alpha.service" in item and "app.tasks.registry" in item for item in violations
+    )
+
+
+def test_table_name_literal_guard_catches_raw_sql_outside_allowed_paths(tmp_path: Path) -> None:
+    app_root = _write_tree(
+        tmp_path,
+        {
+            "__init__.py": "",
+            "db/__init__.py": "",
+            "db/platform/__init__.py": "",
+            "db/platform/task_dispatches.py": 'NAME = "task_dispatches"\nCOL = "procrastinate_job_id"\n',
+            "db/platform/audit.py": 'RAW = "SELECT * FROM task_dispatches"\n',
+            "db/tenant/__init__.py": "",
+            "db/tenant/outbox.py": 'NAME = "tenant_outbox"\n',
+            "tasks/__init__.py": "",
+            "tasks/worker.py": 'SQL = "SELECT COUNT(*) FROM procrastinate_workers"\n',
+            "modules/__init__.py": "",
+            "modules/alpha/__init__.py": "",
+            "modules/alpha/service.py": (
+                'SQL1 = "SELECT * FROM procrastinate_jobs"\n'
+                'SQL2 = f"DELETE FROM {schema}.TENANT_OUTBOX"\n'
+                'SQL3 = b"INSERT INTO task_dispatches VALUES (1)"\n'
+            ),
+        },
+    )
+    violations = collect_forbidden_table_string_violations(app_root, "app")
+    assert any("[R7]" in item and "app.db.platform.audit" in item and "task_dispatches" in item for item in violations)
+    assert any(
+        "[R7]" in item and "app.modules.alpha.service" in item and "procrastinate_" in item for item in violations
+    )
+    assert any(
+        "[R7]" in item and "app.modules.alpha.service" in item and "tenant_outbox" in item for item in violations
+    )
+    assert any(
+        "[R7]" in item and "app.modules.alpha.service" in item and "task_dispatches" in item for item in violations
+    )
+    # 白名单内的 app.tasks 与队列 ORM 模型定义不报错
+    assert not any("app.tasks.worker" in item for item in violations)
+    assert not any("app.db.platform.task_dispatches" in item for item in violations)
+    assert not any("app.db.tenant.outbox" in item for item in violations)

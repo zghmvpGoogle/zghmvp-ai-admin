@@ -14,10 +14,21 @@ BASE_LAYERS: tuple[str, ...] = (
     "app.ai",
 )
 
-# 平台队列库与派发登记模型仅允许在 app.tasks 内导入（ADR 0012）
-FORBIDDEN_OUTSIDE_TASKS: tuple[str, ...] = (
-    "procrastinate",
-    "app.db.platform.task_dispatches",
+# 队列库与表模型导入边界（ADR 0012）
+FORBIDDEN_QUEUE_TABLE_TOKENS: tuple[str, ...] = (
+    "procrastinate_",
+    "task_dispatches",
+    "tenant_outbox",
+)
+_TABLE_LITERAL_ALLOWED_PREFIXES: tuple[str, ...] = (
+    "app.tasks",
+    "migrations",
+)
+_TABLE_LITERAL_ALLOWED_MODULES: frozenset[str] = frozenset(
+    {
+        "app.db.platform.task_dispatches",
+        "app.db.tenant.outbox",
+    }
 )
 
 
@@ -52,7 +63,7 @@ def _resolve_from_base(importer: str, is_pkg: bool, level: int, module: str | No
 
 def _expand_from_targets(base: str, aliases: list[ast.alias]) -> list[str]:
     parts = base.split(".") if base else []
-    should_append_name = base in {"app", "app.modules", "app.db.platform", "app.db.tenant"} or (
+    should_append_name = base in {"app", "app.modules", "app.tasks", "app.db.platform", "app.db.tenant"} or (
         len(parts) == 3 and parts[0] == "app" and parts[1] == "modules"
     )
     if not should_append_name:
@@ -179,10 +190,61 @@ def import_violations(edges: list[ImportEdge]) -> list[str]:
         ):
             violations.append(f"[R4b] {loc} 任务层导入 {dst} 违规：只能导入业务模块的 service 或 schemas")
 
-        # R5: app.tasks 之外禁止导入 procrastinate 或平台队列模型
-        if any(_matches_prefix(dst, banned) for banned in FORBIDDEN_OUTSIDE_TASKS) and not _matches_prefix(
-            src, "app.tasks"
+        # R5: 队列库与派发/发件箱模型导入隔离（ADR 0012）
+        if _matches_prefix(dst, "procrastinate") and not _matches_prefix(src, "app.tasks"):
+            violations.append(f"[R5] {loc} 禁止在 app.tasks 之外导入任务队列库 {dst}")
+        if (
+            _matches_prefix(dst, "app.db.platform.task_dispatches")
+            and not _matches_prefix(src, "app.tasks")
+            and not _matches_prefix(src, "app.db.platform")
         ):
-            violations.append(f"[R5] {loc} 禁止在 app.tasks 之外直接导入任务队列 {dst}")
+            violations.append(f"[R5] {loc} 禁止在 app.tasks 与 app.db.platform 之外导入平台派发登记模型 {dst}")
+        if (
+            _matches_prefix(dst, "app.db.tenant.outbox")
+            and not _matches_prefix(src, "app.tasks")
+            and not _matches_prefix(src, "app.db.tenant")
+        ):
+            violations.append(f"[R5] {loc} 禁止在 app.tasks 与 app.db.tenant 之外导入租户发件箱模型 {dst}")
 
+        # R6: 业务模块从 app.tasks 只能导入 app.tasks.dispatch
+        if (
+            src_domain is not None
+            and _matches_prefix(dst, "app.tasks")
+            and not _matches_prefix(dst, "app.tasks.dispatch")
+        ):
+            violations.append(f"[R6] {loc} 业务模块导入 {dst} 违规：从 app.tasks 只能导入 app.tasks.dispatch")
+
+    return violations
+
+
+def _is_allowed_table_literal_module(module: str) -> bool:
+    if module in _TABLE_LITERAL_ALLOWED_MODULES:
+        return True
+    return any(_matches_prefix(module, prefix) for prefix in _TABLE_LITERAL_ALLOWED_PREFIXES)
+
+
+def collect_forbidden_table_string_violations(package_root: Path, package: str) -> list[str]:
+    """R7: 禁止在 app/tasks、队列 ORM 模型定义与迁移目录之外出现队列表名字符串。"""
+    violations: list[str] = []
+    for file_path in sorted(package_root.rglob("*.py")):
+        module_name, _is_pkg = _module_name_for_file(package_root, package, file_path)
+        if _is_allowed_table_literal_module(module_name):
+            continue
+        tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Constant):
+                continue
+            if isinstance(node.value, str):
+                raw_text = node.value
+            elif isinstance(node.value, bytes):
+                raw_text = node.value.decode("utf-8", errors="ignore")
+            else:
+                continue
+            lowered = raw_text.lower()
+            violations.extend(
+                f"[R7] {module_name}:{node.lineno} 禁止在 app.tasks、队列模型定义与迁移目录之外"
+                f"出现队列表名字符串 {token!r}"
+                for token in FORBIDDEN_QUEUE_TABLE_TOKENS
+                if token in lowered
+            )
     return violations

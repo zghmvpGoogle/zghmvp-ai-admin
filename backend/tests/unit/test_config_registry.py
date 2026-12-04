@@ -10,6 +10,7 @@ from app.core.config_registry import (
     PASSWORD_MAX_LENGTH_KEY,
     PASSWORD_MIN_CHAR_CLASSES_KEY,
     PASSWORD_MIN_LENGTH_KEY,
+    WORKER_CONCURRENCY_KEY,
     ConfigDeclaration,
     ConfigRegistry,
     ConfigRegistryError,
@@ -55,6 +56,19 @@ def test_password_policy_configs_are_registered_with_q7_defaults_and_stricter_di
         assert decl.stricter_direction is direction
         assert get_config_value(key) == default
         assert key in registered_names
+
+
+def test_worker_concurrency_is_registered_as_site_wide_default() -> None:
+    decl = get_config_declaration(WORKER_CONCURRENCY_KEY)
+    assert decl.name == "tasks.worker_concurrency"
+    assert decl.description
+    assert decl.value_type is ConfigValueType.INT
+    assert decl.default == 4
+    assert decl.allow_tenant_override is False
+    assert decl.sensitive is False
+    assert decl.stricter_direction is StricterDirection.NONE
+    assert get_config_value(WORKER_CONCURRENCY_KEY) == 4
+    assert decl in list_config_declarations()
 
 
 def test_reading_unregistered_config_raises_fail_fast() -> None:

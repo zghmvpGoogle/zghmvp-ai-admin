@@ -11,6 +11,7 @@ PASSWORD_MAX_LENGTH_KEY = "security.password_max_length"
 PASSWORD_MIN_CHAR_CLASSES_KEY = "security.password_min_char_classes"
 PASSWORD_FORBID_USERNAME_KEY = "security.password_forbid_username"
 PASSWORD_FORBID_SAME_AS_CURRENT_KEY = "security.password_forbid_same_as_current"
+WORKER_CONCURRENCY_KEY = "tasks.worker_concurrency"
 
 
 class ConfigValueType(StrEnum):
@@ -88,7 +89,7 @@ class ConfigRegistry:
 
 CONFIG_REGISTRY = ConfigRegistry()
 
-# 系统参数默认声明（分页上限 + Q7 密码策略规则；其余参数随所属工单逐步登记）
+# 系统参数默认声明（分页上限 + Q7 密码策略规则 + 平台队列并发；其余参数随所属工单逐步登记）
 for _default_declaration in (
     ConfigDeclaration(
         name=PAGE_SIZE_MAX_KEY,
@@ -140,6 +141,15 @@ for _default_declaration in (
         description="是否禁止新密码与当前密码相同（全站强制开启）",
         value_type=ConfigValueType.BOOL,
         default=True,
+        allow_tenant_override=False,
+        sensitive=False,
+        stricter_direction=StricterDirection.NONE,
+    ),
+    ConfigDeclaration(
+        name=WORKER_CONCURRENCY_KEY,
+        description="平台任务队列 worker 默认并发任务数",
+        value_type=ConfigValueType.INT,
+        default=4,
         allow_tenant_override=False,
         sensitive=False,
         stricter_direction=StricterDirection.NONE,
