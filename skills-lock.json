@@ -1,0 +1,40 @@
+{
+  "skills": {
+    "ai-sdk": {
+      "commit": "67f696fb5743cda65670aeb6cbcc1b4994abdce2",
+      "computedHash": "59cd2dc82c5458f2819992fc3d27204ed16edfc9170870c6f8f04c44bac17772",
+      "skillPath": "skills/ai-sdk/SKILL.md",
+      "source": "vercel/ai",
+      "sourceType": "github"
+    },
+    "building-pydantic-ai-agents": {
+      "commit": "06d0f39341721a983bd6ac931e3629d2006ed70d",
+      "computedHash": "433337a7d3227af428621c007a01bceca0caf621ab1a770adc39754ad6cba06e",
+      "skillPath": "skills/building-pydantic-ai-agents/SKILL.md",
+      "source": "pydantic/skills",
+      "sourceType": "github"
+    },
+    "polars": {
+      "commit": "2a54e745c96793b10e4db3031af868a507b72d7c",
+      "computedHash": "9d763798fa0e0cf14a9855538c5055ba210cd500787622a787abd4b646117c2d",
+      "skillPath": "skills/polars/SKILL.md",
+      "source": "polars-inc/skills",
+      "sourceType": "github"
+    },
+    "react-aria": {
+      "computedHash": "a9d84819b7cb96ec63a36f2daacb7944c3594ce129d9a7160974a6a98089b66f",
+      "source": "react-aria.adobe.com",
+      "sourceType": "well-known",
+      "sourceUrl": "https://react-aria.adobe.com",
+      "wellKnownDigest": "sha256:50874b8baf1545ddfaa10714e0bd8e53ee1ed6fb5703a2aeb0ca4ccbd6cde414"
+    },
+    "streamdown": {
+      "commit": "fce220c2a1d9858960864d1b9b2814ef6491abb7",
+      "computedHash": "0afa0910d93f684a5441460dfcf9157c15783c0ce84cff0bb8cb3227e1a6515b",
+      "skillPath": "skills/streamdown/SKILL.md",
+      "source": "vercel/streamdown",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

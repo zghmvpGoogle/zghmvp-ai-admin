@@ -1,0 +1,23 @@
+{
+  "mcpServers": {
+    "heroui-react": {
+      "command": "npx",
+      "args": ["-y", "@heroui/react-mcp@1.2.0"]
+    },
+    "react-aria": {
+      "command": "npx",
+      "args": ["-y", "@react-aria/mcp@1.2.1"]
+    },
+    "tanstack": {
+      "type": "http",
+      "url": "https://tanstack.com/api/mcp",
+      "headers": {
+        "Authorization": "Bearer ${TANSTACK_API_KEY:-}"
+      }
+    },
+    "playwright": {
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp@0.0.86"]
+    }
+  }
+}
