@@ -22,6 +22,7 @@ PUBLIC_OR_LIMITED_OPERATIONS = frozenset(
     {
         "getHealth",
         "login",
+        "refreshSession",
         "getCurrentSession",
         "changePassword",
         "enterPlatform",

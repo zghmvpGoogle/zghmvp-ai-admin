@@ -144,6 +144,92 @@
         "x-route-category": "public"
       }
     },
+    "/api/v1/session/refresh": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "刷新访问令牌",
+        "operationId": "refreshSession",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshSessionResponse"
+                },
+                "example": {
+                  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6MX0.signature",
+                  "expires_in": 900
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "auth_required": {
+                    "summary": "缺少有效刷新令牌、防跨站校验头或会话已过期",
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "请先登录"
+                    }
+                  },
+                  "auth_session_revoked": {
+                    "summary": "会话已撤销、账号状态异常或检测到旧刷新令牌重放",
+                    "value": {
+                      "code": "AUTH_SESSION_REVOKED",
+                      "message": "当前会话已失效，请重新登录"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          }
+        },
+        "x-route-category": "public",
+        "parameters": [
+          {
+            "name": "X-Requested-With",
+            "in": "header",
+            "required": true,
+            "description": "防跨站请求伪造自定义请求头，固定填 XMLHttpRequest",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "XMLHttpRequest"
+              ],
+              "example": "XMLHttpRequest"
+            }
+          },
+          {
+            "name": "refresh_token",
+            "in": "cookie",
+            "required": true,
+            "description": "HttpOnly 刷新令牌 Cookie（Path=/api/v1/session），用于换取新访问令牌并轮换刷新令牌",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/session/me": {
       "get": {
         "tags": [
@@ -711,6 +797,27 @@
           "next_step"
         ],
         "title": "LoginResponse"
+      },
+      "RefreshSessionResponse": {
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "title": "Access Token",
+            "description": "按当前会话版本号签发的新短有效期 JWT 访问令牌"
+          },
+          "expires_in": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Expires In",
+            "description": "访问令牌有效期（秒）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "access_token",
+          "expires_in"
+        ],
+        "title": "RefreshSessionResponse"
       },
       "SessionAccountInfo": {
         "properties": {

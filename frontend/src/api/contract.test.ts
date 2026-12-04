@@ -1,10 +1,14 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { z } from 'zod'
 
 import { ErrorCode } from '@/api/generated/model'
-import { handlers, responseExamples } from '@/api/generated/msw/handlers'
+import { errorHandlers, handlers, namedResponseExamples, responseExamples } from '@/api/generated/msw/handlers'
 import { getHealth } from '@/api/generated/react-query/health/health'
+import { login, refreshSession } from '@/api/generated/react-query/session/session'
 import type { OperationContract } from '@/api/generated/response-schemas'
 import { ChangePassword200Response, Login200Response } from '@/api/generated/zod/session/session.zod'
 import { ApiError, apiFetch, ContractError, createApiFetch } from '@/lib/api-client'
@@ -323,5 +327,124 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
         next_step: 'tenant_selection',
       }).success,
     ).toBe(true)
+  })
+
+  test('refreshSession 生成的命名 401 错误样例与处理器与 OpenAPI 一致，单数错误与默认 200 处理器均可用', async () => {
+    const openapiPath = resolve(import.meta.dirname, '../../../backend/openapi.json')
+    const openapiDoc = JSON.parse(readFileSync(openapiPath, 'utf8')) as OpenApiDocument
+    const refresh401Examples =
+      openapiDoc.paths?.['/api/v1/session/refresh']?.post?.responses?.['401']?.content?.['application/json']?.examples
+
+    expect(refresh401Examples?.auth_required?.value).toBeDefined()
+    expect(refresh401Examples?.auth_session_revoked?.value).toBeDefined()
+    expect(namedResponseExamples.refreshSession['401'].auth_required).toEqual(refresh401Examples?.auth_required?.value)
+    expect(namedResponseExamples.refreshSession['401'].auth_session_revoked).toEqual(
+      refresh401Examples?.auth_session_revoked?.value,
+    )
+
+    // 1) 默认 200 成功处理器照常可用
+    const okRefresh = await refreshSession()
+    expect(okRefresh.status).toBe(200)
+    expect(okRefresh.data).toEqual(responseExamples.refreshSession['200'])
+
+    // 2) refreshSession 两个命名 401 错误处理器各自独立可用且响应体与 OpenAPI 一致
+    server.use(errorHandlers.refreshSession['401'].auth_required)
+    await expect(refreshSession()).rejects.toSatisfy((error: unknown) => {
+      return (
+        error instanceof ApiError &&
+        error.status === 401 &&
+        error.code === ErrorCode.AUTH_REQUIRED &&
+        error.response.message === namedResponseExamples.refreshSession['401'].auth_required.message
+      )
+    })
+
+    server.use(errorHandlers.refreshSession['401'].auth_session_revoked)
+    await expect(refreshSession()).rejects.toSatisfy((error: unknown) => {
+      return (
+        error instanceof ApiError &&
+        error.status === 401 &&
+        error.code === ErrorCode.AUTH_SESSION_REVOKED &&
+        error.response.message === namedResponseExamples.refreshSession['401'].auth_session_revoked.message
+      )
+    })
+
+    // 3) 原有单数 example 错误处理器（如 login 401）照常可用
+    server.use(errorHandlers.login['401'])
+    await expect(login({ login: 'admin', password: 'wrong' })).rejects.toSatisfy((error: unknown) => {
+      return (
+        error instanceof ApiError &&
+        error.status === 401 &&
+        error.code === ErrorCode.AUTH_INVALID_CREDENTIALS &&
+        error.response.message === responseExamples.login['401'].message
+      )
+    })
+  })
+
+  test('buildContractFiles 支持 2xx 命名 examples 并对非法混用或缺失 value 的样例 Fail-Fast 报错', () => {
+    const named200Doc: OpenApiDocument = {
+      paths: {
+        '/api/v1/sample': {
+          get: {
+            operationId: 'getSample',
+            responses: {
+              '200': {
+                content: {
+                  'application/json': {
+                    examples: {
+                      zeta: { value: { kind: 'z' } },
+                      alpha: { value: { kind: 'a' } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    }
+    const generated = buildContractFiles(named200Doc)
+    expect(generated.entries[0]?.successExampleName).toBe('alpha')
+    expect(generated.mswSource).toContain('namedResponseExamples["getSample"]["200"]["alpha"]')
+
+    const mixedDoc: OpenApiDocument = {
+      paths: {
+        '/api/v1/bad-mix': {
+          get: {
+            operationId: 'getBadMix',
+            responses: {
+              '200': {
+                content: {
+                  'application/json': {
+                    example: { ok: true },
+                    examples: { a: { value: { ok: true } } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    }
+    expect(() => buildContractFiles(mixedDoc)).toThrow('不可同时声明 example 与 examples')
+
+    const missingValueDoc: OpenApiDocument = {
+      paths: {
+        '/api/v1/bad-val': {
+          get: {
+            operationId: 'getBadVal',
+            responses: {
+              '200': {
+                content: {
+                  'application/json': {
+                    examples: { externalOnly: { externalValue: 'https://example.invalid/a.json' } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    }
+    expect(() => buildContractFiles(missingValueDoc)).toThrow('缺少内联 value')
   })
 })
