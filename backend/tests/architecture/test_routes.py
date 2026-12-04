@@ -5,8 +5,10 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 from starlette.requests import Request
 from starlette.responses import JSONResponse
+from starlette.routing import Route
 
 from app.auth.routes import ROUTE_CATEGORY_KEY, RouteCategory, route_policy
+from app.core.errors import register_error_handlers
 from app.core.openapi import contract_examples
 from app.main import app
 from tests.architecture.route_rules import route_violations
@@ -17,6 +19,10 @@ PUBLIC_OR_LIMITED_OPERATIONS = frozenset({"getHealth"})
 
 class _SampleOut(BaseModel):
     ok: bool
+
+
+class _SampleIn(BaseModel):
+    phone: str
 
 
 def test_app_routes_are_declared() -> None:
@@ -178,3 +184,68 @@ def test_route_guard_catches_plain_starlette_route() -> None:
     probe.add_route("/raw", raw_handler, methods=["GET"])
     violations = route_violations(probe, frozenset())
     assert any("[R1]" in item and "非 APIRoute" in item and "/raw" in item for item in violations)
+
+
+def test_route_guard_catches_builtin_doc_endpoint_reused_with_post_or_duplicate() -> None:
+    probe = FastAPI()
+    openapi_route = next(r for r in probe.routes if isinstance(r, Route) and r.path == "/openapi.json")
+
+    probe.add_route("/openapi.json", openapi_route.endpoint, methods=["POST"])
+    violations_post = route_violations(probe, frozenset())
+    assert any("[R1]" in item and "POST /openapi.json" in item for item in violations_post)
+
+    probe_dup = FastAPI()
+    dup_openapi_route = next(r for r in probe_dup.routes if isinstance(r, Route) and r.path == "/openapi.json")
+    probe_dup.add_route("/openapi.json", dup_openapi_route.endpoint, methods=["GET"])
+    violations_dup = route_violations(probe_dup, frozenset())
+    assert any("[R1]" in item and "/openapi.json" in item for item in violations_dup)
+
+
+def test_unified_openapi_replaces_422_http_validation_error_with_error_response() -> None:
+    probe = FastAPI()
+    register_error_handlers(probe)
+
+    def endpoint(payload: _SampleIn) -> _SampleOut:
+        return _SampleOut(ok=bool(payload.phone))
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample",
+        endpoint,
+        methods=["POST"],
+        operation_id="createSample",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, "sample:write"),
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+
+    schema = probe.openapi()
+    schemas = schema["components"]["schemas"]
+    assert "HTTPValidationError" not in schemas
+    assert "ValidationError" not in schemas
+    assert "ErrorResponse" in schemas
+    assert "ErrorCode" in schemas
+    resp_422 = schema["paths"]["/api/v1/sample"]["post"]["responses"]["422"]
+    assert resp_422["content"]["application/json"]["schema"] == {"$ref": "#/components/schemas/ErrorResponse"}
+    assert route_violations(probe, frozenset()) == []
+
+
+def test_route_guard_catches_unrewritten_http_validation_error_in_openapi() -> None:
+    probe = FastAPI()
+
+    def endpoint(payload: _SampleIn) -> _SampleOut:
+        return _SampleOut(ok=bool(payload.phone))
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample",
+        endpoint,
+        methods=["POST"],
+        operation_id="createSample",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, "sample:write"),
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+
+    violations = route_violations(probe, frozenset())
+    assert any("[R1g]" in item and "HTTPValidationError" in item for item in violations)

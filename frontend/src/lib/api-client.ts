@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 import { ErrorCode, type ErrorResponse } from '@/api/generated/model'
-import { responseSchemas } from '@/api/generated/response-schemas'
+import { operationContracts, type OperationContract } from '@/api/generated/response-schemas'
 
 const jsonValueSchema: z.ZodType = z.lazy(() =>
   z.union([
@@ -21,10 +21,6 @@ const errorResponseSchema = z.strictObject({
   message: z.string().min(1),
   detail: z.record(z.string(), jsonValueSchema).nullable().optional(),
 })
-
-export interface ApiFetchOptions extends RequestInit {
-  responseSchema?: z.ZodType
-}
 
 export class ApiError extends Error {
   readonly status: number
@@ -56,20 +52,41 @@ export class ContractError extends Error {
   }
 }
 
-function findGeneratedResponseSchema(method: string, pathname: string): z.ZodType | undefined {
+function findOperationContract(method: string, pathname: string): OperationContract | undefined {
   const upperMethod = method.toUpperCase()
-  return responseSchemas.find((entry) => entry.method === upperMethod && entry.pattern.test(pathname))?.schema
+  return operationContracts.find((entry) => entry.method === upperMethod && entry.pattern.test(pathname))
 }
 
-export const apiFetch = async <T>(url: string, init?: ApiFetchOptions): Promise<T> => {
-  const { responseSchema, ...fetchInit } = init ?? {}
+export const apiFetch = async <T>(url: string, init?: RequestInit): Promise<T> => {
+  const method = (init?.method ?? 'GET').toUpperCase()
   const requestUrl = new URL(url, window.location.origin)
-  const response = await fetch(requestUrl, fetchInit)
+  const response = await fetch(requestUrl, init)
 
   if (response.ok) {
-    if (response.status === 204) {
+    const contract = findOperationContract(method, requestUrl.pathname)
+    if (!contract) {
+      const rawText = await response.text()
+      throw new ContractError(response.status, rawText, `未在契约中登记的接口：${method} ${requestUrl.pathname}`)
+    }
+
+    const expected = contract.statuses[response.status]
+    if (!expected) {
+      const rawText = await response.text()
+      throw new ContractError(
+        response.status,
+        rawText,
+        `接口 ${contract.operationId} 未声明成功状态码 ${String(response.status)}`,
+      )
+    }
+
+    if (expected === 'no-content') {
+      const rawText = await response.text()
+      if (rawText.length > 0) {
+        throw new ContractError(response.status, rawText, `接口 ${contract.operationId} 声明 204 无响应体但返回了内容`)
+      }
       return { data: undefined, status: response.status, headers: response.headers } as T
     }
+
     const rawText = await response.text()
     let data: unknown
     try {
@@ -78,16 +95,12 @@ export const apiFetch = async <T>(url: string, init?: ApiFetchOptions): Promise<
       throw new ContractError(response.status, rawText, '响应体不是合法 JSON')
     }
 
-    const schema = responseSchema ?? findGeneratedResponseSchema(fetchInit.method ?? 'GET', requestUrl.pathname)
-    if (schema) {
-      const checked = schema.safeParse(data)
-      if (!checked.success) {
-        throw new ContractError(response.status, rawText, checked.error.message)
-      }
-      data = checked.data
+    const checked = expected.safeParse(data)
+    if (!checked.success) {
+      throw new ContractError(response.status, rawText, checked.error.message)
     }
 
-    return { data, status: response.status, headers: response.headers } as T
+    return { data: checked.data, status: response.status, headers: response.headers } as T
   }
 
   const rawText = await response.text()

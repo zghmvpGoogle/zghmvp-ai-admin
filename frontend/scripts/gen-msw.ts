@@ -1,5 +1,5 @@
 /**
- * 从 backend/openapi.json 中的契约样例生成 MSW 处理器、样例映射表与运行时响应校验索引。
+ * 从 backend/openapi.json 中的契约样例生成 MSW 处理器、样例映射表与运行时响应契约索引。
  * 由 Node 26 原生执行（仅使用可擦除 TS 语法）。
  */
 
@@ -11,6 +11,7 @@ type HttpMethod = 'get' | 'post' | 'put' | 'patch' | 'delete'
 
 interface MediaTypeObject {
   example?: unknown
+  schema?: unknown
 }
 
 interface ResponseObject {
@@ -31,6 +32,7 @@ interface OperationEntry {
   method: HttpMethod
   path: string
   successStatus: number
+  declaredSuccessStatuses: Record<number, 'no-content' | 'json'>
   examples: Record<string, unknown>
 }
 
@@ -83,18 +85,23 @@ function main(): void {
 
       const responses = operation.responses ?? {}
       const examples: Record<string, unknown> = {}
+      const declaredSuccessStatuses: Record<number, 'no-content' | 'json'> = {}
       let successStatus: number | null = null
       let has204 = false
 
       const sortedResponses = Object.entries(responses).sort(([a], [b]) => a.localeCompare(b))
       for (const [statusKey, response] of sortedResponses) {
+        const jsonMedia = response.content?.['application/json']
+        const is2xx = /^2\d\d$/.test(statusKey)
         if (statusKey === '204') {
           has204 = true
+          declaredSuccessStatuses[204] = 'no-content'
+        } else if (is2xx && jsonMedia) {
+          declaredSuccessStatuses[Number(statusKey)] = 'json'
         }
-        const jsonMedia = response.content?.['application/json']
         if (jsonMedia && 'example' in jsonMedia) {
           examples[statusKey] = jsonMedia.example
-          if (successStatus === null && /^2\d\d$/.test(statusKey)) {
+          if (successStatus === null && is2xx) {
             successStatus = Number(statusKey)
           }
         }
@@ -114,6 +121,7 @@ function main(): void {
         method,
         path,
         successStatus,
+        declaredSuccessStatuses,
         examples,
       })
     }
@@ -162,13 +170,20 @@ function main(): void {
   mkdirSync(dirname(MSW_OUTPUT_PATH), { recursive: true })
   writeFileSync(MSW_OUTPUT_PATH, mswOutput, 'utf8')
 
-  const jsonEntries = entries.filter((entry) => entry.successStatus !== 204)
-  const zodImports = jsonEntries.map((entry) => toZodResponseName(entry.operationId))
-  const schemaLines = jsonEntries.map((entry) => {
+  const zodImports = entries
+    .filter((entry) => Object.values(entry.declaredSuccessStatuses).includes('json'))
+    .map((entry) => toZodResponseName(entry.operationId))
+
+  const contractLines = entries.map((entry) => {
+    const opId = JSON.stringify(entry.operationId)
     const method = JSON.stringify(entry.method.toUpperCase())
     const pattern = toPathnameRegexLiteral(entry.path)
     const schemaName = toZodResponseName(entry.operationId)
-    return `  { method: ${method}, pattern: ${pattern}, schema: ${schemaName} },`
+    const statusEntries = Object.entries(entry.declaredSuccessStatuses)
+      .sort(([a], [b]) => Number(a) - Number(b))
+      .map(([code, kind]) => `${code}: ${kind === 'no-content' ? "'no-content'" : schemaName}`)
+      .join(', ')
+    return `  { operationId: ${opId}, method: ${method}, pattern: ${pattern}, statuses: { ${statusEntries} } },`
   })
 
   const schemasOutput = [
@@ -176,14 +191,17 @@ function main(): void {
     "import type { ZodType } from 'zod'",
     '',
     ...(zodImports.length > 0 ? [`import { ${zodImports.join(', ')} } from './zod/index.zod'`, ''] : []),
-    'export interface ResponseSchemaEntry {',
+    "export type SuccessContract = 'no-content' | ZodType",
+    '',
+    'export interface OperationContract {',
+    '  readonly operationId: string',
     '  readonly method: string',
     '  readonly pattern: RegExp',
-    '  readonly schema: ZodType',
+    '  readonly statuses: Readonly<Record<number, SuccessContract>>',
     '}',
     '',
-    'export const responseSchemas: readonly ResponseSchemaEntry[] = [',
-    ...schemaLines,
+    'export const operationContracts: readonly OperationContract[] = [',
+    ...contractLines,
     ']',
     '',
   ].join('\n')

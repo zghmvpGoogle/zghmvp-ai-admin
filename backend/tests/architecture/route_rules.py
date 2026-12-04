@@ -1,4 +1,4 @@
-"""路由声明架构守卫：检查 operationId、路由类别、权限码、标签与契约样例。"""
+"""路由声明架构守卫：检查 operationId、路由类别、权限码、标签、契约样例与统一错误契约。"""
 
 import re
 
@@ -10,37 +10,78 @@ from app.auth.routes import PERMISSION_KEY, ROUTE_CATEGORY_KEY, RouteCategory
 
 _VALID_CATEGORIES = frozenset(category.value for category in RouteCategory)
 _MODULE_ROUTER_RE = re.compile(r"^app\.modules\.([a-z][a-z0-9_]*)\.router$")
+_BUILTIN_DOC_METHODS = frozenset({"GET", "HEAD"})
+_FORBIDDEN_ERROR_SCHEMAS = frozenset({"HTTPValidationError", "ValidationError"})
+_FORBIDDEN_ERROR_REFS = frozenset(f"#/components/schemas/{name}" for name in _FORBIDDEN_ERROR_SCHEMAS)
+
+
+def _builtin_doc_specs(app: FastAPI) -> dict[str, tuple[str, bool]]:
+    specs: dict[str, tuple[str, bool]] = {}
+    if isinstance(app.openapi_url, str) and app.openapi_url:
+        specs[app.openapi_url] = ("openapi", True)
+    if isinstance(app.docs_url, str) and app.docs_url:
+        specs[app.docs_url] = ("swagger_ui_html", True)
+    if isinstance(app.swagger_ui_oauth2_redirect_url, str) and app.swagger_ui_oauth2_redirect_url:
+        specs[app.swagger_ui_oauth2_redirect_url] = ("swagger_ui_redirect", False)
+    if isinstance(app.redoc_url, str) and app.redoc_url:
+        specs[app.redoc_url] = ("redoc_html", True)
+    return specs
+
+
+def _matches_builtin_doc_route(
+    app: FastAPI,
+    route: Route,
+    route_path: str,
+    methods: set[str],
+    specs: dict[str, tuple[str, bool]],
+    seen_builtin_paths: set[str],
+) -> bool:
+    spec = specs.get(route_path)
+    if spec is None:
+        return False
+    expected_name, must_bind_app = spec
+    if not methods or not methods.issubset(_BUILTIN_DOC_METHODS):
+        return False
+    endpoint = route.endpoint
+    if getattr(endpoint, "__module__", "") != "fastapi.applications":
+        return False
+    if getattr(endpoint, "__name__", "") != expected_name:
+        return False
+    if must_bind_app:
+        closure = getattr(endpoint, "__closure__", None) or ()
+        if not any(cell.cell_contents is app for cell in closure):
+            return False
+    if route_path in seen_builtin_paths:
+        return False
+    seen_builtin_paths.add(route_path)
+    return True
 
 
 def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
     violations: list[str] = []
     seen_operation_ids: dict[str, str] = {}
     observed_public_or_limited: set[str] = set()
+    seen_builtin_paths: set[str] = set()
     openapi = app.openapi()
     paths = openapi.get("paths", {})
-    builtin_doc_paths = frozenset(
-        path
-        for path in (app.openapi_url, app.docs_url, app.swagger_ui_oauth2_redirect_url, app.redoc_url)
-        if isinstance(path, str) and path
-    )
+    builtin_specs = _builtin_doc_specs(app)
 
     for ctx in iter_route_contexts(app.routes):
         route = ctx.route
         route_path = ctx.path_format or ctx.path or str(getattr(route, "path", "<unknown>"))
 
         if not isinstance(route, APIRoute):
-            if (
-                isinstance(route, Route)
-                and route_path in builtin_doc_paths
-                and getattr(route.endpoint, "__module__", "") == "fastapi.applications"
-            ):
+            if isinstance(route, Route):
+                raw_methods = set(ctx.methods or route.methods or set())
+                if _matches_builtin_doc_route(app, route, route_path, raw_methods, builtin_specs, seen_builtin_paths):
+                    continue
+                violations.append(
+                    f"[R1] 禁止注册非 APIRoute 的普通 HTTP 路由（或重复/非法方法的内建文档路由）："
+                    f"{','.join(sorted(raw_methods))} {route_path}"
+                )
                 continue
             if isinstance(route, Mount):
                 violations.append(f"[R1] 禁止通过 Mount 挂载未受架构守卫约束的子应用或子路由：{route_path}")
-                continue
-            if isinstance(route, Route):
-                raw_methods = sorted(ctx.methods or route.methods or set())
-                violations.append(f"[R1] 禁止注册非 APIRoute 的普通 HTTP 路由：{','.join(raw_methods)} {route_path}")
                 continue
             violations.append(f"[R1] 发现未受架构守卫约束的路由类型 {type(route).__name__}：{route_path}")
             continue
@@ -113,6 +154,27 @@ def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
             if not has_example:
                 op_label = op_id or "无 operation_id"
                 violations.append(f"[R1f] 路由 {method} {route_path}（{op_label}）缺少 2xx JSON 契约样例")
+
+            # R1g: 任何响应不得引用 FastAPI 默认 HTTPValidationError / ValidationError
+            for status_code, resp_obj in responses.items():
+                if not isinstance(resp_obj, dict):
+                    continue
+                content = resp_obj.get("content", {})
+                json_media = content.get("application/json", {}) if isinstance(content, dict) else {}
+                media_schema = json_media.get("schema", {}) if isinstance(json_media, dict) else {}
+                ref = media_schema.get("$ref") if isinstance(media_schema, dict) else None
+                if ref in _FORBIDDEN_ERROR_REFS:
+                    violations.append(
+                        f"[R1g] 路由 {method} {route_path} 的 {status_code} 响应引用了 {ref}，必须统一为 ErrorResponse"
+                    )
+
+    # R1g: OpenAPI components.schemas 不得残留 HTTPValidationError / ValidationError
+    schemas = openapi.get("components", {}).get("schemas", {})
+    if isinstance(schemas, dict):
+        violations.extend(
+            f"[R1g] OpenAPI components.schemas 不得包含 {forbidden}，请统一替换为 ErrorResponse"
+            for forbidden in sorted(_FORBIDDEN_ERROR_SCHEMAS.intersection(schemas))
+        )
 
     # R1d 反向检查：白名单不得残留无效条目
     violations.extend(

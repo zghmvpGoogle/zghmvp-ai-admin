@@ -3,12 +3,15 @@ import type { ZodType } from 'zod'
 
 import { GetHealthResponse } from './zod/index.zod'
 
-export interface ResponseSchemaEntry {
+export type SuccessContract = 'no-content' | ZodType
+
+export interface OperationContract {
+  readonly operationId: string
   readonly method: string
   readonly pattern: RegExp
-  readonly schema: ZodType
+  readonly statuses: Readonly<Record<number, SuccessContract>>
 }
 
-export const responseSchemas: readonly ResponseSchemaEntry[] = [
-  { method: "GET", pattern: /^\/api\/v1\/health$/, schema: GetHealthResponse },
+export const operationContracts: readonly OperationContract[] = [
+  { operationId: "getHealth", method: "GET", pattern: /^\/api\/v1\/health$/, statuses: { 200: GetHealthResponse } },
 ]

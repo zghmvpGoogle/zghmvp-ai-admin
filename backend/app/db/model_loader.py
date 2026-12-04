@@ -6,15 +6,15 @@ from types import ModuleType
 
 
 def load_models_in_package(package: ModuleType) -> list[str]:
-    """导入指定包下的全部子模块（跳过 base 与 models 入口本身）。"""
+    """导入指定包下的全部子模块（仅排除根入口 base 与 models，不排除嵌套子包中的 models.py）。"""
     loaded: list[str] = []
     package_path = getattr(package, "__path__", None)
     if package_path is None:
         return loaded
     prefix = f"{package.__name__}."
+    excluded_roots = frozenset({f"{package.__name__}.base", f"{package.__name__}.models"})
     for module_info in pkgutil.walk_packages(package_path, prefix=prefix):
-        leaf = module_info.name.rsplit(".", maxsplit=1)[-1]
-        if leaf in {"base", "models"}:
+        if module_info.name in excluded_roots:
             continue
         importlib.import_module(module_info.name)
         loaded.append(module_info.name)
