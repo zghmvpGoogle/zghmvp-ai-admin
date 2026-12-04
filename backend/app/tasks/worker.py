@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import procrastinate
+import procrastinate.worker
 import psycopg
 
 from app.core.logging import configure_logging
@@ -34,7 +35,7 @@ from app.tenancy import PlatformSchemaVersionError, TenantEnginePool, verify_pla
 logger = logging.getLogger(__name__)
 
 DEFAULT_HEARTBEAT_WINDOW_SECONDS = 30
-DEFAULT_SHUTDOWN_GRACEFUL_TIMEOUT_SECONDS = 10.0
+DEFAULT_FAULT_SHUTDOWN_TIMEOUT_SECONDS = 10.0
 _HEALTHCHECK_CONNECT_TIMEOUT_SECONDS = 5
 _REQUIRED_PROCRASTINATE_TABLES: tuple[str, ...] = (
     "procrastinate_jobs",
@@ -155,18 +156,41 @@ async def check_worker_health(
     )
 
 
+@dataclass
+class _WorkerShutdownHandle:
+    """控制 Procrastinate worker 排空超时：正常停机保持 None，仅故障退出时施加有限排空上限。"""
+
+    worker: procrastinate.worker.Worker | None = None
+    fault_timeout_seconds: float | None = None
+
+    def bind(self, worker: procrastinate.worker.Worker) -> None:
+        self.worker = worker
+        if self.fault_timeout_seconds is not None:
+            worker.shutdown_graceful_timeout = self.fault_timeout_seconds
+
+    def apply_fault_drain_timeout(self, timeout_seconds: float) -> None:
+        self.fault_timeout_seconds = timeout_seconds
+        if self.worker is not None:
+            self.worker.shutdown_graceful_timeout = timeout_seconds
+
+
 async def _run_procrastinate_worker(
     proc_app: procrastinate.App,
     *,
     concurrency: int,
-    shutdown_graceful_timeout: float = DEFAULT_SHUTDOWN_GRACEFUL_TIMEOUT_SECONDS,
+    shutdown_handle: _WorkerShutdownHandle | None = None,
 ) -> None:
-    await proc_app.run_worker_async(
+    proc_app.perform_import_paths()
+    worker = procrastinate.worker.Worker(
+        app=proc_app,
         queues=[DEFAULT_QUEUE],
         concurrency=concurrency,
-        shutdown_graceful_timeout=shutdown_graceful_timeout,
+        shutdown_graceful_timeout=None,
         install_signal_handlers=False,
     )
+    if shutdown_handle is not None:
+        shutdown_handle.bind(worker)
+    await worker.run()
 
 
 async def _cancel_and_await(task: asyncio.Task[object]) -> None:
@@ -190,14 +214,15 @@ async def run_worker_async(
     concurrency: int | None = None,
     relay_interval_seconds: float | None = None,
     relay_batch_size: int | None = None,
-    shutdown_graceful_timeout: float = DEFAULT_SHUTDOWN_GRACEFUL_TIMEOUT_SECONDS,
+    fault_shutdown_timeout: float = DEFAULT_FAULT_SHUTDOWN_TIMEOUT_SECONDS,
     install_signal_handlers: bool = True,
 ) -> None:
     """校验平台库版本后，并发运行 Procrastinate worker 与发件箱转交循环。
 
     - 平台库 Alembic 版本不等于代码 head 时拒绝启动（抛出 PlatformSchemaVersionError）；
-    - 收到 SIGINT / SIGTERM 时优雅取消两路循环、在有限排空窗口内停止作业并释放连接池；
-    - 任一子循环异常或意外退出时立即对另一侧执行有界排空与强制取消、注销 worker、释放资源并抛出 WorkerSubsystemError。
+    - 收到 SIGINT / SIGTERM 时停止领取新作业、允许已领取的在途异步作业完整执行完毕并注销 worker，返回退出码 0；
+    - 任一子循环异常或意外退出时仅在故障路径施加有限排空超时 fault_shutdown_timeout，超时强制取消在途作业、
+      注销 worker、释放连接池并抛出 WorkerSubsystemError（进程非 0 退出）。
     """
     effective_concurrency = get_worker_concurrency() if concurrency is None else concurrency
     if isinstance(effective_concurrency, bool) or effective_concurrency < 1:
@@ -219,13 +244,13 @@ async def run_worker_async(
         raise ValueError("发件箱转交单批大小必须为正整数")
 
     if (
-        isinstance(shutdown_graceful_timeout, bool)
-        or not isinstance(shutdown_graceful_timeout, (int, float))
-        or not math.isfinite(shutdown_graceful_timeout)
-        or shutdown_graceful_timeout <= 0
+        isinstance(fault_shutdown_timeout, bool)
+        or not isinstance(fault_shutdown_timeout, (int, float))
+        or not math.isfinite(fault_shutdown_timeout)
+        or fault_shutdown_timeout <= 0
     ):
-        raise ValueError("worker 停机排空超时 shutdown_graceful_timeout 必须为有限正数")
-    effective_shutdown_timeout = float(shutdown_graceful_timeout)
+        raise ValueError("worker 故障停机排空超时 fault_shutdown_timeout 必须为有限正数")
+    effective_fault_shutdown_timeout = float(fault_shutdown_timeout)
 
     db_url = settings.platform_database_url.get_secret_value()
     platform_engine = create_platform_engine(db_url)
@@ -269,11 +294,12 @@ async def run_worker_async(
         )
         with bind_task_runtime(runtime_ctx):
             async with proc_app.open_async():
+                shutdown_handle = _WorkerShutdownHandle()
                 worker_task: asyncio.Task[object] = asyncio.create_task(
                     _run_procrastinate_worker(
                         proc_app,
                         concurrency=effective_concurrency,
-                        shutdown_graceful_timeout=effective_shutdown_timeout,
+                        shutdown_handle=shutdown_handle,
                     ),
                     name="procrastinate-worker",
                 )
@@ -314,6 +340,8 @@ async def run_worker_async(
                 failed_task = worker_task if worker_task in done else relay_task
                 failed_name = "Procrastinate worker" if failed_task is worker_task else "发件箱转交循环"
                 other_task = relay_task if failed_task is worker_task else worker_task
+                if other_task is worker_task:
+                    shutdown_handle.apply_fault_drain_timeout(effective_fault_shutdown_timeout)
                 await _cancel_and_await(other_task)
 
                 failed_exc = None if failed_task.cancelled() else failed_task.exception()

@@ -5,8 +5,11 @@ import json
 import logging
 import os
 import secrets
+import signal
 import subprocess
 import sys
+import threading
+import time
 from collections.abc import Coroutine, Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -1790,7 +1793,7 @@ def test_worker_fault_exit_bounds_inflight_job_drain_cancels_handler_and_exits_n
                     _settings,
                     registry=registry,
                     concurrency=1,
-                    shutdown_graceful_timeout=0.3,
+                    fault_shutdown_timeout=0.3,
                     install_signal_handlers=False,
                 ),
                 timeout=8.0,
@@ -1830,13 +1833,136 @@ def test_worker_fault_exit_bounds_inflight_job_drain_cancels_handler_and_exits_n
 
         _run_async(_assert_worker_unregistered())
 
-        # 同时核对 run_worker_async 拒绝非正数或无限大的 shutdown_graceful_timeout
-        with pytest.raises(ValueError, match="shutdown_graceful_timeout"):
-            _run_async(run_worker_async(settings, shutdown_graceful_timeout=0.0, install_signal_handlers=False))
-        with pytest.raises(ValueError, match="shutdown_graceful_timeout"):
-            _run_async(
-                run_worker_async(settings, shutdown_graceful_timeout=float("inf"), install_signal_handlers=False)
+        # 同时核对 run_worker_async 拒绝非正数或无限大的 fault_shutdown_timeout
+        with pytest.raises(ValueError, match="fault_shutdown_timeout"):
+            _run_async(run_worker_async(settings, fault_shutdown_timeout=0.0, install_signal_handlers=False))
+        with pytest.raises(ValueError, match="fault_shutdown_timeout"):
+            _run_async(run_worker_async(settings, fault_shutdown_timeout=float("inf"), install_signal_handlers=False))
+
+    _assert_databases_removed(platform_admin_url, (plat_db,))
+
+
+def test_worker_normal_sigterm_allows_inflight_no_retry_job_to_finish_beyond_fault_timeout(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """【正常停机对照回归】短故障超时下收到正常 SIGTERM，超故障窗口完成的 NO_RETRY 作业必须成功并返回 0。"""
+    with temporary_platform_database(platform_admin_url) as (plat_db, plat_url):
+        started_flag = threading.Event()
+        was_cancelled = False
+        attempts_seen = 0
+        handler_loop: asyncio.AbstractEventLoop | None = None
+        release_event: asyncio.Event | None = None
+        registry = TaskRegistry()
+
+        async def _graceful_handler(payload: TaskPayload) -> str:
+            nonlocal was_cancelled, attempts_seen, handler_loop, release_event
+            _ = payload
+            attempts_seen += 1
+            handler_loop = asyncio.get_running_loop()
+            release_event = asyncio.Event()
+            started_flag.set()
+            try:
+                await release_event.wait()
+            except asyncio.CancelledError:
+                was_cancelled = True
+                raise
+            return "graceful_ok"
+
+        graceful_task = registry.register(
+            name="s2t6.normal_sigterm_no_retry",
+            payload_models={1: _PlainPlatformPayloadV1},
+            retry_policy=NO_RETRY,
+            handler=_graceful_handler,
+        )
+
+        async def _seed_job() -> int:
+            engine = create_platform_engine(plat_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as p_sess:
+                    res = await defer_platform_task(
+                        p_sess,
+                        graceful_task,
+                        _PlainPlatformPayloadV1(note="正常停机完整执行"),
+                        tenant_id=None,
+                        business_op_id=uuid4(),
+                    )
+                    await p_sess.commit()
+                    assert res.procrastinate_job_id is not None
+                    return res.procrastinate_job_id
+            finally:
+                await engine.dispose()
+
+        job_id = _run_async(_seed_job())
+
+        thread_errors: list[BaseException] = []
+
+        def _send_sigterm_then_release_after_fault_timeout() -> None:
+            try:
+                if not started_flag.wait(timeout=8.0):
+                    raise TimeoutError("等待在途 NO_RETRY 作业启动超时")
+                os.kill(os.getpid(), signal.SIGTERM)
+                # 刻意等待 0.6s（远超 fault_shutdown_timeout=0.2s）后再放行，验证正常停机不强行截断在途作业
+                time.sleep(0.6)
+                assert handler_loop is not None
+                assert release_event is not None
+                handler_loop.call_soon_threadsafe(release_event.set)
+            except BaseException as exc:
+                thread_errors.append(exc)
+
+        driver_thread = threading.Thread(target=_send_sigterm_then_release_after_fault_timeout, daemon=True)
+        driver_thread.start()
+
+        async def _run_with_real_signals(_settings: Settings) -> None:
+            await asyncio.wait_for(
+                run_worker_async(
+                    _settings,
+                    registry=registry,
+                    concurrency=1,
+                    relay_interval_seconds=0.5,
+                    fault_shutdown_timeout=0.2,
+                    install_signal_handlers=True,
+                ),
+                timeout=10.0,
             )
+
+        with monkeypatch.context() as patch_ctx:
+            patch_ctx.setenv("PLATFORM_DATABASE_URL", plat_url)
+            patch_ctx.setenv("TOKEN_SIGNING_KEY", secrets.token_hex(32))
+            patch_ctx.setenv("APP_ENV", "test")
+            patch_ctx.setattr(worker_module, "run_worker_async", _run_with_real_signals)
+            exit_code = worker_module.main([])
+
+        driver_thread.join(timeout=5.0)
+        assert thread_errors == []
+        assert exit_code == 0
+        assert was_cancelled is False
+        assert attempts_seen == 1
+
+        async def _assert_job_succeeded_and_worker_unregistered() -> None:
+            engine = create_platform_engine(plat_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as p_sess:
+                    job_row = (
+                        (
+                            await p_sess.execute(
+                                text("SELECT status::text AS status, attempts FROM procrastinate_jobs WHERE id = :jid"),
+                                {"jid": job_id},
+                            )
+                        )
+                        .mappings()
+                        .one()
+                    )
+                    assert job_row["status"] == "succeeded"
+                    assert job_row["attempts"] == 1
+                    worker_count = await p_sess.scalar(text("SELECT COUNT(*) FROM procrastinate_workers"))
+                    assert worker_count == 0
+            finally:
+                await engine.dispose()
+
+        _run_async(_assert_job_succeeded_and_worker_unregistered())
 
     _assert_databases_removed(platform_admin_url, (plat_db,))
 
