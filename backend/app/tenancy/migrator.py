@@ -84,8 +84,16 @@ class TenantMigrationResult:
     lifecycle_status: TenantLifecycleStatus
     migration_status: TenantMigrationStatus
     recovered_from_maintenance: bool = False
-    status_persisted: bool = True
+    status_persisted: bool | None = True
     error_message: str | None = None
+
+
+@dataclass
+class _MigrationStageTracker:
+    """内部阶段跟踪：供批量迁移在异常逃逸时如实区分失败阶段（未更新 vs 已置迁移中）。"""
+
+    migrating_committed: bool = False
+    final_result: TenantMigrationResult | None = None
 
 
 @dataclass(frozen=True)
@@ -195,13 +203,21 @@ def _clone_and_validate_alembic_config(alembic_config: Config | None) -> tuple[C
     return resolved, heads[0]
 
 
-async def _await_uninterruptible[T](coro: Coroutine[object, object, T]) -> T:
-    """在取消收尾阶段屏蔽二次取消，确保同步 DDL 结束后的状态收尾与咨询锁释放完整完成且不阻塞事件循环。"""
+async def _await_uninterruptible[T](
+    coro: Coroutine[object, object, T],
+    *,
+    cancel_sink: list[asyncio.CancelledError] | None = None,
+) -> T:
+    """等待关键收尾子任务自然完成：屏蔽外部取消并记录到 cancel_sink；若子任务自身被取消则立即传播，绝不死等。"""
     task = asyncio.ensure_future(coro)
     while True:
         try:
             return await asyncio.shield(task)
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as exc:
+            if task.cancelled():
+                raise
+            if cancel_sink is not None and not cancel_sink:
+                cancel_sink.append(exc)
             continue
 
 
@@ -332,9 +348,34 @@ async def migrate_tenant(
       已有迁移在进行中时立即返回 IN_PROGRESS（"迁移进行中"），绝不覆写状态；不同租户跨进程可并行。
     - 同进程并发：由于 Alembic 将 context / op 代理安装在模块全局变量上，进程内对 Alembic 环境的
       建立、执行与卸载通过模块级互斥锁串行化，避免跨租户污染连接代理。
-    - 取消安全：若调用方协程在同步 DDL 运行期间被取消，将非阻塞等待同步线程退出并完成可确定状态
-      回写后，再释放平台库咨询锁并向上传播 CancelledError。
+    - 取消安全：从首次提交 migrating 到最终状态/审计持久化并释放平台库咨询锁全过程受取消保护；
+      外部取消不会提前解锁，也不会被静默吞掉，安全收尾并释放锁后必向上传播 CancelledError。
     """
+    return await _migrate_tenant_impl(
+        tenant_id,
+        platform_engine=platform_engine,
+        alembic_config=alembic_config,
+        engine_pool=engine_pool,
+        actor_type=actor_type,
+        actor_description=actor_description,
+        os_user=os_user,
+        hostname=hostname,
+        stage_tracker=None,
+    )
+
+
+async def _migrate_tenant_impl(
+    tenant_id: UUID,
+    *,
+    platform_engine: AsyncEngine,
+    alembic_config: Config | None,
+    engine_pool: TenantEnginePool | None,
+    actor_type: AuditActorType,
+    actor_description: str | None,
+    os_user: str | None,
+    hostname: str | None,
+    stage_tracker: _MigrationStageTracker | None,
+) -> TenantMigrationResult:
     if not isinstance(tenant_id, UUID):
         raise TypeError("租户编号必须为 UUID")
     _validate_actor_params(actor_type=actor_type, os_user=os_user)
@@ -481,6 +522,10 @@ async def migrate_tenant(
     )
     lock_conn: AsyncConnection | None = None
     lock_acquired = False
+    deferred_cancels: list[asyncio.CancelledError] = []
+    final_result: TenantMigrationResult | None = None
+    release_error: Exception | None = None
+    unwinding = False
     try:
         lock_conn = await lock_engine.connect()
         lock_acquired = bool(
@@ -495,7 +540,7 @@ async def migrate_tenant(
                     "租户迁移咨询锁已被占用，跳过重复执行",
                     extra={"tenant_id": str(tenant_id), "tenant_code": current.code},
                 )
-                return TenantMigrationResult(
+                final_result = TenantMigrationResult(
                     tenant_id=current.id,
                     tenant_code=current.code,
                     database_name=current.database_name,
@@ -508,144 +553,272 @@ async def migrate_tenant(
                     status_persisted=True,
                     error_message=_MIGRATION_IN_PROGRESS_MESSAGE,
                 )
+        else:
+            # 1. 行锁读取租户记录并独立提交 migration_status = 'migrating'
+            async with session_factory() as p_sess:
+                tenant = await _lock_tenant_row(p_sess, tenant_id)
+                tenant_code = tenant.code
+                database_name = tenant.database_name
+                previous_revision = tenant.schema_revision
 
-        # 1. 行锁读取租户记录并独立提交 migration_status = 'migrating'
-        async with session_factory() as p_sess:
-            tenant = await _lock_tenant_row(p_sess, tenant_id)
-            tenant_code = tenant.code
-            database_name = tenant.database_name
-            previous_revision = tenant.schema_revision
+                tenant.migration_status = TenantMigrationStatus.MIGRATING
+                tenant.migration_status_changed_at = datetime.now(UTC)
+                await p_sess.commit()
 
-            tenant.migration_status = TenantMigrationStatus.MIGRATING
-            tenant.migration_status_changed_at = datetime.now(UTC)
-            await p_sess.commit()
+            if stage_tracker is not None:
+                stage_tracker.migrating_committed = True
 
-        # 2. 前置库身份核对（S2-T4 专用连接）+ 同物理连接二次身份核对与真实 Alembic upgrade head
-        cancel_flag = threading.Event()
-        ddl_future: asyncio.Future[str] | None = None
-        try:
-            async with (
-                session_factory() as p_sess,
-                open_tenant_provisioning_session(
-                    tenant_id,
-                    platform_session=p_sess,
-                    engine_pool=engine_pool,
-                ) as prov_sess,
-            ):
-                actual_db = (await prov_sess.execute(text("SELECT current_database()"))).scalar_one()
-                if actual_db != database_name:
-                    raise TenantDatabaseIdentityMismatchError("租户库连接核对失败：当前连接的数据库与登记库名不一致")
-
-            # 执行 DDL 前排空释放缓存引擎，避免残留连接或旧元数据缓存影响迁移
-            await dispose_tenant_engine(tenant_id, engine_pool=engine_pool)
-
-            tenant_url = build_tenant_database_url(platform_url, database_name)
-            loop = asyncio.get_running_loop()
-            ddl_future = loop.run_in_executor(
-                None,
-                _run_alembic_upgrade_sync,
-                tenant_url,
-                tenant_id,
-                database_name,
-                isolated_cfg,
-                expected_head,
-                cancel_flag,
-            )
-            migrated_revision = await asyncio.shield(ddl_future)
-        except asyncio.CancelledError:
-            # 取消路径：必须等待已启动的同步 DDL 线程完全退出并回写确定状态后，再释放咨询锁
-            cancel_flag.set()
-            if ddl_future is not None:
-                while not ddl_future.done():
-                    try:
-                        await asyncio.shield(ddl_future)
-                    except asyncio.CancelledError:
-                        continue
-                    except Exception:
-                        break
-
+            # 2. 前置库身份核对（S2-T4 专用连接）+ 同物理连接二次身份核对与真实 Alembic upgrade head
+            cancel_flag = threading.Event()
+            ddl_future: asyncio.Future[str] | None = None
+            migrated_revision: str | None = None
+            ddl_failure_error: str | None = None
             try:
-                await _await_uninterruptible(_safe_dispose_tenant_engine(tenant_id, engine_pool=engine_pool))
-                if ddl_future is not None and not ddl_future.cancelled():
-                    ddl_exc = ddl_future.exception()
-                    if ddl_exc is None:
-                        await _await_uninterruptible(
-                            _persist_success(
-                                migrated_revision=ddl_future.result(),
-                                previous_revision=previous_revision,
-                            )
+                async with (
+                    session_factory() as p_sess,
+                    open_tenant_provisioning_session(
+                        tenant_id,
+                        platform_session=p_sess,
+                        engine_pool=engine_pool,
+                    ) as prov_sess,
+                ):
+                    actual_db = (await prov_sess.execute(text("SELECT current_database()"))).scalar_one()
+                    if actual_db != database_name:
+                        raise TenantDatabaseIdentityMismatchError(
+                            "租户库连接核对失败：当前连接的数据库与登记库名不一致"
                         )
-                    elif isinstance(ddl_exc, _MigrationCancelledBeforeDdlError):
-                        await _await_uninterruptible(
+
+                # 执行 DDL 前排空释放缓存引擎，避免残留连接或旧元数据缓存影响迁移
+                await dispose_tenant_engine(tenant_id, engine_pool=engine_pool)
+
+                tenant_url = build_tenant_database_url(platform_url, database_name)
+                loop = asyncio.get_running_loop()
+                ddl_future = loop.run_in_executor(
+                    None,
+                    _run_alembic_upgrade_sync,
+                    tenant_url,
+                    tenant_id,
+                    database_name,
+                    isolated_cfg,
+                    expected_head,
+                    cancel_flag,
+                )
+                migrated_revision = await asyncio.shield(ddl_future)
+            except asyncio.CancelledError as cancel_exc:
+                # 取消路径：必须等待已启动的同步 DDL 线程完全退出并回写确定状态后，再释放咨询锁并传播取消
+                if not deferred_cancels:
+                    deferred_cancels.append(cancel_exc)
+                cancel_flag.set()
+                if ddl_future is not None:
+                    while not ddl_future.done():
+                        try:
+                            await asyncio.shield(ddl_future)
+                        except asyncio.CancelledError:
+                            if ddl_future.cancelled():
+                                break
+                            continue
+                        except Exception:
+                            break
+
+                try:
+                    await _await_uninterruptible(
+                        _safe_dispose_tenant_engine(tenant_id, engine_pool=engine_pool),
+                        cancel_sink=deferred_cancels,
+                    )
+                    if ddl_future is not None and not ddl_future.cancelled():
+                        ddl_exc = ddl_future.exception()
+                        if ddl_exc is None:
+                            persisted = await _await_uninterruptible(
+                                _persist_success(
+                                    migrated_revision=ddl_future.result(),
+                                    previous_revision=previous_revision,
+                                ),
+                                cancel_sink=deferred_cancels,
+                            )
+                            if stage_tracker is not None:
+                                stage_tracker.final_result = persisted
+                        elif isinstance(ddl_exc, _MigrationCancelledBeforeDdlError):
+                            persisted = await _await_uninterruptible(
+                                _persist_failure(
+                                    safe_error=_CANCELLED_FAILURE_MESSAGE,
+                                    previous_revision=previous_revision,
+                                ),
+                                cancel_sink=deferred_cancels,
+                            )
+                            if stage_tracker is not None:
+                                stage_tracker.final_result = persisted
+                        else:
+                            persisted = await _await_uninterruptible(
+                                _persist_failure(
+                                    safe_error=format_safe_database_error(ddl_exc, prefix="租户库迁移失败"),
+                                    previous_revision=previous_revision,
+                                ),
+                                cancel_sink=deferred_cancels,
+                            )
+                            if stage_tracker is not None:
+                                stage_tracker.final_result = persisted
+                    else:
+                        persisted = await _await_uninterruptible(
                             _persist_failure(
                                 safe_error=_CANCELLED_FAILURE_MESSAGE,
                                 previous_revision=previous_revision,
-                            )
+                            ),
+                            cancel_sink=deferred_cancels,
                         )
-                    else:
-                        await _await_uninterruptible(
-                            _persist_failure(
-                                safe_error=format_safe_database_error(ddl_exc, prefix="租户库迁移失败"),
-                                previous_revision=previous_revision,
-                            )
-                        )
-                else:
-                    await _await_uninterruptible(
-                        _persist_failure(
-                            safe_error=_CANCELLED_FAILURE_MESSAGE,
-                            previous_revision=previous_revision,
-                        )
+                        if stage_tracker is not None:
+                            stage_tracker.final_result = persisted
+                except Exception as cleanup_exc:
+                    logger.error(
+                        "租户迁移取消收尾回写失败",
+                        extra={
+                            "tenant_id": str(tenant_id),
+                            "tenant_code": tenant_code,
+                            "error_type": type(cleanup_exc).__name__,
+                            "sqlstate": extract_pg_sqlstate(cleanup_exc),
+                        },
                     )
-            except Exception as cleanup_exc:
+                raise
+            except Exception as exc:
+                ddl_failure_error = format_safe_database_error(exc, prefix="租户库迁移失败")
                 logger.error(
-                    "租户迁移取消收尾回写失败",
+                    "租户库迁移失败",
                     extra={
                         "tenant_id": str(tenant_id),
                         "tenant_code": tenant_code,
-                        "error_type": type(cleanup_exc).__name__,
-                        "sqlstate": extract_pg_sqlstate(cleanup_exc),
+                        "database_name": database_name,
+                        "error_type": type(exc).__name__,
+                        "sqlstate": extract_pg_sqlstate(exc),
                     },
                 )
-            raise
-        except Exception as exc:
-            safe_error = format_safe_database_error(exc, prefix="租户库迁移失败")
-            logger.error(
-                "租户库迁移失败",
-                extra={
-                    "tenant_id": str(tenant_id),
-                    "tenant_code": tenant_code,
-                    "database_name": database_name,
-                    "error_type": type(exc).__name__,
-                    "sqlstate": extract_pg_sqlstate(exc),
-                },
-            )
-            await _safe_dispose_tenant_engine(tenant_id, engine_pool=engine_pool)
-            return await _persist_failure(safe_error=safe_error, previous_revision=previous_revision)
 
-        # 3. 迁移成功：行锁回写新版本与完成状态；维护中自动恢复已就绪并写入恢复审计
-        result = await _persist_success(migrated_revision=migrated_revision, previous_revision=previous_revision)
-        await _safe_dispose_tenant_engine(tenant_id, engine_pool=engine_pool)
-        logger.info(
-            "租户库迁移成功",
-            extra={
-                "tenant_id": str(tenant_id),
-                "tenant_code": result.tenant_code,
-                "database_name": result.database_name,
-                "schema_revision": result.schema_revision,
-                "recovered_from_maintenance": result.recovered_from_maintenance,
-            },
-        )
-        return result
+            # 3. 最终状态写回全程受取消保护：等待行锁期间收到取消须完成提交后再解锁并传播 CancelledError
+            if ddl_failure_error is not None:
+                await _await_uninterruptible(
+                    _safe_dispose_tenant_engine(tenant_id, engine_pool=engine_pool),
+                    cancel_sink=deferred_cancels,
+                )
+                persisted_failure = await _await_uninterruptible(
+                    _persist_failure(safe_error=ddl_failure_error, previous_revision=previous_revision),
+                    cancel_sink=deferred_cancels,
+                )
+                if stage_tracker is not None:
+                    stage_tracker.final_result = persisted_failure
+                final_result = persisted_failure
+            else:
+                assert migrated_revision is not None
+                persisted_success = await _await_uninterruptible(
+                    _persist_success(migrated_revision=migrated_revision, previous_revision=previous_revision),
+                    cancel_sink=deferred_cancels,
+                )
+                if stage_tracker is not None:
+                    stage_tracker.final_result = persisted_success
+
+                # 成功收尾阶段清理缓存引擎失败绝不吞掉：保留已提交版本与状态，不写虚假迁移失败审计
+                try:
+                    await _await_uninterruptible(
+                        dispose_tenant_engine(tenant_id, engine_pool=engine_pool),
+                        cancel_sink=deferred_cancels,
+                    )
+                except Exception as dispose_exc:
+                    safe_dispose_err = format_safe_database_error(
+                        dispose_exc,
+                        prefix="租户库迁移已完成但清理缓存连接池失败",
+                    )
+                    logger.error(
+                        "租户库迁移已完成但清理缓存连接池失败",
+                        extra={
+                            "tenant_id": str(persisted_success.tenant_id),
+                            "tenant_code": persisted_success.tenant_code,
+                            "database_name": persisted_success.database_name,
+                            "error_type": type(dispose_exc).__name__,
+                            "sqlstate": extract_pg_sqlstate(dispose_exc),
+                        },
+                    )
+                    final_result = TenantMigrationResult(
+                        tenant_id=persisted_success.tenant_id,
+                        tenant_code=persisted_success.tenant_code,
+                        database_name=persisted_success.database_name,
+                        outcome=TenantMigrationOutcome.FAILED,
+                        previous_revision=persisted_success.previous_revision,
+                        schema_revision=persisted_success.schema_revision,
+                        previous_lifecycle_status=persisted_success.previous_lifecycle_status,
+                        lifecycle_status=persisted_success.lifecycle_status,
+                        migration_status=persisted_success.migration_status,
+                        recovered_from_maintenance=persisted_success.recovered_from_maintenance,
+                        status_persisted=True,
+                        error_message=safe_dispose_err,
+                    )
+                else:
+                    logger.info(
+                        "租户库迁移成功",
+                        extra={
+                            "tenant_id": str(persisted_success.tenant_id),
+                            "tenant_code": persisted_success.tenant_code,
+                            "database_name": persisted_success.database_name,
+                            "schema_revision": persisted_success.schema_revision,
+                            "recovered_from_maintenance": persisted_success.recovered_from_maintenance,
+                        },
+                    )
+                    final_result = persisted_success
+    except BaseException:
+        unwinding = True
+        raise
     finally:
         if lock_conn is not None:
-            await _await_uninterruptible(
-                _release_lock_connection(
-                    lock_conn,
-                    lock_key=lock_key if lock_acquired else None,
-                    tenant_id=tenant_id,
+            try:
+                await _await_uninterruptible(
+                    _release_lock_connection(
+                        lock_conn,
+                        lock_key=lock_key if lock_acquired else None,
+                        tenant_id=tenant_id,
+                    ),
+                    cancel_sink=deferred_cancels,
                 )
-            )
-        await _await_uninterruptible(lock_engine.dispose())
+            except Exception as exc:
+                release_error = exc
+        try:
+            await _await_uninterruptible(lock_engine.dispose(), cancel_sink=deferred_cancels)
+        except Exception as exc:
+            if release_error is None:
+                release_error = exc
+        if not unwinding and deferred_cancels:
+            raise deferred_cancels[0]
+
+    if release_error is not None:
+        if is_platform_unavailable_error(release_error):
+            raise release_error
+        assert final_result is not None
+        safe_release_err = format_safe_database_error(
+            release_error,
+            prefix="租户库迁移状态已提交但释放锁连接失败",
+        )
+        logger.error(
+            "租户库迁移状态已提交但释放锁连接失败",
+            extra={
+                "tenant_id": str(final_result.tenant_id),
+                "tenant_code": final_result.tenant_code,
+                "database_name": final_result.database_name,
+                "error_type": type(release_error).__name__,
+                "sqlstate": extract_pg_sqlstate(release_error),
+            },
+        )
+        return TenantMigrationResult(
+            tenant_id=final_result.tenant_id,
+            tenant_code=final_result.tenant_code,
+            database_name=final_result.database_name,
+            outcome=TenantMigrationOutcome.FAILED,
+            previous_revision=final_result.previous_revision,
+            schema_revision=final_result.schema_revision,
+            previous_lifecycle_status=final_result.previous_lifecycle_status,
+            lifecycle_status=final_result.lifecycle_status,
+            migration_status=final_result.migration_status,
+            recovered_from_maintenance=final_result.recovered_from_maintenance,
+            status_persisted=True,
+            error_message=safe_release_err,
+        )
+
+    assert final_result is not None
+    return final_result
 
 
 async def migrate_all_tenants(
@@ -700,8 +873,9 @@ async def migrate_all_tenants(
             )
             continue
 
+        stage_tracker = _MigrationStageTracker()
         try:
-            result = await migrate_tenant(
+            result = await _migrate_tenant_impl(
                 row_tenant_id,
                 platform_engine=platform_engine,
                 alembic_config=alembic_config,
@@ -710,6 +884,7 @@ async def migrate_all_tenants(
                 actor_description=actor_description,
                 os_user=os_user,
                 hostname=hostname,
+                stage_tracker=stage_tracker,
             )
             results.append(result)
         except TenantNotFoundError:
@@ -722,7 +897,7 @@ async def migrate_all_tenants(
                 )
             )
         except Exception as exc:
-            # 平台库整体不可用属全局故障，必须立即中断；单租户局部故障（如行锁超时）隔离并继续后续租户
+            # 平台库整体不可用属全局故障，必须立即中断；单租户局部故障（如行锁超时）按实际阶段如实隔离汇总
             if is_platform_unavailable_error(exc):
                 raise
             safe_error = format_safe_database_error(exc, prefix="租户库迁移失败")
@@ -734,24 +909,61 @@ async def migrate_all_tenants(
                     "database_name": row_db_name,
                     "error_type": type(exc).__name__,
                     "sqlstate": extract_pg_sqlstate(exc),
+                    "migrating_committed": stage_tracker.migrating_committed,
                 },
             )
-            results.append(
-                TenantMigrationResult(
-                    tenant_id=row_tenant_id,
-                    tenant_code=row_code,
-                    database_name=row_db_name,
-                    outcome=TenantMigrationOutcome.FAILED,
-                    previous_revision=row_revision,
-                    schema_revision=row_revision,
-                    previous_lifecycle_status=row_lifecycle,
-                    lifecycle_status=row_lifecycle,
-                    migration_status=row_migration_status,
-                    recovered_from_maintenance=False,
-                    status_persisted=False,
-                    error_message=f"{safe_error}（平台库状态未更新）",
+            if stage_tracker.final_result is not None:
+                persisted = stage_tracker.final_result
+                results.append(
+                    TenantMigrationResult(
+                        tenant_id=persisted.tenant_id,
+                        tenant_code=persisted.tenant_code,
+                        database_name=persisted.database_name,
+                        outcome=TenantMigrationOutcome.FAILED,
+                        previous_revision=persisted.previous_revision,
+                        schema_revision=persisted.schema_revision,
+                        previous_lifecycle_status=persisted.previous_lifecycle_status,
+                        lifecycle_status=persisted.lifecycle_status,
+                        migration_status=persisted.migration_status,
+                        recovered_from_maintenance=persisted.recovered_from_maintenance,
+                        status_persisted=True,
+                        error_message=f"{safe_error}（最终状态已提交，收尾阶段发生异常）",
+                    )
                 )
-            )
+            elif stage_tracker.migrating_committed:
+                results.append(
+                    TenantMigrationResult(
+                        tenant_id=row_tenant_id,
+                        tenant_code=row_code,
+                        database_name=row_db_name,
+                        outcome=TenantMigrationOutcome.FAILED,
+                        previous_revision=row_revision,
+                        schema_revision=row_revision,
+                        previous_lifecycle_status=row_lifecycle,
+                        lifecycle_status=row_lifecycle,
+                        migration_status=TenantMigrationStatus.MIGRATING,
+                        recovered_from_maintenance=False,
+                        status_persisted=None,
+                        error_message=f"{safe_error}（平台库已置为迁移中，最终状态持久化未确认）",
+                    )
+                )
+            else:
+                results.append(
+                    TenantMigrationResult(
+                        tenant_id=row_tenant_id,
+                        tenant_code=row_code,
+                        database_name=row_db_name,
+                        outcome=TenantMigrationOutcome.FAILED,
+                        previous_revision=row_revision,
+                        schema_revision=row_revision,
+                        previous_lifecycle_status=row_lifecycle,
+                        lifecycle_status=row_lifecycle,
+                        migration_status=row_migration_status,
+                        recovered_from_maintenance=False,
+                        status_persisted=False,
+                        error_message=f"{safe_error}（平台库状态未更新）",
+                    )
+                )
 
     return MigrateAllTenantsResult(results=tuple(results), skipped=tuple(skipped))
 

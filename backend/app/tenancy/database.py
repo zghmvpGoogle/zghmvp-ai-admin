@@ -180,10 +180,10 @@ def extract_pg_sqlstate(exc: BaseException) -> str | None:
 
 
 def is_platform_unavailable_error(exc: BaseException) -> bool:
-    """判断异常是否表示平台库整体不可用（断连/关停），而非单租户局部执行故障（如行锁超时）。"""
+    """判断异常是否表示平台库整体不可用（连接异常/服务关停/资源耗尽），而非单租户局部故障。"""
     sqlstate = extract_pg_sqlstate(exc)
     if sqlstate is not None:
-        return sqlstate.startswith("08") or sqlstate in {"57P01", "57P02", "57P03"}
+        return sqlstate.startswith("08") or sqlstate.startswith("57P") or sqlstate.startswith("53")
     raw_orig: BaseException | None = exc.orig if isinstance(exc, StatementError) else None
     target = raw_orig if raw_orig is not None else exc
     return isinstance(target, (pg_errors.OperationalError, SAOperationalError))
@@ -293,10 +293,13 @@ async def _database_has_user_tables(platform_url: URL, database_name: str) -> bo
                     "    FROM pg_catalog.pg_class AS c "
                     "    JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace "
                     "    WHERE c.relkind IN ('r', 'p', 'f') "
-                    "      AND n.nspname NOT IN ('pg_catalog', 'information_schema') "
-                    "      AND n.nspname NOT LIKE 'pg_toast%' "
-                    "      AND n.nspname NOT LIKE 'pg_temp_%' "
-                    "      AND n.nspname NOT LIKE 'pg_toast_temp_%'"
+                    "      AND NOT ("
+                    "          n.nspname = 'pg_catalog' "
+                    "          OR n.nspname = 'information_schema' "
+                    "          OR n.nspname = 'pg_toast' "
+                    "          OR starts_with(n.nspname, 'pg_toast_') "
+                    "          OR starts_with(n.nspname, 'pg_temp_')"
+                    "      )"
                     ")"
                 )
             )
