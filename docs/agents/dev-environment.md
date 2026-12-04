@@ -20,32 +20,51 @@
 
 提交前检查：根目录 `.husky/pre-commit` 先在 `frontend/` 跑 lint-staged（Prettier、ESLint、`tsc -b`），再跑 `backend/.pre-commit-config.yaml`（Ruff 检查与格式化、ty、pytest）。Husky 由 `frontend` 的 `pnpm install`（`prepare` 脚本）启用。
 
-## MCP（`.mcp.json` / `.codex/config.toml`）
+## 四客户端支持矩阵
+
+仓库内置一套统一的规则（`AGENTS.md` / `CLAUDE.md`）、技能（`.agents/skills/` + `.claude/skills/` + TanStack Intent）与四份版本一致的项目级 MCP 配置，同时支持 **Claude Code (`claude`)、Codex (`codex`)、Grok (`grok`)、Antigravity (`agy`)**，不修改本机用户级全局配置。
+
+| 客户端 | MCP 配置文件 | TanStack 密钥注入方式 | 规则与技能发现 | 启动命令（注入 `.env.local`） | 验证方式 | 已知限制与注意事项 |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Claude Code**（`claude`） | `.mcp.json` | `headers.Authorization` 写 `Bearer ${TANSTACK_API_KEY:-}` | 规则读 `CLAUDE.md`（`@AGENTS.md`）；技能读 `.claude/skills/`（相对链接到 `.agents/skills/`） | `scripts/with-agent-env.sh claude` | `claude mcp list` | 首次使用需在 `claude` 会话里批准项目级 MCP |
+| **Codex**（`codex`） | `.codex/config.toml` | `bearer_token_env_var = "TANSTACK_API_KEY"` | 规则读根目录及子目录 `AGENTS.md`；技能直接读 `.agents/skills/` | `scripts/with-agent-env.sh codex` | `codex mcp list` | 仅在项目被标记为可信时读取 `.codex/config.toml` |
+| **Grok**（`grok`） | `.grok/config.toml` | `bearer_token_env_var = "TANSTACK_API_KEY"` | 规则自动读 `AGENTS.md` 与 `CLAUDE.md`；技能直接读 `.agents/skills/`（自动去重 `.claude/skills/`，无需额外 `.grok/skills/`） | `scripts/with-agent-env.sh grok`（支持别名 `g`） | `grok mcp list`、`grok inspect`、`grok mcp doctor` | 需先信任项目目录才会加载项目指令、技能与仓库级 MCP（git worktree 按主仓库根判定信任）；同时存在 `.grok/config.toml` 与 `.mcp.json` 时以 `.grok/config.toml` 为准且自动去重；单个规则文件上限 10,000 字符 |
+| **Antigravity**（`agy`） | `.agents/mcp_config.json` | 通过 `scripts/tanstack-mcp-proxy.mjs` stdio 桥接读取 `process.env.TANSTACK_API_KEY` | 规则按目录层级自动读 `AGENTS.md`；技能自动发现 `.agents/skills/*/SKILL.md` | `scripts/with-agent-env.sh agy` | 会话内 `/mcp` 查看工作区服务器；离线校验跑 `node --test scripts/dev-env.test.mjs` | `mcp_config.json` 不展开 HTTP `headers` 中的 `${ENV_VAR}`，故 `tanstack` 走本地 stdio 桥接；`agy mcp list` 仅列出全局 `~/.gemini/config/mcp_config.json`，不包含工作区 `.agents/mcp_config.json`；从子目录启动时 stdio 子进程 `cwd` 为启动目录，故配置用 `git rev-parse --show-toplevel` 定位桥接脚本 |
+
+说明：
+
+- 四个客户端共用 `frontend/AGENTS.md` 顶部的 `intent-skills` 块，按需通过 `pnpm exec intent list` / `pnpm exec intent load <包>#<技能>` 使用 TanStack 技能。
+- `scripts/with-agent-env.sh` 用 Node.js 内置 `util.parseEnv` 安全解析当前仓库根目录的 `.env.local`（不执行文件内容，正确处理多行引号值、CRLF 与行尾注释），**仅导出 `TANSTACK_API_KEY`**，不泄露 `DEV_AI_*` 等其他变量；额外参数原样透传（如 `scripts/with-agent-env.sh grok --version` 或 `scripts/with-agent-env.sh g`）。git worktree 各自读取自己根目录的 `.env.local`，也可直接在 shell 中 `export TANSTACK_API_KEY=...`。
+
+## MCP（四客户端项目级配置）
 
 前端方案规定只登记 4 个 MCP（HeroUI、TanStack、React Aria、Playwright），其余库通过 `frontend/AGENTS.md` 的文档索引按需读取 llms.txt。
 
-同一份清单登记两次：`.mcp.json` 供 Claude Code 读取，`.codex/config.toml` 供 Codex 读取（Codex 只在项目被标记为可信时读取项目级配置）。两份文件的包名和版本必须一致，改一处就改另一处。
+同一份清单分别登记在四份项目级配置文件中：`.mcp.json`（Claude Code）、`.codex/config.toml`（Codex）、`.grok/config.toml`（Grok）、`.agents/mcp_config.json`（Antigravity）。四份文件的服务器名称、包名和锁定版本必须完全一致，改一处就要同步其余三处，并运行 `node --test scripts/dev-env.test.mjs` 校验一致性。
 
 | 名称 | 来源 | 锁定版本 | 用途 | 启动检查（2026-12-04） |
 | --- | --- | --- | --- | --- |
 | `heroui-react` | npm `@heroui/react-mcp` | 1.2.0 | 查 HeroUI 组件列表、文档、源码、样式和主题变量；辅助版本升级 | 通过：`initialize` 返回 `@heroui/react-mcp 1.2.0`，6 个工具 |
 | `react-aria` | npm `@react-aria/mcp` | 1.2.1 | 查 React Aria Components 文档（补充组件自写时用） | 通过：返回 `react-aria-docs-server 1.2.1`，3 个工具 |
-| `tanstack` | 远程 `https://tanstack.com/api/mcp`（HTTP） | 远程服务，无版本号 | 按版本查 TanStack Router / Query / Table / Virtual 文档 | **需要 API Key**：未带密钥时返回 401 `Authentication required`，见下方说明 |
+| `tanstack` | 远程 `https://tanstack.com/api/mcp`（Streamable HTTP；Antigravity 经 `scripts/tanstack-mcp-proxy.mjs` 桥接） | 远程服务，无版本号 | 按版本查 TanStack Router / Query / Table / Virtual 文档 | **需要 API Key**：未带密钥时返回 401 `Authentication required`，见下方说明 |
 | `playwright` | npm `@playwright/mcp` | 0.0.86 | AI 打开真实浏览器检查页面（每完成一个页面自查） | 通过：返回 `Playwright 1.66.0-alpha-2026-11-18`，25 个工具 |
 
-启动检查方法：用 MCP 的 stdio 协议发送 `initialize` 和 `tools/list`，确认能返回服务器信息和工具列表；远程服务用 `curl` 发送 `initialize`。Claude Code 中可用 `claude mcp list` 查看状态（首次需在 `claude` 里批准项目级 MCP）；Codex 中用 `codex mcp list` 查看登记结果。
+启动检查方法：用 MCP 的 stdio 协议发送 `initialize` 和 `tools/list`，确认能返回服务器信息和工具列表；远程服务用 `curl` 发送 `initialize`。各客户端查看方式见上方「四客户端支持矩阵」，仓库级一致性与桥接/注入脚本自测可执行 `node --test scripts/dev-env.test.mjs`。
 
 **TanStack MCP 的密钥（可选）**：TanStack 远程 MCP 现在要求 API Key（先登录 tanstack.com，再在 https://tanstack.com/account/integrations 的 API Keys 区创建；未登录时该页会跳转到登录页。MCP 报错文案里的 `/account/api-keys` 地址已过时，打开是 404），以 `Authorization: Bearer <key>` 传入。是否申请尚未决定，所以这一项是可选的：
 
-- 两个客户端都从环境变量 `TANSTACK_API_KEY` 取密钥：`.mcp.json` 写成 `Bearer ${TANSTACK_API_KEY:-}`，`.codex/config.toml` 用 `bearer_token_env_var = "TANSTACK_API_KEY"`。
-- 密钥写在本地 `.env.local`（不入库，变量名见 `.env.example`）。MCP 客户端不会自动读取 `.env.local`，要用 `scripts/with-agent-env.sh claude` 或 `scripts/with-agent-env.sh codex` 启动：脚本只从 `.env.local` 取出 `TANSTACK_API_KEY` 注入环境，不加载其他变量（例如开发用模型密钥）。也可以直接在自己的 shell 里 `export TANSTACK_API_KEY=...`。
-- 没有密钥时只有 tanstack 这一项连不上（Claude Code 显示 401 被拒，Codex 显示该项失败），其他 MCP 照常可用。方案中链接的说明页 `https://tanstack.com/mcp/latest/docs` 已经 404，TanStack CLI 的 MCP 也已移除（见 https://tanstack.com/cli/latest/docs/mcp-migration.md）。
+- 四个客户端统一从环境变量 `TANSTACK_API_KEY` 取密钥：
+  - Claude Code（`.mcp.json`）写成 `Bearer ${TANSTACK_API_KEY:-}`；
+  - Codex（`.codex/config.toml`）与 Grok（`.grok/config.toml`）均写成 `bearer_token_env_var = "TANSTACK_API_KEY"`（未设置时不发送 `Authorization` 头）；
+  - Antigravity（`.agents/mcp_config.json`）因原生不支持在 `headers` 中展开环境变量，通过零依赖脚本 `scripts/tanstack-mcp-proxy.mjs` 以 stdio 方式运行，从子进程继承的 `TANSTACK_API_KEY` 转发到固定的 `https://tanstack.com/api/mcp`。
+- 密钥写在本地 `.env.local`（不入库，变量名见 `.env.example`）。MCP 客户端不会自动读取 `.env.local`，要用 `scripts/with-agent-env.sh <claude|codex|grok|agy>` 启动（`grok` 亦支持 `g` 别名）：脚本只从 `.env.local` 取出 `TANSTACK_API_KEY` 注入环境，不加载其他变量（例如开发用模型密钥）。也可以直接在自己的 shell 里 `export TANSTACK_API_KEY=...`。
+- 没有密钥时只有 tanstack 这一项连不上（返回 401 被拒），其他三个 MCP 照常可用。方案中链接的说明页 `https://tanstack.com/mcp/latest/docs` 已经 404，TanStack CLI 的 MCP 也已移除（见 https://tanstack.com/cli/latest/docs/mcp-migration.md）。
 
 **其他 AI 工具**：Cursor 等其他工具如需同样的 MCP，按各自的配置文件登记相同的包和版本，不要改成 `@latest`。
 
 ## Agent 技能
 
-技能统一放在 `.agents/skills/<名称>/`（Codex 等工具读取的通用位置），`.claude/skills/<名称>` 是指向它的相对链接，供 Claude Code 读取。除 TanStack 外的技能都是安装时的快照，入库后不会自动变化。
+技能统一放在 `.agents/skills/<名称>/`（Codex、Grok、Antigravity 直接读取的通用位置），`.claude/skills/<名称>` 是指向它的相对链接，供 Claude Code 读取（Grok 启用 Claude Code 兼容层时会自动按技能名去重，不会重复加载或冲突）。除 TanStack 外的技能都是安装时的快照，入库后不会自动变化。
 
 | 技能 | 来源 | 版本 / 提交 | 用途 | 安装命令（在仓库根目录执行） |
 | --- | --- | --- | --- | --- |
@@ -97,11 +116,11 @@
 
 更新任何一项都走普通 PR，并在 PR 中说明新旧版本；涉及 AI SDK 大版本时，前端 `ai`/`@ai-sdk/react` 与后端 `VercelAIAdapter` 的 `sdk_version` 在同一个 PR 里修改。
 
-- **MCP**：在 `.mcp.json` 和 `.codex/config.toml` 中同时把包版本改成新的具体版本（不用 `@latest`），按上面的方法做一次启动检查，更新本文的表格。
+- **MCP**：在 `.mcp.json`、`.codex/config.toml`、`.grok/config.toml` 和 `.agents/mcp_config.json` 中同时把包版本改成新的具体版本（不用 `@latest`），运行 `node --test scripts/dev-env.test.mjs` 校验四份配置一致，按上面的方法做一次启动检查，更新本文的表格。
 - **`skills` CLI 安装的技能**：
   - **环境复现**：直接拉取 Git 仓库即可，不要运行会改写本地受控补丁的 `install` / `add`；只读核对使用 `npx skills@1.10.1 install --dry-run --frozen-lockfile -a claude-code codex`。
   - **按锁定提交重拉上游基线（仅对比/审计用）**：使用上表带 `/tree/<commit>` 的固定提交 URL，避免静默拉取上游默认分支变动。
-  - **显式升级并重审上游技能**：先选定目标新提交 SHA，在独立分支运行 `npx skills@1.10.1 add https://github.com/<owner>/<repo>/tree/<新commit> --skill <名称> -a claude-code codex -y`（会更新 `skills-lock.json`），逐项安全审阅 `git diff .agents/skills`，重新核对并合入上文“本地受控补丁”清单，并同步更新 `docs/licenses/` 与本文表格。不要运行无确认的 `npx skills update` 或不带提交锁定的默认分支命令。
+  - **显式升级并重审上游技能**：先选定目标新提交 SHA，在独立分支运行 `npx skills@1.10.1 add https://github.com/<owner>/<repo>/tree/<新commit> --skill <名称> -a claude-code codex -y`（会更新 `skills-lock.json`），逐项安全审阅 `git diff .agents/skills`，重新核对并合入上文“本地受控补丁”清单，并同步更新 `docs/licenses/` 与本文表格，最后运行 `node --test scripts/dev-env.test.mjs` 校验技能清单与软链。不要运行无确认的 `npx skills update` 或不带提交锁定的默认分支命令。
 - **HeroUI 技能与 DESIGN.md**：运行 `scripts/install-heroui-skills.sh`。摘要不一致时脚本会停下：先人工审阅新的官方安装脚本、技能压缩包（或 DESIGN.md）的内容，确认无误后把新的 sha256 写进脚本和本文，再重新运行。DESIGN.md 更新后要重新套用本项目主题。
 - **TanStack 技能**：升级 `frontend` 中的 TanStack 包后执行 `pnpm exec intent install`（更新 `AGENTS.md` 中的块）；要调整允许清单用 `pnpm exec intent install --review`。
 - **依赖**：前端用 `pnpm add -E <包>@<版本>`，后端用 `uv add <包>==<版本>`；新增依赖先按方案的选型原则评估并在方案中登记，经批准后才能加入锁文件。

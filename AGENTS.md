@@ -11,7 +11,7 @@
 - 前后端各有自己的规则文件，改哪边的代码先读哪边：
   - `frontend/AGENTS.md`：方案中的“UI 开发规则”与文档索引，以及 TanStack Intent 的技能加载说明。
   - `backend/AGENTS.md`：方案中的“后端开发规则”。
-- 项目级 MCP（Claude Code 读 `.mcp.json`，Codex 读 `.codex/config.toml`）和技能（`.agents/skills/`，`.claude/skills/` 为指向它的链接）的清单、版本与更新方法见 `docs/agents/dev-environment.md`。
+- 项目级 MCP（Claude Code 读 `.mcp.json`，Codex 读 `.codex/config.toml`，Grok 读 `.grok/config.toml`，Antigravity 读 `.agents/mcp_config.json`）和技能（统一放在 `.agents/skills/`，供 Codex / Grok / Antigravity 直接读取，`.claude/skills/` 为指向它的相对链接供 Claude Code 读取）的清单、版本、启动方式与更新方法见 `docs/agents/dev-environment.md`。
 - 当前只开发 v1，范围见两份方案的“实施路线”；v2 及以后的功能不要提前实现，但按方案预留扩展点。
 - 方案没写清楚的产品细节先提问，不要自行发挥。
 - 开发测试用模型的配置在本地 `.env.local`（不入库，变量名见 `.env.example`）。不要把密钥写进代码、种子数据或提交到 Git。
