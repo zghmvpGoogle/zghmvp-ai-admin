@@ -6,6 +6,11 @@ from enum import StrEnum
 type ConfigValue = int | bool | str
 
 PAGE_SIZE_MAX_KEY = "pagination.page_size_max"
+PASSWORD_MIN_LENGTH_KEY = "security.password_min_length"
+PASSWORD_MAX_LENGTH_KEY = "security.password_max_length"
+PASSWORD_MIN_CHAR_CLASSES_KEY = "security.password_min_char_classes"
+PASSWORD_FORBID_USERNAME_KEY = "security.password_forbid_username"
+PASSWORD_FORBID_SAME_AS_CURRENT_KEY = "security.password_forbid_same_as_current"
 
 
 class ConfigValueType(StrEnum):
@@ -83,8 +88,8 @@ class ConfigRegistry:
 
 CONFIG_REGISTRY = ConfigRegistry()
 
-# 本工单（T1）仅登记 page_size 全站上限作为配置声明样例；其余系统参数由使用它们的工单登记
-CONFIG_REGISTRY.register(
+# 系统参数默认声明（分页上限 + Q7 密码策略规则；其余参数随所属工单逐步登记）
+for _default_declaration in (
     ConfigDeclaration(
         name=PAGE_SIZE_MAX_KEY,
         description="列表分页每页条数全站上限（默认每页 20 条，超出上限按上限截断）",
@@ -93,8 +98,54 @@ CONFIG_REGISTRY.register(
         allow_tenant_override=False,
         sensitive=False,
         stricter_direction=StricterDirection.NONE,
-    )
-)
+    ),
+    ConfigDeclaration(
+        name=PASSWORD_MIN_LENGTH_KEY,
+        description="密码最小长度（字符数，租户覆盖只可调大不可调小）",
+        value_type=ConfigValueType.INT,
+        default=10,
+        allow_tenant_override=True,
+        sensitive=False,
+        stricter_direction=StricterDirection.HIGHER,
+    ),
+    ConfigDeclaration(
+        name=PASSWORD_MAX_LENGTH_KEY,
+        description="密码最大长度（字符数，全站统一上限，不允许租户覆盖）",
+        value_type=ConfigValueType.INT,
+        default=128,
+        allow_tenant_override=False,
+        sensitive=False,
+        stricter_direction=StricterDirection.NONE,
+    ),
+    ConfigDeclaration(
+        name=PASSWORD_MIN_CHAR_CLASSES_KEY,
+        description="密码至少包含的字符类别数（大写字母、小写字母、数字、符号四类，租户覆盖只可调严）",
+        value_type=ConfigValueType.INT,
+        default=3,
+        allow_tenant_override=True,
+        sensitive=False,
+        stricter_direction=StricterDirection.HIGHER,
+    ),
+    ConfigDeclaration(
+        name=PASSWORD_FORBID_USERNAME_KEY,
+        description="是否禁止密码包含用户名（不区分大小写，全站强制开启）",
+        value_type=ConfigValueType.BOOL,
+        default=True,
+        allow_tenant_override=False,
+        sensitive=False,
+        stricter_direction=StricterDirection.NONE,
+    ),
+    ConfigDeclaration(
+        name=PASSWORD_FORBID_SAME_AS_CURRENT_KEY,
+        description="是否禁止新密码与当前密码相同（全站强制开启）",
+        value_type=ConfigValueType.BOOL,
+        default=True,
+        allow_tenant_override=False,
+        sensitive=False,
+        stricter_direction=StricterDirection.NONE,
+    ),
+):
+    CONFIG_REGISTRY.register(_default_declaration)
 
 
 def register_config(declaration: ConfigDeclaration) -> ConfigDeclaration:
