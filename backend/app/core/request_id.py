@@ -15,6 +15,7 @@ _SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 
 _access_logger = logging.getLogger("app.access")
 _request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
+_client_ip_var: ContextVar[str | None] = ContextVar("client_ip", default=None)
 
 
 def resolve_request_id(raw: str | None) -> str:
@@ -38,6 +39,18 @@ def reset_request_id(token: Token[str | None]) -> None:
     _request_id_var.reset(token)
 
 
+def get_client_ip() -> str | None:
+    return _client_ip_var.get()
+
+
+def set_client_ip(client_ip: str | None) -> Token[str | None]:
+    return _client_ip_var.set(client_ip)
+
+
+def reset_client_ip(token: Token[str | None]) -> None:
+    _client_ip_var.reset(token)
+
+
 class RequestIdMiddleware:
     """纯 ASGI 中间件：绑定请求编号、写回 X-Request-ID 响应头并记录带请求编号的访问日志。"""
 
@@ -56,8 +69,15 @@ class RequestIdMiddleware:
                 break
 
         request_id = resolve_request_id(raw_header)
+        client = scope.get("client")
+        client_ip = (
+            client[0]
+            if isinstance(client, tuple | list) and len(client) >= 1 and isinstance(client[0], str) and client[0]
+            else None
+        )
         scope.setdefault("state", {})["request_id"] = request_id
         token = set_request_id(request_id)
+        ip_token = set_client_ip(client_ip)
         started_at = time.perf_counter()
         status_code = 500
 
@@ -83,4 +103,5 @@ class RequestIdMiddleware:
                     "duration_ms": duration_ms,
                 },
             )
+            reset_client_ip(ip_token)
             reset_request_id(token)
