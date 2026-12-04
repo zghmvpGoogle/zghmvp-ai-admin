@@ -1,156 +1,274 @@
 ---
-name: HeroUI Default Theme
+name: 极客蓝混合品牌主题（Geek Blue Mix）
 library: "@heroui/react"
 styles: "@heroui/styles"
+version: "3.2.8"
 modes:
-  - light
-  - dark
-source: "https://github.com/heroui-inc/heroui/blob/v3/packages/styles/themes/default/variables.css"
+  - brand-light
+  - brand-dark
+source: "frontend/src/themes/brand/index.css"
 ---
 
-# HeroUI Default Theme
+# 数据分析后台 · 视觉与设计系统规范（DESIGN.md）
 
-Use this file as the visual implementation contract when building a product with HeroUI v3. It describes the default HeroUI theme for designers and coding agents. The theme CSS remains the source of truth.
+本文档是数据分析后台（v1 通用后台管理平台）前端唯一的视觉与交互实现契约。所有页面、通用组件、AI 组件与数据可视化封装都必须遵守本规范；当文档与代码存在差异时，以 `frontend/src/themes/brand/` 下的主题 CSS 与已安装的 `@heroui/styles@3.2.8` 为准。
 
-## Setup
+> **技术栈红线**：视觉风格对齐 Ant Design 5 / Ant Design Pro Mix Layout / Ant Design X，但底层**严格使用 HeroUI v3（`@heroui/react` 3.2.8 + `@heroui/styles` 3.2.8）+ Tailwind CSS v4** 通过语义令牌（`@layer theme`）与 BEM 组件覆写（`@layer components`）实现，**严禁引入 `antd`、shadcn/ui、Radix UI 或任何未批准依赖**。
 
-Install `@heroui/react` and import HeroUI after Tailwind CSS:
+---
+
+## 1. 主题接入与亮暗模式挂载
+
+### CSS 导入顺序（固定不可调换）
+
+在 `frontend/src/styles/index.css` 中固定按以下顺序引入：
 
 ```css
-@import "tailwindcss";
-@import "@heroui/styles";
+@import 'tailwindcss';
+@import '@heroui/styles';
+@import '../themes/brand/index.css';
 ```
 
-Apply the semantic canvas colors at the application root:
+### 主题目录结构（遵循 `heroui-theming` 命名主题结构）
 
-```tsx
-<body className="bg-background text-foreground">{children}</body>
+```text
+frontend/src/themes/brand/
+├── index.css                 # 入口：无层导入 utilities.css，按 layer(theme) 导入 variables.css，按 layer(components) 导入 components/index.css
+├── utilities.css             # @custom-variant dark（兼容 brand-dark）+ 字体栈与扩展语义令牌 @theme inline 映射
+├── variables.css             # brand-light 与 brand-dark 完整 OKLCH 令牌集（含计算令牌与图表色板）
+└── components/
+    ├── index.css             # 组件覆写汇总
+    ├── button.css            # Button / ToggleButton：32px 高度、6px 圆角、主按钮轻阴影、描边次按钮、AA 实心危险按钮
+    ├── card.css              # Card：8px 圆角、1px separator 细边、重申 secondary/tertiary/transparent 变体
+    ├── chip.css              # Chip / Tag：4px 微圆角、AntD 5 浅底细边语义色
+    ├── field.css             # Input / TextArea / InputGroup / Select / SearchField / NumberField / Checkbox：32px 高度、6px 输入框圆角、4px 复选框圆角
+    ├── overlay.css           # Popover / Select / Dropdown / ComboBox / Autocomplete / Modal / AlertDialog / Drawer / Tooltip / Toast / Alert / MenuItem / ListBoxItem：收敛至 6px/8px 微圆角
+    └── navigation.css        # Pagination / Tabs / Table：6px 分页块与选中框、6px 标签页、44px 标准表行与 8px 表格白卡
 ```
 
-Use `class="light"` or `data-theme="light"` for light mode and `class="dark"` or `data-theme="dark"` for dark mode. The `default` theme is the light theme.
+### 根节点激活方式
 
-## Design Direction
+主题属性**必须挂载在 `<html>` 根节点**（而非内层节点），确保挂载于 `<body>` 的 Portal 浮层（Modal、Popover、Dropdown、Select、Drawer、Toast）与派生计算令牌同步生效：
 
-- Build calm, modern interfaces with a clear content hierarchy.
-- Prefer whitespace, typography, and surface levels over decoration.
-- Use one strong accent for primary actions and reserve status colors for meaning.
-- Compose interfaces from HeroUI components before creating custom primitives.
-- Keep interactions accessible, keyboard friendly, and visibly focused.
-- Let semantic tokens adapt the interface between light and dark modes.
+```html
+<html lang="zh-CN" data-theme="brand-light">
+  <body class="bg-background font-sans text-foreground antialiased">
+    <div id="root"></div>
+  </body>
+</html>
+```
 
-## Colors
+- 默认启用亮色主题 `data-theme="brand-light"`；
+- 切换暗色主题时将 `<html>` 的 `data-theme` 更新为 `brand-dark`（CSS 会同步切换 `color-scheme: light | dark`，无需在组件里按模式写分支逻辑）。
 
-Use semantic HeroUI tokens and Tailwind utilities in product code. Raw values are included for design handoff and visual QA only. Do not branch component code by color mode.
+---
 
-| Role | Tailwind utilities | CSS variables | Light | Dark | Purpose |
+## 2. 视觉定位与基础原则
+
+- **整体气质**：**极客蓝混合（Geek Blue · Mix ProLayout）**——纯白浮卡 × 净浅灰画布、高对比极客蓝主强调、克制的微圆角与清晰信息层级，天然承载「平台管理 + 租户工作台」双工作区与多租户切换。
+- **语义优先**：业务代码**只允许使用语义类**（`bg-background`、`bg-surface`、`text-foreground`、`text-muted`、`border-separator`、`bg-accent`、`bg-accent-soft` 等），严禁写死 hex/rgb/oklch 任意色值类名（ESLint `better-tailwindcss/no-restricted-classes` 已强制拦截）。
+- **中文本地化**：全站界面文字采用简体中文；字体使用系统中文无衬线栈（`-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`），**不引入大型中文网络字体**；日期、千分位、百分比与大数统一调用 `lib/format.ts`（`zh-CN` / `Asia/Shanghai`），列表数字、指标值、分页总数、金额与比例**必须添加 `tabular-nums`**。
+- **身份展示红线**：系统采用纯账号密码登录，顶栏身份区仅展示用户头像、姓名与角色标签（如「租户管理员」）。
+
+---
+
+## 3. 色彩与语义令牌（100% sRGB OKLCH）
+
+所有颜色均定义在 `frontend/src/themes/brand/variables.css`，全部处于 100% sRGB 色域内，且文本与背景组合均满足 **WCAG 2.2 AA（≥ 4.5:1）**。
+
+### 3.1 画布、容器与中性层级
+
+| 语义角色 | Tailwind 工具类 | CSS 变量 | 亮色（`brand-light`） | 暗色（`brand-dark`） | 用途 |
 | --- | --- | --- | --- | --- | --- |
-| Canvas | `bg-background text-foreground` | `--background`, `--foreground` | `oklch(0.9702 0 0)`, `oklch(0.2103 0.0059 285.89)` | `oklch(12% 0.005 285.823)`, `oklch(0.9911 0 0)` | Page background and primary content |
-| Surface | `bg-surface text-surface-foreground` | `--surface`, `--surface-foreground` | white, foreground | `oklch(0.2103 0.0059 285.89)`, foreground | Cards and non-floating containers |
-| Secondary surface | `bg-surface-secondary` | `--surface-secondary` | `oklch(0.9524 0.0013 286.37)` | `oklch(0.257 0.0037 286.14)` | Nested or lower-emphasis regions |
-| Tertiary surface | `bg-surface-tertiary` | `--surface-tertiary` | `oklch(0.9373 0.0013 286.37)` | `oklch(0.2721 0.0024 247.91)` | Stronger surface separation |
-| Overlay | `bg-overlay text-overlay-foreground` | `--overlay`, `--overlay-foreground` | white, foreground | `oklch(0.2103 0.0059 285.89)`, foreground | Popovers, menus, dialogs, and tooltips |
-| Backdrop | `bg-backdrop` | `--backdrop` | black at 50% | black at 60% | Content dimming behind overlays |
-| Muted content | `text-muted` | `--muted` | `oklch(0.5517 0.0138 285.94)` | `oklch(70.5% 0.015 286.067)` | Supporting text and secondary icons |
-| Neutral action | `bg-default text-default-foreground` | `--default`, `--default-foreground` | `oklch(94% 0.001 286.375)`, eclipse | `oklch(27.4% 0.006 286.033)`, snow | Neutral controls and selected states |
-| Accent | `bg-accent text-accent-foreground` | `--accent`, `--accent-foreground` | `oklch(0.6204 0.195 253.83)`, snow | same as light | Primary actions, focus, and emphasis |
-| Success | `bg-success text-success-foreground` | `--success`, `--success-foreground` | `oklch(0.7329 0.1935 150.81)`, eclipse | same as light | Positive outcomes and completed states |
-| Warning | `bg-warning text-warning-foreground` | `--warning`, `--warning-foreground` | `oklch(0.7819 0.1585 72.33)`, eclipse | `oklch(0.8203 0.1388 76.34)`, eclipse | Caution and attention |
-| Danger | `bg-danger text-danger-foreground` | `--danger`, `--danger-foreground` | `oklch(0.6532 0.2328 25.74)`, snow | `oklch(0.594 0.1967 24.63)`, snow | Errors and destructive actions |
-| Field | `bg-field text-field-foreground` | `--field-background`, `--field-foreground` | white, eclipse | eclipse, foreground | Inputs and interactive fields |
-| Border | `border-border` | `--border` | `oklch(90% 0.004 286.32)` | `oklch(28% 0.006 286.033)` | Component boundaries |
-| Separator | `border-separator` | `--separator` | `oklch(92% 0.004 286.32)` | `oklch(25% 0.006 286.033)` | Quiet structural dividers |
+| 画布背景 | `bg-background` | `--background` | `oklch(0.9702 0 0)` (`#F5F5F5`) | `oklch(0.1448 0 0)` (`#0A0A0A`) | 全局工作区底层画布 |
+| 主文字 | `text-foreground` | `--foreground` | `oklch(0.18 0 0)` | `oklch(0.93 0 0)` | 标题、正文、表行主文字（亮 18.81:1 / 暗 14.99:1） |
+| 次级文字 | `text-muted` | `--muted` | `oklch(0.47 0 0)` | `oklch(0.71 0 0)` | 辅助说明、占位符、次级图标（亮 6.83:1 / 暗 7.16:1） |
+| 主容器表面 | `bg-surface` | `--surface` | `oklch(1 0 0)` (`#FFFFFF`) | `oklch(0.1913 0 0)` (`#141414`) | 顶栏、侧栏、白底卡片、表格卡片、AI 面板 |
+| 次级表面 | `bg-surface-secondary` | `--surface-secondary` | `oklch(0.9851 0 0)` (`#FAFAFA`) | `oklch(0.2393 0 0)` (`#1F1F1F`) | 表头背景、表行悬停、浅灰内嵌块 |
+| 三级表面 | `bg-surface-tertiary` | `--surface-tertiary` | `oklch(0.9702 0 0)` (`#F5F5F5`) | `oklch(0.2686 0 0)` (`#262626`) | 嵌套低强调区、骨架屏底色 |
+| 浮层表面 | `bg-overlay` | `--overlay` | `oklch(1 0 0)` (`#FFFFFF`) | `oklch(0.2393 0 0)` (`#1F1F1F`) | Modal、Popover、Dropdown、Select 列表、Tooltip |
+| 遮罩层 | `bg-backdrop` | `--backdrop` | `oklch(0 0 0 / 0.45)` | `oklch(0 0 0 / 0.6)` | Modal / AlertDialog / Drawer 背景遮罩 |
+| 中性填充 | `bg-default` | `--default` | `oklch(0.9551 0 0)` (`#F0F0F0`) | `oklch(0.2686 0 0)` (`#262626`) | 悬停底色、Tabs 轨道、中性控件背景 |
+| 控件边框 | `border-border` | `--border` / `--field-border` | `oklch(0.8853 0 0)` (`#D9D9D9`) | `oklch(0.3791 0 0)` (`#424242`) | 输入框、选择框、描边按钮、中性 Tag 边框 |
+| 分隔线 | `border-separator` | `--separator` | `oklch(0.9551 0 0)` (`#F0F0F0`) | `oklch(0.2686 0 0)` (`#262626`) | 卡片外框细边、表格行分隔线、表头列间竖线 |
 
-Hover, focus, soft, inverse, and secondary or tertiary border colors are derived with `color-mix()`. Use utilities such as `bg-accent-hover`, `bg-accent-soft`, `text-accent-soft-foreground`, `border-border-secondary`, and `border-separator-secondary` instead of recreating those formulas.
+### 3.2 品牌极客蓝与状态语义色
 
-## Typography
+| 语义角色 | Tailwind 工具类 | CSS 变量 | 亮色（`brand-light`） | 暗色（`brand-dark`） | 对比度与用途 |
+| --- | --- | --- | --- | --- | --- |
+| 品牌主色 | `bg-accent text-accent-foreground` | `--accent` / `--accent-foreground` | `oklch(0.5218 0.2301 266.85)` (`#2F54EB`) / `var(--snow)` | `oklch(0.5423 0.2118 267.88)` (`#3C5EE8`) / `var(--snow)` | 主按钮、选中开关/复选框、聚焦环（亮 5.71:1 / 暗 5.17:1） |
+| 品牌浅底高亮 | `bg-accent-soft text-accent-soft-foreground` | `--accent-soft` / `--accent-soft-foreground` | `oklch(0.9693 0.0144 264.5)` (`#F0F5FF`) / `oklch(0.5218 0.2301 266.85)` | `oklch(0.2077 0.038 275.77)` (`#131629`) / `oklch(0.7357 0.1357 268.13)` (`#85A5FF`) | 导航选中项、信息类 Tag、表格链接（亮 5.35:1 / 暗 7.51:1） |
+| 链接文字 | `text-link` | `--link` | `var(--accent)` | `var(--accent-soft-foreground)` | 表格操作链接、面包屑、文字链接（亮 5.85:1 / 暗 7.74:1） |
+| 成功（实色） | `bg-success text-success-foreground` | `--success` / `--success-foreground` | `oklch(0.7256 0.2182 138.49)` (`#52C41A`) / `var(--eclipse)` | `oklch(0.654 0.1937 138.26)` (`#49AA19`) / `var(--eclipse)` | 状态小圆点、进度完成、图形标识 |
+| 成功（软态） | `bg-success-soft text-success-soft-foreground` | `--success-soft` / `--success-soft-foreground` | `oklch(0.9884 0.0254 128.75)` (`#F6FFED`) / `oklch(0.5022 0.1597 140.04)` (`#237804`) | `oklch(0.2385 0.0362 138.53)` (`#162312`) / `oklch(0.7739 0.2017 136.45)` (`#73D13D`) | 成功 Tag、状态文字（亮 5.44:1 / 暗 8.51:1） |
+| 警告（实色） | `bg-warning text-warning-foreground` | `--warning` / `--warning-foreground` | `oklch(0.8016 0.1651 76)` (`#FAAD14`) / `var(--eclipse)` | `oklch(0.7201 0.147 76.41)` (`#D89614`) / `var(--eclipse)` | 告警圆点、注意图标 |
+| 警告（软态） | `bg-warning-soft text-warning-soft-foreground` | `--warning-soft` / `--warning-soft-foreground` | `oklch(0.9856 0.0278 98.05)` (`#FFFBE6`) / `oklch(0.526 0.119 64.01)` (`#995900`) | `oklch(0.255 0.0311 78.43)` (`#2B2111`) / `oklch(0.8537 0.1572 84.13)` (`#FFC53D`) | 警告 Tag、告警说明文字（亮 5.34:1 / 暗 10.02:1） |
+| 危险（实色） | `bg-danger text-danger-foreground` | `--danger` / `--danger-foreground` | `oklch(0.6732 0.2143 24.47)` (`#FF4D4F`) / `var(--snow)` | `oklch(0.6055 0.1887 24.1)` (`#DC4446`) / `var(--snow)` | 错误圆点、表单校验框；实心危险按钮自动读取 AA 校准色 `--brand-danger-solid`（亮 4.85:1 / 暗 4.85:1） |
+| 危险（软态） | `bg-danger-soft text-danger-soft-foreground` | `--danger-soft` / `--danger-soft-foreground` | `oklch(0.9708 0.0143 28.01)` (`#FFF2F0`) / `oklch(0.5434 0.2132 25.86)` (`#CF1322`) | `oklch(0.2189 0.0398 12.97)` (`#2A1215`) / `oklch(0.7309 0.1655 23.3)` (`#FF7875`) | 危险 Tag、错误提示文案（亮 5.10:1 / 暗 6.85:1） |
 
-HeroUI inherits the application's font family and uses Tailwind's type scale. Preserve the component defaults unless the product has its own type system.
+### 3.3 品牌扩展语义令牌（`utilities.css` 已映射为 Tailwind 工具类）
 
-- Use concise, descriptive headings in sentence case.
-- Use `text-foreground` for primary content and `text-muted` for supporting content.
-- Keep body copy readable with a comfortable line height and constrained line length.
-- Use tabular numbers for changing metrics, prices, counters, and aligned numeric data.
-- Avoid all-caps labels except for short, established conventions.
-
-## Layout
-
-The spacing base is `--spacing: 0.25rem`, giving the system a 4px rhythm through Tailwind spacing utilities.
-
-- Use consistent Tailwind gaps and padding rather than one-off values.
-- Keep related controls and content visually grouped.
-- Constrain wide reading layouts and size containers to their content.
-- Avoid doubling parent and child padding in the same direction.
-- Align sibling cards, controls, labels, and metrics to shared visual anchors.
-
-## Shapes
-
-The base radius is `--radius: 0.5rem` (8px). The default field radius is `--field-radius: calc(var(--radius) * 1.5)` (12px).
-
-| Utility | Formula | Default value |
+| Tailwind 工具类 | CSS 变量 | 用途 |
 | --- | --- | --- |
-| `rounded-xs` | `calc(var(--radius) * 0.25)` | 2px |
-| `rounded-sm` | `calc(var(--radius) * 0.5)` | 4px |
-| `rounded-md` | `calc(var(--radius) * 0.75)` | 6px |
-| `rounded-lg` | `calc(var(--radius) * 1)` | 8px |
-| `rounded-xl` | `calc(var(--radius) * 1.5)` | 12px |
-| `rounded-2xl` | `calc(var(--radius) * 2)` | 16px |
-| `rounded-3xl` | `calc(var(--radius) * 3)` | 24px |
-| `rounded-4xl` | `calc(var(--radius) * 4)` | 32px |
+| `border-accent-border` | `--brand-accent-border` | 信息/极客蓝软态 Tag 细边框 |
+| `border-success-border` | `--brand-success-border` | 成功软态 Tag 细边框 |
+| `border-warning-border` | `--brand-warning-border` | 警告软态 Tag 细边框 |
+| `border-danger-border` | `--brand-danger-border` | 危险软态 Tag 细边框 |
+| `bg-ai-user` / `border-ai-user-border` | `--brand-ai-user-bg` / `--brand-ai-user-border` | Ant Design X 风格 AI 助手用户消息气泡 |
+| `bg-chart-1` … `bg-chart-8` | `--chart-1` … `--chart-8` | 图表 8 分类色板（与极客蓝主色协调，亮暗自动切换） |
 
-Use the scale consistently. Inner media and nested surfaces should have a visibly related, usually smaller, radius than their parent.
+---
 
-## Elevation and Depth
+## 4. 微圆角红线与阴影规则
 
-- Use `shadow-surface` for cards and raised page content.
-- Use `shadow-overlay` for floating layers such as dialogs, menus, and popovers.
-- Use `shadow-field` for form controls when the component applies it.
-- Dark mode intentionally removes surface and field shadows and gives overlays a subtle inset edge.
-- Do not stack custom shadows on HeroUI components that already provide elevation.
+### 4.1 严格微圆角体系（Shapes）
 
-## Components
+本项目执行 Ant Design 5 微圆角体系，基准令牌固定为 `--radius: 0.5rem`（8px）与 `--field-radius: 0.375rem`（6px）：
 
-- **Buttons:** Use semantic variants. `primary` is the main action, `secondary` is an alternative, `tertiary` is dismissive or low emphasis, `outline` is a bordered low-emphasis action, `ghost` is an unbordered low-emphasis action, `danger` is destructive, and `danger-soft` is a quieter destructive action. Prefer one primary action per context and reach for an existing variant instead of restyling a button.
-- **Cards and surfaces:** Use `Card`, `Surface`, and semantic surface utilities. Create hierarchy with surface levels and spacing before adding borders.
-- **Forms:** Use HeroUI field components so background, foreground, placeholder, border, focus, radius, validation, and disabled states stay consistent.
-- **Status:** Use success, warning, and danger only for their semantic meanings. Pair color with text or an accessible label.
-- **Overlays:** Use HeroUI `Modal`, `Popover`, `Dropdown`, and `Tooltip` components so focus management, dismissal, and keyboard behavior remain accessible.
-- **Compound components:** Compose exported parts instead of replacing component behavior with custom divs. Preserve labels, roles, and keyboard interactions.
+| 档位 | Tailwind 工具类 / 变量 | 尺寸 | 适用组件 |
+| --- | --- | --- | --- |
+| XS | `rounded-xs` | `2px` | 极小角标、色块图例、迷你进度条 |
+| SM | `rounded-sm` | `4px` | Chip / Tag、Checkbox、小号按钮（`.button--sm`）、表格脱敏标签 |
+| Base | `rounded-md` / `rounded-field` | `6px` | 标准按钮、输入框、选择框、搜索框、菜单项、分页块、Tooltip、Tabs 选中项 |
+| LG | `rounded-lg` | `8px` | Card、QueryFilter 白卡、ProTable 容器、Statistic 卡片、AI 确认卡、Popover、Modal、Alert、Toast |
 
-## Interaction
+> **圆角禁令（红线）**：
+> - 业务组件**严禁**使用 `10px+` 大圆角（`rounded-xl`、`rounded-2xl`、`rounded-3xl`、`rounded-4xl`）；
+> - **严禁**使用药丸胶囊按钮与胶囊 Tag；`rounded-full` **仅限** 6px 状态小圆点、Switch 开关与圆形 Avatar 头像。
 
-- Use HeroUI and React Aria states, including `data-hovered`, `data-pressed`, `data-focus-visible`, `data-disabled`, and `data-invalid`.
-- Every interactive element needs a visible focus indicator. The default focus color is the accent, with a 2px ring offset.
-- The default disabled opacity is `0.5`; disabled controls use a not-allowed cursor.
-- Use motion to clarify state changes, not as decoration. Respect reduced-motion preferences.
-- Keep icon-only and touch controls large enough to target and give them accessible labels.
+### 4.2 阴影与表单描边规则
 
-## Do
+- **卡片轻投影（`shadow-surface`）**：亮色采用 AntD 5 三层轻投影（`--surface-shadow`），暗色为 `0 0 0 0 transparent` 并以 `1px solid var(--separator)` 维持容器边界。
+- **浮层投影（`shadow-overlay`）**：亮色为柔和多层扩散投影，暗色为内发光细边 + 深阴影。
+- **表单描边与零阴影**：必须成对声明 `--field-border-width: 1px` 与 `--field-border: var(--border)`，且 `--field-shadow` 设为 `0 0 0 0 transparent`。
+- **关键红线**：所有阴影令牌**禁止写 `none`**，无阴影一律写 `0 0 0 0 transparent`，避免破坏 Tailwind 的 `box-shadow` 组合变量导致键盘焦点环丢失。
 
-- Use HeroUI components and their documented variants before writing custom primitives.
-- Use semantic tokens as implementation handles and raw values only for reference or migration.
-- Use the same token in light and dark modes and let CSS resolve the current value.
-- Establish hierarchy with content order, spacing, type, and surface level.
-- Reserve accent for meaningful emphasis and keep status colors semantic.
-- Use separators sparingly; prefer spacing for ordinary grouping.
-- Keep active, selected, loading, invalid, and disabled states visible and accessible.
+---
 
-## Don't
+## 5. Mix ProLayout 混合通栏布局与密度规范
 
-- Don't hardcode colors, shadows, radii, or spacing when a HeroUI token or Tailwind utility exists.
-- Don't use raw neutral palette classes such as `gray-*` where a semantic surface or content token applies.
-- Don't use color alone to communicate state or hierarchy.
-- Don't mix unrelated radius, padding, or elevation systems in one view.
-- Don't make static content look interactive with hover or pressed effects.
-- Don't overuse cards, borders, badges, icons, accent color, or nested heavy surfaces.
-- Don't bypass HeroUI interaction behavior with inaccessible custom markup.
+### 5.1 全局页面骨架
 
-## Source of Truth
+```text
+┌──────────────────────────────────────────────────────────────────────────────┐
+│  52px 全宽纯白通栏顶栏（bg-surface + border-b border-separator）             │
+│  [品牌标识] [租户切换器] [租户工作台 | 平台管理]   [全局搜索] [通知] [主题] [用户+角色] │
+├──────────────┬──────────────────────────────────────────────────┬────────────┤
+│ 204px 侧栏   │  净浅灰工作区（bg-background，p-4，gap-3）       │ 328px AI   │
+│ bg-surface   │  ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐     │ 助手侧栏   │
+│ 可折叠至56px │  │Stat 1  │ │Stat 2  │ │Stat 3  │ │Stat 4  │     │ bg-surface │
+│ 菜单项 40px  │  └────────┘ └────────┘ └────────┘ └────────┘     │ 可收起     │
+│ 选中项6px圆角│  ┌──────────────────────────────────────────┐    │            │
+│ bg-accent-   │  │ QueryFilter 独立白卡（8px 圆角）          │    │ 语境+脱敏  │
+│ soft         │  └──────────────────────────────────────────┘    │ 对话流     │
+│              │  ┌──────────────────────────────────────────┐    │ ThoughtChn │
+│              │  │ ProTable 独立白卡（8px 圆角）             │    │ 确认卡8px  │
+│              │  └──────────────────────────────────────────┘    │ Sender输入 │
+└──────────────┴──────────────────────────────────────────────────┴────────────┘
+```
 
-- Default theme variables: https://github.com/heroui-inc/heroui/blob/v3/packages/styles/themes/default/variables.css
-- Tailwind token mappings: https://github.com/heroui-inc/heroui/blob/v3/packages/styles/themes/shared/theme.css
-- Component documentation: https://heroui.com/docs/react/components
-- Colors: https://heroui.com/docs/react/getting-started/colors
-- Theming: https://heroui.com/docs/react/getting-started/theming
-- Design principles: https://heroui.com/docs/react/getting-started/design-principles
+### 5.2 标准密度参数
 
-When this file and the current package disagree, follow the installed HeroUI version and its theme CSS.
+| 维度 | 规范值 | 说明 |
+| --- | --- | --- |
+| 顶栏高度 | `52px`（`h-[52px]`） | 全宽通栏，固定置顶，承载品牌、租户切换、双工作区切换、全局搜索、通知、主题、身份区 |
+| 侧栏宽度 | `204px`（折叠 `56px`） | 位于顶栏下方，纯白底色 + 右侧 `1px border-separator`；菜单项高度 `40px`、`rounded-md`（6px） |
+| AI 助手侧栏 | `328px`（可收起） | 位于工作区右侧，纯白底色 + 左侧 `1px border-separator` |
+| 工作区内边距 / 卡片间距 | `16px`（`p-4`） / `12px`（`gap-3`） | 保持顶部 Statistic + QueryFilter + ProTable 一屏完整可见 |
+| 标准控件高度 | `32px`（`h-8`） | 按钮、输入框、选择框、分页块统一 32px；小号按钮 `24px`（`h-6`） |
+| 表头 / 表行高度 | 表头 `40px` / 标准行 `44px` | 密度切换支持：宽松（52px）、默认（44px）、紧凑（36px） |
+| 字号阶梯 | 页面标题 `16px` / 正文 `14px` / 表格与表头 `13px` / Tag 与辅助 `12px` | 正文行高 `1.57`，数字一律 `tabular-nums` |
+
+---
+
+## 6. 核心业务范式（ProTable / Statistic / QueryFilter）
+
+### 6.1 顶部 4 列 Statistic 统计条
+
+- 位于工作区最上方，采用 4 列等宽网格（`grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3`）；
+- 每张白卡使用 HeroUI `<Card>`（8px 圆角 + `1px border-separator`），内含指标名称（12px `text-muted`）、大号数值（22–24px `font-semibold tabular-nums text-foreground`）与环比趋势（语义绿/红文字）；
+- 核心考核与汇总口径由后端计算返回，前端仅格式化展示（`lib/format.ts`）。
+
+### 6.2 独立 QueryFilter 筛选白卡
+
+- 独立于表格的 `<Card>` 容器，单行横排高频筛选项（每项 `32px` 控件高度、标签与输入框紧凑对齐），支持超出项折叠展开；
+- 右侧放置「查询」（`variant="primary"`）、「重置」（`variant="outline"`）与 `<AiFilter>` 自然语言筛选入口（由 AI 转成结构化条件回填筛选栏，经用户核对后查询）。
+
+### 6.3 ProTable 黄金范式（TanStack Table + TanStack Virtual）
+
+所有列表页优先复用 `components/common/` 封装，视觉结构严格遵循：
+
+1. **工具栏**：左侧「表格标题 + 总记录数（`tabular-nums`）」，右侧「主操作按钮 + 次操作按钮 + 刷新 / 密度切换 / 列设置三联图标按钮」；存在批量勾选时，在工具栏下方展示 `bg-accent-soft` + `border-accent-border` 批量操作提示条。
+2. **表头**：`bg-surface-secondary`（亮 `#FAFAFA` / 暗 `#1F1F1F`），`13px font-semibold text-foreground`，列间保留 **`1px × 16px` 经典细竖线**（HeroUI `.table__column::after` 已内置，自建 TanStack Table 同样保留）。
+3. **表行与单元格**：标准行高 `44px`，行底 `1px border-separator`，悬停 `bg-surface-secondary`；状态列使用 **`6px` 实心圆点（`rounded-full`）+ 状态文案**；脱敏策略/角色/权限标签使用 **`4px` 微圆角 `<Chip variant="soft">`**；操作列使用 `text-link` 行内文字链接。
+4. **分页器**：位于表格白卡底部，完整展示「共 N 条」、每页条数选择器、页码块（`32px`、`6px` 圆角，当前页 `border-accent text-link bg-surface`）与快速跳转；全部列表默认服务端分页。
+
+---
+
+## 7. Ant Design X 风格 AI 助手与页面内 AI 组件
+
+- **全局 AI 助手侧栏**：位于右侧，宽 `328px`，纯白 `bg-surface`，支持随时展开/收起；
+  - **顶部语境与脱敏提示条**：以 `bg-surface-secondary` + `border-b border-separator` 展示当前页面上下文（如所在路由、选中记录数）及「已按可外发字段清单自动脱敏」提示；
+  - **用户气泡**：使用 `bg-ai-user border border-ai-user-border text-foreground rounded-lg`（浅极客蓝底 + 深字，亮 15.45:1 / 暗 13.40:1）；
+  - **ThoughtChain 思考与工具步骤条**：默认可折叠，展示只读工具调用名称、状态圆点（运行中/已完成/失败）与耗时，结果使用精简表格或键值摘要呈现；
+  - **8px 白底一次性确认凭证卡片**：写入类工具必须以 `rounded-lg bg-surface border border-separator` 卡片呈现，内部使用 `Descriptions` 双列键值网格清晰列出操作类型与关键参数；底部提供「确认执行」与「取消」，严格遵循「待确认 → 提交中 → 已执行 / 已取消 / 已失效」状态机（提交后端保存成功后再回写 `addToolApprovalResponse`，切换租户或凭证失效时立即置为「已失效」并禁用操作）；
+  - **底部 `Sender` 复合输入框**：8px 圆角 `border-border` 容器，聚焦呈现极客蓝焦点环，内含多行输入区、快捷指令提示与右侧主色发送按钮；流式输出使用 `Streamdown` 渲染 Markdown。
+- **页面内 AI 组件**：`<AiFilter>`（自然语言回填筛选栏）、`<AiFill>`（智能填充表单供用户核对）、`<AiSummary>`（记录/列表受限摘要），均使用同一套极客蓝软态视觉语言。
+
+---
+
+## 8. 图表、透视表与画布主题同步规范
+
+ECharts、AntV S2、React Flow（`@xyflow/react`）**严禁写死颜色值**，统一通过封装组件读取根节点计算样式（`getComputedStyle(document.documentElement)`）：
+
+| 用途 | 读取 CSS 变量 |
+| --- | --- |
+| 8 分类系列色 | `--chart-1` 至 `--chart-8`（首色即极客蓝 `--chart-1`） |
+| 正向 / 警告 / 负向语义 | `--success`、`--warning`、`--danger` |
+| 图表背景 / 提示框背景 | `--surface`、`--overlay` |
+| 主文字 / 坐标轴标签 | `--foreground`、`--muted` |
+| 网格线 / 坐标轴线 / 边框 | `--chart-grid`（`--separator`）、`--chart-axis`（`--border`） |
+
+监听 `<html>` 的 `data-theme` 变更（`MutationObserver` 或主题状态订阅），切换 `brand-light` / `brand-dark` 时同步刷新所有图表、透视表与画布节点主题。
+
+---
+
+## 9. HeroUI v3 定制与组件覆写规则
+
+修改或新增组件样式前，**必须先检查 `frontend/node_modules/@heroui/styles` 真实源码**（可运行 `node .agents/skills/heroui-theming/scripts/list_component_classes.mjs <component> --css`），严格遵守以下规则：
+
+1. **令牌优先**：能用 `variables.css` 令牌表达的，不写组件 CSS。
+2. **严格分层**：令牌在 `layer(theme)`，组件覆写在 `layer(components)`，自定义 `@theme inline` 与 `@custom-variant` 在无层的 `utilities.css`；**严禁无层覆盖组件样式、严禁使用 `!important`**。
+3. **成对状态选择器**：覆盖交互态时必须同时保留原生伪类与 React Aria `data-*` 属性（如 `&:hover, &[data-hovered="true"]`、`&:active, &[data-pressed="true"]`、`&:focus-visible, &[data-focus-visible="true"]`）。
+4. **保护焦点环与减少动效**：可聚焦组件禁止直接写裸 `box-shadow`（须使用 `@apply shadow-(...)` 组合工具类）；自定义 `transition` 后必须紧跟 `@apply motion-reduce:transition-none;`。
+5. **重申被覆盖的修饰符**：块级选择器新增边框或背景时，必须紧随其后重申特例修饰符（如 `.card--transparent`、`.chip--tertiary`、`.modal__dialog--full`、`.tabs--secondary`）。
+
+---
+
+## 10. 无障碍与质量门禁
+
+- **对比度红线**：正文、按钮文字、导航选中项、软态 Tag 文字、链接与辅助说明在亮暗双模式下均须达到 **WCAG 2.2 AA（≥ 4.5:1）**；非文本图标与边框 ≥ 3:1。
+- **键盘导航**：全部交互元素必须有清晰焦点环（`focus-ring` / `focus-field-ring`），不得使用 `outline-none` 且不提供替代焦点指示。
+- **中文输入法**：所有搜索框、筛选输入与 AI `Sender` 输入框必须正确处理 IME 组合态（`compositionstart` / `compositionend`），拼音输入未上屏时不提前触发请求或提交。
+- **双模式自检**：每完成一个页面，必须使用 Playwright 实测 `brand-light` 与 `brand-dark` 渲染效果、无横向溢出且控制台 **0 error**。
+
+---
+
+## 11. Do / Don't 清单
+
+### Do
+
+- 优先使用 HeroUI v3 复合组件（`<Card><Card.Header>...</Card.Header></Card>`）与 `components/common/` 业务封装；
+- 全站统一使用语义类（`bg-background`、`bg-surface`、`text-foreground`、`border-separator`、`bg-accent-soft`）；
+- 所有数字列、指标卡、分页统计添加 `tabular-nums`，通过 `lib/format.ts` 格式化；
+- 弹窗、下拉、菜单通过 HeroUI Portal 挂载并继承 `<html data-theme="...">`；
+- 主题令牌或组件覆写调整后同步更新本 `DESIGN.md`。
+
+### Don't
+
+- 禁止引入 `antd`、shadcn/ui、Radix UI 或任意未批准第三方样式/组件库；
+- 禁止写死颜色值（`bg-[#2F54EB]`、`text-[#666]`）或退回裸 Tailwind 灰阶（`bg-gray-100`、`text-slate-600`）；
+- 禁止在业务组件上使用 `rounded-xl` / `rounded-2xl` / `rounded-3xl` 大圆角或胶囊按钮；
+- 禁止将任何阴影令牌设为 `none`（统一用 `0 0 0 0 transparent`）；
+- 禁止在组件代码中按亮暗模式写 `if (isDark)` 颜色分支，一律交由 CSS 语义令牌自动切换；
+- 禁止单独通过颜色传达状态，必须配合状态文案、图标或无障碍标签。

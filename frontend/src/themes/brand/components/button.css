@@ -1,0 +1,113 @@
+/* Button & ToggleButton - 消除胶囊大圆角，对齐 Ant Design 5 标准控件（32px / 6px 圆角） */
+
+.button {
+  border-radius: var(--field-radius);
+  height: 2rem;
+  padding-inline: 0.75rem;
+  font-size: 0.875rem;
+  transition:
+    transform 150ms var(--ease-smooth),
+    background-color 120ms var(--ease-out),
+    border-color 120ms var(--ease-out),
+    color 120ms var(--ease-out),
+    box-shadow 120ms var(--ease-out);
+  @apply motion-reduce:transition-none;
+}
+
+.button--sm {
+  height: 1.5rem;
+  border-radius: var(--radius-sm);
+  padding-inline: 0.5rem;
+  font-size: 0.75rem;
+}
+
+.button--lg {
+  height: 2.5rem;
+  border-radius: var(--radius);
+  padding-inline: 1rem;
+  font-size: 0.9375rem;
+}
+
+.button--icon-only {
+  width: 2rem;
+  padding-inline: 0;
+}
+
+.button--icon-only.button--sm {
+  width: 1.5rem;
+}
+
+.button--icon-only.button--lg {
+  width: 2.5rem;
+}
+
+.button--primary {
+  --button-bg: var(--accent);
+  --button-bg-hover: var(--accent-hover);
+  --button-bg-pressed: var(--accent-hover);
+  --button-fg: var(--accent-foreground);
+  @apply shadow-(--brand-button-primary-shadow);
+}
+
+.button--secondary {
+  --button-bg: var(--accent-soft);
+  --button-bg-hover: var(--accent-soft-hover);
+  --button-bg-pressed: var(--accent-soft-hover);
+  --button-fg: var(--accent-soft-foreground);
+}
+
+.button--outline {
+  --button-bg: var(--surface);
+  --button-bg-hover: var(--surface);
+  --button-bg-pressed: var(--surface-secondary);
+  --button-fg: var(--foreground);
+  @apply border border-border;
+
+  @media (hover: hover) {
+    &:hover,
+    &[data-hovered='true'] {
+      border-color: var(--accent);
+      color: var(--link);
+    }
+  }
+}
+
+.button--danger {
+  --button-bg: var(--brand-danger-solid);
+  --button-bg-hover: var(--brand-danger-solid-hover);
+  --button-bg-pressed: var(--brand-danger-solid-hover);
+  --button-fg: var(--danger-foreground);
+}
+
+.toggle-button {
+  border-radius: var(--field-radius);
+  height: 2rem;
+  padding-inline: 0.75rem;
+  font-size: 0.875rem;
+}
+
+.toggle-button--sm {
+  height: 1.5rem;
+  border-radius: var(--radius-sm);
+  padding-inline: 0.5rem;
+  font-size: 0.75rem;
+}
+
+.toggle-button--lg {
+  height: 2.5rem;
+  border-radius: var(--radius);
+  padding-inline: 1rem;
+}
+
+.toggle-button--icon-only {
+  width: 2rem;
+  padding-inline: 0;
+}
+
+.toggle-button--icon-only.toggle-button--sm {
+  width: 1.5rem;
+}
+
+.toggle-button--icon-only.toggle-button--lg {
+  width: 2.5rem;
+}

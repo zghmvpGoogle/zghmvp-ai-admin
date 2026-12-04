@@ -1,0 +1,12 @@
+/* 极客蓝混合品牌主题（Ant Design 5 / Ant Design Pro Mix Layout / Ant Design X 风格）
+ * 基于 HeroUI v3 (@heroui/styles 3.2.8) + Tailwind CSS v4 分层架构
+ */
+
+/* 自定义暗色变体与品牌扩展语义令牌映射（必须无 layer 导入） */
+@import './utilities.css';
+
+/* 亮暗双模式语义令牌（进入 theme 层，覆盖 HeroUI 默认 theme.base 子层） */
+@import './variables.css' layer(theme);
+
+/* HeroUI 组件 BEM 微圆角与密度覆写（进入 components 层，保持低于 utilities 层） */
+@import './components/index.css' layer(components);

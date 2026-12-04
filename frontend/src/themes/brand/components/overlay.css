@@ -1,0 +1,48 @@
+/* Overlays, Feedback & Menus - 收敛 HeroUI 默认 24px/32px 大圆角至 6px/8px 微圆角 */
+
+.popover,
+.select__popover,
+.dropdown__popover,
+.combo-box__popover,
+.autocomplete__popover,
+.modal__dialog,
+.alert-dialog__dialog,
+.toast,
+.alert {
+  border-radius: var(--radius);
+  border: 1px solid var(--separator);
+}
+
+/* 重申全屏弹窗无圆角无边框 */
+.modal__dialog--full {
+  border-radius: 0;
+  border: none;
+}
+
+.drawer__dialog {
+  &[data-placement='bottom'] {
+    border-start-start-radius: var(--radius);
+    border-start-end-radius: var(--radius);
+  }
+
+  &[data-placement='top'] {
+    border-end-start-radius: var(--radius);
+    border-end-end-radius: var(--radius);
+  }
+}
+
+.tooltip {
+  border-radius: var(--field-radius);
+}
+
+.menu-item,
+.list-box-item {
+  min-height: 2rem;
+  border-radius: var(--field-radius);
+
+  &[aria-selected='true'],
+  &[data-selected='true'] {
+    background-color: var(--accent-soft);
+    color: var(--accent-soft-foreground);
+  }
+}

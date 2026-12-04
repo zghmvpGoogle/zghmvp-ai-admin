@@ -1,0 +1,76 @@
+/* Pagination, Tabs & Table - 对齐 Ant Design Pro 6px 分页块与 44px 表行密度 */
+
+.pagination__link {
+  border-radius: var(--field-radius);
+  border: 1px solid transparent;
+
+  &[data-active='true'] {
+    --pagination-link-bg: var(--surface);
+    --pagination-link-bg-hover: var(--surface);
+    --pagination-link-bg-pressed: var(--surface);
+    --pagination-link-fg: var(--link);
+    border-color: var(--accent);
+  }
+}
+
+.tabs__list-container {
+  border-radius: var(--radius);
+}
+
+.tabs__tab,
+.tabs__indicator {
+  border-radius: var(--field-radius);
+}
+
+/* 重申线性标签页（secondary）无圆角样式 */
+.tabs--secondary > .tabs__list-container {
+  border-radius: 0;
+
+  .tabs__tab,
+  .tabs__indicator {
+    border-radius: 0;
+  }
+}
+
+.table-root--primary {
+  border-radius: var(--radius);
+  border: 1px solid var(--separator);
+  background-color: var(--surface);
+  padding: 0;
+}
+
+.table__body {
+  & tr:first-child td:first-child,
+  & tr:first-child td:last-child,
+  & tr:last-child td:first-child,
+  & tr:last-child td:last-child {
+    border-radius: 0;
+  }
+
+  &:not(tbody) {
+    border-radius: 0;
+  }
+}
+
+.table__column {
+  padding-block: 0.625rem;
+  padding-inline: 0.75rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.table__cell {
+  padding-block: 0.625rem;
+  padding-inline: 0.75rem;
+  border-bottom-color: var(--separator);
+}
+
+.table__row {
+  @media (hover: hover) {
+    &:hover .table__cell,
+    &[data-hovered='true'] .table__cell {
+      background-color: var(--surface-secondary);
+    }
+  }
+}

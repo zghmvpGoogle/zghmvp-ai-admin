@@ -1,0 +1,63 @@
+/* Chip & Tag - 对齐 Ant Design 5 Tag（4px 微圆角 + 浅底细边语义色） */
+
+.chip {
+  border-radius: var(--radius-sm);
+  height: 1.375rem;
+  padding-inline: 0.4375rem;
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  border: 1px solid var(--border);
+}
+
+.chip--sm {
+  height: 1.25rem;
+  padding-inline: 0.375rem;
+}
+
+.chip--lg {
+  height: 1.75rem;
+  padding-inline: 0.625rem;
+  font-size: 0.8125rem;
+}
+
+/* 无背景三阶变体保持无边框 */
+.chip--tertiary {
+  border-color: transparent;
+}
+
+/* 实心主色变体去掉中性边框 */
+.chip--primary.chip--accent,
+.chip--primary.chip--success,
+.chip--primary.chip--warning,
+.chip--primary.chip--danger {
+  border-color: transparent;
+}
+
+/* 软色语义变体使用 AntD 5 浅底细边 */
+.chip--accent.chip--soft {
+  border-color: var(--brand-accent-border);
+}
+
+.chip--success.chip--soft {
+  border-color: var(--brand-success-border);
+}
+
+.chip--warning.chip--soft {
+  border-color: var(--brand-warning-border);
+}
+
+.chip--danger.chip--soft {
+  border-color: var(--brand-danger-border);
+}
+
+.chip--default.chip--soft {
+  border-color: var(--border);
+}
+
+.tag {
+  border-radius: var(--radius-sm);
+}
+
+.tag--lg {
+  border-radius: var(--field-radius);
+}

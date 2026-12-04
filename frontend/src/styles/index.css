@@ -1,3 +1,4 @@
-/* 顺序固定：先 tailwindcss，再 HeroUI 样式 */
+/* 顺序固定：先 tailwindcss，再 HeroUI 样式，最后品牌主题 */
 @import 'tailwindcss';
 @import '@heroui/styles';
+@import '../themes/brand/index.css';
