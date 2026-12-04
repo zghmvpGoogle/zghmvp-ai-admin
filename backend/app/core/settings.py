@@ -30,24 +30,17 @@ class SettingsError(RuntimeError):
     """启动配置缺失或非法时抛出的明确错误。"""
 
 
-def _extract_secret_text(value: object, field_label: str) -> str:
-    raw = value.get_secret_value() if isinstance(value, SecretStr) else value
-    if not isinstance(raw, str):
-        raise ValueError(f"{field_label} 必须为字符串")
-    return raw
-
-
 class Settings(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
 
     platform_database_url: SecretStr
     token_signing_key: SecretStr
     app_env: AppEnv
 
-    @field_validator("platform_database_url", mode="before")
+    @field_validator("platform_database_url", mode="after")
     @classmethod
-    def _check_platform_database_url(cls, value: object) -> SecretStr:
-        raw = _extract_secret_text(value, "平台库连接地址 PLATFORM_DATABASE_URL").strip()
+    def _check_platform_database_url(cls, value: SecretStr) -> SecretStr:
+        raw = value.get_secret_value().strip()
         if not raw:
             raise ValueError("平台库连接地址 PLATFORM_DATABASE_URL 不能为空")
         try:
@@ -58,10 +51,10 @@ class Settings(BaseModel):
             raise ValueError("平台库连接地址 PLATFORM_DATABASE_URL 必须使用 postgresql+psycopg 驱动并包含数据库名")
         return SecretStr(raw)
 
-    @field_validator("token_signing_key", mode="before")
+    @field_validator("token_signing_key", mode="after")
     @classmethod
-    def _check_token_signing_key(cls, value: object) -> SecretStr:
-        raw = _extract_secret_text(value, "令牌签名密钥 TOKEN_SIGNING_KEY")
+    def _check_token_signing_key(cls, value: SecretStr) -> SecretStr:
+        raw = value.get_secret_value()
         if not raw.strip():
             raise ValueError("令牌签名密钥 TOKEN_SIGNING_KEY 不能为空")
         byte_len = len(raw.encode("utf-8"))
@@ -69,7 +62,7 @@ class Settings(BaseModel):
             raise ValueError(
                 f"令牌签名密钥 TOKEN_SIGNING_KEY 长度不足 {_MIN_SIGNING_KEY_BYTES} 字节（当前 {byte_len} 字节）"
             )
-        return SecretStr(raw)
+        return value
 
     @field_validator("app_env", mode="before")
     @classmethod

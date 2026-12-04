@@ -1,3 +1,4 @@
+import traceback
 from pathlib import Path
 
 import pytest
@@ -52,6 +53,46 @@ def test_direct_settings_construction_enforces_same_validators() -> None:
             app_env=AppEnv.TEST,
         )
     assert _DB_SECRET_PASSWORD not in str(exc_info.value)
+
+
+def test_model_validate_raw_strings_never_echo_canary_in_error_or_traceback() -> None:
+    canary = "CANARY"
+
+    # 1. 非法 DB URL 原始字符串传入 model_validate：str(exc) 与 traceback.format_exc() 均不含 CANARY
+    bad_db_payload = {
+        "platform_database_url": f"postgresql+psycopg://u:{canary}@h:x/d",
+        "token_signing_key": _VALID_KEY,
+        "app_env": "test",
+    }
+    url_err_text = ""
+    url_tb_text = ""
+    try:
+        Settings.model_validate(bad_db_payload)
+    except ValidationError as exc:
+        url_err_text = str(exc)
+        url_tb_text = traceback.format_exc()
+    assert "platform_database_url" in url_err_text
+    assert "格式无效" in url_err_text
+    assert canary not in url_err_text
+    assert canary not in url_tb_text
+
+    # 2. 短密钥原始字符串传入 model_validate：str(exc) 与 traceback.format_exc() 均不含 CANARY
+    bad_key_payload = {
+        "platform_database_url": _VALID_URL,
+        "token_signing_key": canary,
+        "app_env": "test",
+    }
+    key_err_text = ""
+    key_tb_text = ""
+    try:
+        Settings.model_validate(bad_key_payload)
+    except ValidationError as exc:
+        key_err_text = str(exc)
+        key_tb_text = traceback.format_exc()
+    assert "token_signing_key" in key_err_text
+    assert "32 字节" in key_err_text
+    assert canary not in key_err_text
+    assert canary not in key_tb_text
 
 
 @pytest.mark.parametrize("missing_key", ["PLATFORM_DATABASE_URL", "TOKEN_SIGNING_KEY", "APP_ENV"])
