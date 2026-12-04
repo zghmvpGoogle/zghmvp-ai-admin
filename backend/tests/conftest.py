@@ -5,6 +5,7 @@ import secrets
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
 import pytest
@@ -59,10 +60,14 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
 
 @contextmanager
-def temporary_platform_database(raw_admin_url: str) -> Generator[tuple[str, str]]:
-    """在真实 PostgreSQL 18 上创建临时平台库、执行 platform 迁移到 head，退出时强制删除。"""
+def _temporary_database(
+    raw_admin_url: str,
+    *,
+    section: Literal["platform", "tenant"],
+) -> Generator[tuple[str, str]]:
+    """在真实 PostgreSQL 18 上创建临时库、执行指定迁移树到 head，退出时强制删除。"""
     admin_url = _validate_admin_url(raw_admin_url)
-    temp_db = f"test_platform_{uuid4().hex[:12]}"
+    temp_db = f"test_{section}_{uuid4().hex[:12]}"
     admin_engine = create_engine(admin_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
     created = False
     try:
@@ -85,7 +90,7 @@ def temporary_platform_database(raw_admin_url: str) -> Generator[tuple[str, str]
                 target_conn.commit()
                 if actual_db != temp_db:
                     raise RuntimeError(f"当前连接数据库为 {actual_db!r}，与临时库 {temp_db!r} 不一致，已中止")
-                cfg = Config(str(ALEMBIC_INI), ini_section="platform")
+                cfg = Config(str(ALEMBIC_INI), ini_section=section)
                 cfg.attributes["connection"] = target_conn
                 command.upgrade(cfg, "head")
         finally:
@@ -97,6 +102,20 @@ def temporary_platform_database(raw_admin_url: str) -> Generator[tuple[str, str]
             with admin_engine.connect() as admin_conn:
                 admin_conn.execute(text(f'DROP DATABASE IF EXISTS "{temp_db}" WITH (FORCE)'))
         admin_engine.dispose()
+
+
+@contextmanager
+def temporary_platform_database(raw_admin_url: str) -> Generator[tuple[str, str]]:
+    """在真实 PostgreSQL 18 上创建临时平台库、执行 platform 迁移到 head，退出时强制删除。"""
+    with _temporary_database(raw_admin_url, section="platform") as result:
+        yield result
+
+
+@contextmanager
+def temporary_tenant_database(raw_admin_url: str) -> Generator[tuple[str, str]]:
+    """在真实 PostgreSQL 18 上创建临时租户库、执行 tenant 迁移到 head，退出时强制删除。"""
+    with _temporary_database(raw_admin_url, section="tenant") as result:
+        yield result
 
 
 @pytest.fixture(scope="session")
