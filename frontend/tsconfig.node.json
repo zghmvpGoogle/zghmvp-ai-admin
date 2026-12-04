@@ -18,5 +18,5 @@
     "noUncheckedSideEffectImports": true,
     "erasableSyntaxOnly": true
   },
-  "include": ["vite.config.ts", "playwright.config.ts", "eslint.config.js", "e2e"]
+  "include": ["vite.config.ts", "playwright.config.ts", "eslint.config.js", "orval.config.ts", "scripts", "e2e"]
 }

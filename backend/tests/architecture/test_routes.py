@@ -1,0 +1,351 @@
+from types import FunctionType
+
+import pytest
+from fastapi import FastAPI
+from pydantic import BaseModel
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+from app.auth.routes import ROUTE_CATEGORY_KEY, RouteCategory, route_policy
+from app.core.errors import register_error_handlers
+from app.core.openapi import contract_examples
+from app.main import app
+from tests.architecture.route_rules import route_violations
+
+# 安全网白名单：只随签定契约变更，不得为通过测试而放宽
+PUBLIC_OR_LIMITED_OPERATIONS = frozenset({"getHealth"})
+
+
+class _SampleOut(BaseModel):
+    ok: bool
+
+
+class _SampleIn(BaseModel):
+    phone: str
+
+
+def test_app_routes_are_declared() -> None:
+    assert route_violations(app, PUBLIC_OR_LIMITED_OPERATIONS) == []
+
+
+def test_route_policy_rejects_invalid_combinations() -> None:
+    with pytest.raises(ValueError, match="必须声明权限码"):
+        route_policy(RouteCategory.TENANT)
+    with pytest.raises(ValueError, match="必须声明权限码"):
+        route_policy(RouteCategory.PLATFORM)
+    with pytest.raises(ValueError, match="不声明权限码"):
+        route_policy(RouteCategory.PUBLIC, permission="system:user:read")
+    with pytest.raises(ValueError, match="不声明权限码"):
+        route_policy(RouteCategory.LIMITED, permission="system:user:read")
+
+
+def _bind_module(fn: FunctionType, module_name: str = "app.modules.sample.router") -> None:
+    fn.__module__ = module_name
+
+
+def test_route_guard_catches_missing_operation_id() -> None:
+    probe = FastAPI()
+
+    def endpoint() -> _SampleOut:
+        return _SampleOut(ok=True)
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample",
+        endpoint,
+        methods=["GET"],
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, "sample:read"),
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+    violations = route_violations(probe, frozenset())
+    assert any("[R1a]" in item for item in violations)
+
+
+def test_route_guard_catches_missing_route_category() -> None:
+    probe = FastAPI()
+
+    def endpoint() -> _SampleOut:
+        return _SampleOut(ok=True)
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample",
+        endpoint,
+        methods=["GET"],
+        operation_id="getSample",
+        tags=["sample"],
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+    violations = route_violations(probe, frozenset())
+    assert any("[R1b]" in item for item in violations)
+
+
+def test_route_guard_catches_missing_permission_on_tenant_route() -> None:
+    probe = FastAPI()
+
+    def endpoint() -> _SampleOut:
+        return _SampleOut(ok=True)
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample",
+        endpoint,
+        methods=["GET"],
+        operation_id="getSample",
+        tags=["sample"],
+        openapi_extra={ROUTE_CATEGORY_KEY: RouteCategory.TENANT.value},
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+    violations = route_violations(probe, frozenset())
+    assert any("[R1c]" in item for item in violations)
+
+
+def test_route_guard_catches_unwhitelisted_public_route_and_stale_whitelist() -> None:
+    probe = FastAPI()
+
+    def endpoint() -> _SampleOut:
+        return _SampleOut(ok=True)
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample",
+        endpoint,
+        methods=["GET"],
+        operation_id="getSample",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.PUBLIC),
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+    violations = route_violations(probe, frozenset({"staleOp"}))
+    assert any("[R1d]" in item and "getSample" in item for item in violations)
+    assert any("[R1d]" in item and "staleOp" in item for item in violations)
+
+
+def test_route_guard_catches_wrong_tag() -> None:
+    probe = FastAPI()
+
+    def endpoint() -> _SampleOut:
+        return _SampleOut(ok=True)
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample",
+        endpoint,
+        methods=["GET"],
+        operation_id="getSample",
+        tags=["other"],
+        openapi_extra=route_policy(RouteCategory.TENANT, "sample:read"),
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+    violations = route_violations(probe, frozenset())
+    assert any("[R1e]" in item for item in violations)
+
+
+def test_route_guard_catches_missing_contract_example() -> None:
+    probe = FastAPI()
+
+    def endpoint() -> _SampleOut:
+        return _SampleOut(ok=True)
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample",
+        endpoint,
+        methods=["GET"],
+        operation_id="getSample",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, "sample:read"),
+    )
+    violations = route_violations(probe, frozenset())
+    assert any("[R1f]" in item for item in violations)
+
+
+def test_route_guard_catches_mounted_subapp() -> None:
+    probe = FastAPI()
+    sub_app = FastAPI()
+
+    @sub_app.get("/ping")
+    def ping() -> dict[str, bool]:
+        return {"ok": True}
+
+    probe.mount("/sub", sub_app)
+    violations = route_violations(probe, frozenset())
+    assert any("[R1]" in item and "Mount" in item and "/sub" in item for item in violations)
+
+
+def test_route_guard_catches_plain_starlette_route() -> None:
+    probe = FastAPI()
+
+    def raw_handler(_request: Request) -> JSONResponse:
+        return JSONResponse({"ok": True})
+
+    probe.add_route("/raw", raw_handler, methods=["GET"])
+    violations = route_violations(probe, frozenset())
+    assert any("[R1]" in item and "非 APIRoute" in item and "/raw" in item for item in violations)
+
+
+def test_route_guard_catches_builtin_doc_endpoint_reused_with_post_or_duplicate() -> None:
+    probe = FastAPI()
+    openapi_route = next(r for r in probe.routes if isinstance(r, Route) and r.path == "/openapi.json")
+
+    probe.add_route("/openapi.json", openapi_route.endpoint, methods=["POST"])
+    violations_post = route_violations(probe, frozenset())
+    assert any("[R1]" in item and "POST /openapi.json" in item for item in violations_post)
+
+    probe_dup = FastAPI()
+    dup_openapi_route = next(r for r in probe_dup.routes if isinstance(r, Route) and r.path == "/openapi.json")
+    probe_dup.add_route("/openapi.json", dup_openapi_route.endpoint, methods=["GET"])
+    violations_dup = route_violations(probe_dup, frozenset())
+    assert any("[R1]" in item and "/openapi.json" in item for item in violations_dup)
+
+
+def test_route_guard_catches_head_only_or_missing_builtin_doc_route() -> None:
+    probe_head_only = FastAPI()
+    openapi_route = next(r for r in probe_head_only.routes if isinstance(r, Route) and r.path == "/openapi.json")
+    probe_head_only.router.routes.remove(openapi_route)
+    probe_head_only.add_route("/openapi.json", openapi_route.endpoint, methods=["HEAD"], include_in_schema=False)
+    violations_head = route_violations(probe_head_only, frozenset())
+    assert any("[R1]" in item and "HEAD /openapi.json" in item for item in violations_head)
+    assert any("[R1]" in item and "已启用的内建文档路由缺失：/openapi.json" in item for item in violations_head)
+
+    probe_missing = FastAPI()
+    docs_route = next(r for r in probe_missing.routes if isinstance(r, Route) and r.path == "/docs")
+    probe_missing.router.routes.remove(docs_route)
+    violations_missing = route_violations(probe_missing, frozenset())
+    assert any("[R1]" in item and "已启用的内建文档路由缺失：/docs" in item for item in violations_missing)
+
+
+def test_unified_openapi_replaces_422_http_validation_error_with_error_response() -> None:
+    probe = FastAPI()
+    register_error_handlers(probe)
+
+    def endpoint(payload: _SampleIn) -> _SampleOut:
+        return _SampleOut(ok=bool(payload.phone))
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample",
+        endpoint,
+        methods=["POST"],
+        operation_id="createSample",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, "sample:write"),
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+
+    schema = probe.openapi()
+    schemas = schema["components"]["schemas"]
+    assert "HTTPValidationError" not in schemas
+    assert "ValidationError" not in schemas
+    assert "ErrorResponse" in schemas
+    assert "ErrorCode" in schemas
+    resp_422 = schema["paths"]["/api/v1/sample"]["post"]["responses"]["422"]
+    assert resp_422["content"]["application/json"]["schema"] == {"$ref": "#/components/schemas/ErrorResponse"}
+    assert route_violations(probe, frozenset()) == []
+
+
+def test_unified_openapi_preserves_domain_model_named_validation_error() -> None:
+    class ValidationError(BaseModel):
+        field: str
+        reason: str
+
+    probe = FastAPI()
+    register_error_handlers(probe)
+
+    def endpoint() -> ValidationError:
+        return ValidationError(field="phone", reason="格式错误")
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample/validation",
+        endpoint,
+        methods=["GET"],
+        operation_id="getDomainValidation",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, "sample:read"),
+        responses=contract_examples(ValidationError(field="phone", reason="格式错误")),
+    )
+
+    schema = probe.openapi()
+    schemas = schema["components"]["schemas"]
+    assert "ValidationError" in schemas
+    assert set(schemas["ValidationError"]["properties"].keys()) == {"field", "reason"}
+    resp_200 = schema["paths"]["/api/v1/sample/validation"]["get"]["responses"]["200"]
+    assert resp_200["content"]["application/json"]["schema"] == {"$ref": "#/components/schemas/ValidationError"}
+    assert route_violations(probe, frozenset()) == []
+
+
+def test_route_guard_catches_unrewritten_http_validation_error_in_openapi() -> None:
+    probe = FastAPI()
+
+    def endpoint(payload: _SampleIn) -> _SampleOut:
+        return _SampleOut(ok=bool(payload.phone))
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample",
+        endpoint,
+        methods=["POST"],
+        operation_id="createSample",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, "sample:write"),
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+
+    violations = route_violations(probe, frozenset())
+    assert any("[R1g]" in item and "HTTPValidationError" in item for item in violations)
+
+
+def test_route_guard_runs_r1g_on_204_routes_for_http_validation_and_dangling_refs() -> None:
+    # 场景 1：204 路由带入参但未注册统一错误处理器，OpenAPI 含 422 -> HTTPValidationError，R1g 必须拦截
+    probe_204_http_val = FastAPI()
+
+    def delete_endpoint(payload: _SampleIn) -> None:
+        _ = payload
+
+    _bind_module(delete_endpoint)
+    probe_204_http_val.add_api_route(
+        "/api/v1/sample",
+        delete_endpoint,
+        methods=["DELETE"],
+        status_code=204,
+        operation_id="deleteSample",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, "sample:delete"),
+    )
+
+    violations_http_val = route_violations(probe_204_http_val, frozenset())
+    assert any("[R1g]" in item and "HTTPValidationError" in item for item in violations_http_val)
+
+    # 场景 2：204 路由的错误响应包含指向已缺失组件的悬空 $ref，R1g 必须拦截
+    probe_204_dangling = FastAPI()
+    register_error_handlers(probe_204_dangling)
+
+    def purge_endpoint() -> None:
+        return None
+
+    _bind_module(purge_endpoint)
+    probe_204_dangling.add_api_route(
+        "/api/v1/sample/purge",
+        purge_endpoint,
+        methods=["DELETE"],
+        status_code=204,
+        operation_id="purgeSample",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, "sample:delete"),
+        responses={
+            409: {
+                "description": "冲突",
+                "content": {
+                    "application/json": {
+                        "schema": {"$ref": "#/components/schemas/MissingDeletedError"},
+                    }
+                },
+            }
+        },
+    )
+
+    violations_dangling = route_violations(probe_204_dangling, frozenset())
+    assert any("[R1g]" in item and "悬空引用" in item and "MissingDeletedError" in item for item in violations_dangling)
