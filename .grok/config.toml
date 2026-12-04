@@ -1,0 +1,25 @@
+# Grok 项目级 MCP 配置：与 .mcp.json（Claude Code）、.codex/config.toml（Codex）、
+# .agents/mcp_config.json（Antigravity）保持一致，版本固定，不用 @latest。
+# 改动任一 MCP 时四个文件一起改，并更新 docs/agents/dev-environment.md。
+# Grok 仅在项目目录被信任后启动仓库级 MCP（git worktree 按主仓库根目录判定信任）。
+
+[mcp_servers.heroui-react]
+command = "npx"
+args = ["-y", "@heroui/react-mcp@1.2.0"]
+enabled = true
+
+[mcp_servers.react-aria]
+command = "npx"
+args = ["-y", "@react-aria/mcp@1.2.1"]
+enabled = true
+
+# 远程 MCP，需要 API Key：从环境变量 TANSTACK_API_KEY 读取（见 scripts/with-agent-env.sh），未设置时只有这一项连不上
+[mcp_servers.tanstack]
+url = "https://tanstack.com/api/mcp"
+bearer_token_env_var = "TANSTACK_API_KEY"
+enabled = true
+
+[mcp_servers.playwright]
+command = "npx"
+args = ["-y", "@playwright/mcp@0.0.86"]
+enabled = true
