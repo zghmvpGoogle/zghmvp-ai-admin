@@ -28,6 +28,11 @@ export default defineConfig({
       client: 'zod',
       fileExtension: '.zod.ts',
       clean: true,
+      override: {
+        zod: {
+          generateEachHttpStatus: true,
+        },
+      },
     },
   },
 })

@@ -201,6 +201,22 @@ def test_route_guard_catches_builtin_doc_endpoint_reused_with_post_or_duplicate(
     assert any("[R1]" in item and "/openapi.json" in item for item in violations_dup)
 
 
+def test_route_guard_catches_head_only_or_missing_builtin_doc_route() -> None:
+    probe_head_only = FastAPI()
+    openapi_route = next(r for r in probe_head_only.routes if isinstance(r, Route) and r.path == "/openapi.json")
+    probe_head_only.router.routes.remove(openapi_route)
+    probe_head_only.add_route("/openapi.json", openapi_route.endpoint, methods=["HEAD"], include_in_schema=False)
+    violations_head = route_violations(probe_head_only, frozenset())
+    assert any("[R1]" in item and "HEAD /openapi.json" in item for item in violations_head)
+    assert any("[R1]" in item and "已启用的内建文档路由缺失：/openapi.json" in item for item in violations_head)
+
+    probe_missing = FastAPI()
+    docs_route = next(r for r in probe_missing.routes if isinstance(r, Route) and r.path == "/docs")
+    probe_missing.router.routes.remove(docs_route)
+    violations_missing = route_violations(probe_missing, frozenset())
+    assert any("[R1]" in item and "已启用的内建文档路由缺失：/docs" in item for item in violations_missing)
+
+
 def test_unified_openapi_replaces_422_http_validation_error_with_error_response() -> None:
     probe = FastAPI()
     register_error_handlers(probe)
@@ -230,6 +246,37 @@ def test_unified_openapi_replaces_422_http_validation_error_with_error_response(
     assert route_violations(probe, frozenset()) == []
 
 
+def test_unified_openapi_preserves_domain_model_named_validation_error() -> None:
+    class ValidationError(BaseModel):
+        field: str
+        reason: str
+
+    probe = FastAPI()
+    register_error_handlers(probe)
+
+    def endpoint() -> ValidationError:
+        return ValidationError(field="phone", reason="格式错误")
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample/validation",
+        endpoint,
+        methods=["GET"],
+        operation_id="getDomainValidation",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, "sample:read"),
+        responses=contract_examples(ValidationError(field="phone", reason="格式错误")),
+    )
+
+    schema = probe.openapi()
+    schemas = schema["components"]["schemas"]
+    assert "ValidationError" in schemas
+    assert set(schemas["ValidationError"]["properties"].keys()) == {"field", "reason"}
+    resp_200 = schema["paths"]["/api/v1/sample/validation"]["get"]["responses"]["200"]
+    assert resp_200["content"]["application/json"]["schema"] == {"$ref": "#/components/schemas/ValidationError"}
+    assert route_violations(probe, frozenset()) == []
+
+
 def test_route_guard_catches_unrewritten_http_validation_error_in_openapi() -> None:
     probe = FastAPI()
 
@@ -249,3 +296,56 @@ def test_route_guard_catches_unrewritten_http_validation_error_in_openapi() -> N
 
     violations = route_violations(probe, frozenset())
     assert any("[R1g]" in item and "HTTPValidationError" in item for item in violations)
+
+
+def test_route_guard_runs_r1g_on_204_routes_for_http_validation_and_dangling_refs() -> None:
+    # 场景 1：204 路由带入参但未注册统一错误处理器，OpenAPI 含 422 -> HTTPValidationError，R1g 必须拦截
+    probe_204_http_val = FastAPI()
+
+    def delete_endpoint(payload: _SampleIn) -> None:
+        _ = payload
+
+    _bind_module(delete_endpoint)
+    probe_204_http_val.add_api_route(
+        "/api/v1/sample",
+        delete_endpoint,
+        methods=["DELETE"],
+        status_code=204,
+        operation_id="deleteSample",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, "sample:delete"),
+    )
+
+    violations_http_val = route_violations(probe_204_http_val, frozenset())
+    assert any("[R1g]" in item and "HTTPValidationError" in item for item in violations_http_val)
+
+    # 场景 2：204 路由的错误响应包含指向已缺失组件的悬空 $ref，R1g 必须拦截
+    probe_204_dangling = FastAPI()
+    register_error_handlers(probe_204_dangling)
+
+    def purge_endpoint() -> None:
+        return None
+
+    _bind_module(purge_endpoint)
+    probe_204_dangling.add_api_route(
+        "/api/v1/sample/purge",
+        purge_endpoint,
+        methods=["DELETE"],
+        status_code=204,
+        operation_id="purgeSample",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, "sample:delete"),
+        responses={
+            409: {
+                "description": "冲突",
+                "content": {
+                    "application/json": {
+                        "schema": {"$ref": "#/components/schemas/MissingDeletedError"},
+                    }
+                },
+            }
+        },
+    )
+
+    violations_dangling = route_violations(probe_204_dangling, frozenset())
+    assert any("[R1g]" in item and "悬空引用" in item and "MissingDeletedError" in item for item in violations_dangling)

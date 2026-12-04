@@ -7,22 +7,26 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.routing import Mount, Route
 
 from app.auth.routes import PERMISSION_KEY, ROUTE_CATEGORY_KEY, RouteCategory
+from app.core.errors import is_fastapi_http_validation_error_schema, is_fastapi_validation_error_schema
 
 _VALID_CATEGORIES = frozenset(category.value for category in RouteCategory)
 _MODULE_ROUTER_RE = re.compile(r"^app\.modules\.([a-z][a-z0-9_]*)\.router$")
 _BUILTIN_DOC_METHODS = frozenset({"GET", "HEAD"})
-_FORBIDDEN_ERROR_SCHEMAS = frozenset({"HTTPValidationError", "ValidationError"})
-_FORBIDDEN_ERROR_REFS = frozenset(f"#/components/schemas/{name}" for name in _FORBIDDEN_ERROR_SCHEMAS)
+_SCHEMA_REF_PREFIX = "#/components/schemas/"
+_HTTP_VALIDATION_ERROR_REF = f"{_SCHEMA_REF_PREFIX}HTTPValidationError"
 
 
 def _builtin_doc_specs(app: FastAPI) -> dict[str, tuple[str, bool]]:
+    """按 FastAPI.setup() 的实际启用条件计算必须存在的内建文档路由清单。"""
     specs: dict[str, tuple[str, bool]] = {}
-    if isinstance(app.openapi_url, str) and app.openapi_url:
-        specs[app.openapi_url] = ("openapi", True)
+    if not (isinstance(app.openapi_url, str) and app.openapi_url):
+        return specs
+
+    specs[app.openapi_url] = ("openapi", True)
     if isinstance(app.docs_url, str) and app.docs_url:
         specs[app.docs_url] = ("swagger_ui_html", True)
-    if isinstance(app.swagger_ui_oauth2_redirect_url, str) and app.swagger_ui_oauth2_redirect_url:
-        specs[app.swagger_ui_oauth2_redirect_url] = ("swagger_ui_redirect", False)
+        if isinstance(app.swagger_ui_oauth2_redirect_url, str) and app.swagger_ui_oauth2_redirect_url:
+            specs[app.swagger_ui_oauth2_redirect_url] = ("swagger_ui_redirect", False)
     if isinstance(app.redoc_url, str) and app.redoc_url:
         specs[app.redoc_url] = ("redoc_html", True)
     return specs
@@ -40,7 +44,7 @@ def _matches_builtin_doc_route(
     if spec is None:
         return False
     expected_name, must_bind_app = spec
-    if not methods or not methods.issubset(_BUILTIN_DOC_METHODS):
+    if methods != _BUILTIN_DOC_METHODS:
         return False
     endpoint = route.endpoint
     if getattr(endpoint, "__module__", "") != "fastapi.applications":
@@ -57,6 +61,18 @@ def _matches_builtin_doc_route(
     return True
 
 
+def _collect_schema_refs(node: object, refs: set[str]) -> None:
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith(_SCHEMA_REF_PREFIX):
+            refs.add(ref)
+        for value in node.values():
+            _collect_schema_refs(value, refs)
+    elif isinstance(node, list):
+        for item in node:
+            _collect_schema_refs(item, refs)
+
+
 def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
     violations: list[str] = []
     seen_operation_ids: dict[str, str] = {}
@@ -64,6 +80,8 @@ def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
     seen_builtin_paths: set[str] = set()
     openapi = app.openapi()
     paths = openapi.get("paths", {})
+    raw_schemas = openapi.get("components", {}).get("schemas", {})
+    schemas: dict[str, object] = raw_schemas if isinstance(raw_schemas, dict) else {}
     builtin_specs = _builtin_doc_specs(app)
 
     for ctx in iter_route_contexts(app.routes):
@@ -76,7 +94,7 @@ def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
                 if _matches_builtin_doc_route(app, route, route_path, raw_methods, builtin_specs, seen_builtin_paths):
                     continue
                 violations.append(
-                    f"[R1] 禁止注册非 APIRoute 的普通 HTTP 路由（或重复/非法方法的内建文档路由）："
+                    f"[R1] 禁止注册非 APIRoute 的普通 HTTP 路由（或重复/方法集不完整的内建文档路由）："
                     f"{','.join(sorted(raw_methods))} {route_path}"
                 )
                 continue
@@ -134,7 +152,7 @@ def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
             expected_tag = module_match.group(1)
             violations.append(f"[R1e] 路由 {route_label} 的 tags={effective_tags!r} 必须为 [{expected_tag!r}]")
 
-        # R1f: OpenAPI 中至少有一个 2xx 响应带 application/json example（204 例外）
+        # R1f & R1g: 204 仅豁免 R1f 样例要求，绝不跳过 R1g
         path_item = paths.get(route_path, {})
         for method in methods:
             if method in {"HEAD", "OPTIONS"}:
@@ -142,39 +160,62 @@ def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
             operation = path_item.get(method.lower(), {})
             responses = operation.get("responses", {})
             success_codes = [code for code in responses if len(code) == 3 and code.startswith("2")]
-            if "204" in success_codes:
-                continue
-            has_example = False
-            for code in success_codes:
-                content = responses[code].get("content", {})
-                json_media = content.get("application/json", {})
-                if isinstance(json_media, dict) and "example" in json_media:
-                    has_example = True
-                    break
-            if not has_example:
-                op_label = op_id or "无 operation_id"
-                violations.append(f"[R1f] 路由 {method} {route_path}（{op_label}）缺少 2xx JSON 契约样例")
 
-            # R1g: 任何响应不得引用 FastAPI 默认 HTTPValidationError / ValidationError
+            if "204" not in success_codes:
+                has_example = False
+                for code in success_codes:
+                    content = responses[code].get("content", {})
+                    json_media = content.get("application/json", {})
+                    if isinstance(json_media, dict) and "example" in json_media:
+                        has_example = True
+                        break
+                if not has_example:
+                    op_label = op_id or "无 operation_id"
+                    violations.append(f"[R1f] 路由 {method} {route_path}（{op_label}）缺少 2xx JSON 契约样例")
+
+            # R1g: 检查操作下全部响应（含 204 路由的错误响应）不得引用框架 HTTPValidationError 或悬空 $ref
             for status_code, resp_obj in responses.items():
-                if not isinstance(resp_obj, dict):
-                    continue
-                content = resp_obj.get("content", {})
-                json_media = content.get("application/json", {}) if isinstance(content, dict) else {}
-                media_schema = json_media.get("schema", {}) if isinstance(json_media, dict) else {}
-                ref = media_schema.get("$ref") if isinstance(media_schema, dict) else None
-                if ref in _FORBIDDEN_ERROR_REFS:
-                    violations.append(
-                        f"[R1g] 路由 {method} {route_path} 的 {status_code} 响应引用了 {ref}，必须统一为 ErrorResponse"
-                    )
+                resp_refs: set[str] = set()
+                _collect_schema_refs(resp_obj, resp_refs)
+                for ref in sorted(resp_refs):
+                    ref_name = ref.removeprefix(_SCHEMA_REF_PREFIX)
+                    if ref == _HTTP_VALIDATION_ERROR_REF and is_fastapi_http_validation_error_schema(
+                        schemas.get("HTTPValidationError")
+                    ):
+                        violations.append(
+                            f"[R1g] 路由 {method} {route_path} 的 {status_code} 响应引用了 {ref}，"
+                            "必须统一为 ErrorResponse"
+                        )
+                    elif ref_name not in schemas:
+                        violations.append(f"[R1g] 路由 {method} {route_path} 的 {status_code} 响应存在悬空引用 {ref}")
 
-    # R1g: OpenAPI components.schemas 不得残留 HTTPValidationError / ValidationError
-    schemas = openapi.get("components", {}).get("schemas", {})
-    if isinstance(schemas, dict):
-        violations.extend(
-            f"[R1g] OpenAPI components.schemas 不得包含 {forbidden}，请统一替换为 ErrorResponse"
-            for forbidden in sorted(_FORBIDDEN_ERROR_SCHEMAS.intersection(schemas))
+    # R1: 所有已启用的内建文档路由必须恰好出现 1 次（缺失即判违规）
+    violations.extend(
+        f"[R1] 已启用的内建文档路由缺失：{missing_path}"
+        for missing_path in sorted(set(builtin_specs) - seen_builtin_paths)
+    )
+
+    # R1g: 检查 OpenAPI components.schemas 不得残留 FastAPI 默认校验错误组件，且内部无悬空 $ref
+    if is_fastapi_http_validation_error_schema(schemas.get("HTTPValidationError")):
+        violations.append(
+            "[R1g] OpenAPI components.schemas 不得残留框架默认 HTTPValidationError，请统一替换为 ErrorResponse"
         )
+
+    path_refs: set[str] = set()
+    _collect_schema_refs(paths, path_refs)
+    referenced_names = {ref.removeprefix(_SCHEMA_REF_PREFIX) for ref in path_refs}
+    if is_fastapi_validation_error_schema(schemas.get("ValidationError")) and "ValidationError" not in referenced_names:
+        violations.append(
+            "[R1g] OpenAPI components.schemas 不得残留框架默认 ValidationError，请统一替换为 ErrorResponse"
+        )
+
+    for schema_name, schema_def in sorted(schemas.items()):
+        nested_refs: set[str] = set()
+        _collect_schema_refs(schema_def, nested_refs)
+        for ref in sorted(nested_refs):
+            ref_name = ref.removeprefix(_SCHEMA_REF_PREFIX)
+            if ref_name not in schemas:
+                violations.append(f"[R1g] OpenAPI components.schemas.{schema_name} 存在悬空引用 {ref}")
 
     # R1d 反向检查：白名单不得残留无效条目
     violations.extend(

@@ -1,9 +1,12 @@
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
+import { z } from 'zod'
 
 import { handlers, responseExamples } from '@/api/generated/msw/handlers'
 import { getHealth } from '@/api/generated/react-query/health/health'
-import { ApiError, apiFetch, ContractError } from '@/lib/api-client'
+import type { OperationContract } from '@/api/generated/response-schemas'
+import { ApiError, apiFetch, ContractError, createApiFetch } from '@/lib/api-client'
+import { buildContractFiles, type OpenApiDocument } from '@/lib/contract-codegen'
 
 const server = setupServer(...handlers)
 
@@ -20,7 +23,7 @@ afterAll(() => {
 })
 
 describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
-  test('成功响应与契约样例一致并通过生成 Zod 校验', async () => {
+  test('成功响应与契约样例一致并通过按状态码生成的 Zod 校验', async () => {
     const result = await getHealth()
     expect(result.status).toBe(200)
     expect(result.data).toEqual(responseExamples.getHealth['200'])
@@ -55,6 +58,154 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
 
     await expect(apiFetch('/api/v1/unregistered', { method: 'GET' })).rejects.toSatisfy((error: unknown) => {
       return error instanceof ContractError && error.status === 200 && error.message.includes('未在契约中登记')
+    })
+  })
+
+  test('同一操作声明 200 与 202 不同结构时逐状态生成并交叉校验', async () => {
+    const multiStatusDoc: OpenApiDocument = {
+      paths: {
+        '/api/v1/exports': {
+          post: {
+            operationId: 'runExport',
+            responses: {
+              '200': {
+                content: {
+                  'application/json': {
+                    example: { downloadUrl: 'https://example.invalid/a.xlsx' },
+                  },
+                },
+              },
+              '202': {
+                content: {
+                  'application/json': {
+                    example: { taskId: 'task-001' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    }
+
+    const generated = buildContractFiles(multiStatusDoc)
+    expect(generated.responseSchemasSource).toContain('import { RunExport200Response, RunExport202Response }')
+    expect(generated.responseSchemasSource).toContain(
+      'statuses: { 200: RunExport200Response, 202: RunExport202Response }',
+    )
+
+    const syncSchema = z.object({ downloadUrl: z.string() })
+    const asyncSchema = z.object({ taskId: z.string() })
+    const scopedFetch = createApiFetch([
+      {
+        operationId: 'runExport',
+        method: 'POST',
+        pathTemplate: '/api/v1/exports',
+        pattern: /^\/api\/v1\/exports$/,
+        statuses: { 200: syncSchema, 202: asyncSchema },
+      },
+    ])
+
+    server.use(
+      http.post('*/api/v1/exports', () =>
+        HttpResponse.json({ downloadUrl: 'https://example.invalid/a.xlsx' }, { status: 200 }),
+      ),
+    )
+    const ok200 = await scopedFetch<{ data: { downloadUrl: string }; status: number }>('/api/v1/exports', {
+      method: 'POST',
+    })
+    expect(ok200.status).toBe(200)
+    expect(ok200.data.downloadUrl).toBe('https://example.invalid/a.xlsx')
+
+    server.use(http.post('*/api/v1/exports', () => HttpResponse.json({ taskId: 'task-001' }, { status: 202 })))
+    const ok202 = await scopedFetch<{ data: { taskId: string }; status: number }>('/api/v1/exports', {
+      method: 'POST',
+    })
+    expect(ok202.status).toBe(202)
+    expect(ok202.data.taskId).toBe('task-001')
+
+    // 200 传 202 结构必抛 ContractError
+    server.use(http.post('*/api/v1/exports', () => HttpResponse.json({ taskId: 'task-001' }, { status: 200 })))
+    await expect(scopedFetch('/api/v1/exports', { method: 'POST' })).rejects.toSatisfy((error: unknown) => {
+      return error instanceof ContractError && error.status === 200
+    })
+
+    // 202 传 200 结构必抛 ContractError
+    server.use(
+      http.post('*/api/v1/exports', () =>
+        HttpResponse.json({ downloadUrl: 'https://example.invalid/a.xlsx' }, { status: 202 }),
+      ),
+    )
+    await expect(scopedFetch('/api/v1/exports', { method: 'POST' })).rejects.toSatisfy((error: unknown) => {
+      return error instanceof ContractError && error.status === 202
+    })
+  })
+
+  test('契约路径按 OpenAPI 具体度优先匹配：静态段 /users/me 永远优先于参数段 /users/{id}', async () => {
+    const conflictDoc: OpenApiDocument = {
+      paths: {
+        '/api/v1/users/{id}': {
+          get: {
+            operationId: 'aGetUserById',
+            responses: {
+              '200': { content: { 'application/json': { example: { id: 42, role: 'member' } } } },
+            },
+          },
+        },
+        '/api/v1/users/me': {
+          get: {
+            operationId: 'zGetCurrentUser',
+            responses: {
+              '200': { content: { 'application/json': { example: { self: true, displayName: '管理员' } } } },
+            },
+          },
+        },
+      },
+    }
+
+    // 即使 zGetCurrentUser 字典序晚于 aGetUserById，生成器输出顺序也必须 /users/me 在前
+    const generated = buildContractFiles(conflictDoc)
+    expect(generated.entries.map((entry) => entry.path)).toEqual(['/api/v1/users/me', '/api/v1/users/{id}'])
+
+    // 运行时即使刻意把参数路由排在静态路由之前，matchOperationContract 仍必须命中 /users/me
+    const userMeSchema = z.object({ self: z.literal(true), displayName: z.string() })
+    const userByIdSchema = z.object({ id: z.number(), role: z.string() })
+    const intentionallyReversedContracts: readonly OperationContract[] = [
+      {
+        operationId: 'aGetUserById',
+        method: 'GET',
+        pathTemplate: '/api/v1/users/{id}',
+        pattern: /^\/api\/v1\/users\/[^/]+$/,
+        statuses: { 200: userByIdSchema },
+      },
+      {
+        operationId: 'zGetCurrentUser',
+        method: 'GET',
+        pathTemplate: '/api/v1/users/me',
+        pattern: /^\/api\/v1\/users\/me$/,
+        statuses: { 200: userMeSchema },
+      },
+    ]
+    const scopedFetch = createApiFetch(intentionallyReversedContracts)
+
+    // /users/me 命中结构 A，混用结构 B 必抛 ContractError
+    server.use(http.get('*/api/v1/users/me', () => HttpResponse.json({ self: true, displayName: '管理员' })))
+    const meOk = await scopedFetch<{ data: { self: true; displayName: string }; status: number }>('/api/v1/users/me')
+    expect(meOk.data).toEqual({ self: true, displayName: '管理员' })
+
+    server.use(http.get('*/api/v1/users/me', () => HttpResponse.json({ id: 42, role: 'member' })))
+    await expect(scopedFetch('/api/v1/users/me')).rejects.toSatisfy((error: unknown) => {
+      return error instanceof ContractError && error.status === 200
+    })
+
+    // /users/42 命中结构 B，混用结构 A 必抛 ContractError
+    server.use(http.get('*/api/v1/users/42', () => HttpResponse.json({ id: 42, role: 'member' })))
+    const byIdOk = await scopedFetch<{ data: { id: number; role: string }; status: number }>('/api/v1/users/42')
+    expect(byIdOk.data).toEqual({ id: 42, role: 'member' })
+
+    server.use(http.get('*/api/v1/users/42', () => HttpResponse.json({ self: true, displayName: '管理员' })))
+    await expect(scopedFetch('/api/v1/users/42')).rejects.toSatisfy((error: unknown) => {
+      return error instanceof ContractError && error.status === 200
     })
   })
 
