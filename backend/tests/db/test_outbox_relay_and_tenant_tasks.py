@@ -1967,6 +1967,174 @@ def test_worker_normal_sigterm_allows_inflight_no_retry_job_to_finish_beyond_fau
     _assert_databases_removed(platform_admin_url, (plat_db,))
 
 
+def test_worker_normal_sigterm_stops_claiming_new_jobs_while_relay_cleanup_is_pending(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """【正常停机停领回归】SIGTERM 后在 relay 清理尚未完成前新入队的 2 号作业绝不被领取，1 号作业完成且返回 0。"""
+    with temporary_platform_database(platform_admin_url) as (plat_db, plat_url):
+        job1_started = threading.Event()
+        relay_cleanup_started = threading.Event()
+        job1_cancelled = False
+        executed_notes: list[str] = []
+        job1_loop: asyncio.AbstractEventLoop | None = None
+        job1_release: asyncio.Event | None = None
+        relay_loop: asyncio.AbstractEventLoop | None = None
+        relay_cleanup_release: asyncio.Event | None = None
+        registry = TaskRegistry()
+
+        async def _tracked_handler(payload: TaskPayload) -> str:
+            nonlocal job1_cancelled, job1_loop, job1_release
+            assert isinstance(payload, _PlainPlatformPayloadV1)
+            executed_notes.append(payload.note)
+            if payload.note == "job-1":
+                job1_loop = asyncio.get_running_loop()
+                job1_release = asyncio.Event()
+                job1_started.set()
+                try:
+                    await job1_release.wait()
+                except asyncio.CancelledError:
+                    job1_cancelled = True
+                    raise
+            return "ok"
+
+        tracked_task = registry.register(
+            name="s2t6.sigterm_stop_claim",
+            payload_models={1: _PlainPlatformPayloadV1},
+            retry_policy=NO_RETRY,
+            handler=_tracked_handler,
+        )
+
+        async def _enqueue_job(note: str) -> int:
+            engine = create_platform_engine(plat_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as p_sess:
+                    res = await defer_platform_task(
+                        p_sess,
+                        tracked_task,
+                        _PlainPlatformPayloadV1(note=note),
+                        tenant_id=None,
+                        business_op_id=uuid4(),
+                    )
+                    await p_sess.commit()
+                    assert res.procrastinate_job_id is not None
+                    return res.procrastinate_job_id
+            finally:
+                await engine.dispose()
+
+        job1_id = _run_async(_enqueue_job("job-1"))
+        job2_holder: list[int] = []
+
+        async def _slow_cleanup_relay(
+            *_args: object,
+            stop_event: asyncio.Event | None = None,
+            **_kwargs: object,
+        ) -> None:
+            nonlocal relay_loop, relay_cleanup_release
+            relay_loop = asyncio.get_running_loop()
+            relay_cleanup_release = asyncio.Event()
+            try:
+                if stop_event is not None:
+                    await stop_event.wait()
+                else:
+                    await asyncio.Event().wait()
+            finally:
+                relay_cleanup_started.set()
+                # 模拟 relay 取消清理阶段暂挂（如归还租户连接/回滚事务），不受重复 cancel 打断
+                while not relay_cleanup_release.is_set():
+                    try:
+                        await relay_cleanup_release.wait()
+                    except asyncio.CancelledError:
+                        continue
+
+        thread_errors: list[BaseException] = []
+
+        def _drive_sigterm_and_enqueue_job2() -> None:
+            try:
+                if not job1_started.wait(timeout=8.0):
+                    raise TimeoutError("等待 1 号在途作业启动超时")
+                os.kill(os.getpid(), signal.SIGTERM)
+                if not relay_cleanup_started.wait(timeout=5.0):
+                    raise TimeoutError("等待 relay 进入清理阶段超时")
+
+                # 在 relay 尚未结束清理期间向平台队列投递 2 号新作业（此时 concurrency=2 有空闲槽位）
+                job2_id = _run_async(_enqueue_job("job-2"))
+                job2_holder.append(job2_id)
+
+                # 等待短窗，验证 worker 不会领取 2 号作业
+                time.sleep(0.5)
+                assert "job-2" not in executed_notes
+
+                assert relay_loop is not None
+                assert relay_cleanup_release is not None
+                assert job1_loop is not None
+                assert job1_release is not None
+                relay_loop.call_soon_threadsafe(relay_cleanup_release.set)
+                job1_loop.call_soon_threadsafe(job1_release.set)
+            except BaseException as exc:
+                thread_errors.append(exc)
+                if relay_loop is not None and relay_cleanup_release is not None:
+                    relay_loop.call_soon_threadsafe(relay_cleanup_release.set)
+                if job1_loop is not None and job1_release is not None:
+                    job1_loop.call_soon_threadsafe(job1_release.set)
+
+        driver_thread = threading.Thread(target=_drive_sigterm_and_enqueue_job2, daemon=True)
+        driver_thread.start()
+
+        async def _run_with_two_slots(_settings: Settings) -> None:
+            await asyncio.wait_for(
+                run_worker_async(
+                    _settings,
+                    registry=registry,
+                    concurrency=2,
+                    fault_shutdown_timeout=0.2,
+                    install_signal_handlers=True,
+                ),
+                timeout=10.0,
+            )
+
+        with monkeypatch.context() as patch_ctx:
+            patch_ctx.setenv("PLATFORM_DATABASE_URL", plat_url)
+            patch_ctx.setenv("TOKEN_SIGNING_KEY", secrets.token_hex(32))
+            patch_ctx.setenv("APP_ENV", "test")
+            patch_ctx.setattr(worker_module, "run_outbox_relay_loop", _slow_cleanup_relay)
+            patch_ctx.setattr(worker_module, "run_worker_async", _run_with_two_slots)
+            exit_code = worker_module.main([])
+
+        driver_thread.join(timeout=5.0)
+        assert thread_errors == []
+        assert exit_code == 0
+        assert job1_cancelled is False
+        assert executed_notes == ["job-1"]
+        assert len(job2_holder) == 1
+        job2_id = job2_holder[0]
+
+        async def _assert_final_db_state() -> None:
+            engine = create_platform_engine(plat_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as p_sess:
+                    rows = {
+                        row["id"]: (row["status"], row["attempts"])
+                        for row in (
+                            await p_sess.execute(
+                                text("SELECT id, status::text AS status, attempts FROM procrastinate_jobs")
+                            )
+                        ).mappings()
+                    }
+                    assert rows[job1_id] == ("succeeded", 1)
+                    assert rows[job2_id] == ("todo", 0)
+                    worker_count = await p_sess.scalar(text("SELECT COUNT(*) FROM procrastinate_workers"))
+                    assert worker_count == 0
+            finally:
+                await engine.dispose()
+
+        _run_async(_assert_final_db_state())
+
+    _assert_databases_removed(platform_admin_url, (plat_db,))
+
+
 def test_tenant_task_structured_logs_distinguish_all_four_failure_reasons_by_job_id_without_leaking_payload(
     platform_admin_url: str,
     caplog: pytest.LogCaptureFixture,

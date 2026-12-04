@@ -158,15 +158,21 @@ async def check_worker_health(
 
 @dataclass
 class _WorkerShutdownHandle:
-    """控制 Procrastinate worker 排空超时：正常停机保持 None，仅故障退出时施加有限排空上限。"""
+    """控制 Procrastinate worker 启停与排空超时：正常停机立即停领且无超时排空，仅故障退出施加有限排空上限。"""
 
     worker: procrastinate.worker.Worker | None = None
     fault_timeout_seconds: float | None = None
+    graceful_stop_requested: bool = False
 
     def bind(self, worker: procrastinate.worker.Worker) -> None:
         self.worker = worker
         if self.fault_timeout_seconds is not None:
             worker.shutdown_graceful_timeout = self.fault_timeout_seconds
+
+    def request_graceful_stop(self) -> None:
+        self.graceful_stop_requested = True
+        if self.worker is not None:
+            self.worker.stop()
 
     def apply_fault_drain_timeout(self, timeout_seconds: float) -> None:
         self.fault_timeout_seconds = timeout_seconds
@@ -189,6 +195,8 @@ async def _run_procrastinate_worker(
         install_signal_handlers=False,
     )
     if shutdown_handle is not None:
+        if shutdown_handle.graceful_stop_requested:
+            return
         shutdown_handle.bind(worker)
     await worker.run()
 
@@ -267,6 +275,7 @@ async def run_worker_async(
         proc_app = create_procrastinate_app(db_url, registry=registry)
 
         stop_event = asyncio.Event()
+        shutdown_handle = _WorkerShutdownHandle()
         if install_signal_handlers:
 
             def _request_stop() -> None:
@@ -275,6 +284,8 @@ async def run_worker_async(
                         "收到停止信号，正在优雅关闭 worker 与发件箱转交循环",
                         extra={"queue": DEFAULT_QUEUE, "status": "stopping"},
                     )
+                    # 第一时间通知 Procrastinate worker 停止领取新作业，不等待 relay 清理完成
+                    shutdown_handle.request_graceful_stop()
                     stop_event.set()
 
             for sig in (signal.SIGINT, signal.SIGTERM):
@@ -294,7 +305,6 @@ async def run_worker_async(
         )
         with bind_task_runtime(runtime_ctx):
             async with proc_app.open_async():
-                shutdown_handle = _WorkerShutdownHandle()
                 worker_task: asyncio.Task[object] = asyncio.create_task(
                     _run_procrastinate_worker(
                         proc_app,
@@ -333,6 +343,7 @@ async def run_worker_async(
                 await _cancel_and_await(stop_task)
 
                 if stop_event.is_set():
+                    shutdown_handle.request_graceful_stop()
                     await _cancel_and_await(relay_task)
                     await _cancel_and_await(worker_task)
                     return
