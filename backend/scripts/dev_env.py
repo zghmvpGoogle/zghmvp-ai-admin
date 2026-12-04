@@ -1,9 +1,11 @@
 """开发环境一键初始化与重置命令（仅限 APP_ENV=development）。
 
 用途：
-- `setup`：按当前 worktree 归属标记建立（或核对已存在的）开发平台库，运行 platform Alembic 迁移到 head，
-  并通过 T3 服务层创建首个开发平台管理员（重复执行保留已存在账号与已改密码）。
-- `reset`：先严格核对目标平台库的归属标记属于当前 worktree，通过后强制删除并重新执行完整 setup 流程。
+- `setup`：在 PG 实例级跨进程咨询锁保护下，按当前 worktree 生命周期归属标记建立（或核对已存在的）
+  开发平台库，为分权平台角色授予建表所需权限，运行 platform Alembic 迁移到 head，并通过 T3 服务层
+  创建首个开发平台管理员（重复执行保留已存在账号与已改密码）。
+- `reset`：在 PG 实例级跨进程咨询锁保护下，先严格核对目标平台库的归属标记属于当前 worktree 生命周期
+  且绑定库名一致，通过后强制删除并重新执行完整 setup 流程。
 
 不注册为 AI 工具：本脚本仅用于本地开发环境的数据库重建与重置，包含建库/删库及初始管理员种子操作，
 严禁注册为 AI 工具或暴露任何 HTTP 入口。
@@ -20,33 +22,37 @@ import re
 import socket
 import subprocess
 import sys
-from collections.abc import Iterable, Mapping, Sequence
+import time
+from collections.abc import Generator, Iterable, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, NoReturn, TextIO
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlsplit
+from uuid import UUID, uuid4
 
 import psycopg
 from alembic import command
 from alembic.config import Config
 from psycopg import sql
 from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
-from sqlalchemy import create_engine, func, select, text
+from sqlalchemy import Connection, create_engine, func, select, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.pool import NullPool
 
 from app.core.errors import AppError
 from app.core.logging import configure_logging
-from app.core.settings import AppEnv
+from app.core.settings import (
+    AppEnv,
+    SettingsError,
+    _parse_env_file,
+    _parse_env_value,
+)
 from app.db.platform.accounts import PlatformAccount, PlatformAdmin
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
-from app.modules.platform.service import (
-    create_platform_admin,
-    normalize_and_validate_display_name,
-    normalize_and_validate_email,
-    normalize_and_validate_username,
-)
+from app.modules.platform.service import create_platform_admin
 
 logger = logging.getLogger(__name__)
 
@@ -55,33 +61,46 @@ REPO_ROOT: Final[Path] = BACKEND_DIR.parent
 ALEMBIC_INI: Final[Path] = BACKEND_DIR / "alembic.ini"
 
 AUTO_ENV_FILES: Final[object] = object()
-_DEFAULT_ENV_FILES: Final[tuple[Path, ...]] = (
+# 应用共享启动配置（与 app.core.settings 保持完全一致的来源与优先级：os.environ > backend/.env > .env）
+_DEFAULT_APP_ENV_FILES: Final[tuple[Path, ...]] = (
     REPO_ROOT / ".env",
     BACKEND_DIR / ".env",
+)
+# 本地开发管理连接配置（优先级：os.environ > backend/.env.local > .env.local）
+_DEFAULT_LOCAL_ENV_FILES: Final[tuple[Path, ...]] = (
     REPO_ROOT / ".env.local",
     BACKEND_DIR / ".env.local",
 )
 
-# 仅读取本脚本需要的 6 个配置项，绝不读取或驻留 DEV_AI_*、TANSTACK_API_KEY、TOKEN_SIGNING_KEY 等其他密钥
-_ALLOWED_ENV_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "APP_ENV",
-        "PLATFORM_DATABASE_URL",
-        "DEV_POSTGRES_ADMIN_URL",
-        "DEV_SEED_ADMIN_USERNAME",
-        "DEV_SEED_ADMIN_DISPLAY_NAME",
-        "DEV_SEED_ADMIN_EMAIL",
-    }
-)
+# 本切片命令严格只允许读取以下 3 个环境变量，禁止自行扩展未签定变量，也不触碰 .env.local 中其他密钥
+_APP_SHARED_ENV_KEYS: Final[frozenset[str]] = frozenset({"APP_ENV", "PLATFORM_DATABASE_URL"})
+_LOCAL_DEV_ENV_KEYS: Final[frozenset[str]] = frozenset({"DEV_POSTGRES_ADMIN_URL"})
+_ALLOWED_ENV_KEYS: Final[frozenset[str]] = _APP_SHARED_ENV_KEYS | _LOCAL_DEV_ENV_KEYS
 
+# 开发种子默认平台管理员非敏感常量（初始密码由 T3 服务层安全随机生成并仅打印一次）
 DEFAULT_SEED_ADMIN_USERNAME: Final[str] = "admin"
 DEFAULT_SEED_ADMIN_DISPLAY_NAME: Final[str] = "平台管理员"
 DEFAULT_SEED_ADMIN_EMAIL: Final[str] = "admin@example.com"
 
 OWNER_MARKER_SCHEMA: Final[str] = "zghmvp-ai-admin.dev-db-owner.v1"
 OWNER_MARKER_KIND_PLATFORM: Final[str] = "platform"
+WORKTREE_ID_FILENAME: Final[str] = "zghmvp-dev-worktree-id"
 
-_FORBIDDEN_QUERY_PARAMS: Final[frozenset[str]] = frozenset({"dbname", "database", "service"})
+# 拒绝所有可改写路由目标/库名或透传明文口令的查询参数（对齐 app.core.settings 并覆盖 libpq 路由参数）
+_FORBIDDEN_QUERY_PARAMS: Final[frozenset[str]] = frozenset(
+    {
+        "dbname",
+        "database",
+        "service",
+        "servicefile",
+        "password",
+        "sslpassword",
+        "port",
+        "hostaddr",
+        "target_session_attrs",
+        "load_balance_hosts",
+    }
+)
 _SYSTEM_DATABASES: Final[frozenset[str]] = frozenset({"postgres", "template0", "template1"})
 _DATABASE_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_-]{0,62}$")
 _POSTGRES_DEFAULT_PORT: Final[int] = 5432
@@ -96,16 +115,26 @@ class _CliArgumentError(Exception):
 
 
 @dataclass(frozen=True)
-class WorktreeOwnerMarker:
-    """写入目标平台库 COMMENT ON DATABASE 的稳定 worktree 归属标记。"""
+class WorktreeIdentity:
+    """当前 Git worktree 的生命周期身份（由私有 <git-dir> 持久化 UUID 与规范路径共同确定）。"""
 
     worktree_id: str
     worktree_path: str
+
+
+@dataclass(frozen=True)
+class WorktreeOwnerMarker:
+    """写入目标平台库 COMMENT ON DATABASE 的稳定 worktree 归属标记（绑定生命周期与具体库名）。"""
+
+    worktree_id: str
+    worktree_path: str
+    database: str
     kind: str = OWNER_MARKER_KIND_PLATFORM
     schema: str = OWNER_MARKER_SCHEMA
 
     def to_comment(self) -> str:
         payload = {
+            "database": self.database,
             "kind": self.kind,
             "schema": self.schema,
             "worktree_id": self.worktree_id,
@@ -123,9 +152,6 @@ class DevEnvConfig(BaseModel):
     admin_database_url: SecretStr
     platform_database_url: SecretStr
     target_database: str
-    seed_username: str
-    seed_display_name: str
-    seed_email: str
 
 
 @dataclass(frozen=True)
@@ -175,38 +201,8 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _parse_env_value(raw_val: str, path: Path, lineno: int) -> str:
-    text_val = raw_val.strip()
-    if not text_val or text_val.startswith("#"):
-        return ""
-    if text_val[0] in {"'", '"'}:
-        quote_char = text_val[0]
-        chars: list[str] = []
-        idx = 1
-        while idx < len(text_val):
-            ch = text_val[idx]
-            if quote_char == '"' and ch == "\\" and idx + 1 < len(text_val):
-                nxt = text_val[idx + 1]
-                chars.append(nxt if nxt in {'"', "\\"} else f"\\{nxt}")
-                idx += 2
-                continue
-            if ch == quote_char:
-                trailing = text_val[idx + 1 :].strip()
-                if trailing and not trailing.startswith("#"):
-                    raise DevEnvError(f"配置文件 {path.name} 第 {lineno} 行引号后存在多余内容")
-                return "".join(chars)
-            chars.append(ch)
-            idx += 1
-        raise DevEnvError(f"配置文件 {path.name} 第 {lineno} 行引号未闭合")
-
-    for idx in range(1, len(text_val)):
-        if text_val[idx] == "#" and text_val[idx - 1] in {" ", "\t"}:
-            return text_val[:idx].rstrip()
-    return text_val
-
-
-def _parse_allowed_env_file(path: Path) -> dict[str, str]:
-    """安全解析环境文件，仅提取白名单内的非密钥/开发连接配置项，忽略其他所有变量。"""
+def _parse_local_dev_env_file(path: Path) -> dict[str, str]:
+    """安全解析 .env.local，仅按白名单提取 DEV_POSTGRES_ADMIN_URL，忽略其他密钥与配置行。"""
     values: dict[str, str] = {}
     for lineno, raw_line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         line = raw_line.strip()
@@ -218,27 +214,60 @@ def _parse_allowed_env_file(path: Path) -> dict[str, str]:
             continue
         key, raw_val = line.split("=", 1)
         clean_key = key.strip()
-        if clean_key not in _ALLOWED_ENV_KEYS:
+        if clean_key not in _LOCAL_DEV_ENV_KEYS:
             continue
-        values[clean_key] = _parse_env_value(raw_val, path, lineno)
+        try:
+            values[clean_key] = _parse_env_value(raw_val, path, lineno)
+        except SettingsError as exc:
+            raise DevEnvError(str(exc)) from None
     return values
+
+
+def _resolve_file_sequence(
+    env_files: Sequence[Path] | object | None,
+    *,
+    default_files: tuple[Path, ...],
+    param_name: str,
+) -> tuple[Path, ...]:
+    if env_files is AUTO_ENV_FILES:
+        return default_files
+    if env_files is None:
+        return ()
+    if not isinstance(env_files, Sequence) or isinstance(env_files, str | bytes):
+        raise TypeError(f"{param_name} 必须为 Path 序列或 None")
+    return tuple(env_files)
 
 
 def _collect_dev_env(
     env: Mapping[str, str] | None,
-    env_files: Sequence[Path] | object | None,
+    *,
+    app_env_files: Sequence[Path] | object | None,
+    local_env_files: Sequence[Path] | object | None,
 ) -> dict[str, str]:
+    """严格分流读取应用共享配置（.env）与本地管理连接（.env.local），绝不让 .env.local 覆盖应用启动项。"""
     merged: dict[str, str] = {}
-    if env_files is AUTO_ENV_FILES:
-        for candidate in _DEFAULT_ENV_FILES:
-            if candidate.is_file():
-                merged.update(_parse_allowed_env_file(candidate))
-    elif env_files is not None:
-        if not isinstance(env_files, Sequence) or isinstance(env_files, (str, bytes)):
-            raise TypeError("env_files 必须为 Path 序列或 None")
-        for candidate in env_files:
-            if candidate.is_file():
-                merged.update(_parse_allowed_env_file(candidate))
+
+    for candidate in _resolve_file_sequence(
+        app_env_files,
+        default_files=_DEFAULT_APP_ENV_FILES,
+        param_name="app_env_files",
+    ):
+        if candidate.is_file():
+            try:
+                parsed_app = _parse_env_file(candidate)
+            except SettingsError as exc:
+                raise DevEnvError(str(exc)) from None
+            for key in _APP_SHARED_ENV_KEYS:
+                if key in parsed_app:
+                    merged[key] = parsed_app[key]
+
+    for candidate in _resolve_file_sequence(
+        local_env_files,
+        default_files=_DEFAULT_LOCAL_ENV_FILES,
+        param_name="local_env_files",
+    ):
+        if candidate.is_file():
+            merged.update(_parse_local_dev_env_file(candidate))
 
     source = os.environ if env is None else env
     for key in _ALLOWED_ENV_KEYS:
@@ -283,11 +312,51 @@ def validate_database_name(db_name: str) -> str:
     return clean
 
 
-def _parse_and_validate_pg_url(raw_url: str, *, env_name: str) -> URL:
+def _extract_canonical_endpoint(parsed: URL, *, raw_url: str, env_name: str) -> tuple[str, str, int]:
+    """提取唯一、无歧义的 PostgreSQL 目标端点 (host_kind, host_value, port)，拒绝多主机与覆盖路由参数。"""
+    # 先核查原始 authority 中是否存在多主机逗号列表（如 host1:5432,host2:5433）
+    netloc = urlsplit(raw_url).netloc
+    hostport = netloc.rsplit("@", 1)[-1]
+    if "," in hostport:
+        raise DevEnvError(f"配置 {env_name} 禁止使用多主机连接列表，请仅指定单个 PostgreSQL 实例")
+
+    bad_keys = sorted({key.lower() for key in parsed.query if key.lower() in _FORBIDDEN_QUERY_PARAMS})
+    if bad_keys:
+        raise DevEnvError(f"配置 {env_name} 不得包含禁止的查询参数：{', '.join(bad_keys)}")
+
+    host_query_entries = [(k, v) for k, v in parsed.query.items() if k.lower() == "host"]
+    authority_host = (parsed.host or "").strip()
+
+    if host_query_entries:
+        if authority_host:
+            raise DevEnvError(f"配置 {env_name} 不得同时在主机段与查询参数 host 中指定连接地址")
+        if len(host_query_entries) > 1:
+            raise DevEnvError(f"配置 {env_name} 查询参数 host 重复，无法唯一确定目标实例")
+        raw_qhost = host_query_entries[0][1]
+        if not isinstance(raw_qhost, str) or not raw_qhost.strip():
+            raise DevEnvError(f"配置 {env_name} 查询参数 host 格式无效或重复")
+        qhost = raw_qhost.strip()
+        if "," in qhost:
+            raise DevEnvError(f"配置 {env_name} 禁止使用多主机连接列表，请仅指定单个 PostgreSQL 实例")
+        host_kind = "socket" if qhost.startswith("/") else "host"
+        host_value = qhost if host_kind == "socket" else qhost.lower()
+    else:
+        if not authority_host:
+            raise DevEnvError(f"配置 {env_name} 必须明确指定 PostgreSQL 主机地址")
+        if "," in authority_host:
+            raise DevEnvError(f"配置 {env_name} 禁止使用多主机连接列表，请仅指定单个 PostgreSQL 实例")
+        host_kind = "host"
+        host_value = authority_host.lower()
+
+    effective_port = parsed.port or _POSTGRES_DEFAULT_PORT
+    return (host_kind, host_value, effective_port)
+
+
+def _parse_and_validate_pg_url(raw_url: str, *, env_name: str) -> tuple[URL, tuple[str, str, int]]:
     """解析并校验 PostgreSQL 连接串；报错绝不回显原始 URL 或口令。"""
     stripped = raw_url.strip()
     if not stripped:
-        raise DevEnvError(f"缺少必需配置 {env_name}，请在 .env 或 .env.local 中配置")
+        raise DevEnvError(f"缺少必需配置 {env_name}，请在对应环境文件中配置")
     try:
         parsed = make_url(stripped)
     except ArgumentError, ValueError:
@@ -298,23 +367,18 @@ def _parse_and_validate_pg_url(raw_url: str, *, env_name: str) -> URL:
     if not parsed.database:
         raise DevEnvError(f"配置 {env_name} 必须包含数据库名")
 
-    bad_keys = sorted(key for key in parsed.query if key.lower() in _FORBIDDEN_QUERY_PARAMS)
-    if bad_keys:
-        raise DevEnvError(f"配置 {env_name} 不得包含可覆盖目标数据库的查询参数：{', '.join(bad_keys)}")
-    return parsed
+    endpoint = _extract_canonical_endpoint(parsed, raw_url=stripped, env_name=env_name)
+    return parsed, endpoint
 
 
-def _check_same_postgres_instance(admin_url: URL, platform_url: URL) -> None:
-    admin_host = (admin_url.host or "").strip().lower()
-    platform_host = (platform_url.host or "").strip().lower()
-    admin_port = admin_url.port or _POSTGRES_DEFAULT_PORT
-    platform_port = platform_url.port or _POSTGRES_DEFAULT_PORT
-    admin_socket_host = admin_url.query.get("host")
-    platform_socket_host = platform_url.query.get("host")
-    if admin_host != platform_host or admin_port != platform_port or admin_socket_host != platform_socket_host:
+def _check_same_postgres_instance(
+    admin_endpoint: tuple[str, str, int],
+    platform_endpoint: tuple[str, str, int],
+) -> None:
+    if admin_endpoint != platform_endpoint:
         raise DevEnvError(
             "管理连接 DEV_POSTGRES_ADMIN_URL 与平台库连接 PLATFORM_DATABASE_URL "
-            "必须指向同一 PostgreSQL 实例（主机与端口须一致）"
+            "必须指向同一 PostgreSQL 实例（主机与端口须唯一一致）"
         )
 
 
@@ -341,34 +405,28 @@ def _redact_secrets(message: str, secret_tokens: Iterable[str]) -> str:
 def load_dev_env_config(
     *,
     env: Mapping[str, str] | None = None,
-    env_files: Sequence[Path] | object | None = AUTO_ENV_FILES,
+    app_env_files: Sequence[Path] | object | None = AUTO_ENV_FILES,
+    local_env_files: Sequence[Path] | object | None = AUTO_ENV_FILES,
 ) -> tuple[DevEnvConfig, URL, URL]:
     """读取并校验开发环境命令配置；非开发环境立即拒绝。"""
-    merged = _collect_dev_env(env, env_files)
+    merged = _collect_dev_env(
+        env,
+        app_env_files=app_env_files,
+        local_env_files=local_env_files,
+    )
     app_env = _ensure_development_env(merged.get("APP_ENV"))
 
     admin_raw = merged.get("DEV_POSTGRES_ADMIN_URL", "")
     platform_raw = merged.get("PLATFORM_DATABASE_URL", "")
-    admin_url = _parse_and_validate_pg_url(admin_raw, env_name="DEV_POSTGRES_ADMIN_URL")
-    platform_url = _parse_and_validate_pg_url(platform_raw, env_name="PLATFORM_DATABASE_URL")
+    admin_url, admin_endpoint = _parse_and_validate_pg_url(admin_raw, env_name="DEV_POSTGRES_ADMIN_URL")
+    platform_url, platform_endpoint = _parse_and_validate_pg_url(platform_raw, env_name="PLATFORM_DATABASE_URL")
 
     target_db = validate_database_name(platform_url.database or "")
-    _check_same_postgres_instance(admin_url, platform_url)
+    _check_same_postgres_instance(admin_endpoint, platform_endpoint)
     if admin_url.database == target_db:
         raise DevEnvError(
             f"管理连接 DEV_POSTGRES_ADMIN_URL 不能直接指向目标平台库「{target_db}」，请指向维护库（如 postgres）"
         )
-
-    raw_username = merged.get("DEV_SEED_ADMIN_USERNAME", "").strip() or DEFAULT_SEED_ADMIN_USERNAME
-    raw_display_name = merged.get("DEV_SEED_ADMIN_DISPLAY_NAME", "").strip() or DEFAULT_SEED_ADMIN_DISPLAY_NAME
-    raw_email = merged.get("DEV_SEED_ADMIN_EMAIL", "").strip() or DEFAULT_SEED_ADMIN_EMAIL
-
-    try:
-        seed_username = normalize_and_validate_username(raw_username)
-        seed_display_name = normalize_and_validate_display_name(raw_display_name)
-        seed_email = normalize_and_validate_email(raw_email)
-    except AppError as exc:
-        raise DevEnvError(f"开发种子默认管理员配置无效：{exc.message}") from None
 
     try:
         config = DevEnvConfig(
@@ -376,9 +434,6 @@ def load_dev_env_config(
             admin_database_url=SecretStr(admin_raw.strip()),
             platform_database_url=SecretStr(platform_raw.strip()),
             target_database=target_db,
-            seed_username=seed_username,
-            seed_display_name=seed_display_name,
-            seed_email=seed_email,
         )
     except ValidationError:
         raise DevEnvError("开发环境配置校验失败") from None
@@ -386,30 +441,79 @@ def load_dev_env_config(
     return config, admin_url, platform_url
 
 
-def resolve_worktree_path(worktree_path: Path | None = None) -> Path:
-    """解析当前 Git worktree 的规范绝对路径；不同 worktree 目录绝不碰撞。"""
-    if worktree_path is not None:
-        return worktree_path.resolve()
+def _run_git_rev_parse(cwd: Path, *args: str) -> str:
     result = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        cwd=BACKEND_DIR,
+        ["git", "rev-parse", *args],
+        cwd=cwd,
         capture_output=True,
         text=True,
         check=False,
     )
     if result.returncode != 0 or not result.stdout.strip():
-        raise DevEnvError("无法识别当前 Git worktree 根目录，请在有效 Git 工作树内执行")
-    return Path(result.stdout.strip()).resolve()
+        raise DevEnvError("无法识别当前 Git worktree 元数据目录，请在有效 Git 工作树内执行")
+    return result.stdout.strip()
 
 
-def build_worktree_marker(worktree_path: Path) -> WorktreeOwnerMarker:
-    canonical = str(worktree_path.resolve())
-    worktree_id = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-    return WorktreeOwnerMarker(worktree_id=worktree_id, worktree_path=canonical)
+def _load_or_create_worktree_lifecycle_id(git_dir: Path) -> str:
+    """在 worktree 私有 <git-dir> 下原子懒生成并持久化一次性 UUID 生命周期标识（不入库、不含密钥）。"""
+    if not git_dir.is_dir():
+        raise DevEnvError("当前 worktree 的 Git 元数据目录不存在，无法建立或验证归属标识")
+
+    id_file = git_dir / WORKTREE_ID_FILENAME
+    if not id_file.exists():
+        candidate = str(uuid4())
+        tmp_file = git_dir / f".{WORKTREE_ID_FILENAME}.{os.getpid()}.{uuid4().hex}"
+        try:
+            fd = os.open(tmp_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(f"{candidate}\n")
+                fh.flush()
+            with suppress(FileExistsError):
+                os.link(tmp_file, id_file)
+        finally:
+            with suppress(FileNotFoundError):
+                tmp_file.unlink()
+
+    raw = id_file.read_text(encoding="utf-8").strip()
+    try:
+        return str(UUID(raw))
+    except ValueError:
+        raise DevEnvError(f"worktree 生命周期标识文件 {id_file.name} 内容无效，已中止执行") from None
+
+
+def resolve_worktree_identity(
+    worktree_path: Path | None = None,
+    *,
+    worktree_git_dir: Path | None = None,
+) -> WorktreeIdentity:
+    """解析当前 Git worktree 的规范绝对路径与生命周期 UUID 标识。"""
+    if worktree_git_dir is not None:
+        if worktree_path is not None:
+            canonical_path = worktree_path.resolve()
+        else:
+            canonical_path = Path(_run_git_rev_parse(BACKEND_DIR, "--show-toplevel")).resolve()
+        git_dir = worktree_git_dir.resolve()
+    else:
+        probe_cwd = worktree_path.resolve() if worktree_path is not None else BACKEND_DIR
+        canonical_path = Path(_run_git_rev_parse(probe_cwd, "--show-toplevel")).resolve()
+        raw_git_dir = _run_git_rev_parse(probe_cwd, "--path-format=absolute", "--git-dir")
+        git_dir = Path(raw_git_dir).resolve()
+
+    lifecycle_id = _load_or_create_worktree_lifecycle_id(git_dir)
+    return WorktreeIdentity(worktree_id=lifecycle_id, worktree_path=str(canonical_path))
+
+
+def build_worktree_marker(identity: WorktreeIdentity, *, database: str) -> WorktreeOwnerMarker:
+    validate_database_name(database)
+    return WorktreeOwnerMarker(
+        worktree_id=identity.worktree_id,
+        worktree_path=identity.worktree_path,
+        database=database,
+    )
 
 
 def parse_worktree_marker(comment: str | None) -> WorktreeOwnerMarker | None:
-    """解析数据库 COMMENT ON DATABASE 中的归属标记；非本工具格式返回 None。"""
+    """解析数据库 COMMENT ON DATABASE 中的归属标记；非本工具格式或字段非法返回 None。"""
     if not comment or not comment.strip():
         return None
     try:
@@ -422,9 +526,32 @@ def parse_worktree_marker(comment: str | None) -> WorktreeOwnerMarker | None:
         return None
     worktree_id = data.get("worktree_id")
     worktree_path = data.get("worktree_path")
-    if not isinstance(worktree_id, str) or not worktree_id or not isinstance(worktree_path, str) or not worktree_path:
+    database = data.get("database")
+    if (
+        not isinstance(worktree_id, str)
+        or not worktree_id.strip()
+        or not isinstance(worktree_path, str)
+        or not worktree_path.strip()
+        or not isinstance(database, str)
+        or not database.strip()
+    ):
         return None
-    return WorktreeOwnerMarker(worktree_id=worktree_id, worktree_path=worktree_path)
+    try:
+        normalized_uuid = str(UUID(worktree_id.strip()))
+    except ValueError:
+        return None
+    return WorktreeOwnerMarker(
+        worktree_id=normalized_uuid,
+        worktree_path=worktree_path,
+        database=database,
+    )
+
+
+def advisory_lock_key_for_database(db_name: str) -> int:
+    """按规范化目标库名生成稳定的 64 位有符号 PG 实例级咨询锁键（跨 worktree、跨维护库唯一一致）。"""
+    clean_db = validate_database_name(db_name)
+    digest = hashlib.sha256(f"zghmvp-ai-admin:dev-env-db-lock:v1:{clean_db}".encode()).digest()
+    return int.from_bytes(digest[:8], byteorder="big", signed=True)
 
 
 def _to_psycopg_dsn(url: URL) -> str:
@@ -462,95 +589,282 @@ def _verify_marker_matches_current(
             f"目标数据库「{db_name}」缺少有效的当前 worktree 归属标记，"
             f"已拒绝{action_label}（防止误操作未知或共享数据库）"
         )
-    if parsed.worktree_id != expected_marker.worktree_id or parsed.worktree_path != expected_marker.worktree_path:
+    if parsed.database != db_name or parsed.database != expected_marker.database:
+        raise DevEnvError(
+            f"目标数据库「{db_name}」的归属标记绑定库名为「{parsed.database}」，"
+            f"与当前目标库不符，已拒绝{action_label}（防止跨库复制注释绕过校验）"
+        )
+    if parsed.worktree_path != expected_marker.worktree_path:
         raise DevEnvError(
             f"目标数据库「{db_name}」归属于其他 worktree（{parsed.worktree_path}），"
             f"与当前 worktree（{expected_marker.worktree_path}）不符，已拒绝{action_label}"
+        )
+    if parsed.worktree_id != expected_marker.worktree_id:
+        raise DevEnvError(
+            f"目标数据库「{db_name}」归属于同路径旧 worktree 实例（生命周期标识不匹配），已拒绝{action_label}"
         )
 
 
 def _verify_admin_connection_database(
     conn: psycopg.Connection[tuple[object, ...]],
     expected_admin_db: str,
-) -> None:
+) -> str:
     with conn.cursor() as cur:
-        cur.execute("SELECT current_database()")
+        cur.execute("SELECT current_database(), current_user")
         row = cur.fetchone()
     actual_db = row[0] if row is not None else None
+    actual_user = row[1] if row is not None else None
     if actual_db != expected_admin_db:
         raise DevEnvError(
             f"管理连接实际所在数据库为「{actual_db}」，与配置维护库「{expected_admin_db}」不一致，已中止操作"
         )
+    if not isinstance(actual_user, str) or not actual_user:
+        raise DevEnvError("无法识别管理连接当前数据库角色，已中止操作")
+    return actual_user
+
+
+def _verify_psycopg_target_connection_ownership(
+    conn: psycopg.Connection[tuple[object, ...]],
+    *,
+    expected_db: str,
+    expected_marker: WorktreeOwnerMarker,
+    action_label: str,
+) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT current_database(), pg_catalog.shobj_description(d.oid, 'pg_database') "
+            "FROM pg_catalog.pg_database AS d "
+            "WHERE d.datname = current_database()"
+        )
+        row = cur.fetchone()
+    if row is None or not isinstance(row[0], str):
+        raise DevEnvError(f"无法核验目标连接所在数据库，已中止{action_label}")
+    actual_db = row[0]
+    comment = row[1] if isinstance(row[1], str) else None
+    if actual_db != expected_db:
+        raise DevEnvError(f"当前连接数据库为「{actual_db}」，与目标平台库「{expected_db}」不一致，已中止{action_label}")
+    _verify_marker_matches_current(
+        db_name=actual_db,
+        comment=comment,
+        expected_marker=expected_marker,
+        action_label=action_label,
+    )
+
+
+def _verify_sqlalchemy_target_connection_ownership(
+    conn: Connection,
+    *,
+    expected_db: str,
+    expected_marker: WorktreeOwnerMarker,
+    action_label: str,
+) -> None:
+    row = conn.execute(
+        text(
+            "SELECT current_database(), pg_catalog.shobj_description(d.oid, 'pg_database') "
+            "FROM pg_catalog.pg_database AS d "
+            "WHERE d.datname = current_database()"
+        )
+    ).one()
+    conn.commit()
+    actual_db = str(row[0])
+    comment = row[1] if isinstance(row[1], str) else None
+    if actual_db != expected_db:
+        raise DevEnvError(f"当前连接数据库为「{actual_db}」，与目标平台库「{expected_db}」不一致，已中止{action_label}")
+    _verify_marker_matches_current(
+        db_name=actual_db,
+        comment=comment,
+        expected_marker=expected_marker,
+        action_label=action_label,
+    )
+
+
+async def _verify_async_target_connection_ownership(
+    session: AsyncSession,
+    *,
+    expected_db: str,
+    expected_marker: WorktreeOwnerMarker,
+    action_label: str,
+) -> None:
+    row = (
+        await session.execute(
+            text(
+                "SELECT current_database(), pg_catalog.shobj_description(d.oid, 'pg_database') "
+                "FROM pg_catalog.pg_database AS d "
+                "WHERE d.datname = current_database()"
+            )
+        )
+    ).one()
+    actual_db = str(row[0])
+    comment = row[1] if isinstance(row[1], str) else None
+    if actual_db != expected_db:
+        raise DevEnvError(f"当前连接数据库为「{actual_db}」，与目标平台库「{expected_db}」不一致，已中止{action_label}")
+    _verify_marker_matches_current(
+        db_name=actual_db,
+        comment=comment,
+        expected_marker=expected_marker,
+        action_label=action_label,
+    )
+
+
+@contextmanager
+def _locked_admin_connection(
+    admin_url: URL,
+    *,
+    target_db: str,
+) -> Generator[tuple[psycopg.Connection[tuple[object, ...]], str]]:
+    """在目标 PG 实例上按目标库名获取跨进程咨询锁，并在整个建库/删库/迁移/种子周期结束后释放。"""
+    expected_admin_db = admin_url.database or ""
+    lock_key = advisory_lock_key_for_database(target_db)
+    with psycopg.connect(_to_psycopg_dsn(admin_url), autocommit=True) as conn:
+        admin_role = _verify_admin_connection_database(conn, expected_admin_db)
+        with conn.cursor() as cur:
+            cur.execute("SELECT pg_advisory_lock(%s)", (lock_key,))
+        try:
+            yield conn, admin_role
+        finally:
+            try:
+                if not conn.closed:
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
+            except psycopg.Error:
+                pass
+
+
+def _grant_platform_role_privileges(
+    admin_conn: psycopg.Connection[tuple[object, ...]],
+    admin_url: URL,
+    *,
+    target_db: str,
+    marker: WorktreeOwnerMarker,
+    admin_role: str,
+    platform_role: str,
+) -> None:
+    """分权场景下保持管理角色为库 owner，同时授予普通平台角色建表/迁移/读写所需权限。"""
+    if platform_role == admin_role:
+        return
+    with admin_conn.cursor() as cur:
+        cur.execute(
+            sql.SQL("GRANT CONNECT, TEMP, CREATE ON DATABASE {} TO {}").format(
+                sql.Identifier(target_db),
+                sql.Identifier(platform_role),
+            )
+        )
+    target_admin_url = admin_url.set(database=target_db)
+    with psycopg.connect(_to_psycopg_dsn(target_admin_url), autocommit=True) as target_admin_conn:
+        _verify_psycopg_target_connection_ownership(
+            target_admin_conn,
+            expected_db=target_db,
+            expected_marker=marker,
+            action_label="授予平台角色模式权限",
+        )
+        with target_admin_conn.cursor() as cur:
+            cur.execute(sql.SQL("GRANT USAGE, CREATE ON SCHEMA public TO {}").format(sql.Identifier(platform_role)))
 
 
 def ensure_platform_database(
+    admin_conn: psycopg.Connection[tuple[object, ...]],
     admin_url: URL,
     *,
     target_db: str,
     marker: WorktreeOwnerMarker,
+    admin_role: str,
+    platform_role: str,
 ) -> bool:
-    """确保目标平台库存在且归属当前 worktree；新创建时返回 True，已存在且归属匹配时返回 False。"""
+    """在已持锁的管理连接上确保目标平台库存在且归属当前 worktree；新创建返回 True，已存在返回 False。"""
     validate_database_name(target_db)
-    expected_admin_db = admin_url.database or ""
-    with psycopg.connect(_to_psycopg_dsn(admin_url), autocommit=True) as conn:
-        _verify_admin_connection_database(conn, expected_admin_db)
-        exists, comment = _lookup_database_and_comment(conn, target_db)
-        if exists:
-            _verify_marker_matches_current(
-                db_name=target_db,
-                comment=comment,
-                expected_marker=marker,
-                action_label="初始化或迁移",
-            )
-            return False
-
-        with conn.cursor() as cur:
-            cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(target_db)))
-            cur.execute(
-                sql.SQL("COMMENT ON DATABASE {} IS {}").format(
-                    sql.Identifier(target_db),
-                    sql.Literal(marker.to_comment()),
-                )
-            )
-        return True
-
-
-def drop_owned_platform_database(
-    admin_url: URL,
-    *,
-    target_db: str,
-    marker: WorktreeOwnerMarker,
-) -> bool:
-    """仅在目标平台库带有当前 worktree 归属标记时才强制删除；已删除返回 True，库不存在返回 False。"""
-    validate_database_name(target_db)
-    expected_admin_db = admin_url.database or ""
-    with psycopg.connect(_to_psycopg_dsn(admin_url), autocommit=True) as conn:
-        _verify_admin_connection_database(conn, expected_admin_db)
-        exists, comment = _lookup_database_and_comment(conn, target_db)
-        if not exists:
-            return False
-
+    exists, comment = _lookup_database_and_comment(admin_conn, target_db)
+    if exists:
         _verify_marker_matches_current(
             db_name=target_db,
             comment=comment,
             expected_marker=marker,
-            action_label="删除",
+            action_label="初始化或迁移",
         )
-        with conn.cursor() as cur:
+        _grant_platform_role_privileges(
+            admin_conn,
+            admin_url,
+            target_db=target_db,
+            marker=marker,
+            admin_role=admin_role,
+            platform_role=platform_role,
+        )
+        return False
+
+    with admin_conn.cursor() as cur:
+        cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(target_db)))
+        cur.execute(
+            sql.SQL("COMMENT ON DATABASE {} IS {}").format(
+                sql.Identifier(target_db),
+                sql.Literal(marker.to_comment()),
+            )
+        )
+    _grant_platform_role_privileges(
+        admin_conn,
+        admin_url,
+        target_db=target_db,
+        marker=marker,
+        admin_role=admin_role,
+        platform_role=platform_role,
+    )
+    return True
+
+
+def drop_owned_platform_database(
+    admin_conn: psycopg.Connection[tuple[object, ...]],
+    *,
+    target_db: str,
+    marker: WorktreeOwnerMarker,
+) -> bool:
+    """在已持锁的管理连接上，仅当目标平台库归属标记与当前 worktree 及库名完全匹配时才强制删除。"""
+    validate_database_name(target_db)
+    exists, comment = _lookup_database_and_comment(admin_conn, target_db)
+    if not exists:
+        return False
+
+    _verify_marker_matches_current(
+        db_name=target_db,
+        comment=comment,
+        expected_marker=marker,
+        action_label="删除",
+    )
+    with admin_conn.cursor() as cur:
+        try:
             cur.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(target_db)))
-        return True
+        except psycopg.errors.InsufficientPrivilege:
+            # 非超管库 owner 未获授 pg_signal_backend 时，对端角色刚关闭的连接可能尚在服务端退出尾声；
+            # 短时等待后重试不带 FORCE 的 DROP DATABASE，若仍有活跃连接则明确报中文错中止。
+            deadline = time.monotonic() + 2.0
+            while True:
+                try:
+                    cur.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(target_db)))
+                    break
+                except psycopg.errors.ObjectInUse:
+                    if time.monotonic() >= deadline:
+                        raise DevEnvError(
+                            f"无法删除目标开发平台库「{target_db}」：仍有其他角色的活跃连接未关闭，"
+                            "且当前管理角色无 pg_signal_backend 强制断开权限；请关闭占用连接后重试"
+                        ) from None
+                    time.sleep(0.05)
+    return True
 
 
-def migrate_platform_database(platform_url: URL, *, target_db: str) -> None:
-    """在目标开发平台库上运行 platform 迁移树到 head（幂等）。"""
+def migrate_platform_database(
+    platform_url: URL,
+    *,
+    target_db: str,
+    marker: WorktreeOwnerMarker,
+) -> None:
+    """在目标开发平台库的实际物理连接上复核库名与归属标记，确认一致后运行 platform 迁移树到 head。"""
     cfg = Config(str(ALEMBIC_INI), ini_section="platform")
     engine = create_engine(platform_url, poolclass=NullPool)
     try:
         with engine.connect() as conn:
-            actual_db = conn.execute(text("SELECT current_database()")).scalar_one()
-            conn.commit()
-            if actual_db != target_db:
-                raise DevEnvError(f"当前连接数据库为「{actual_db}」，与目标平台库「{target_db}」不一致，已中止迁移")
+            _verify_sqlalchemy_target_connection_ownership(
+                conn,
+                expected_db=target_db,
+                expected_marker=marker,
+                action_label="迁移",
+            )
             cfg.attributes["connection"] = conn
             command.upgrade(cfg, "head")
     finally:
@@ -570,17 +884,26 @@ def _resolve_os_user() -> str:
 async def seed_first_platform_admin(
     platform_db_url: str,
     *,
-    username: str,
-    display_name: str,
-    email: str,
+    target_db: str,
+    marker: WorktreeOwnerMarker,
+    username: str = DEFAULT_SEED_ADMIN_USERNAME,
+    display_name: str = DEFAULT_SEED_ADMIN_DISPLAY_NAME,
+    email: str = DEFAULT_SEED_ADMIN_EMAIL,
     os_user: str,
     hostname: str,
 ) -> SeedAdminResult:
-    """执行首个平台管理员种子：已存在则保留原账号与密码，不存在则仅调用 T3 服务层创建。"""
+    """在实际物理会话连接上复核库名与归属标记后执行首个平台管理员种子（已存在保留原密码，否则调 T3 服务层）。"""
     engine = create_platform_engine(platform_db_url)
     session_factory = create_platform_session_factory(engine)
     try:
         async with session_factory() as session:
+            await _verify_async_target_connection_ownership(
+                session,
+                expected_db=target_db,
+                expected_marker=marker,
+                action_label="执行开发种子",
+            )
+
             existing_row = (
                 await session.execute(
                     select(
@@ -628,30 +951,42 @@ async def seed_first_platform_admin(
 
 
 def _run_setup_pipeline(
+    admin_conn: psycopg.Connection[tuple[object, ...]],
     config: DevEnvConfig,
     admin_url: URL,
     platform_url: URL,
     *,
     marker: WorktreeOwnerMarker,
+    admin_role: str,
+    platform_role: str,
     os_user: str,
     hostname: str,
     stdout: TextIO,
 ) -> None:
-    created_db = ensure_platform_database(admin_url, target_db=config.target_database, marker=marker)
+    created_db = ensure_platform_database(
+        admin_conn,
+        admin_url,
+        target_db=config.target_database,
+        marker=marker,
+        admin_role=admin_role,
+        platform_role=platform_role,
+    )
     if created_db:
         stdout.write(f"已创建开发平台库「{config.target_database}」并写入当前 worktree 归属标记。\n")
     else:
         stdout.write(f"开发平台库「{config.target_database}」已存在且归属当前 worktree，继续执行迁移与种子。\n")
 
-    migrate_platform_database(platform_url, target_db=config.target_database)
+    migrate_platform_database(platform_url, target_db=config.target_database, marker=marker)
     stdout.write("已完成平台库迁移至 head。\n")
 
     seed_result = asyncio.run(
         seed_first_platform_admin(
             config.platform_database_url.get_secret_value(),
-            username=config.seed_username,
-            display_name=config.seed_display_name,
-            email=config.seed_email,
+            target_db=config.target_database,
+            marker=marker,
+            username=DEFAULT_SEED_ADMIN_USERNAME,
+            display_name=DEFAULT_SEED_ADMIN_DISPLAY_NAME,
+            email=DEFAULT_SEED_ADMIN_EMAIL,
             os_user=os_user,
             hostname=hostname,
         )
@@ -687,8 +1022,10 @@ def main(
     argv: Sequence[str] | None = None,
     *,
     env: Mapping[str, str] | None = None,
-    env_files: Sequence[Path] | object | None = AUTO_ENV_FILES,
+    app_env_files: Sequence[Path] | object | None = AUTO_ENV_FILES,
+    local_env_files: Sequence[Path] | object | None = AUTO_ENV_FILES,
     worktree_path: Path | None = None,
+    worktree_git_dir: Path | None = None,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
 ) -> int:
@@ -708,43 +1045,59 @@ def main(
 
     secret_tokens: tuple[str, ...] = ()
     try:
-        config, admin_url, platform_url = load_dev_env_config(env=env, env_files=env_files)
+        config, admin_url, platform_url = load_dev_env_config(
+            env=env,
+            app_env_files=app_env_files,
+            local_env_files=local_env_files,
+        )
         secret_tokens = _extract_secret_tokens(admin_url, platform_url)
-        resolved_worktree = resolve_worktree_path(worktree_path)
-        marker = build_worktree_marker(resolved_worktree)
+        identity = resolve_worktree_identity(worktree_path, worktree_git_dir=worktree_git_dir)
+        marker = build_worktree_marker(identity, database=config.target_database)
         os_user = _resolve_os_user()
+        platform_role = platform_url.username or os_user
         hostname = socket.gethostname()
 
-        if args.command == "reset":
-            dropped = drop_owned_platform_database(admin_url, target_db=config.target_database, marker=marker)
-            if dropped:
-                out.write(f"已核对归属标记并删除旧开发平台库「{config.target_database}」。\n")
-            else:
-                out.write(f"目标开发平台库「{config.target_database}」尚不存在，将直接新建并初始化。\n")
-            _run_setup_pipeline(
-                config,
-                admin_url,
-                platform_url,
-                marker=marker,
-                os_user=os_user,
-                hostname=hostname,
-                stdout=out,
-            )
-            return 0
+        with _locked_admin_connection(admin_url, target_db=config.target_database) as (admin_conn, admin_role):
+            if args.command == "reset":
+                dropped = drop_owned_platform_database(
+                    admin_conn,
+                    target_db=config.target_database,
+                    marker=marker,
+                )
+                if dropped:
+                    out.write(f"已核对归属标记并删除旧开发平台库「{config.target_database}」。\n")
+                else:
+                    out.write(f"目标开发平台库「{config.target_database}」尚不存在，将直接新建并初始化。\n")
+                _run_setup_pipeline(
+                    admin_conn,
+                    config,
+                    admin_url,
+                    platform_url,
+                    marker=marker,
+                    admin_role=admin_role,
+                    platform_role=platform_role,
+                    os_user=os_user,
+                    hostname=hostname,
+                    stdout=out,
+                )
+                return 0
 
-        if args.command == "setup":
-            _run_setup_pipeline(
-                config,
-                admin_url,
-                platform_url,
-                marker=marker,
-                os_user=os_user,
-                hostname=hostname,
-                stdout=out,
-            )
-            return 0
+            if args.command == "setup":
+                _run_setup_pipeline(
+                    admin_conn,
+                    config,
+                    admin_url,
+                    platform_url,
+                    marker=marker,
+                    admin_role=admin_role,
+                    platform_role=platform_role,
+                    os_user=os_user,
+                    hostname=hostname,
+                    stdout=out,
+                )
+                return 0
 
-        raise _CliArgumentError("无效的子命令，可用子命令：setup、reset")
+            raise _CliArgumentError("无效的子命令，可用子命令：setup、reset")
     except DevEnvError as exc:
         err.write(f"错误：{_redact_secrets(str(exc), secret_tokens)}\n")
         return 1

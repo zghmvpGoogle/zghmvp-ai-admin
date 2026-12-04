@@ -30,22 +30,19 @@
 
 ## 本地开发数据库一键初始化与重置
 
-每个 git worktree 约定使用独立的 PostgreSQL 18 实例（不同端口）或独占的开发平台库，避免并行分支互踩数据。一键命令仅在 `APP_ENV=development` 下允许运行，其余环境（`test`、`production`、未设置或未知值）会在触碰任何数据库前立即拒绝并返回非 0 退出码。
+每个 git worktree 必须使用独立的 PostgreSQL 18 实例（不同端口），避免并行分支与后续多租户开发库相互碰撞。一键命令仅在 `APP_ENV=development` 下允许运行，其余环境（`test`、`production`、未设置或未知值）会在触碰任何数据库前立即拒绝并返回非 0 退出码。
 
 ### 所需环境变量
 
-变量名清单见根目录 `.env.example`（`.env` 与 `.env.local` 均不入库；命令仅按白名单读取以下 6 个变量，不会读取 `DEV_AI_*`、`TANSTACK_API_KEY` 或 `TOKEN_SIGNING_KEY`）：
+变量名清单见根目录 `.env.example`（`.env` 与 `.env.local` 均不入库；本切片命令只读取以下 3 个变量，不触碰或修改 `.env.local` 中的其他密钥）：
 
-| 变量名 | 建议放置位置 | 必填 | 说明 |
+| 变量名 | 来源与优先级 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `APP_ENV` | `.env` | 是 | 必须为 `development`；非开发环境立即拒绝执行 |
-| `PLATFORM_DATABASE_URL` | `.env` | 是 | 当前 worktree 的目标开发平台库连接串（须使用 `postgresql+psycopg` 驱动，禁止指向 `postgres` / `template0` / `template1` / `pg_*` 系统库） |
-| `DEV_POSTGRES_ADMIN_URL` | `.env.local` | 是 | 同一个 PostgreSQL 18 实例上的维护库管理连接串（如 `postgresql+psycopg://<user>@localhost:<port>/postgres`）；主机与端口须与 `PLATFORM_DATABASE_URL` 一致，且不能直接指向目标平台库 |
-| `DEV_SEED_ADMIN_USERNAME` | `.env.local` | 否 | 可选，开发种子默认平台管理员用户名（默认 `admin`） |
-| `DEV_SEED_ADMIN_DISPLAY_NAME` | `.env.local` | 否 | 可选，开发种子默认平台管理员姓名（默认 `平台管理员`） |
-| `DEV_SEED_ADMIN_EMAIL` | `.env.local` | 否 | 可选，开发种子默认平台管理员邮箱（默认 `admin@example.com`） |
+| `APP_ENV` | `os.environ` > `backend/.env` > `.env`（**不得由 `.env.local` 覆盖**） | 是 | 必须为 `development`；非开发环境立即拒绝执行 |
+| `PLATFORM_DATABASE_URL` | `os.environ` > `backend/.env` > `.env`（**不得由 `.env.local` 覆盖**） | 是 | 指向本 worktree 自身 PostgreSQL 18 实例的目标开发平台库连接串（须使用 `postgresql+psycopg` 驱动，禁止指向 `postgres` / `template0` / `template1` / `pg_*` 系统库） |
+| `DEV_POSTGRES_ADMIN_URL` | `os.environ` > `backend/.env.local` > `.env.local` | 是 | 指向本 worktree 自身 PostgreSQL 18 实例的维护库管理连接串（如 `postgresql+psycopg://<user>@localhost:<port>/postgres`）；主机与端口须与 `PLATFORM_DATABASE_URL` 唯一一致，且不能直接指向目标平台库 |
 
-> 种子配置严禁填写密码或密钥；首个平台管理员的初始密码始终通过服务层 `create_platform_admin` 安全随机生成，仅在首次创建时于终端打印一次，且首次登录必须修改密码。
+> 首个开发平台管理员账号固定为 `admin` / `平台管理员` / `admin@example.com`（代码常量，无明文密码）；初始密码始终通过 T3 服务层 `create_platform_admin` 安全随机生成，仅在首次创建时于终端打印一次，且首次登录必须修改密码。
 
 ### 常用命令（在 `backend/` 目录下执行）
 
@@ -53,23 +50,25 @@
   ```bash
   uv run python -m scripts.dev_env setup
   ```
-  1. 校验 `APP_ENV=development` 与连接串合法性；
-  2. 目标平台库不存在时创建并立即写入当前 worktree 归属标记；已存在时核对归属标记属于当前 worktree；
-  3. 执行 `platform` Alembic 迁移至 `head`；
-  4. 调用服务层创建首个开发平台管理员并打印一次性初始密码；若该默认账号已存在（例如已自行改密），则跳过创建并完整保留原账号与当前密码。
+  1. 校验 `APP_ENV=development` 与两条连接串端点唯一一致（拒绝多主机列表以及 `dbname` / `database` / `service` / `port` / `hostaddr` / `target_session_attrs` / `password` / `sslpassword` 等覆盖或敏感查询参数）；
+  2. 在目标 PostgreSQL 实例上以目标库名获取跨进程咨询锁（`pg_advisory_lock`），防止并发 `setup` / `reset` 竞态；
+  3. 目标平台库不存在时创建并立即写入当前 worktree 归属标记，分权场景下保持管理角色为库 owner 并向普通平台角色授予库及 `public` 模式建表权限；已存在时核对归属标记匹配当前 worktree 生命周期与目标库名；
+  4. 在实际迁移物理连接上复核库名与归属标记后执行 `platform` Alembic 迁移至 `head`；
+  5. 在实际种子物理会话上复核库名与归属标记后调用服务层创建首个开发平台管理员并打印一次性初始密码；若 `admin` 已存在（例如已自行改密），则跳过创建并完整保留原账号与当前密码。
 
 - **一键重置（删库重建）**：
   ```bash
   uv run python -m scripts.dev_env reset
   ```
-  1. 校验 `APP_ENV=development`；
-  2. 若目标平台库已存在，**先严格核对数据库上的 worktree 归属标记属于当前 worktree**；通过后强制断开残留连接并删除重建，再执行迁移与种子化。
+  1. 校验 `APP_ENV=development` 与连接串合法性并获取同库名 PG 实例级咨询锁；
+  2. 若目标平台库已存在，**先严格核对数据库上的 worktree 归属标记匹配当前 worktree 生命周期标识、规范路径与当前库名**；通过后强制断开残留连接并删除重建，再执行迁移与种子化。
 
 ### Worktree 归属标记与防误删保护
 
-- 命令会以当前 `git rev-parse --show-toplevel` 的规范绝对路径计算确定性标识（`worktree_id` + `worktree_path`），写入目标平台库的 `COMMENT ON DATABASE`（JSON 结构 `schema = "zghmvp-ai-admin.dev-db-owner.v1"`、`kind = "platform"`）。
-- `setup` 与 `reset` 在遇到目标库已存在但**缺少有效归属标记**或**归属标记指向其他 worktree** 时，均会拒绝执行并输出中文原因（退出码非 0），绝不覆盖或删除他人、共享库或未知数据库。
-- 系统库（`postgres`、`template0`、`template1` 及 `pg_*` 前缀）与携带 `dbname` / `database` / `service` 覆盖参数的连接串会被前置校验直接拒绝。
+- 归属标记仅作误配置时的防误删兜底，**不是**多 worktree 共享同一 PostgreSQL 实例的隔离手段；每个 worktree 仍须使用独立端口的 PostgreSQL 18 实例。
+- 命令在当前 worktree 私有 Git 元数据目录（`git rev-parse --path-format=absolute --git-dir`）下原子生成并持久化一次性随机 UUID 生命周期标识（`zghmvp-dev-worktree-id`，不入 Git、不含密钥），与规范绝对路径及目标库名一起写入 `COMMENT ON DATABASE`（JSON 结构 `schema = "zghmvp-ai-admin.dev-db-owner.v1"`、`kind = "platform"`、`database`、`worktree_id`、`worktree_path`）。
+- 删除重建同路径 worktree 会生成新的生命周期标识，将某库注释复制到同实例另一库会因 `database` 不符被拦截；`setup` 与 `reset` 遇到缺少有效标记、归属于其他/旧 worktree 或绑定库名不符的目标库时均拒绝执行并输出中文原因（退出码非 0），绝不覆盖或删除原库数据。
+- 系统库（`postgres`、`template0`、`template1` 及 `pg_*` 前缀）会被前置校验直接拒绝。
 
 ## 四客户端支持矩阵
 
