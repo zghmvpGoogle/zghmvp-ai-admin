@@ -911,6 +911,57 @@ def test_create_and_reset_platform_admin_with_punycode_alabel_tld(platform_admin
     with temporary_platform_database(platform_admin_url) as (_db_name, db_url):
         settings = _make_settings(db_url)
 
+        # 非法 punycode A-label（无法通过标准库 idna 往返解码）在写库前拒绝，账号与审计零新增
+        bad_out, bad_err = io.StringIO(), io.StringIO()
+        bad_code = cli_main(
+            [
+                "create-platform-admin",
+                "--username",
+                "bad_idn_admin",
+                "--display-name",
+                "非法国际化域名",
+                "--email",
+                "ops@example.xn--99",
+            ],
+            settings=settings,
+            stdout=bad_out,
+            stderr=bad_err,
+        )
+        assert bad_code != 0
+        assert bad_out.getvalue() == ""
+        assert "邮箱格式无效" in bad_err.getvalue()
+
+        async def _assert_invalid_idna_rejected_without_db_side_effects() -> None:
+            engine = create_platform_engine(db_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as session:
+                    with pytest.raises(AppError) as exc_info:
+                        await platform_service.create_platform_admin(
+                            session,
+                            username="bad_idn_admin",
+                            display_name="非法国际化域名",
+                            email="ops@example.xn--99",
+                            os_user=_real_os_user(),
+                        )
+                    assert exc_info.value.code is ErrorCode.VALIDATION_FAILED
+                    assert exc_info.value.detail is not None
+                    fields = exc_info.value.detail["fields"]
+                    assert isinstance(fields, list)
+                    assert fields[0] == {
+                        "loc": ["email"],
+                        "code": "invalid_email",
+                        "message": "邮箱格式无效，请输入标准邮箱地址",
+                    }
+                    account_count = (await session.execute(select(func.count(PlatformAccount.id)))).scalar_one()
+                    audit_count = (await session.execute(select(func.count(PlatformAuditLog.id)))).scalar_one()
+                    assert account_count == 0
+                    assert audit_count == 0
+            finally:
+                await engine.dispose()
+
+        asyncio.run(_assert_invalid_idna_rejected_without_db_side_effects())
+
         c_out, c_err = io.StringIO(), io.StringIO()
         assert (
             cli_main(

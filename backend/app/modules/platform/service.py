@@ -103,6 +103,14 @@ def normalize_and_validate_display_name(raw_display_name: str) -> str:
     return display_name
 
 
+def _is_valid_idna_alabel(label: str) -> bool:
+    try:
+        decoded = label.encode("ascii").decode("idna")
+        return decoded.encode("idna").decode("ascii").lower() == label
+    except UnicodeError:
+        return False
+
+
 def _is_valid_email(email: str) -> bool:
     if not email or len(email) > _MAX_EMAIL_LENGTH or email.count("@") != 1:
         return False
@@ -116,8 +124,11 @@ def _is_valid_email(email: str) -> bool:
     if not domain or len(domain) > _MAX_EMAIL_DOMAIN_LENGTH or "." not in domain:
         return False
     labels = domain.split(".")
-    if any(not _DOMAIN_LABEL_RE.fullmatch(label) for label in labels):
-        return False
+    for label in labels:
+        if not _DOMAIN_LABEL_RE.fullmatch(label):
+            return False
+        if label.startswith("xn--") and not _is_valid_idna_alabel(label):
+            return False
     return bool(_TLD_RE.fullmatch(labels[-1]))
 
 

@@ -2,7 +2,6 @@
 
 import asyncio
 import secrets
-from functools import lru_cache
 from typing import Final
 
 import argon2
@@ -44,90 +43,43 @@ _MAX_GENERATE_ATTEMPTS: Final[int] = 32
 _SYSTEM_RANDOM: Final[secrets.SystemRandom] = secrets.SystemRandom()
 
 
-def _resolve_hasher(hasher: PasswordHasher | None) -> PasswordHasher:
-    return hasher if hasher is not None else _DEFAULT_PASSWORD_HASHER
-
-
-@lru_cache(maxsize=8)
-def _cached_dummy_hash(
-    argon_type: argon2.Type,
-    time_cost: int,
-    memory_cost: int,
-    parallelism: int,
-    hash_len: int,
-    salt_len: int,
-) -> str:
-    """按参数组缓存一个随机 Argon2id 哈希，用于账号不存在时的等价耗时校验。"""
-    dummy_hasher = PasswordHasher(
-        time_cost=time_cost,
-        memory_cost=memory_cost,
-        parallelism=parallelism,
-        hash_len=hash_len,
-        salt_len=salt_len,
-        type=argon_type,
-    )
-    return dummy_hasher.hash(secrets.token_urlsafe(32))
-
-
-def hash_password(password: str, *, hasher: PasswordHasher | None = None) -> str:
+def hash_password(password: str) -> str:
     """使用 Argon2id 计算密码哈希。"""
-    return _resolve_hasher(hasher).hash(password)
+    return _DEFAULT_PASSWORD_HASHER.hash(password)
 
 
-def verify_password(password: str, password_hash: str, *, hasher: PasswordHasher | None = None) -> bool:
+def verify_password(password: str, password_hash: str) -> bool:
     """校验明文密码与 Argon2id 哈希；密码不匹配返回 False，哈希损坏直接抛异常（Fail-Fast）。"""
     try:
-        return bool(_resolve_hasher(hasher).verify(password_hash, password))
+        return bool(_DEFAULT_PASSWORD_HASHER.verify(password_hash, password))
     except VerifyMismatchError:
         return False
 
 
-def check_needs_rehash(password_hash: str, *, hasher: PasswordHasher | None = None) -> bool:
+def check_needs_rehash(password_hash: str) -> bool:
     """判断已有哈希的 Argon2id 参数是否落后于当前标准配置。"""
-    return bool(_resolve_hasher(hasher).check_needs_rehash(password_hash))
+    return bool(_DEFAULT_PASSWORD_HASHER.check_needs_rehash(password_hash))
 
 
-def _dummy_hash_for_hasher(resolved: PasswordHasher) -> str:
-    if resolved is _DEFAULT_PASSWORD_HASHER or (
-        resolved.type == _DEFAULT_PASSWORD_HASHER.type
-        and resolved.time_cost == _DEFAULT_PASSWORD_HASHER.time_cost
-        and resolved.memory_cost == _DEFAULT_PASSWORD_HASHER.memory_cost
-        and resolved.parallelism == _DEFAULT_PASSWORD_HASHER.parallelism
-        and resolved.hash_len == _DEFAULT_PASSWORD_HASHER.hash_len
-        and resolved.salt_len == _DEFAULT_PASSWORD_HASHER.salt_len
-    ):
-        return _DEFAULT_DUMMY_PASSWORD_HASH
-    return _cached_dummy_hash(
-        resolved.type,
-        resolved.time_cost,
-        resolved.memory_cost,
-        resolved.parallelism,
-        resolved.hash_len,
-        resolved.salt_len,
-    )
-
-
-def verify_dummy_password(password: str, *, hasher: PasswordHasher | None = None) -> bool:
+def verify_dummy_password(password: str) -> bool:
     """账号不存在时执行等价耗时的 Argon2id 假校验，防止通过响应耗时枚举账号；恒返回 False。"""
-    resolved = _resolve_hasher(hasher)
-    dummy_hash = _dummy_hash_for_hasher(resolved)
-    verify_password(password, dummy_hash, hasher=resolved)
+    verify_password(password, _DEFAULT_DUMMY_PASSWORD_HASH)
     return False
 
 
-async def hash_password_async(password: str, *, hasher: PasswordHasher | None = None) -> str:
+async def hash_password_async(password: str) -> str:
     """在线程池中执行 Argon2id 密码哈希（Q9），避免阻塞异步事件循环。"""
-    return await asyncio.to_thread(hash_password, password, hasher=hasher)
+    return await asyncio.to_thread(hash_password, password)
 
 
-async def verify_password_async(password: str, password_hash: str, *, hasher: PasswordHasher | None = None) -> bool:
+async def verify_password_async(password: str, password_hash: str) -> bool:
     """在线程池中执行 Argon2id 密码校验（Q9）。"""
-    return await asyncio.to_thread(verify_password, password, password_hash, hasher=hasher)
+    return await asyncio.to_thread(verify_password, password, password_hash)
 
 
-async def verify_dummy_password_async(password: str, *, hasher: PasswordHasher | None = None) -> bool:
+async def verify_dummy_password_async(password: str) -> bool:
     """在线程池中执行账号不存在时的等耗时假校验（Q9）；恒返回 False。"""
-    return await asyncio.to_thread(verify_dummy_password, password, hasher=hasher)
+    return await asyncio.to_thread(verify_dummy_password, password)
 
 
 def _get_int_config(key: str) -> int:
