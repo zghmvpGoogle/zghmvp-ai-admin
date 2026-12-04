@@ -1015,3 +1015,76 @@ test('scripts/tanstack-mcp-proxy.mjs 第 2 轮回归：202 响应保持正文打
     await new Promise((resolve) => server.close(resolve))
   }
 })
+
+test('scripts/tanstack-mcp-proxy.mjs 第 3 轮回归：仅 HTTP 401 回填 null id，200 JSON/SSE 中 id:null 错误不得截胡终态', async () => {
+  const server = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', (c) => {
+      body += c
+    })
+    req.on('end', () => {
+      const msg = JSON.parse(body)
+      if (msg.method === 'json_200_null_error') {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32099, message: 'stray null error' }, id: null }))
+        return
+      }
+      if (msg.method === 'sse_200_null_then_real') {
+        res.writeHead(200, { 'content-type': 'text/event-stream' })
+        res.write(
+          `data: ${JSON.stringify({ jsonrpc: '2.0', error: { code: -32099, message: 'stray sse null error' }, id: null })}\n\n`,
+        )
+        res.end(`data: ${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { ok: true } })}\n\n`)
+        return
+      }
+      if (msg.method === 'http_401_null_error') {
+        res.writeHead(401, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32001, message: 'Authentication required' }, id: null }))
+        return
+      }
+    })
+  })
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+
+  try {
+    const stdout = []
+    const stderr = []
+    const bridge = createTanStackMcpBridge({
+      url: `http://127.0.0.1:${port}/mcp`,
+      apiKey: '',
+      writeLine: (line) => stdout.push(line),
+      logError: (msg) => stderr.push(msg),
+    })
+
+    // 1. HTTP 200 JSON 返回 id: null 错误 -> 不得按原错误回填透传，走代理兜底标准错误
+    await bridge.handleLine(JSON.stringify({ jsonrpc: '2.0', id: 901, method: 'json_200_null_error' }))
+    assert.equal(stdout.length, 1)
+    const r1 = JSON.parse(stdout[0])
+    assert.equal(isValidJsonRpcMessage(r1), true)
+    assert.strictEqual(r1.id, 901)
+    assert.equal(r1.error.code, -32000)
+    assert.notEqual(r1.error.code, -32099)
+
+    // 2. HTTP 200 SSE 先发 id: null 错误再发匹配 requestId 响应 -> 只收到 1 条真正的终态响应
+    const beforeSse = stdout.length
+    await bridge.handleLine(JSON.stringify({ jsonrpc: '2.0', id: 902, method: 'sse_200_null_then_real' }))
+    assert.equal(stdout.length - beforeSse, 1)
+    assert.deepEqual(JSON.parse(stdout[beforeSse]), { jsonrpc: '2.0', id: 902, result: { ok: true } })
+
+    // 3. HTTP 401 认证错误（id: null）-> 仍正确映射回原 requestId
+    const before401 = stdout.length
+    await bridge.handleLine(JSON.stringify({ jsonrpc: '2.0', id: 903, method: 'http_401_null_error' }))
+    assert.equal(stdout.length - before401, 1)
+    assert.deepEqual(JSON.parse(stdout[before401]), {
+      jsonrpc: '2.0',
+      id: 903,
+      error: { code: -32001, message: 'Authentication required' },
+    })
+
+    assert.ok(stderr.filter((s) => s.includes('mismatched id')).length >= 2)
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
+})

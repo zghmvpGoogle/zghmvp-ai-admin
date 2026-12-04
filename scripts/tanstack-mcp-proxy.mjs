@@ -179,21 +179,6 @@ function makeJsonRpcError(id, code, message) {
   }
 }
 
-function normalizeJsonRpcErrorId(payload, fallbackId) {
-  if (
-    payload &&
-    typeof payload === 'object' &&
-    !Array.isArray(payload) &&
-    !Object.hasOwn(payload, 'method') &&
-    Object.hasOwn(payload, 'error') &&
-    payload.id === null &&
-    fallbackId !== undefined
-  ) {
-    return { ...payload, id: fallbackId }
-  }
-  return payload
-}
-
 function isTimeoutOrAbortError(err) {
   return Boolean(err && typeof err === 'object' && (err.name === 'TimeoutError' || err.name === 'AbortError'))
 }
@@ -340,11 +325,11 @@ export function createTanStackMcpBridge({
   let sessionId = null
   let protocolVersion = null
 
-  async function emitPayload(payload, requestId, onRequestResponded) {
+  async function emitPayload(payload, requestId, onRequestResponded, { allowNullErrorId = false } = {}) {
     if (Array.isArray(payload)) {
       let emitted = false
       for (const item of payload) {
-        if (await emitPayload(item, requestId, onRequestResponded)) {
+        if (await emitPayload(item, requestId, onRequestResponded, { allowNullErrorId })) {
           emitted = true
         }
       }
@@ -361,23 +346,28 @@ export function createTanStackMcpBridge({
       return true
     }
 
-    // JSON-RPC 响应：notification 不应产出响应；request 仅接受与原 requestId 严格匹配的响应
+    // JSON-RPC 响应：notification 不应产出响应；先严格校验原始 payload.id === requestId
     if (requestId === undefined) {
       logError('ignored unexpected JSON-RPC response for notification')
       return false
     }
 
-    const normalized = normalizeJsonRpcErrorId(payload, requestId)
-    if (normalized.id !== requestId) {
-      logError('ignored JSON-RPC response with mismatched id')
-      return false
+    let outgoing = payload
+    if (payload.id !== requestId) {
+      // 仅 HTTP 401 认证错误路径允许将上游 id: null 的 JSON-RPC 错误映射回当前 requestId
+      if (allowNullErrorId && Object.hasOwn(payload, 'error') && payload.id === null) {
+        outgoing = { ...payload, id: requestId }
+      } else {
+        logError('ignored JSON-RPC response with mismatched id')
+        return false
+      }
     }
 
-    if (typeof normalized.result?.protocolVersion === 'string') {
-      protocolVersion = normalized.result.protocolVersion
+    if (typeof outgoing.result?.protocolVersion === 'string') {
+      protocolVersion = outgoing.result.protocolVersion
     }
 
-    await writeLine(JSON.stringify(normalized))
+    await writeLine(JSON.stringify(outgoing))
     onRequestResponded()
     return true
   }
@@ -545,7 +535,9 @@ export function createTanStackMcpBridge({
           }
 
           if (parsed !== undefined) {
-            await emitPayload(parsed, requestId, markResponded)
+            await emitPayload(parsed, requestId, markResponded, {
+              allowNullErrorId: response.status === 401,
+            })
             if (isNotification || respondedForRequest) {
               return
             }
