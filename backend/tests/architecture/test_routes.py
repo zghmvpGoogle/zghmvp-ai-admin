@@ -1,4 +1,4 @@
-from types import FunctionType
+from types import FunctionType, MappingProxyType
 
 import pytest
 from fastapi import FastAPI
@@ -8,15 +8,26 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+import app.auth.permissions as auth_permissions
 from app.auth.guard import enforce_route_policy
-from app.auth.routes import ROUTE_CATEGORY_KEY, RouteCategory, parse_route_policy, route_policy
+from app.auth.permissions import PLATFORM_ADMIN_READ, PermissionDescriptor, PermissionScope
+from app.auth.routes import PERMISSION_KEY, ROUTE_CATEGORY_KEY, RouteCategory, parse_route_policy, route_policy
 from app.core.errors import register_error_handlers
 from app.core.openapi import contract_examples
 from app.main import app
 from tests.architecture.route_rules import route_violations
 
 # 安全网白名单：只随签定契约变更，不得为通过测试而放宽
-PUBLIC_OR_LIMITED_OPERATIONS = frozenset({"getHealth", "login", "getCurrentSession", "logout"})
+PUBLIC_OR_LIMITED_OPERATIONS = frozenset(
+    {
+        "getHealth",
+        "login",
+        "getCurrentSession",
+        "changePassword",
+        "enterPlatform",
+        "logout",
+    }
+)
 
 
 class _SampleOut(BaseModel):
@@ -47,15 +58,120 @@ def test_app_routes_bind_runtime_route_policy_guard() -> None:
         )
 
 
-def test_route_policy_rejects_invalid_combinations() -> None:
+def test_route_policy_rejects_invalid_combinations(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ValueError, match="必须声明权限码"):
         route_policy(RouteCategory.TENANT)
     with pytest.raises(ValueError, match="必须声明权限码"):
         route_policy(RouteCategory.PLATFORM)
     with pytest.raises(ValueError, match="不声明权限码"):
-        route_policy(RouteCategory.PUBLIC, permission="system:user:read")
+        route_policy(RouteCategory.PUBLIC, permission=PLATFORM_ADMIN_READ)
     with pytest.raises(ValueError, match="不声明权限码"):
-        route_policy(RouteCategory.LIMITED, permission="system:user:read")
+        route_policy(RouteCategory.LIMITED, permission=PLATFORM_ADMIN_READ)
+    # 未登记权限码在声明期即 Fail-Fast 拒绝
+    with pytest.raises(ValueError, match="未登记权限码"):
+        route_policy(RouteCategory.PLATFORM, permission="platform:admin:nonexistent")
+    with pytest.raises(ValueError, match="未登记权限码"):
+        route_policy(RouteCategory.TENANT, permission="tenant:sample:read")
+    # 作用域不匹配（平台权限码挂租户路由 / 租户权限码挂平台路由）声明期即拒绝
+    with pytest.raises(ValueError, match="作用域不匹配"):
+        route_policy(RouteCategory.TENANT, permission=PLATFORM_ADMIN_READ)
+
+    tenant_probe_code = "tenant:probe:read"
+    patched_catalog = MappingProxyType(
+        {
+            **auth_permissions.PERMISSION_CATALOG,
+            tenant_probe_code: PermissionDescriptor(
+                code=tenant_probe_code,
+                scope=PermissionScope.TENANT,
+                module="probe",
+                name="测试租户读权限",
+                description="仅用于验证路由声明作用域校验",
+            ),
+        }
+    )
+    monkeypatch.setattr(auth_permissions, "PERMISSION_CATALOG", patched_catalog)
+    with pytest.raises(ValueError, match="作用域不匹配"):
+        route_policy(RouteCategory.PLATFORM, permission=tenant_probe_code)
+    assert route_policy(RouteCategory.TENANT, permission=tenant_probe_code) == {
+        ROUTE_CATEGORY_KEY: RouteCategory.TENANT.value,
+        PERMISSION_KEY: tenant_probe_code,
+    }
+    # 正例：已登记平台权限码挂平台路由正常通过
+    assert route_policy(RouteCategory.PLATFORM, permission=PLATFORM_ADMIN_READ) == {
+        ROUTE_CATEGORY_KEY: RouteCategory.PLATFORM.value,
+        PERMISSION_KEY: PLATFORM_ADMIN_READ,
+    }
+
+
+def test_route_guard_r1c_catches_unregistered_and_scope_mismatched_raw_permissions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def endpoint() -> _SampleOut:
+        return _SampleOut(ok=True)
+
+    _bind_module(endpoint)
+
+    # 1) 绕过 route_policy 手写未登记平台权限码 -> R1c 必须拦截
+    probe_unknown = FastAPI()
+    probe_unknown.add_api_route(
+        "/api/v1/sample/unknown",
+        endpoint,
+        methods=["GET"],
+        operation_id="getUnknownPerm",
+        tags=["sample"],
+        openapi_extra={
+            ROUTE_CATEGORY_KEY: RouteCategory.PLATFORM.value,
+            PERMISSION_KEY: "platform:admin:nonexistent",
+        },
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+    unknown_violations = route_violations(probe_unknown, frozenset())
+    assert any("[R1c]" in item and "未登记权限码" in item for item in unknown_violations)
+
+    # 2) 租户作用域权限码挂到 platform 路由 -> R1c 必须拦截
+    tenant_probe_code = "tenant:probe:read"
+    patched_catalog = MappingProxyType(
+        {
+            **auth_permissions.PERMISSION_CATALOG,
+            tenant_probe_code: PermissionDescriptor(
+                code=tenant_probe_code,
+                scope=PermissionScope.TENANT,
+                module="probe",
+                name="测试租户读权限",
+                description="仅用于验证 R1c 作用域校验",
+            ),
+        }
+    )
+    monkeypatch.setattr(auth_permissions, "PERMISSION_CATALOG", patched_catalog)
+
+    probe_mismatch = FastAPI()
+    probe_mismatch.add_api_route(
+        "/api/v1/sample/mismatch",
+        endpoint,
+        methods=["GET"],
+        operation_id="getScopeMismatch",
+        tags=["sample"],
+        openapi_extra={
+            ROUTE_CATEGORY_KEY: RouteCategory.PLATFORM.value,
+            PERMISSION_KEY: tenant_probe_code,
+        },
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+    mismatch_violations = route_violations(probe_mismatch, frozenset())
+    assert any("[R1c]" in item and "作用域不匹配" in item for item in mismatch_violations)
+
+    # 3) 正例：PLATFORM_ADMIN_READ 挂 platform 路由零违规
+    probe_ok = FastAPI()
+    probe_ok.add_api_route(
+        "/api/v1/sample/ok",
+        endpoint,
+        methods=["GET"],
+        operation_id="getPlatformOk",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.PLATFORM, PLATFORM_ADMIN_READ),
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+    assert route_violations(probe_ok, frozenset()) == []
 
 
 def _bind_module(fn: FunctionType, module_name: str = "app.modules.sample.router") -> None:
@@ -74,7 +190,7 @@ def test_route_guard_catches_missing_operation_id() -> None:
         endpoint,
         methods=["GET"],
         tags=["sample"],
-        openapi_extra=route_policy(RouteCategory.TENANT, "sample:read"),
+        openapi_extra=route_policy(RouteCategory.PLATFORM, PLATFORM_ADMIN_READ),
         responses=contract_examples(_SampleOut(ok=True)),
     )
     violations = route_violations(probe, frozenset())
@@ -154,7 +270,7 @@ def test_route_guard_catches_wrong_tag() -> None:
         methods=["GET"],
         operation_id="getSample",
         tags=["other"],
-        openapi_extra=route_policy(RouteCategory.TENANT, "sample:read"),
+        openapi_extra=route_policy(RouteCategory.PLATFORM, PLATFORM_ADMIN_READ),
         responses=contract_examples(_SampleOut(ok=True)),
     )
     violations = route_violations(probe, frozenset())
@@ -174,7 +290,7 @@ def test_route_guard_catches_missing_contract_example() -> None:
         methods=["GET"],
         operation_id="getSample",
         tags=["sample"],
-        openapi_extra=route_policy(RouteCategory.TENANT, "sample:read"),
+        openapi_extra=route_policy(RouteCategory.PLATFORM, PLATFORM_ADMIN_READ),
     )
     violations = route_violations(probe, frozenset())
     assert any("[R1f]" in item for item in violations)
@@ -249,7 +365,7 @@ def test_unified_openapi_replaces_422_http_validation_error_with_error_response(
         methods=["POST"],
         operation_id="createSample",
         tags=["sample"],
-        openapi_extra=route_policy(RouteCategory.TENANT, "sample:write"),
+        openapi_extra=route_policy(RouteCategory.PLATFORM, PLATFORM_ADMIN_READ),
         responses=contract_examples(_SampleOut(ok=True)),
     )
 
@@ -282,7 +398,7 @@ def test_unified_openapi_preserves_domain_model_named_validation_error() -> None
         methods=["GET"],
         operation_id="getDomainValidation",
         tags=["sample"],
-        openapi_extra=route_policy(RouteCategory.TENANT, "sample:read"),
+        openapi_extra=route_policy(RouteCategory.PLATFORM, PLATFORM_ADMIN_READ),
         responses=contract_examples(ValidationError(field="phone", reason="格式错误")),
     )
 
@@ -308,7 +424,7 @@ def test_route_guard_catches_unrewritten_http_validation_error_in_openapi() -> N
         methods=["POST"],
         operation_id="createSample",
         tags=["sample"],
-        openapi_extra=route_policy(RouteCategory.TENANT, "sample:write"),
+        openapi_extra=route_policy(RouteCategory.PLATFORM, PLATFORM_ADMIN_READ),
         responses=contract_examples(_SampleOut(ok=True)),
     )
 
@@ -331,7 +447,7 @@ def test_route_guard_runs_r1g_on_204_routes_for_http_validation_and_dangling_ref
         status_code=204,
         operation_id="deleteSample",
         tags=["sample"],
-        openapi_extra=route_policy(RouteCategory.TENANT, "sample:delete"),
+        openapi_extra=route_policy(RouteCategory.PLATFORM, PLATFORM_ADMIN_READ),
     )
 
     violations_http_val = route_violations(probe_204_http_val, frozenset())
@@ -352,7 +468,7 @@ def test_route_guard_runs_r1g_on_204_routes_for_http_validation_and_dangling_ref
         status_code=204,
         operation_id="purgeSample",
         tags=["sample"],
-        openapi_extra=route_policy(RouteCategory.TENANT, "sample:delete"),
+        openapi_extra=route_policy(RouteCategory.PLATFORM, PLATFORM_ADMIN_READ),
         responses={
             409: {
                 "description": "冲突",

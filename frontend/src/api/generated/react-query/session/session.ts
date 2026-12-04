@@ -24,7 +24,10 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  ChangePasswordRequest,
+  ChangePasswordResponse,
   CurrentSessionResponse,
+  EnterPlatformResponse,
   ErrorResponse,
   LoginRequest,
   LoginResponse
@@ -306,7 +309,207 @@ export function useGetCurrentSession<TData = Awaited<ReturnType<typeof getCurren
 
 
 
-export type logoutResponse204 = {
+export type changePasswordResponse200 = {
+  data: ChangePasswordResponse
+  status: 200
+}
+
+export type changePasswordResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type changePasswordResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type changePasswordResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 422>
+}
+
+export type changePasswordResponseSuccess = (changePasswordResponse200) & {
+  headers: Headers;
+};
+export type changePasswordResponseError = (changePasswordResponse401 | changePasswordResponse422 | changePasswordResponseDefault) & {
+  headers: Headers;
+};
+
+export type changePasswordResponse = (changePasswordResponseSuccess | changePasswordResponseError)
+
+export const getChangePasswordUrl = () => {
+
+
+
+
+  return `/api/v1/session/password`
+}
+
+/**
+ * @summary 修改本人密码
+ */
+export const changePassword = async (changePasswordRequest: ChangePasswordRequest, options?: RequestInit): Promise<changePasswordResponse> => {
+
+  return apiFetch<changePasswordResponse>(getChangePasswordUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(changePasswordRequest)
+  }
+);}
+
+
+
+
+
+export const getChangePasswordMutationKey = () => ['changePassword'] as const;
+
+export const getChangePasswordMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changePassword>>, TError,ChangePasswordMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof changePassword>>, TError,ChangePasswordMutationVariables, TContext> => {
+
+const mutationKey = getChangePasswordMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof changePassword>>, ChangePasswordMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  changePassword(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ChangePasswordMutationResult = NonNullable<Awaited<ReturnType<typeof changePassword>>>
+    export type ChangePasswordMutationBody = ChangePasswordRequest
+    export type ChangePasswordMutationError = ErrorResponse
+    export type ChangePasswordMutationVariables = {data: ChangePasswordRequest}
+
+    /** @summary 修改本人密码 */
+export const useChangePassword = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changePassword>>, TError,ChangePasswordMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof changePassword>>,
+        TError,
+        ChangePasswordMutationVariables,
+        TContext
+      > => {
+      return useMutation(getChangePasswordMutationOptions(options), queryClient);
+    }
+    export type enterPlatformResponse200 = {
+  data: EnterPlatformResponse
+  status: 200
+}
+
+export type enterPlatformResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type enterPlatformResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type enterPlatformResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403>
+}
+
+export type enterPlatformResponseSuccess = (enterPlatformResponse200) & {
+  headers: Headers;
+};
+export type enterPlatformResponseError = (enterPlatformResponse401 | enterPlatformResponse403 | enterPlatformResponseDefault) & {
+  headers: Headers;
+};
+
+export type enterPlatformResponse = (enterPlatformResponseSuccess | enterPlatformResponseError)
+
+export const getEnterPlatformUrl = () => {
+
+
+
+
+  return `/api/v1/session/platform`
+}
+
+/**
+ * @summary 进入平台管理工作区
+ */
+export const enterPlatform = async ( options?: RequestInit): Promise<enterPlatformResponse> => {
+
+  return apiFetch<enterPlatformResponse>(getEnterPlatformUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getEnterPlatformMutationKey = () => ['enterPlatform'] as const;
+
+export const getEnterPlatformMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof enterPlatform>>, TError,void, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof enterPlatform>>, TError,void, TContext> => {
+
+const mutationKey = getEnterPlatformMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof enterPlatform>>, void> = () => {
+
+
+          return  enterPlatform()
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type EnterPlatformMutationResult = NonNullable<Awaited<ReturnType<typeof enterPlatform>>>
+
+    export type EnterPlatformMutationError = ErrorResponse
+
+
+    /** @summary 进入平台管理工作区 */
+export const useEnterPlatform = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof enterPlatform>>, TError,void, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof enterPlatform>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getEnterPlatformMutationOptions(options), queryClient);
+    }
+    export type logoutResponse204 = {
   data: void
   status: 204
 }

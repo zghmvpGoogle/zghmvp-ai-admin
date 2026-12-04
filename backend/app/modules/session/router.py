@@ -1,4 +1,4 @@
-"""会话接口路由：登录、当前会话与退出（单一标签 session）。"""
+"""会话接口路由：登录、当前会话、修改本人密码、进入平台管理与退出（单一标签 session）。"""
 
 from uuid import UUID
 
@@ -12,7 +12,10 @@ from app.core.openapi import contract_examples
 from app.core.tokens import REFRESH_COOKIE_NAME, clear_refresh_cookie, set_refresh_cookie
 from app.modules.session import service
 from app.modules.session.schemas import (
+    ChangePasswordRequest,
+    ChangePasswordResponse,
     CurrentSessionResponse,
+    EnterPlatformResponse,
     LoginNextStep,
     LoginRequest,
     LoginResponse,
@@ -70,6 +73,33 @@ _AUTH_REQUIRED_EXAMPLE = ErrorResponse(
     message="请先登录",
     detail=None,
 )
+_CHANGE_PASSWORD_SUCCESS_EXAMPLE = ChangePasswordResponse(
+    access_token="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6Mn0.signature",
+    expires_in=900,
+    next_step="tenant_selection",
+)
+_CHANGE_PASSWORD_VALIDATION_EXAMPLE = ErrorResponse(
+    code=ErrorCode.VALIDATION_FAILED,
+    message="当前密码错误",
+    detail={
+        "fields": [
+            {
+                "loc": ["body", "current_password"],
+                "code": "invalid_current_password",
+                "message": "当前密码错误",
+            }
+        ]
+    },
+)
+_ENTER_PLATFORM_SUCCESS_EXAMPLE = EnterPlatformResponse(
+    access_token="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6M30.signature",
+    expires_in=900,
+)
+_PERMISSION_DENIED_EXAMPLE = ErrorResponse(
+    code=ErrorCode.PERMISSION_DENIED,
+    message="当前账号不具备可用的平台管理员身份",
+    detail=None,
+)
 
 
 @router.post(
@@ -120,6 +150,60 @@ async def get_current_session(
     db_session: PlatformSessionDep,
 ) -> CurrentSessionResponse:
     return await service.get_current_session_info(db_session, auth_session)
+
+
+@router.post(
+    "/password",
+    operation_id="changePassword",
+    summary="修改本人密码",
+    openapi_extra=route_policy(RouteCategory.LIMITED),
+    responses=contract_examples(
+        _CHANGE_PASSWORD_SUCCESS_EXAMPLE,
+        errors={
+            401: _AUTH_REQUIRED_EXAMPLE,
+            422: _CHANGE_PASSWORD_VALIDATION_EXAMPLE,
+        },
+    ),
+)
+async def change_password(
+    payload: ChangePasswordRequest,
+    auth_session: CurrentSessionDep,
+    db_session: PlatformSessionDep,
+    settings: SettingsDep,
+) -> ChangePasswordResponse:
+    return await service.change_current_password(
+        db_session,
+        auth_session,
+        current_password=payload.current_password,
+        new_password=payload.new_password,
+        new_password_confirm=payload.new_password_confirm,
+        signing_key=settings.token_signing_key.get_secret_value(),
+    )
+
+
+@router.post(
+    "/platform",
+    operation_id="enterPlatform",
+    summary="进入平台管理工作区",
+    openapi_extra=route_policy(RouteCategory.LIMITED),
+    responses=contract_examples(
+        _ENTER_PLATFORM_SUCCESS_EXAMPLE,
+        errors={
+            401: _AUTH_REQUIRED_EXAMPLE,
+            403: _PERMISSION_DENIED_EXAMPLE,
+        },
+    ),
+)
+async def enter_platform(
+    auth_session: CurrentSessionDep,
+    db_session: PlatformSessionDep,
+    settings: SettingsDep,
+) -> EnterPlatformResponse:
+    return await service.enter_platform_workspace(
+        db_session,
+        auth_session,
+        signing_key=settings.token_signing_key.get_secret_value(),
+    )
 
 
 @router.post(

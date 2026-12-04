@@ -7,7 +7,11 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.sessions import CLI_PASSWORD_RESET_REASON, revoke_account_sessions
+from app.auth.sessions import (
+    CLI_PASSWORD_RESET_REASON,
+    PASSWORD_CHANGED_REVOKED_REASON,
+    revoke_account_sessions,
+)
 from app.core.security import hash_password
 from app.db.platform.accounts import PlatformAccount
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
@@ -124,6 +128,75 @@ def test_revoke_account_sessions_marks_only_target_active_sessions_revoked(platf
                 assert s_other.status is SessionStatus.ACTIVE
                 assert s_other.revoked_reason is None
                 assert s_other.revoked_at is None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_scenario())
+
+
+def test_revoke_account_sessions_respects_exclude_session_id(platform_db_url: str) -> None:
+    async def _scenario() -> None:
+        engine = create_platform_engine(platform_db_url)
+        factory = create_platform_session_factory(engine)
+        now = datetime.now(UTC)
+        try:
+            async with factory() as session:
+                target = await _seed_account(session, "rev_excl")
+                kept = ServerSession(
+                    account_id=target.id,
+                    session_type=SessionType.PENDING_TENANT,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash="a" * 64,
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                other_1 = ServerSession(
+                    account_id=target.id,
+                    session_type=SessionType.PLATFORM,
+                    session_version=2,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash="b" * 64,
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                other_2 = ServerSession(
+                    account_id=target.id,
+                    session_type=SessionType.PENDING_TENANT,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash="c" * 64,
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                session.add_all([kept, other_1, other_2])
+                await session.commit()
+                ids = (kept.id, other_1.id, other_2.id)
+
+            async with factory() as session:
+                revoked_count = await revoke_account_sessions(
+                    session,
+                    target.id,
+                    reason=PASSWORD_CHANGED_REVOKED_REASON,
+                    revoked_at=now,
+                    exclude_session_id=ids[0],
+                )
+                await session.commit()
+                assert revoked_count == 2
+
+            async with factory() as session:
+                s_kept = await session.get(ServerSession, ids[0])
+                s_other_1 = await session.get(ServerSession, ids[1])
+                s_other_2 = await session.get(ServerSession, ids[2])
+                assert s_kept is not None
+                assert s_kept.status is SessionStatus.ACTIVE
+                assert s_kept.revoked_reason is None
+                assert s_kept.revoked_at is None
+                for revoked in (s_other_1, s_other_2):
+                    assert revoked is not None
+                    assert revoked.status is SessionStatus.REVOKED
+                    assert revoked.revoked_reason == PASSWORD_CHANGED_REVOKED_REASON
+                    assert revoked.revoked_at == now
         finally:
             await engine.dispose()
 

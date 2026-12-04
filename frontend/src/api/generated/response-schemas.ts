@@ -1,7 +1,7 @@
 // 由 scripts/gen-msw.ts 从 backend/openapi.json 生成，禁止手改
 import type { ZodType } from 'zod'
 
-import { GetCurrentSession200Response, GetHealth200Response, Login200Response } from './zod/index.zod'
+import { ChangePassword200Response, EnterPlatform200Response, GetCurrentSession200Response, GetHealth200Response, Login200Response } from './zod/index.zod'
 
 export type SuccessContract = 'no-content' | ZodType
 
@@ -17,5 +17,7 @@ export const operationContracts: readonly OperationContract[] = [
   { operationId: "login", method: "POST", pathTemplate: "/api/v1/session/login", pattern: /^\/api\/v1\/session\/login$/, statuses: { 200: Login200Response } },
   { operationId: "logout", method: "POST", pathTemplate: "/api/v1/session/logout", pattern: /^\/api\/v1\/session\/logout$/, statuses: { 204: 'no-content' } },
   { operationId: "getCurrentSession", method: "GET", pathTemplate: "/api/v1/session/me", pattern: /^\/api\/v1\/session\/me$/, statuses: { 200: GetCurrentSession200Response } },
+  { operationId: "changePassword", method: "POST", pathTemplate: "/api/v1/session/password", pattern: /^\/api\/v1\/session\/password$/, statuses: { 200: ChangePassword200Response } },
+  { operationId: "enterPlatform", method: "POST", pathTemplate: "/api/v1/session/platform", pattern: /^\/api\/v1\/session\/platform$/, statuses: { 200: EnterPlatform200Response } },
   { operationId: "getHealth", method: "GET", pathTemplate: "/api/v1/health", pattern: /^\/api\/v1\/health$/, statuses: { 200: GetHealth200Response } },
 ]
