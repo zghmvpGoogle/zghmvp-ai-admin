@@ -2,7 +2,6 @@
 
 from app.tenancy.naming import (
     TENANT_CODE_PATTERN,
-    TENANT_DATABASE_PREFIX,
     TENANT_IDENTITY_COMMENT_PREFIX,
     build_tenant_database_url,
     tenant_database_name,
@@ -51,7 +50,6 @@ __all__ = [
     "PLATFORM_ALEMBIC_SECTION",
     "TENANT_ALEMBIC_SECTION",
     "TENANT_CODE_PATTERN",
-    "TENANT_DATABASE_PREFIX",
     "TENANT_IDENTITY_COMMENT_PREFIX",
     "TENANT_POOL_MAX_OVERFLOW_KEY",
     "TENANT_POOL_SIZE_KEY",

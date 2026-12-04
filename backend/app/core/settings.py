@@ -15,6 +15,7 @@ _REPO_ROOT = _BACKEND_DIR.parent
 _DEFAULT_ENV_FILES: tuple[Path, ...] = (_REPO_ROOT / ".env", _BACKEND_DIR / ".env")
 _MIN_SIGNING_KEY_BYTES = 32
 _REQUIRED_KEYS: tuple[str, ...] = ("PLATFORM_DATABASE_URL", "TOKEN_SIGNING_KEY", "APP_ENV")
+_FORBIDDEN_DB_URL_QUERY_PARAMS = frozenset({"dbname", "database", "service", "password", "sslpassword"})
 AUTO_ENV_FILE: Final[object] = object()
 
 
@@ -49,6 +50,9 @@ class Settings(BaseModel):
             raise ValueError("平台库连接地址 PLATFORM_DATABASE_URL 格式无效") from None
         if parsed.drivername != "postgresql+psycopg" or not parsed.database:
             raise ValueError("平台库连接地址 PLATFORM_DATABASE_URL 必须使用 postgresql+psycopg 驱动并包含数据库名")
+        bad_keys = sorted({key.lower() for key in parsed.query if key.lower() in _FORBIDDEN_DB_URL_QUERY_PARAMS})
+        if bad_keys:
+            raise ValueError(f"平台库连接地址 PLATFORM_DATABASE_URL 不得包含禁止的查询参数：{', '.join(bad_keys)}")
         return SecretStr(raw)
 
     @field_validator("token_signing_key", mode="after")

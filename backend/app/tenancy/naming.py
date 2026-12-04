@@ -7,9 +7,9 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 
 TENANT_CODE_PATTERN = re.compile(r"\A[a-z][a-z0-9_]{1,29}\Z")
-TENANT_DATABASE_PREFIX = "tenant_"
+_TENANT_DATABASE_PREFIX = "tenant_"
 TENANT_IDENTITY_COMMENT_PREFIX = "zghmvp-tenant:"
-_FORBIDDEN_QUERY_PARAMS = frozenset({"dbname", "database", "service"})
+_FORBIDDEN_QUERY_PARAMS = frozenset({"dbname", "database", "service", "password", "sslpassword"})
 
 
 def validate_tenant_code(code: str) -> str:
@@ -22,14 +22,14 @@ def validate_tenant_code(code: str) -> str:
 def tenant_database_name(tenant_code: str) -> str:
     """租户库名唯一生成处：校验编码后返回 tenant_<编码>。"""
     validated = validate_tenant_code(tenant_code)
-    return f"{TENANT_DATABASE_PREFIX}{validated}"
+    return f"{_TENANT_DATABASE_PREFIX}{validated}"
 
 
 def validate_tenant_database_name(database_name: str) -> str:
     """校验租户库名必须符合 tenant_<合法租户编码> 格式。"""
-    if not isinstance(database_name, str) or not database_name.startswith(TENANT_DATABASE_PREFIX):
+    if not isinstance(database_name, str) or not database_name.startswith(_TENANT_DATABASE_PREFIX):
         raise ValueError("租户库名格式无效：必须以 tenant_ 开头并跟随合法租户编码")
-    code = database_name.removeprefix(TENANT_DATABASE_PREFIX)
+    code = database_name.removeprefix(_TENANT_DATABASE_PREFIX)
     validate_tenant_code(code)
     return database_name
 
@@ -57,7 +57,7 @@ def build_tenant_database_url(platform_database_url: str | URL, database_name: s
 
     if parsed.drivername != "postgresql+psycopg":
         raise ValueError("平台库连接地址必须使用 postgresql+psycopg 驱动")
-    bad_keys = sorted(key for key in parsed.query if key.lower() in _FORBIDDEN_QUERY_PARAMS)
+    bad_keys = sorted({key.lower() for key in parsed.query if key.lower() in _FORBIDDEN_QUERY_PARAMS})
     if bad_keys:
-        raise ValueError(f"平台库连接地址不得包含可覆盖目标数据库的查询参数：{', '.join(bad_keys)}")
+        raise ValueError(f"平台库连接地址不得包含禁止的查询参数：{', '.join(bad_keys)}")
     return parsed.set(database=validated_db)

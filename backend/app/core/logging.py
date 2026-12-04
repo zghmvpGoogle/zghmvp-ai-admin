@@ -13,6 +13,12 @@ _SAFE_EXTRA_FIELDS: tuple[str, ...] = (
     "duration_ms",
     "exception_type",
     "http_status",
+    "tenant_id",
+    "database_name",
+    "marker_present",
+    "expected_head",
+    "current_revision",
+    "current_revisions",
 )
 
 

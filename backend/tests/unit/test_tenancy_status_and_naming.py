@@ -1,9 +1,14 @@
-"""租户编码、库名、连接池配置声明与展示状态判定纯函数单元测试。"""
+"""租户编码、库名、URL 安全边界、生产入口签名与展示状态判定纯函数单元测试。"""
 
+import inspect
+import traceback
 from datetime import UTC, datetime, timedelta
+from typing import cast
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
+from sqlalchemy.engine import make_url
 
 from app.core.config_registry import (
     ConfigValueType,
@@ -12,6 +17,7 @@ from app.core.config_registry import (
     get_config_value,
 )
 from app.core.errors import ErrorCode
+from app.core.settings import Settings, SettingsError, load_settings
 from app.db.platform.tenants import TenantLifecycleStatus
 from app.tenancy import (
     DEFAULT_TENANT_POOL_MAX_OVERFLOW,
@@ -23,11 +29,14 @@ from app.tenancy import (
     build_tenant_database_url,
     decision_to_app_error,
     evaluate_tenant_access,
+    open_tenant_provisioning_session,
+    open_tenant_session,
     resolve_tenant_display_status,
     tenant_database_name,
     tenant_identity_marker,
     validate_tenant_code,
     validate_tenant_database_name,
+    verify_platform_schema_head,
 )
 
 _HEAD = "ff414822ff18"
@@ -107,6 +116,76 @@ def test_build_tenant_database_url_replaces_database_and_hides_password() -> Non
     with pytest.raises(ValueError, match="格式无效") as exc_info:
         build_tenant_database_url(f"postgresql+psycopg://u:{secret}@localhost:badport/platform", "tenant_alpha")
     assert secret not in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    ("query_key", "expected_key"),
+    [
+        ("password", "password"),
+        ("Password", "password"),
+        ("sslpassword", "sslpassword"),
+        ("SSLPassword", "sslpassword"),
+    ],
+)
+def test_url_boundaries_reject_query_string_passwords_without_echoing_canary(
+    query_key: str,
+    expected_key: str,
+) -> None:
+    canary = "QUERY_SECRET_CANARY_88421"
+    raw_url = f"postgresql+psycopg://admin@db.internal:5432/platform_db?{query_key}={canary}"
+
+    # 1. build_tenant_database_url 拒绝字符串与 URL 对象形式的查询口令，且异常与堆栈均不含明文
+    for candidate in (raw_url, make_url(raw_url)):
+        err_text = ""
+        tb_text = ""
+        try:
+            build_tenant_database_url(candidate, "tenant_alpha")
+        except ValueError as exc:
+            err_text = str(exc)
+            tb_text = traceback.format_exc()
+        assert expected_key in err_text
+        assert canary not in err_text
+        assert canary not in tb_text
+
+    # 2. Settings.model_validate 与 load_settings 同样拒绝查询串口令且不回显明文
+    val_err_text = ""
+    val_tb_text = ""
+    try:
+        Settings.model_validate(
+            {
+                "platform_database_url": raw_url,
+                "token_signing_key": "k" * 32,
+                "app_env": "test",
+            }
+        )
+    except ValidationError as exc:
+        val_err_text = str(exc)
+        val_tb_text = traceback.format_exc()
+    assert expected_key in val_err_text
+    assert canary not in val_err_text
+    assert canary not in val_tb_text
+
+    with pytest.raises(SettingsError, match=expected_key) as settings_exc:
+        load_settings(
+            env={
+                "PLATFORM_DATABASE_URL": raw_url,
+                "TOKEN_SIGNING_KEY": "k" * 32,
+                "APP_ENV": "test",
+            },
+            env_file=None,
+        )
+    assert canary not in str(settings_exc.value)
+
+
+def test_production_entrypoints_do_not_expose_override_bypass_parameters() -> None:
+    open_params = set(inspect.signature(open_tenant_session).parameters)
+    assert open_params.isdisjoint({"platform_database_url", "expected_schema_head", "now"})
+
+    prov_params = set(inspect.signature(open_tenant_provisioning_session).parameters)
+    assert "platform_database_url" not in prov_params
+
+    verify_params = set(inspect.signature(verify_platform_schema_head).parameters)
+    assert "expected_head" not in verify_params
 
 
 def test_tenancy_pool_config_declarations_registered_as_site_wide() -> None:
@@ -303,6 +382,28 @@ def test_display_status_priority_combinations_follow_decision_table() -> None:
         )
         is TenantDisplayStatus.MAINTENANCE
     )
+
+
+@pytest.mark.parametrize("raw_status", ["disabled", "maintenance", "ready", "provisioning", "unknown", 123])
+def test_status_functions_fail_closed_on_non_enum_lifecycle_status(raw_status: object) -> None:
+    non_enum = cast(TenantLifecycleStatus, raw_status)
+    with pytest.raises(TypeError, match="TenantLifecycleStatus"):
+        resolve_tenant_display_status(
+            lifecycle_status=non_enum,
+            schema_revision=_HEAD,
+            expected_schema_head=_HEAD,
+            expires_at=None,
+            now=_NOW,
+        )
+    with pytest.raises(TypeError, match="TenantLifecycleStatus"):
+        evaluate_tenant_access(
+            exists=True,
+            lifecycle_status=non_enum,
+            schema_revision=_HEAD,
+            expected_schema_head=_HEAD,
+            expires_at=None,
+            now=_NOW,
+        )
 
 
 def test_status_functions_reject_naive_datetimes_fail_fast() -> None:

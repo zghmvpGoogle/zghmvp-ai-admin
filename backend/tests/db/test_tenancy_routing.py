@@ -1,9 +1,11 @@
 """S2-T4 真实 PostgreSQL 18 租户连接路由、物理隔离、库身份标记、并发建池与启动版本核对测试。"""
 
 import asyncio
+import json
 import logging
 import secrets
-from collections.abc import Awaitable, Callable, Coroutine, Generator
+import threading
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -20,8 +22,9 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.pool import NullPool
 
-from app.core.deps import TenantSessionDep, get_current_tenant_id
+from app.core.deps import TenantSessionDep, get_current_tenant_id, get_platform_session
 from app.core.errors import AppError, ErrorCode, ErrorResponse
+from app.core.logging import JsonLogFormatter
 from app.core.settings import AppEnv, Settings
 from app.db.platform.accounts import PlatformAccount
 from app.db.platform.plans import Plan
@@ -54,6 +57,19 @@ def _run_async[T](coro: Coroutine[object, object, T]) -> T:
 
 def _random_tenant_code(prefix: str) -> str:
     return f"{prefix}_{uuid4().hex[:8]}"
+
+
+def _set_database_comment(raw_admin_url: str, db_name: str, comment: str | None) -> None:
+    admin_engine = create_engine(make_url(raw_admin_url), isolation_level="AUTOCOMMIT", poolclass=NullPool)
+    try:
+        with admin_engine.connect() as conn:
+            if comment is None:
+                conn.execute(text(f'COMMENT ON DATABASE "{db_name}" IS NULL'))
+            else:
+                escaped = comment.replace("'", "''")
+                conn.execute(text(f"COMMENT ON DATABASE \"{db_name}\" IS '{escaped}'"))
+    finally:
+        admin_engine.dispose()
 
 
 @contextmanager
@@ -204,7 +220,7 @@ def test_dual_tenant_routing_enforces_physical_isolation_and_cleans_up(
         admin_engine.dispose()
 
 
-def test_identity_marker_mismatch_missing_or_forged_blocks_pool_without_leaking_url(
+def test_identity_marker_mismatch_missing_or_forged_blocks_pool_and_json_logs_safe_fields(
     platform_admin_url: str,
     platform_db_url: str,
     caplog: pytest.LogCaptureFixture,
@@ -214,20 +230,22 @@ def test_identity_marker_mismatch_missing_or_forged_blocks_pool_without_leaking_
     id_no_comment = uuid4()
     id_forged = uuid4()
     id_wrong_uuid = uuid4()
+    other_uuid = uuid4()
+    forged_comment = "FORGED_COMMENT_SENTINEL_7731"
     code_missing_db = _random_tenant_code("nodb")
     code_no_comment = _random_tenant_code("nocom")
     code_forged = _random_tenant_code("forge")
     code_wrong_uuid = _random_tenant_code("wrong")
+    formatter = JsonLogFormatter()
+    parsed_url = make_url(platform_db_url)
 
     with (
         _managed_tenant_database(platform_admin_url, tenant_code=code_no_comment, comment=None, migrate=False),
-        _managed_tenant_database(
-            platform_admin_url, tenant_code=code_forged, comment="not-a-valid-marker", migrate=False
-        ),
+        _managed_tenant_database(platform_admin_url, tenant_code=code_forged, comment=forged_comment, migrate=False),
         _managed_tenant_database(
             platform_admin_url,
             tenant_code=code_wrong_uuid,
-            comment=tenant_identity_marker(uuid4()),
+            comment=tenant_identity_marker(other_uuid),
             migrate=False,
         ),
     ):
@@ -253,13 +271,15 @@ def test_identity_marker_mismatch_missing_or_forged_blocks_pool_without_leaking_
                     ):
                         await _seed_tenant_row(p_sess, tenant_id=tid, code=code, schema_revision=tenant_head)
 
+                expected_cases = (
+                    (id_missing_db, code_missing_db, False),
+                    (id_no_comment, code_no_comment, False),
+                    (id_forged, code_forged, True),
+                    (id_wrong_uuid, code_wrong_uuid, True),
+                )
                 with caplog.at_level(logging.ERROR):
-                    for tid, code in (
-                        (id_missing_db, code_missing_db),
-                        (id_no_comment, code_no_comment),
-                        (id_forged, code_forged),
-                        (id_wrong_uuid, code_wrong_uuid),
-                    ):
+                    for tid, code, expected_marker_present in expected_cases:
+                        start_idx = len(caplog.records)
                         async with platform_factory() as p_sess:
                             with pytest.raises(AppError) as exc_info:
                                 async with open_tenant_session(tid, platform_session=p_sess, engine_pool=pool):
@@ -269,18 +289,25 @@ def test_identity_marker_mismatch_missing_or_forged_blocks_pool_without_leaking_
                             assert pool.get_engine(tid) is None
 
                         db_name = tenant_database_name(code)
+                        new_records = caplog.records[start_idx:]
+                        formatted_payloads = [json.loads(formatter.format(rec)) for rec in new_records]
                         assert any(
-                            getattr(rec, "tenant_id", None) == str(tid)
-                            and getattr(rec, "database_name", None) == db_name
-                            for rec in caplog.records
-                        )
+                            payload.get("tenant_id") == str(tid)
+                            and payload.get("database_name") == db_name
+                            and payload.get("marker_present") is expected_marker_present
+                            for payload in formatted_payloads
+                        ), f"JsonLogFormatter 缺失安全诊断字段：{formatted_payloads}"
 
                 assert created_engines == 0
                 assert pool.active_tenant_ids() == ()
                 for rec in caplog.records:
-                    rendered = f"{rec.getMessage()} {rec.__dict__}"
-                    assert "postgresql+psycopg://" not in rendered
-                    assert platform_db_url not in rendered
+                    rendered_json = formatter.format(rec)
+                    assert "postgresql+psycopg://" not in rendered_json
+                    assert platform_db_url not in rendered_json
+                    assert forged_comment not in rendered_json
+                    assert str(other_uuid) not in rendered_json
+                    if parsed_url.password:
+                        assert parsed_url.password not in rendered_json
             finally:
                 await pool.dispose_all()
                 await platform_engine.dispose()
@@ -288,9 +315,10 @@ def test_identity_marker_mismatch_missing_or_forged_blocks_pool_without_leaking_
         _run_async(_scenario())
 
 
-def test_concurrent_first_access_creates_single_engine_and_dispose_recreates(
+def test_concurrent_first_access_creates_single_engine_and_dispose_drains_and_recovers(
     platform_admin_url: str,
     platform_db_url: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     tenant_head = get_tenant_schema_head()
     code = _random_tenant_code("conc")
@@ -320,6 +348,7 @@ def test_concurrent_first_access_creates_single_engine_and_dispose_recreates(
                     ):
                         return str((await t_sess.execute(text("SELECT current_database()"))).scalar_one())
 
+                # 1. 10 并发首次访问同一租户只建 1 个引擎
                 results = await asyncio.gather(*(_worker() for _ in range(10)))
                 assert results == [db_name] * 10
                 assert len(created_engines) == 1
@@ -329,19 +358,192 @@ def test_concurrent_first_access_creates_single_engine_and_dispose_recreates(
                 assert first_engine.sync_engine.hide_parameters is True
                 assert pool.get_engine(tid) is first_engine
 
-                # 释放引擎后移除缓存；再次访问会重建新引擎
+                # 2. 懒会话已借出但尚未发出首条 SQL 时触发 dispose：dispose 必须等待归还且阻断新借用
+                borrowed = asyncio.Event()
+                release_lazy = asyncio.Event()
+
+                async def _lazy_holder() -> None:
+                    async with (
+                        platform_factory() as p_sess,
+                        open_tenant_session(tid, platform_session=p_sess, engine_pool=pool) as _lazy_sess,
+                    ):
+                        borrowed.set()
+                        await release_lazy.wait()
+
+                holder_task = asyncio.create_task(_lazy_holder())
+                await borrowed.wait()
+
+                dispose_task = asyncio.create_task(dispose_tenant_engine(tid, engine_pool=pool))
+                second_dispose_task = asyncio.create_task(dispose_tenant_engine(tid, engine_pool=pool))
+                await asyncio.sleep(0.05)
+                assert not dispose_task.done(), "在途懒会话未归还前 dispose 不得提前返回"
+
+                waiting_borrow = asyncio.create_task(_worker())
+                await asyncio.sleep(0.05)
+                assert not waiting_borrow.done(), "dispose 排空期间新会话不得抢占旧引擎"
+
+                release_lazy.set()
+                await holder_task
+                dispose_results = await asyncio.gather(dispose_task, second_dispose_task)
+                assert sorted(dispose_results) == [False, True]
+                assert await waiting_borrow == db_name
+                assert len(created_engines) == 2
+
+                # 3. dispose 抛异常时不丢失条目，故障恢复后重试成功并清理空锁槽位
+                second_engine = created_engines[1][0]
+                real_dispose = AsyncEngine.dispose
+                fail_once = True
+
+                async def _flaky_dispose(self: AsyncEngine, close: bool = True) -> None:
+                    nonlocal fail_once
+                    if self is second_engine and fail_once:
+                        fail_once = False
+                        raise RuntimeError("模拟引擎释放失败")
+                    await real_dispose(self, close=close)
+
+                monkeypatch.setattr(AsyncEngine, "dispose", _flaky_dispose)
+                with pytest.raises(RuntimeError, match="模拟引擎释放失败"):
+                    await dispose_tenant_engine(tid, engine_pool=pool)
+                assert pool.get_engine(tid) is second_engine
+
                 assert await dispose_tenant_engine(tid, engine_pool=pool) is True
                 assert await dispose_tenant_engine(tid, engine_pool=pool) is False
                 assert pool.get_engine(tid) is None
-
-                assert await _worker() == db_name
-                assert len(created_engines) == 2
-                assert pool.get_engine(tid) is created_engines[1][0]
+                loop_state = pool._existing_state_for_current_loop()
+                assert loop_state is not None
+                assert tid not in loop_state.locks
             finally:
                 await pool.dispose_all()
                 await platform_engine.dispose()
 
         _run_async(_scenario())
+
+
+def test_event_loop_isolation_and_tampered_comment_evicts_cached_engine(
+    platform_admin_url: str,
+    platform_db_url: str,
+) -> None:
+    tenant_head = get_tenant_schema_head()
+    code = _random_tenant_code("loop")
+    tid = uuid4()
+
+    with _managed_tenant_database(platform_admin_url, tenant_code=code, comment=tenant_identity_marker(tid)) as db_name:
+
+        async def _seed() -> None:
+            platform_engine = create_platform_engine(platform_db_url)
+            platform_factory = create_platform_session_factory(platform_engine)
+            try:
+                async with platform_factory() as p_sess:
+                    await _seed_tenant_row(p_sess, tenant_id=tid, code=code, schema_revision=tenant_head)
+            finally:
+                await platform_engine.dispose()
+
+        _run_async(_seed())
+
+        # 1. 两个并发事件循环各自建池；循环 1 关闭所有租户引擎不影响循环 2
+        shared_pool = TenantEnginePool()
+        both_created = threading.Barrier(2)
+        loop1_disposed = threading.Event()
+        loop_engines: dict[str, AsyncEngine] = {}
+        loop_errors: list[BaseException] = []
+
+        def _run_loop(label: str, *, dispose_first: bool) -> None:
+            async def _body() -> None:
+                platform_engine = create_platform_engine(platform_db_url)
+                platform_factory = create_platform_session_factory(platform_engine)
+                try:
+                    async with (
+                        platform_factory() as p_sess,
+                        open_tenant_session(tid, platform_session=p_sess, engine_pool=shared_pool) as t_sess,
+                    ):
+                        assert (await t_sess.execute(text("SELECT current_database()"))).scalar_one() == db_name
+                    eng = shared_pool.get_engine(tid)
+                    assert eng is not None
+                    loop_engines[label] = eng
+
+                    await asyncio.to_thread(both_created.wait, 10.0)
+                    if dispose_first:
+                        await shared_pool.dispose_all()
+                        assert shared_pool.get_engine(tid) is None
+                        loop1_disposed.set()
+                    else:
+                        await asyncio.to_thread(loop1_disposed.wait, 10.0)
+                        assert shared_pool.get_engine(tid) is eng
+                        async with (
+                            platform_factory() as p_sess,
+                            open_tenant_session(tid, platform_session=p_sess, engine_pool=shared_pool) as t_sess,
+                        ):
+                            assert (await t_sess.execute(text("SELECT current_database()"))).scalar_one() == db_name
+                        await shared_pool.dispose_all()
+                finally:
+                    await platform_engine.dispose()
+
+            try:
+                asyncio.run(_body())
+            except BaseException as exc:
+                loop_errors.append(exc)
+
+        t1 = threading.Thread(target=_run_loop, args=("loop1",), kwargs={"dispose_first": True})
+        t2 = threading.Thread(target=_run_loop, args=("loop2",), kwargs={"dispose_first": False})
+        t1.start()
+        t2.start()
+        t1.join(timeout=15.0)
+        t2.join(timeout=15.0)
+        assert loop_errors == []
+        assert loop_engines["loop1"] is not loop_engines["loop2"]
+
+        # 2. 连续两次 asyncio.run 不复用已关闭循环的引擎（即便第一次未主动 dispose）
+        seq_pool = TenantEnginePool()
+
+        async def _touch_without_dispose() -> AsyncEngine:
+            platform_engine = create_platform_engine(platform_db_url)
+            platform_factory = create_platform_session_factory(platform_engine)
+            try:
+                async with (
+                    platform_factory() as p_sess,
+                    open_tenant_session(tid, platform_session=p_sess, engine_pool=seq_pool) as t_sess,
+                ):
+                    assert (await t_sess.execute(text("SELECT current_database()"))).scalar_one() == db_name
+                eng = seq_pool.get_engine(tid)
+                assert eng is not None
+                return eng
+            finally:
+                await platform_engine.dispose()
+
+        first_loop_engine = _run_async(_touch_without_dispose())
+
+        async def _second_loop_and_tamper_eviction() -> None:
+            platform_engine = create_platform_engine(platform_db_url)
+            platform_factory = create_platform_session_factory(platform_engine)
+            try:
+                async with (
+                    platform_factory() as p_sess,
+                    open_tenant_session(tid, platform_session=p_sess, engine_pool=seq_pool) as t_sess,
+                ):
+                    assert (await t_sess.execute(text("SELECT current_database()"))).scalar_one() == db_name
+                second_loop_engine = seq_pool.get_engine(tid)
+                assert second_loop_engine is not None
+                assert second_loop_engine is not first_loop_engine
+
+                # 3. 篡改库身份注释后，provisioning 会话失败并驱逐缓存，紧随的业务会话亦被拒
+                _set_database_comment(platform_admin_url, db_name, "tampered-marker")
+                async with platform_factory() as p_sess:
+                    with pytest.raises(AppError) as prov_exc:
+                        async with open_tenant_provisioning_session(tid, platform_session=p_sess, engine_pool=seq_pool):
+                            pass
+                    assert prov_exc.value.code is ErrorCode.INTERNAL_ERROR
+                    assert seq_pool.get_engine(tid) is None
+
+                    with pytest.raises(AppError) as biz_exc:
+                        async with open_tenant_session(tid, platform_session=p_sess, engine_pool=seq_pool):
+                            pass
+                    assert biz_exc.value.code is ErrorCode.INTERNAL_ERROR
+                    assert seq_pool.get_engine(tid) is None
+            finally:
+                await seq_pool.dispose_all()
+                await platform_engine.dispose()
+
+        _run_async(_second_loop_and_tamper_eviction())
 
 
 def test_provisioning_session_checks_identity_marker_only_not_lifecycle(
@@ -413,7 +615,7 @@ def test_provisioning_session_checks_identity_marker_only_not_lifecycle(
         _run_async(_scenario())
 
 
-def test_fastapi_probe_route_returns_unified_error_bodies_for_all_tenant_states(
+def test_fastapi_probe_route_returns_unified_error_bodies_and_derives_url_from_platform_session(
     platform_admin_url: str,
     platform_db_url: str,
     test_settings: Settings,
@@ -552,6 +754,41 @@ def test_fastapi_probe_route_returns_unified_error_bodies_for_all_tenant_states(
             assert r_ok.status_code == 200
             assert r_ok.json() == {"database": db_ready}
 
+            # 同源推导回归：覆写 get_platform_session 且将 app.state.settings 指向错误实例端口时，
+            # 租户库连接仍必须从实际核对注释的 platform_session 推导，绝不连到 settings 中的异实例
+            mismatch_probe = create_app(settings=test_settings)
+            mismatch_probe.dependency_overrides[get_current_tenant_id] = _probe_current_tenant_id
+
+            @mismatch_probe.get("/_probe/same-origin-tenant-db")
+            async def _same_origin_route(tenant_session: TenantSessionDep) -> dict[str, str]:
+                db = (await tenant_session.execute(text("SELECT current_database()"))).scalar_one()
+                return {"database": str(db)}
+
+            async def _override_platform_session() -> AsyncIterator[AsyncSession]:
+                override_engine = create_platform_engine(platform_db_url)
+                override_factory = create_platform_session_factory(override_engine)
+                try:
+                    async with override_factory() as sess:
+                        yield sess
+                finally:
+                    await override_engine.dispose()
+
+            mismatch_probe.dependency_overrides[get_platform_session] = _override_platform_session
+
+            with TestClient(mismatch_probe) as mismatch_client:
+                # 启动后篡改 app.state.settings 指向不可达实例，验证 get_tenant_session 不读取它
+                mismatch_probe.state.settings = Settings(
+                    platform_database_url=SecretStr("postgresql+psycopg://wrong:wrong@127.0.0.1:1/wrong_platform"),
+                    token_signing_key=test_settings.token_signing_key,
+                    app_env=AppEnv.TEST,
+                )
+                r_same_origin = mismatch_client.get(
+                    "/_probe/same-origin-tenant-db",
+                    headers={"X-Probe-Tenant-Id": str(id_ready)},
+                )
+                assert r_same_origin.status_code == 200
+                assert r_same_origin.json() == {"database": db_ready}
+
             # 默认 get_current_tenant_id 依赖（不覆写）：未写 request.state 报 TENANT_SELECTION_REQUIRED，写入后注入
             default_probe = create_app(settings=test_settings)
 
@@ -606,8 +843,10 @@ def test_fastapi_probe_route_returns_unified_error_bodies_for_all_tenant_states(
 
 def test_app_startup_rejects_outdated_or_uninitialized_platform_schema_with_chinese_reason(
     platform_admin_url: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     expected_head = get_platform_schema_head()
+    formatter = JsonLogFormatter()
 
     # 1. 平台库处于最新 head -> verify_platform_schema_head 返回 head 版本
     with temporary_platform_database(platform_admin_url) as (_db_name, current_db_url):
@@ -621,7 +860,7 @@ def test_app_startup_rejects_outdated_or_uninitialized_platform_schema_with_chin
 
         assert _run_async(_check_current_head()) == expected_head
 
-    # 2. 平台库版本落后于 head -> Web 应用启动与直接调用 verify_platform_schema_head 均拒绝启动并给出中文原因
+    # 2. 平台库版本落后于 head -> Web 应用启动与直接调用 verify_platform_schema_head 均拒绝启动并输出安全 JSON 日志
     with temporary_platform_database(platform_admin_url) as (_db_name, outdated_db_url):
         sync_engine = create_engine(outdated_db_url, poolclass=NullPool)
         try:
@@ -638,12 +877,20 @@ def test_app_startup_rejects_outdated_or_uninitialized_platform_schema_with_chin
             app_env=AppEnv.TEST,
         )
         with (
+            caplog.at_level(logging.ERROR),
             pytest.raises(PlatformSchemaVersionError, match="平台库迁移版本与代码不符") as app_exc,
             TestClient(create_app(settings=outdated_settings)),
         ):
             pass
         assert _PREVIOUS_PLATFORM_REVISION in str(app_exc.value)
         assert expected_head in str(app_exc.value)
+
+        formatted_records = [json.loads(formatter.format(rec)) for rec in caplog.records]
+        assert any(
+            payload.get("expected_head") == expected_head
+            and payload.get("current_revision") == _PREVIOUS_PLATFORM_REVISION
+            for payload in formatted_records
+        )
 
         async def _check_worker_helper() -> None:
             async_engine = create_platform_engine(outdated_db_url)

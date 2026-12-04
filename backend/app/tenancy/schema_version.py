@@ -61,16 +61,13 @@ def get_tenant_schema_head(*, alembic_ini: Path | None = None) -> str:
 async def verify_platform_schema_head(
     platform_engine: AsyncEngine,
     *,
-    expected_head: str | None = None,
     alembic_ini: Path | None = None,
 ) -> str:
-    """启动核对：平台库当前 alembic_version 必须严格等于平台迁移树 head，否则打印中文原因并拒绝启动。
+    """启动核对：平台库当前 alembic_version 必须严格等于代码平台迁移树 head，否则打印中文原因并拒绝启动。
 
     供 Web 服务 lifespan 与 worker 启动入口共同调用；日志绝不输出连接串或口令。
     """
-    target_head = expected_head if expected_head is not None else get_platform_schema_head(alembic_ini=alembic_ini)
-    if not target_head.strip():
-        raise ValueError("预期的平台库 head 版本号不能为空")
+    target_head = get_platform_schema_head(alembic_ini=alembic_ini)
 
     async with platform_engine.connect() as conn:
         version_table = (await conn.execute(text("SELECT to_regclass('alembic_version')"))).scalar_one_or_none()

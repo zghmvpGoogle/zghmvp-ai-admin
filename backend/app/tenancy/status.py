@@ -62,6 +62,10 @@ def resolve_tenant_display_status(
     4. 生命周期为 ready 且到期时间早于或等于当前时间 -> 已到期
     5. 其余 -> 已就绪
     """
+    if not isinstance(lifecycle_status, TenantLifecycleStatus):
+        raise TypeError(
+            f"lifecycle_status 必须为 TenantLifecycleStatus 枚举成员，当前收到：{type(lifecycle_status).__name__}"
+        )
     if not expected_schema_head.strip():
         raise ValueError("租户迁移树 head 版本号不能为空")
 
@@ -76,6 +80,8 @@ def resolve_tenant_display_status(
         return TenantDisplayStatus.DISABLED
     if lifecycle_status is TenantLifecycleStatus.MAINTENANCE or schema_revision != expected_schema_head:
         return TenantDisplayStatus.MAINTENANCE
+    if lifecycle_status is not TenantLifecycleStatus.READY:
+        raise ValueError(f"未处理的租户生命周期状态：{lifecycle_status!r}")
     if resolved_expires is not None and resolved_expires <= resolved_now:
         return TenantDisplayStatus.EXPIRED
     return TenantDisplayStatus.READY
