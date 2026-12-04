@@ -41,9 +41,8 @@ def tenant_identity_marker(tenant_id: UUID) -> str:
     return f"{TENANT_IDENTITY_COMMENT_PREFIX}{tenant_id}"
 
 
-def build_tenant_database_url(platform_database_url: str | URL, database_name: str) -> URL:
-    """由平台库连接地址替换库名生成租户库连接地址（返回 URL 对象，日志/repr 自动脱敏口令）。"""
-    validated_db = validate_tenant_database_name(database_name)
+def parse_platform_database_url(platform_database_url: str | URL) -> URL:
+    """解析并校验平台库连接地址：必须使用 postgresql+psycopg 驱动且不含禁止的查询参数。"""
     if isinstance(platform_database_url, URL):
         parsed = platform_database_url
     else:
@@ -60,4 +59,11 @@ def build_tenant_database_url(platform_database_url: str | URL, database_name: s
     bad_keys = sorted({key.lower() for key in parsed.query if key.lower() in _FORBIDDEN_QUERY_PARAMS})
     if bad_keys:
         raise ValueError(f"平台库连接地址不得包含禁止的查询参数：{', '.join(bad_keys)}")
+    return parsed
+
+
+def build_tenant_database_url(platform_database_url: str | URL, database_name: str) -> URL:
+    """由平台库连接地址替换库名生成租户库连接地址（返回 URL 对象，日志/repr 自动脱敏口令）。"""
+    validated_db = validate_tenant_database_name(database_name)
+    parsed = parse_platform_database_url(platform_database_url)
     return parsed.set(database=validated_db)

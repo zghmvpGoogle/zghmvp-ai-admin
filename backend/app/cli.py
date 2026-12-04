@@ -11,11 +11,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, NoReturn, TextIO
 
+from alembic.config import Config
+
 from app.core.errors import AppError
 from app.core.logging import configure_logging
 from app.core.settings import AUTO_ENV_FILE, Settings, SettingsError, load_settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.modules.platform.service import create_platform_admin, reset_platform_admin_password_cli
+from app.tenancy.cli import register_tenants_subcommands, run_tenants_migrate_cli
 
 logger = logging.getLogger(__name__)
 
@@ -27,8 +30,9 @@ _ALLOWED_OPTION_NAMES: Final[tuple[str, ...]] = (
     "--account",
     "--operator",
     "--reason",
+    "--tenant",
 )
-_ALLOWED_REQUIRED_LABELS: Final[frozenset[str]] = frozenset({"命令", *_ALLOWED_OPTION_NAMES})
+_ALLOWED_REQUIRED_LABELS: Final[frozenset[str]] = frozenset({"命令", "子命令", *_ALLOWED_OPTION_NAMES})
 
 
 class _CliArgumentError(Exception):
@@ -51,7 +55,7 @@ def _translate_argparse_error(message: str) -> str:
                 return f"参数 {opt} 缺少取值"
         return "存在缺少取值的命令行参数"
     if "invalid choice:" in message:
-        return "无效的子命令或参数值，可用子命令：create-platform-admin、reset-platform-admin-password"
+        return "无效的子命令或参数值，可用子命令：create-platform-admin、reset-platform-admin-password、tenants"
     return "命令行参数格式不正确，请使用 --help 查看允许的参数"
 
 
@@ -85,6 +89,8 @@ def build_parser() -> argparse.ArgumentParser:
     reset_parser.add_argument("--operator", required=True, help="执行人姓名或标识（必填）")
     reset_parser.add_argument("--reason", required=True, help="重置原因说明（必填）")
 
+    register_tenants_subcommands(subparsers)
+
     return parser
 
 
@@ -117,13 +123,28 @@ async def _dispatch_command(
     args: argparse.Namespace,
     *,
     settings: Settings,
+    alembic_config: Config | None,
     os_user: str,
     hostname: str,
     stdout: TextIO,
+    stderr: TextIO,
 ) -> int:
     engine = create_platform_engine(settings.platform_database_url.get_secret_value())
     session_factory = create_platform_session_factory(engine)
     try:
+        if args.command == "tenants":
+            if args.tenants_command == "migrate":
+                return await run_tenants_migrate_cli(
+                    engine,
+                    tenant_code=args.tenant,
+                    alembic_config=alembic_config,
+                    os_user=os_user,
+                    hostname=hostname,
+                    stdout=stdout,
+                    stderr=stderr,
+                )
+            raise _CliArgumentError("无效的子命令或参数值，可用子命令：tenants migrate")
+
         async with session_factory() as session:
             if args.command == "create-platform-admin":
                 created = await create_platform_admin(
@@ -175,7 +196,9 @@ async def _dispatch_command(
                 )
                 return 0
 
-            raise _CliArgumentError("无效的子命令，可用子命令：create-platform-admin、reset-platform-admin-password")
+            raise _CliArgumentError(
+                "无效的子命令，可用子命令：create-platform-admin、reset-platform-admin-password、tenants"
+            )
     finally:
         await engine.dispose()
 
@@ -185,6 +208,7 @@ def main(
     *,
     settings: Settings | None = None,
     env_file: Path | object | None = AUTO_ENV_FILE,
+    alembic_config: Config | None = None,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
 ) -> int:
@@ -210,9 +234,11 @@ def main(
             _dispatch_command(
                 args,
                 settings=resolved_settings,
+                alembic_config=alembic_config,
                 os_user=os_user,
                 hostname=hostname,
                 stdout=out,
+                stderr=err,
             )
         )
     except SettingsError as exc:

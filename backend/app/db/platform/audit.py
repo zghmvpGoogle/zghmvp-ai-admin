@@ -50,6 +50,8 @@ class AuditAction(StrEnum):
     PLATFORM_ADMIN_PASSWORD_RESET = "platform_admin.password_reset"
     PLATFORM_ADMIN_FORCE_LOGOUT = "platform_admin.force_logout"
     PLATFORM_ADMIN_STATUS_CHANGED = "platform_admin.status_changed"
+    TENANT_MIGRATION_FAILED = "tenant.migration_failed"
+    TENANT_MIGRATION_RECOVERED = "tenant.migration_recovered"
 
 
 @dataclass(frozen=True)
@@ -103,6 +105,16 @@ _ACTION_POLICIES: Final[Mapping[AuditAction, _AuditActionPolicy]] = MappingProxy
         AuditAction.PLATFORM_ADMIN_STATUS_CHANGED: _AuditActionPolicy(
             allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
         ),
+        AuditAction.TENANT_MIGRATION_FAILED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.CLI, AuditActorType.SYSTEM}),
+            cli_requires_reason=False,
+            cli_required_detail_keys=frozenset({"os_user"}),
+        ),
+        AuditAction.TENANT_MIGRATION_RECOVERED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.CLI, AuditActorType.SYSTEM}),
+            cli_requires_reason=False,
+            cli_required_detail_keys=frozenset({"os_user"}),
+        ),
     }
 )
 
@@ -132,6 +144,30 @@ AUDIT_DETAIL_WHITELIST: Final[Mapping[AuditAction, frozenset[str]]] = MappingPro
         AuditAction.PLATFORM_ADMIN_FORCE_LOGOUT: frozenset({"revoked_session_count", "active_platform_admin_count"}),
         AuditAction.PLATFORM_ADMIN_STATUS_CHANGED: frozenset(
             {"from_status", "to_status", "revoked_platform_session_count", "active_platform_admin_count"}
+        ),
+        AuditAction.TENANT_MIGRATION_FAILED: frozenset(
+            {
+                "tenant_code",
+                "database_name",
+                "from_lifecycle_status",
+                "to_lifecycle_status",
+                "current_revision",
+                "error_summary",
+                "os_user",
+                "hostname",
+            }
+        ),
+        AuditAction.TENANT_MIGRATION_RECOVERED: frozenset(
+            {
+                "tenant_code",
+                "database_name",
+                "from_lifecycle_status",
+                "to_lifecycle_status",
+                "previous_revision",
+                "schema_revision",
+                "os_user",
+                "hostname",
+            }
         ),
     }
 )
