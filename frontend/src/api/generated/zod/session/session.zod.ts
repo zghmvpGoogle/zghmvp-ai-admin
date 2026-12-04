@@ -99,7 +99,7 @@ export const GetCurrentSessionDefaultResponse = zod.object({
  * @summary 退出当前会话
  */
 export const LogoutHeader = zod.object({
-  "X-Requested-With": zod.union([zod.string(),zod.null()]).optional().describe('防跨站请求伪造自定义请求头，固定填 XMLHttpRequest')
+  "X-Requested-With": zod.enum(['XMLHttpRequest']).describe('防跨站请求伪造自定义请求头，固定填 XMLHttpRequest')
 })
 
 export const Logout204Response = zod.void()

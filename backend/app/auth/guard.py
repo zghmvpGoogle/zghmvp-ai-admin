@@ -8,17 +8,30 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, Header, Request
+from fastapi import Depends, Request
 from fastapi.routing import APIRoute
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.routes import PASSWORD_CHANGE_ALLOWED_OPERATIONS, RouteCategory, parse_route_policy
 from app.core.errors import AppError, ErrorCode
 from app.core.settings import Settings
-from app.core.tokens import CSRF_HEADER_NAME, CSRF_HEADER_VALUE, decode_access_token
+from app.core.tokens import (
+    CSRF_HEADER_NAME,
+    CSRF_HEADER_VALUE,
+    REFRESH_COOKIE_NAME,
+    REFRESH_COOKIE_PATH,
+    decode_access_token,
+)
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
+
+bearer_security = HTTPBearer(
+    scheme_name="BearerAuth",
+    auto_error=False,
+    description="短有效期 JWT 访问令牌（Authorization: Bearer <access_token>）",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,11 +111,12 @@ async def enforce_route_policy(request: Request) -> AuthenticatedSession | None:
     if server_session.account_id != claims.account_id:
         raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
 
-    if server_session.status is not SessionStatus.ACTIVE:
-        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，请重新登录")
-
+    # 严格按 #9 第 2 步优先级：先查是否已过期（AUTH_REQUIRED），再查是否已撤销（AUTH_SESSION_REVOKED），最后查版本号
     if now >= server_session.idle_expires_at or now >= server_session.absolute_expires_at:
         raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
+
+    if server_session.status is not SessionStatus.ACTIVE:
+        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，请重新登录")
 
     if server_session.session_version != claims.session_version:
         raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，请刷新会话")
@@ -135,27 +149,44 @@ async def enforce_route_policy(request: Request) -> AuthenticatedSession | None:
 
 
 def get_current_session(
+    _bearer: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_security)],
     auth_session: Annotated[AuthenticatedSession | None, Depends(enforce_route_policy)],
 ) -> AuthenticatedSession:
-    """获取当前已核对的会话上下文；严禁在公开路由上注入。"""
+    """获取当前已核对的会话上下文并向 OpenAPI 声明 BearerAuth；严禁在公开路由上注入。"""
     if auth_session is None:
         raise RuntimeError("公开路由不能注入 CurrentSessionDep")
     return auth_session
 
 
-async def require_csrf_header(
-    x_requested_with: Annotated[
-        str | None,
-        Header(
-            alias=CSRF_HEADER_NAME,
-            description=f"防跨站请求伪造自定义请求头，固定填 {CSRF_HEADER_VALUE}",
-            examples=[CSRF_HEADER_VALUE],
-        ),
-    ] = None,
-) -> None:
+async def require_csrf_header(request: Request) -> None:
     """校验自定义防 CSRF 请求头（logout / refresh 共用）；缺失或值不符返回 AUTH_REQUIRED。"""
+    x_requested_with = request.headers.get(CSRF_HEADER_NAME)
     if x_requested_with is None or x_requested_with.strip() != CSRF_HEADER_VALUE:
         raise AppError(ErrorCode.AUTH_REQUIRED, "缺少或无效的请求校验头")
+
+
+def csrf_and_refresh_cookie_openapi_parameters() -> list[dict[str, object]]:
+    """生成必填自定义 CSRF 请求头与必填刷新令牌 Cookie 的 OpenAPI parameters 声明（运行期缺项仍返 401）。"""
+    return [
+        {
+            "name": CSRF_HEADER_NAME,
+            "in": "header",
+            "required": True,
+            "description": f"防跨站请求伪造自定义请求头，固定填 {CSRF_HEADER_VALUE}",
+            "schema": {
+                "type": "string",
+                "enum": [CSRF_HEADER_VALUE],
+                "example": CSRF_HEADER_VALUE,
+            },
+        },
+        {
+            "name": REFRESH_COOKIE_NAME,
+            "in": "cookie",
+            "required": True,
+            "description": f"HttpOnly 刷新令牌 Cookie（Path={REFRESH_COOKIE_PATH}），须与当前访问令牌归属同一会话",
+            "schema": {"type": "string"},
+        },
+    ]
 
 
 CurrentSessionDep = Annotated[AuthenticatedSession, Depends(get_current_session)]
@@ -165,6 +196,8 @@ __all__ = [
     "AuthenticatedSession",
     "CsrfHeaderDep",
     "CurrentSessionDep",
+    "bearer_security",
+    "csrf_and_refresh_cookie_openapi_parameters",
     "enforce_route_policy",
     "get_current_session",
     "require_csrf_header",

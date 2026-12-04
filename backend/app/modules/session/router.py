@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from app.auth.guard import CurrentSessionDep, require_csrf_header
+from app.auth.guard import CurrentSessionDep, csrf_and_refresh_cookie_openapi_parameters, require_csrf_header
 from app.auth.routes import RouteCategory, route_policy
 from app.core.deps import PlatformSessionDep, SettingsDep
 from app.core.errors import ErrorCode, ErrorResponse
@@ -128,7 +128,10 @@ async def get_current_session(
     summary="退出当前会话",
     status_code=204,
     dependencies=[Depends(require_csrf_header)],
-    openapi_extra=route_policy(RouteCategory.LIMITED),
+    openapi_extra={
+        **route_policy(RouteCategory.LIMITED),
+        "parameters": csrf_and_refresh_cookie_openapi_parameters(),
+    },
     responses={
         401: {
             "model": ErrorResponse,
@@ -137,9 +140,14 @@ async def get_current_session(
     },
 )
 async def logout(
+    request: Request,
     response: Response,
     auth_session: CurrentSessionDep,
     db_session: PlatformSessionDep,
 ) -> None:
-    await service.logout_current_session(db_session, auth_session)
+    await service.logout_current_session(
+        db_session,
+        auth_session,
+        refresh_cookie=request.cookies.get(REFRESH_COOKIE_NAME),
+    )
     clear_refresh_cookie(response)

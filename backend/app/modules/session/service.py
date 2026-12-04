@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.guard import AuthenticatedSession
-from app.auth.sessions import LOGOUT_REVOKED_REASON, REPLACED_BY_LOGIN_REASON, revoke_session_by_id
+from app.auth.sessions import LOGOUT_REVOKED_REASON, REPLACED_BY_LOGIN_REASON
 from app.core.config_registry import (
     SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY,
     SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY,
@@ -130,6 +130,35 @@ async def login_with_password(
     existing_refresh_cookie: str | None = None,
 ) -> LoginOutcome:
     """校验用户名/邮箱与密码，加行锁复核后建立待选租户会话，签发访问令牌与刷新令牌并记录审计。"""
+    if "\x00" in login_identifier:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "用户名或邮箱不能包含非法空字符",
+            detail={
+                "fields": [
+                    {
+                        "loc": ["body", "login"],
+                        "code": "invalid_characters",
+                        "message": "用户名或邮箱不能包含非法空字符",
+                    }
+                ]
+            },
+        )
+    if "\x00" in password:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "密码不能包含非法空字符",
+            detail={
+                "fields": [
+                    {
+                        "loc": ["body", "password"],
+                        "code": "invalid_characters",
+                        "message": "密码不能包含非法空字符",
+                    }
+                ]
+            },
+        )
+
     normalized_login = login_identifier.strip().lower()
     if "@" in normalized_login:
         lookup_stmt = select(PlatformAccount).where(func.lower(PlatformAccount.email) == normalized_login)
@@ -202,20 +231,24 @@ async def login_with_password(
         raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, _INVALID_CREDENTIALS_MESSAGE)
 
     if locked_account.password_hash != initial_password_hash:
-        await _record_login_failed_and_commit(
-            session,
-            account_exists=True,
-            account_id=locked_account.id,
-            failure_reason="credentials_changed",
-        )
-        raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, _INVALID_CREDENTIALS_MESSAGE)
+        reverified = await verify_password_async(password, locked_account.password_hash)
+        if not reverified:
+            await _record_login_failed_and_commit(
+                session,
+                account_exists=True,
+                account_id=locked_account.id,
+                failure_reason="credentials_changed",
+            )
+            raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, _INVALID_CREDENTIALS_MESSAGE)
+        # 并发流程仅更新了密码哈希参数（如 Argon2 重算）而口令本身未变，保留库内最新哈希
+        rehashed_password_hash = None
 
     if rehashed_password_hash is not None:
         locked_account.password_hash = rehashed_password_hash
 
     now = datetime.now(UTC)
 
-    # 同一浏览器一个会话：若携带了有效的旧刷新 Cookie（会话存在、未撤销且摘要一致），先撤销旧会话
+    # 同一浏览器一个会话：仅当旧刷新 Cookie 对应的会话存在、有效、未过空闲与绝对到期且摘要一致时才撤销
     revoked_previous_session_id: str | None = None
     parsed_old = parse_refresh_token(existing_refresh_cookie)
     if parsed_old is not None:
@@ -227,6 +260,8 @@ async def login_with_password(
         if (
             old_session is not None
             and old_session.status is SessionStatus.ACTIVE
+            and now < old_session.idle_expires_at
+            and now < old_session.absolute_expires_at
             and verify_refresh_token_secret(parsed_old.secret, old_session.refresh_token_hash)
         ):
             old_session.status = SessionStatus.REVOKED
@@ -330,15 +365,31 @@ async def get_current_session_info(
 async def logout_current_session(
     session: AsyncSession,
     auth_session: AuthenticatedSession,
+    *,
+    refresh_cookie: str | None,
 ) -> None:
-    """撤销当前服务端会话并写入平台审计。"""
-    revoked = await revoke_session_by_id(
-        session,
-        auth_session.session_id,
-        reason=LOGOUT_REVOKED_REASON,
-    )
-    if not revoked:
+    """强校验刷新 Cookie 归属同会话且摘要匹配后，原子撤销当前服务端会话并写入平台审计。"""
+    parsed_refresh = parse_refresh_token(refresh_cookie)
+    if parsed_refresh is None or parsed_refresh.session_id != auth_session.session_id:
+        raise AppError(ErrorCode.AUTH_REQUIRED, "缺少或无效的刷新令牌")
+
+    now = datetime.now(UTC)
+    locked_session = (
+        await session.execute(
+            select(ServerSession).where(ServerSession.id == auth_session.session_id).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if locked_session is None or now >= locked_session.idle_expires_at or now >= locked_session.absolute_expires_at:
+        raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
+    if locked_session.status is not SessionStatus.ACTIVE:
         raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，请重新登录")
+    if not verify_refresh_token_secret(parsed_refresh.secret, locked_session.refresh_token_hash):
+        raise AppError(ErrorCode.AUTH_REQUIRED, "缺少或无效的刷新令牌")
+
+    locked_session.status = SessionStatus.REVOKED
+    locked_session.revoked_reason = LOGOUT_REVOKED_REASON
+    locked_session.revoked_at = now
+    await session.flush()
 
     await record_platform_audit(
         session,

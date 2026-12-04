@@ -22,10 +22,19 @@ class LoginRequest(BaseModel):
     @field_validator("login")
     @classmethod
     def _validate_login_not_blank(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("用户名或邮箱不能包含非法空字符")
         stripped = value.strip()
         if not stripped:
             raise ValueError("请输入用户名或邮箱")
         return stripped
+
+    @field_validator("password")
+    @classmethod
+    def _validate_password_no_nul(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("密码不能包含非法空字符")
+        return value
 
 
 class LoginResponse(BaseModel):

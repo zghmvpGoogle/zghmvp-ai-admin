@@ -454,12 +454,33 @@ def test_session_guard_returns_six_exact_error_codes(
         assert resp_abs_expired.status_code == 401
         assert resp_abs_expired.json()["code"] == ErrorCode.AUTH_REQUIRED
 
-        # 7) 会话被服务器命令重置撤销 -> AUTH_SESSION_REVOKED
-        async def _restore_expiry_and_reset(session: AsyncSession) -> None:
+        # 7) 同时已过期且已撤销的会话配有效 AT -> 严格按 #9 第 2 步先判过期返 AUTH_REQUIRED
+        async def _mark_revoked_while_expired(session: AsyncSession) -> None:
             await session.execute(
                 update(ServerSession)
                 .where(ServerSession.id == session_id)
                 .values(
+                    status=SessionStatus.REVOKED,
+                    revoked_reason="logout",
+                    revoked_at=datetime.now(UTC),
+                )
+            )
+            await session.commit()
+
+        _run_db(platform_db_url, _mark_revoked_while_expired)
+        resp_expired_and_revoked = client.get("/api/v1/session/me", headers={"Authorization": f"Bearer {token}"})
+        assert resp_expired_and_revoked.status_code == 401
+        assert resp_expired_and_revoked.json()["code"] == ErrorCode.AUTH_REQUIRED
+
+        # 8) 未过期但被服务器命令重置撤销 -> AUTH_SESSION_REVOKED
+        async def _restore_active_and_reset(session: AsyncSession) -> None:
+            await session.execute(
+                update(ServerSession)
+                .where(ServerSession.id == session_id)
+                .values(
+                    status=SessionStatus.ACTIVE,
+                    revoked_reason=None,
+                    revoked_at=None,
                     idle_expires_at=datetime.now(UTC) + timedelta(hours=8),
                     absolute_expires_at=datetime.now(UTC) + timedelta(days=7),
                 )
@@ -473,13 +494,13 @@ def test_session_guard_returns_six_exact_error_codes(
                 os_user="ops",
             )
 
-        _run_db(platform_db_url, _restore_expiry_and_reset)
+        _run_db(platform_db_url, _restore_active_and_reset)
         resp_revoked = client.get("/api/v1/session/me", headers={"Authorization": f"Bearer {token}"})
         assert resp_revoked.status_code == 401
         assert resp_revoked.json()["code"] == ErrorCode.AUTH_SESSION_REVOKED
 
 
-def test_logout_requires_csrf_header_revokes_session_clears_cookie_and_writes_audit(
+def test_logout_requires_csrf_header_and_matching_refresh_cookie_before_revoking(
     https_client: TestClient,
     platform_db_url: str,
     test_settings: Settings,
@@ -487,6 +508,7 @@ def test_logout_requires_csrf_header_revokes_session_clears_cookie_and_writes_au
     created = _create_admin(platform_db_url, "logout_flow")
     raw_password = created.initial_password.get_secret_value()
 
+    # 浏览器 A 登录 -> 会话 A + Cookie A
     login_resp = https_client.post(
         "/api/v1/session/login",
         json={"login": created.username, "password": raw_password},
@@ -502,42 +524,106 @@ def test_logout_requires_csrf_header_revokes_session_clears_cookie_and_writes_au
     )
     session_id = UUID(claims["sid"])
 
-    # 缺少 CSRF 头 -> 401 AUTH_REQUIRED，且不撤销会话
-    resp_no_csrf = https_client.post("/api/v1/session/logout", headers={"Authorization": f"Bearer {token}"})
-    assert resp_no_csrf.status_code == 401
-    assert resp_no_csrf.json()["code"] == ErrorCode.AUTH_REQUIRED
+    # 独立浏览器 B 登录同一账号 -> 会话 B + Cookie B
+    with TestClient(create_app(settings=test_settings), base_url="https://testserver") as other_client:
+        login_b = other_client.post(
+            "/api/v1/session/login",
+            json={"login": created.username, "password": raw_password},
+        )
+        assert login_b.status_code == 200
+        token_b = login_b.json()["access_token"]
+        raw_refresh_b = other_client.cookies.get(REFRESH_COOKIE_NAME, path="/api/v1/session")
+        assert raw_refresh_b is not None
+        session_id_b = UUID(
+            jwt.decode(
+                token_b,
+                test_settings.token_signing_key.get_secret_value(),
+                algorithms=[ACCESS_TOKEN_ALGORITHM],
+            )["sid"]
+        )
+        assert session_id_b != session_id
 
-    # 携带错误 CSRF 头值 -> 401 AUTH_REQUIRED
-    resp_bad_csrf = https_client.post(
-        "/api/v1/session/logout",
-        headers={"Authorization": f"Bearer {token}", CSRF_HEADER_NAME: "evil"},
-    )
-    assert resp_bad_csrf.status_code == 401
-    assert resp_bad_csrf.json()["code"] == ErrorCode.AUTH_REQUIRED
+        # 1) 缺少 Bearer 令牌 -> 401 AUTH_REQUIRED
+        resp_no_at = https_client.post("/api/v1/session/logout", headers={CSRF_HEADER_NAME: CSRF_HEADER_VALUE})
+        assert resp_no_at.status_code == 401
+        assert resp_no_at.json()["code"] == ErrorCode.AUTH_REQUIRED
+        assert "set-cookie" not in resp_no_at.headers
 
-    # 会话此时仍有效
-    assert https_client.get("/api/v1/session/me", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+        # 2) 缺少 CSRF 头 -> 401 AUTH_REQUIRED，不撤销且不清 Cookie
+        resp_no_csrf = https_client.post("/api/v1/session/logout", headers={"Authorization": f"Bearer {token}"})
+        assert resp_no_csrf.status_code == 401
+        assert resp_no_csrf.json()["code"] == ErrorCode.AUTH_REQUIRED
+        assert "set-cookie" not in resp_no_csrf.headers
 
-    # 携带正确 CSRF 头退出 -> 204 无响应体 + 清除 Cookie
-    resp_logout = https_client.post(
-        "/api/v1/session/logout",
-        headers={"Authorization": f"Bearer {token}", CSRF_HEADER_NAME: CSRF_HEADER_VALUE},
-    )
-    assert resp_logout.status_code == 204
-    assert resp_logout.content == b""
-    _assert_refresh_cookie_attributes(resp_logout.headers.get("set-cookie", ""), cleared=True)
+        # 3) 携带错误 CSRF 头值 -> 401 AUTH_REQUIRED
+        resp_bad_csrf = https_client.post(
+            "/api/v1/session/logout",
+            headers={"Authorization": f"Bearer {token}", CSRF_HEADER_NAME: "evil"},
+        )
+        assert resp_bad_csrf.status_code == 401
+        assert resp_bad_csrf.json()["code"] == ErrorCode.AUTH_REQUIRED
+        assert "set-cookie" not in resp_bad_csrf.headers
 
-    # 退出后旧访问令牌立即可观测被拒 AUTH_SESSION_REVOKED
-    resp_me_after = https_client.get("/api/v1/session/me", headers={"Authorization": f"Bearer {token}"})
-    assert resp_me_after.status_code == 401
-    assert resp_me_after.json()["code"] == ErrorCode.AUTH_SESSION_REVOKED
+        # 4) 缺少刷新 Cookie（使用不带 Cookie 的独立客户端） -> 401 AUTH_REQUIRED，不撤销且不清 Cookie
+        with TestClient(create_app(settings=test_settings), base_url="https://testserver") as cookie_less_client:
+            resp_no_cookie = cookie_less_client.post(
+                "/api/v1/session/logout",
+                headers={"Authorization": f"Bearer {token}", CSRF_HEADER_NAME: CSRF_HEADER_VALUE},
+            )
+            assert resp_no_cookie.status_code == 401
+            assert resp_no_cookie.json()["code"] == ErrorCode.AUTH_REQUIRED
+            assert "set-cookie" not in resp_no_cookie.headers
+
+            # 5) 携带同会话编号但错误摘要的刷新 Cookie -> 401 AUTH_REQUIRED，不撤销且不清 Cookie
+            resp_bad_digest = cookie_less_client.post(
+                "/api/v1/session/logout",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    CSRF_HEADER_NAME: CSRF_HEADER_VALUE,
+                    "Cookie": f"{REFRESH_COOKIE_NAME}={session_id}.{'Z' * 43}",
+                },
+            )
+            assert resp_bad_digest.status_code == 401
+            assert resp_bad_digest.json()["code"] == ErrorCode.AUTH_REQUIRED
+            assert "set-cookie" not in resp_bad_digest.headers
+
+            # 6) 携带另一活跃会话 B 的有效刷新 Cookie 试图退出 A -> 401 AUTH_REQUIRED，两会话均保持 active 且无清 Cookie
+            resp_cross_session = cookie_less_client.post(
+                "/api/v1/session/logout",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    CSRF_HEADER_NAME: CSRF_HEADER_VALUE,
+                    "Cookie": f"{REFRESH_COOKIE_NAME}={raw_refresh_b}",
+                },
+            )
+            assert resp_cross_session.status_code == 401
+            assert resp_cross_session.json()["code"] == ErrorCode.AUTH_REQUIRED
+            assert "set-cookie" not in resp_cross_session.headers
+
+        # 核对会话 A 与会话 B 在以上所有拒绝场景后均仍为 active
+        assert https_client.get("/api/v1/session/me", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+        assert other_client.get("/api/v1/session/me", headers={"Authorization": f"Bearer {token_b}"}).status_code == 200
+
+        # 7) 三项凭据（AT_A + CSRF + 同会话 Cookie A）全部匹配 -> 204 无响应体 + 撤销 A + 清 Cookie（保留 B）
+        resp_logout = https_client.post(
+            "/api/v1/session/logout",
+            headers={"Authorization": f"Bearer {token}", CSRF_HEADER_NAME: CSRF_HEADER_VALUE},
+        )
+        assert resp_logout.status_code == 204
+        assert resp_logout.content == b""
+        _assert_refresh_cookie_attributes(resp_logout.headers.get("set-cookie", ""), cleared=True)
+
+        # 会话 A 旧访问令牌立即可观测被拒 AUTH_SESSION_REVOKED，会话 B 仍正常有效
+        resp_me_after = https_client.get("/api/v1/session/me", headers={"Authorization": f"Bearer {token}"})
+        assert resp_me_after.status_code == 401
+        assert resp_me_after.json()["code"] == ErrorCode.AUTH_SESSION_REVOKED
+        assert other_client.get("/api/v1/session/me", headers={"Authorization": f"Bearer {token_b}"}).status_code == 200
 
     # 核对审计表：有登录成功与退出审计，且全表不含密码、访问令牌与刷新令牌明文
     async def _fetch_all_audits(session: AsyncSession) -> list[PlatformAuditLog]:
         return list((await session.execute(select(PlatformAuditLog))).scalars().all())
 
     all_audits = _run_db(platform_db_url, _fetch_all_audits)
-    assert isinstance(all_audits, list)
     assert any(
         row.action == AuditAction.SESSION_LOGGED_OUT.value
         and row.actor_account_id == created.account_id
@@ -682,3 +768,172 @@ def test_login_rehashes_outdated_argon2_parameters_and_sets_tenant_selection_whe
     assert isinstance(account_after, PlatformAccount)
     assert account_after.password_hash != old_hash
     assert "$m=65536,t=3,p=4$" in account_after.password_hash
+
+
+def test_login_rejects_nul_byte_in_username_email_and_password_with_422(
+    https_client: TestClient,
+) -> None:
+    """含 NUL 字节的用户名、邮箱或密码必须在校验层被拒绝为 422 VALIDATION_FAILED，绝不触发数据库 500。"""
+    for payload, expected_field in (
+        ({"login": "admin\x00x", "password": "SomePassword1!"}, "login"),
+        ({"login": "admin\x00@example.com", "password": "SomePassword1!"}, "login"),
+        ({"login": "admin", "password": "Pass\x00word1!"}, "password"),
+    ):
+        resp = https_client.post("/api/v1/session/login", json=payload)
+        assert resp.status_code == 422
+        parsed = ErrorResponse.model_validate(resp.json())
+        assert parsed.code is ErrorCode.VALIDATION_FAILED
+        assert parsed.detail is not None
+        fields = parsed.detail.get("fields")
+        assert isinstance(fields, list)
+        assert any(
+            isinstance(item, dict) and isinstance((loc := item.get("loc")), list) and expected_field in loc
+            for item in fields
+        )
+
+
+def test_login_with_expired_old_refresh_cookie_does_not_revoke_or_record_replacement(
+    https_client: TestClient,
+    platform_db_url: str,
+    test_settings: Settings,
+) -> None:
+    """已过空闲期（DB 仍为 active）的旧 Cookie 重新登录时，不得改写旧行状态或写入 replaced_by_login。"""
+    created = _create_admin(platform_db_url, "expired_old")
+    raw_password = created.initial_password.get_secret_value()
+
+    resp_1 = https_client.post("/api/v1/session/login", json={"login": created.username, "password": raw_password})
+    assert resp_1.status_code == 200
+    session_1_id = UUID(
+        jwt.decode(
+            resp_1.json()["access_token"],
+            test_settings.token_signing_key.get_secret_value(),
+            algorithms=[ACCESS_TOKEN_ALGORITHM],
+        )["sid"]
+    )
+
+    # 将会话 1 设为已过空闲期，但 DB status 仍保留 active
+    async def _expire_session_1(session: AsyncSession) -> None:
+        await session.execute(
+            update(ServerSession)
+            .where(ServerSession.id == session_1_id)
+            .values(idle_expires_at=datetime.now(UTC) - timedelta(seconds=10))
+        )
+        await session.commit()
+
+    _run_db(platform_db_url, _expire_session_1)
+
+    # 同一客户端带着会话 1 的已过期刷新 Cookie 再次登录
+    resp_2 = https_client.post("/api/v1/session/login", json={"login": created.username, "password": raw_password})
+    assert resp_2.status_code == 200
+    session_2_id = UUID(
+        jwt.decode(
+            resp_2.json()["access_token"],
+            test_settings.token_signing_key.get_secret_value(),
+            algorithms=[ACCESS_TOKEN_ALGORITHM],
+        )["sid"]
+    )
+    assert session_2_id != session_1_id
+
+    async def _inspect(session: AsyncSession) -> tuple[ServerSession | None, PlatformAuditLog | None]:
+        s1 = await session.get(ServerSession, session_1_id)
+        audit_2 = (
+            await session.execute(
+                select(PlatformAuditLog).where(
+                    PlatformAuditLog.action == AuditAction.SESSION_LOGIN_SUCCEEDED.value,
+                    PlatformAuditLog.target_id == str(session_2_id),
+                )
+            )
+        ).scalar_one_or_none()
+        return s1, audit_2
+
+    old_row, audit_2 = _run_db(platform_db_url, _inspect)
+    assert old_row is not None
+    assert old_row.status is SessionStatus.ACTIVE
+    assert old_row.revoked_reason is None
+    assert old_row.revoked_at is None
+    assert audit_2 is not None
+    assert "revoked_previous_session_id" not in audit_2.detail
+
+
+def test_concurrent_argon2_rehash_during_login_rechecks_and_succeeds(
+    https_client: TestClient,
+    platform_db_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """并发场景微调验证：验密后、行锁前若仅发生 Argon2 参数升级（口令未变），锁下复验仍通过并成功登录。"""
+    import argon2
+
+    created = _create_admin(platform_db_url, "race_rehash")
+    raw_password = created.initial_password.get_secret_value()
+    weak_hasher = argon2.PasswordHasher(time_cost=1, memory_cost=16384, parallelism=1, type=argon2.Type.ID)
+    weak_hash = weak_hasher.hash(raw_password)
+    upgraded_hash = hash_password(raw_password)
+
+    async def _set_weak_hash(session: AsyncSession) -> None:
+        await session.execute(
+            update(PlatformAccount).where(PlatformAccount.id == created.account_id).values(password_hash=weak_hash)
+        )
+        await session.commit()
+
+    _run_db(platform_db_url, _set_weak_hash)
+
+    original_verify = session_service.verify_password_async
+    injected = False
+
+    async def _verify_with_concurrent_rehash(password: str, password_hash: str) -> bool:
+        nonlocal injected
+        ok = await original_verify(password, password_hash)
+        if ok and not injected:
+            injected = True
+            engine = create_platform_engine(platform_db_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as other_session:
+                    await other_session.execute(
+                        update(PlatformAccount)
+                        .where(PlatformAccount.id == created.account_id)
+                        .values(password_hash=upgraded_hash)
+                    )
+                    await other_session.commit()
+            finally:
+                await engine.dispose()
+        return ok
+
+    monkeypatch.setattr(session_service, "verify_password_async", _verify_with_concurrent_rehash)
+
+    resp = https_client.post("/api/v1/session/login", json={"login": created.username, "password": raw_password})
+    assert resp.status_code == 200
+    assert injected is True
+
+    account_after = _run_db(platform_db_url, lambda s: s.get(PlatformAccount, created.account_id))
+    assert isinstance(account_after, PlatformAccount)
+    assert account_after.password_hash == upgraded_hash
+
+
+def test_openapi_declares_accurate_session_auth_schemes_and_required_credentials(test_settings: Settings) -> None:
+    """验证 OpenAPI 声明：login 公开、me 要求 Bearer、logout 要求 Bearer + 必填 CSRF 头 + 刷新 Cookie。"""
+    app = create_app(settings=test_settings)
+    schema = app.openapi()
+
+    security_schemes = schema.get("components", {}).get("securitySchemes", {})
+    assert "BearerAuth" in security_schemes
+    assert security_schemes["BearerAuth"]["type"] == "http"
+    assert security_schemes["BearerAuth"]["scheme"] == "bearer"
+
+    login_op = schema["paths"]["/api/v1/session/login"]["post"]
+    assert login_op["x-route-category"] == "public"
+    assert "security" not in login_op
+
+    me_op = schema["paths"]["/api/v1/session/me"]["get"]
+    assert me_op["x-route-category"] == "limited"
+    assert me_op["security"] == [{"BearerAuth": []}]
+
+    logout_op = schema["paths"]["/api/v1/session/logout"]["post"]
+    assert logout_op["x-route-category"] == "limited"
+    assert logout_op["security"] == [{"BearerAuth": []}]
+    params = {(p["in"], p["name"]): p for p in logout_op.get("parameters", [])}
+    csrf_param = params[("header", CSRF_HEADER_NAME)]
+    assert csrf_param["required"] is True
+    assert csrf_param["schema"]["enum"] == [CSRF_HEADER_VALUE]
+    cookie_param = params[("cookie", REFRESH_COOKIE_NAME)]
+    assert cookie_param["required"] is True

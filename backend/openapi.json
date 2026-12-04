@@ -201,6 +201,11 @@
             }
           }
         },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
         "x-route-category": "limited"
       }
     },
@@ -211,27 +216,9 @@
         ],
         "summary": "退出当前会话",
         "operationId": "logout",
-        "parameters": [
+        "security": [
           {
-            "name": "X-Requested-With",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "防跨站请求伪造自定义请求头，固定填 XMLHttpRequest",
-              "examples": [
-                "XMLHttpRequest"
-              ],
-              "title": "X-Requested-With"
-            },
-            "description": "防跨站请求伪造自定义请求头，固定填 XMLHttpRequest"
+            "BearerAuth": []
           }
         ],
         "responses": {
@@ -263,7 +250,31 @@
             "description": "Unauthorized"
           }
         },
-        "x-route-category": "limited"
+        "x-route-category": "limited",
+        "parameters": [
+          {
+            "name": "X-Requested-With",
+            "in": "header",
+            "required": true,
+            "description": "防跨站请求伪造自定义请求头，固定填 XMLHttpRequest",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "XMLHttpRequest"
+              ],
+              "example": "XMLHttpRequest"
+            }
+          },
+          {
+            "name": "refresh_token",
+            "in": "cookie",
+            "required": true,
+            "description": "HttpOnly 刷新令牌 Cookie（Path=/api/v1/session），须与当前访问令牌归属同一会话",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     }
   },
@@ -526,6 +537,13 @@
         ],
         "title": "SessionType",
         "description": "会话类型：本切片仅含待选租户与平台管理，租户工作随第 4 切片加入。"
+      }
+    },
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "description": "短有效期 JWT 访问令牌（Authorization: Bearer <access_token>）",
+        "scheme": "bearer"
       }
     }
   }
