@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.settings import Settings
 from app.db.platform.session import get_platform_session
+from app.tenancy.routing import get_current_tenant_id, get_tenant_session
 
 
 def get_settings(request: Request) -> Settings:
@@ -17,6 +18,15 @@ def get_settings(request: Request) -> Settings:
 
 
 PlatformSessionDep = Annotated[AsyncSession, Depends(get_platform_session)]
+TenantSessionDep = Annotated[AsyncSession, Depends(get_tenant_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
-__all__ = ["PlatformSessionDep", "SettingsDep", "get_platform_session", "get_settings"]
+__all__ = [
+    "PlatformSessionDep",
+    "SettingsDep",
+    "TenantSessionDep",
+    "get_current_tenant_id",
+    "get_platform_session",
+    "get_settings",
+    "get_tenant_session",
+]
