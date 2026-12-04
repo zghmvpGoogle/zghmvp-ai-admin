@@ -1,0 +1,343 @@
+"""平台审计模型（只追加）与平台审计写入底座入口。"""
+
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+from types import MappingProxyType
+from typing import Final
+from uuid import UUID, uuid4
+
+from sqlalchemy import CheckConstraint, DateTime, Enum, ForeignKey, Index, String, text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.request_id import get_client_ip, get_request_id
+from app.db.platform.base import PlatformBase
+
+type AuditDetailScalar = str | int | float | bool | None
+
+
+class AuditActorType(StrEnum):
+    """平台审计执行者类型。"""
+
+    ACCOUNT = "account"
+    CLI = "cli"
+    SYSTEM = "system"
+
+
+class AuditOutcome(StrEnum):
+    """平台审计操作结果。"""
+
+    ALLOWED = "allowed"
+    DENIED = "denied"
+
+
+class AuditAction(StrEnum):
+    """平台审计固定动作枚举（与 #9 平台审计事件表逐项对齐）。"""
+
+    SESSION_LOGIN_SUCCEEDED = "session.login_succeeded"
+    SESSION_LOGIN_FAILED = "session.login_failed"
+    SESSION_LOGIN_LOCKED = "session.login_locked"
+    SESSION_PASSWORD_CHANGED = "session.password_changed"
+    SESSION_PLATFORM_ENTERED = "session.platform_entered"
+    SESSION_LOGGED_OUT = "session.logged_out"
+    SESSION_REFRESH_REUSE_REVOKED = "session.refresh_reuse_revoked"
+    PLATFORM_ADMIN_CREATED = "platform_admin.created"
+    PLATFORM_ADMIN_PASSWORD_RESET = "platform_admin.password_reset"
+    PLATFORM_ADMIN_FORCE_LOGOUT = "platform_admin.force_logout"
+    PLATFORM_ADMIN_STATUS_CHANGED = "platform_admin.status_changed"
+
+
+@dataclass(frozen=True)
+class _AuditActionPolicy:
+    """动作与执行者/必填字段的契约约束（对齐 #9 审计事件表与 GLOSSARY/ADR 0013）。"""
+
+    allowed_actor_types: frozenset[AuditActorType]
+    allow_empty_account_id: bool = False
+    cli_requires_reason: bool = False
+    cli_required_detail_keys: frozenset[str] = frozenset()
+
+
+_ACTION_POLICIES: Final[Mapping[AuditAction, _AuditActionPolicy]] = MappingProxyType(
+    {
+        AuditAction.SESSION_LOGIN_SUCCEEDED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.SESSION_LOGIN_FAILED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+            allow_empty_account_id=True,
+        ),
+        AuditAction.SESSION_LOGIN_LOCKED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+            allow_empty_account_id=True,
+        ),
+        AuditAction.SESSION_PASSWORD_CHANGED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.SESSION_PLATFORM_ENTERED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.SESSION_LOGGED_OUT: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.SESSION_REFRESH_REUSE_REVOKED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.SYSTEM}),
+        ),
+        AuditAction.PLATFORM_ADMIN_CREATED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.CLI}),
+            cli_requires_reason=False,
+            cli_required_detail_keys=frozenset({"os_user"}),
+        ),
+        AuditAction.PLATFORM_ADMIN_PASSWORD_RESET: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT, AuditActorType.CLI}),
+            cli_requires_reason=True,
+            cli_required_detail_keys=frozenset({"os_user", "operator"}),
+        ),
+        AuditAction.PLATFORM_ADMIN_FORCE_LOGOUT: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLATFORM_ADMIN_STATUS_CHANGED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+    }
+)
+
+
+# 每个审计动作允许写入 detail 的严格字段白名单；严禁放行口令、密钥、令牌、Cookie 及登录失败标识原文
+AUDIT_DETAIL_WHITELIST: Final[Mapping[AuditAction, frozenset[str]]] = MappingProxyType(
+    {
+        AuditAction.SESSION_LOGIN_SUCCEEDED: frozenset(
+            {"session_id", "password_change_required", "revoked_previous_session_id"}
+        ),
+        AuditAction.SESSION_LOGIN_FAILED: frozenset({"account_exists", "failure_count", "failure_reason"}),
+        AuditAction.SESSION_LOGIN_LOCKED: frozenset(
+            {"account_exists", "failure_count", "locked_until", "lock_minutes"}
+        ),
+        AuditAction.SESSION_PASSWORD_CHANGED: frozenset(
+            {"session_id", "new_session_version", "revoked_other_session_count", "was_forced_change"}
+        ),
+        AuditAction.SESSION_PLATFORM_ENTERED: frozenset({"session_id", "new_session_version"}),
+        AuditAction.SESSION_LOGGED_OUT: frozenset({"session_id"}),
+        AuditAction.SESSION_REFRESH_REUSE_REVOKED: frozenset({"session_id", "account_id", "revoked_reason"}),
+        AuditAction.PLATFORM_ADMIN_CREATED: frozenset(
+            {"username", "email", "os_user", "operator", "hostname", "password_change_required"}
+        ),
+        AuditAction.PLATFORM_ADMIN_PASSWORD_RESET: frozenset(
+            {"revoked_session_count", "password_change_required", "source", "os_user", "operator", "hostname"}
+        ),
+        AuditAction.PLATFORM_ADMIN_FORCE_LOGOUT: frozenset({"revoked_session_count", "active_platform_admin_count"}),
+        AuditAction.PLATFORM_ADMIN_STATUS_CHANGED: frozenset(
+            {"from_status", "to_status", "revoked_platform_session_count", "active_platform_admin_count"}
+        ),
+    }
+)
+
+
+class AuditDetailValidationError(ValueError):
+    """审计明细包含白名单外字段或非法非标量值时抛出的 Fail-Fast 异常。"""
+
+
+def _enum_values(enum_cls: type[StrEnum]) -> list[str]:
+    return [member.value for member in enum_cls]
+
+
+class PlatformAuditLog(PlatformBase):
+    """平台审计记录：数据库层由只追加触发器拒绝 UPDATE / DELETE / TRUNCATE。"""
+
+    __tablename__ = "platform_audit_logs"
+    __table_args__ = (
+        Index("ix_platform_audit_logs_occurred_at", "occurred_at"),
+        Index("ix_platform_audit_logs_action_occurred_at", "action", "occurred_at"),
+        Index("ix_platform_audit_logs_actor_account_id", "actor_account_id"),
+        CheckConstraint("btrim(action) <> ''", name="action_not_blank"),
+        CheckConstraint("btrim(target_type) <> ''", name="target_type_not_blank"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("clock_timestamp()"),
+    )
+    actor_type: Mapped[AuditActorType] = mapped_column(
+        Enum(
+            AuditActorType,
+            name="platform_audit_actor_type",
+            values_callable=_enum_values,
+        ),
+        nullable=False,
+    )
+    actor_account_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("platform_accounts.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    actor_description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    action: Mapped[str] = mapped_column(String(100), nullable=False)
+    target_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    outcome: Mapped[AuditOutcome] = mapped_column(
+        Enum(
+            AuditOutcome,
+            name="platform_audit_outcome",
+            values_callable=_enum_values,
+        ),
+        nullable=False,
+    )
+    denied_reason: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    client_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    detail: Mapped[dict[str, AuditDetailScalar]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+
+
+def _validate_detail(
+    action: AuditAction,
+    detail: Mapping[str, AuditDetailScalar] | None,
+) -> dict[str, AuditDetailScalar]:
+    """单次遍历 detail.items() 拷贝为普通 dict 并同步完成白名单与标量值校验，杜绝二次遍历绕过。"""
+    if detail is None:
+        return {}
+    if not isinstance(detail, Mapping):
+        raise AuditDetailValidationError(f"平台审计动作 {action.value} 的明细必须是映射对象")
+
+    allowed_keys = AUDIT_DETAIL_WHITELIST[action]
+    validated: dict[str, AuditDetailScalar] = {}
+    unknown_keys: list[str] = []
+    for key, value in detail.items():
+        if not isinstance(key, str):
+            raise AuditDetailValidationError(
+                f"平台审计动作 {action.value} 明细字段键必须是字符串，收到 {type(key).__name__}"
+            )
+        if key not in allowed_keys:
+            unknown_keys.append(key)
+            continue
+        if value is not None and not isinstance(value, str | int | float | bool):
+            raise AuditDetailValidationError(
+                f"平台审计动作 {action.value} 明细字段 {key} 仅允许标量值（str/int/float/bool/None），"
+                f"收到 {type(value).__name__}"
+            )
+        if isinstance(value, float) and not math.isfinite(value):
+            raise AuditDetailValidationError(f"平台审计动作 {action.value} 明细字段 {key} 不允许 NaN 或无穷大")
+        validated[key] = value
+
+    if unknown_keys:
+        raise AuditDetailValidationError(
+            f"平台审计动作 {action.value} 拒绝写入白名单外明细字段：{', '.join(sorted(set(unknown_keys)))}"
+        )
+    return validated
+
+
+async def record_platform_audit(
+    session: AsyncSession,
+    *,
+    actor_type: AuditActorType,
+    action: AuditAction,
+    target_type: str,
+    outcome: AuditOutcome,
+    actor_account_id: UUID | None = None,
+    actor_description: str | None = None,
+    target_id: UUID | str | None = None,
+    denied_reason: str | None = None,
+    reason: str | None = None,
+    detail: Mapping[str, AuditDetailScalar] | None = None,
+) -> PlatformAuditLog:
+    """写入一条平台审计记录（Fail-Fast 校验动作/执行者/白名单，仅从当前 HTTP 上下文读取 request_id 与 client_ip）。"""
+    if not isinstance(actor_type, AuditActorType):
+        raise TypeError("actor_type 必须是 AuditActorType 枚举值")
+    if not isinstance(action, AuditAction):
+        raise TypeError("action 必须是 AuditAction 枚举值")
+    if not isinstance(outcome, AuditOutcome):
+        raise TypeError("outcome 必须是 AuditOutcome 枚举值")
+
+    clean_target_type = target_type.strip()
+    if not clean_target_type:
+        raise ValueError("target_type 不能为空")
+
+    policy = _ACTION_POLICIES[action]
+    if actor_type not in policy.allowed_actor_types:
+        allowed = "、".join(sorted(item.value for item in policy.allowed_actor_types))
+        raise ValueError(f"平台审计动作 {action.value} 仅允许执行者类型 {allowed}，收到 {actor_type.value}")
+
+    validated_detail = _validate_detail(action, detail)
+
+    if actor_type is AuditActorType.ACCOUNT:
+        if policy.allow_empty_account_id:
+            is_unknown_account = validated_detail.get("account_exists") is False
+            if is_unknown_account and actor_account_id is not None:
+                raise ValueError(
+                    f"平台审计动作 {action.value} 标记未知账号（account_exists=False）时不得填写 actor_account_id"
+                )
+            if not is_unknown_account and actor_account_id is None:
+                raise ValueError(
+                    f"平台审计动作 {action.value} 未明确标记未知账号（account_exists=False）时"
+                    "必须提供非空 actor_account_id"
+                )
+        elif actor_account_id is None:
+            raise ValueError(f"平台审计动作 {action.value} 必须提供非空 actor_account_id")
+    elif actor_account_id is not None:
+        raise ValueError(f"执行者类型为 {actor_type.value} 时不得填写 actor_account_id")
+
+    clean_actor_desc = actor_description.strip() if actor_description is not None else None
+    clean_reason = reason.strip() if reason is not None else None
+
+    clean_denied_reason = denied_reason.strip() if denied_reason is not None else None
+    if outcome is AuditOutcome.DENIED and not clean_denied_reason:
+        raise ValueError("拒绝结果（denied）必须提供非空 denied_reason")
+    if outcome is AuditOutcome.ALLOWED and clean_denied_reason:
+        raise ValueError("允许结果（allowed）不得填写 denied_reason")
+
+    if actor_type is AuditActorType.CLI:
+        if policy.cli_requires_reason and not clean_reason:
+            raise ValueError(f"服务器命令执行 {action.value} 必须提供非空 reason")
+        cli_fields: dict[str, str] = {}
+        for required_key in sorted(policy.cli_required_detail_keys):
+            raw_val = validated_detail.get(required_key)
+            if not isinstance(raw_val, str) or not raw_val.strip():
+                raise ValueError(f"服务器命令执行 {action.value} 必须在 detail 中提供非空字符串字段 {required_key}")
+            cli_fields[required_key] = raw_val.strip()
+
+        generated_desc = (
+            f"os_user={cli_fields['os_user']}, operator={cli_fields['operator']}"
+            if "operator" in cli_fields
+            else f"os_user={cli_fields['os_user']}"
+        )
+        if actor_description is not None and clean_actor_desc != generated_desc:
+            raise ValueError(
+                f"服务器命令执行 {action.value} 的 actor_description 与已校验字段矛盾，期望 {generated_desc!r}"
+            )
+        clean_actor_desc = generated_desc
+
+    normalized_target_id = str(target_id) if isinstance(target_id, UUID) else target_id
+
+    entry = PlatformAuditLog(
+        actor_type=actor_type,
+        actor_account_id=actor_account_id,
+        actor_description=clean_actor_desc,
+        action=action.value,
+        target_type=clean_target_type,
+        target_id=normalized_target_id,
+        outcome=outcome,
+        denied_reason=clean_denied_reason,
+        reason=clean_reason,
+        request_id=get_request_id(),
+        client_ip=get_client_ip(),
+        detail=validated_detail,
+    )
+    session.add(entry)
+    await session.flush()
+    return entry

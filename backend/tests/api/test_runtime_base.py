@@ -12,6 +12,8 @@ from types import TracebackType
 import httpx2 as httpx
 import pytest
 import uvicorn
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
@@ -29,7 +31,7 @@ from app.core.request_id import REQUEST_ID_HEADER, RequestIdMiddleware
 from app.core.settings import Settings
 from app.db.platform.session import create_platform_engine
 from app.main import create_app
-from tests.conftest import BACKEND_DIR, require_test_pg_admin_url, temporary_platform_database
+from tests.conftest import ALEMBIC_INI, BACKEND_DIR, require_test_pg_admin_url, temporary_platform_database
 
 
 class _Utf8ProbePayload(BaseModel):
@@ -297,8 +299,14 @@ def test_temporary_platform_database_creates_migrates_and_drops_cleanly(platform
 
             temp_engine = create_engine(db_url, poolclass=NullPool)
             try:
+                expected_heads = ScriptDirectory.from_config(
+                    Config(str(ALEMBIC_INI), ini_section="platform")
+                ).get_heads()
+                assert len(expected_heads) == 1
                 with temp_engine.connect() as temp_conn:
                     assert temp_conn.execute(text("SELECT current_database()")).scalar_one() == db_name
+                    migrated_version = temp_conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+                    assert migrated_version == expected_heads[0]
             finally:
                 temp_engine.dispose()
 
