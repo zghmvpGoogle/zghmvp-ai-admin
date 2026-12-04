@@ -1,17 +1,19 @@
-"""平台审计写入入口测试：固定动作枚举、白名单 Fail-Fast 校验、HTTP 请求上下文自动填充。"""
+"""平台审计写入入口测试：固定动作枚举、动作与执行者强约束、单次遍历白名单校验、HTTP 上下文自动填充。"""
 
 import asyncio
-from collections.abc import Coroutine
+from collections.abc import Coroutine, ItemsView, Iterator, Mapping
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import PlatformSessionDep
 from app.core.request_id import REQUEST_ID_HEADER
 from app.core.settings import Settings
+from app.db.platform.accounts import PlatformAccount
 from app.db.platform.audit import (
     AUDIT_DETAIL_WHITELIST,
     AuditAction,
@@ -30,61 +32,151 @@ def _run_async(coro: Coroutine[object, object, None]) -> None:
     asyncio.run(coro)
 
 
-_VALID_SAMPLES: dict[AuditAction, dict[str, AuditDetailScalar]] = {
-    AuditAction.SESSION_LOGIN_SUCCEEDED: {"session_id": "sess-1", "password_change_required": True},
-    AuditAction.SESSION_LOGIN_FAILED: {
-        "account_exists": False,
-        "failure_count": 1,
-        "failure_reason": "invalid_credentials",
-    },
-    AuditAction.SESSION_LOGIN_LOCKED: {"account_exists": True, "failure_count": 5, "lock_minutes": 15},
-    AuditAction.SESSION_PASSWORD_CHANGED: {
-        "session_id": "sess-1",
-        "new_session_version": 2,
-        "revoked_other_session_count": 1,
-    },
-    AuditAction.SESSION_PLATFORM_ENTERED: {"session_id": "sess-1", "new_session_version": 2},
-    AuditAction.SESSION_LOGGED_OUT: {"session_id": "sess-1"},
-    AuditAction.SESSION_REFRESH_REUSE_REVOKED: {"session_id": "sess-1", "revoked_reason": "refresh_token_reuse"},
-    AuditAction.PLATFORM_ADMIN_CREATED: {"username": "root_admin", "email": "root@example.com", "os_user": "ops"},
-    AuditAction.PLATFORM_ADMIN_PASSWORD_RESET: {"revoked_session_count": 2, "source": "cli", "operator": "运维张三"},
-    AuditAction.PLATFORM_ADMIN_FORCE_LOGOUT: {"revoked_session_count": 1, "active_platform_admin_count": 2},
-    AuditAction.PLATFORM_ADMIN_STATUS_CHANGED: {
-        "from_status": "enabled",
-        "to_status": "disabled",
-        "revoked_platform_session_count": 1,
-    },
-}
+async def _create_account(session: AsyncSession) -> UUID:
+    suffix = uuid4().hex[:8]
+    account = PlatformAccount(
+        username=f"audit_u_{suffix}",
+        display_name="审计测试账号",
+        email=f"audit_u_{suffix}@example.com",
+        password_hash="$argon2id$v=19$m=65536,t=3,p=4$dummy$hash",
+    )
+    session.add(account)
+    await session.flush()
+    return account.id
 
 
-def test_every_audit_action_has_whitelist_and_writes_successfully(platform_db_url: str) -> None:
+class _DeceptiveDetailMapping(Mapping[str, AuditDetailScalar]):
+    """__iter__ 仅吐白名单键，但 items() 额外夹带白名单外敏感键，用于验证单次遍历防绕过。"""
+
+    def __init__(self, safe_items: dict[str, AuditDetailScalar], hidden_items: dict[str, AuditDetailScalar]) -> None:
+        self._safe = safe_items
+        self._hidden = hidden_items
+
+    def __getitem__(self, key: str) -> AuditDetailScalar:
+        return self._safe[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._safe)
+
+    def __len__(self) -> int:
+        return len(self._safe)
+
+    def items(self) -> ItemsView[str, AuditDetailScalar]:
+        return ItemsView({**self._safe, **self._hidden})
+
+
+def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(platform_db_url: str) -> None:
     assert set(AUDIT_DETAIL_WHITELIST) == set(AuditAction)
-    assert set(_VALID_SAMPLES) == set(AuditAction)
 
     async def _scenario() -> None:
         engine = create_platform_engine(platform_db_url)
         factory = create_platform_session_factory(engine)
         try:
             async with factory() as session:
-                written_ids = []
-                for action, detail in _VALID_SAMPLES.items():
-                    is_cli = action is AuditAction.PLATFORM_ADMIN_CREATED
+                account_id = await _create_account(session)
+                samples: list[tuple[AuditAction, dict[str, Any], dict[str, AuditDetailScalar]]] = [
+                    (
+                        AuditAction.SESSION_LOGIN_SUCCEEDED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {"session_id": "sess-1", "password_change_required": True},
+                    ),
+                    (
+                        AuditAction.SESSION_LOGIN_FAILED,
+                        {
+                            "actor_type": AuditActorType.ACCOUNT,
+                            "actor_account_id": None,
+                            "outcome": AuditOutcome.DENIED,
+                            "denied_reason": "AUTH_INVALID_CREDENTIALS",
+                        },
+                        {"account_exists": False, "failure_count": 1, "failure_reason": "invalid_credentials"},
+                    ),
+                    (
+                        AuditAction.SESSION_LOGIN_LOCKED,
+                        {
+                            "actor_type": AuditActorType.ACCOUNT,
+                            "actor_account_id": None,
+                            "outcome": AuditOutcome.DENIED,
+                            "denied_reason": "RATE_LIMITED",
+                        },
+                        {"account_exists": False, "failure_count": 5, "lock_minutes": 15},
+                    ),
+                    (
+                        AuditAction.SESSION_PASSWORD_CHANGED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {"session_id": "sess-1", "new_session_version": 2, "revoked_other_session_count": 1},
+                    ),
+                    (
+                        AuditAction.SESSION_PLATFORM_ENTERED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {"session_id": "sess-1", "new_session_version": 2},
+                    ),
+                    (
+                        AuditAction.SESSION_LOGGED_OUT,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {"session_id": "sess-1"},
+                    ),
+                    (
+                        AuditAction.SESSION_REFRESH_REUSE_REVOKED,
+                        {"actor_type": AuditActorType.SYSTEM, "actor_account_id": None},
+                        {"session_id": "sess-1", "revoked_reason": "refresh_token_reuse"},
+                    ),
+                    (
+                        AuditAction.PLATFORM_ADMIN_CREATED,
+                        {
+                            "actor_type": AuditActorType.CLI,
+                            "actor_account_id": None,
+                            "actor_description": "ops",
+                            "reason": None,
+                        },
+                        {"username": "root_admin", "email": "root@example.com", "os_user": "ops"},
+                    ),
+                    # platform_admin.password_reset：管理页（ACCOUNT，无 reason）
+                    (
+                        AuditAction.PLATFORM_ADMIN_PASSWORD_RESET,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id, "reason": None},
+                        {"revoked_session_count": 2, "source": "web"},
+                    ),
+                    # platform_admin.password_reset：服务器命令（CLI，含 os_user + operator + reason）
+                    (
+                        AuditAction.PLATFORM_ADMIN_PASSWORD_RESET,
+                        {
+                            "actor_type": AuditActorType.CLI,
+                            "actor_account_id": None,
+                            "actor_description": "ops / 运维张三",
+                            "reason": "管理员忘记密码",
+                        },
+                        {"revoked_session_count": 2, "source": "cli", "os_user": "ops", "operator": "运维张三"},
+                    ),
+                    (
+                        AuditAction.PLATFORM_ADMIN_FORCE_LOGOUT,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {"revoked_session_count": 1, "active_platform_admin_count": 2},
+                    ),
+                    (
+                        AuditAction.PLATFORM_ADMIN_STATUS_CHANGED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {"from_status": "enabled", "to_status": "disabled", "revoked_platform_session_count": 1},
+                    ),
+                ]
+                assert {action for action, _, _ in samples} == set(AuditAction)
+
+                written: list[tuple[UUID, AuditAction, dict[str, AuditDetailScalar]]] = []
+                for action, kwargs, detail in samples:
+                    outcome = kwargs.pop("outcome", AuditOutcome.ALLOWED)
                     row = await record_platform_audit(
                         session,
-                        actor_type=AuditActorType.CLI if is_cli else AuditActorType.SYSTEM,
-                        actor_description="ops / 运维张三" if is_cli else None,
                         action=action,
                         target_type="platform_admin" if action.value.startswith("platform_admin.") else "session",
                         target_id=uuid4(),
-                        outcome=AuditOutcome.ALLOWED,
-                        reason="审计样例测试",
+                        outcome=outcome,
                         detail=detail,
+                        **kwargs,
                     )
-                    written_ids.append((row.id, action, detail))
+                    written.append((row.id, action, detail))
                 await session.commit()
 
             async with factory() as session:
-                for row_id, action, expected_detail in written_ids:
+                for row_id, action, expected_detail in written:
                     persisted = await session.get(PlatformAuditLog, row_id)
                     assert persisted is not None
                     assert persisted.action == action.value
@@ -98,7 +190,7 @@ def test_every_audit_action_has_whitelist_and_writes_successfully(platform_db_ur
     _run_async(_scenario())
 
 
-def test_audit_writer_auto_populates_request_id_and_client_ip_in_http_context(
+def test_audit_writer_reads_only_http_context_and_forbids_override_params(
     test_settings: Settings,
     platform_db_url: str,
 ) -> None:
@@ -107,9 +199,11 @@ def test_audit_writer_auto_populates_request_id_and_client_ip_in_http_context(
 
     @probe.post("/_probe/audit")
     async def _probe_audit(session: PlatformSessionDep) -> dict[str, str]:
+        account_id = await _create_account(session)
         row = await record_platform_audit(
             session,
-            actor_type=AuditActorType.SYSTEM,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=account_id,
             action=AuditAction.SESSION_LOGGED_OUT,
             target_type="session",
             target_id="sess-http-ctx",
@@ -137,6 +231,43 @@ def test_audit_writer_auto_populates_request_id_and_client_ip_in_http_context(
                 assert row is not None
                 assert row.request_id == custom_req_id
                 assert row.client_ip == "testclient"
+
+                # CLI 调用（非 HTTP 上下文）两列必须为 None
+                cli_row = await record_platform_audit(
+                    session,
+                    actor_type=AuditActorType.CLI,
+                    actor_description="ops",
+                    action=AuditAction.PLATFORM_ADMIN_CREATED,
+                    target_type="platform_admin",
+                    outcome=AuditOutcome.ALLOWED,
+                    detail={"username": "cli_admin", "os_user": "ops"},
+                )
+                await session.commit()
+                persisted_cli = await session.get(PlatformAuditLog, cli_row.id)
+                assert persisted_cli is not None
+                assert persisted_cli.request_id is None
+                assert persisted_cli.client_ip is None
+
+                # 不再接受 request_id / client_ip 覆盖参数
+                fn: Any = record_platform_audit
+                with pytest.raises(TypeError):
+                    await fn(
+                        session,
+                        actor_type=AuditActorType.SYSTEM,
+                        action=AuditAction.SESSION_REFRESH_REUSE_REVOKED,
+                        target_type="session",
+                        outcome=AuditOutcome.ALLOWED,
+                        request_id="forged-req-id",
+                    )
+                with pytest.raises(TypeError):
+                    await fn(
+                        session,
+                        actor_type=AuditActorType.SYSTEM,
+                        action=AuditAction.SESSION_REFRESH_REUSE_REVOKED,
+                        target_type="session",
+                        outcome=AuditOutcome.ALLOWED,
+                        client_ip="1.2.3.4",
+                    )
         finally:
             await engine.dispose()
 
@@ -144,22 +275,23 @@ def test_audit_writer_auto_populates_request_id_and_client_ip_in_http_context(
 
 
 @pytest.mark.parametrize(
-    ("action", "bad_detail"),
+    ("action", "actor_type", "bad_detail"),
     [
-        (AuditAction.SESSION_LOGIN_FAILED, {"password": "plain-password"}),
-        (AuditAction.SESSION_LOGIN_FAILED, {"login_identifier": "maybe-a-password"}),
-        (AuditAction.PLATFORM_ADMIN_PASSWORD_RESET, {"temporary_password": "Temp#123456"}),
-        (AuditAction.SESSION_REFRESH_REUSE_REVOKED, {"refresh_token": "raw-token"}),
-        (AuditAction.SESSION_LOGIN_SUCCEEDED, {"access_token": "jwt.payload.sig"}),
-        (AuditAction.SESSION_LOGGED_OUT, {"cookie": "refresh=secret"}),
-        (AuditAction.PLATFORM_ADMIN_CREATED, {"secret": "top-secret"}),
+        (AuditAction.SESSION_LOGIN_FAILED, AuditActorType.ACCOUNT, {"password": "plain-password"}),
+        (AuditAction.SESSION_LOGIN_FAILED, AuditActorType.ACCOUNT, {"login_identifier": "maybe-a-password"}),
+        (AuditAction.PLATFORM_ADMIN_PASSWORD_RESET, AuditActorType.ACCOUNT, {"temporary_password": "Temp#123456"}),
+        (AuditAction.SESSION_REFRESH_REUSE_REVOKED, AuditActorType.SYSTEM, {"refresh_token": "raw-token"}),
+        (AuditAction.SESSION_LOGIN_SUCCEEDED, AuditActorType.ACCOUNT, {"access_token": "jwt.payload.sig"}),
+        (AuditAction.SESSION_LOGGED_OUT, AuditActorType.ACCOUNT, {"cookie": "refresh=secret"}),
+        (AuditAction.PLATFORM_ADMIN_CREATED, AuditActorType.CLI, {"os_user": "ops", "secret": "top-secret"}),
         # 跨动作字段也不允许混用
-        (AuditAction.SESSION_LOGGED_OUT, {"username": "admin"}),
+        (AuditAction.SESSION_LOGGED_OUT, AuditActorType.ACCOUNT, {"username": "admin"}),
     ],
 )
 def test_audit_writer_rejects_non_whitelisted_detail_keys_fail_fast(
     platform_db_url: str,
     action: AuditAction,
+    actor_type: AuditActorType,
     bad_detail: dict[str, AuditDetailScalar],
 ) -> None:
     async def _scenario() -> None:
@@ -167,11 +299,15 @@ def test_audit_writer_rejects_non_whitelisted_detail_keys_fail_fast(
         factory = create_platform_session_factory(engine)
         try:
             async with factory() as session:
+                account_id = await _create_account(session) if actor_type is AuditActorType.ACCOUNT else None
+                await session.commit()
                 before_count = (await session.execute(select(func.count(PlatformAuditLog.id)))).scalar_one()
                 with pytest.raises(AuditDetailValidationError, match="白名单"):
                     await record_platform_audit(
                         session,
-                        actor_type=AuditActorType.SYSTEM,
+                        actor_type=actor_type,
+                        actor_account_id=account_id,
+                        actor_description="ops" if actor_type is AuditActorType.CLI else None,
                         action=action,
                         target_type="session",
                         outcome=AuditOutcome.ALLOWED,
@@ -185,18 +321,151 @@ def test_audit_writer_rejects_non_whitelisted_detail_keys_fail_fast(
     _run_async(_scenario())
 
 
-def test_audit_writer_fail_fast_on_invalid_nested_detail_and_contract_violations(platform_db_url: str) -> None:
+def test_audit_writer_blocks_deceptive_mapping_double_iteration_bypass(platform_db_url: str) -> None:
     async def _scenario() -> None:
         engine = create_platform_engine(platform_db_url)
         factory = create_platform_session_factory(engine)
         try:
             async with factory() as session:
+                account_id = await _create_account(session)
+                await session.commit()
+                before_count = (await session.execute(select(func.count(PlatformAuditLog.id)))).scalar_one()
+
+                deceptive = _DeceptiveDetailMapping(
+                    safe_items={"session_id": "sess-1"},
+                    hidden_items={"password": "plain-secret-smuggled"},
+                )
+                with pytest.raises(AuditDetailValidationError, match="password"):
+                    await record_platform_audit(
+                        session,
+                        actor_type=AuditActorType.ACCOUNT,
+                        actor_account_id=account_id,
+                        action=AuditAction.SESSION_LOGGED_OUT,
+                        target_type="session",
+                        outcome=AuditOutcome.ALLOWED,
+                        detail=deceptive,
+                    )
+
+                after_count = (await session.execute(select(func.count(PlatformAuditLog.id)))).scalar_one()
+                assert after_count == before_count
+        finally:
+            await engine.dispose()
+
+    _run_async(_scenario())
+
+
+def test_audit_writer_enforces_action_actor_and_required_field_contracts(platform_db_url: str) -> None:
+    async def _scenario() -> None:
+        engine = create_platform_engine(platform_db_url)
+        factory = create_platform_session_factory(engine)
+        try:
+            async with factory() as session:
+                account_id = await _create_account(session)
+                await session.commit()
+                before_count = (await session.execute(select(func.count(PlatformAuditLog.id)))).scalar_one()
+
+                # SYSTEM 退出拒写
+                with pytest.raises(ValueError, match="仅允许执行者类型"):
+                    await record_platform_audit(
+                        session,
+                        actor_type=AuditActorType.SYSTEM,
+                        action=AuditAction.SESSION_LOGGED_OUT,
+                        target_type="session",
+                        outcome=AuditOutcome.ALLOWED,
+                        detail={"session_id": "sess-1"},
+                    )
+
+                # ACCOUNT 成功登录缺 actor_account_id 拒写
+                with pytest.raises(ValueError, match="actor_account_id"):
+                    await record_platform_audit(
+                        session,
+                        actor_type=AuditActorType.ACCOUNT,
+                        actor_account_id=None,
+                        action=AuditAction.SESSION_LOGIN_SUCCEEDED,
+                        target_type="session",
+                        outcome=AuditOutcome.ALLOWED,
+                        detail={"session_id": "sess-1"},
+                    )
+
+                # CLI 重置密码缺 reason 拒写
+                with pytest.raises(ValueError, match="reason"):
+                    await record_platform_audit(
+                        session,
+                        actor_type=AuditActorType.CLI,
+                        actor_description="ops / 运维张三",
+                        action=AuditAction.PLATFORM_ADMIN_PASSWORD_RESET,
+                        target_type="platform_admin",
+                        outcome=AuditOutcome.ALLOWED,
+                        detail={"os_user": "ops", "operator": "运维张三"},
+                    )
+
+                # CLI 重置密码缺执行人 operator 拒写
+                with pytest.raises(ValueError, match="operator"):
+                    await record_platform_audit(
+                        session,
+                        actor_type=AuditActorType.CLI,
+                        actor_description="ops",
+                        action=AuditAction.PLATFORM_ADMIN_PASSWORD_RESET,
+                        target_type="platform_admin",
+                        outcome=AuditOutcome.ALLOWED,
+                        reason="忘记密码",
+                        detail={"os_user": "ops"},
+                    )
+
+                # CLI 重置密码缺操作系统用户 os_user 拒写
+                with pytest.raises(ValueError, match="os_user"):
+                    await record_platform_audit(
+                        session,
+                        actor_type=AuditActorType.CLI,
+                        actor_description="运维张三",
+                        action=AuditAction.PLATFORM_ADMIN_PASSWORD_RESET,
+                        target_type="platform_admin",
+                        outcome=AuditOutcome.ALLOWED,
+                        reason="忘记密码",
+                        detail={"operator": "运维张三"},
+                    )
+
+                # CLI 创建管理员缺 os_user 拒写
+                with pytest.raises(ValueError, match="os_user"):
+                    await record_platform_audit(
+                        session,
+                        actor_type=AuditActorType.CLI,
+                        actor_description="ops",
+                        action=AuditAction.PLATFORM_ADMIN_CREATED,
+                        target_type="platform_admin",
+                        outcome=AuditOutcome.ALLOWED,
+                        detail={"username": "admin1"},
+                    )
+
+                # CLI 创建管理员缺 actor_description 拒写
+                with pytest.raises(ValueError, match="actor_description"):
+                    await record_platform_audit(
+                        session,
+                        actor_type=AuditActorType.CLI,
+                        action=AuditAction.PLATFORM_ADMIN_CREATED,
+                        target_type="platform_admin",
+                        outcome=AuditOutcome.ALLOWED,
+                        detail={"os_user": "ops"},
+                    )
+
+                # SYSTEM 携带 actor_account_id 拒写
+                with pytest.raises(ValueError, match="actor_account_id"):
+                    await record_platform_audit(
+                        session,
+                        actor_type=AuditActorType.SYSTEM,
+                        actor_account_id=account_id,
+                        action=AuditAction.SESSION_REFRESH_REUSE_REVOKED,
+                        target_type="session",
+                        outcome=AuditOutcome.ALLOWED,
+                    )
+
                 # 嵌套对象禁止绕过白名单
                 nested_detail: Any = {"session_id": {"password": "leaked"}}
                 with pytest.raises(AuditDetailValidationError, match="标量"):
                     await record_platform_audit(
                         session,
-                        actor_type=AuditActorType.SYSTEM,
+                        actor_type=AuditActorType.ACCOUNT,
+                        actor_account_id=account_id,
                         action=AuditAction.SESSION_LOGGED_OUT,
                         target_type="session",
                         outcome=AuditOutcome.ALLOWED,
@@ -208,65 +477,49 @@ def test_audit_writer_fail_fast_on_invalid_nested_detail_and_contract_violations
                 with pytest.raises(TypeError, match="AuditAction"):
                     await record_platform_audit(
                         session,
-                        actor_type=AuditActorType.SYSTEM,
+                        actor_type=AuditActorType.ACCOUNT,
+                        actor_account_id=account_id,
                         action=raw_action,
                         target_type="session",
                         outcome=AuditOutcome.ALLOWED,
                     )
 
-                # DENIED 必须提供 denied_reason
+                # DENIED 必须提供 denied_reason；ALLOWED 不得携带 denied_reason
                 with pytest.raises(ValueError, match="denied_reason"):
                     await record_platform_audit(
                         session,
                         actor_type=AuditActorType.ACCOUNT,
+                        actor_account_id=account_id,
                         action=AuditAction.PLATFORM_ADMIN_STATUS_CHANGED,
                         target_type="platform_admin",
                         outcome=AuditOutcome.DENIED,
                     )
-
-                # ALLOWED 不得携带 denied_reason
                 with pytest.raises(ValueError, match="denied_reason"):
                     await record_platform_audit(
                         session,
                         actor_type=AuditActorType.ACCOUNT,
+                        actor_account_id=account_id,
                         action=AuditAction.PLATFORM_ADMIN_STATUS_CHANGED,
                         target_type="platform_admin",
                         outcome=AuditOutcome.ALLOWED,
                         denied_reason="LAST_PLATFORM_ADMIN",
                     )
 
-                # CLI 必须提供 actor_description
-                with pytest.raises(ValueError, match="actor_description"):
-                    await record_platform_audit(
-                        session,
-                        actor_type=AuditActorType.CLI,
-                        action=AuditAction.PLATFORM_ADMIN_CREATED,
-                        target_type="platform_admin",
-                        outcome=AuditOutcome.ALLOWED,
-                    )
-
-                # SYSTEM / CLI 不得携带 actor_account_id
-                with pytest.raises(ValueError, match="actor_account_id"):
-                    await record_platform_audit(
-                        session,
-                        actor_type=AuditActorType.SYSTEM,
-                        actor_account_id=uuid4(),
-                        action=AuditAction.SESSION_REFRESH_REUSE_REVOKED,
-                        target_type="session",
-                        outcome=AuditOutcome.ALLOWED,
-                    )
-
                 # 非有限浮点数被拒绝
                 with pytest.raises(AuditDetailValidationError, match="NaN"):
                     await record_platform_audit(
                         session,
-                        actor_type=AuditActorType.SYSTEM,
+                        actor_type=AuditActorType.ACCOUNT,
+                        actor_account_id=None,
                         action=AuditAction.SESSION_LOGIN_FAILED,
-                        target_type="session",
+                        target_type="login_identifier",
                         outcome=AuditOutcome.DENIED,
                         denied_reason="AUTH_INVALID_CREDENTIALS",
                         detail={"failure_count": float("nan")},
                     )
+
+                after_count = (await session.execute(select(func.count(PlatformAuditLog.id)))).scalar_one()
+                assert after_count == before_count
         finally:
             await engine.dispose()
 

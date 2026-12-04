@@ -1,6 +1,7 @@
 """平台库首个业务迁移与真实 PostgreSQL 18 约束测试。"""
 
 import asyncio
+import hashlib
 from collections.abc import Coroutine
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -23,6 +24,7 @@ from app.db.platform.audit import (
     AuditActorType,
     AuditOutcome,
     PlatformAuditLog,
+    record_platform_audit,
 )
 from app.db.platform.auth_sessions import (
     LoginFailureCounter,
@@ -56,6 +58,10 @@ def test_platform_migration_creates_expected_tables_enums_indexes_and_no_tenant_
         session_columns = {col["name"] for col in inspector.get_columns("server_sessions")}
         assert "current_tenant_id" not in session_columns
         assert "tenant_id" not in session_columns
+
+        counter_columns = {col["name"] for col in inspector.get_columns("login_failure_counters")}
+        assert "login_identifier_digest" in counter_columns
+        assert "login_identifier" not in counter_columns
 
         session_indexes = {idx["name"] for idx in inspector.get_indexes("server_sessions")}
         assert "ix_server_sessions_account_id_active" in session_indexes
@@ -157,7 +163,7 @@ def test_username_and_email_case_insensitive_unique_constraints(platform_db_url:
     _run_async(_scenario())
 
 
-def test_foreign_keys_primary_key_and_unlinked_login_failure_counter(platform_db_url: str) -> None:
+def test_foreign_keys_primary_key_and_digest_login_failure_counter(platform_db_url: str) -> None:
     async def _scenario() -> None:
         engine = create_platform_engine(platform_db_url)
         factory = create_platform_session_factory(engine)
@@ -239,16 +245,35 @@ def test_foreign_keys_primary_key_and_unlinked_login_failure_counter(platform_db
                     await session.commit()
                 await session.rollback()
 
-            # 5. login_failure_counters 不关联账号表，不存在的登录标识也可正常计数
+            # 5. login_failure_counters 不关联账号表，接受 64 位小写十六进制摘要并拒绝明文/非法摘要
+            valid_digest = hashlib.sha256(f"ghost_{suffix}@example.com".encode()).hexdigest()
             async with factory() as session:
                 counter = LoginFailureCounter(
-                    login_identifier=f"ghost_{suffix}@example.com",
+                    login_identifier_digest=valid_digest,
                     failure_count=3,
                     first_failed_at=now,
                     locked_until=None,
                 )
                 session.add(counter)
                 await session.commit()
+
+            for invalid_digest in (
+                "plaintext-password-mistyped",
+                "A" * 64,
+                "z" * 64,
+                "0" * 63,
+            ):
+                async with factory() as session:
+                    session.add(
+                        LoginFailureCounter(
+                            login_identifier_digest=invalid_digest,
+                            failure_count=1,
+                            first_failed_at=now,
+                        )
+                    )
+                    with pytest.raises(IntegrityError):
+                        await session.commit()
+                    await session.rollback()
         finally:
             await engine.dispose()
 
@@ -307,6 +332,47 @@ def test_platform_audit_logs_is_append_only_for_update_delete_and_truncate(platf
                 assert persisted is not None
                 assert persisted.reason == "检测到旧刷新令牌重放"
                 assert persisted.detail == {"revoked_reason": "refresh_token_reuse"}
+        finally:
+            await engine.dispose()
+
+    _run_async(_scenario())
+
+
+def test_platform_audit_occurred_at_uses_clock_timestamp_within_same_transaction(platform_db_url: str) -> None:
+    async def _scenario() -> None:
+        engine = create_platform_engine(platform_db_url)
+        factory = create_platform_session_factory(engine)
+        try:
+            async with factory() as session:
+                first = await record_platform_audit(
+                    session,
+                    actor_type=AuditActorType.ACCOUNT,
+                    actor_account_id=None,
+                    action=AuditAction.SESSION_LOGIN_FAILED,
+                    target_type="login_identifier",
+                    outcome=AuditOutcome.DENIED,
+                    denied_reason="AUTH_INVALID_CREDENTIALS",
+                    detail={"account_exists": False, "failure_count": 5, "failure_reason": "invalid_credentials"},
+                )
+                second = await record_platform_audit(
+                    session,
+                    actor_type=AuditActorType.ACCOUNT,
+                    actor_account_id=None,
+                    action=AuditAction.SESSION_LOGIN_LOCKED,
+                    target_type="login_identifier",
+                    outcome=AuditOutcome.DENIED,
+                    denied_reason="RATE_LIMITED",
+                    detail={"account_exists": False, "failure_count": 5, "lock_minutes": 15},
+                )
+                await session.commit()
+                first_id, second_id = first.id, second.id
+
+            async with factory() as session:
+                persisted_first = await session.get(PlatformAuditLog, first_id)
+                persisted_second = await session.get(PlatformAuditLog, second_id)
+                assert persisted_first is not None
+                assert persisted_second is not None
+                assert persisted_second.occurred_at > persisted_first.occurred_at
         finally:
             await engine.dispose()
 

@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, String, func, text
+from sqlalchemy import CHAR, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, String, func, text
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -93,15 +93,19 @@ class ServerSession(PlatformBase):
 
 
 class LoginFailureCounter(PlatformBase):
-    """登录失败计数：按规范化登录标识计数，不关联账号表以避免枚举账号。"""
+    """登录失败计数：按规范化登录标识的 HMAC-SHA256 十六进制摘要计数，不关联账号表以避免枚举账号与误填密码明文落库。"""
 
     __tablename__ = "login_failure_counters"
     __table_args__ = (
         CheckConstraint("failure_count >= 0", name="failure_count_non_negative"),
-        CheckConstraint("btrim(login_identifier) <> ''", name="login_identifier_not_blank"),
+        CheckConstraint(
+            "char_length(login_identifier_digest) = 64 AND login_identifier_digest ~ '^[0-9a-f]{64}$'",
+            name="login_identifier_digest_hex64",
+        ),
     )
 
-    login_identifier: Mapped[str] = mapped_column(String(320), primary_key=True)
+    # 存放规范化登录标识的 HMAC-SHA256 小写十六进制摘要，禁止写入登录标识原文
+    login_identifier_digest: Mapped[str] = mapped_column(CHAR(64), primary_key=True)
     failure_count: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
