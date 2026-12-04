@@ -15,6 +15,16 @@ from sqlalchemy.pool import NullPool
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
 SECTIONS = ("platform", "tenant")
+FORBIDDEN_QUERY_PARAMS = frozenset({"dbname", "database", "service"})
+
+
+def validate_admin_url(raw_url: str) -> URL:
+    """解析管理库连接串，拒绝携带可覆盖目标库的查询参数（如 dbname、service）。"""
+    admin_url = make_url(raw_url)
+    bad_keys = sorted(key for key in admin_url.query if key.lower() in FORBIDDEN_QUERY_PARAMS)
+    if bad_keys:
+        raise ValueError(f"--admin-url 不得包含可覆盖目标数据库的查询参数：{', '.join(bad_keys)}")
+    return admin_url
 
 
 def _check_section(admin_url: URL, section: str) -> None:
@@ -34,6 +44,10 @@ def _check_section(admin_url: URL, section: str) -> None:
         target_engine = create_engine(admin_url.set(database=temp_db), poolclass=NullPool)
         try:
             with target_engine.connect() as target_conn:
+                actual_db = target_conn.execute(text("SELECT current_database()")).scalar_one()
+                target_conn.commit()
+                if actual_db != temp_db:
+                    raise RuntimeError(f"当前连接数据库为 {actual_db!r}，与临时库 {temp_db!r} 不一致，已中止迁移检查")
                 cfg.attributes["connection"] = target_conn
                 command.upgrade(cfg, "head")
                 command.check(cfg)
@@ -54,7 +68,7 @@ def main(argv: list[str] | None = None) -> None:
         help="PostgreSQL 管理库连接串，如 postgresql+psycopg://postgres:postgres@localhost:5432/postgres",
     )
     args = parser.parse_args(argv)
-    admin_url = make_url(args.admin_url)
+    admin_url = validate_admin_url(args.admin_url)
 
     for section in SECTIONS:
         _check_section(admin_url, section)

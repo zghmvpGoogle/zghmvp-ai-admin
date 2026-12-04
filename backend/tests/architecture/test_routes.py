@@ -3,6 +3,8 @@ from types import FunctionType
 import pytest
 from fastapi import FastAPI
 from pydantic import BaseModel
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 from app.auth.routes import ROUTE_CATEGORY_KEY, RouteCategory, route_policy
 from app.core.openapi import contract_examples
@@ -152,3 +154,27 @@ def test_route_guard_catches_missing_contract_example() -> None:
     )
     violations = route_violations(probe, frozenset())
     assert any("[R1f]" in item for item in violations)
+
+
+def test_route_guard_catches_mounted_subapp() -> None:
+    probe = FastAPI()
+    sub_app = FastAPI()
+
+    @sub_app.get("/ping")
+    def ping() -> dict[str, bool]:
+        return {"ok": True}
+
+    probe.mount("/sub", sub_app)
+    violations = route_violations(probe, frozenset())
+    assert any("[R1]" in item and "Mount" in item and "/sub" in item for item in violations)
+
+
+def test_route_guard_catches_plain_starlette_route() -> None:
+    probe = FastAPI()
+
+    def raw_handler(_request: Request) -> JSONResponse:
+        return JSONResponse({"ok": True})
+
+    probe.add_route("/raw", raw_handler, methods=["GET"])
+    violations = route_violations(probe, frozenset())
+    assert any("[R1]" in item and "非 APIRoute" in item and "/raw" in item for item in violations)

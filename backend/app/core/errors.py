@@ -1,7 +1,10 @@
-"""稳定错误码：前后端共用，前端只按 code 分支处理。"""
+"""稳定错误码与全局校验错误处理器：前后端共用，前端只按 code 分支处理。"""
 
 from enum import StrEnum
 
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, JsonValue
 
 
@@ -26,3 +29,27 @@ class ErrorResponse(BaseModel):
     code: ErrorCode = Field(description="稳定的机器码，前端只按它分支处理")
     message: str = Field(description="中文提示，可直接展示给用户")
     detail: dict[str, JsonValue] | None = Field(default=None, description="附加信息，如 VALIDATION_FAILED 的 fields")
+
+
+def register_error_handlers(app: FastAPI) -> None:
+    """注册统一错误响应处理器。
+
+    注：404/405 等通用错误码待第 2 切片主人签定后统一补充处理器。
+    """
+
+    @app.exception_handler(RequestValidationError)
+    async def _handle_request_validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        fields: list[JsonValue] = [
+            {
+                "loc": [part if isinstance(part, int) else str(part) for part in err.get("loc", ())],
+                "code": str(err.get("type", "validation_error")),
+                "message": str(err.get("msg", "参数校验失败")),
+            }
+            for err in exc.errors()
+        ]
+        payload = ErrorResponse(
+            code=ErrorCode.VALIDATION_FAILED,
+            message="请求参数校验失败",
+            detail={"fields": fields},
+        )
+        return JSONResponse(status_code=422, content=payload.model_dump(mode="json"))

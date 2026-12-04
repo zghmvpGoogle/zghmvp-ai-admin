@@ -4,6 +4,7 @@ import re
 
 from fastapi import FastAPI
 from fastapi.routing import APIRoute, iter_route_contexts
+from starlette.routing import Mount, Route
 
 from app.auth.routes import PERMISSION_KEY, ROUTE_CATEGORY_KEY, RouteCategory
 
@@ -17,14 +18,34 @@ def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
     observed_public_or_limited: set[str] = set()
     openapi = app.openapi()
     paths = openapi.get("paths", {})
+    builtin_doc_paths = frozenset(
+        path
+        for path in (app.openapi_url, app.docs_url, app.swagger_ui_oauth2_redirect_url, app.redoc_url)
+        if isinstance(path, str) and path
+    )
 
     for ctx in iter_route_contexts(app.routes):
         route = ctx.route
+        route_path = ctx.path_format or ctx.path or str(getattr(route, "path", "<unknown>"))
+
         if not isinstance(route, APIRoute):
+            if (
+                isinstance(route, Route)
+                and route_path in builtin_doc_paths
+                and getattr(route.endpoint, "__module__", "") == "fastapi.applications"
+            ):
+                continue
+            if isinstance(route, Mount):
+                violations.append(f"[R1] 禁止通过 Mount 挂载未受架构守卫约束的子应用或子路由：{route_path}")
+                continue
+            if isinstance(route, Route):
+                raw_methods = sorted(ctx.methods or route.methods or set())
+                violations.append(f"[R1] 禁止注册非 APIRoute 的普通 HTTP 路由：{','.join(raw_methods)} {route_path}")
+                continue
+            violations.append(f"[R1] 发现未受架构守卫约束的路由类型 {type(route).__name__}：{route_path}")
             continue
 
         methods = sorted(ctx.methods or route.methods or set())
-        route_path = ctx.path_format or ctx.path or route.path
         route_label = f"{','.join(methods)} {route_path}"
         op_id = route.operation_id
 

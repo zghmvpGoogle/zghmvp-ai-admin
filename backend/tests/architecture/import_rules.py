@@ -147,6 +147,19 @@ def import_violations(edges: list[ImportEdge]) -> list[str]:
         ):
             violations.append(f"[R3c] {loc} 违反模块内单向依赖：{src_sub} 不得导入 {dst}")
 
+        # R3d: 模块 router 只允许导入本模块的 service / schemas 及 app.auth / app.core
+        if src_domain is not None and src_sub == "router" and _matches_prefix(dst, "app"):
+            allowed_router_prefixes = (
+                f"app.modules.{src_domain}.service",
+                f"app.modules.{src_domain}.schemas",
+                "app.auth",
+                "app.core",
+            )
+            if not any(_matches_prefix(dst, prefix) for prefix in allowed_router_prefixes):
+                violations.append(
+                    f"[R3d] {loc} 路由层导入 {dst} 违规：router 只允许导入本模块的 service/schemas 及 app.auth/app.core"
+                )
+
         # R4: 底座不得反向导入业务模块（app.ai.tools 除外）
         if (
             any(_matches_prefix(src, layer) for layer in BASE_LAYERS)

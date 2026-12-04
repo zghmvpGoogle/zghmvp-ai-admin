@@ -38,7 +38,12 @@ def test_import_guard_allows_valid_layering(tmp_path: Path) -> None:
             "modules/alpha/service.py": (
                 "from app.modules.beta import service\nfrom app.modules.beta.schemas import B\n"
             ),
-            "modules/alpha/router.py": "from app.modules.alpha import service\n",
+            "modules/alpha/router.py": (
+                "from app.auth.routes import RouteCategory\n"
+                "from app.core.openapi import contract_examples\n"
+                "from app.modules.alpha import service\n"
+                "from app.modules.alpha.schemas import Item\n"
+            ),
             "modules/alpha/tools.py": "from app.modules.alpha import service\n",
             "modules/beta/__init__.py": "",
             "modules/beta/schemas.py": "",
@@ -59,7 +64,13 @@ def test_import_guard_catches_all_rule_violations(tmp_path: Path) -> None:
             "tasks/bad.py": "from app.modules.alpha import router\n",
             "modules/__init__.py": "",
             "modules/alpha/__init__.py": "",
-            "modules/alpha/router.py": "from app.modules.alpha import tools\n",
+            "modules/alpha/router.py": (
+                "from app.db.platform.base import PlatformBase\n"
+                "from app.engine.runner import run\n"
+                "from app.modules.alpha import tools\n"
+                "from app.modules.beta import service\n"
+                "from app.tasks.jobs import job\n"
+            ),
             "modules/alpha/service.py": (
                 "from app.modules.alpha import router\n"
                 "from app.modules import beta\n"
@@ -82,6 +93,11 @@ def test_import_guard_catches_all_rule_violations(tmp_path: Path) -> None:
     assert any("[R3b]" in item and "app.modules.alpha.router" in item for item in violations)
     # R3c: 同模块 service 导入 router
     assert any("[R3c]" in item and "app.modules.alpha.service" in item for item in violations)
+    # R3d: router 导入 db / engine / tasks / 跨模块 service
+    assert any("[R3d]" in item and "app.db.platform.base" in item for item in violations)
+    assert any("[R3d]" in item and "app.engine.runner" in item for item in violations)
+    assert any("[R3d]" in item and "app.tasks.jobs" in item for item in violations)
+    assert any("[R3d]" in item and "app.modules.beta.service" in item for item in violations)
     # R4: 底座导入业务模块
     assert any("[R4]" in item and "app.core.bad" in item for item in violations)
     # R4b: 任务层导入非 service/schemas

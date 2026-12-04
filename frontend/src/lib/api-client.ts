@@ -1,17 +1,29 @@
+import { z } from 'zod'
+
 import { ErrorCode, type ErrorResponse } from '@/api/generated/model'
+import { responseSchemas } from '@/api/generated/response-schemas'
 
-const VALID_ERROR_CODES = new Set<string>(Object.values(ErrorCode))
+const jsonValueSchema: z.ZodType = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.array(jsonValueSchema),
+    z.record(z.string(), jsonValueSchema),
+  ]),
+)
 
-function isErrorCode(value: unknown): value is ErrorCode {
-  return typeof value === 'string' && VALID_ERROR_CODES.has(value)
-}
+const errorCodeValues = Object.values(ErrorCode) as [ErrorCode, ...ErrorCode[]]
 
-function isErrorResponse(value: unknown): value is ErrorResponse {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false
-  }
-  const record = value as Record<string, unknown>
-  return isErrorCode(record.code) && typeof record.message === 'string'
+const errorResponseSchema = z.strictObject({
+  code: z.enum(errorCodeValues),
+  message: z.string().min(1),
+  detail: z.record(z.string(), jsonValueSchema).nullable().optional(),
+})
+
+export interface ApiFetchOptions extends RequestInit {
+  responseSchema?: z.ZodType
 }
 
 export class ApiError extends Error {
@@ -32,28 +44,50 @@ export class ContractError extends Error {
   readonly status: number
   readonly rawBody: string
 
-  constructor(status: number, rawBody: string) {
-    super(`接口响应不符合契约（HTTP ${String(status)}）`)
+  constructor(status: number, rawBody: string, reason?: string) {
+    super(
+      reason
+        ? `接口响应不符合契约（HTTP ${String(status)}）：${reason}`
+        : `接口响应不符合契约（HTTP ${String(status)}）`,
+    )
     this.name = 'ContractError'
     this.status = status
     this.rawBody = rawBody
   }
 }
 
-export const apiFetch = async <T>(url: string, init?: RequestInit): Promise<T> => {
-  const response = await fetch(new URL(url, window.location.origin), init)
+function findGeneratedResponseSchema(method: string, pathname: string): z.ZodType | undefined {
+  const upperMethod = method.toUpperCase()
+  return responseSchemas.find((entry) => entry.method === upperMethod && entry.pattern.test(pathname))?.schema
+}
+
+export const apiFetch = async <T>(url: string, init?: ApiFetchOptions): Promise<T> => {
+  const { responseSchema, ...fetchInit } = init ?? {}
+  const requestUrl = new URL(url, window.location.origin)
+  const response = await fetch(requestUrl, fetchInit)
 
   if (response.ok) {
     if (response.status === 204) {
       return { data: undefined, status: response.status, headers: response.headers } as T
     }
     const rawText = await response.text()
+    let data: unknown
     try {
-      const data: unknown = JSON.parse(rawText)
-      return { data, status: response.status, headers: response.headers } as T
+      data = JSON.parse(rawText)
     } catch {
-      throw new ContractError(response.status, rawText)
+      throw new ContractError(response.status, rawText, '响应体不是合法 JSON')
     }
+
+    const schema = responseSchema ?? findGeneratedResponseSchema(fetchInit.method ?? 'GET', requestUrl.pathname)
+    if (schema) {
+      const checked = schema.safeParse(data)
+      if (!checked.success) {
+        throw new ContractError(response.status, rawText, checked.error.message)
+      }
+      data = checked.data
+    }
+
+    return { data, status: response.status, headers: response.headers } as T
   }
 
   const rawText = await response.text()
@@ -61,12 +95,13 @@ export const apiFetch = async <T>(url: string, init?: RequestInit): Promise<T> =
   try {
     parsed = JSON.parse(rawText)
   } catch {
-    throw new ContractError(response.status, rawText)
+    throw new ContractError(response.status, rawText, '错误响应体不是合法 JSON')
   }
 
-  if (isErrorResponse(parsed)) {
-    throw new ApiError(response.status, parsed)
+  const checkedError = errorResponseSchema.safeParse(parsed)
+  if (checkedError.success) {
+    throw new ApiError(response.status, checkedError.data as ErrorResponse)
   }
 
-  throw new ContractError(response.status, rawText)
+  throw new ContractError(response.status, rawText, checkedError.error.message)
 }

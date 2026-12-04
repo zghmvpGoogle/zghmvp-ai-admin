@@ -39,6 +39,9 @@ jobs:
       - run: pnpm build
       - name: 路由树与提交一致
         run: git diff --exit-code -- src/routeTree.gen.ts
+      - name: 安装 Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
 
   backend:
     runs-on: ubuntu-latest

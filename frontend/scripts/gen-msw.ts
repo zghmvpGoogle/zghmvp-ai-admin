@@ -1,5 +1,5 @@
 /**
- * 从 backend/openapi.json 中的契约样例生成 MSW 处理器与样例映射表。
+ * 从 backend/openapi.json 中的契约样例生成 MSW 处理器、样例映射表与运行时响应校验索引。
  * 由 Node 26 原生执行（仅使用可擦除 TS 语法）。
  */
 
@@ -38,10 +38,28 @@ const METHODS: readonly HttpMethod[] = ['get', 'post', 'put', 'patch', 'delete']
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const FRONTEND_DIR = resolve(SCRIPT_DIR, '..')
 const OPENAPI_PATH = resolve(FRONTEND_DIR, '../backend/openapi.json')
-const OUTPUT_PATH = resolve(FRONTEND_DIR, 'src/api/generated/msw/handlers.ts')
+const MSW_OUTPUT_PATH = resolve(FRONTEND_DIR, 'src/api/generated/msw/handlers.ts')
+const SCHEMAS_OUTPUT_PATH = resolve(FRONTEND_DIR, 'src/api/generated/response-schemas.ts')
 
 function toMswPath(openApiPath: string): string {
   return `*${openApiPath.replaceAll(/\{([^}]+)\}/g, ':$1')}`
+}
+
+function toZodResponseName(operationId: string): string {
+  return `${operationId.slice(0, 1).toUpperCase()}${operationId.slice(1)}Response`
+}
+
+function toPathnameRegexLiteral(openApiPath: string): string {
+  const escaped = openApiPath
+    .split(/(\{[^}]+\})/)
+    .map((segment) => {
+      if (segment.startsWith('{') && segment.endsWith('}')) {
+        return '[^/]+'
+      }
+      return segment.replaceAll(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+    })
+    .join('')
+  return `/^${escaped}$/`
 }
 
 function main(): void {
@@ -129,7 +147,7 @@ function main(): void {
     return `  http.${entry.method}(${mswPath}, () => HttpResponse.json(responseExamples[${opKey}][${statusKey}], { status: ${String(entry.successStatus)} })),`
   })
 
-  const output = [
+  const mswOutput = [
     '// 由 scripts/gen-msw.ts 从 backend/openapi.json 的契约样例生成，禁止手改',
     "import { http, HttpResponse } from 'msw'",
     '',
@@ -141,8 +159,37 @@ function main(): void {
     '',
   ].join('\n')
 
-  mkdirSync(dirname(OUTPUT_PATH), { recursive: true })
-  writeFileSync(OUTPUT_PATH, output, 'utf8')
+  mkdirSync(dirname(MSW_OUTPUT_PATH), { recursive: true })
+  writeFileSync(MSW_OUTPUT_PATH, mswOutput, 'utf8')
+
+  const jsonEntries = entries.filter((entry) => entry.successStatus !== 204)
+  const zodImports = jsonEntries.map((entry) => toZodResponseName(entry.operationId))
+  const schemaLines = jsonEntries.map((entry) => {
+    const method = JSON.stringify(entry.method.toUpperCase())
+    const pattern = toPathnameRegexLiteral(entry.path)
+    const schemaName = toZodResponseName(entry.operationId)
+    return `  { method: ${method}, pattern: ${pattern}, schema: ${schemaName} },`
+  })
+
+  const schemasOutput = [
+    '// 由 scripts/gen-msw.ts 从 backend/openapi.json 生成，禁止手改',
+    "import type { ZodType } from 'zod'",
+    '',
+    ...(zodImports.length > 0 ? [`import { ${zodImports.join(', ')} } from './zod/index.zod'`, ''] : []),
+    'export interface ResponseSchemaEntry {',
+    '  readonly method: string',
+    '  readonly pattern: RegExp',
+    '  readonly schema: ZodType',
+    '}',
+    '',
+    'export const responseSchemas: readonly ResponseSchemaEntry[] = [',
+    ...schemaLines,
+    ']',
+    '',
+  ].join('\n')
+
+  mkdirSync(dirname(SCHEMAS_OUTPUT_PATH), { recursive: true })
+  writeFileSync(SCHEMAS_OUTPUT_PATH, schemasOutput, 'utf8')
 }
 
 main()
