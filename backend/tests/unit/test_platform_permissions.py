@@ -18,10 +18,17 @@ from app.auth.permissions import (
     filter_menus_for_session,
     get_permission_descriptor,
     has_platform_permission,
+    is_available_platform_admin,
     list_permission_codes,
     resolve_platform_subject,
 )
 from app.core.errors import AppError, ErrorCode
+from app.db.platform.accounts import (
+    PlatformAccount,
+    PlatformAccountStatus,
+    PlatformAdmin,
+    PlatformAdminStatus,
+)
 from app.db.platform.auth_sessions import SessionType
 
 
@@ -122,3 +129,36 @@ def test_unified_platform_permission_evaluator_allows_active_admin_and_denies_mi
     with pytest.raises(AppError) as unknown_exc:
         authorize_platform_permission(active_subject, "platform:admin:unknown")
     assert unknown_exc.value.code is ErrorCode.PERMISSION_DENIED
+
+
+def test_is_available_platform_admin_single_source_of_truth() -> None:
+    account_id = uuid4()
+    other_account_id = uuid4()
+
+    active_account = PlatformAccount(
+        id=account_id,
+        username="admin_ok",
+        display_name="可用管理员",
+        email="admin_ok@example.com",
+        password_hash="hash",
+        status=PlatformAccountStatus.ACTIVE,
+    )
+    enabled_admin = PlatformAdmin(
+        account_id=account_id,
+        status=PlatformAdminStatus.ENABLED,
+    )
+    disabled_admin = PlatformAdmin(
+        account_id=account_id,
+        status=PlatformAdminStatus.DISABLED,
+    )
+    mismatched_admin = PlatformAdmin(
+        account_id=other_account_id,
+        status=PlatformAdminStatus.ENABLED,
+    )
+
+    assert is_available_platform_admin(active_account, enabled_admin) is True
+    assert is_available_platform_admin(active_account, disabled_admin) is False
+    assert is_available_platform_admin(active_account, mismatched_admin) is False
+    assert is_available_platform_admin(active_account, None) is False
+    assert is_available_platform_admin(None, enabled_admin) is False
+    assert is_available_platform_admin(None, None) is False

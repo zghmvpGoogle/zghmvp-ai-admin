@@ -40,6 +40,465 @@
         "x-route-category": "public"
       }
     },
+    "/api/v1/platform/admins": {
+      "get": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "查询平台管理员列表",
+        "operationId": "listPlatformAdmins",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码（从 1 开始）",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码（从 1 开始）"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "每页条数（默认 20，超过系统配置上限按上限截断）",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数（默认 20，超过系统配置上限按上限截断）"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformAdminListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "account_id": "00000000-0000-4000-8000-000000000001",
+                      "username": "admin",
+                      "display_name": "平台管理员",
+                      "email": "admin@example.com",
+                      "status": "enabled",
+                      "last_login_at": "2026-12-04T08:30:00Z"
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "TENANT_SELECTION_REQUIRED",
+                  "message": "请先进入平台管理工作区"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:admin:read"
+      }
+    },
+    "/api/v1/platform/admins/{account_id}/reset-password": {
+      "post": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "重置平台管理员密码",
+        "operationId": "resetPlatformAdminPassword",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "目标平台管理员账号编号",
+              "title": "Account Id"
+            },
+            "description": "目标平台管理员账号编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResetPlatformAdminPasswordResponse"
+                },
+                "example": {
+                  "temporary_password": "Temp#Sample92Km!"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "TENANT_SELECTION_REQUIRED",
+                  "message": "请先进入平台管理工作区"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "未找到指定的平台管理员"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:admin:reset_password"
+      }
+    },
+    "/api/v1/platform/admins/{account_id}/force-logout": {
+      "post": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "强制平台管理员下线",
+        "operationId": "forcePlatformAdminLogout",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "目标平台管理员账号编号",
+              "title": "Account Id"
+            },
+            "description": "目标平台管理员账号编号"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "TENANT_SELECTION_REQUIRED",
+                  "message": "请先进入平台管理工作区"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "未找到指定的平台管理员"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "LAST_PLATFORM_ADMIN",
+                  "message": "至少需保留一名可用平台管理员，无法执行该操作"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:admin:force_logout"
+      }
+    },
+    "/api/v1/platform/admins/{account_id}/status": {
+      "put": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "启用或禁用平台管理员",
+        "operationId": "updatePlatformAdminStatus",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "目标平台管理员账号编号",
+              "title": "Account Id"
+            },
+            "description": "目标平台管理员账号编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePlatformAdminStatusRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformAdminListItem"
+                },
+                "example": {
+                  "account_id": "00000000-0000-4000-8000-000000000001",
+                  "username": "admin",
+                  "display_name": "平台管理员",
+                  "email": "admin@example.com",
+                  "status": "disabled",
+                  "last_login_at": "2026-12-04T08:30:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "TENANT_SELECTION_REQUIRED",
+                  "message": "请先进入平台管理工作区"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "未找到指定的平台管理员"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "LAST_PLATFORM_ADMIN",
+                  "message": "至少需保留一名可用平台管理员，无法执行该操作"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "请求参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "status"
+                        ],
+                        "code": "enum",
+                        "message": "Input should be 'enabled' or 'disabled'"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:admin:update_status"
+      }
+    },
     "/api/v1/session/login": {
       "post": {
         "tags": [
@@ -798,6 +1257,107 @@
         ],
         "title": "LoginResponse"
       },
+      "PlatformAdminListItem": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Account Id",
+            "description": "平台账号编号"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username",
+            "description": "用户名"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "姓名"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email",
+            "description": "邮箱"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PlatformAdminStatus",
+            "description": "平台管理员状态：enabled（启用）或 disabled（禁用）"
+          },
+          "last_login_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Login At",
+            "description": "最后登录时间（从未登录时为空）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "username",
+          "display_name",
+          "email",
+          "status",
+          "last_login_at"
+        ],
+        "title": "PlatformAdminListItem",
+        "description": "平台管理员列表行（严格仅含签定字段）。"
+      },
+      "PlatformAdminListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformAdminListItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前页平台管理员列表（固定按用户名升序）"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "平台管理员总条数"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "当前页码"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "实际生效的每页条数（超过系统配置上限时按上限截断）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "PlatformAdminListResponse",
+        "description": "平台管理员标准分页响应。"
+      },
+      "PlatformAdminStatus": {
+        "type": "string",
+        "enum": [
+          "enabled",
+          "disabled"
+        ],
+        "title": "PlatformAdminStatus",
+        "description": "平台管理员身份状态：与平台账号状态分层（ADR 0002）。"
+      },
       "RefreshSessionResponse": {
         "properties": {
           "access_token": {
@@ -818,6 +1378,21 @@
           "expires_in"
         ],
         "title": "RefreshSessionResponse"
+      },
+      "ResetPlatformAdminPasswordResponse": {
+        "properties": {
+          "temporary_password": {
+            "type": "string",
+            "title": "Temporary Password",
+            "description": "一次性临时密码（仅本次返回，下次登录必须修改）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "temporary_password"
+        ],
+        "title": "ResetPlatformAdminPasswordResponse",
+        "description": "管理页重置平台管理员密码响应（临时密码仅本次返回）。"
       },
       "SessionAccountInfo": {
         "properties": {
@@ -886,6 +1461,21 @@
         ],
         "title": "SessionType",
         "description": "会话类型：本切片仅含待选租户与平台管理，租户工作随第 4 切片加入。"
+      },
+      "UpdatePlatformAdminStatusRequest": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/PlatformAdminStatus",
+            "description": "目标平台管理员状态：enabled（启用）或 disabled（禁用）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "UpdatePlatformAdminStatusRequest",
+        "description": "启用或禁用平台管理员请求体。"
       }
     },
     "securitySchemes": {

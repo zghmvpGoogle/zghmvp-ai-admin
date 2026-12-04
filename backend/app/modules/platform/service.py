@@ -1,11 +1,13 @@
-"""平台管理员账号服务：创建平台管理员与服务器命令重置密码。
+"""平台管理员领域服务：创建、列表、重置密码、强制下线与启用/禁用平台管理员。
 
-不注册为 AI 工具：本模块函数涉及平台最高权限账号创建、一次性初始/临时密码生成与全量会话撤销，
-属于鉴权与账号安全红线操作，严禁开放给 AI 智能体调用。
+不注册为 AI 工具：本模块全部服务函数涉及平台最高权限账号管理、一次性初始/临时密码生成、
+强制下线、权限身份启停与全量会话撤销，属于账号与平台管理员安全操作，按签定表禁止开放给 AI 智能体调用。
 """
 
 import re
+from datetime import UTC, datetime
 from typing import Final
+from uuid import UUID
 
 from psycopg import errors as psycopg_errors
 from pydantic import JsonValue, SecretStr
@@ -13,8 +15,13 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.permissions import is_available_platform_admin
 from app.auth.sessions import CLI_PASSWORD_RESET_REASON, revoke_account_sessions
-from app.core.config_registry import PASSWORD_FORBID_SAME_AS_CURRENT_KEY, get_config_value
+from app.core.config_registry import (
+    PAGE_SIZE_MAX_KEY,
+    PASSWORD_FORBID_SAME_AS_CURRENT_KEY,
+    get_config_value,
+)
 from app.core.errors import AppError, ErrorCode
 from app.core.security import generate_temporary_password, hash_password_async, verify_password_async
 from app.db.platform.accounts import (
@@ -30,7 +37,15 @@ from app.db.platform.audit import (
     AuditOutcome,
     record_platform_audit,
 )
-from app.modules.platform.schemas import CreatedPlatformAdmin, ResetPlatformAdminPasswordResult
+from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
+from app.modules.platform.schemas import (
+    DEFAULT_PLATFORM_ADMIN_PAGE_SIZE,
+    CreatedPlatformAdmin,
+    PlatformAdminListItem,
+    PlatformAdminListResponse,
+    ResetPlatformAdminPasswordResponse,
+    ResetPlatformAdminPasswordResult,
+)
 
 _USERNAME_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 _EMAIL_LOCAL_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$")
@@ -43,6 +58,10 @@ _MAX_EMAIL_DOMAIN_LENGTH: Final[int] = 255
 _MAX_AUDIT_REASON_LENGTH: Final[int] = 500
 _MAX_ACTOR_DESCRIPTION_LENGTH: Final[int] = 255
 _MAX_TEMP_PASSWORD_RETRIES: Final[int] = 16
+PLATFORM_ADMIN_PASSWORD_RESET_REASON: Final[str] = "platform_admin_password_reset"
+PLATFORM_ADMIN_FORCE_LOGOUT_REASON: Final[str] = "platform_admin_force_logout"
+PLATFORM_ADMIN_DISABLED_REASON: Final[str] = "platform_admin_disabled"
+_LAST_PLATFORM_ADMIN_DENIED_REASON: Final[str] = "last_platform_admin"
 
 
 def _field_error(field: str, code: str, message: str) -> dict[str, JsonValue]:
@@ -422,3 +441,431 @@ async def reset_platform_admin_password_cli(
         revoked_session_count=revoked_count,
         audit_id=audit_entry.id,
     )
+
+
+def _get_positive_int_config(key: str) -> int:
+    value = get_config_value(key)
+    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+        raise TypeError(f"配置项 {key} 必须为正整数")
+    return value
+
+
+def _to_admin_list_item(account: PlatformAccount, admin: PlatformAdmin) -> PlatformAdminListItem:
+    return PlatformAdminListItem(
+        account_id=account.id,
+        username=account.username,
+        display_name=account.display_name,
+        email=account.email,
+        status=admin.status,
+        last_login_at=account.last_login_at,
+    )
+
+
+async def _generate_distinct_temporary_password(username: str, current_password_hash: str) -> str:
+    """在线程池中校验并生成满足规则且与当前密码不同的一次性临时密码。"""
+    forbid_same = bool(get_config_value(PASSWORD_FORBID_SAME_AS_CURRENT_KEY))
+    for _ in range(_MAX_TEMP_PASSWORD_RETRIES):
+        candidate = generate_temporary_password(username=username)
+        if forbid_same and await verify_password_async(candidate, current_password_hash):
+            continue
+        return candidate
+    raise RuntimeError("未能生成与当前密码不同的临时密码，请重试")
+
+
+async def _lock_account_active_sessions(
+    session: AsyncSession,
+    account_id: UUID,
+    *,
+    session_type: SessionType | None = None,
+) -> None:
+    """按 ServerSession.id 升序锁定目标账号的活跃会话（FOR NO KEY UPDATE），防止与改密/退出形成锁环。"""
+    stmt = select(ServerSession.id).where(
+        ServerSession.account_id == account_id,
+        ServerSession.status == SessionStatus.ACTIVE,
+    )
+    if session_type is not None:
+        stmt = stmt.where(ServerSession.session_type == session_type)
+    stmt = stmt.order_by(ServerSession.id.asc()).with_for_update(key_share=True)
+    await session.execute(stmt)
+
+
+async def _lock_all_platform_admins(
+    session: AsyncSession,
+) -> dict[UUID, tuple[PlatformAccount, PlatformAdmin]]:
+    """按全局行锁顺序锁定全部平台管理员及其关联账号，串行化“可用平台管理员不得为 0”约束判定。
+
+    全局锁顺序与锁模式：
+    1. PlatformAccount（ORDER BY id ASC，FOR SHARE）：与审计外键 FOR KEY SHARE 及 enterPlatform 相容，
+       并与 changePassword / resetPassword 的 FOR NO KEY UPDATE 保持一致表序；
+    2. PlatformAdmin（ORDER BY account_id ASC，FOR NO KEY UPDATE）：串行化并发禁用与强制下线，
+       并与 enterPlatform 的 FOR SHARE 互斥以防产生僵尸平台会话。
+    """
+    locked_accounts = list(
+        (
+            await session.execute(
+                select(PlatformAccount)
+                .join(PlatformAdmin, PlatformAdmin.account_id == PlatformAccount.id)
+                .order_by(PlatformAccount.id.asc())
+                .with_for_update(read=True, of=PlatformAccount)
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    locked_admins = list(
+        (
+            await session.execute(
+                select(PlatformAdmin)
+                .order_by(PlatformAdmin.account_id.asc())
+                .with_for_update(key_share=True)
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    accounts_by_id = {account.id: account for account in locked_accounts}
+    missing_ids = sorted(admin.account_id for admin in locked_admins if admin.account_id not in accounts_by_id)
+    if missing_ids:
+        extra_accounts = (
+            (
+                await session.execute(
+                    select(PlatformAccount)
+                    .where(PlatformAccount.id.in_(missing_ids))
+                    .order_by(PlatformAccount.id.asc())
+                    .with_for_update(read=True)
+                    .execution_options(populate_existing=True)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for account in extra_accounts:
+            accounts_by_id[account.id] = account
+
+    return {
+        admin.account_id: (accounts_by_id[admin.account_id], admin)
+        for admin in locked_admins
+        if admin.account_id in accounts_by_id
+    }
+
+
+def _collect_available_platform_admin_ids(
+    locked_pairs: dict[UUID, tuple[PlatformAccount, PlatformAdmin]],
+) -> set[UUID]:
+    return {
+        admin_account_id
+        for admin_account_id, (account, admin) in locked_pairs.items()
+        if is_available_platform_admin(account, admin)
+    }
+
+
+# 不注册为 AI 工具：平台管理员账号列表查询涉及平台特权人员盘点，按签定表禁止开放给 AI 智能体调用。
+async def list_platform_admins(
+    session: AsyncSession,
+    *,
+    page: int = 1,
+    page_size: int = DEFAULT_PLATFORM_ADMIN_PAGE_SIZE,
+) -> PlatformAdminListResponse:
+    """分页列出平台管理员，固定按用户名升序；page_size 超出系统上限按上限截断，页码超范围返回空列表与真实总数。"""
+    if page < 1:
+        raise ValueError("页码 page 必须大于或等于 1")
+    if page_size < 1:
+        raise ValueError("每页条数 page_size 必须大于或等于 1")
+
+    page_size_max = _get_positive_int_config(PAGE_SIZE_MAX_KEY)
+    effective_page_size = min(page_size, page_size_max)
+
+    total = int(
+        (
+            await session.execute(
+                select(func.count())
+                .select_from(PlatformAdmin)
+                .join(PlatformAccount, PlatformAccount.id == PlatformAdmin.account_id)
+            )
+        ).scalar_one()
+    )
+    offset = (page - 1) * effective_page_size
+    if total == 0 or offset >= total:
+        return PlatformAdminListResponse(
+            items=[],
+            total=total,
+            page=page,
+            page_size=effective_page_size,
+        )
+
+    rows = (
+        await session.execute(
+            select(PlatformAccount, PlatformAdmin)
+            .join(PlatformAccount, PlatformAccount.id == PlatformAdmin.account_id)
+            .order_by(PlatformAccount.username.asc(), PlatformAccount.id.asc())
+            .offset(offset)
+            .limit(effective_page_size)
+        )
+    ).all()
+    items = [_to_admin_list_item(account, admin) for account, admin in rows]
+    return PlatformAdminListResponse(
+        items=items,
+        total=total,
+        page=page,
+        page_size=effective_page_size,
+    )
+
+
+# 不注册为 AI 工具：重置平台管理员密码涉及一次性凭据签发与全量会话撤销，按签定表禁止开放给 AI 智能体调用。
+async def reset_platform_admin_password(
+    session: AsyncSession,
+    *,
+    actor_account_id: UUID,
+    target_account_id: UUID,
+) -> ResetPlatformAdminPasswordResponse:
+    """管理页重置平台管理员密码：生成一次性临时密码、置需改密、撤销目标全部活跃会话并写平台审计。"""
+    preloaded = (
+        await session.execute(
+            select(PlatformAccount, PlatformAdmin)
+            .join(PlatformAdmin, PlatformAdmin.account_id == PlatformAccount.id)
+            .where(PlatformAccount.id == target_account_id)
+        )
+    ).one_or_none()
+    if preloaded is None:
+        raise AppError(ErrorCode.NOT_FOUND, "未找到指定的平台管理员")
+
+    initial_account, _initial_admin = preloaded
+    initial_password_hash = initial_account.password_hash
+
+    # 在获取行锁之外预生成临时密码并计算 Argon2id 哈希，避免在行锁期间阻塞事件循环或拉长锁持有时间
+    temporary_password = await _generate_distinct_temporary_password(
+        initial_account.username,
+        initial_password_hash,
+    )
+    new_password_hash = await hash_password_async(temporary_password)
+
+    # 严格按全局锁顺序加锁：PlatformAccount (FOR NO KEY UPDATE) -> PlatformAdmin (FOR SHARE) -> ServerSession
+    locked_account = (
+        await session.execute(
+            select(PlatformAccount)
+            .where(PlatformAccount.id == target_account_id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    locked_admin = (
+        await session.execute(
+            select(PlatformAdmin)
+            .where(PlatformAdmin.account_id == target_account_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if locked_account is None or locked_admin is None:
+        raise AppError(ErrorCode.NOT_FOUND, "未找到指定的平台管理员")
+
+    forbid_same = bool(get_config_value(PASSWORD_FORBID_SAME_AS_CURRENT_KEY))
+    if (
+        forbid_same
+        and locked_account.password_hash != initial_password_hash
+        and await verify_password_async(temporary_password, locked_account.password_hash)
+    ):
+        temporary_password = await _generate_distinct_temporary_password(
+            locked_account.username,
+            locked_account.password_hash,
+        )
+        new_password_hash = await hash_password_async(temporary_password)
+
+    await _lock_account_active_sessions(session, locked_account.id)
+    now = datetime.now(UTC)
+    locked_account.password_hash = new_password_hash
+    locked_account.password_change_required = True
+
+    revoked_count = await revoke_account_sessions(
+        session,
+        locked_account.id,
+        reason=PLATFORM_ADMIN_PASSWORD_RESET_REASON,
+        revoked_at=now,
+    )
+    await session.flush()
+
+    await record_platform_audit(
+        session,
+        actor_type=AuditActorType.ACCOUNT,
+        actor_account_id=actor_account_id,
+        action=AuditAction.PLATFORM_ADMIN_PASSWORD_RESET,
+        target_type="platform_admin",
+        target_id=locked_account.id,
+        outcome=AuditOutcome.ALLOWED,
+        detail={
+            "revoked_session_count": revoked_count,
+            "password_change_required": True,
+            "source": "web",
+        },
+    )
+    await session.commit()
+
+    return ResetPlatformAdminPasswordResponse(temporary_password=temporary_password)
+
+
+# 不注册为 AI 工具：强制平台管理员下线属于鉴权与会话吊销安全操作，按签定表禁止开放给 AI 智能体调用。
+async def force_platform_admin_logout(
+    session: AsyncSession,
+    *,
+    actor_account_id: UUID,
+    target_account_id: UUID,
+) -> None:
+    """强制指定平台管理员下线：锁定全部管理员核对不得为 0 约束，撤销目标全部活跃会话并写平台审计。"""
+    locked_pairs = await _lock_all_platform_admins(session)
+    target_pair = locked_pairs.get(target_account_id)
+    if target_pair is None:
+        raise AppError(ErrorCode.NOT_FOUND, "未找到指定的平台管理员")
+
+    target_account, _target_admin = target_pair
+    available_admin_ids = _collect_available_platform_admin_ids(locked_pairs)
+    if target_account_id in available_admin_ids and len(available_admin_ids) <= 1:
+        await record_platform_audit(
+            session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=actor_account_id,
+            action=AuditAction.PLATFORM_ADMIN_FORCE_LOGOUT,
+            target_type="platform_admin",
+            target_id=target_account.id,
+            outcome=AuditOutcome.DENIED,
+            denied_reason=_LAST_PLATFORM_ADMIN_DENIED_REASON,
+            detail={
+                "revoked_session_count": 0,
+                "active_platform_admin_count": len(available_admin_ids),
+            },
+        )
+        await session.commit()
+        raise AppError(
+            ErrorCode.LAST_PLATFORM_ADMIN,
+            "至少需保留一名可用平台管理员，无法强制下线最后一名可用平台管理员",
+        )
+
+    await _lock_account_active_sessions(session, target_account.id)
+    now = datetime.now(UTC)
+    revoked_count = await revoke_account_sessions(
+        session,
+        target_account.id,
+        reason=PLATFORM_ADMIN_FORCE_LOGOUT_REASON,
+        revoked_at=now,
+    )
+    await session.flush()
+
+    await record_platform_audit(
+        session,
+        actor_type=AuditActorType.ACCOUNT,
+        actor_account_id=actor_account_id,
+        action=AuditAction.PLATFORM_ADMIN_FORCE_LOGOUT,
+        target_type="platform_admin",
+        target_id=target_account.id,
+        outcome=AuditOutcome.ALLOWED,
+        detail={
+            "revoked_session_count": revoked_count,
+            "active_platform_admin_count": len(available_admin_ids),
+        },
+    )
+    await session.commit()
+
+
+# 不注册为 AI 工具：启用或禁用平台管理员身份属于最高权限变更与会话吊销操作，按签定表禁止开放给 AI 智能体调用。
+async def update_platform_admin_status(
+    session: AsyncSession,
+    *,
+    actor_account_id: UUID,
+    target_account_id: UUID,
+    target_status: PlatformAdminStatus,
+) -> PlatformAdminListItem:
+    """启用或禁用平台管理员：幂等状态直接返回不写审计；禁用时强校验不得为 0 并撤销其全部 platform 会话。"""
+    locked_pairs = await _lock_all_platform_admins(session)
+    target_pair = locked_pairs.get(target_account_id)
+    if target_pair is None:
+        raise AppError(ErrorCode.NOT_FOUND, "未找到指定的平台管理员")
+
+    target_account, target_admin = target_pair
+    if target_admin.status is target_status:
+        return _to_admin_list_item(target_account, target_admin)
+
+    available_admin_ids = _collect_available_platform_admin_ids(locked_pairs)
+    previous_status = target_admin.status
+
+    if target_status is PlatformAdminStatus.DISABLED:
+        if target_account_id in available_admin_ids and len(available_admin_ids) <= 1:
+            await record_platform_audit(
+                session,
+                actor_type=AuditActorType.ACCOUNT,
+                actor_account_id=actor_account_id,
+                action=AuditAction.PLATFORM_ADMIN_STATUS_CHANGED,
+                target_type="platform_admin",
+                target_id=target_account.id,
+                outcome=AuditOutcome.DENIED,
+                denied_reason=_LAST_PLATFORM_ADMIN_DENIED_REASON,
+                detail={
+                    "from_status": previous_status.value,
+                    "to_status": target_status.value,
+                    "revoked_platform_session_count": 0,
+                    "active_platform_admin_count": len(available_admin_ids),
+                },
+            )
+            await session.commit()
+            raise AppError(
+                ErrorCode.LAST_PLATFORM_ADMIN,
+                "至少需保留一名可用平台管理员，无法禁用最后一名可用平台管理员",
+            )
+
+        now = datetime.now(UTC)
+        target_admin.status = PlatformAdminStatus.DISABLED
+        target_admin.status_changed_at = now
+        await _lock_account_active_sessions(session, target_account.id, session_type=SessionType.PLATFORM)
+        revoked_platform_count = await revoke_account_sessions(
+            session,
+            target_account.id,
+            reason=PLATFORM_ADMIN_DISABLED_REASON,
+            revoked_at=now,
+            session_type=SessionType.PLATFORM,
+        )
+        remaining_active_count = len(available_admin_ids - {target_account.id})
+        await session.flush()
+
+        await record_platform_audit(
+            session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=actor_account_id,
+            action=AuditAction.PLATFORM_ADMIN_STATUS_CHANGED,
+            target_type="platform_admin",
+            target_id=target_account.id,
+            outcome=AuditOutcome.ALLOWED,
+            detail={
+                "from_status": previous_status.value,
+                "to_status": target_status.value,
+                "revoked_platform_session_count": revoked_platform_count,
+                "active_platform_admin_count": remaining_active_count,
+            },
+        )
+        await session.commit()
+        return _to_admin_list_item(target_account, target_admin)
+
+    now = datetime.now(UTC)
+    target_admin.status = PlatformAdminStatus.ENABLED
+    target_admin.status_changed_at = now
+    new_active_ids = set(available_admin_ids)
+    if is_available_platform_admin(target_account, target_admin):
+        new_active_ids.add(target_account.id)
+    await session.flush()
+
+    await record_platform_audit(
+        session,
+        actor_type=AuditActorType.ACCOUNT,
+        actor_account_id=actor_account_id,
+        action=AuditAction.PLATFORM_ADMIN_STATUS_CHANGED,
+        target_type="platform_admin",
+        target_id=target_account.id,
+        outcome=AuditOutcome.ALLOWED,
+        detail={
+            "from_status": previous_status.value,
+            "to_status": target_status.value,
+            "revoked_platform_session_count": 0,
+            "active_platform_admin_count": len(new_active_ids),
+        },
+    )
+    await session.commit()
+    return _to_admin_list_item(target_account, target_admin)

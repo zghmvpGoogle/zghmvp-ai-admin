@@ -13,11 +13,13 @@ from app.core.request_id import RequestIdMiddleware
 from app.core.settings import AUTO_ENV_FILE, Settings, load_settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.modules.health.router import router as health_router
+from app.modules.platform.router import router as platform_router
 from app.modules.session.router import router as session_router
 from app.tenancy import dispose_all_tenant_engines, verify_platform_schema_head
 
 api_router = APIRouter(prefix="/api/v1", dependencies=[Depends(enforce_route_policy)])
 api_router.include_router(health_router)
+api_router.include_router(platform_router)
 api_router.include_router(session_router)
 
 

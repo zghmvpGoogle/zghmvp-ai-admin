@@ -1,7 +1,7 @@
 // 由 scripts/gen-msw.ts 从 backend/openapi.json 生成，禁止手改
 import type { ZodType } from 'zod'
 
-import { ChangePassword200Response, EnterPlatform200Response, GetCurrentSession200Response, GetHealth200Response, Login200Response, RefreshSession200Response } from './zod/index.zod'
+import { ChangePassword200Response, EnterPlatform200Response, GetCurrentSession200Response, GetHealth200Response, ListPlatformAdmins200Response, Login200Response, RefreshSession200Response, ResetPlatformAdminPassword200Response, UpdatePlatformAdminStatus200Response } from './zod/index.zod'
 
 export type SuccessContract = 'no-content' | ZodType
 
@@ -14,6 +14,10 @@ export interface OperationContract {
 }
 
 export const operationContracts: readonly OperationContract[] = [
+  { operationId: "forcePlatformAdminLogout", method: "POST", pathTemplate: "/api/v1/platform/admins/{account_id}/force-logout", pattern: /^\/api\/v1\/platform\/admins\/[^/]+\/force-logout$/, statuses: { 204: 'no-content' } },
+  { operationId: "resetPlatformAdminPassword", method: "POST", pathTemplate: "/api/v1/platform/admins/{account_id}/reset-password", pattern: /^\/api\/v1\/platform\/admins\/[^/]+\/reset-password$/, statuses: { 200: ResetPlatformAdminPassword200Response } },
+  { operationId: "updatePlatformAdminStatus", method: "PUT", pathTemplate: "/api/v1/platform/admins/{account_id}/status", pattern: /^\/api\/v1\/platform\/admins\/[^/]+\/status$/, statuses: { 200: UpdatePlatformAdminStatus200Response } },
+  { operationId: "listPlatformAdmins", method: "GET", pathTemplate: "/api/v1/platform/admins", pattern: /^\/api\/v1\/platform\/admins$/, statuses: { 200: ListPlatformAdmins200Response } },
   { operationId: "login", method: "POST", pathTemplate: "/api/v1/session/login", pattern: /^\/api\/v1\/session\/login$/, statuses: { 200: Login200Response } },
   { operationId: "logout", method: "POST", pathTemplate: "/api/v1/session/logout", pattern: /^\/api\/v1\/session\/logout$/, statuses: { 204: 'no-content' } },
   { operationId: "getCurrentSession", method: "GET", pathTemplate: "/api/v1/session/me", pattern: /^\/api\/v1\/session\/me$/, statuses: { 200: GetCurrentSession200Response } },

@@ -10,7 +10,7 @@ from uuid import UUID
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.platform.auth_sessions import ServerSession, SessionStatus
+from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
 
 CLI_PASSWORD_RESET_REASON: Final[str] = "cli_password_reset"
 LOGOUT_REVOKED_REASON: Final[str] = "logout"
@@ -41,8 +41,9 @@ async def revoke_account_sessions(
     reason: str,
     revoked_at: datetime | None = None,
     exclude_session_id: UUID | None = None,
+    session_type: SessionType | None = None,
 ) -> int:
-    """按账号原子撤销活跃服务端会话（可选排除单条当前会话），写入撤销原因与时间，返回本次撤销的会话数。"""
+    """按账号原子撤销活跃服务端会话（可选排除单条会话或限定会话类型），写入撤销原因与时间，返回本次撤销数。"""
     clean_reason, effective_revoked_at = _validate_revocation_args(reason, revoked_at)
 
     stmt = update(ServerSession).where(
@@ -51,6 +52,8 @@ async def revoke_account_sessions(
     )
     if exclude_session_id is not None:
         stmt = stmt.where(ServerSession.id != exclude_session_id)
+    if session_type is not None:
+        stmt = stmt.where(ServerSession.session_type == session_type)
 
     stmt = (
         stmt.values(
