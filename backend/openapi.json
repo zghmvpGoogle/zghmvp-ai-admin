@@ -1,0 +1,118 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "数据分析后台",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "健康检查",
+        "operationId": "getHealth",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthRead"
+                },
+                "example": {
+                  "status": "ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "public"
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ErrorCode": {
+        "type": "string",
+        "enum": [
+          "AUTH_REQUIRED",
+          "AUTH_TOKEN_EXPIRED",
+          "AUTH_SESSION_REVOKED",
+          "AUTH_SESSION_STALE",
+          "PASSWORD_CHANGE_REQUIRED",
+          "TENANT_SELECTION_REQUIRED",
+          "TENANT_UNAVAILABLE",
+          "TENANT_MAINTENANCE",
+          "PERMISSION_DENIED",
+          "PLAN_LIMIT_EXCEEDED",
+          "ANNOUNCEMENT_ACK_REQUIRED",
+          "AI_CONFIRMATION_INVALID",
+          "OBJECT_VERSION_CONFLICT",
+          "VALIDATION_FAILED"
+        ],
+        "title": "ErrorCode"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode",
+            "description": "稳定的机器码，前端只按它分支处理"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "中文提示，可直接展示给用户"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail",
+            "description": "附加信息，如 VALIDATION_FAILED 的 fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ErrorResponse"
+      },
+      "HealthRead": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok",
+            "title": "Status",
+            "description": "接口进程存活时为 ok"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "HealthRead"
+      },
+      "JsonValue": {}
+    }
+  }
+}

@@ -9,6 +9,7 @@
 | Node.js | 26.14.0（LTS） | `frontend/.nvmrc`、`frontend/package.json` 的 `engines` |
 | pnpm | 12.26.0 | `frontend/package.json` 的 `packageManager`（pnpm 会自动切换到该版本） |
 | Python | 3.15.2 | `backend/.python-version`、`backend/pyproject.toml` 的 `requires-python` |
+| PostgreSQL | 18 | `.github/workflows/ci.yml`（`postgres:18`）与后端架构方案技术栈总览 |
 | uv | 本机安装（核对时 0.13.9） | — |
 | 前端依赖 | 全部精确版本 | `frontend/pnpm-lock.yaml` |
 | 后端依赖 | 全部精确版本 | `backend/uv.lock` |
@@ -18,7 +19,7 @@
 - pnpm 默认只接受发布满 1 天的版本（`minimumReleaseAge`），锁文件没有任何例外条目；uv 用 `exclude-newer = "1 day"` 保持同样的口径。
 - `frontend/pnpm-workspace.yaml` 中拒绝了 `esbuild` 的安装脚本（Orval 的间接依赖，不需要它的 postinstall），也拒绝了 pnpm 自带的“依赖包提供技能”权限（`@tanstack/*`、`ai`）：TanStack 技能统一走 TanStack Intent，AI SDK 技能走下方的 `ai-sdk` 技能，避免同一份技能出现两套入口。
 
-提交前检查：根目录 `.husky/pre-commit` 先在 `frontend/` 跑 lint-staged（Prettier、ESLint、`tsc -b`），再跑 `backend/.pre-commit-config.yaml`（Ruff 检查与格式化、ty、pytest）。Husky 由 `frontend` 的 `pnpm install`（`prepare` 脚本）启用。
+提交前检查：根目录 `.husky/pre-commit` 先在 `frontend/` 跑 lint-staged（Prettier、ESLint、`tsc -b`），再跑 `backend/.pre-commit-config.yaml`（Ruff 检查与格式化、ty、pytest）。Husky 由 `frontend` 的 `pnpm install`（`prepare` 脚本）启用。合并前另由 `.github/workflows/ci.yml` 跑同样的检查，外加接口生成物漂移检查和两套迁移树检查（见 ADR 0012）。
 
 ## 四客户端支持矩阵
 

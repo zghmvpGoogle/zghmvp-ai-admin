@@ -36,6 +36,10 @@ select = [
     "E", "W", "F", "I", "B", "UP", "SIM", "C4", "RUF",
     "ANN",  # 所有函数必须有类型注解
     "PERF", "PT", "RET", "TID",
+    "TD", "FIX",  # 代码中不留 TODO/FIXME/XXX/HACK，未完成事项开 GitHub Issue
+]
+ignore = [
+    "RUF001", "RUF002", "RUF003",  # 允许中文字符串、文档字符串和注释中的全角标点
 ]
 
 [tool.ruff.lint.per-file-ignores]
