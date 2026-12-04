@@ -96,7 +96,7 @@ export const responseExamples = {
     },
     "429": {
       "code": "RATE_LIMITED",
-      "message": "登录失败次数过多，请稍后重试",
+      "message": "登录失败次数过多，已暂时锁定，请 15 分钟（900 秒）后重试",
       "detail": {
         "retry_after_seconds": 900
       }

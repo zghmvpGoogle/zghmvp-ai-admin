@@ -1,9 +1,11 @@
 """会话接口与会话核对底座集成测试（真实 PostgreSQL 18，全流程走真实登录拿令牌）。"""
 
 import asyncio
+import hashlib
 import json
 import threading
 from collections.abc import Awaitable, Callable, Iterator, Mapping
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -26,6 +28,7 @@ from app.auth.permissions import (
     PlatformSubject,
 )
 from app.auth.routes import RouteCategory, route_policy
+from app.core.config_registry import DEFAULT_LOGIN_LOCKOUT_SECONDS
 from app.core.errors import AppError, ErrorCode, ErrorResponse
 from app.core.request_id import REQUEST_ID_HEADER
 from app.core.security import hash_password
@@ -47,7 +50,7 @@ from app.db.platform.audit import (
     AuditOutcome,
     PlatformAuditLog,
 )
-from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
+from app.db.platform.auth_sessions import LoginFailureCounter, ServerSession, SessionStatus, SessionType
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.main import create_app
 from app.modules.platform.schemas import CreatedPlatformAdmin
@@ -1087,6 +1090,12 @@ def test_openapi_declares_accurate_session_auth_schemes_and_required_credentials
     login_op = schema["paths"]["/api/v1/session/login"]["post"]
     assert login_op["x-route-category"] == "public"
     assert "security" not in login_op
+    login_429_example = login_op["responses"]["429"]["content"]["application/json"]["example"]
+    assert login_429_example == {
+        "code": ErrorCode.RATE_LIMITED.value,
+        "message": session_service.format_login_rate_limited_message(DEFAULT_LOGIN_LOCKOUT_SECONDS),
+        "detail": {"retry_after_seconds": DEFAULT_LOGIN_LOCKOUT_SECONDS},
+    }
 
     me_op = schema["paths"]["/api/v1/session/me"]["get"]
     assert me_op["x-route-category"] == "limited"
@@ -3536,3 +3545,566 @@ def test_concurrent_stale_refresh_401_does_not_clear_newer_login_refresh_cookie(
         parsed_3 = parse_refresh_token(cookie_3)
         assert parsed_3 is not None
         assert parsed_3.session_id == parsed_2.session_id
+
+
+def test_login_lockout_lifecycle_with_injectable_clock_and_clear_on_success(
+    platform_db_url: str,
+    test_settings: Settings,
+) -> None:
+    """连续失败 5 次进入 15 分钟锁定：锁定期间正确密码也返 429 RATE_LIMITED，到期后登录成功并清零计数。"""
+    created = _create_admin(platform_db_url, "lockout_life")
+    raw_password = created.initial_password.get_secret_value()
+    wrong_password = f"Wrong#Lock-{uuid4().hex}"
+    signing_key = test_settings.token_signing_key.get_secret_value()
+    digest = session_service.compute_login_identifier_digest(created.username, signing_key=signing_key)
+
+    t0 = datetime(2026, 12, 4, 19, 0, 0, tzinfo=UTC)
+    clock = _MutableClock(t0)
+
+    # 大小写与首尾空白变体全部归入同一规范化计数桶
+    variants = [
+        f"  {created.username.upper()}  ",
+        created.username.lower(),
+        f"\t{created.username.swapcase()} ",
+        created.username,
+        f" {created.username.upper()}",
+    ]
+
+    with _make_clocked_client(test_settings, clock) as client:
+        for idx in range(4):
+            resp = client.post(
+                "/api/v1/session/login",
+                json={"login": variants[idx], "password": wrong_password},
+            )
+            assert resp.status_code == 401
+            assert resp.json()["code"] == ErrorCode.AUTH_INVALID_CREDENTIALS
+            counter = _run_db(platform_db_url, lambda s: s.get(LoginFailureCounter, digest))
+            assert isinstance(counter, LoginFailureCounter)
+            assert counter.failure_count == idx + 1
+            assert counter.locked_until is None
+
+        # 第 5 次输错触发锁定，直接返回 429 RATE_LIMITED 与剩余 900 秒
+        resp_5 = client.post(
+            "/api/v1/session/login",
+            json={"login": variants[4], "password": wrong_password},
+        )
+        assert resp_5.status_code == 429
+        body_5 = ErrorResponse.model_validate(resp_5.json())
+        assert body_5.code is ErrorCode.RATE_LIMITED
+        assert body_5.detail == {"retry_after_seconds": 900}
+        assert "已暂时锁定" in body_5.message
+        assert "900" in body_5.message
+        assert resp_5.headers.get("retry-after") == "900"
+        assert "set-cookie" not in resp_5.headers
+
+        locked_counter = _run_db(platform_db_url, lambda s: s.get(LoginFailureCounter, digest))
+        assert isinstance(locked_counter, LoginFailureCounter)
+        assert locked_counter.failure_count == 5
+        assert locked_counter.locked_until == t0 + timedelta(seconds=900)
+
+        # 锁定期间推进 60 秒：即便输入正确密码仍被拒 429 RATE_LIMITED，剩余 840 秒，且不建会话
+        clock.advance(timedelta(seconds=60))
+        resp_locked_correct = client.post(
+            "/api/v1/session/login",
+            json={"login": created.username, "password": raw_password},
+        )
+        assert resp_locked_correct.status_code == 429
+        body_locked = ErrorResponse.model_validate(resp_locked_correct.json())
+        assert body_locked.code is ErrorCode.RATE_LIMITED
+        assert body_locked.detail == {"retry_after_seconds": 840}
+        assert resp_locked_correct.headers.get("retry-after") == "840"
+        assert "set-cookie" not in resp_locked_correct.headers
+
+        # 不足 1 秒边界（距解封 100ms）：仍锁定，retry_after_seconds 向上取整为 1
+        clock.advance(timedelta(seconds=839, milliseconds=900))
+        resp_edge = client.post(
+            "/api/v1/session/login",
+            json={"login": created.username, "password": raw_password},
+        )
+        assert resp_edge.status_code == 429
+        assert resp_edge.json()["detail"] == {"retry_after_seconds": 1}
+        assert resp_edge.headers.get("retry-after") == "1"
+
+        async def _count_sessions(session: AsyncSession) -> int:
+            rows = (
+                (await session.execute(select(ServerSession).where(ServerSession.account_id == created.account_id)))
+                .scalars()
+                .all()
+            )
+            return len(rows)
+
+        assert _run_db(platform_db_url, _count_sessions) == 0
+
+        # 精确跨过锁定时长（+100ms 抵达 locked_until）：正确密码登录成功并清零计数行
+        clock.advance(timedelta(milliseconds=100))
+        resp_ok = client.post(
+            "/api/v1/session/login",
+            json={"login": f" {created.username.upper()} ", "password": raw_password},
+        )
+        assert resp_ok.status_code == 200
+        assert _run_db(platform_db_url, lambda s: s.get(LoginFailureCounter, digest)) is None
+
+        # 登录成功清零后再次输错 1 次不会立刻重新锁定，而是重新从 1 计数
+        resp_after_clear = client.post(
+            "/api/v1/session/login",
+            json={"login": created.username, "password": wrong_password},
+        )
+        assert resp_after_clear.status_code == 401
+        assert resp_after_clear.json()["code"] == ErrorCode.AUTH_INVALID_CREDENTIALS
+        restarted_counter = _run_db(platform_db_url, lambda s: s.get(LoginFailureCounter, digest))
+        assert isinstance(restarted_counter, LoginFailureCounter)
+        assert restarted_counter.failure_count == 1
+        assert restarted_counter.locked_until is None
+
+    # 校验进入锁定时写入恰好一条 session.login_locked 审计，锁定期间重试不重复刷审计
+    async def _fetch_locked_audits(session: AsyncSession) -> list[PlatformAuditLog]:
+        rows = (
+            (
+                await session.execute(
+                    select(PlatformAuditLog).where(
+                        PlatformAuditLog.action == AuditAction.SESSION_LOGIN_LOCKED.value,
+                        PlatformAuditLog.actor_account_id == created.account_id,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return list(rows)
+
+    locked_audits = _run_db(platform_db_url, _fetch_locked_audits)
+    assert len(locked_audits) == 1
+    audit = locked_audits[0]
+    assert audit.actor_type is AuditActorType.ACCOUNT
+    assert audit.actor_account_id == created.account_id
+    assert audit.target_type == "platform_account"
+    assert audit.target_id == str(created.account_id)
+    assert audit.outcome is AuditOutcome.DENIED
+    assert audit.denied_reason == ErrorCode.RATE_LIMITED.value
+    assert audit.detail == {
+        "account_exists": True,
+        "failure_count": 5,
+        "locked_until": (t0 + timedelta(seconds=900)).isoformat(),
+        "lock_minutes": 15,
+    }
+
+
+def test_login_lockout_expiry_restarts_count_and_window_expiry_resets_counter(
+    platform_db_url: str,
+    test_settings: Settings,
+) -> None:
+    """锁定时长过期后输错从 1 重新累计；统计窗口（15 分钟）过期后计数重置；未锁定时登录成功也清零计数。"""
+    signing_key = test_settings.token_signing_key.get_secret_value()
+
+    # 场景 A：锁定过期后继续输错 -> 从 1 重新累计，满 5 次才再次锁定
+    created_a = _create_admin(platform_db_url, "lockout_restart")
+    digest_a = session_service.compute_login_identifier_digest(created_a.username, signing_key=signing_key)
+    t0 = datetime(2026, 12, 4, 20, 0, 0, tzinfo=UTC)
+    clock_a = _MutableClock(t0)
+
+    with _make_clocked_client(test_settings, clock_a) as client:
+        for _ in range(4):
+            assert (
+                client.post(
+                    "/api/v1/session/login",
+                    json={"login": created_a.username, "password": "Wrong#Password1!"},
+                ).status_code
+                == 401
+            )
+        assert (
+            client.post(
+                "/api/v1/session/login",
+                json={"login": created_a.username, "password": "Wrong#Password1!"},
+            ).status_code
+            == 429
+        )
+
+        # 跨过 15 分钟锁定期后再次输错：开启新一轮计数（failure_count=1, locked_until=None）
+        clock_a.advance(timedelta(minutes=15))
+        t_after_lock = clock_a()
+        resp_new_1 = client.post(
+            "/api/v1/session/login",
+            json={"login": created_a.username, "password": "Wrong#Password1!"},
+        )
+        assert resp_new_1.status_code == 401
+        counter_a = _run_db(platform_db_url, lambda s: s.get(LoginFailureCounter, digest_a))
+        assert isinstance(counter_a, LoginFailureCounter)
+        assert counter_a.failure_count == 1
+        assert counter_a.first_failed_at == t_after_lock
+        assert counter_a.locked_until is None
+
+        for expected_count in (2, 3, 4):
+            resp_mid = client.post(
+                "/api/v1/session/login",
+                json={"login": created_a.username, "password": "Wrong#Password1!"},
+            )
+            assert resp_mid.status_code == 401
+            c_mid = _run_db(platform_db_url, lambda s: s.get(LoginFailureCounter, digest_a))
+            assert isinstance(c_mid, LoginFailureCounter)
+            assert c_mid.failure_count == expected_count
+            assert c_mid.locked_until is None
+
+        # 新一轮第 5 次再次触发锁定
+        resp_new_5 = client.post(
+            "/api/v1/session/login",
+            json={"login": created_a.username, "password": "Wrong#Password1!"},
+        )
+        assert resp_new_5.status_code == 429
+        assert resp_new_5.json()["detail"] == {"retry_after_seconds": 900}
+
+    # 场景 B：未锁定时跨过统计窗口（15 分钟）重置计数；未锁定时登录成功清零计数
+    created_b = _create_admin(platform_db_url, "lockout_window")
+    raw_password_b = created_b.initial_password.get_secret_value()
+    digest_b = session_service.compute_login_identifier_digest(created_b.username, signing_key=signing_key)
+    clock_b = _MutableClock(t0)
+
+    with _make_clocked_client(test_settings, clock_b) as client:
+        for _ in range(4):
+            assert (
+                client.post(
+                    "/api/v1/session/login",
+                    json={"login": created_b.username, "password": "Wrong#Password2!"},
+                ).status_code
+                == 401
+            )
+        # 跨过 15 分钟统计窗口后再次输错：重置为 1 而非触发第 5 次锁定
+        clock_b.advance(timedelta(minutes=15))
+        t_window_reset = clock_b()
+        resp_reset = client.post(
+            "/api/v1/session/login",
+            json={"login": created_b.username, "password": "Wrong#Password2!"},
+        )
+        assert resp_reset.status_code == 401
+        counter_b = _run_db(platform_db_url, lambda s: s.get(LoginFailureCounter, digest_b))
+        assert isinstance(counter_b, LoginFailureCounter)
+        assert counter_b.failure_count == 1
+        assert counter_b.first_failed_at == t_window_reset
+        assert counter_b.locked_until is None
+
+        # 再错 3 次至 4 次后，用正确密码登录成功并清零计数器
+        for _ in range(3):
+            assert (
+                client.post(
+                    "/api/v1/session/login",
+                    json={"login": created_b.username, "password": "Wrong#Password2!"},
+                ).status_code
+                == 401
+            )
+        resp_login_b = client.post(
+            "/api/v1/session/login",
+            json={"login": created_b.username, "password": raw_password_b},
+        )
+        assert resp_login_b.status_code == 200
+        assert _run_db(platform_db_url, lambda s: s.get(LoginFailureCounter, digest_b)) is None
+
+
+def test_login_lockout_unknown_account_matches_existing_and_leaks_zero_secrets(
+    platform_db_url: str,
+    test_settings: Settings,
+) -> None:
+    """不存在账号与存在账号在计数、锁定、响应体与响应头上完全一致，且全表零密码/原始登录标识泄露。"""
+    created = _create_admin(platform_db_url, "lockout_parity")
+    real_password = created.initial_password.get_secret_value()
+    wrong_password = f"SecretWrong#Pwd-{uuid4().hex}"
+    # 模拟用户把密码误填进登录标识框（含大小写与空白）
+    mistyped_unknown_login = f"Mistyped#AccountSecret-{uuid4().hex}@Example.COM"
+    signing_key = test_settings.token_signing_key.get_secret_value()
+    unknown_digest = session_service.compute_login_identifier_digest(
+        mistyped_unknown_login,
+        signing_key=signing_key,
+    )
+    plain_sha256_unknown = hashlib.sha256(mistyped_unknown_login.strip().lower().encode("utf-8")).hexdigest()
+    assert unknown_digest != plain_sha256_unknown
+
+    t0 = datetime(2026, 12, 4, 21, 0, 0, tzinfo=UTC)
+    clock = _MutableClock(t0)
+
+    with _make_clocked_client(test_settings, clock) as client:
+        for attempt in range(5):
+            existing_input = f"  {created.username.upper()}  " if attempt % 2 == 0 else created.username
+            unknown_input = f"  {mistyped_unknown_login.upper()}  " if attempt % 2 == 0 else mistyped_unknown_login
+
+            resp_existing = client.post(
+                "/api/v1/session/login",
+                json={"login": existing_input, "password": wrong_password},
+            )
+            resp_unknown = client.post(
+                "/api/v1/session/login",
+                json={"login": unknown_input, "password": wrong_password},
+            )
+            expected_status = 429 if attempt == 4 else 401
+            assert resp_existing.status_code == expected_status
+            assert resp_unknown.status_code == expected_status
+            assert resp_unknown.json() == resp_existing.json()
+            assert resp_unknown.headers.get("retry-after") == resp_existing.headers.get("retry-after")
+
+        # 锁定期间推进 120 秒：不存在账号与存在账号响应完全一致
+        clock.advance(timedelta(seconds=120))
+        resp_existing_locked = client.post(
+            "/api/v1/session/login",
+            json={"login": created.username, "password": real_password},
+        )
+        resp_unknown_locked = client.post(
+            "/api/v1/session/login",
+            json={"login": mistyped_unknown_login.lower(), "password": wrong_password},
+        )
+        assert resp_existing_locked.status_code == 429
+        assert resp_unknown_locked.status_code == 429
+        assert resp_unknown_locked.json() == resp_existing_locked.json()
+        assert resp_unknown_locked.json()["detail"] == {"retry_after_seconds": 780}
+        assert resp_unknown_locked.headers.get("retry-after") == "780"
+
+        # 锁定期满后不存在账号再次输错从 1 重新计数
+        clock.advance(timedelta(seconds=780))
+        resp_unknown_after = client.post(
+            "/api/v1/session/login",
+            json={"login": mistyped_unknown_login, "password": wrong_password},
+        )
+        assert resp_unknown_after.status_code == 401
+        counter_unknown = _run_db(platform_db_url, lambda s: s.get(LoginFailureCounter, unknown_digest))
+        assert isinstance(counter_unknown, LoginFailureCounter)
+        assert counter_unknown.failure_count == 1
+        assert counter_unknown.locked_until is None
+
+    # 审计归因校验 + 全审计表与失败计数表明文泄露扫描
+    async def _inspect_audits_and_counters(
+        session: AsyncSession,
+    ) -> tuple[list[PlatformAuditLog], list[LoginFailureCounter]]:
+        audits = list((await session.execute(select(PlatformAuditLog))).scalars().all())
+        counters = list((await session.execute(select(LoginFailureCounter))).scalars().all())
+        return audits, counters
+
+    all_audits, all_counters = _run_db(platform_db_url, _inspect_audits_and_counters)
+    unknown_lock_audits = [
+        row
+        for row in all_audits
+        if row.action == AuditAction.SESSION_LOGIN_LOCKED.value
+        and row.actor_account_id is None
+        and row.detail.get("account_exists") is False
+        and row.detail.get("locked_until") == (t0 + timedelta(seconds=900)).isoformat()
+    ]
+    assert len(unknown_lock_audits) == 1
+    unknown_audit = unknown_lock_audits[0]
+    assert unknown_audit.target_type == "login_identifier"
+    assert unknown_audit.target_id is None
+    assert unknown_audit.outcome is AuditOutcome.DENIED
+    assert unknown_audit.denied_reason == ErrorCode.RATE_LIMITED.value
+    assert unknown_audit.detail["failure_count"] == 5
+    assert unknown_audit.detail["lock_minutes"] == 15
+
+    serialized_audits = json.dumps(
+        [
+            {
+                "actor_description": row.actor_description,
+                "action": row.action,
+                "target_type": row.target_type,
+                "target_id": row.target_id,
+                "denied_reason": row.denied_reason,
+                "reason": row.reason,
+                "detail": row.detail,
+            }
+            for row in all_audits
+        ],
+        ensure_ascii=False,
+    )
+    serialized_counters = json.dumps(
+        [
+            {
+                "digest": row.login_identifier_digest,
+                "failure_count": row.failure_count,
+            }
+            for row in all_counters
+        ],
+        ensure_ascii=False,
+    )
+    combined_dump = f"{serialized_audits}\n{serialized_counters}"
+    for secret_str in (
+        real_password,
+        wrong_password,
+        mistyped_unknown_login,
+        mistyped_unknown_login.strip().lower(),
+        plain_sha256_unknown,
+    ):
+        assert secret_str not in combined_dump
+
+
+def test_concurrent_failed_logins_do_not_lose_counts_and_lock_atomically_once(
+    platform_db_url: str,
+    test_settings: Settings,
+) -> None:
+    """真实 PG 18 多连接并发错误登录：计数严格等于失败次数无丢失、跨阈值仅写一条锁定审计且无死锁无 500。"""
+    signing_key = test_settings.token_signing_key.get_secret_value()
+    t0 = datetime(2026, 12, 4, 22, 0, 0, tzinfo=UTC)
+    clock = _MutableClock(t0)
+
+    # 场景 A：4 个独立并发连接同时对同一账号发起错误登录 -> 计数严格等于 4，再发第 5 次触发锁定
+    created_a = _create_admin(platform_db_url, "conc_fail4")
+    digest_a = session_service.compute_login_identifier_digest(created_a.username, signing_key=signing_key)
+    barrier_4 = threading.Barrier(4)
+    results_4: list[tuple[int, str | None]] = []
+    results_lock_4 = threading.Lock()
+
+    with ExitStack() as stack:
+        clients_4 = [stack.enter_context(_make_clocked_client(test_settings, clock)) for _ in range(4)]
+
+        def _worker_4(c: TestClient) -> None:
+            barrier_4.wait(timeout=10.0)
+            resp = c.post(
+                "/api/v1/session/login",
+                json={"login": created_a.username, "password": "Concurrent#Wrong1!"},
+            )
+            with results_lock_4:
+                results_4.append((resp.status_code, resp.json().get("code")))
+
+        threads_4 = [threading.Thread(target=_worker_4, args=(c,), daemon=True) for c in clients_4]
+        for t in threads_4:
+            t.start()
+        for t in threads_4:
+            t.join(timeout=15.0)
+
+        assert len(results_4) == 4
+        assert all(status == 401 and code == ErrorCode.AUTH_INVALID_CREDENTIALS for status, code in results_4)
+
+        counter_a = _run_db(platform_db_url, lambda s: s.get(LoginFailureCounter, digest_a))
+        assert isinstance(counter_a, LoginFailureCounter)
+        assert counter_a.failure_count == 4
+        assert counter_a.locked_until is None
+
+        # 第 5 次立即触发锁定
+        resp_5 = clients_4[0].post(
+            "/api/v1/session/login",
+            json={"login": created_a.username, "password": "Concurrent#Wrong1!"},
+        )
+        assert resp_5.status_code == 429
+        assert resp_5.json()["code"] == ErrorCode.RATE_LIMITED
+        assert resp_5.json()["detail"] == {"retry_after_seconds": 900}
+
+    counter_a_locked = _run_db(platform_db_url, lambda s: s.get(LoginFailureCounter, digest_a))
+    assert isinstance(counter_a_locked, LoginFailureCounter)
+    assert counter_a_locked.failure_count == 5
+    assert counter_a_locked.locked_until == t0 + timedelta(seconds=900)
+
+    # 场景 B：7 个独立并发连接同时对同一账号发起错误登录（跨越 5 次阈值）-> 精确 4 次 401、3 次 429、仅 1 条锁定审计
+    created_b = _create_admin(platform_db_url, "conc_fail7")
+    digest_b = session_service.compute_login_identifier_digest(created_b.username, signing_key=signing_key)
+    barrier_7 = threading.Barrier(7)
+    results_7: list[tuple[int, str | None]] = []
+    results_lock_7 = threading.Lock()
+
+    with ExitStack() as stack:
+        clients_7 = [stack.enter_context(_make_clocked_client(test_settings, clock)) for _ in range(7)]
+
+        def _worker_7(c: TestClient) -> None:
+            barrier_7.wait(timeout=10.0)
+            resp = c.post(
+                "/api/v1/session/login",
+                json={"login": created_b.username, "password": "Concurrent#Wrong2!"},
+            )
+            with results_lock_7:
+                results_7.append((resp.status_code, resp.json().get("code")))
+
+        threads_7 = [threading.Thread(target=_worker_7, args=(c,), daemon=True) for c in clients_7]
+        for t in threads_7:
+            t.start()
+        for t in threads_7:
+            t.join(timeout=20.0)
+
+    assert len(results_7) == 7
+    status_counts = {
+        401: sum(1 for status, code in results_7 if status == 401 and code == ErrorCode.AUTH_INVALID_CREDENTIALS),
+        429: sum(1 for status, code in results_7 if status == 429 and code == ErrorCode.RATE_LIMITED),
+    }
+    assert status_counts == {401: 4, 429: 3}
+
+    counter_b = _run_db(platform_db_url, lambda s: s.get(LoginFailureCounter, digest_b))
+    assert isinstance(counter_b, LoginFailureCounter)
+    assert counter_b.failure_count == 5
+    assert counter_b.locked_until == t0 + timedelta(seconds=900)
+
+    async def _count_locked_audits_for(session: AsyncSession) -> int:
+        rows = (
+            (
+                await session.execute(
+                    select(PlatformAuditLog).where(
+                        PlatformAuditLog.action == AuditAction.SESSION_LOGIN_LOCKED.value,
+                        PlatformAuditLog.actor_account_id == created_b.account_id,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return len(rows)
+
+    assert _run_db(platform_db_url, _count_locked_audits_for) == 1
+
+
+def test_concurrent_correct_login_is_rejected_if_lockout_commits_before_counter_lock(
+    platform_db_url: str,
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """并发防线：正确密码在验密完成后、获取失败计数行锁前若被并发第 5 次输错锁定，必须被拒 429 且不得建会话。"""
+    created = _create_admin(platform_db_url, "conc_lock_race")
+    raw_password = created.initial_password.get_secret_value()
+    signing_key = test_settings.token_signing_key.get_secret_value()
+    digest = session_service.compute_login_identifier_digest(created.username, signing_key=signing_key)
+    t0 = datetime(2026, 12, 4, 23, 0, 0, tzinfo=UTC)
+    clock = _MutableClock(t0)
+
+    with (
+        _make_clocked_client(test_settings, clock) as client_ok,
+        _make_clocked_client(test_settings, clock) as client_fail,
+    ):
+        for _ in range(4):
+            assert (
+                client_fail.post(
+                    "/api/v1/session/login",
+                    json={"login": created.username, "password": "Wrong#BeforeRace1!"},
+                ).status_code
+                == 401
+            )
+
+        original_verify = session_service.verify_password_async
+        injected = False
+
+        async def _verify_with_concurrent_5th_failure(password: str, password_hash: str) -> bool:
+            nonlocal injected
+            ok = await original_verify(password, password_hash)
+            if ok and not injected:
+                injected = True
+                # 模拟正确密码刚通过 Argon2id、尚未锁 login_failure_counters 时，另一连接完成第 5 次输错并锁定
+                race_resp = await asyncio.to_thread(
+                    client_fail.post,
+                    "/api/v1/session/login",
+                    json={"login": created.username, "password": "Wrong#TriggerLock5!"},
+                )
+                assert race_resp.status_code == 429
+            return ok
+
+        monkeypatch.setattr(session_service, "verify_password_async", _verify_with_concurrent_5th_failure)
+
+        resp_ok = client_ok.post(
+            "/api/v1/session/login",
+            json={"login": created.username, "password": raw_password},
+        )
+        assert injected is True
+        assert resp_ok.status_code == 429
+        assert resp_ok.json()["code"] == ErrorCode.RATE_LIMITED
+        assert resp_ok.json()["detail"] == {"retry_after_seconds": 900}
+        assert "set-cookie" not in resp_ok.headers
+
+    async def _inspect(session: AsyncSession) -> tuple[LoginFailureCounter | None, int]:
+        counter = await session.get(LoginFailureCounter, digest)
+        sessions = (
+            (await session.execute(select(ServerSession).where(ServerSession.account_id == created.account_id)))
+            .scalars()
+            .all()
+        )
+        return counter, len(sessions)
+
+    counter_after, session_count = _run_db(platform_db_url, _inspect)
+    assert isinstance(counter_after, LoginFailureCounter)
+    assert counter_after.failure_count == 5
+    assert counter_after.locked_until == t0 + timedelta(seconds=900)
+    assert session_count == 0
