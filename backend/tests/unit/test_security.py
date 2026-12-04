@@ -144,3 +144,42 @@ def test_generate_temporary_password_always_satisfies_policy_and_is_random() -> 
         validate_password_policy(pwd, username="admin_ops")
         assert 10 <= len(pwd) <= 128
         assert "admin_ops" not in pwd.lower()
+
+
+def test_dummy_verify_uses_precomputed_hash_with_zero_hash_ops_on_cold_start_and_concurrent_batch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.core.security as security_mod
+
+    # 模块初始化时预备的假哈希与默认参数完全一致
+    assert check_needs_rehash(security_mod._DEFAULT_DUMMY_PASSWORD_HASH) is False
+
+    counts = {"hash": 0, "verify": 0}
+    orig_hash = argon2.PasswordHasher.hash
+    orig_verify = argon2.PasswordHasher.verify
+
+    def _spy_hash(self: argon2.PasswordHasher, password: str | bytes, *, salt: bytes | None = None) -> str:
+        counts["hash"] += 1
+        return orig_hash(self, password, salt=salt)
+
+    def _spy_verify(self: argon2.PasswordHasher, hash: str | bytes, password: str | bytes) -> bool:
+        counts["verify"] += 1
+        return orig_verify(self, hash, password)
+
+    monkeypatch.setattr(argon2.PasswordHasher, "hash", _spy_hash)
+    monkeypatch.setattr(argon2.PasswordHasher, "verify", _spy_verify)
+
+    # 1. 冷启动首个不存在账号校验：仅执行 1 次 verify、0 次 hash
+    assert verify_dummy_password("cold-start-attempt") is False
+    assert counts == {"hash": 0, "verify": 1}
+
+    # 2. 并发首批不存在账号校验：每路仅执行 1 次 verify、总计 0 次 hash
+    counts["hash"] = 0
+    counts["verify"] = 0
+
+    async def _concurrent_batch() -> list[bool]:
+        return list(await asyncio.gather(*(verify_dummy_password_async(f"guess-{idx}") for idx in range(5))))
+
+    results = asyncio.run(_concurrent_batch())
+    assert results == [False] * 5
+    assert counts == {"hash": 0, "verify": 5}

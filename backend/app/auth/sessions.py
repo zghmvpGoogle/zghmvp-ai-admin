@@ -1,4 +1,7 @@
-"""服务端会话撤销底座：供服务器命令、平台管理与改密流程共用。"""
+"""服务端会话撤销底座：供服务器命令、平台管理与改密流程共用。
+
+不注册为 AI 工具：会话撤销属于鉴权与账号安全操作，严禁开放给 AI 智能体调用。
+"""
 
 from datetime import UTC, datetime
 from typing import Final
@@ -13,6 +16,7 @@ CLI_PASSWORD_RESET_REASON: Final[str] = "cli_password_reset"
 _MAX_REVOKED_REASON_LENGTH: Final[int] = 128
 
 
+# 不注册为 AI 工具：鉴权与会话安全操作（撤销服务端会话）严禁开放给 AI 智能体调用。
 async def revoke_account_sessions(
     session: AsyncSession,
     account_id: UUID,

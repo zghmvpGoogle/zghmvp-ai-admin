@@ -7,14 +7,16 @@
 import re
 from typing import Final
 
+from psycopg import errors as psycopg_errors
 from pydantic import JsonValue, SecretStr
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.sessions import CLI_PASSWORD_RESET_REASON, revoke_account_sessions
+from app.core.config_registry import PASSWORD_FORBID_SAME_AS_CURRENT_KEY, get_config_value
 from app.core.errors import AppError, ErrorCode
-from app.core.security import generate_temporary_password, hash_password_async
+from app.core.security import generate_temporary_password, hash_password_async, verify_password_async
 from app.db.platform.accounts import (
     PlatformAccount,
     PlatformAccountStatus,
@@ -33,12 +35,14 @@ from app.modules.platform.schemas import CreatedPlatformAdmin, ResetPlatformAdmi
 _USERNAME_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 _EMAIL_LOCAL_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$")
 _DOMAIN_LABEL_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
-_TLD_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z]{2,}$")
+_TLD_RE: Final[re.Pattern[str]] = re.compile(r"^(?:[a-z]{2,}|xn--[a-z0-9][a-z0-9-]*[a-z0-9])$")
 _MAX_DISPLAY_NAME_LENGTH: Final[int] = 100
 _MAX_EMAIL_LENGTH: Final[int] = 320
 _MAX_EMAIL_LOCAL_LENGTH: Final[int] = 64
 _MAX_EMAIL_DOMAIN_LENGTH: Final[int] = 255
 _MAX_AUDIT_REASON_LENGTH: Final[int] = 500
+_MAX_ACTOR_DESCRIPTION_LENGTH: Final[int] = 255
+_MAX_TEMP_PASSWORD_RETRIES: Final[int] = 16
 
 
 def _field_error(field: str, code: str, message: str) -> dict[str, JsonValue]:
@@ -163,15 +167,17 @@ def _validate_create_inputs(username: str, display_name: str, email: str) -> tup
 
 
 def _map_unique_integrity_error(exc: IntegrityError, username: str, email: str) -> AppError | None:
-    constraint_name = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
-    raw_msg = str(exc.orig) if exc.orig is not None else str(exc)
-    if constraint_name == "uq_platform_accounts_username_lower" or "uq_platform_accounts_username_lower" in raw_msg:
+    orig = exc.orig
+    if not isinstance(orig, psycopg_errors.UniqueViolation):
+        return None
+    constraint_name = orig.diag.constraint_name
+    if constraint_name == "uq_platform_accounts_username_lower":
         return AppError(
             ErrorCode.VALIDATION_FAILED,
             f"用户名「{username}」已存在（不区分大小写）",
             detail={"fields": [_field_error("username", "duplicate_username", "用户名已存在（不区分大小写）")]},
         )
-    if constraint_name == "uq_platform_accounts_email_lower" or "uq_platform_accounts_email_lower" in raw_msg:
+    if constraint_name == "uq_platform_accounts_email_lower":
         return AppError(
             ErrorCode.VALIDATION_FAILED,
             f"邮箱「{email}」已存在",
@@ -194,6 +200,10 @@ async def create_platform_admin(
     clean_os_user = os_user.strip()
     if not clean_os_user:
         raise ValueError("操作系统用户（os_user）不能为空")
+    if len(f"os_user={clean_os_user}") > _MAX_ACTOR_DESCRIPTION_LENGTH:
+        raise ValueError(
+            f"操作系统用户（os_user）过长，拼接审计执行者说明后不能超过 {_MAX_ACTOR_DESCRIPTION_LENGTH} 个字符"
+        )
 
     clean_username, clean_display_name, clean_email = _validate_create_inputs(username, display_name, email)
 
@@ -292,6 +302,10 @@ async def reset_platform_admin_password_cli(
     clean_os_user = os_user.strip()
     if not clean_os_user:
         raise ValueError("操作系统用户（os_user）不能为空")
+    if len(f"os_user={clean_os_user}") > _MAX_ACTOR_DESCRIPTION_LENGTH:
+        raise ValueError(
+            f"操作系统用户（os_user）过长，拼接审计执行者说明后不能超过 {_MAX_ACTOR_DESCRIPTION_LENGTH} 个字符"
+        )
 
     clean_identifier = account_identifier.strip()
     clean_operator = operator.strip()
@@ -302,6 +316,16 @@ async def reset_platform_admin_password_cli(
         fields.append(_field_error("account", "account_required", "账号（用户名或邮箱）不能为空"))
     if not clean_operator:
         fields.append(_field_error("operator", "operator_required", "执行人（--operator）不能为空"))
+    elif len(f"os_user={clean_os_user}, operator={clean_operator}") > _MAX_ACTOR_DESCRIPTION_LENGTH:
+        max_operator_len = max(0, _MAX_ACTOR_DESCRIPTION_LENGTH - len(f"os_user={clean_os_user}, operator="))
+        fields.append(
+            _field_error(
+                "operator",
+                "operator_too_long",
+                f"执行人（--operator）过长，拼接审计执行者说明后不能超过 {_MAX_ACTOR_DESCRIPTION_LENGTH} 个字符"
+                f"（当前系统用户下最多 {max_operator_len} 个字符）",
+            )
+        )
     if not clean_reason:
         fields.append(_field_error("reason", "reason_required", "重置原因（--reason）不能为空"))
     elif len(clean_reason) > _MAX_AUDIT_REASON_LENGTH:
@@ -336,7 +360,17 @@ async def reset_platform_admin_password_cli(
     if admin is None:
         raise AppError(ErrorCode.NOT_FOUND, f"账号「{account.username}」不具备平台管理员身份")
 
-    temporary_password = generate_temporary_password(username=account.username)
+    forbid_same = bool(get_config_value(PASSWORD_FORBID_SAME_AS_CURRENT_KEY))
+    temporary_password: str | None = None
+    for _ in range(_MAX_TEMP_PASSWORD_RETRIES):
+        candidate = generate_temporary_password(username=account.username)
+        if forbid_same and await verify_password_async(candidate, account.password_hash):
+            continue
+        temporary_password = candidate
+        break
+    if temporary_password is None:
+        raise RuntimeError("未能生成与当前密码不同的临时密码，请重试")
+
     account.password_hash = await hash_password_async(temporary_password)
     account.password_change_required = True
 

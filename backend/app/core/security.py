@@ -29,6 +29,8 @@ _DEFAULT_PASSWORD_HASHER: Final[PasswordHasher] = PasswordHasher(
     salt_len=16,
     type=argon2.Type.ID,
 )
+# 模块初始化阶段即预备与默认 Argon2id 参数完全一致的假哈希，消除冷启动与并发首批请求的 hash+verify 双倍耗时
+_DEFAULT_DUMMY_PASSWORD_HASH: Final[str] = _DEFAULT_PASSWORD_HASHER.hash(secrets.token_urlsafe(32))
 
 # 去除易混淆字形（0/O、1/l/I）与需转义引号的 ASCII 字符集，便于线下安全交接同时保持高熵
 _UPPER_POOL: Final[str] = "ABCDEFGHJKLMNPQRSTUVWXYZ"
@@ -85,10 +87,17 @@ def check_needs_rehash(password_hash: str, *, hasher: PasswordHasher | None = No
     return bool(_resolve_hasher(hasher).check_needs_rehash(password_hash))
 
 
-def verify_dummy_password(password: str, *, hasher: PasswordHasher | None = None) -> bool:
-    """账号不存在时执行等价耗时的 Argon2id 假校验，防止通过响应耗时枚举账号；恒返回 False。"""
-    resolved = _resolve_hasher(hasher)
-    dummy_hash = _cached_dummy_hash(
+def _dummy_hash_for_hasher(resolved: PasswordHasher) -> str:
+    if resolved is _DEFAULT_PASSWORD_HASHER or (
+        resolved.type == _DEFAULT_PASSWORD_HASHER.type
+        and resolved.time_cost == _DEFAULT_PASSWORD_HASHER.time_cost
+        and resolved.memory_cost == _DEFAULT_PASSWORD_HASHER.memory_cost
+        and resolved.parallelism == _DEFAULT_PASSWORD_HASHER.parallelism
+        and resolved.hash_len == _DEFAULT_PASSWORD_HASHER.hash_len
+        and resolved.salt_len == _DEFAULT_PASSWORD_HASHER.salt_len
+    ):
+        return _DEFAULT_DUMMY_PASSWORD_HASH
+    return _cached_dummy_hash(
         resolved.type,
         resolved.time_cost,
         resolved.memory_cost,
@@ -96,6 +105,12 @@ def verify_dummy_password(password: str, *, hasher: PasswordHasher | None = None
         resolved.hash_len,
         resolved.salt_len,
     )
+
+
+def verify_dummy_password(password: str, *, hasher: PasswordHasher | None = None) -> bool:
+    """账号不存在时执行等价耗时的 Argon2id 假校验，防止通过响应耗时枚举账号；恒返回 False。"""
+    resolved = _resolve_hasher(hasher)
+    dummy_hash = _dummy_hash_for_hasher(resolved)
     verify_password(password, dummy_hash, hasher=resolved)
     return False
 

@@ -1,11 +1,11 @@
 """服务器命令与平台管理员账号服务端到端测试（真实 PostgreSQL 18）。"""
 
 import asyncio
-import getpass
 import io
 import json
 import logging
 import os
+import pwd
 import re
 import secrets
 import subprocess
@@ -15,10 +15,11 @@ from pathlib import Path
 
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 
 from app.auth.sessions import CLI_PASSWORD_RESET_REASON
 from app.cli import main as cli_main
+from app.core.errors import AppError, ErrorCode
 from app.core.security import hash_password, validate_password_policy, verify_password
 from app.core.settings import AppEnv, Settings
 from app.db.platform.accounts import (
@@ -30,10 +31,15 @@ from app.db.platform.accounts import (
 from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, PlatformAuditLog
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
+from app.modules.platform import service as platform_service
 from tests.conftest import temporary_platform_database
 
 _INITIAL_PWD_RE = re.compile(r"初始密码（仅显示一次，首次登录必须修改）：(\S+)")
 _TEMP_PWD_RE = re.compile(r"临时密码（仅显示一次，下次登录必须修改）：(\S+)")
+
+
+def _real_os_user() -> str:
+    return pwd.getpwuid(os.getuid()).pw_name
 
 
 def _make_settings(db_url: str) -> Settings:
@@ -77,7 +83,7 @@ def test_create_platform_admin_cli_e2e_on_clean_db_and_repeat_create(
 ) -> None:
     with temporary_platform_database(platform_admin_url) as (_db_name, db_url):
         settings = _make_settings(db_url)
-        expected_os_user = getpass.getuser()
+        expected_os_user = _real_os_user()
 
         # 1. 干净库上创建首个平台管理员
         stdout_1, stderr_1 = io.StringIO(), io.StringIO()
@@ -310,8 +316,9 @@ def test_create_platform_admin_cli_validation_and_duplicate_errors(platform_admi
             stdout=out_pwd_arg,
             stderr=err_pwd_arg,
         )
-        assert code_pwd_arg != 0
+        assert code_pwd_arg == 2
         assert "不支持的命令行参数" in err_pwd_arg.getvalue()
+        assert "Plain#Pass123" not in err_pwd_arg.getvalue()
 
 
 def test_reset_platform_admin_password_cli_e2e_revokes_sessions_and_audits_without_plaintext(
@@ -320,7 +327,7 @@ def test_reset_platform_admin_password_cli_e2e_revokes_sessions_and_audits_witho
 ) -> None:
     with temporary_platform_database(platform_admin_url) as (_db_name, db_url):
         settings = _make_settings(db_url)
-        expected_os_user = getpass.getuser()
+        expected_os_user = _real_os_user()
 
         # 1. 创建平台管理员，并准备一个普通非管理员账号 + 两条活跃会话
         create_out, create_err = io.StringIO(), io.StringIO()
@@ -597,8 +604,511 @@ def test_cli_module_subprocess_entrypoint_prints_password_once_and_leaks_nothing
         assert proc.returncode == 0
         match = _INITIAL_PWD_RE.search(proc.stdout)
         assert match is not None
-        pwd = match.group(1)
-        assert proc.stdout.count(pwd) == 1
+        pwd_val = match.group(1)
+        assert proc.stdout.count(pwd_val) == 1
         # 真实 JSON 日志写入 stderr，确认日志中绝不出现密码明文
-        assert pwd not in proc.stderr
-        asyncio.run(_assert_no_plaintext_in_all_audit_rows(db_url, [pwd]))
+        assert pwd_val not in proc.stderr
+        asyncio.run(_assert_no_plaintext_in_all_audit_rows(db_url, [pwd_val]))
+
+
+def test_cli_never_echoes_unrecognized_args_option_values_or_invalid_subcommand(
+    platform_admin_url: str,
+) -> None:
+    with temporary_platform_database(platform_admin_url) as (_db_name, db_url):
+        settings = _make_settings(db_url)
+        cases = [
+            (
+                [
+                    "create-platform-admin",
+                    "--username",
+                    "canary_a",
+                    "--display-name",
+                    "哨兵测试A",
+                    "--email",
+                    "canary_a@example.com",
+                    "--password",
+                    "CANARY_SECRET_SPACE_987",
+                ],
+                "CANARY_SECRET_SPACE_987",
+            ),
+            (
+                [
+                    "create-platform-admin",
+                    "--username",
+                    "canary_b",
+                    "--display-name",
+                    "哨兵测试B",
+                    "--email",
+                    "canary_b@example.com",
+                    "--password=CANARY_SECRET_EQ_654",
+                ],
+                "CANARY_SECRET_EQ_654",
+            ),
+            (
+                ["CANARY_SUBCMD_321"],
+                "CANARY_SUBCMD_321",
+            ),
+        ]
+        for argv, canary in cases:
+            out_buf, err_buf = io.StringIO(), io.StringIO()
+            code = cli_main(argv, settings=settings, stdout=out_buf, stderr=err_buf)
+            assert code == 2
+            assert out_buf.getvalue() == ""
+            assert canary not in out_buf.getvalue()
+            assert canary not in err_buf.getvalue()
+            assert "参数错误：" in err_buf.getvalue()
+
+        # 确认无任何数据库副作用
+        async def _assert_db_clean() -> None:
+            engine = create_platform_engine(db_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as session:
+                    account_count = (await session.execute(select(func.count(PlatformAccount.id)))).scalar_one()
+                    audit_count = (await session.execute(select(func.count(PlatformAuditLog.id)))).scalar_one()
+                    assert account_count == 0
+                    assert audit_count == 0
+            finally:
+                await engine.dispose()
+
+        asyncio.run(_assert_db_clean())
+
+
+def test_cli_resolves_real_os_uid_ignoring_spoofed_env_vars(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_user = _real_os_user()
+    spoofed_user = f"spoofed_{real_user}_fake"
+    for env_key in ("USER", "LOGNAME", "LNAME", "USERNAME"):
+        monkeypatch.setenv(env_key, spoofed_user)
+
+    with temporary_platform_database(platform_admin_url) as (_db_name, db_url):
+        settings = _make_settings(db_url)
+        c_out, c_err = io.StringIO(), io.StringIO()
+        assert (
+            cli_main(
+                [
+                    "create-platform-admin",
+                    "--username",
+                    "uid_admin",
+                    "--display-name",
+                    "UID校验管理员",
+                    "--email",
+                    "uid@example.com",
+                ],
+                settings=settings,
+                stdout=c_out,
+                stderr=c_err,
+            )
+            == 0
+        )
+
+        r_out, r_err = io.StringIO(), io.StringIO()
+        assert (
+            cli_main(
+                [
+                    "reset-platform-admin-password",
+                    "--account",
+                    "uid_admin",
+                    "--operator",
+                    "运维王五",
+                    "--reason",
+                    "核验真实进程UID",
+                ],
+                settings=settings,
+                stdout=r_out,
+                stderr=r_err,
+            )
+            == 0
+        )
+
+        async def _verify_real_uid_audits() -> None:
+            engine = create_platform_engine(db_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as session:
+                    audits = (
+                        (await session.execute(select(PlatformAuditLog).order_by(PlatformAuditLog.occurred_at)))
+                        .scalars()
+                        .all()
+                    )
+                    assert len(audits) == 2
+                    created_audit, reset_audit = audits
+                    assert created_audit.detail["os_user"] == real_user
+                    assert created_audit.actor_description == f"os_user={real_user}"
+                    assert reset_audit.detail["os_user"] == real_user
+                    assert reset_audit.actor_description == f"os_user={real_user}, operator=运维王五"
+                    for row in audits:
+                        assert spoofed_user not in (row.actor_description or "")
+                        assert row.detail.get("os_user") != spoofed_user
+            finally:
+                await engine.dispose()
+
+        asyncio.run(_verify_real_uid_audits())
+
+
+def test_reset_password_skips_candidate_matching_old_hash_and_fails_safely_on_exhaustion(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with temporary_platform_database(platform_admin_url) as (_db_name, db_url):
+
+        async def _scenario() -> None:
+            engine = create_platform_engine(db_url)
+            factory = create_platform_session_factory(engine)
+            now = datetime.now(UTC)
+            try:
+                async with factory() as session:
+                    created = await platform_service.create_platform_admin(
+                        session,
+                        username="reuse_admin",
+                        display_name="防复用测试",
+                        email="reuse@example.com",
+                        os_user=_real_os_user(),
+                    )
+                old_pwd = created.initial_password.get_secret_value()
+                new_pwd = "Fresh#Temp2026!"
+
+                # 1. 首个候选与旧密码相同，第二个不同 → 跳过首个并提交第二个
+                candidates = iter([old_pwd, new_pwd])
+                monkeypatch.setattr(
+                    platform_service,
+                    "generate_temporary_password",
+                    lambda *, username=None, length=None: next(candidates),
+                )
+                async with factory() as session:
+                    reset = await platform_service.reset_platform_admin_password_cli(
+                        session,
+                        account_identifier="reuse_admin",
+                        operator="运维张三",
+                        reason="防同密回归测试",
+                        os_user=_real_os_user(),
+                    )
+                assert reset.temporary_password.get_secret_value() == new_pwd
+
+                async with factory() as session:
+                    acc = await session.get(PlatformAccount, created.account_id)
+                    assert acc is not None
+                    assert verify_password(new_pwd, acc.password_hash) is True
+                    assert verify_password(old_pwd, acc.password_hash) is False
+
+                    # 准备活跃会话与已改密状态，验证耗尽重试时不改动任何库状态
+                    acc.password_change_required = False
+                    saved_hash = acc.password_hash
+                    active_sess = ServerSession(
+                        account_id=acc.id,
+                        session_type=SessionType.PLATFORM,
+                        session_version=1,
+                        status=SessionStatus.ACTIVE,
+                        refresh_token_hash="c" * 64,
+                        idle_expires_at=now + timedelta(hours=8),
+                        absolute_expires_at=now + timedelta(days=7),
+                    )
+                    session.add(active_sess)
+                    await session.commit()
+                    sess_id = active_sess.id
+                    before_audits = (await session.execute(select(func.count(PlatformAuditLog.id)))).scalar_one()
+
+                # 2. 候选始终等于当前密码 → 超出重试上限报错且不改库
+                monkeypatch.setattr(
+                    platform_service,
+                    "generate_temporary_password",
+                    lambda *, username=None, length=None: new_pwd,
+                )
+                async with factory() as session:
+                    with pytest.raises(RuntimeError, match="未能生成与当前密码不同的临时密码"):
+                        await platform_service.reset_platform_admin_password_cli(
+                            session,
+                            account_identifier="reuse_admin",
+                            operator="运维张三",
+                            reason="耗尽重试保护测试",
+                            os_user=_real_os_user(),
+                        )
+
+                async with factory() as session:
+                    acc_after = await session.get(PlatformAccount, created.account_id)
+                    sess_after = await session.get(ServerSession, sess_id)
+                    after_audits = (await session.execute(select(func.count(PlatformAuditLog.id)))).scalar_one()
+                    assert acc_after is not None
+                    assert acc_after.password_hash == saved_hash
+                    assert acc_after.password_change_required is False
+                    assert sess_after is not None
+                    assert sess_after.status is SessionStatus.ACTIVE
+                    assert after_audits == before_audits
+            finally:
+                await engine.dispose()
+
+        asyncio.run(_scenario())
+
+
+def test_concurrent_email_unique_violation_maps_to_email_even_when_local_part_contains_username_constraint_name(
+    platform_admin_url: str,
+) -> None:
+    tricky_email = "uq_platform_accounts_username_lower@example.com"
+    with temporary_platform_database(platform_admin_url) as (_db_name, db_url):
+
+        async def _scenario() -> None:
+            engine = create_platform_engine(db_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                # 事务 A 先写入未提交记录，使事务 B 通过前置 SELECT 检查并在唯一索引上触发真实 psycopg UniqueViolation
+                async with factory() as session_a, factory() as session_b:
+                    session_a.add(
+                        PlatformAccount(
+                            username="race_user_a",
+                            display_name="并发A",
+                            email=tricky_email,
+                            password_hash=hash_password("Race#Pass2026!"),
+                        )
+                    )
+                    await session_a.flush()
+
+                    async def _commit_a_after_b_hits_lock() -> None:
+                        async with factory() as observer:
+                            for _ in range(200):
+                                waiting = (
+                                    await observer.execute(
+                                        text(
+                                            "SELECT count(*) FROM pg_stat_activity "
+                                            "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                                        )
+                                    )
+                                ).scalar_one()
+                                if waiting >= 1:
+                                    break
+                                await asyncio.sleep(0.01)
+                        await session_a.commit()
+
+                    async def _run_b() -> AppError:
+                        with pytest.raises(AppError) as exc_info:
+                            await platform_service.create_platform_admin(
+                                session_b,
+                                username="race_user_b",
+                                display_name="并发B",
+                                email=tricky_email,
+                                os_user=_real_os_user(),
+                            )
+                        return exc_info.value
+
+                    _, err = await asyncio.gather(_commit_a_after_b_hits_lock(), _run_b())
+                    assert err.code is ErrorCode.VALIDATION_FAILED
+                    assert err.detail is not None
+                    fields = err.detail["fields"]
+                    assert isinstance(fields, list)
+                    assert fields[0] == {
+                        "loc": ["email"],
+                        "code": "duplicate_email",
+                        "message": "邮箱已被其他账号使用",
+                    }
+            finally:
+                await engine.dispose()
+
+        asyncio.run(_scenario())
+
+
+def test_create_and_reset_platform_admin_with_punycode_alabel_tld(platform_admin_url: str) -> None:
+    with temporary_platform_database(platform_admin_url) as (_db_name, db_url):
+        settings = _make_settings(db_url)
+
+        c_out, c_err = io.StringIO(), io.StringIO()
+        assert (
+            cli_main(
+                [
+                    "create-platform-admin",
+                    "--username",
+                    "idn_admin",
+                    "--display-name",
+                    "国际化域名管理员",
+                    "--email",
+                    "ops@example.xn--fiqs8s",
+                ],
+                settings=settings,
+                stdout=c_out,
+                stderr=c_err,
+            )
+            == 0
+        )
+        assert "ops@example.xn--fiqs8s" in c_out.getvalue()
+
+        r_out, r_err = io.StringIO(), io.StringIO()
+        assert (
+            cli_main(
+                [
+                    "reset-platform-admin-password",
+                    "--account",
+                    "OPS@EXAMPLE.XN--FIQS8S",
+                    "--operator",
+                    "运维赵六",
+                    "--reason",
+                    "验证国际化域名邮箱大小写不敏感重置",
+                ],
+                settings=settings,
+                stdout=r_out,
+                stderr=r_err,
+            )
+            == 0
+        )
+        assert _TEMP_PWD_RE.search(r_out.getvalue()) is not None
+
+
+def test_reset_password_validates_assembled_actor_description_max_255_before_mutating_db(
+    platform_admin_url: str,
+) -> None:
+    real_user = _real_os_user()
+    prefix_len = len(f"os_user={real_user}, operator=")
+    max_operator_len = 255 - prefix_len
+    assert max_operator_len > 0
+
+    with temporary_platform_database(platform_admin_url) as (_db_name, db_url):
+        settings = _make_settings(db_url)
+
+        c_out, c_err = io.StringIO(), io.StringIO()
+        assert (
+            cli_main(
+                [
+                    "create-platform-admin",
+                    "--username",
+                    "len_admin",
+                    "--display-name",
+                    "长度边界测试",
+                    "--email",
+                    "len@example.com",
+                ],
+                settings=settings,
+                stdout=c_out,
+                stderr=c_err,
+            )
+            == 0
+        )
+
+        async def _seed_state() -> tuple[str, str, str, int]:
+            engine = create_platform_engine(db_url)
+            factory = create_platform_session_factory(engine)
+            now = datetime.now(UTC)
+            try:
+                async with factory() as session:
+                    acc = (
+                        await session.execute(select(PlatformAccount).where(PlatformAccount.username == "len_admin"))
+                    ).scalar_one()
+                    acc.password_change_required = False
+                    sess = ServerSession(
+                        account_id=acc.id,
+                        session_type=SessionType.PLATFORM,
+                        session_version=1,
+                        status=SessionStatus.ACTIVE,
+                        refresh_token_hash="d" * 64,
+                        idle_expires_at=now + timedelta(hours=8),
+                        absolute_expires_at=now + timedelta(days=7),
+                    )
+                    session.add(sess)
+                    await session.commit()
+                    audit_count = (await session.execute(select(func.count(PlatformAuditLog.id)))).scalar_one()
+                    return str(acc.id), acc.password_hash, str(sess.id), audit_count
+            finally:
+                await engine.dispose()
+
+        acc_id, orig_hash, sess_id, before_audit_count = asyncio.run(_seed_state())
+
+        # 1. 拼装后 256 字符 → 提前报 VALIDATION_FAILED，密码/会话/审计全未变
+        too_long_operator = "a" * (max_operator_len + 1)
+        fail_out, fail_err = io.StringIO(), io.StringIO()
+        fail_code = cli_main(
+            [
+                "reset-platform-admin-password",
+                "--account",
+                "len_admin",
+                "--operator",
+                too_long_operator,
+                "--reason",
+                "超长执行人边界测试",
+            ],
+            settings=settings,
+            stdout=fail_out,
+            stderr=fail_err,
+        )
+        assert fail_code != 0
+        assert fail_out.getvalue() == ""
+        assert "执行人" in fail_err.getvalue()
+        assert "255" in fail_err.getvalue()
+
+        async def _assert_untouched() -> None:
+            engine = create_platform_engine(db_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as session:
+                    with pytest.raises(AppError) as exc_info:
+                        await platform_service.reset_platform_admin_password_cli(
+                            session,
+                            account_identifier="len_admin",
+                            operator=too_long_operator,
+                            reason="超长执行人边界测试",
+                            os_user=real_user,
+                        )
+                    assert exc_info.value.code is ErrorCode.VALIDATION_FAILED
+                    assert exc_info.value.detail is not None
+                    fields = exc_info.value.detail["fields"]
+                    assert isinstance(fields, list)
+                    assert any(
+                        isinstance(item, dict)
+                        and item.get("loc") == ["operator"]
+                        and item.get("code") == "operator_too_long"
+                        for item in fields
+                    )
+
+                    acc = await session.get(PlatformAccount, acc_id)
+                    sess = await session.get(ServerSession, sess_id)
+                    audit_count = (await session.execute(select(func.count(PlatformAuditLog.id)))).scalar_one()
+                    assert acc is not None
+                    assert acc.password_hash == orig_hash
+                    assert acc.password_change_required is False
+                    assert sess is not None
+                    assert sess.status is SessionStatus.ACTIVE
+                    assert audit_count == before_audit_count
+            finally:
+                await engine.dispose()
+
+        asyncio.run(_assert_untouched())
+
+        # 2. 拼装后恰好 255 字符 → 成功，审计 actor_description 恰好 255 字符，会话撤销
+        exact_operator = "a" * max_operator_len
+        ok_out, ok_err = io.StringIO(), io.StringIO()
+        ok_code = cli_main(
+            [
+                "reset-platform-admin-password",
+                "--account",
+                "len_admin",
+                "--operator",
+                exact_operator,
+                "--reason",
+                "恰好255字符边界测试",
+            ],
+            settings=settings,
+            stdout=ok_out,
+            stderr=ok_err,
+        )
+        assert ok_code == 0
+        assert ok_err.getvalue() == ""
+        assert _TEMP_PWD_RE.search(ok_out.getvalue()) is not None
+
+        async def _assert_exact_255_persisted() -> None:
+            engine = create_platform_engine(db_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as session:
+                    sess = await session.get(ServerSession, sess_id)
+                    assert sess is not None
+                    assert sess.status is SessionStatus.REVOKED
+                    reset_audit = (
+                        await session.execute(
+                            select(PlatformAuditLog).where(
+                                PlatformAuditLog.action == AuditAction.PLATFORM_ADMIN_PASSWORD_RESET.value
+                            )
+                        )
+                    ).scalar_one()
+                    assert reset_audit.actor_description is not None
+                    assert len(reset_audit.actor_description) == 255
+            finally:
+                await engine.dispose()
+
+        asyncio.run(_assert_exact_255_persisted())

@@ -39,10 +39,10 @@ def test_page_size_max_is_registered_as_site_wide_limit() -> None:
 def test_password_policy_configs_are_registered_with_q7_defaults_and_stricter_directions() -> None:
     expected = {
         PASSWORD_MIN_LENGTH_KEY: (ConfigValueType.INT, 10, True, False, StricterDirection.HIGHER),
-        PASSWORD_MAX_LENGTH_KEY: (ConfigValueType.INT, 128, True, False, StricterDirection.LOWER),
+        PASSWORD_MAX_LENGTH_KEY: (ConfigValueType.INT, 128, False, False, StricterDirection.NONE),
         PASSWORD_MIN_CHAR_CLASSES_KEY: (ConfigValueType.INT, 3, True, False, StricterDirection.HIGHER),
-        PASSWORD_FORBID_USERNAME_KEY: (ConfigValueType.BOOL, True, True, False, StricterDirection.HIGHER),
-        PASSWORD_FORBID_SAME_AS_CURRENT_KEY: (ConfigValueType.BOOL, True, True, False, StricterDirection.HIGHER),
+        PASSWORD_FORBID_USERNAME_KEY: (ConfigValueType.BOOL, True, False, False, StricterDirection.NONE),
+        PASSWORD_FORBID_SAME_AS_CURRENT_KEY: (ConfigValueType.BOOL, True, False, False, StricterDirection.NONE),
     }
     registered_names = {item.name for item in list_config_declarations()}
     for key, (val_type, default, allow_override, sensitive, direction) in expected.items():

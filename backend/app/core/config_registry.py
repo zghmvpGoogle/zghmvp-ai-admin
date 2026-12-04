@@ -110,12 +110,12 @@ for _default_declaration in (
     ),
     ConfigDeclaration(
         name=PASSWORD_MAX_LENGTH_KEY,
-        description="密码最大长度（字符数，租户覆盖只可调小不可调大）",
+        description="密码最大长度（字符数，全站统一上限，不允许租户覆盖）",
         value_type=ConfigValueType.INT,
         default=128,
-        allow_tenant_override=True,
+        allow_tenant_override=False,
         sensitive=False,
-        stricter_direction=StricterDirection.LOWER,
+        stricter_direction=StricterDirection.NONE,
     ),
     ConfigDeclaration(
         name=PASSWORD_MIN_CHAR_CLASSES_KEY,
@@ -128,21 +128,21 @@ for _default_declaration in (
     ),
     ConfigDeclaration(
         name=PASSWORD_FORBID_USERNAME_KEY,
-        description="是否禁止密码包含用户名（不区分大小写，开启后租户不可关闭）",
+        description="是否禁止密码包含用户名（不区分大小写，全站强制开启）",
         value_type=ConfigValueType.BOOL,
         default=True,
-        allow_tenant_override=True,
+        allow_tenant_override=False,
         sensitive=False,
-        stricter_direction=StricterDirection.HIGHER,
+        stricter_direction=StricterDirection.NONE,
     ),
     ConfigDeclaration(
         name=PASSWORD_FORBID_SAME_AS_CURRENT_KEY,
-        description="是否禁止新密码与当前密码相同（开启后租户不可关闭）",
+        description="是否禁止新密码与当前密码相同（全站强制开启）",
         value_type=ConfigValueType.BOOL,
         default=True,
-        allow_tenant_override=True,
+        allow_tenant_override=False,
         sensitive=False,
-        stricter_direction=StricterDirection.HIGHER,
+        stricter_direction=StricterDirection.NONE,
     ),
 ):
     CONFIG_REGISTRY.register(_default_declaration)

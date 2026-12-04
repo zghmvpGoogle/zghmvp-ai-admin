@@ -2,13 +2,14 @@
 
 import argparse
 import asyncio
-import getpass
 import logging
+import os
+import pwd
 import socket
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import NoReturn, TextIO
+from typing import Final, NoReturn, TextIO
 
 from app.core.errors import AppError
 from app.core.logging import configure_logging
@@ -19,22 +20,39 @@ from app.modules.platform.service import create_platform_admin, reset_platform_a
 logger = logging.getLogger(__name__)
 
 
+_ALLOWED_OPTION_NAMES: Final[tuple[str, ...]] = (
+    "--username",
+    "--display-name",
+    "--email",
+    "--account",
+    "--operator",
+    "--reason",
+)
+_ALLOWED_REQUIRED_LABELS: Final[frozenset[str]] = frozenset({"命令", *_ALLOWED_OPTION_NAMES})
+
+
 class _CliArgumentError(Exception):
     """命令行参数解析错误（统一转为中文提示与退出码 2）。"""
 
 
 def _translate_argparse_error(message: str) -> str:
+    """将 argparse 错误转为稳定中文提示；仅允许白名单内的已知参数名，绝不回显原始未知参数、取值或子命令。"""
     if message.startswith("the following arguments are required: "):
-        missing = message.removeprefix("the following arguments are required: ")
-        return f"缺少必填参数：{missing}"
-    if message.startswith("unrecognized arguments: "):
-        extra = message.removeprefix("unrecognized arguments: ")
-        return f"不支持的命令行参数：{extra}"
+        raw_missing = message.removeprefix("the following arguments are required: ")
+        safe_missing = [part.strip() for part in raw_missing.split(",") if part.strip() in _ALLOWED_REQUIRED_LABELS]
+        if safe_missing:
+            return f"缺少必填参数：{', '.join(safe_missing)}"
+        return "缺少必填参数"
+    if message.startswith("unrecognized arguments:"):
+        return "包含不支持的命令行参数，请仅使用允许的选项（禁止通过命令行传入密码）"
     if "expected one argument" in message:
-        return f"参数缺少取值：{message}"
+        for opt in _ALLOWED_OPTION_NAMES:
+            if f"argument {opt}:" in message:
+                return f"参数 {opt} 缺少取值"
+        return "存在缺少取值的命令行参数"
     if "invalid choice:" in message:
-        return f"无效的子命令或参数值：{message}"
-    return f"参数错误：{message}"
+        return "无效的子命令或参数值，可用子命令：create-platform-admin、reset-platform-admin-password"
+    return "命令行参数格式不正确，请使用 --help 查看允许的参数"
 
 
 class _ChineseArgumentParser(argparse.ArgumentParser):
@@ -71,12 +89,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _resolve_os_user() -> str:
+    """按进程真实 UID 从系统账户库解析当前操作系统用户，不信任 USER/LOGNAME 等环境变量。"""
     try:
-        os_user = getpass.getuser().strip()
-    except (OSError, KeyError, ImportError) as exc:
-        raise RuntimeError("无法获取当前操作系统用户名，已中止执行") from exc
+        os_user = pwd.getpwuid(os.getuid()).pw_name.strip()
+    except (KeyError, OSError) as exc:
+        raise RuntimeError("无法根据当前进程 UID 获取操作系统用户名，已中止执行") from exc
     if not os_user:
-        raise RuntimeError("无法获取当前操作系统用户名，已中止执行")
+        raise RuntimeError("无法根据当前进程 UID 获取操作系统用户名，已中止执行")
     return os_user
 
 
@@ -156,7 +175,7 @@ async def _dispatch_command(
                 )
                 return 0
 
-            raise _CliArgumentError(f"不支持的子命令：{args.command}")
+            raise _CliArgumentError("无效的子命令，可用子命令：create-platform-admin、reset-platform-admin-password")
     finally:
         await engine.dispose()
 
