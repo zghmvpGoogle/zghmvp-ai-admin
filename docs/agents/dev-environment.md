@@ -20,9 +20,11 @@
 
 提交前检查：根目录 `.husky/pre-commit` 先在 `frontend/` 跑 lint-staged（Prettier、ESLint、`tsc -b`），再跑 `backend/.pre-commit-config.yaml`（Ruff 检查与格式化、ty、pytest）。Husky 由 `frontend` 的 `pnpm install`（`prepare` 脚本）启用。
 
-## MCP（`.mcp.json`）
+## MCP（`.mcp.json` / `.codex/config.toml`）
 
 前端方案规定只登记 4 个 MCP（HeroUI、TanStack、React Aria、Playwright），其余库通过 `frontend/AGENTS.md` 的文档索引按需读取 llms.txt。
+
+同一份清单登记两次：`.mcp.json` 供 Claude Code 读取，`.codex/config.toml` 供 Codex 读取（Codex 只在项目被标记为可信时读取项目级配置）。两份文件的包名和版本必须一致，改一处就改另一处。
 
 | 名称 | 来源 | 锁定版本 | 用途 | 启动检查（2026-12-04） |
 | --- | --- | --- | --- | --- |
@@ -31,11 +33,15 @@
 | `tanstack` | 远程 `https://tanstack.com/api/mcp`（HTTP） | 远程服务，无版本号 | 按版本查 TanStack Router / Query / Table / Virtual 文档 | **需要 API Key**：未带密钥时返回 401 `Authentication required`，见下方说明 |
 | `playwright` | npm `@playwright/mcp` | 0.0.86 | AI 打开真实浏览器检查页面（每完成一个页面自查） | 通过：返回 `Playwright 1.66.0-alpha-2026-11-18`，25 个工具 |
 
-启动检查方法：用 MCP 的 stdio 协议发送 `initialize` 和 `tools/list`，确认能返回服务器信息和工具列表；远程服务用 `curl` 发送 `initialize`。Claude Code 中可用 `claude mcp list` 查看状态（首次需在 `claude` 里批准项目级 MCP）。
+启动检查方法：用 MCP 的 stdio 协议发送 `initialize` 和 `tools/list`，确认能返回服务器信息和工具列表；远程服务用 `curl` 发送 `initialize`。Claude Code 中可用 `claude mcp list` 查看状态（首次需在 `claude` 里批准项目级 MCP）；Codex 中用 `codex mcp list` 查看登记结果。
 
-**TanStack MCP 的密钥**：TanStack 远程 MCP 现在要求 API Key（在 https://tanstack.com/account/api-keys 申请），以 `Authorization: Bearer <key>` 传入。`.mcp.json` 写成 `Bearer ${TANSTACK_API_KEY:-}`：密钥只放在个人 shell 环境变量里，不入库；没设置时只有这一项连不上，其他 MCP 不受影响。方案中链接的说明页 `https://tanstack.com/mcp/latest/docs` 已经 404，TanStack CLI 的 MCP 也已移除（见 https://tanstack.com/cli/latest/docs/mcp-migration.md）。
+**TanStack MCP 的密钥（可选）**：TanStack 远程 MCP 现在要求 API Key（在 https://tanstack.com/account/api-keys 申请），以 `Authorization: Bearer <key>` 传入。是否申请尚未决定，所以这一项是可选的：
 
-**其他 AI 工具**：`.mcp.json` 是 Claude Code 的格式。Codex 等工具如需同样的 MCP，按各自的配置文件登记相同的包和版本，不要改成 `@latest`。
+- 两个客户端都从环境变量 `TANSTACK_API_KEY` 取密钥：`.mcp.json` 写成 `Bearer ${TANSTACK_API_KEY:-}`，`.codex/config.toml` 用 `bearer_token_env_var = "TANSTACK_API_KEY"`。
+- 密钥写在本地 `.env.local`（不入库，变量名见 `.env.example`）。MCP 客户端不会自动读取 `.env.local`，要用 `scripts/with-agent-env.sh claude` 或 `scripts/with-agent-env.sh codex` 启动：脚本只从 `.env.local` 取出 `TANSTACK_API_KEY` 注入环境，不加载其他变量（例如开发用模型密钥）。也可以直接在自己的 shell 里 `export TANSTACK_API_KEY=...`。
+- 没有密钥时只有 tanstack 这一项连不上（Claude Code 显示 401 被拒，Codex 显示该项失败），其他 MCP 照常可用。方案中链接的说明页 `https://tanstack.com/mcp/latest/docs` 已经 404，TanStack CLI 的 MCP 也已移除（见 https://tanstack.com/cli/latest/docs/mcp-migration.md）。
+
+**其他 AI 工具**：Cursor 等其他工具如需同样的 MCP，按各自的配置文件登记相同的包和版本，不要改成 `@latest`。
 
 ## Agent 技能
 
@@ -43,8 +49,8 @@
 
 | 技能 | 来源 | 版本 / 提交 | 用途 | 安装命令（在仓库根目录执行） |
 | --- | --- | --- | --- | --- |
-| `heroui-theming` | HeroUI 官方安装脚本 `https://heroui.com/install` | 技能元数据 1.0.0；压缩包 sha256 `258dfc3a…f56c2` | 改 HeroUI 主题、生成完整亮暗主题 | `curl -fsSL https://heroui.com/install \| BASE_URL=https://heroui.com HEROUI_SKILL_SCOPE=project bash -s heroui-theming` |
-| `heroui-react` | 同上 | 技能元数据 3.0.1；压缩包 sha256 `853b323a…16d58` | 用 HeroUI 组件搭界面 | 同上，参数换成 `heroui-react` |
+| `heroui-theming` | HeroUI 官方技能包 `https://heroui.com/skills/heroui-theming.tar.gz` | 技能元数据 1.0.0；压缩包 sha256 `258dfc3a34d96bb6d6ac867d22996c7e2d46f5751ea9798e07f683abc45f56c2` | 改 HeroUI 主题、生成完整亮暗主题 | `scripts/install-heroui-skills.sh` |
+| `heroui-react` | HeroUI 官方技能包 `https://heroui.com/skills/heroui-react.tar.gz` | 技能元数据 3.0.1；压缩包 sha256 `853b323ad0f8405a1883313162405e0581b49098bb7ded3f2a15fabc4cd16d58` | 用 HeroUI 组件搭界面 | 同上（一次安装两个） |
 | `react-aria` | `https://react-aria.adobe.com`（well-known 端点） | 摘要 `sha256:50874b8b…de414`（见 `skills-lock.json`） | React Aria Components 写法 | `npx skills@1.10.1 add https://react-aria.adobe.com -a claude-code codex -y` |
 | `ai-sdk` | GitHub `vercel/ai` | 提交 `67f696fb5743cda65670aeb6cbcc1b4994abdce2` | AI SDK（`useChat` 等）；要求先读 `node_modules/ai/docs/` | `npx skills@1.10.1 add https://github.com/vercel/ai --skill ai-sdk -a claude-code codex -y` |
 | `streamdown` | GitHub `vercel/streamdown` | 提交 `fce220c2a1d9858960864d1b9b2814ef6491abb7` | 流式 Markdown 渲染 | `npx skills@1.10.1 add https://github.com/vercel/streamdown --skill streamdown -a claude-code codex -y` |
@@ -55,7 +61,8 @@
 说明：
 
 - `skills-lock.json` 由 `skills` CLI 维护，记录每个技能的来源、提交和内容哈希。HeroUI 的两个技能由 HeroUI 自己的脚本安装，不在该文件里，以上表的压缩包 sha256 为准。
-- HeroUI 安装脚本默认从 `https://docs.heroui.com/skills/` 下载，该域名在当前网络下无法连接；脚本支持 `BASE_URL` 覆盖，`https://heroui.com/skills/` 提供同样的压缩包。安装时用一个只含 `.claude`、`.codex` 的临时 `HOME` 运行脚本，只写入 `.claude/skills` 和 `.agents/skills`，再把 `.claude/skills` 下的副本换成链接。
+- HeroUI 官方安装方式是 `curl https://heroui.com/install | bash`，远程脚本的内容随时可能变化，执行的不一定是审阅过的代码，所以不直接执行它。`scripts/install-heroui-skills.sh` 先下载官方安装脚本并比对审阅时的 sha256（`9e438a7ae364044d8104399d729c639ed4861bfd16a439d942f043789bfbab06`），再下载技能压缩包并比对上表的完整 sha256，任何一项不一致都会停下；校验通过后，按官方脚本 project 模式的做法解压到 `.agents/skills/`，并在 `.claude/skills/` 建相对链接。官方脚本本身只做“下载压缩包并解压到各工具的 skills 目录”这一件事。
+- 官方脚本默认从 `https://docs.heroui.com/skills/` 下载，该域名在部分网络下无法连接；`https://heroui.com/skills/` 提供同样的压缩包，本仓库的脚本使用后者。
 - TanStack Intent 的允许清单写在 `frontend/package.json` 的 `intent.skills`：只允许 `@tanstack/react-router`、`@tanstack/router-core`、`@tanstack/router-plugin`、`@tanstack/virtual-file-routes`、`@tanstack/react-table`、`@tanstack/table-core`。`ai` 包也随包提供技能，但未加入（与上面的 `ai-sdk` 技能重复）。TanStack Query、Virtual 目前没有 Intent 技能。`intent install` 把加载说明写进 `frontend/AGENTS.md` 顶部的 `intent-skills` 块，用 `pnpm exec intent list` / `pnpm exec intent load <包>#<技能>` 使用。
 - DuckDB 技能（`duckdb/duckdb-skills`）按后端方案从 v2 开始安装，v1 不装。
 
@@ -63,7 +70,7 @@
 
 | 资源 | 位置 | 版本 | 说明 |
 | --- | --- | --- | --- |
-| HeroUI DESIGN.md | `frontend/DESIGN.md` | 从 `https://heroui.com/react/DESIGN.md` 下载的默认主题版，sha256 `29fb406f…e2b9` | 尚未按本项目主题改写；主题定稿后用 heroui-theming 技能改写，以后主题每次改动都要同步更新 |
+| HeroUI DESIGN.md | `frontend/DESIGN.md` | 从 `https://heroui.com/react/DESIGN.md` 下载的默认主题版，sha256 `29fb406ffad4e5a642a4fc2e6cc01de9ba9fb0df21c1474e85f990770ae8e2b9`（`scripts/install-heroui-skills.sh --with-design-md` 校验后写入） | 尚未按本项目主题改写；主题定稿后用 heroui-theming 技能改写，以后主题每次改动都要同步更新 |
 | HeroUI 包内文档 | `frontend/node_modules/@heroui/react/docs/llms.txt` | 与 `@heroui/react` 3.2.8 一致 | 写组件前先读 |
 | AI SDK 包内文档 | `frontend/node_modules/ai/docs/` | 与 `ai` 7.0.188 一致 | 写 AI 前端代码前先读 |
 | 各库 llms.txt | 见 `frontend/AGENTS.md`、`backend/AGENTS.md` 的文档索引 | 在线最新版 | 按需读取 |
@@ -72,8 +79,8 @@
 
 更新任何一项都走普通 PR，并在 PR 中说明新旧版本；涉及 AI SDK 大版本时，前端 `ai`/`@ai-sdk/react` 与后端 `VercelAIAdapter` 的 `sdk_version` 在同一个 PR 里修改。
 
-- **MCP**：在 `.mcp.json` 中把包版本改成新的具体版本（不用 `@latest`），按上面的方法做一次启动检查，更新本文的表格。
+- **MCP**：在 `.mcp.json` 和 `.codex/config.toml` 中同时把包版本改成新的具体版本（不用 `@latest`），按上面的方法做一次启动检查，更新本文的表格。
 - **`skills` CLI 安装的技能**：用表中的安装命令重新安装（会更新 `skills-lock.json` 中的提交和哈希），检查 `git diff .agents/skills` 的内容变化后提交。不要运行无确认的 `npx skills update`。
-- **HeroUI 技能与 DESIGN.md**：先下载安装脚本并阅读内容，再按上表命令重新执行；记下新压缩包的 sha256，`.claude/skills` 下的副本换回链接。DESIGN.md 更新后要重新套用本项目主题。
+- **HeroUI 技能与 DESIGN.md**：运行 `scripts/install-heroui-skills.sh`。摘要不一致时脚本会停下：先人工审阅新的官方安装脚本、技能压缩包（或 DESIGN.md）的内容，确认无误后把新的 sha256 写进脚本和本文，再重新运行。DESIGN.md 更新后要重新套用本项目主题。
 - **TanStack 技能**：升级 `frontend` 中的 TanStack 包后执行 `pnpm exec intent install`（更新 `AGENTS.md` 中的块）；要调整允许清单用 `pnpm exec intent install --review`。
 - **依赖**：前端用 `pnpm add -E <包>@<版本>`，后端用 `uv add <包>==<版本>`；新增依赖先按方案的选型原则评估并在方案中登记，经批准后才能加入锁文件。
