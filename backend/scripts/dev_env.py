@@ -85,16 +85,19 @@ DEFAULT_SEED_ADMIN_EMAIL: Final[str] = "admin@example.com"
 OWNER_MARKER_SCHEMA: Final[str] = "zghmvp-ai-admin.dev-db-owner.v1"
 OWNER_MARKER_KIND_PLATFORM: Final[str] = "platform"
 WORKTREE_ID_FILENAME: Final[str] = "zghmvp-dev-worktree-id"
+_LOCK_DATABASE_NAME: Final[str] = "postgres"
 
-# 拒绝所有可改写路由目标/库名或透传明文口令的查询参数（对齐 app.core.settings 并覆盖 libpq 路由参数）
+# 拒绝所有可改写路由目标/身份/库名或透传明文口令的查询参数（对齐 app.core.settings 并彻底消除 libpq 隐式覆盖）
 _FORBIDDEN_QUERY_PARAMS: Final[frozenset[str]] = frozenset(
     {
         "dbname",
         "database",
         "service",
         "servicefile",
+        "user",
         "password",
         "sslpassword",
+        "host",
         "port",
         "hostaddr",
         "target_session_attrs",
@@ -103,7 +106,8 @@ _FORBIDDEN_QUERY_PARAMS: Final[frozenset[str]] = frozenset(
 )
 _SYSTEM_DATABASES: Final[frozenset[str]] = frozenset({"postgres", "template0", "template1"})
 _DATABASE_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_-]{0,62}$")
-_POSTGRES_DEFAULT_PORT: Final[int] = 5432
+_MIN_PORT: Final[int] = 1
+_MAX_PORT: Final[int] = 65535
 
 
 class DevEnvError(RuntimeError):
@@ -312,8 +316,8 @@ def validate_database_name(db_name: str) -> str:
     return clean
 
 
-def _extract_canonical_endpoint(parsed: URL, *, raw_url: str, env_name: str) -> tuple[str, str, int]:
-    """提取唯一、无歧义的 PostgreSQL 目标端点 (host_kind, host_value, port)，拒绝多主机与覆盖路由参数。"""
+def _extract_canonical_endpoint(parsed: URL, *, raw_url: str, env_name: str) -> tuple[URL, tuple[str, int]]:
+    """强制 authority 显式声明用户名、单一主机与端口，拒绝任何路由/身份查询参数，返回规范化 URL 与端点 (host, port)。"""
     # 先核查原始 authority 中是否存在多主机逗号列表（如 host1:5432,host2:5433）
     netloc = urlsplit(raw_url).netloc
     hostport = netloc.rsplit("@", 1)[-1]
@@ -324,35 +328,25 @@ def _extract_canonical_endpoint(parsed: URL, *, raw_url: str, env_name: str) -> 
     if bad_keys:
         raise DevEnvError(f"配置 {env_name} 不得包含禁止的查询参数：{', '.join(bad_keys)}")
 
-    host_query_entries = [(k, v) for k, v in parsed.query.items() if k.lower() == "host"]
+    authority_user = (parsed.username or "").strip()
+    if not authority_user:
+        raise DevEnvError(f"配置 {env_name} 必须在连接地址中显式指定用户名（禁止省略用户名，避免受 PGUSER 影响）")
+
     authority_host = (parsed.host or "").strip()
+    if not authority_host:
+        raise DevEnvError(f"配置 {env_name} 必须在连接地址中显式指定 PostgreSQL 主机地址（禁止省略主机）")
+    if "," in authority_host:
+        raise DevEnvError(f"配置 {env_name} 禁止使用多主机连接列表，请仅指定单个 PostgreSQL 实例")
 
-    if host_query_entries:
-        if authority_host:
-            raise DevEnvError(f"配置 {env_name} 不得同时在主机段与查询参数 host 中指定连接地址")
-        if len(host_query_entries) > 1:
-            raise DevEnvError(f"配置 {env_name} 查询参数 host 重复，无法唯一确定目标实例")
-        raw_qhost = host_query_entries[0][1]
-        if not isinstance(raw_qhost, str) or not raw_qhost.strip():
-            raise DevEnvError(f"配置 {env_name} 查询参数 host 格式无效或重复")
-        qhost = raw_qhost.strip()
-        if "," in qhost:
-            raise DevEnvError(f"配置 {env_name} 禁止使用多主机连接列表，请仅指定单个 PostgreSQL 实例")
-        host_kind = "socket" if qhost.startswith("/") else "host"
-        host_value = qhost if host_kind == "socket" else qhost.lower()
-    else:
-        if not authority_host:
-            raise DevEnvError(f"配置 {env_name} 必须明确指定 PostgreSQL 主机地址")
-        if "," in authority_host:
-            raise DevEnvError(f"配置 {env_name} 禁止使用多主机连接列表，请仅指定单个 PostgreSQL 实例")
-        host_kind = "host"
-        host_value = authority_host.lower()
+    if parsed.port is None or not (_MIN_PORT <= parsed.port <= _MAX_PORT):
+        raise DevEnvError(f"配置 {env_name} 必须在连接地址中显式指定有效端口号（禁止省略端口，避免受 PGPORT 影响）")
 
-    effective_port = parsed.port or _POSTGRES_DEFAULT_PORT
-    return (host_kind, host_value, effective_port)
+    normalized_host = authority_host.lower()
+    canonical_url = parsed.set(username=authority_user, host=normalized_host, port=parsed.port)
+    return canonical_url, (normalized_host, parsed.port)
 
 
-def _parse_and_validate_pg_url(raw_url: str, *, env_name: str) -> tuple[URL, tuple[str, str, int]]:
+def _parse_and_validate_pg_url(raw_url: str, *, env_name: str) -> tuple[URL, tuple[str, int]]:
     """解析并校验 PostgreSQL 连接串；报错绝不回显原始 URL 或口令。"""
     stripped = raw_url.strip()
     if not stripped:
@@ -367,13 +361,12 @@ def _parse_and_validate_pg_url(raw_url: str, *, env_name: str) -> tuple[URL, tup
     if not parsed.database:
         raise DevEnvError(f"配置 {env_name} 必须包含数据库名")
 
-    endpoint = _extract_canonical_endpoint(parsed, raw_url=stripped, env_name=env_name)
-    return parsed, endpoint
+    return _extract_canonical_endpoint(parsed, raw_url=stripped, env_name=env_name)
 
 
 def _check_same_postgres_instance(
-    admin_endpoint: tuple[str, str, int],
-    platform_endpoint: tuple[str, str, int],
+    admin_endpoint: tuple[str, int],
+    platform_endpoint: tuple[str, int],
 ) -> None:
     if admin_endpoint != platform_endpoint:
         raise DevEnvError(
@@ -431,8 +424,8 @@ def load_dev_env_config(
     try:
         config = DevEnvConfig(
             app_env=app_env,
-            admin_database_url=SecretStr(admin_raw.strip()),
-            platform_database_url=SecretStr(platform_raw.strip()),
+            admin_database_url=SecretStr(admin_url.render_as_string(hide_password=False)),
+            platform_database_url=SecretStr(platform_url.render_as_string(hide_password=False)),
             target_database=target_db,
         )
     except ValidationError:
@@ -494,7 +487,7 @@ def resolve_worktree_identity(
             canonical_path = Path(_run_git_rev_parse(BACKEND_DIR, "--show-toplevel")).resolve()
         git_dir = worktree_git_dir.resolve()
     else:
-        probe_cwd = worktree_path.resolve() if worktree_path is not None else BACKEND_DIR
+        probe_cwd = worktree_path.resolve() if worktree_path is not None else Path.cwd().resolve()
         canonical_path = Path(_run_git_rev_parse(probe_cwd, "--show-toplevel")).resolve()
         raw_git_dir = _run_git_rev_parse(probe_cwd, "--path-format=absolute", "--git-dir")
         git_dir = Path(raw_git_dir).resolve()
@@ -712,19 +705,26 @@ def _locked_admin_connection(
     *,
     target_db: str,
 ) -> Generator[tuple[psycopg.Connection[tuple[object, ...]], str]]:
-    """在目标 PG 实例上按目标库名获取跨进程咨询锁，并在整个建库/删库/迁移/种子周期结束后释放。"""
+    """统一在目标 PG 实例的固定公共维护库 postgres 上获取跨进程咨询锁，避免不同维护库导致锁域分裂。"""
     expected_admin_db = admin_url.database or ""
     lock_key = advisory_lock_key_for_database(target_db)
-    with psycopg.connect(_to_psycopg_dsn(admin_url), autocommit=True) as conn:
-        admin_role = _verify_admin_connection_database(conn, expected_admin_db)
-        with conn.cursor() as cur:
+    lock_url = admin_url.set(database=_LOCK_DATABASE_NAME)
+
+    with psycopg.connect(_to_psycopg_dsn(lock_url), autocommit=True) as lock_conn:
+        lock_role = _verify_admin_connection_database(lock_conn, _LOCK_DATABASE_NAME)
+        with lock_conn.cursor() as cur:
             cur.execute("SELECT pg_advisory_lock(%s)", (lock_key,))
         try:
-            yield conn, admin_role
+            if expected_admin_db == _LOCK_DATABASE_NAME:
+                yield lock_conn, lock_role
+            else:
+                with psycopg.connect(_to_psycopg_dsn(admin_url), autocommit=True) as admin_conn:
+                    admin_role = _verify_admin_connection_database(admin_conn, expected_admin_db)
+                    yield admin_conn, admin_role
         finally:
             try:
-                if not conn.closed:
-                    with conn.cursor() as cur:
+                if not lock_conn.closed:
+                    with lock_conn.cursor() as cur:
                         cur.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
             except psycopg.Error:
                 pass
@@ -1054,7 +1054,9 @@ def main(
         identity = resolve_worktree_identity(worktree_path, worktree_git_dir=worktree_git_dir)
         marker = build_worktree_marker(identity, database=config.target_database)
         os_user = _resolve_os_user()
-        platform_role = platform_url.username or os_user
+        if not platform_url.username:
+            raise DevEnvError("配置 PLATFORM_DATABASE_URL 必须显式指定用户名")
+        platform_role = platform_url.username
         hostname = socket.gethostname()
 
         with _locked_admin_connection(admin_url, target_db=config.target_database) as (admin_conn, admin_role):

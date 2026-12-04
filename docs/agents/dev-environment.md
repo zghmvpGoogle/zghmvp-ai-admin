@@ -39,8 +39,8 @@
 | 变量名 | 来源与优先级 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `APP_ENV` | `os.environ` > `backend/.env` > `.env`（**不得由 `.env.local` 覆盖**） | 是 | 必须为 `development`；非开发环境立即拒绝执行 |
-| `PLATFORM_DATABASE_URL` | `os.environ` > `backend/.env` > `.env`（**不得由 `.env.local` 覆盖**） | 是 | 指向本 worktree 自身 PostgreSQL 18 实例的目标开发平台库连接串（须使用 `postgresql+psycopg` 驱动，禁止指向 `postgres` / `template0` / `template1` / `pg_*` 系统库） |
-| `DEV_POSTGRES_ADMIN_URL` | `os.environ` > `backend/.env.local` > `.env.local` | 是 | 指向本 worktree 自身 PostgreSQL 18 实例的维护库管理连接串（如 `postgresql+psycopg://<user>@localhost:<port>/postgres`）；主机与端口须与 `PLATFORM_DATABASE_URL` 唯一一致，且不能直接指向目标平台库 |
+| `PLATFORM_DATABASE_URL` | `os.environ` > `backend/.env` > `.env`（**不得由 `.env.local` 覆盖**） | 是 | 指向本 worktree 自身 PostgreSQL 18 实例的目标开发平台库连接串（须使用 `postgresql+psycopg` 驱动，并在连接地址中显式写明用户名、主机与端口，如 `postgresql+psycopg://<user>@localhost:<port>/<db>`；禁止指向 `postgres` / `template0` / `template1` / `pg_*` 系统库） |
+| `DEV_POSTGRES_ADMIN_URL` | `os.environ` > `backend/.env.local` > `.env.local` | 是 | 指向本 worktree 自身 PostgreSQL 18 实例的维护库管理连接串（须显式写明用户名、主机与端口，如 `postgresql+psycopg://<user>@localhost:<port>/postgres`）；主机与端口须与 `PLATFORM_DATABASE_URL` 唯一一致，且不能直接指向目标平台库 |
 
 > 首个开发平台管理员账号固定为 `admin` / `平台管理员` / `admin@example.com`（代码常量，无明文密码）；初始密码始终通过 T3 服务层 `create_platform_admin` 安全随机生成，仅在首次创建时于终端打印一次，且首次登录必须修改密码。
 
@@ -50,8 +50,8 @@
   ```bash
   uv run python -m scripts.dev_env setup
   ```
-  1. 校验 `APP_ENV=development` 与两条连接串端点唯一一致（拒绝多主机列表以及 `dbname` / `database` / `service` / `port` / `hostaddr` / `target_session_attrs` / `password` / `sslpassword` 等覆盖或敏感查询参数）；
-  2. 在目标 PostgreSQL 实例上以目标库名获取跨进程咨询锁（`pg_advisory_lock`），防止并发 `setup` / `reset` 竞态；
+  1. 校验 `APP_ENV=development` 与两条连接串端点唯一一致（要求显式声明用户名、单一主机与端口，拒绝多主机列表以及 `dbname` / `database` / `service` / `servicefile` / `user` / `host` / `port` / `hostaddr` / `target_session_attrs` / `load_balance_hosts` / `password` / `sslpassword` 等覆盖或敏感查询参数）；
+  2. 统一在目标 PostgreSQL 实例的固定公共维护库 `postgres` 上以目标库名获取跨进程咨询锁（`pg_advisory_lock`），防止并发 `setup` / `reset`（含经不同维护库连接）竞态；
   3. 目标平台库不存在时创建并立即写入当前 worktree 归属标记，分权场景下保持管理角色为库 owner 并向普通平台角色授予库及 `public` 模式建表权限；已存在时核对归属标记匹配当前 worktree 生命周期与目标库名；
   4. 在实际迁移物理连接上复核库名与归属标记后执行 `platform` Alembic 迁移至 `head`；
   5. 在实际种子物理会话上复核库名与归属标记后调用服务层创建首个开发平台管理员并打印一次性初始密码；若 `admin` 已存在（例如已自行改密），则跳过创建并完整保留原账号与当前密码。
