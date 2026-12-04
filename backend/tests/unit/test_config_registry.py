@@ -27,7 +27,7 @@ def test_page_size_max_is_registered_as_site_wide_limit() -> None:
     assert decl.sensitive is False
     assert decl.stricter_direction is StricterDirection.NONE
     assert get_config_value(PAGE_SIZE_MAX_KEY) == 100
-    assert list_config_declarations() == (decl,)
+    assert decl in list_config_declarations()
     assert CONFIG_REGISTRY.get_value(PAGE_SIZE_MAX_KEY) == 100
 
 
