@@ -29,6 +29,50 @@ export const responseExamples = {
       }
     }
   },
+  "createPlan": {
+    "201": {
+      "plan_id": "00000000-0000-4000-8000-000000000101",
+      "code": "basic",
+      "name": "基础套餐",
+      "status": "enabled",
+      "permission_count": 0,
+      "quotas": {
+        "max_users": 200,
+        "storage_quota_gb": 10,
+        "max_concurrent_tasks": 5,
+        "ai_monthly_token_quota": 5000000,
+        "ai_requests_per_user_per_minute": 10
+      },
+      "tenant_count": 2,
+      "updated_at": "2026-12-04T12:00:00Z",
+      "permission_codes": [],
+      "version": 1
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录"
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作"
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "套餐编码「basic」已存在",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "code"
+            ],
+            "code": "duplicate_plan_code",
+            "message": "套餐编码已存在"
+          }
+        ]
+      }
+    }
+  },
   "enterPlatform": {
     "200": {
       "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6M30.signature",
@@ -66,6 +110,93 @@ export const responseExamples = {
   "getHealth": {
     "200": {
       "status": "ok"
+    }
+  },
+  "getPlan": {
+    "200": {
+      "plan_id": "00000000-0000-4000-8000-000000000101",
+      "code": "basic",
+      "name": "基础套餐",
+      "status": "enabled",
+      "permission_count": 0,
+      "quotas": {
+        "max_users": 200,
+        "storage_quota_gb": 10,
+        "max_concurrent_tasks": 5,
+        "ai_monthly_token_quota": 5000000,
+        "ai_requests_per_user_per_minute": 10
+      },
+      "tenant_count": 2,
+      "updated_at": "2026-12-04T12:00:00Z",
+      "permission_codes": [],
+      "version": 1
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录"
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作"
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "功能套餐不存在"
+    }
+  },
+  "listPlanPermissionOptions": {
+    "200": [
+      {
+        "module": "users",
+        "module_title": "用户管理",
+        "permissions": [
+          {
+            "code": "tenant:user:read",
+            "title": "查看用户"
+          }
+        ]
+      }
+    ],
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录"
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作"
+    }
+  },
+  "listPlans": {
+    "200": {
+      "items": [
+        {
+          "plan_id": "00000000-0000-4000-8000-000000000101",
+          "code": "basic",
+          "name": "基础套餐",
+          "status": "enabled",
+          "permission_count": 0,
+          "quotas": {
+            "max_users": 200,
+            "storage_quota_gb": 10,
+            "max_concurrent_tasks": 5,
+            "ai_monthly_token_quota": 5000000,
+            "ai_requests_per_user_per_minute": 10
+          },
+          "tenant_count": 2,
+          "updated_at": "2026-12-04T12:00:00Z"
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录"
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作"
     }
   },
   "login": {
@@ -113,6 +244,92 @@ export const responseExamples = {
       "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6MX0.signature",
       "expires_in": 900
     }
+  },
+  "updatePlan": {
+    "200": {
+      "plan_id": "00000000-0000-4000-8000-000000000101",
+      "code": "basic",
+      "name": "基础套餐（升级版）",
+      "status": "enabled",
+      "permission_count": 0,
+      "quotas": {
+        "max_users": 200,
+        "storage_quota_gb": 10,
+        "max_concurrent_tasks": 5,
+        "ai_monthly_token_quota": 5000000,
+        "ai_requests_per_user_per_minute": 10
+      },
+      "tenant_count": 2,
+      "updated_at": "2026-12-04T12:00:00Z",
+      "permission_codes": [],
+      "version": 2
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录"
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作"
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "功能套餐不存在"
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "功能套餐已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "套餐只能包含租户类权限码，不能包含平台权限码：platform:admin:read",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_codes",
+              0
+            ],
+            "code": "non_tenant_permission_code",
+            "message": "套餐只能包含租户类权限码，不能包含平台权限码：platform:admin:read"
+          }
+        ]
+      }
+    }
+  },
+  "updatePlanStatus": {
+    "200": {
+      "plan_id": "00000000-0000-4000-8000-000000000101",
+      "code": "basic",
+      "name": "基础套餐",
+      "status": "disabled",
+      "permission_count": 0,
+      "quotas": {
+        "max_users": 200,
+        "storage_quota_gb": 10,
+        "max_concurrent_tasks": 5,
+        "ai_monthly_token_quota": 5000000,
+        "ai_requests_per_user_per_minute": 10
+      },
+      "tenant_count": 2,
+      "updated_at": "2026-12-04T12:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录"
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作"
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "功能套餐不存在"
+    }
   }
 } as const
 
@@ -136,12 +353,30 @@ export const errorHandlers = {
     "401": http.post("*/api/v1/session/password", () => HttpResponse.json(responseExamples["changePassword"]["401"], { status: 401 })),
     "422": http.post("*/api/v1/session/password", () => HttpResponse.json(responseExamples["changePassword"]["422"], { status: 422 })),
   },
+  "createPlan": {
+    "401": http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["403"], { status: 403 })),
+    "422": http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["422"], { status: 422 })),
+  },
   "enterPlatform": {
     "401": http.post("*/api/v1/session/platform", () => HttpResponse.json(responseExamples["enterPlatform"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/session/platform", () => HttpResponse.json(responseExamples["enterPlatform"]["403"], { status: 403 })),
   },
   "getCurrentSession": {
     "401": http.get("*/api/v1/session/me", () => HttpResponse.json(responseExamples["getCurrentSession"]["401"], { status: 401 })),
+  },
+  "getPlan": {
+    "401": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["404"], { status: 404 })),
+  },
+  "listPlanPermissionOptions": {
+    "401": http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["403"], { status: 403 })),
+  },
+  "listPlans": {
+    "401": http.get("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["listPlans"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["listPlans"]["403"], { status: 403 })),
   },
   "login": {
     "401": http.post("*/api/v1/session/login", () => HttpResponse.json(responseExamples["login"]["401"], { status: 401 })),
@@ -157,9 +392,27 @@ export const errorHandlers = {
       "auth_session_revoked": http.post("*/api/v1/session/refresh", () => HttpResponse.json(namedResponseExamples["refreshSession"]["401"]["auth_session_revoked"], { status: 401 })),
     },
   },
+  "updatePlan": {
+    "401": http.put("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["updatePlan"]["401"], { status: 401 })),
+    "403": http.put("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["updatePlan"]["403"], { status: 403 })),
+    "404": http.put("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["updatePlan"]["404"], { status: 404 })),
+    "409": http.put("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["updatePlan"]["409"], { status: 409 })),
+    "422": http.put("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["updatePlan"]["422"], { status: 422 })),
+  },
+  "updatePlanStatus": {
+    "401": http.put("*/api/v1/platform/plans/:plan_id/status", () => HttpResponse.json(responseExamples["updatePlanStatus"]["401"], { status: 401 })),
+    "403": http.put("*/api/v1/platform/plans/:plan_id/status", () => HttpResponse.json(responseExamples["updatePlanStatus"]["403"], { status: 403 })),
+    "404": http.put("*/api/v1/platform/plans/:plan_id/status", () => HttpResponse.json(responseExamples["updatePlanStatus"]["404"], { status: 404 })),
+  },
 } as const
 
 export const handlers = [
+  http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["200"], { status: 200 })),
+  http.put("*/api/v1/platform/plans/:plan_id/status", () => HttpResponse.json(responseExamples["updatePlanStatus"]["200"], { status: 200 })),
+  http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["200"], { status: 200 })),
+  http.put("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["updatePlan"]["200"], { status: 200 })),
+  http.get("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["listPlans"]["200"], { status: 200 })),
+  http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["201"], { status: 201 })),
   http.post("*/api/v1/session/login", () => HttpResponse.json(responseExamples["login"]["200"], { status: 200 })),
   http.post("*/api/v1/session/logout", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/v1/session/me", () => HttpResponse.json(responseExamples["getCurrentSession"]["200"], { status: 200 })),

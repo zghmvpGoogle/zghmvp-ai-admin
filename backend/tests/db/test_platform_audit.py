@@ -215,6 +215,43 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
                             "schema_revision": "rev_next_001",
                         },
                     ),
+                    (
+                        AuditAction.PLAN_CREATED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "code": "basic",
+                            "name": "基础套餐",
+                            "status": "enabled",
+                            "version": 1,
+                            "permission_count": 0,
+                            "max_users": 200,
+                            "storage_quota_gb": 10,
+                            "max_concurrent_tasks": 5,
+                            "ai_monthly_token_quota": 5_000_000,
+                            "ai_requests_per_user_per_minute": 10,
+                        },
+                    ),
+                    (
+                        AuditAction.PLAN_UPDATED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "code": "basic",
+                            "name": "基础套餐升级版",
+                            "from_version": 1,
+                            "to_version": 2,
+                            "permission_count": 0,
+                            "max_users": 300,
+                            "storage_quota_gb": 20,
+                            "max_concurrent_tasks": 8,
+                            "ai_monthly_token_quota": 8_000_000,
+                            "ai_requests_per_user_per_minute": 20,
+                        },
+                    ),
+                    (
+                        AuditAction.PLAN_STATUS_CHANGED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {"code": "basic", "from_status": "enabled", "to_status": "disabled"},
+                    ),
                 ]
                 assert {action for action, _, _ in samples} == set(AuditAction)
 
@@ -225,6 +262,8 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
                         target_type = "platform_admin"
                     elif action.value.startswith("tenant."):
                         target_type = "tenant"
+                    elif action.value.startswith("plan."):
+                        target_type = "plan"
                     else:
                         target_type = "session"
                     row = await record_platform_audit(
