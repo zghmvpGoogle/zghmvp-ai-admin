@@ -44,6 +44,8 @@ __all__ = [
 ]
 
 _TASK_DISPATCH_UNIQUE_CONSTRAINT = "uq_task_dispatches_tenant_business_op"
+_PG_INT4_MIN = -(2**31)
+_PG_INT4_MAX = 2**31 - 1
 
 
 @lru_cache(maxsize=1)
@@ -119,8 +121,11 @@ def _resolve_task_target(
 
 
 def _validate_dispatch_options(*, priority: int | None, schedule_at: datetime | None) -> None:
-    if priority is not None and (isinstance(priority, bool) or not isinstance(priority, int)):
-        raise ValueError("任务优先级 priority 必须为整数")
+    if priority is not None:
+        if isinstance(priority, bool) or not isinstance(priority, int):
+            raise ValueError("任务优先级 priority 必须为整数")
+        if not (_PG_INT4_MIN <= priority <= _PG_INT4_MAX):
+            raise ValueError(f"任务优先级 priority 超出 PostgreSQL int4 范围（{_PG_INT4_MIN} ~ {_PG_INT4_MAX}）")
     if schedule_at is not None and schedule_at.utcoffset() is None:
         raise ValueError("计划执行时间 schedule_at 必须包含时区信息")
 

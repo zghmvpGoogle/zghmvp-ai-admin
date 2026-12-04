@@ -14,10 +14,12 @@ from app.core.config_registry import WORKER_CONCURRENCY_KEY, get_config_value
 from app.tasks.registry import (
     DEFAULT_QUEUE,
     DEFAULT_TASK_REGISTRY,
+    InvalidTaskPayloadError,
     PlatformRetryStrategy,
     RegisteredTask,
     TaskNonRetryableError,
     TaskRegistry,
+    UnregisteredPayloadVersionError,
 )
 
 logger = logging.getLogger(__name__)
@@ -71,7 +73,7 @@ def import_task_modules(module_paths: Iterable[str] = TASK_MODULE_PATHS) -> None
 def _bind_single_task(procrastinate_app: procrastinate.App, registered: RegisteredTask) -> None:
     strategy = PlatformRetryStrategy(registered.retry_policy)
 
-    async def _runner(context: JobContext, **raw_payload: object) -> object:
+    async def _runner(context: JobContext, /, **raw_payload: object) -> object:
         job = context.job
         base_extra: dict[str, object] = {
             "job_id": job.id,
@@ -86,10 +88,29 @@ def _bind_single_task(procrastinate_app: procrastinate.App, registered: Register
                 result = await registered.handler(context, payload)
             else:
                 result = await registered.handler(payload)
+        except UnregisteredPayloadVersionError as exc:
+            logger.error(
+                "任务参数结构版本未登记或非法，已终止且不重试",
+                extra={
+                    **base_extra,
+                    "status": "failed",
+                    "exception_type": type(exc).__qualname__,
+                },
+            )
+            raise
+        except InvalidTaskPayloadError as exc:
+            logger.error(
+                "任务参数校验失败，已终止且不重试",
+                extra={
+                    **base_extra,
+                    "status": "failed",
+                    "exception_type": type(exc).__qualname__,
+                },
+            )
+            raise
         except TaskNonRetryableError as exc:
             logger.error(
-                "任务执行失败（不重试）：%s",
-                exc,
+                "任务命中不可重试错误，已终止且不重试",
                 extra={
                     **base_extra,
                     "status": "failed",

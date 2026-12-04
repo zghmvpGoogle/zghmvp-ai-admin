@@ -90,6 +90,10 @@ def test_registry_parses_registered_versions_and_rejects_unknown_version_without
         registered.parse_payload({"payload_version": 2, "message": "SECRET_PAYLOAD_VALUE"})
     assert "SECRET_PAYLOAD_VALUE" not in str(exc_invalid.value)
 
+    with pytest.raises(InvalidTaskPayloadError, match="未声明") as exc_extra_key:
+        registered.parse_payload({"payload_version": 1, "message": "ok", "EXTRA_KEY_MARKER": "secret"})
+    assert "EXTRA_KEY_MARKER" not in str(exc_extra_key.value)
+
 
 def test_registry_rejects_duplicate_invalid_queue_or_sync_task_definitions() -> None:
     registry = TaskRegistry()

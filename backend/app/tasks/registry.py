@@ -1,6 +1,7 @@
 """任务登记表、参数结构版本校验与显式重试策略（ADR 0012 显式豁免机制）。"""
 
 import inspect
+import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -85,15 +86,25 @@ def extract_payload_version(task_name: str, raw_payload: Mapping[str, object]) -
 
 
 def serialize_task_payload(task_name: str, payload: TaskPayload | Mapping[str, object]) -> dict[str, Any]:
-    """将 TaskPayload 或映射转为可入库 JSONB 的字典，同时核对正整数 payload_version。"""
+    """将 TaskPayload 或映射转为严格可 JSON 序列化的字典，同时核对正整数 payload_version。"""
     if isinstance(payload, TaskPayload):
         dumped: dict[str, Any] = payload.model_dump(mode="json")
         extract_payload_version(task_name, dumped)
+        try:
+            json.dumps(dumped, allow_nan=False)
+        except TypeError, ValueError:
+            raise ValueError(
+                f"任务 {task_name} 参数无法序列化为合法 JSON（禁止 NaN、Infinity 或非 JSON 对象）"
+            ) from None
         return dumped
     if not isinstance(payload, Mapping):
         raise TypeError("任务参数必须为 TaskPayload 实例或键值映射")
     as_dict: dict[str, Any] = dict(payload)
     extract_payload_version(task_name, as_dict)
+    try:
+        json.dumps(as_dict, allow_nan=False)
+    except TypeError, ValueError:
+        raise ValueError(f"任务 {task_name} 参数无法序列化为合法 JSON（禁止 NaN、Infinity 或非 JSON 对象）") from None
     return as_dict
 
 
@@ -172,12 +183,29 @@ class RegisteredTask:
         try:
             parsed = model_cls.model_validate(raw_payload)
         except ValidationError as exc:
-            field_names = "、".join(
-                sorted({".".join(str(loc) for loc in err["loc"]) or "payload" for err in exc.errors()})
+            declared_fields = set(model_cls.model_fields)
+            safe_fields = sorted(
+                {
+                    str(err["loc"][0])
+                    for err in exc.errors()
+                    if err.get("type") != "extra_forbidden" and err.get("loc") and str(err["loc"][0]) in declared_fields
+                }
             )
-            raise InvalidTaskPayloadError(
-                f"任务 {self.name} 参数结构（v{version}）校验失败，非法字段：{field_names}"
-            ) from None
+            has_extra_fields = any(err.get("type") == "extra_forbidden" for err in exc.errors())
+            if safe_fields and has_extra_fields:
+                fields_display = "、".join(safe_fields)
+                raise InvalidTaskPayloadError(
+                    f"任务 {self.name} 参数结构（v{version}）校验失败：包含未声明字段且字段 {fields_display} 非法"
+                ) from None
+            if has_extra_fields:
+                raise InvalidTaskPayloadError(
+                    f"任务 {self.name} 参数结构（v{version}）校验失败：包含未声明的额外字段"
+                ) from None
+            if safe_fields:
+                raise InvalidTaskPayloadError(
+                    f"任务 {self.name} 参数结构（v{version}）校验失败，非法字段：{'、'.join(safe_fields)}"
+                ) from None
+            raise InvalidTaskPayloadError(f"任务 {self.name} 参数结构（v{version}）校验失败") from None
         if parsed.payload_version != version:
             raise InvalidTaskPayloadError(f"任务 {self.name} 参数结构版本号与模型声明不一致")
         return parsed

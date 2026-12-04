@@ -253,56 +253,254 @@ def import_violations(edges: list[ImportEdge]) -> list[str]:
     return violations
 
 
+class _DispatchFacadeVisitor(ast.NodeVisitor):
+    """按词法作用域追踪 app.tasks.dispatch 导入与直接赋值别名，并避免遮蔽无关局部变量误报。"""
+
+    def __init__(self, *, module_name: str, is_pkg: bool) -> None:
+        self._module_name = module_name
+        self._is_pkg = is_pkg
+        # 每层作用域记录：name -> True（指向 app.tasks.dispatch 模块）或 False（被其他绑定遮蔽）
+        self._scopes: list[dict[str, bool]] = [{}]
+        self._dotted_imports: list[bool] = [False]
+        self.violations: list[str] = []
+
+    def _is_dispatch_name(self, name: str) -> bool:
+        for scope in reversed(self._scopes):
+            if name in scope:
+                return scope[name]
+        return False
+
+    def _is_app_shadowed(self) -> bool:
+        for scope in reversed(self._scopes):
+            if "app" in scope:
+                return not scope["app"]
+        return False
+
+    def _is_dispatch_expr(self, node: ast.AST) -> bool:
+        if isinstance(node, ast.Name):
+            return self._is_dispatch_name(node.id)
+        if _dotted_expr_name(node) == "app.tasks.dispatch":
+            return any(self._dotted_imports) and not self._is_app_shadowed()
+        return False
+
+    def _bind_target(self, target: ast.AST, is_dispatch: bool) -> None:
+        if isinstance(target, ast.Name):
+            self._scopes[-1][target.id] = is_dispatch
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            for elt in target.elts:
+                self._bind_target(elt, False)
+        elif isinstance(target, ast.Starred):
+            self._bind_target(target.value, False)
+
+    def _bind_assign(self, target: ast.AST, value: ast.AST | None) -> None:
+        if value is None:
+            self._bind_target(target, False)
+            return
+        if isinstance(target, ast.Name):
+            self._scopes[-1][target.id] = self._is_dispatch_expr(value)
+            return
+        if (
+            isinstance(target, (ast.Tuple, ast.List))
+            and isinstance(value, (ast.Tuple, ast.List))
+            and len(target.elts) == len(value.elts)
+        ):
+            for t_elt, v_elt in zip(target.elts, value.elts, strict=True):
+                self._bind_assign(t_elt, v_elt)
+            return
+        self._bind_target(target, False)
+
+    def _bind_arguments(self, args: ast.arguments) -> None:
+        for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs):
+            self._scopes[-1][arg.arg] = False
+        if args.vararg is not None:
+            self._scopes[-1][args.vararg.arg] = False
+        if args.kwarg is not None:
+            self._scopes[-1][args.kwarg.arg] = False
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            if alias.name == "app.tasks.dispatch":
+                if alias.asname is not None:
+                    self._scopes[-1][alias.asname] = True
+                else:
+                    self._dotted_imports[-1] = True
+                    self._scopes[-1].pop("app", None)
+            elif alias.asname is not None:
+                self._scopes[-1][alias.asname] = False
+            else:
+                top_name = alias.name.split(".", 1)[0]
+                if top_name != "app":
+                    self._scopes[-1][top_name] = False
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        base = _resolve_from_base(self._module_name, self._is_pkg, node.level, node.module)
+        for alias in node.names:
+            if alias.name == "*":
+                continue
+            bound = alias.asname or alias.name
+            if base == "app.tasks" and alias.name == "dispatch":
+                self._scopes[-1][bound] = True
+            else:
+                self._scopes[-1][bound] = False
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        self.visit(node.value)
+        for target in node.targets:
+            if not isinstance(target, ast.Name):
+                self.visit(target)
+            self._bind_assign(target, node.value)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        if node.annotation is not None:
+            self.visit(node.annotation)
+        if node.value is not None:
+            self.visit(node.value)
+        if not isinstance(node.target, ast.Name):
+            self.visit(node.target)
+        self._bind_assign(node.target, node.value)
+
+    def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
+        self.visit(node.value)
+        self._bind_assign(node.target, node.value)
+
+    def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        for default in (*node.args.defaults, *(d for d in node.args.kw_defaults if d is not None)):
+            self.visit(default)
+        for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
+            if arg.annotation is not None:
+                self.visit(arg.annotation)
+        if node.args.vararg is not None and node.args.vararg.annotation is not None:
+            self.visit(node.args.vararg.annotation)
+        if node.args.kwarg is not None and node.args.kwarg.annotation is not None:
+            self.visit(node.args.kwarg.annotation)
+        if node.returns is not None:
+            self.visit(node.returns)
+
+        self._scopes[-1][node.name] = False
+        self._scopes.append({})
+        self._dotted_imports.append(False)
+        try:
+            self._bind_arguments(node.args)
+            for stmt in node.body:
+                self.visit(stmt)
+        finally:
+            self._scopes.pop()
+            self._dotted_imports.pop()
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._visit_function(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._visit_function(node)
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        for base in node.bases:
+            self.visit(base)
+        for keyword in node.keywords:
+            self.visit(keyword.value)
+
+        self._scopes[-1][node.name] = False
+        self._scopes.append({})
+        self._dotted_imports.append(False)
+        try:
+            for stmt in node.body:
+                self.visit(stmt)
+        finally:
+            self._scopes.pop()
+            self._dotted_imports.pop()
+
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        for default in (*node.args.defaults, *(d for d in node.args.kw_defaults if d is not None)):
+            self.visit(default)
+        self._scopes.append({})
+        self._dotted_imports.append(False)
+        try:
+            self._bind_arguments(node.args)
+            self.visit(node.body)
+        finally:
+            self._scopes.pop()
+            self._dotted_imports.pop()
+
+    def visit_For(self, node: ast.For) -> None:
+        self.visit(node.iter)
+        self._bind_target(node.target, False)
+        for stmt in (*node.body, *node.orelse):
+            self.visit(stmt)
+
+    def visit_AsyncFor(self, node: ast.AsyncFor) -> None:
+        self.visit(node.iter)
+        self._bind_target(node.target, False)
+        for stmt in (*node.body, *node.orelse):
+            self.visit(stmt)
+
+    def visit_With(self, node: ast.With) -> None:
+        for item in node.items:
+            self.visit(item.context_expr)
+            if item.optional_vars is not None:
+                self._bind_target(item.optional_vars, False)
+        for stmt in node.body:
+            self.visit(stmt)
+
+    def visit_AsyncWith(self, node: ast.AsyncWith) -> None:
+        for item in node.items:
+            self.visit(item.context_expr)
+            if item.optional_vars is not None:
+                self._bind_target(item.optional_vars, False)
+        for stmt in node.body:
+            self.visit(stmt)
+
+    def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+        if node.type is not None:
+            self.visit(node.type)
+        if node.name is not None:
+            self._scopes[-1][node.name] = False
+        for stmt in node.body:
+            self.visit(stmt)
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        if self._is_dispatch_expr(node.value) and node.attr not in DISPATCH_FACADE_PUBLIC_API:
+            target_label = _dotted_expr_name(node.value) or "dispatch"
+            self.violations.append(
+                f"[R6] {self._module_name}:{node.lineno} 禁止经门面别名 {target_label} 访问非公开属性 {node.attr}"
+            )
+            return
+        self.visit(node.value)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        if (
+            isinstance(node.func, ast.Name)
+            and node.func.id == "getattr"
+            and len(node.args) >= 2
+            and self._is_dispatch_expr(node.args[0])
+        ):
+            attr_arg = node.args[1]
+            if not (
+                isinstance(attr_arg, ast.Constant)
+                and isinstance(attr_arg.value, str)
+                and attr_arg.value in DISPATCH_FACADE_PUBLIC_API
+            ):
+                target_label = _dotted_expr_name(node.args[0]) or "dispatch"
+                self.violations.append(
+                    f"[R6] {self._module_name}:{node.lineno} 禁止通过 getattr({target_label}, ...) 访问非公开符号"
+                )
+        self.generic_visit(node)
+
+
 def collect_dispatch_facade_violations(package_root: Path, package: str) -> list[str]:
-    """R6 增强：拦截非 app.tasks 模块经由 app.tasks.dispatch 别名属性访问或 getattr 绕过取受限对象。"""
+    """R6 增强：按词法作用域拦截非 app.tasks 模块经 app.tasks.dispatch 别名属性访问或 getattr 绕过。"""
     violations: list[str] = []
     for file_path in sorted(package_root.rglob("*.py")):
         module_name, is_pkg = _module_name_for_file(package_root, package, file_path)
         if _matches_prefix(module_name, "app.tasks"):
             continue
         tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
-
-        dispatch_aliases: set[str] = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name == "app.tasks.dispatch":
-                        dispatch_aliases.add(alias.asname or "app.tasks.dispatch")
-            elif isinstance(node, ast.ImportFrom):
-                base = _resolve_from_base(module_name, is_pkg, node.level, node.module)
-                if base == "app.tasks":
-                    for alias in node.names:
-                        if alias.name == "dispatch":
-                            dispatch_aliases.add(alias.asname or "dispatch")
-
-        if not dispatch_aliases:
-            continue
-
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Attribute):
-                target_expr = _dotted_expr_name(node.value)
-                if target_expr in dispatch_aliases and node.attr not in DISPATCH_FACADE_PUBLIC_API:
-                    violations.append(
-                        f"[R6] {module_name}:{node.lineno} 禁止经门面别名 {target_expr} 访问非公开属性 {node.attr}"
-                    )
-            elif (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Name)
-                and node.func.id == "getattr"
-                and len(node.args) >= 2
-            ):
-                target_expr = _dotted_expr_name(node.args[0])
-                if target_expr not in dispatch_aliases:
-                    continue
-                attr_arg = node.args[1]
-                if not (
-                    isinstance(attr_arg, ast.Constant)
-                    and isinstance(attr_arg.value, str)
-                    and attr_arg.value in DISPATCH_FACADE_PUBLIC_API
-                ):
-                    violations.append(
-                        f"[R6] {module_name}:{node.lineno} 禁止通过 getattr({target_expr}, ...) 访问非公开符号"
-                    )
+        visitor = _DispatchFacadeVisitor(module_name=module_name, is_pkg=is_pkg)
+        visitor.visit(tree)
+        violations.extend(visitor.violations)
     return violations
 
 

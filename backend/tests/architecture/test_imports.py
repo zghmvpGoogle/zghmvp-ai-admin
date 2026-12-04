@@ -210,9 +210,9 @@ def test_import_guard_catches_all_rule_violations(tmp_path: Path) -> None:
 
 
 def test_dispatch_facade_guard_and_scripts_r5_regression(tmp_path: Path) -> None:
-    # 样例 1：业务模块经 app.tasks.dispatch 别名属性访问或 getattr 取受限对象均失败
-    app_root = _write_tree(
-        tmp_path,
+    # 样例 1：业务模块经 app.tasks.dispatch 别名属性访问、同作用域直接赋值别名或 getattr 取受限对象均失败
+    bad_root = _write_tree(
+        tmp_path / "bad_case",
         {
             "__init__.py": "",
             "modules/__init__.py": "",
@@ -221,22 +221,55 @@ def test_dispatch_facade_guard_and_scripts_r5_regression(tmp_path: Path) -> None
                 "from app.tasks import dispatch\n"
                 "import app.tasks.dispatch as d\n"
                 "import app.tasks.dispatch\n"
+                "alias_mod = dispatch\n"
                 "x = dispatch.TaskDispatch\n"
                 "y = d.procrastinate\n"
                 "z = app.tasks.dispatch.TenantOutbox\n"
+                "k = alias_mod.RegisteredTask\n"
                 'w = getattr(dispatch, "TaskDispatch")\n'
+                'w2 = getattr(alias_mod, "RegisteredTask")\n'
+                "def bad_fn():\n"
+                "    local_d = dispatch\n"
+                "    return local_d.RegisteredTask\n"
             ),
         },
     )
-    facade_violations = collect_dispatch_facade_violations(app_root, "app")
+    facade_violations = collect_dispatch_facade_violations(bad_root, "app")
     assert any("[R6]" in item and "TaskDispatch" in item for item in facade_violations)
     assert any("[R6]" in item and "procrastinate" in item for item in facade_violations)
     assert any("[R6]" in item and "TenantOutbox" in item for item in facade_violations)
-    assert any("[R6]" in item and "getattr" in item for item in facade_violations)
+    assert sum("[R6]" in item and "RegisteredTask" in item for item in facade_violations) >= 2
+    assert sum("[R6]" in item and "getattr" in item for item in facade_violations) == 2
 
-    # 样例 2：scripts/ 目录直接导入 procrastinate 触发 R5 失败
+    # 样例 2：直接赋值别名访问公开 API、以及子作用域重绑定无关同名变量均不误报
+    good_root = _write_tree(
+        tmp_path / "good_case",
+        {
+            "__init__.py": "",
+            "modules/__init__.py": "",
+            "modules/alpha/__init__.py": "",
+            "modules/alpha/service.py": (
+                "from app.tasks import dispatch\n"
+                "d = dispatch\n"
+                "pub = d.defer_platform_task\n"
+                "pub2 = d.enqueue_tenant_task\n"
+                "def ok_local_alias():\n"
+                "    local_d = dispatch\n"
+                "    return local_d.defer_platform_task\n"
+                "def unrelated_param(dispatch):\n"
+                "    return dispatch.anything\n"
+                "def unrelated_local():\n"
+                "    dispatch = object()\n"
+                "    return dispatch.anything\n"
+            ),
+        },
+    )
+    assert import_violations(collect_imports(good_root, "app")) == []
+    assert collect_dispatch_facade_violations(good_root, "app") == []
+
+    # 样例 3：scripts/ 目录直接导入 procrastinate 触发 R5 失败
     scripts_root = _write_tree(
-        tmp_path,
+        tmp_path / "scripts_case",
         {
             "__init__.py": "",
             "raw_queue.py": "import procrastinate\n",

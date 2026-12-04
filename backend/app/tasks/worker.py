@@ -30,13 +30,13 @@ _REQUIRED_PROCRASTINATE_TABLES: tuple[str, ...] = (
     "procrastinate_events",
     "procrastinate_periodic_defers",
 )
-_REQUIRED_PROCRASTINATE_FUNCTIONS: tuple[str, ...] = (
-    "procrastinate_defer_jobs_v2",
-    "procrastinate_fetch_job_v2",
-    "procrastinate_finish_job_v1",
-    "procrastinate_retry_job_v2",
-    "procrastinate_register_worker_v1",
-    "procrastinate_update_heartbeat_v1",
+_REQUIRED_PROCRASTINATE_FUNCTION_SIGNATURES: tuple[str, ...] = (
+    "procrastinate_defer_jobs_v2(procrastinate_job_to_defer_v2[])",
+    "procrastinate_fetch_job_v2(character varying[], bigint)",
+    "procrastinate_finish_job_v1(bigint, procrastinate_job_status, boolean)",
+    "procrastinate_retry_job_v2(bigint, timestamp with time zone, integer, character varying, character varying)",
+    "procrastinate_register_worker_v1()",
+    "procrastinate_update_heartbeat_v1(bigint)",
 )
 
 
@@ -98,13 +98,12 @@ async def check_worker_health(
                 )
 
             await cursor.execute(
-                "SELECT DISTINCT p.proname "
-                "FROM pg_proc AS p "
-                "WHERE pg_function_is_visible(p.oid) AND p.proname = ANY(%s)",
-                (list(_REQUIRED_PROCRASTINATE_FUNCTIONS),),
+                "SELECT sig, "
+                "EXISTS (SELECT 1 FROM pg_proc AS p WHERE p.oid = to_regprocedure(sig) AND p.prokind = 'f') "
+                "FROM unnest(%s::text[]) AS sig",
+                (list(_REQUIRED_PROCRASTINATE_FUNCTION_SIGNATURES),),
             )
-            present_functions = {str(row[0]) for row in await cursor.fetchall()}
-            missing_functions = [fn for fn in _REQUIRED_PROCRASTINATE_FUNCTIONS if fn not in present_functions]
+            missing_functions = [str(sig) for sig, exists_ok in await cursor.fetchall() if not exists_ok]
             if missing_functions:
                 return HealthcheckResult(
                     ok=False,
