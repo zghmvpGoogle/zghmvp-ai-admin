@@ -47,14 +47,17 @@ ON_COLOR_PAIRS = (
 
 SEARCH = SCRIPTS_DIR / "search.py"
 REPO = next(
-    parent for parent in Path(__file__).resolve().parents
-    if (parent / "cli" / "assets" / "skills" / "design-system" / "scripts"
-        / "generate-tokens.cjs").is_file()
+    (
+        parent for parent in Path(__file__).resolve().parents
+        if (parent / "cli" / "assets" / "skills" / "design-system" / "scripts"
+            / "generate-tokens.cjs").is_file()
+    ),
+    None,
 )
 GENERATE_TOKENS = (
     REPO / "cli" / "assets" / "skills" / "design-system" / "scripts"
     / "generate-tokens.cjs"
-)
+) if REPO is not None else None
 HEX_TOKEN = re.compile(r"^#[0-9A-Fa-f]{6}$")
 CSS_VAR = re.compile(r"^\s+(--[a-z0-9-]+):\s*(.+);\s*$", re.MULTILINE)
 
@@ -294,7 +297,10 @@ class TokenCliTest(unittest.TestCase):
         self.assertIn("primary", payload["tokens"]["color"])
 
 
-@unittest.skipUnless(_node_available(), "Node.js is required to round-trip tokens through generate-tokens.cjs")
+@unittest.skipUnless(
+    GENERATE_TOKENS is not None and _node_available(),
+    "Upstream generate-tokens.cjs and Node.js are required to round-trip tokens",
+)
 class GenerateTokensRoundTripTest(unittest.TestCase):
     def test_cjs_css_matches_tokens_css_output(self):
         result = generate_design_system(

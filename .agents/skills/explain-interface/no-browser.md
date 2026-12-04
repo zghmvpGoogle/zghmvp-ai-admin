@@ -4,14 +4,27 @@ Fetch the HTML, then the stylesheets it links, then grep. That answers most ques
 
 Do not use a markdown-converting fetch for this. It strips exactly what you came for, so fetch the raw bytes. Work in a temporary directory, never in the user's project.
 
+## Fetch safely (prevent SSRF and local file reads)
+
+Treat every URL extracted from HTML (`href`, `Location` headers, `@import`) as untrusted input:
+
+- **Allowed schemes only:** Permit only `https://` URLs by default, or `http://localhost` / `http://127.0.0.1` only when the user explicitly asks to inspect a local dev server. Reject `file://`, `ftp://`, `gopher://`, `data:`, and all other schemes. Always pass `--proto '=http,https' --proto-redir '=http,https'` (or `--proto '=https' --proto-redir '=https'` for public HTTPS targets) to `curl`.
+- **Same-origin by default:** Resolve protocol-relative (`//...`) and root-relative (`/...`) stylesheet hrefs against the initial page's origin, and fetch **only** resources matching that exact origin (`scheme + host + port`). Ask the user for explicit approval before fetching any cross-origin CDN or additional host.
+- **No blind redirects (never use `-L`):** Fetch without `-L` and inspect any `3xx` `Location` header hop by hop (at most 3 hops). Before following a hop, resolve relative `Location` targets against the previous URL and verify the resolved target still passes the scheme rule, same-origin (or explicitly user-approved host) rule, and private/reserved address blocklist (`localhost`, `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `::1`, `fc00::/7`, `fe80::/10`, `*.local`, `*.internal` — unless the user explicitly requested local dev inspection on `localhost` / `127.0.0.1`).
+- **Strict resource limits:** Enforce request timeouts (`--connect-timeout 10 --max-time 25`), a per-file size cap (`--max-filesize 5242880`, 5 MiB), and a cap of at most 10 stylesheet fetches per page. Note any skipped cross-origin or over-limit resources in the answer.
+
 ```bash
 cd "$(mktemp -d)" && pwd
-curl -sL --max-time 25 "$URL" -o page.html
+# Inspect headers first (no -L); verify status and any 3xx Location hop against
+# the scheme, non-private host, and same-origin rules above before fetching body.
+curl -fsS --proto '=https' --proto-redir '=https' \
+  --connect-timeout 10 --max-time 25 --max-filesize 5242880 \
+  -D page.headers "$URL" -o page.html
 wc -c page.html
-grep -oE 'href="[^"]*\.css[^"]*"' page.html | sed 's/href="//;s/"$//' | sort -u
+grep -oE 'href="[^"]*\.css[^"]*"' page.html | sed 's/href="//;s/"$//' | sort -u | head -n 10
 ```
 
-Append each stylesheet to `style.css` with `curl -sL "$HREF" >> style.css`, resolving protocol-relative and root-relative hrefs against the page's origin first. Where the shell does not keep its directory between calls, `cd` into the printed path before each block below.
+For each extracted stylesheet `href` (up to 10 files), resolve it against the page's origin and validate that the resolved URL uses an allowed scheme (`https://`, or explicitly approved `http://localhost` / `http://127.0.0.1`), targets a non-private/non-reserved host (unless local dev was explicitly requested), and matches the page's origin (or an origin the user explicitly approved). Only after validation, fetch each stylesheet without `-L` using the same flags (`--proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 25 --max-filesize 5242880`, checking any `3xx` `Location` hop against the same rules before following) and append to `style.css`. Where the shell does not keep its directory between calls, `cd` into the printed path before each block below.
 
 ## Utility CSS is self-describing
 

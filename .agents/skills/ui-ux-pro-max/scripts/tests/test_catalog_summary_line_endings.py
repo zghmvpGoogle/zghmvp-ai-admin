@@ -15,10 +15,13 @@ import unittest
 from pathlib import Path
 
 REPO = next(
-    parent for parent in Path(__file__).resolve().parents
-    if (parent / "scripts" / "generate-catalog-summary.py").is_file()
+    (
+        parent for parent in Path(__file__).resolve().parents
+        if (parent / "scripts" / "generate-catalog-summary.py").is_file()
+    ),
+    None,
 )
-DATA = REPO / "src/ui-ux-pro-max/data"
+DATA = (REPO / "src/ui-ux-pro-max/data") if REPO is not None else (Path(__file__).resolve().parents[2] / "data")
 SNAPSHOT_FILES = (
     "google-fonts.csv",
     "google-font-licenses.json",
@@ -36,6 +39,10 @@ def _load_generator():
 
 
 class CatalogSummaryLineEndingsTest(unittest.TestCase):
+    @unittest.skipUnless(
+        REPO is not None,
+        "Upstream scripts/generate-catalog-summary.py is not shipped with standalone skill installs",
+    )
     def test_digest_is_identical_for_lf_and_crlf(self):
         digest = _load_generator().digest
         with tempfile.TemporaryDirectory() as tmp:
@@ -59,6 +66,10 @@ class CatalogSummaryLineEndingsTest(unittest.TestCase):
                 f"{name}: committed snapshot hash does not match the LF-normalized source",
             )
 
+    @unittest.skipUnless(
+        REPO is not None,
+        "Upstream scripts/generate-catalog-summary.py is not shipped with standalone skill installs",
+    )
     def test_crlf_checkout_produces_the_committed_hashes(self):
         """Simulate a Windows checkout: the recorded hashes must still validate."""
         digest = _load_generator().digest

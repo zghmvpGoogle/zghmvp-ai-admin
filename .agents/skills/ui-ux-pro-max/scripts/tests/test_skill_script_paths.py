@@ -22,9 +22,13 @@ import re
 import unittest
 from pathlib import Path
 
+SKILL_DIR = Path(__file__).resolve().parents[2]
 REPO = next(
-    parent for parent in Path(__file__).resolve().parents
-    if (parent / "scripts" / "generate-catalog-summary.py").is_file()
+    (
+        parent for parent in Path(__file__).resolve().parents
+        if (parent / "scripts" / "generate-catalog-summary.py").is_file()
+    ),
+    None,
 )
 SKILL_TREES = ("cli/assets/skills", ".claude/skills")
 # The only file that may use the plugin-root form: hand-authored for the plugin install
@@ -35,7 +39,16 @@ INVOCATION = re.compile(r'(?<![\w/.-])(?:python3?|node|bash)\s+"?([^\s"`\']+\.(?
 PLUGIN_ROOT = "${CLAUDE_PLUGIN_ROOT}/"
 
 
+def local_skill_invocations(skill_dir=SKILL_DIR):
+    for md in sorted(skill_dir.rglob("*.md")):
+        for lineno, line in enumerate(md.read_text(encoding="utf-8").splitlines(), 1):
+            for match in INVOCATION.finditer(line):
+                yield skill_dir, md, lineno, match.group(1)
+
+
 def shipped_invocations():
+    if REPO is None:
+        return
     for tree in SKILL_TREES:
         for skill_dir in sorted((REPO / tree).iterdir()):
             if not skill_dir.is_dir():
@@ -49,7 +62,7 @@ def shipped_invocations():
 def resolve(skill_dir, md, path):
     """Return (target, None) for a skill-relative path, or (None, reason)."""
     if path.startswith(PLUGIN_ROOT):
-        if md.relative_to(REPO) != PLUGIN_ONLY_FILE:
+        if REPO is None or md.relative_to(REPO) != PLUGIN_ONLY_FILE:
             return None, "the ${CLAUDE_PLUGIN_ROOT} form is only valid in the plugin-only core SKILL.md"
         return REPO / path[len(PLUGIN_ROOT):], None
     if path.startswith("scripts/"):
@@ -63,6 +76,23 @@ def resolve(skill_dir, md, path):
 
 
 class SkillScriptPathsTest(unittest.TestCase):
+    def test_installed_skill_markdown_invocations_resolve_from_skill_directory(self):
+        self.assertTrue((SKILL_DIR / "SKILL.md").is_file(), f"missing {SKILL_DIR / 'SKILL.md'}")
+        problems, seen = [], 0
+        for skill_dir, md, lineno, path in local_skill_invocations(SKILL_DIR):
+            seen += 1
+            target, reason = resolve(skill_dir, md, path)
+            if reason is None and not target.is_file():
+                reason = f"no such file: {target}"
+            if reason:
+                problems.append(f"{md.relative_to(SKILL_DIR)}:{lineno}: {path} -- {reason}")
+        self.assertGreater(seen, 0, f"extractor found no script invocations under {SKILL_DIR}")
+        self.assertEqual(problems, [], "\n" + "\n".join(problems))
+
+    @unittest.skipUnless(
+        REPO is not None,
+        "Upstream multi-tree repository fixtures are not present in standalone skill installs",
+    )
     def test_every_shipped_markdown_invocation_resolves_from_the_skill_directory(self):
         problems, seen = [], 0
         for skill_dir, md, lineno, path in shipped_invocations():
