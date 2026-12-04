@@ -1,6 +1,9 @@
 from pathlib import Path
 
+import app.tasks.dispatch as dispatch_facade
 from tests.architecture.import_rules import (
+    DISPATCH_FACADE_PUBLIC_API,
+    collect_dispatch_facade_violations,
     collect_forbidden_table_string_violations,
     collect_imports,
     import_violations,
@@ -11,6 +14,12 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 def test_app_imports_follow_layering() -> None:
     assert import_violations(collect_imports(BACKEND_DIR / "app", "app")) == []
+    assert collect_dispatch_facade_violations(BACKEND_DIR / "app", "app") == []
+
+
+def test_scripts_imports_follow_layering() -> None:
+    assert import_violations(collect_imports(BACKEND_DIR / "scripts", "scripts")) == []
+    assert collect_dispatch_facade_violations(BACKEND_DIR / "scripts", "scripts") == []
 
 
 def test_tasks_package_init_does_not_import_task_modules() -> None:
@@ -19,18 +28,25 @@ def test_tasks_package_init_does_not_import_task_modules() -> None:
     assert init_edges == [], f"app/tasks/__init__.py 禁止导入任何任务模块：{init_edges}"
 
 
+def test_dispatch_facade_does_not_expose_queue_internals() -> None:
+    assert set(dispatch_facade.__all__) == DISPATCH_FACADE_PUBLIC_API
+    exported_names = set(vars(dispatch_facade))
+    for forbidden in ("procrastinate", "PsycopgConnector", "TaskDispatch", "TenantOutbox"):
+        assert forbidden not in exported_names, f"app.tasks.dispatch 顶层命名空间禁止暴露 {forbidden}"
+
+
 def test_no_forbidden_queue_table_literals_outside_allowed_paths() -> None:
     assert collect_forbidden_table_string_violations(BACKEND_DIR / "app", "app") == []
     assert collect_forbidden_table_string_violations(BACKEND_DIR / "scripts", "scripts") == []
 
 
-def _write_tree(root: Path, files: dict[str, str]) -> Path:
-    app_root = root / "app"
+def _write_tree(root: Path, files: dict[str, str], *, package_dir: str = "app") -> Path:
+    pkg_root = root / package_dir
     for rel, content in files.items():
-        target = app_root / rel
+        target = pkg_root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
-    return app_root
+    return pkg_root
 
 
 def test_import_guard_allows_valid_layering(tmp_path: Path) -> None:
@@ -69,7 +85,9 @@ def test_import_guard_allows_valid_layering(tmp_path: Path) -> None:
                 "from app.modules.beta import service\n"
                 "from app.modules.beta.schemas import B\n"
                 "from app.tasks import dispatch\n"
-                "from app.tasks.dispatch import defer_platform_task\n"
+                "from app.tasks.dispatch import TaskPayload, defer_platform_task, enqueue_tenant_task\n"
+                "fn = dispatch.defer_platform_task\n"
+                "fn2 = dispatch.enqueue_tenant_task\n"
             ),
             "modules/alpha/router.py": (
                 "from app.auth.routes import RouteCategory\n"
@@ -84,6 +102,7 @@ def test_import_guard_allows_valid_layering(tmp_path: Path) -> None:
         },
     )
     assert import_violations(collect_imports(app_root, "app")) == []
+    assert collect_dispatch_facade_violations(app_root, "app") == []
     assert collect_forbidden_table_string_violations(app_root, "app") == []
 
 
@@ -125,6 +144,8 @@ def test_import_guard_catches_all_rule_violations(tmp_path: Path) -> None:
                 "import app.tasks\n"
                 "from app.tasks import worker\n"
                 "from app.tasks.registry import TaskRegistry\n"
+                "from app.tasks.dispatch import TaskDispatch as SneakyModel\n"
+                "from app.tasks.dispatch import *\n"
             ),
             "modules/alpha/tools.py": "",
             "modules/beta/__init__.py": "",
@@ -176,7 +197,7 @@ def test_import_guard_catches_all_rule_violations(tmp_path: Path) -> None:
         )
         == 2
     )
-    # R6: 业务模块从 app.tasks 只能导入 app.tasks.dispatch
+    # R6: 业务模块从 app.tasks 只能导入 app.tasks.dispatch 白名单公开 API
     assert any("[R6]" in item and "app.modules.alpha.service" in item and "app.tasks " in item for item in violations)
     assert any(
         "[R6]" in item and "app.modules.alpha.service" in item and "app.tasks.worker" in item for item in violations
@@ -184,6 +205,46 @@ def test_import_guard_catches_all_rule_violations(tmp_path: Path) -> None:
     assert any(
         "[R6]" in item and "app.modules.alpha.service" in item and "app.tasks.registry" in item for item in violations
     )
+    assert any("[R6]" in item and "TaskDispatch" in item for item in violations)
+    assert any("[R6]" in item and "非公开符号 *" in item for item in violations)
+
+
+def test_dispatch_facade_guard_and_scripts_r5_regression(tmp_path: Path) -> None:
+    # 样例 1：业务模块经 app.tasks.dispatch 别名属性访问或 getattr 取受限对象均失败
+    app_root = _write_tree(
+        tmp_path,
+        {
+            "__init__.py": "",
+            "modules/__init__.py": "",
+            "modules/alpha/__init__.py": "",
+            "modules/alpha/service.py": (
+                "from app.tasks import dispatch\n"
+                "import app.tasks.dispatch as d\n"
+                "import app.tasks.dispatch\n"
+                "x = dispatch.TaskDispatch\n"
+                "y = d.procrastinate\n"
+                "z = app.tasks.dispatch.TenantOutbox\n"
+                'w = getattr(dispatch, "TaskDispatch")\n'
+            ),
+        },
+    )
+    facade_violations = collect_dispatch_facade_violations(app_root, "app")
+    assert any("[R6]" in item and "TaskDispatch" in item for item in facade_violations)
+    assert any("[R6]" in item and "procrastinate" in item for item in facade_violations)
+    assert any("[R6]" in item and "TenantOutbox" in item for item in facade_violations)
+    assert any("[R6]" in item and "getattr" in item for item in facade_violations)
+
+    # 样例 2：scripts/ 目录直接导入 procrastinate 触发 R5 失败
+    scripts_root = _write_tree(
+        tmp_path,
+        {
+            "__init__.py": "",
+            "raw_queue.py": "import procrastinate\n",
+        },
+        package_dir="scripts",
+    )
+    script_violations = import_violations(collect_imports(scripts_root, "scripts"))
+    assert any("[R5]" in item and "scripts.raw_queue" in item and "procrastinate" in item for item in script_violations)
 
 
 def test_table_name_literal_guard_catches_raw_sql_outside_allowed_paths(tmp_path: Path) -> None:

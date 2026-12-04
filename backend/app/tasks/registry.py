@@ -43,7 +43,7 @@ class UnknownTaskError(TaskNonRetryableError):
 class TaskPayload(BaseModel):
     """任务参数结构基类：所有平台与租户任务参数必须显式携带正整数 payload_version。"""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
     payload_version: int = Field(ge=1, description="任务参数结构版本号（正整数）")
 
@@ -65,14 +65,21 @@ def normalize_task_name(name: str) -> str:
     return normalized
 
 
+def validate_queue_name(queue: str) -> str:
+    """按 #26 规格统一限定队列名仅允许为 default。"""
+    if not isinstance(queue, str) or queue != DEFAULT_QUEUE:
+        raise ValueError(f"当前仅允许使用 {DEFAULT_QUEUE!r} 队列，不支持该队列名称")
+    return DEFAULT_QUEUE
+
+
 def extract_payload_version(task_name: str, raw_payload: Mapping[str, object]) -> int:
-    """提取并校验任务参数中的 payload_version，不合法时抛出 UnregisteredPayloadVersionError。"""
+    """提取并校验任务参数中的 payload_version，不合法时抛出不含原始入参值的中文错误。"""
     if "payload_version" not in raw_payload:
         raise UnregisteredPayloadVersionError(f"任务 {task_name} 缺少参数结构版本号 payload_version")
     raw_version = raw_payload["payload_version"]
     if isinstance(raw_version, bool) or not isinstance(raw_version, int) or raw_version < 1:
         raise UnregisteredPayloadVersionError(
-            f"任务 {task_name} 参数结构版本号 payload_version 非法：{raw_version!r}，必须为正整数"
+            f"任务 {task_name} 参数结构版本号 payload_version 非法（类型 {type(raw_version).__name__}），必须为正整数"
         )
     return raw_version
 
@@ -154,25 +161,25 @@ class RegisteredTask:
     pass_context: bool = False
 
     def parse_payload(self, raw_payload: Mapping[str, object]) -> TaskPayload:
-        """按已登记版本映射解析参数；未登记版本或结构不符均立即以中文原因失败且不重试。"""
+        """按已登记版本映射解析参数；未登记版本或结构不符均立即以不含敏感入参的中文原因失败且不重试。"""
         version = extract_payload_version(self.name, raw_payload)
         model_cls = self.payload_models.get(version)
         if model_cls is None:
             registered_versions = "、".join(f"v{ver}" for ver in sorted(self.payload_models))
             raise UnregisteredPayloadVersionError(
-                f"任务 {self.name} 收到未登记的参数结构版本 v{version}（已登记版本：{registered_versions}）"
+                f"任务 {self.name} 收到未登记的参数结构版本（已登记版本：{registered_versions}）"
             )
         try:
             parsed = model_cls.model_validate(raw_payload)
         except ValidationError as exc:
-            details = "；".join(
-                f"{'.'.join(str(loc) for loc in err['loc']) or 'payload'}: {err['msg']}" for err in exc.errors()
+            field_names = "、".join(
+                sorted({".".join(str(loc) for loc in err["loc"]) or "payload" for err in exc.errors()})
             )
-            raise InvalidTaskPayloadError(f"任务 {self.name} 参数结构（v{version}）校验失败：{details}") from None
-        if parsed.payload_version != version:
             raise InvalidTaskPayloadError(
-                f"任务 {self.name} 参数结构版本号与模型声明不一致：收到 v{version}，模型声明 v{parsed.payload_version}"
-            )
+                f"任务 {self.name} 参数结构（v{version}）校验失败，非法字段：{field_names}"
+            ) from None
+        if parsed.payload_version != version:
+            raise InvalidTaskPayloadError(f"任务 {self.name} 参数结构版本号与模型声明不一致")
         return parsed
 
 
@@ -197,9 +204,7 @@ class TaskRegistry:
         normalized_name = normalize_task_name(name)
         if normalized_name in self._tasks:
             raise ValueError(f"任务已登记：{normalized_name}")
-        normalized_queue = queue.strip()
-        if not normalized_queue:
-            raise ValueError(f"任务 {normalized_name} 队列名称不能为空")
+        validated_queue = validate_queue_name(queue)
         if not payload_models:
             raise ValueError(f"任务 {normalized_name} 必须至少登记一个参数结构版本模型")
         if not isinstance(retry_policy, TaskRetryPolicy):
@@ -210,7 +215,7 @@ class TaskRegistry:
         validated_models: dict[int, type[TaskPayload]] = {}
         for version, model_cls in payload_models.items():
             if isinstance(version, bool) or not isinstance(version, int) or version < 1:
-                raise ValueError(f"任务 {normalized_name} 参数结构版本号非法：{version!r}，必须为正整数")
+                raise ValueError(f"任务 {normalized_name} 参数结构版本号非法，必须为正整数")
             if not (isinstance(model_cls, type) and issubclass(model_cls, TaskPayload)):
                 raise TypeError(f"任务 {normalized_name} 版本 v{version} 的模型必须继承 TaskPayload")
             validated_models[version] = model_cls
@@ -220,7 +225,7 @@ class TaskRegistry:
             payload_models=MappingProxyType(validated_models),
             retry_policy=retry_policy,
             handler=handler,
-            queue=normalized_queue,
+            queue=validated_queue,
             lock=lock,
             lock_mode=lock_mode,
             pass_context=pass_context,

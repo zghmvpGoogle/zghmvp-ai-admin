@@ -1,4 +1,4 @@
-"""模块导入方向架构守卫：基于标准库 ast 扫描全包导入边。"""
+"""模块导入方向架构守卫：基于标准库 ast 扫描全包导入边、门面符号访问与表名字符串。"""
 
 import ast
 from dataclasses import dataclass
@@ -12,6 +12,18 @@ BASE_LAYERS: tuple[str, ...] = (
     "app.notifications",
     "app.engine",
     "app.ai",
+)
+
+# app.tasks.dispatch 门面对外公开 API 白名单：业务模块及其他非 app.tasks 模块禁止经门面访问其余符号
+DISPATCH_FACADE_PUBLIC_API: frozenset[str] = frozenset(
+    {
+        "DispatchResult",
+        "DispatchStatus",
+        "OutboxEnqueueResult",
+        "TaskPayload",
+        "defer_platform_task",
+        "enqueue_tenant_task",
+    }
 )
 
 # 队列库与表模型导入边界（ADR 0012）
@@ -63,16 +75,23 @@ def _resolve_from_base(importer: str, is_pkg: bool, level: int, module: str | No
 
 def _expand_from_targets(base: str, aliases: list[ast.alias]) -> list[str]:
     parts = base.split(".") if base else []
-    should_append_name = base in {"app", "app.modules", "app.tasks", "app.db.platform", "app.db.tenant"} or (
-        len(parts) == 3 and parts[0] == "app" and parts[1] == "modules"
-    )
+    should_append_name = base in {
+        "app",
+        "app.modules",
+        "app.tasks",
+        "app.tasks.dispatch",
+        "app.db.platform",
+        "app.db.tenant",
+    } or (len(parts) == 3 and parts[0] == "app" and parts[1] == "modules")
     if not should_append_name:
         return [base] if base else []
 
     targets: list[str] = []
     for alias in aliases:
         if alias.name == "*":
-            if base:
+            if base == "app.tasks.dispatch":
+                targets.append("app.tasks.dispatch.*")
+            elif base:
                 targets.append(base)
         elif base == "app":
             targets.append(f"app.{alias.name}")
@@ -115,6 +134,16 @@ def _module_submodule(module: str) -> str | None:
     parts = module.split(".")
     if len(parts) >= 4 and parts[0] == "app" and parts[1] == "modules":
         return parts[3]
+    return None
+
+
+def _dotted_expr_name(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        parent = _dotted_expr_name(node.value)
+        if parent is not None:
+            return f"{parent}.{node.attr}"
     return None
 
 
@@ -206,14 +235,74 @@ def import_violations(edges: list[ImportEdge]) -> list[str]:
         ):
             violations.append(f"[R5] {loc} 禁止在 app.tasks 与 app.db.tenant 之外导入租户发件箱模型 {dst}")
 
-        # R6: 业务模块从 app.tasks 只能导入 app.tasks.dispatch
-        if (
-            src_domain is not None
-            and _matches_prefix(dst, "app.tasks")
-            and not _matches_prefix(dst, "app.tasks.dispatch")
-        ):
-            violations.append(f"[R6] {loc} 业务模块导入 {dst} 违规：从 app.tasks 只能导入 app.tasks.dispatch")
+        # R6: 业务模块从 app.tasks 只能导入 app.tasks.dispatch，且通过门面仅可导入白名单公开 API
+        if src_domain is not None and _matches_prefix(dst, "app.tasks"):
+            if not _matches_prefix(dst, "app.tasks.dispatch"):
+                violations.append(f"[R6] {loc} 业务模块导入 {dst} 违规：从 app.tasks 只能导入 app.tasks.dispatch")
+            elif dst.startswith("app.tasks.dispatch."):
+                symbol = dst.removeprefix("app.tasks.dispatch.")
+                if symbol not in DISPATCH_FACADE_PUBLIC_API:
+                    violations.append(f"[R6] {loc} 禁止经门面 app.tasks.dispatch 导入非公开符号 {symbol}")
 
+        # R6b: 非 app.tasks 模块（如 scripts/、底座层）经 app.tasks.dispatch 导入符号同样受白名单约束
+        if not _matches_prefix(src, "app.tasks") and src_domain is None and dst.startswith("app.tasks.dispatch."):
+            symbol = dst.removeprefix("app.tasks.dispatch.")
+            if symbol not in DISPATCH_FACADE_PUBLIC_API:
+                violations.append(f"[R6] {loc} 禁止经门面 app.tasks.dispatch 导入非公开符号 {symbol}")
+
+    return violations
+
+
+def collect_dispatch_facade_violations(package_root: Path, package: str) -> list[str]:
+    """R6 增强：拦截非 app.tasks 模块经由 app.tasks.dispatch 别名属性访问或 getattr 绕过取受限对象。"""
+    violations: list[str] = []
+    for file_path in sorted(package_root.rglob("*.py")):
+        module_name, is_pkg = _module_name_for_file(package_root, package, file_path)
+        if _matches_prefix(module_name, "app.tasks"):
+            continue
+        tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+
+        dispatch_aliases: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "app.tasks.dispatch":
+                        dispatch_aliases.add(alias.asname or "app.tasks.dispatch")
+            elif isinstance(node, ast.ImportFrom):
+                base = _resolve_from_base(module_name, is_pkg, node.level, node.module)
+                if base == "app.tasks":
+                    for alias in node.names:
+                        if alias.name == "dispatch":
+                            dispatch_aliases.add(alias.asname or "dispatch")
+
+        if not dispatch_aliases:
+            continue
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute):
+                target_expr = _dotted_expr_name(node.value)
+                if target_expr in dispatch_aliases and node.attr not in DISPATCH_FACADE_PUBLIC_API:
+                    violations.append(
+                        f"[R6] {module_name}:{node.lineno} 禁止经门面别名 {target_expr} 访问非公开属性 {node.attr}"
+                    )
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "getattr"
+                and len(node.args) >= 2
+            ):
+                target_expr = _dotted_expr_name(node.args[0])
+                if target_expr not in dispatch_aliases:
+                    continue
+                attr_arg = node.args[1]
+                if not (
+                    isinstance(attr_arg, ast.Constant)
+                    and isinstance(attr_arg.value, str)
+                    and attr_arg.value in DISPATCH_FACADE_PUBLIC_API
+                ):
+                    violations.append(
+                        f"[R6] {module_name}:{node.lineno} 禁止通过 getattr({target_expr}, ...) 访问非公开符号"
+                    )
     return violations
 
 

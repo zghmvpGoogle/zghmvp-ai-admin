@@ -7,6 +7,7 @@ import pytest
 from procrastinate.jobs import Job
 from pydantic import ValidationError
 
+from app.tasks.app import sqlalchemy_url_to_psycopg_conninfo
 from app.tasks.registry import (
     DEFAULT_QUEUE,
     NO_RETRY,
@@ -51,7 +52,7 @@ def test_task_payload_rejects_non_positive_or_bool_version() -> None:
         TaskPayload.model_validate({"payload_version": True})
 
 
-def test_registry_parses_registered_versions_and_rejects_unknown_version_in_chinese() -> None:
+def test_registry_parses_registered_versions_and_rejects_unknown_version_without_leaking_input() -> None:
     registry = TaskRegistry()
 
     async def _handler(_payload: TaskPayload) -> None:
@@ -73,20 +74,24 @@ def test_registry_parses_registered_versions_and_rejects_unknown_version_in_chin
     assert isinstance(v2, _SamplePayloadV2)
     assert v2.count == 3
 
-    with pytest.raises(UnregisteredPayloadVersionError, match="未登记的参数结构版本 v99"):
-        registered.parse_payload({"payload_version": 99, "message": "未来版本"})
+    with pytest.raises(UnregisteredPayloadVersionError, match="未登记的参数结构版本") as exc_unreg:
+        registered.parse_payload({"payload_version": 998877, "message": "未来版本"})
+    assert "998877" not in str(exc_unreg.value)
+    assert "v1、v2" in str(exc_unreg.value)
 
     with pytest.raises(UnregisteredPayloadVersionError, match="缺少参数结构版本号"):
         registered.parse_payload({"message": "缺版本号"})
 
-    with pytest.raises(UnregisteredPayloadVersionError, match="必须为正整数"):
-        registered.parse_payload({"payload_version": True, "message": "布尔值"})
+    with pytest.raises(UnregisteredPayloadVersionError, match="必须为正整数") as exc_bad_type:
+        registered.parse_payload({"payload_version": "SECRET_RAW_VER_TOKEN", "message": "非法字符串版本"})
+    assert "SECRET_RAW_VER_TOKEN" not in str(exc_bad_type.value)
 
-    with pytest.raises(InvalidTaskPayloadError, match="校验失败"):
-        registered.parse_payload({"payload_version": 2, "message": "缺 count"})
+    with pytest.raises(InvalidTaskPayloadError, match="校验失败") as exc_invalid:
+        registered.parse_payload({"payload_version": 2, "message": "SECRET_PAYLOAD_VALUE"})
+    assert "SECRET_PAYLOAD_VALUE" not in str(exc_invalid.value)
 
 
-def test_registry_rejects_duplicate_or_invalid_task_definitions() -> None:
+def test_registry_rejects_duplicate_invalid_queue_or_sync_task_definitions() -> None:
     registry = TaskRegistry()
 
     async def _handler(_payload: TaskPayload) -> None:
@@ -109,6 +114,16 @@ def test_registry_rejects_duplicate_or_invalid_task_definitions() -> None:
             retry_policy=NO_RETRY,
             handler=_handler,
         )
+
+    for bad_queue in ("other", "", " default "):
+        with pytest.raises(ValueError, match="仅允许使用 'default' 队列"):
+            registry.register(
+                name=f"demo.bad_queue.{bad_queue or 'empty'}",
+                payload_models={1: _SamplePayloadV1},
+                retry_policy=NO_RETRY,
+                handler=_handler,
+                queue=bad_queue,
+            )
 
     with pytest.raises(ValueError, match="至少登记一个"):
         registry.register(
@@ -141,7 +156,6 @@ def test_retry_policy_backoff_and_non_retryable_short_circuit() -> None:
     assert policy.backoff_seconds(1) == 2 + 3 + 4
 
     strategy = PlatformRetryStrategy(policy)
-    # 不可重试错误（如未登记参数版本）必须立即终止，绝不进入重试
     assert (
         strategy.get_retry_decision(
             exception=UnregisteredPayloadVersionError("未登记版本"),
@@ -157,11 +171,16 @@ def test_retry_policy_backoff_and_non_retryable_short_circuit() -> None:
         is None
     )
 
-    # 可重试错误遵守 max_retries 上限
     assert strategy.get_retry_decision(exception=RuntimeError("临时抖动"), job=_make_job(attempts=0)) is not None
     assert strategy.get_retry_decision(exception=RuntimeError("临时抖动"), job=_make_job(attempts=1)) is not None
     assert strategy.get_retry_decision(exception=RuntimeError("临时抖动"), job=_make_job(attempts=2)) is None
 
-    # NO_RETRY（max_retries=0）首轮失败即不重试
     no_retry_strategy = PlatformRetryStrategy(NO_RETRY)
     assert no_retry_strategy.get_retry_decision(exception=RuntimeError("失败"), job=_make_job(attempts=0)) is None
+
+
+def test_sqlalchemy_url_to_psycopg_conninfo_hides_raw_url_on_error() -> None:
+    secret_pw = "super_secret_url_pw_1234"
+    with pytest.raises(ValueError, match="格式无效") as exc_info:
+        sqlalchemy_url_to_psycopg_conninfo(f"postgresql+psycopg://user:{secret_pw}@host:badport/db")
+    assert secret_pw not in str(exc_info.value)

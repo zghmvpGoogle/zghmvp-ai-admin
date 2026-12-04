@@ -1,21 +1,25 @@
 """S2-T3 平台队列底座真实 PostgreSQL 18 集成测试。"""
 
 import asyncio
+import json
 import os
 import secrets
 import subprocess
 import sys
 import time
 from collections.abc import Coroutine
+from datetime import datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
 import pytest
+from procrastinate.jobs import JobDeferrer
 from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.db.platform.plans import Plan
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.platform.task_dispatches import TaskDispatch
 from app.db.tenant.outbox import TenantOutbox
@@ -64,7 +68,6 @@ def test_defer_platform_task_commit_and_rollback_share_caller_transaction(platfo
                     assert not result.already_exists
                     assert result.procrastinate_job_id is not None
                     assert result.procrastinate_job_id > 0
-                    # 函数绝不自行提交，调用方仍处于活动事务中
                     assert session.in_transaction()
                     await session.rollback()
 
@@ -122,6 +125,131 @@ def test_defer_platform_task_commit_and_rollback_share_caller_transaction(platfo
         _run_async(_exercise())
 
 
+def test_defer_platform_task_savepoint_and_prevalidation_prevent_orphan_dispatch(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with temporary_platform_database(platform_admin_url) as (_db_name, db_url):
+
+        async def _exercise() -> None:
+            engine = create_platform_engine(db_url)
+            session_factory = create_platform_session_factory(engine)
+            tenant_id = uuid4()
+            op_id = uuid4()
+            try:
+                async with session_factory() as session:
+                    # 外层事务先写一条独立业务数据（套餐记录）
+                    plan = Plan(code="outer_tx_plan", name="外层事务保留套餐")
+                    session.add(plan)
+                    await session.flush()
+
+                    # 1. 非法 lock_mode 与无时区 schedule_at 均在前置校验被拒，不留孤儿行且不破坏外层事务
+                    with pytest.raises(ValueError, match="lock_mode"):
+                        await defer_platform_task(
+                            session,
+                            "demo.echo",
+                            _EchoPayloadV1(note="非法锁模式"),
+                            tenant_id=tenant_id,
+                            business_op_id=op_id,
+                            lock_mode="invalid_mode",
+                        )
+
+                    with pytest.raises(ValueError, match="时区"):
+                        await defer_platform_task(
+                            session,
+                            "demo.echo",
+                            _EchoPayloadV1(note="无时区时间"),
+                            tenant_id=tenant_id,
+                            business_op_id=op_id,
+                            schedule_at=datetime(2026, 12, 4, 12, 0),
+                        )
+
+                    # 2. 模拟插入 task_dispatches 后 defer_async 抛出异常：SAVEPOINT 回滚，绝不残留空 job_id 孤儿行
+                    async def _boom(self: JobDeferrer, **_kwargs: object) -> int:
+                        _ = self
+                        raise RuntimeError("模拟入队失败")
+
+                    with monkeypatch.context() as patch_ctx:
+                        patch_ctx.setattr(JobDeferrer, "defer_async", _boom)
+                        with pytest.raises(RuntimeError, match="模拟入队失败"):
+                            await defer_platform_task(
+                                session,
+                                "demo.echo",
+                                _EchoPayloadV1(note="子事务回滚"),
+                                tenant_id=tenant_id,
+                                business_op_id=op_id,
+                            )
+
+                    orphan_count = await session.scalar(select(func.count()).select_from(TaskDispatch))
+                    assert orphan_count == 0
+
+                    # 3. 同一外层事务以同一 (tenant_id, business_op_id) 正确重投并提交
+                    res = await defer_platform_task(
+                        session,
+                        "demo.echo",
+                        _EchoPayloadV1(note="正确重投"),
+                        tenant_id=tenant_id,
+                        business_op_id=op_id,
+                    )
+                    assert res.status is DispatchStatus.ENQUEUED
+                    assert res.procrastinate_job_id is not None
+                    await session.commit()
+
+                async with session_factory() as verify_session:
+                    kept_plan = await verify_session.scalar(select(Plan).where(Plan.code == "outer_tx_plan"))
+                    assert kept_plan is not None
+                    dispatches = (await verify_session.scalars(select(TaskDispatch))).all()
+                    assert len(dispatches) == 1
+                    assert dispatches[0].business_op_id == op_id
+                    assert dispatches[0].procrastinate_job_id is not None
+                    job_ids = (await verify_session.scalars(text("SELECT id FROM procrastinate_jobs"))).all()
+                    assert job_ids == [dispatches[0].procrastinate_job_id]
+            finally:
+                await engine.dispose()
+
+        _run_async(_exercise())
+
+
+def test_defer_platform_task_rejects_non_default_or_empty_queue_before_db_write(platform_admin_url: str) -> None:
+    with temporary_platform_database(platform_admin_url) as (_db_name, db_url):
+
+        async def _exercise() -> None:
+            engine = create_platform_engine(db_url)
+            session_factory = create_platform_session_factory(engine)
+            tenant_id = uuid4()
+            op_id = uuid4()
+            try:
+                async with session_factory() as session:
+                    for bad_queue in ("other", ""):
+                        with pytest.raises(ValueError, match="仅允许使用 'default' 队列"):
+                            await defer_platform_task(
+                                session,
+                                "demo.echo",
+                                _EchoPayloadV1(note="非法队列"),
+                                tenant_id=tenant_id,
+                                business_op_id=op_id,
+                                queue=bad_queue,
+                            )
+
+                    # 拒绝发生在写库前，同一去重键随后以 default 可正常入队
+                    assert await session.scalar(select(func.count()).select_from(TaskDispatch)) == 0
+                    res = await defer_platform_task(
+                        session,
+                        "demo.echo",
+                        _EchoPayloadV1(note="默认队列"),
+                        tenant_id=tenant_id,
+                        business_op_id=op_id,
+                        queue="default",
+                    )
+                    assert res.status is DispatchStatus.ENQUEUED
+                    assert res.procrastinate_job_id is not None
+                    await session.commit()
+            finally:
+                await engine.dispose()
+
+        _run_async(_exercise())
+
+
 @pytest.mark.parametrize("use_tenant_id", [True, False])
 def test_defer_platform_task_deduplicates_sequential_and_concurrent_calls(
     platform_admin_url: str, *, use_tenant_id: bool
@@ -135,7 +263,7 @@ def test_defer_platform_task_deduplicates_sequential_and_concurrent_calls(
             seq_op_id = uuid4()
             concurrent_op_id = uuid4()
             try:
-                # 1. 顺序重复投递：第二次返回已存在且不重复入队
+                # 1. 顺序重复投递：第二次返回已存在且不重复入队，且不提交/不回滚调用方外层事务
                 async with session_factory() as session1:
                     first = await defer_platform_task(
                         session1,
@@ -145,7 +273,11 @@ def test_defer_platform_task_deduplicates_sequential_and_concurrent_calls(
                         business_op_id=seq_op_id,
                     )
                     await session1.commit()
+
                 async with session_factory() as session2:
+                    session2.add(Plan(code="dup_outer_marker", name="外层未提交标记"))
+                    await session2.flush()
+
                     second = await defer_platform_task(
                         session2,
                         "demo.echo",
@@ -153,12 +285,27 @@ def test_defer_platform_task_deduplicates_sequential_and_concurrent_calls(
                         tenant_id=tenant_id,
                         business_op_id=seq_op_id,
                     )
-                    await session2.commit()
+                    assert second.status is DispatchStatus.ALREADY_EXISTS
+                    assert second.already_exists is True
+                    assert second.procrastinate_job_id == first.procrastinate_job_id
+
+                    # 外部新会话不可见外层未提交标记（证明未擅自 commit）；本会话仍可见（证明未擅自 rollback）
+                    async with session_factory() as probe_session:
+                        external_marker = await probe_session.scalar(
+                            select(Plan).where(Plan.code == "dup_outer_marker")
+                        )
+                        assert external_marker is None
+                    internal_marker = await session2.scalar(select(Plan).where(Plan.code == "dup_outer_marker"))
+                    assert internal_marker is not None
+
+                    await session2.rollback()
+
+                async with session_factory() as after_rollback_session:
+                    assert (
+                        await after_rollback_session.scalar(select(Plan).where(Plan.code == "dup_outer_marker")) is None
+                    )
 
                 assert first.status is DispatchStatus.ENQUEUED
-                assert second.status is DispatchStatus.ALREADY_EXISTS
-                assert second.already_exists is True
-                assert second.procrastinate_job_id == first.procrastinate_job_id
 
                 # 2. 两个并发事务同时投递同一去重键：仅一个入队，另一个返回已存在
                 ready_barrier = asyncio.Barrier(2)
@@ -208,7 +355,6 @@ def test_enqueue_tenant_task_writes_outbox_in_caller_transaction(platform_admin_
             rollback_op_id = uuid4()
             commit_op_id = uuid4()
             try:
-                # 回滚时不留发件箱行
                 async with session_factory() as session:
                     enqueued = await enqueue_tenant_task(
                         session,
@@ -224,7 +370,6 @@ def test_enqueue_tenant_task_writes_outbox_in_caller_transaction(platform_admin_
                     count = await verify_session.scalar(select(func.count()).select_from(TenantOutbox))
                     assert count == 0
 
-                # 提交后保留一行；同一 business_op_id 重复写入被唯一键拒绝
                 async with session_factory() as session:
                     enqueued = await enqueue_tenant_task(
                         session,
@@ -329,11 +474,9 @@ def test_procrastinate_worker_runs_versioned_tasks_no_retry_unknown_version_and_
                     )
                     await session.commit()
 
-                # 先验证直接解析未登记版本的中文原因
-                with pytest.raises(UnregisteredPayloadVersionError, match="未登记的参数结构版本 v99"):
+                with pytest.raises(UnregisteredPayloadVersionError, match="未登记的参数结构版本"):
                     echo_task.parse_payload({"payload_version": 99, "note": "未知版本"})
 
-                # 使用 Procrastinate 官方异步连接器在测试内同步跑完队列（不替换内存实现）
                 caplog.set_level("ERROR", logger="app.tasks.app")
                 proc_app = create_procrastinate_app(db_url, registry=registry)
                 async with proc_app.open_async():
@@ -345,8 +488,7 @@ def test_procrastinate_worker_runs_versioned_tasks_no_retry_unknown_version_and_
                             install_signal_handlers=False,
                         )
 
-                assert any("未登记的参数结构版本 v99" in rec.getMessage() for rec in caplog.records)
-
+                assert any("未登记的参数结构版本" in rec.getMessage() for rec in caplog.records)
                 assert "v1:一" in executed
                 assert "v2:二*2" in executed
                 assert "flaky_ok:恢复" in executed
@@ -363,11 +505,8 @@ def test_procrastinate_worker_runs_versioned_tasks_no_retry_unknown_version_and_
                     }
                     assert rows[j_v1.procrastinate_job_id] == ("succeeded", 1)
                     assert rows[j_v2.procrastinate_job_id] == ("succeeded", 1)
-                    # 未登记参数结构版本：即使该任务声明了 max_retries=3，也必须直接 failed 且 attempts == 1（不重试）
                     assert rows[j_bad_ver.procrastinate_job_id] == ("failed", 1)
-                    # 可重试任务：前 2 次失败后重试，第 3 次成功
                     assert rows[j_flaky.procrastinate_job_id] == ("succeeded", 3)
-                    # NO_RETRY 任务：首轮失败即终态，attempts == 1
                     assert rows[j_no_retry.procrastinate_job_id] == ("failed", 1)
             finally:
                 await engine.dispose()
@@ -377,6 +516,160 @@ def test_procrastinate_worker_runs_versioned_tasks_no_retry_unknown_version_and_
 
 async def _always_fail(_payload: TaskPayload) -> None:
     raise RuntimeError("强制失败")
+
+
+def test_worker_structured_logs_never_leak_payload_result_or_raw_invalid_version(platform_admin_url: str) -> None:
+    """在独立子进程中跑通成功/重试/失败/非法版本四条路径，断言 stdout/stderr 零哨兵泄露且输出安全结构化字段。"""
+    payload_sentinel = "PAYLOAD_SECRET_SENTINEL_7391"
+    result_sentinel = "RESULT_SECRET_SENTINEL_8422"
+    exc_sentinel = "EXC_SECRET_SENTINEL_6194"
+    bad_ver_str_sentinel = "BAD_VER_RAW_SENTINEL_9513"
+    unregistered_ver_num = 884422
+
+    script = f"""
+import asyncio
+from typing import Literal
+from uuid import uuid4
+from sqlalchemy import text
+from app.core.logging import configure_logging
+from app.db.platform.session import create_platform_engine, create_platform_session_factory
+from app.tasks.app import create_procrastinate_app, suppress_procrastinate_logging
+from app.tasks.dispatch import TaskPayload, defer_platform_task
+from app.tasks.registry import NO_RETRY, TaskRegistry, TaskRetryPolicy
+
+class SecretPayloadV1(TaskPayload):
+    payload_version: Literal[1] = 1
+    secret: str
+
+async def main() -> None:
+    configure_logging()
+    suppress_procrastinate_logging()
+    db_url = {json.dumps("__DB_URL__")}
+    registry = TaskRegistry()
+    flaky_attempts = 0
+
+    async def handle_ok(payload: TaskPayload) -> str:
+        _ = payload
+        return {result_sentinel!r}
+
+    async def handle_retry(payload: TaskPayload) -> str:
+        nonlocal flaky_attempts
+        _ = payload
+        flaky_attempts += 1
+        if flaky_attempts == 1:
+            raise RuntimeError({exc_sentinel!r})
+        return {result_sentinel!r}
+
+    async def handle_fail(payload: TaskPayload) -> None:
+        _ = payload
+        raise RuntimeError({exc_sentinel!r})
+
+    ok_task = registry.register(
+        name="logtest.ok",
+        payload_models={{1: SecretPayloadV1}},
+        retry_policy=NO_RETRY,
+        handler=handle_ok,
+    )
+    retry_task = registry.register(
+        name="logtest.retry",
+        payload_models={{1: SecretPayloadV1}},
+        retry_policy=TaskRetryPolicy(max_retries=1, wait_seconds=0),
+        handler=handle_retry,
+    )
+    fail_task = registry.register(
+        name="logtest.fail",
+        payload_models={{1: SecretPayloadV1}},
+        retry_policy=NO_RETRY,
+        handler=handle_fail,
+    )
+
+    engine = create_platform_engine(db_url)
+    session_factory = create_platform_session_factory(engine)
+    try:
+        async with session_factory() as session:
+            await defer_platform_task(
+                session, ok_task, SecretPayloadV1(secret={payload_sentinel!r}),
+                tenant_id=None, business_op_id=uuid4(),
+            )
+            await defer_platform_task(
+                session, retry_task, SecretPayloadV1(secret={payload_sentinel!r}),
+                tenant_id=None, business_op_id=uuid4(),
+            )
+            await defer_platform_task(
+                session, fail_task, SecretPayloadV1(secret={payload_sentinel!r}),
+                tenant_id=None, business_op_id=uuid4(),
+            )
+            await defer_platform_task(
+                session, ok_task, {{"payload_version": {unregistered_ver_num}, "secret": {payload_sentinel!r}}},
+                tenant_id=None, business_op_id=uuid4(),
+            )
+            # 模拟历史/损坏任务携带字符串类型非法版本哨兵
+            await session.execute(
+                text(
+                    "INSERT INTO procrastinate_jobs (queue_name, task_name, args) "
+                    "VALUES ('default', 'logtest.ok', CAST(:args AS jsonb))"
+                ),
+                {{"args": json.dumps({{"payload_version": {bad_ver_str_sentinel!r}, "secret": {payload_sentinel!r}}})}},
+            )
+            await session.commit()
+
+        proc_app = create_procrastinate_app(db_url, registry=registry)
+        async with proc_app.open_async():
+            for _ in range(3):
+                await proc_app.run_worker_async(
+                    queues=["default"],
+                    wait=False,
+                    listen_notify=False,
+                    install_signal_handlers=False,
+                )
+    finally:
+        await engine.dispose()
+
+import json
+asyncio.run(main())
+"""
+    with temporary_platform_database(platform_admin_url) as (_db_name, db_url):
+        proc = subprocess.run(
+            [sys.executable, "-c", script.replace("__DB_URL__", db_url)],
+            cwd=BACKEND_DIR,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"子进程执行失败：stdout={proc.stdout}\nstderr={proc.stderr}"
+
+        combined = f"{proc.stdout}\n{proc.stderr}"
+        for sentinel in (
+            payload_sentinel,
+            result_sentinel,
+            exc_sentinel,
+            bad_ver_str_sentinel,
+            str(unregistered_ver_num),
+        ):
+            assert sentinel not in combined, f"日志输出泄漏了敏感哨兵：{sentinel}"
+
+        # 解析 JSON 结构化日志，确认四类状态与安全中文错误均按预期输出
+        json_records = [json.loads(line) for line in proc.stderr.splitlines() if line.strip().startswith("{")]
+        task_records = [rec for rec in json_records if rec.get("logger") == "app.tasks.app"]
+        statuses = {rec.get("status") for rec in task_records}
+        assert {"doing", "succeeded", "retrying", "failed"} <= statuses
+        assert all(
+            rec.get("job_id") is not None
+            and rec.get("task_name")
+            and rec.get("queue") == "default"
+            and isinstance(rec.get("attempts"), int)
+            for rec in task_records
+        )
+        assert any(
+            rec.get("exception_type") == "UnregisteredPayloadVersionError"
+            and "未登记的参数结构版本" in str(rec.get("message", ""))
+            for rec in task_records
+        )
+        assert any(
+            rec.get("exception_type") == "UnregisteredPayloadVersionError"
+            and "必须为正整数" in str(rec.get("message", ""))
+            for rec in task_records
+        )
 
 
 def test_healthcheck_reports_unhealthy_without_heartbeat_and_healthy_when_worker_runs(
@@ -390,7 +683,6 @@ def test_healthcheck_reports_unhealthy_without_heartbeat_and_healthy_when_worker
             "APP_ENV": "test",
         }
 
-        # 1. 无 worker 心跳：函数返回 ok=False，CLI 退出码非 0 且打印中文原因
         no_hb = _run_async(check_worker_health(db_url))
         assert no_hb.ok is False
         assert "无活跃 worker 心跳" in no_hb.message
@@ -406,7 +698,6 @@ def test_healthcheck_reports_unhealthy_without_heartbeat_and_healthy_when_worker
         assert cli_fail.returncode != 0
         assert "无活跃 worker 心跳" in cli_fail.stderr
 
-        # 2. 陈旧心跳（超过 30 秒）：同样视为不健康
         sync_engine = create_engine(db_url, poolclass=NullPool)
         try:
             with sync_engine.begin() as conn:
@@ -419,7 +710,6 @@ def test_healthcheck_reports_unhealthy_without_heartbeat_and_healthy_when_worker
         finally:
             sync_engine.dispose()
 
-        # 3. 启动真实 worker 进程后，healthcheck CLI 退出码为 0
         worker_proc = subprocess.Popen(
             [sys.executable, "-m", "app.tasks.worker"],
             cwd=BACKEND_DIR,
@@ -460,14 +750,42 @@ def test_healthcheck_reports_unhealthy_without_heartbeat_and_healthy_when_worker
                 worker_proc.wait(timeout=5)
 
 
-def test_healthcheck_reports_missing_schema_and_unreachable_db(platform_admin_url: str) -> None:
-    # 使用临时租户库模拟“可连但缺少 Procrastinate 结构”的数据库
+def test_healthcheck_reports_missing_schema_missing_functions_and_unreachable_db(platform_admin_url: str) -> None:
+    # 1. 可连但缺少 Procrastinate 表
     with temporary_tenant_database(platform_admin_url) as (_db_name, no_queue_db_url):
         missing = _run_async(check_worker_health(no_queue_db_url))
         assert missing.ok is False
         assert "缺少 Procrastinate" in missing.message
 
-    # 不可达端口：返回中文失败原因且绝不泄露口令
+    # 2. 保留 4 张表与有效心跳，但缺失关键 Procrastinate PG 函数 -> CLI 退出码非 0
+    with temporary_platform_database(platform_admin_url) as (_db_name, broken_fn_db_url):
+        sync_engine = create_engine(broken_fn_db_url, poolclass=NullPool)
+        try:
+            with sync_engine.begin() as conn:
+                conn.execute(text("INSERT INTO procrastinate_workers DEFAULT VALUES"))
+                conn.execute(text("DROP FUNCTION procrastinate_fetch_job_v2(character varying[], bigint)"))
+        finally:
+            sync_engine.dispose()
+
+        env = {
+            **os.environ,
+            "PLATFORM_DATABASE_URL": broken_fn_db_url,
+            "TOKEN_SIGNING_KEY": secrets.token_hex(32),
+            "APP_ENV": "test",
+        }
+        cli_missing_fn = subprocess.run(
+            [sys.executable, "-m", "app.tasks.worker", "healthcheck"],
+            cwd=BACKEND_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert cli_missing_fn.returncode != 0
+        assert "缺少 Procrastinate 核心函数" in cli_missing_fn.stderr
+        assert "procrastinate_fetch_job_v2" in cli_missing_fn.stderr
+
+    # 3. 不可达端口：返回中文失败原因且绝不泄露口令
     secret_pw = "super_secret_probe_pw"
     bad_url = f"postgresql+psycopg://postgres:{secret_pw}@127.0.0.1:1/postgres"
     unreachable = _run_async(check_worker_health(bad_url))

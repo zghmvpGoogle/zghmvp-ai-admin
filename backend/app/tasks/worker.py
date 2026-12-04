@@ -16,6 +16,7 @@ from app.tasks.app import (
     get_worker_concurrency,
     import_task_modules,
     sqlalchemy_url_to_psycopg_conninfo,
+    suppress_procrastinate_logging,
 )
 from app.tasks.registry import DEFAULT_QUEUE
 
@@ -28,6 +29,14 @@ _REQUIRED_PROCRASTINATE_TABLES: tuple[str, ...] = (
     "procrastinate_workers",
     "procrastinate_events",
     "procrastinate_periodic_defers",
+)
+_REQUIRED_PROCRASTINATE_FUNCTIONS: tuple[str, ...] = (
+    "procrastinate_defer_jobs_v2",
+    "procrastinate_fetch_job_v2",
+    "procrastinate_finish_job_v1",
+    "procrastinate_retry_job_v2",
+    "procrastinate_register_worker_v1",
+    "procrastinate_update_heartbeat_v1",
 )
 
 
@@ -45,7 +54,7 @@ async def check_worker_health(
     *,
     heartbeat_window_seconds: int = DEFAULT_HEARTBEAT_WINDOW_SECONDS,
 ) -> HealthcheckResult:
-    """核对平台库可连接、Procrastinate 队列结构就位且最近窗口内存在活跃 worker 心跳。"""
+    """核对平台库可连接、Procrastinate 表与核心函数就位且最近窗口内存在活跃 worker 心跳。"""
     if isinstance(heartbeat_window_seconds, bool) or heartbeat_window_seconds < 1:
         raise ValueError("健康检查心跳窗口秒数必须为正整数")
 
@@ -89,6 +98,20 @@ async def check_worker_health(
                 )
 
             await cursor.execute(
+                "SELECT DISTINCT p.proname "
+                "FROM pg_proc AS p "
+                "WHERE pg_function_is_visible(p.oid) AND p.proname = ANY(%s)",
+                (list(_REQUIRED_PROCRASTINATE_FUNCTIONS),),
+            )
+            present_functions = {str(row[0]) for row in await cursor.fetchall()}
+            missing_functions = [fn for fn in _REQUIRED_PROCRASTINATE_FUNCTIONS if fn not in present_functions]
+            if missing_functions:
+                return HealthcheckResult(
+                    ok=False,
+                    message=f"健康检查失败：平台库缺少 Procrastinate 核心函数（缺失：{'、'.join(missing_functions)}）",
+                )
+
+            await cursor.execute(
                 "SELECT COUNT(*)::int FROM procrastinate_workers "
                 "WHERE last_heartbeat >= NOW() - make_interval(secs => %s)",
                 (heartbeat_window_seconds,),
@@ -123,9 +146,13 @@ async def run_worker_async(settings: Settings, *, concurrency: int | None = None
     if isinstance(effective_concurrency, bool) or effective_concurrency < 1:
         raise ValueError("worker 并发任务数必须为正整数")
 
+    suppress_procrastinate_logging()
     import_task_modules()
     proc_app = create_procrastinate_app(settings.platform_database_url.get_secret_value())
-    logger.info("正在启动平台任务队列 worker（队列=%s，并发=%d）", DEFAULT_QUEUE, effective_concurrency)
+    logger.info(
+        "正在启动平台任务队列 worker",
+        extra={"queue": DEFAULT_QUEUE, "status": "starting"},
+    )
     async with proc_app.open_async():
         await proc_app.run_worker_async(
             queues=[DEFAULT_QUEUE],
@@ -158,6 +185,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0 if result.ok else 1
 
     configure_logging()
+    suppress_procrastinate_logging()
     try:
         asyncio.run(run_worker_async(settings))
     except KeyboardInterrupt:
