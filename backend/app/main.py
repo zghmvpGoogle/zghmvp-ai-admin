@@ -4,18 +4,21 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 
+from app.auth.guard import enforce_route_policy
 from app.core.errors import ErrorResponse, register_error_handlers
 from app.core.logging import configure_logging
 from app.core.request_id import RequestIdMiddleware
 from app.core.settings import AUTO_ENV_FILE, Settings, load_settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.modules.health.router import router as health_router
+from app.modules.session.router import router as session_router
 from app.tenancy import dispose_all_tenant_engines, verify_platform_schema_head
 
-api_router = APIRouter(prefix="/api/v1")
+api_router = APIRouter(prefix="/api/v1", dependencies=[Depends(enforce_route_policy)])
 api_router.include_router(health_router)
+api_router.include_router(session_router)
 
 
 def create_app(
