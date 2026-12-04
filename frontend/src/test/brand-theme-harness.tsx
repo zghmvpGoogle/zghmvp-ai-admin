@@ -16,7 +16,7 @@ import {
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 
-import '../styles/index.css'
+import '@/styles/index.css'
 
 const SAMPLE_ROWS = [
   { id: 'row-1', name: '核心营收看板', owner: '张敏', status: '运行中' },
