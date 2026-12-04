@@ -105,12 +105,27 @@ test('四客户端 MCP 配置语法有效且版本完全一致', () => {
 test('规则文件与技能目录完整、无失效软链、适配四客户端', () => {
   const expectedSkills = [
     'ai-sdk',
+    'better-accessibility',
+    'better-colors',
+    'better-interface',
+    'better-layout',
+    'better-motion',
+    'better-typography',
+    'better-ui',
+    'better-writing',
+    'break',
+    'build-design',
     'building-pydantic-ai-agents',
+    'explain-interface',
     'heroui-react',
     'heroui-theming',
+    'interface-review',
     'polars',
     'react-aria',
+    'state-machine',
     'streamdown',
+    'ui-ux-pro-max',
+    'variant',
   ]
 
   const agentsSkillsDir = path.join(ROOT, '.agents/skills')
@@ -121,11 +136,19 @@ test('规则文件与技能目录完整、无失效软链、适配四客户端',
   assert.deepEqual(actualAgentsSkills, expectedSkills)
   assert.deepEqual(actualClaudeSkills, expectedSkills)
 
+  const seenNames = new Set()
   for (const skill of expectedSkills) {
     const skillMd = path.join(agentsSkillsDir, skill, 'SKILL.md')
     assert.ok(existsSync(skillMd), `缺少 ${skillMd}`)
     const content = readFileSync(skillMd, 'utf8')
-    assert.match(content, /^---\r?\n[\s\S]*?\bname:\s*\S+[\s\S]*?\bdescription:/, `${skill} SKILL.md 缺少 frontmatter`)
+    const fm = content.match(/^---\r?\n([\s\S]*?)\r?\n---/)
+    assert.ok(fm, `${skill} SKILL.md 缺少 frontmatter`)
+    const nameMatch = fm[1].match(/^name:\s*['"]?([^\s'"]+)['"]?\s*$/m)
+    assert.ok(nameMatch, `${skill} SKILL.md 缺少 name`)
+    assert.equal(nameMatch[1], skill, `${skill} SKILL.md name 应与目录名一致`)
+    assert.ok(!seenNames.has(nameMatch[1]), `技能名重复：${nameMatch[1]}`)
+    seenNames.add(nameMatch[1])
+    assert.match(fm[1], /^description:\s*\S+/m, `${skill} SKILL.md 缺少 description`)
 
     const linkPath = path.join(claudeSkillsDir, skill)
     assert.ok(lstatSync(linkPath).isSymbolicLink(), `.claude/skills/${skill} 应为软链`)
@@ -133,7 +156,19 @@ test('规则文件与技能目录完整、无失效软链、适配四客户端',
     assert.ok(statSync(linkPath).isDirectory(), `.claude/skills/${skill} 软链目标无效`)
   }
 
-  for (const rel of ['AGENTS.md', 'frontend/AGENTS.md', 'backend/AGENTS.md']) {
+  const skillsLock = JSON.parse(readFileSync(path.join(ROOT, 'skills-lock.json'), 'utf8'))
+  const expectedLocked = expectedSkills.filter((s) => !['heroui-react', 'heroui-theming'].includes(s))
+  assert.deepEqual(Object.keys(skillsLock.skills).sort(), expectedLocked)
+
+  for (const rel of [
+    'docs/licenses/README.md',
+    'docs/licenses/jakubkrehel-skills.LICENSE',
+    'docs/licenses/ui-ux-pro-max-skill.LICENSE',
+  ]) {
+    assert.ok(existsSync(path.join(ROOT, rel)), `缺少第三方许可文件 ${rel}`)
+  }
+
+  for (const rel of ['AGENTS.md', 'CLAUDE.md', 'frontend/AGENTS.md', 'backend/AGENTS.md']) {
     const text = readFileSync(path.join(ROOT, rel), 'utf8')
     assert.ok(text.length > 0 && text.length < 10_000, `${rel} 应非空且低于 Grok 10,000 字符单文件上限`)
   }

@@ -60,13 +60,13 @@ if [ "$CMD" = "g" ]; then
 fi
 
 if ! command -v "$CMD" >/dev/null 2>&1; then
-  echo "未找到命令：$CMD（请确认对应客户端已安装并在 PATH 中）" >&2
+  echo "未找到命令：${CMD}（请确认对应客户端已安装并在 PATH 中）" >&2
   exit 127
 fi
 
 if [ -f "$ENV_FILE" ]; then
   if ! command -v node >/dev/null 2>&1; then
-    echo "未找到 node，无法解析 $ENV_FILE（项目要求 Node.js 26.14.0）" >&2
+    echo "未找到 node，无法解析 ${ENV_FILE}（项目要求 Node.js 26.14.0）" >&2
     exit 127
   fi
   for var in "${VARS[@]}"; do
