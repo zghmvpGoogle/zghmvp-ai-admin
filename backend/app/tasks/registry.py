@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
+from uuid import UUID
 
 from procrastinate.jobs import Job
 from procrastinate.retry import BaseRetryStrategy, RetryDecision
@@ -54,6 +55,12 @@ class TaskPayload(BaseModel):
         if isinstance(value, bool) or not isinstance(value, int):
             raise ValueError("任务参数结构版本号 payload_version 必须为正整数")
         return value
+
+
+class TenantTaskPayload(TaskPayload):
+    """带租户编号的任务参数基类：所有租户发件箱与租户作用域任务参数必须继承此类并绑定来源租户。"""
+
+    tenant_id: UUID = Field(description="目标租户编号（必须与发件箱来源租户及平台派发登记 tenant_id 一致）")
 
 
 def normalize_task_name(name: str) -> str:

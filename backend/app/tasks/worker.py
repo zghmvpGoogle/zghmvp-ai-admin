@@ -3,14 +3,19 @@
 import argparse
 import asyncio
 import logging
+import math
+import signal
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+import procrastinate
+import procrastinate.worker
 import psycopg
 
 from app.core.logging import configure_logging
 from app.core.settings import Settings, SettingsError, load_settings
+from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.tasks.app import (
     create_procrastinate_app,
     get_worker_concurrency,
@@ -18,11 +23,19 @@ from app.tasks.app import (
     sqlalchemy_url_to_psycopg_conninfo,
     suppress_procrastinate_logging,
 )
-from app.tasks.registry import DEFAULT_QUEUE
+from app.tasks.outbox_relay import (
+    get_outbox_relay_batch_size,
+    get_outbox_relay_interval_seconds,
+    run_outbox_relay_loop,
+)
+from app.tasks.registry import DEFAULT_QUEUE, DEFAULT_TASK_REGISTRY, TaskRegistry
+from app.tasks.tenant_context import TaskRuntimeContext, bind_task_runtime
+from app.tenancy import PlatformSchemaVersionError, TenantEnginePool, verify_platform_schema_head
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_HEARTBEAT_WINDOW_SECONDS = 30
+DEFAULT_FAULT_SHUTDOWN_TIMEOUT_SECONDS = 10.0
 _HEALTHCHECK_CONNECT_TIMEOUT_SECONDS = 5
 _REQUIRED_PROCRASTINATE_TABLES: tuple[str, ...] = (
     "procrastinate_jobs",
@@ -38,6 +51,10 @@ _REQUIRED_PROCRASTINATE_FUNCTION_SIGNATURES: tuple[str, ...] = (
     "procrastinate_register_worker_v1()",
     "procrastinate_update_heartbeat_v1(bigint)",
 )
+
+
+class WorkerSubsystemError(RuntimeError):
+    """Procrastinate worker 或发件箱转交循环任一子循环异常或意外结束时抛出。"""
 
 
 @dataclass(frozen=True)
@@ -139,24 +156,231 @@ async def check_worker_health(
     )
 
 
-async def run_worker_async(settings: Settings, *, concurrency: int | None = None) -> None:
-    """以异步方式启动 Procrastinate worker（发件箱转交循环由 S2-T6 接入）。"""
+@dataclass
+class _WorkerShutdownHandle:
+    """控制 Procrastinate worker 启停与排空超时：正常停机立即停领且无超时排空，仅故障退出施加有限排空上限。"""
+
+    worker: procrastinate.worker.Worker | None = None
+    fault_timeout_seconds: float | None = None
+    graceful_stop_requested: bool = False
+
+    def bind(self, worker: procrastinate.worker.Worker) -> None:
+        self.worker = worker
+        if self.fault_timeout_seconds is not None:
+            worker.shutdown_graceful_timeout = self.fault_timeout_seconds
+
+    def request_graceful_stop(self) -> None:
+        self.graceful_stop_requested = True
+        if self.worker is not None:
+            self.worker.stop()
+
+    def apply_fault_drain_timeout(self, timeout_seconds: float) -> None:
+        self.fault_timeout_seconds = timeout_seconds
+        if self.worker is not None:
+            self.worker.shutdown_graceful_timeout = timeout_seconds
+
+
+async def _run_procrastinate_worker(
+    proc_app: procrastinate.App,
+    *,
+    concurrency: int,
+    shutdown_handle: _WorkerShutdownHandle | None = None,
+) -> None:
+    proc_app.perform_import_paths()
+    worker = procrastinate.worker.Worker(
+        app=proc_app,
+        queues=[DEFAULT_QUEUE],
+        concurrency=concurrency,
+        shutdown_graceful_timeout=None,
+        install_signal_handlers=False,
+    )
+    if shutdown_handle is not None:
+        if shutdown_handle.graceful_stop_requested:
+            return
+        shutdown_handle.bind(worker)
+    await worker.run()
+
+
+async def _cancel_and_await(task: asyncio.Task[object]) -> None:
+    if not task.done():
+        task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    except Exception as exc:
+        logger.warning(
+            "停止 worker 其余子循环时捕获次生异常",
+            extra={"queue": DEFAULT_QUEUE, "exception_type": type(exc).__qualname__, "status": "stopping"},
+        )
+
+
+async def run_worker_async(
+    settings: Settings,
+    *,
+    registry: TaskRegistry = DEFAULT_TASK_REGISTRY,
+    concurrency: int | None = None,
+    relay_interval_seconds: float | None = None,
+    relay_batch_size: int | None = None,
+    fault_shutdown_timeout: float = DEFAULT_FAULT_SHUTDOWN_TIMEOUT_SECONDS,
+    install_signal_handlers: bool = True,
+) -> None:
+    """校验平台库版本后，并发运行 Procrastinate worker 与发件箱转交循环。
+
+    - 平台库 Alembic 版本不等于代码 head 时拒绝启动（抛出 PlatformSchemaVersionError）；
+    - 收到 SIGINT / SIGTERM 时停止领取新作业、允许已领取的在途异步作业完整执行完毕并注销 worker，返回退出码 0；
+    - 任一子循环异常或意外退出时仅在故障路径施加有限排空超时 fault_shutdown_timeout，超时强制取消在途作业、
+      注销 worker、释放连接池并抛出 WorkerSubsystemError（进程非 0 退出）。
+    """
     effective_concurrency = get_worker_concurrency() if concurrency is None else concurrency
     if isinstance(effective_concurrency, bool) or effective_concurrency < 1:
         raise ValueError("worker 并发任务数必须为正整数")
 
-    suppress_procrastinate_logging()
-    import_task_modules()
-    proc_app = create_procrastinate_app(settings.platform_database_url.get_secret_value())
-    logger.info(
-        "正在启动平台任务队列 worker",
-        extra={"queue": DEFAULT_QUEUE, "status": "starting"},
+    effective_interval = (
+        float(get_outbox_relay_interval_seconds()) if relay_interval_seconds is None else relay_interval_seconds
     )
-    async with proc_app.open_async():
-        await proc_app.run_worker_async(
-            queues=[DEFAULT_QUEUE],
-            concurrency=effective_concurrency,
+    if (
+        isinstance(effective_interval, bool)
+        or not isinstance(effective_interval, (int, float))
+        or not math.isfinite(effective_interval)
+        or effective_interval <= 0
+    ):
+        raise ValueError("发件箱转交轮询间隔必须为有限正数")
+
+    effective_batch_size = get_outbox_relay_batch_size() if relay_batch_size is None else relay_batch_size
+    if isinstance(effective_batch_size, bool) or not isinstance(effective_batch_size, int) or effective_batch_size < 1:
+        raise ValueError("发件箱转交单批大小必须为正整数")
+
+    if (
+        isinstance(fault_shutdown_timeout, bool)
+        or not isinstance(fault_shutdown_timeout, (int, float))
+        or not math.isfinite(fault_shutdown_timeout)
+        or fault_shutdown_timeout <= 0
+    ):
+        raise ValueError("worker 故障停机排空超时 fault_shutdown_timeout 必须为有限正数")
+    effective_fault_shutdown_timeout = float(fault_shutdown_timeout)
+
+    db_url = settings.platform_database_url.get_secret_value()
+    platform_engine = create_platform_engine(db_url)
+    engine_pool = TenantEnginePool()
+    installed_signals: list[signal.Signals] = []
+    loop = asyncio.get_running_loop()
+
+    try:
+        await verify_platform_schema_head(platform_engine)
+        platform_session_factory = create_platform_session_factory(platform_engine)
+
+        suppress_procrastinate_logging()
+        import_task_modules()
+        proc_app = create_procrastinate_app(db_url, registry=registry)
+
+        stop_event = asyncio.Event()
+        shutdown_handle = _WorkerShutdownHandle()
+        if install_signal_handlers:
+
+            def _request_stop() -> None:
+                if not stop_event.is_set():
+                    logger.info(
+                        "收到停止信号，正在优雅关闭 worker 与发件箱转交循环",
+                        extra={"queue": DEFAULT_QUEUE, "status": "stopping"},
+                    )
+                    # 第一时间通知 Procrastinate worker 停止领取新作业，不等待 relay 清理完成
+                    shutdown_handle.request_graceful_stop()
+                    stop_event.set()
+
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                try:
+                    loop.add_signal_handler(sig, _request_stop)
+                except NotImplementedError, RuntimeError:
+                    continue
+                installed_signals.append(sig)
+
+        logger.info(
+            "正在启动平台任务队列 worker 与发件箱转交循环",
+            extra={"queue": DEFAULT_QUEUE, "status": "starting"},
         )
+        runtime_ctx = TaskRuntimeContext(
+            platform_session_factory=platform_session_factory,
+            engine_pool=engine_pool,
+        )
+        with bind_task_runtime(runtime_ctx):
+            async with proc_app.open_async():
+                worker_task: asyncio.Task[object] = asyncio.create_task(
+                    _run_procrastinate_worker(
+                        proc_app,
+                        concurrency=effective_concurrency,
+                        shutdown_handle=shutdown_handle,
+                    ),
+                    name="procrastinate-worker",
+                )
+                relay_task: asyncio.Task[object] = asyncio.create_task(
+                    run_outbox_relay_loop(
+                        platform_session_factory,
+                        registry=registry,
+                        engine_pool=engine_pool,
+                        interval_seconds=effective_interval,
+                        batch_size=effective_batch_size,
+                        stop_event=stop_event,
+                    ),
+                    name="outbox-relay",
+                )
+                stop_task: asyncio.Task[object] = asyncio.create_task(
+                    stop_event.wait(),
+                    name="worker-stop-signal",
+                )
+
+                try:
+                    done, _pending = await asyncio.wait(
+                        {worker_task, relay_task, stop_task},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                except BaseException:
+                    await _cancel_and_await(stop_task)
+                    await _cancel_and_await(relay_task)
+                    await _cancel_and_await(worker_task)
+                    raise
+
+                await _cancel_and_await(stop_task)
+
+                if stop_event.is_set():
+                    shutdown_handle.request_graceful_stop()
+                    await _cancel_and_await(relay_task)
+                    await _cancel_and_await(worker_task)
+                    return
+
+                failed_task = worker_task if worker_task in done else relay_task
+                failed_name = "Procrastinate worker" if failed_task is worker_task else "发件箱转交循环"
+                other_task = relay_task if failed_task is worker_task else worker_task
+                if other_task is worker_task:
+                    shutdown_handle.apply_fault_drain_timeout(effective_fault_shutdown_timeout)
+                await _cancel_and_await(other_task)
+
+                failed_exc = None if failed_task.cancelled() else failed_task.exception()
+                if failed_exc is not None:
+                    logger.error(
+                        f"{failed_name} 异常退出，正在终止 worker 进程",
+                        extra={
+                            "queue": DEFAULT_QUEUE,
+                            "exception_type": type(failed_exc).__qualname__,
+                            "status": "failed",
+                        },
+                    )
+                    raise WorkerSubsystemError(
+                        f"{failed_name} 异常退出（{type(failed_exc).__name__}），worker 进程非正常终止"
+                    ) from failed_exc
+
+                logger.error(
+                    f"{failed_name} 意外结束，正在终止 worker 进程",
+                    extra={"queue": DEFAULT_QUEUE, "status": "failed"},
+                )
+                raise WorkerSubsystemError(f"{failed_name} 意外结束，worker 进程非正常终止")
+    finally:
+        for sig in installed_signals:
+            loop.remove_signal_handler(sig)
+        try:
+            await engine_pool.dispose_all()
+        finally:
+            await platform_engine.dispose()
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -189,6 +413,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         asyncio.run(run_worker_async(settings))
     except KeyboardInterrupt:
         return 0
+    except (PlatformSchemaVersionError, WorkerSubsystemError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except Exception as exc:
+        logger.error(
+            "worker 启动或运行失败",
+            extra={"queue": DEFAULT_QUEUE, "exception_type": type(exc).__qualname__, "status": "failed"},
+        )
+        print(f"worker 启动或运行失败（{type(exc).__name__}），请检查服务日志", file=sys.stderr)
+        return 1
     return 0
 
 

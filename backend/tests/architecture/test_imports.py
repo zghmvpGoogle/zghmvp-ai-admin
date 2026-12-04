@@ -85,9 +85,15 @@ def test_import_guard_allows_valid_layering(tmp_path: Path) -> None:
                 "from app.modules.beta import service\n"
                 "from app.modules.beta.schemas import B\n"
                 "from app.tasks import dispatch\n"
-                "from app.tasks.dispatch import TaskPayload, defer_platform_task, enqueue_tenant_task\n"
+                "from app.tasks.dispatch import (\n"
+                "    TaskPayload,\n"
+                "    TenantTaskPayload,\n"
+                "    defer_platform_task,\n"
+                "    enqueue_tenant_task,\n"
+                ")\n"
                 "fn = dispatch.defer_platform_task\n"
                 "fn2 = dispatch.enqueue_tenant_task\n"
+                "cls = dispatch.TenantTaskPayload\n"
             ),
             "modules/alpha/router.py": (
                 "from app.auth.routes import RouteCategory\n"
@@ -143,6 +149,8 @@ def test_import_guard_catches_all_rule_violations(tmp_path: Path) -> None:
                 "from app.modules.beta.internal import secret\n"
                 "import app.tasks\n"
                 "from app.tasks import worker\n"
+                "from app.tasks.outbox_relay import relay_all_ready_tenants_once\n"
+                "from app.tasks.tenant_context import TenantTaskPayload, open_tenant_task_session\n"
                 "from app.tasks.registry import TaskRegistry\n"
                 "from app.tasks.dispatch import TaskDispatch as SneakyModel\n"
                 "from app.tasks.dispatch import *\n"
@@ -201,6 +209,14 @@ def test_import_guard_catches_all_rule_violations(tmp_path: Path) -> None:
     assert any("[R6]" in item and "app.modules.alpha.service" in item and "app.tasks " in item for item in violations)
     assert any(
         "[R6]" in item and "app.modules.alpha.service" in item and "app.tasks.worker" in item for item in violations
+    )
+    assert any(
+        "[R6]" in item and "app.modules.alpha.service" in item and "app.tasks.outbox_relay" in item
+        for item in violations
+    )
+    assert any(
+        "[R6]" in item and "app.modules.alpha.service" in item and "app.tasks.tenant_context" in item
+        for item in violations
     )
     assert any(
         "[R6]" in item and "app.modules.alpha.service" in item and "app.tasks.registry" in item for item in violations

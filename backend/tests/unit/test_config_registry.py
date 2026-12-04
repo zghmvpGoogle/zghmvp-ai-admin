@@ -7,8 +7,16 @@ import pytest
 
 from app.core.config_registry import (
     CONFIG_REGISTRY,
+    DEFAULT_OUTBOX_RELAY_BATCH_SIZE,
+    DEFAULT_OUTBOX_RELAY_INTERVAL_SECONDS,
     DEFAULT_TENANT_POOL_MAX_OVERFLOW,
     DEFAULT_TENANT_POOL_SIZE,
+    MAX_OUTBOX_RELAY_BATCH_SIZE,
+    MAX_OUTBOX_RELAY_INTERVAL_SECONDS,
+    MIN_OUTBOX_RELAY_BATCH_SIZE,
+    MIN_OUTBOX_RELAY_INTERVAL_SECONDS,
+    OUTBOX_RELAY_BATCH_SIZE_KEY,
+    OUTBOX_RELAY_INTERVAL_SECONDS_KEY,
     PAGE_SIZE_MAX_KEY,
     PASSWORD_FORBID_SAME_AS_CURRENT_KEY,
     PASSWORD_FORBID_USERNAME_KEY,
@@ -140,6 +148,57 @@ def test_worker_concurrency_is_registered_as_site_wide_default() -> None:
     assert decl.stricter_direction is StricterDirection.NONE
     assert get_config_value(WORKER_CONCURRENCY_KEY) == 4
     assert decl in list_config_declarations()
+
+
+def test_outbox_relay_configs_registered_directly_without_importing_tasks() -> None:
+    assert (MIN_OUTBOX_RELAY_INTERVAL_SECONDS, MAX_OUTBOX_RELAY_INTERVAL_SECONDS) == (1, 60)
+    assert (MIN_OUTBOX_RELAY_BATCH_SIZE, MAX_OUTBOX_RELAY_BATCH_SIZE) == (10, 1000)
+
+    expected = {
+        OUTBOX_RELAY_INTERVAL_SECONDS_KEY: (
+            "tasks.outbox_relay_interval_seconds",
+            DEFAULT_OUTBOX_RELAY_INTERVAL_SECONDS,
+            5,
+        ),
+        OUTBOX_RELAY_BATCH_SIZE_KEY: (
+            "tasks.outbox_relay_batch_size",
+            DEFAULT_OUTBOX_RELAY_BATCH_SIZE,
+            100,
+        ),
+    }
+    registered_names = {item.name for item in list_config_declarations()}
+    for key, (expected_name, default_const, expected_val) in expected.items():
+        assert key == expected_name
+        decl = get_config_declaration(key)
+        assert decl.description
+        assert decl.value_type is ConfigValueType.INT
+        assert decl.default == default_const == expected_val
+        assert decl.allow_tenant_override is False
+        assert decl.sensitive is False
+        assert decl.stricter_direction is StricterDirection.NONE
+        assert get_config_value(key) == expected_val
+        assert key in registered_names
+
+    # 全新进程仅导入 config_registry（不导入 app.tasks），即可直接读取两项发件箱转交配置声明
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; "
+                "from app.core.config_registry import get_config_value, "
+                "OUTBOX_RELAY_INTERVAL_SECONDS_KEY, OUTBOX_RELAY_BATCH_SIZE_KEY; "
+                "assert 'app.tasks' not in sys.modules; "
+                "assert get_config_value(OUTBOX_RELAY_INTERVAL_SECONDS_KEY) == 5; "
+                "assert get_config_value(OUTBOX_RELAY_BATCH_SIZE_KEY) == 100"
+            ),
+        ],
+        cwd=BACKEND_DIR,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert probe.returncode == 0, probe.stderr
 
 
 def test_reading_unregistered_config_raises_fail_fast() -> None:
