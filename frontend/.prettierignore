@@ -1,0 +1,8 @@
+pnpm-lock.yaml
+src/routeTree.gen.ts
+src/api/generated
+playwright-report
+test-results
+# 原样照录 / 上游下载的文件，不重排格式
+AGENTS.md
+DESIGN.md

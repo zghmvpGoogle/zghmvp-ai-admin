@@ -1,0 +1,2 @@
+(cd frontend && pnpm exec lint-staged)
+uv run --project backend pre-commit run -c backend/.pre-commit-config.yaml

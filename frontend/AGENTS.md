@@ -1,0 +1,63 @@
+# AGENTS.md（前端）
+
+本文件的规则来自《数据分析后台前端技术架构方案》“AI 辅助开发”一节，原样照录；根目录 `AGENTS.md` 的规则同样适用。`CLAUDE.md` 引用本文件。
+
+<!-- intent-skills:start -->
+## Skill Loading
+
+Use the repository’s installed Intent. If it is unavailable, report the missing dependency instead of downloading a replacement.
+Before editing files for a substantial task:
+- Run `pnpm exec intent list` from the workspace root to see available local skills.
+- If a listed skill matches the task, run `pnpm exec intent load <package>#<skill>` before changing files.
+- Use the loaded `SKILL.md` guidance while making the change.
+- Monorepos: when working across packages, run the skill check from the workspace root and prefer the local skill for the package being changed.
+- Multiple matches: prefer the most specific local skill for the package or concern you are changing; load additional skills only when the task spans multiple packages or concerns.
+<!-- intent-skills:end -->
+
+## 常用命令
+
+在 `frontend/` 下执行（运行时版本见 `.nvmrc`，包管理器版本见 `package.json` 的 `packageManager`）：
+
+- `pnpm install`
+- `pnpm lint` / `pnpm typecheck` / `pnpm format:check`
+- `pnpm test`（Vitest）/ `pnpm test:e2e`（Playwright）
+- `pnpm dev` / `pnpm build`
+
+## UI 开发规则
+- 使用 HeroUI 组件前，先读 node_modules/@heroui/react/docs/llms.txt 及该组件对应页面。
+- 所有界面文字使用简体中文，日期、数字按 zh-CN 格式显示，统一调用 lib/format.ts。
+- 使用 AI SDK 前先读 node_modules/ai/docs/ 中与已安装版本匹配的文档。
+- 所有视觉与交互决策遵循 [DESIGN.md](./DESIGN.md)。
+- 只用语义类（bg-background、text-foreground、bg-surface、border-separator 等），不写死颜色值。
+- 修改主题用 heroui-theming 技能，令牌和选择器从已安装版本读取。
+- 业务页面优先使用 components/common/ 中已有的封装。
+- 开发业务页面时评估 AI 接入，只接入签定的工具清单中的能力：列表页评估是否接入 <AiFilter>，表单页评估是否接入 <AiFill>；后端注册的 AI 工具在前端都要有对应的结果展示或确认卡片。
+- 通知和公告一律通过 features/notifications 的统一组件展示，不在业务页面自己写弹窗提醒。
+- 切换租户只能调用统一的切换函数（取消请求、关闭流、清空缓存、重置会话状态、广播其他标签页）；不得在 localStorage 中保存租户业务数据。
+- 接口错误按后端稳定错误码在请求客户端统一处理，业务页面不解析 message。
+- 正式导出一律调用后端导出接口，不在浏览器里生成导出文件。
+- AI 写操作只能通过确认卡片提交后端下发的确认凭证执行。
+- 使用任何第三方库前，先查对应 MCP 或下方文档索引，不凭记忆写 API。
+- 每完成一个页面，用 Playwright MCP 打开页面，检查显示、亮暗模式和控制台报错。
+- 图表、透视表、画布只能通过 components/charts/ 和 features/canvas/ 的封装使用。
+- 不得自行引入本方案未列出的依赖；确需新增时，先按“AI 优先选型原则”评估，在本方案中写明用途和版本并经主人批准后才能加入锁文件。
+- v2-v4 的功能只保留扩展点，不得提前实现。
+
+## 文档索引（按需读取）
+- React: https://react.dev/llms.txt
+- Vite: https://vite.dev/llms.txt
+- Vitest: https://vitest.dev/llms.txt
+- Zustand: https://zustand.docs.pmnd.rs/llms.txt
+- Zod: https://zod.dev/llms.txt
+- ECharts: https://echarts.apache.org/en/llms.txt
+- React Flow: https://reactflow.dev/llms-medium.txt
+- tailwind-variants: https://www.tailwind-variants.org/llms.txt
+- TanStack 各库: https://tanstack.com/router/latest/llms.txt 等，优先用 TanStack MCP
+
+## 接口契约
+
+后端方案“前后端契约也提供给 AI”要求：写页面前先从后端 OpenAPI 重新生成接口类型（Orval，输出到 `src/api/generated/`，禁止手改）。
+
+## AI 工具清单
+
+项目级 MCP 和技能的清单、版本与更新方法见 [docs/agents/dev-environment.md](../docs/agents/dev-environment.md)。
