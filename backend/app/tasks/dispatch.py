@@ -26,6 +26,7 @@ from app.tasks.registry import (
     DEFAULT_QUEUE,
     RegisteredTask,
     TaskPayload,
+    TenantTaskPayload,
     normalize_task_name,
     serialize_task_payload,
     validate_queue_name,
@@ -39,6 +40,7 @@ __all__ = [
     "DispatchStatus",
     "OutboxEnqueueResult",
     "TaskPayload",
+    "TenantTaskPayload",
     "defer_platform_task",
     "enqueue_tenant_task",
 ]
@@ -169,6 +171,11 @@ async def defer_platform_task(
         lock_mode=lock_mode,
     )
     _validate_dispatch_options(priority=priority, schedule_at=schedule_at)
+    if isinstance(payload, TenantTaskPayload):
+        if tenant_id is None:
+            raise ValueError("租户任务参数必须提供非空的派发 tenant_id，禁止传入 None")
+        if payload.tenant_id != tenant_id:
+            raise ValueError("租户任务参数中的 tenant_id 与派发目标 tenant_id 不一致，已拒绝投递")
     serialized_payload = serialize_task_payload(task_name, payload)
     driver_conn = await _get_driver_connection(platform_session)
 

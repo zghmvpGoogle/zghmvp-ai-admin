@@ -25,6 +25,7 @@ _SAFE_EXTRA_FIELDS: tuple[str, ...] = (
     "queue",
     "status",
     "attempts",
+    "failure_reason",
 )
 
 

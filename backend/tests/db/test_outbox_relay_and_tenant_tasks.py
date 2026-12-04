@@ -35,7 +35,7 @@ from app.db.tenant.meta import TenantMeta
 from app.db.tenant.outbox import TenantOutbox
 from app.tasks import worker as worker_module
 from app.tasks.app import create_procrastinate_app
-from app.tasks.dispatch import DispatchStatus, defer_platform_task, enqueue_tenant_task
+from app.tasks.dispatch import DispatchStatus, TenantTaskPayload, defer_platform_task, enqueue_tenant_task
 from app.tasks.outbox_relay import (
     mark_outbox_row_relayed,
     relay_all_ready_tenants_once,
@@ -44,8 +44,8 @@ from app.tasks.outbox_relay import (
 from app.tasks.registry import NO_RETRY, TaskPayload, TaskRegistry, TaskRetryPolicy
 from app.tasks.tenant_context import (
     TaskRuntimeContext,
+    TenantTaskFailureReason,
     TenantTaskMaintenanceError,
-    TenantTaskPayload,
     TenantTaskUnavailableError,
     bind_task_runtime,
     open_tenant_task_session,
@@ -67,6 +67,11 @@ _PREVIOUS_PLATFORM_REVISION = "b576e8202ba1"
 
 
 class _TenantNotePayloadV1(TenantTaskPayload):
+    payload_version: Literal[1] = 1
+    note: str
+
+
+class _PlainPlatformPayloadV1(TaskPayload):
     payload_version: Literal[1] = 1
     note: str
 
@@ -1070,7 +1075,7 @@ def test_worker_rejects_outdated_platform_schema_and_exits_nonzero_on_subsystem_
         async def _verify_relay_failure_cancels_worker() -> None:
             worker_cancelled = False
 
-            async def _fake_worker(_proc_app: object, *, concurrency: int) -> None:
+            async def _fake_worker(_proc_app: object, *, concurrency: int, **_kwargs: object) -> None:
                 nonlocal worker_cancelled
                 _ = concurrency
                 try:
@@ -1097,7 +1102,7 @@ def test_worker_rejects_outdated_platform_schema_and_exits_nonzero_on_subsystem_
         async def _verify_worker_failure_cancels_relay() -> None:
             relay_cancelled = False
 
-            async def _boom_worker(_proc_app: object, *, concurrency: int) -> None:
+            async def _boom_worker(_proc_app: object, *, concurrency: int, **_kwargs: object) -> None:
                 _ = concurrency
                 await asyncio.sleep(0.05)
                 raise RuntimeError(secret_exc_sentinel)
@@ -1121,7 +1126,7 @@ def test_worker_rejects_outdated_platform_schema_and_exits_nonzero_on_subsystem_
         _run_async(_verify_worker_failure_cancels_relay())
 
         # 2c. 通过 main() 入口验证：子循环意外提前返回同样返回非 0 退出码并输出中文原因
-        async def _early_exit_worker(_proc_app: object, *, concurrency: int) -> None:
+        async def _early_exit_worker(_proc_app: object, *, concurrency: int, **_kwargs: object) -> None:
             _ = concurrency
             await asyncio.sleep(0.02)
 
@@ -1254,3 +1259,794 @@ def test_worker_runs_procrastinate_and_outbox_relay_concurrently_end_to_end(
         _run_async(_scenario())
 
     _assert_databases_removed(platform_admin_url, (plat_db, db_a))
+
+
+def test_cross_tenant_payload_and_non_tenant_payload_rejected_without_side_effects(
+    platform_admin_url: str,
+) -> None:
+    """【P0 回归】A 发件箱混入 tenant_id=B 或非 TenantTaskPayload 均按毒行拒投且 B 零副作用；派发触库前强校验。"""
+    tenant_head = get_tenant_schema_head()
+    code_a = _random_tenant_code("xten_a")
+    code_b = _random_tenant_code("xten_b")
+    id_a = uuid4()
+    id_b = uuid4()
+
+    with (
+        temporary_platform_database(platform_admin_url) as (plat_db, plat_url),
+        _managed_tenant_database(platform_admin_url, tenant_code=code_a, comment=tenant_identity_marker(id_a)) as db_a,
+        _managed_tenant_database(platform_admin_url, tenant_code=code_b, comment=tenant_identity_marker(id_b)) as db_b,
+    ):
+
+        async def _scenario() -> None:
+            platform_engine = create_platform_engine(plat_url)
+            platform_factory = create_platform_session_factory(platform_engine)
+            pool = TenantEnginePool()
+            registry = TaskRegistry()
+            executed_tenants: list[UUID] = []
+
+            async def _handle_tenant(payload: TaskPayload) -> str:
+                assert isinstance(payload, _TenantNotePayloadV1)
+
+                async def _write(t_session: AsyncSession) -> str:
+                    t_session.add(
+                        TenantMeta(
+                            id=1,
+                            tenant_id=payload.tenant_id,
+                            tenant_code=code_a if payload.tenant_id == id_a else code_b,
+                        )
+                    )
+                    executed_tenants.append(payload.tenant_id)
+                    return "ok"
+
+                return await run_tenant_task_context(payload.tenant_id, _write)
+
+            async def _handle_plain(payload: TaskPayload) -> str:
+                _ = payload
+                return "plain"
+
+            tenant_task = registry.register(
+                name="s2t6.cross_tenant_guard",
+                payload_models={1: _TenantNotePayloadV1},
+                retry_policy=NO_RETRY,
+                handler=_handle_tenant,
+            )
+            plain_task = registry.register(
+                name="s2t6.plain_non_tenant",
+                payload_models={1: _PlainPlatformPayloadV1},
+                retry_policy=NO_RETRY,
+                handler=_handle_plain,
+            )
+
+            try:
+                async with platform_factory() as p_sess:
+                    await _seed_tenant_row(p_sess, tenant_id=id_a, code=code_a, schema_revision=tenant_head)
+                    await _seed_tenant_row(p_sess, tenant_id=id_b, code=code_b, schema_revision=tenant_head)
+
+                # 1. defer_platform_task 对 TenantTaskPayload(A) 传入 tenant_id=B 或 None 均在触库前报错
+                async with platform_factory() as p_sess:
+                    with pytest.raises(ValueError, match="不一致"):
+                        await defer_platform_task(
+                            p_sess,
+                            tenant_task,
+                            _TenantNotePayloadV1(tenant_id=id_a, note="跨租户派发"),
+                            tenant_id=id_b,
+                            business_op_id=uuid4(),
+                        )
+                    with pytest.raises(ValueError, match="None"):
+                        await defer_platform_task(
+                            p_sess,
+                            tenant_task,
+                            _TenantNotePayloadV1(tenant_id=id_a, note="空租户派发"),
+                            tenant_id=None,
+                            business_op_id=uuid4(),
+                        )
+                    assert await p_sess.scalar(select(func.count()).select_from(TaskDispatch)) == 0
+                    assert await p_sess.scalar(text("SELECT COUNT(*) FROM procrastinate_jobs")) == 0
+                    await p_sess.rollback()
+
+                # 2. A 发件箱依次写入：[tenant_id=B 的行, 普通 TaskPayload 行, A 的合法行]
+                op_cross = uuid4()
+                op_plain = uuid4()
+                op_valid = uuid4()
+                async with (
+                    platform_factory() as p_sess,
+                    open_tenant_session(id_a, platform_session=p_sess, engine_pool=pool) as sess_a,
+                ):
+                    await enqueue_tenant_task(
+                        sess_a,
+                        tenant_task,
+                        _TenantNotePayloadV1(tenant_id=id_b, note="企图跨租户写B"),
+                        business_op_id=op_cross,
+                    )
+                    await enqueue_tenant_task(
+                        sess_a,
+                        plain_task,
+                        _PlainPlatformPayloadV1(note="非租户载荷"),
+                        business_op_id=op_plain,
+                    )
+                    await enqueue_tenant_task(
+                        sess_a,
+                        tenant_task,
+                        _TenantNotePayloadV1(tenant_id=id_a, note="A的合法行"),
+                        business_op_id=op_valid,
+                    )
+                    await sess_a.commit()
+
+                summary = await relay_all_ready_tenants_once(
+                    platform_factory,
+                    registry=registry,
+                    engine_pool=pool,
+                )
+                assert summary.scanned_tenants == 2
+                assert summary.rejected_count == 2
+                assert summary.relayed_count == 1
+                assert summary.failed_tenants == 0
+
+                # 断言平台库仅有 A 的合法行登记与入队
+                async with platform_factory() as p_sess:
+                    dispatches = (await p_sess.scalars(select(TaskDispatch))).all()
+                    assert len(dispatches) == 1
+                    assert dispatches[0].tenant_id == id_a
+                    assert dispatches[0].business_op_id == op_valid
+                    assert await p_sess.scalar(text("SELECT COUNT(*) FROM procrastinate_jobs")) == 1
+
+                # 断言 A 发件箱前两行均按毒行记录中文错误且未转交，第三行已转交
+                async with (
+                    platform_factory() as p_sess,
+                    open_tenant_session(id_a, platform_session=p_sess, engine_pool=pool) as sess_a,
+                ):
+                    rows = (await sess_a.scalars(select(TenantOutbox).order_by(TenantOutbox.id.asc()))).all()
+                    assert len(rows) == 3
+                    assert rows[0].business_op_id == op_cross
+                    assert rows[0].relayed_at is None
+                    assert rows[0].attempt_count == 1
+                    assert rows[0].last_error is not None
+                    assert "来源租户不一致" in rows[0].last_error
+                    assert str(id_b) not in rows[0].last_error
+
+                    assert rows[1].business_op_id == op_plain
+                    assert rows[1].relayed_at is None
+                    assert rows[1].attempt_count == 1
+                    assert rows[1].last_error is not None
+                    assert "TenantTaskPayload" in rows[1].last_error
+
+                    assert rows[2].business_op_id == op_valid
+                    assert rows[2].relayed_at is not None
+
+                # 运行真实 Procrastinate worker 消费：仅 A 执行，B 库零副作用
+                proc_app = create_procrastinate_app(plat_url, registry=registry)
+                runtime_ctx = TaskRuntimeContext(platform_session_factory=platform_factory, engine_pool=pool)
+                with bind_task_runtime(runtime_ctx):
+                    async with proc_app.open_async():
+                        await proc_app.run_worker_async(
+                            queues=["default"],
+                            wait=False,
+                            listen_notify=False,
+                            install_signal_handlers=False,
+                        )
+
+                assert executed_tenants == [id_a]
+                async with platform_factory() as p_sess:
+                    async with open_tenant_session(id_a, platform_session=p_sess, engine_pool=pool) as sess_a:
+                        assert await sess_a.get(TenantMeta, 1) is not None
+                    async with open_tenant_session(id_b, platform_session=p_sess, engine_pool=pool) as sess_b:
+                        assert await sess_b.get(TenantMeta, 1) is None
+            finally:
+                await pool.dispose_all()
+                await platform_engine.dispose()
+
+        _run_async(_scenario())
+
+    _assert_databases_removed(platform_admin_url, (plat_db, db_a, db_b))
+
+
+@pytest.mark.parametrize("transition", ["maintenance", "disabled", "outdated_schema", "expired_clock"])
+def test_per_row_admission_recheck_stops_new_dispatches_mid_page_and_resumes_cleanly(
+    platform_admin_url: str,
+    *,
+    transition: str,
+) -> None:
+    """【高危回归】同页第 1 行提交后租户切为维护/停用/版本落后/到期，第 2 行立即停投且 B 照常转交，恢复后补投。"""
+    tenant_head = get_tenant_schema_head()
+    code_a = _random_tenant_code(f"mid_{transition[:3]}_a")
+    code_b = _random_tenant_code(f"mid_{transition[:3]}_b")
+    id_a = uuid4()
+    id_b = uuid4()
+
+    with (
+        temporary_platform_database(platform_admin_url) as (plat_db, plat_url),
+        _managed_tenant_database(platform_admin_url, tenant_code=code_a, comment=tenant_identity_marker(id_a)) as db_a,
+        _managed_tenant_database(platform_admin_url, tenant_code=code_b, comment=tenant_identity_marker(id_b)) as db_b,
+    ):
+
+        async def _scenario() -> None:
+            platform_engine = create_platform_engine(plat_url)
+            platform_factory = create_platform_session_factory(platform_engine)
+            pool = TenantEnginePool()
+            registry = TaskRegistry()
+
+            async def _noop(payload: TaskPayload) -> None:
+                _ = payload
+
+            task = registry.register(
+                name="s2t6.mid_page_admission",
+                payload_models={1: _TenantNotePayloadV1},
+                retry_policy=NO_RETRY,
+                handler=_noop,
+            )
+
+            base_now = datetime.now(UTC)
+            current_now = base_now
+            expires_at = base_now + timedelta(minutes=10) if transition == "expired_clock" else None
+
+            def _clock() -> datetime:
+                return current_now
+
+            try:
+                async with platform_factory() as p_sess:
+                    await _seed_tenant_row(
+                        p_sess,
+                        tenant_id=id_a,
+                        code=code_a,
+                        schema_revision=tenant_head,
+                        expires_at=expires_at,
+                    )
+                    await _seed_tenant_row(p_sess, tenant_id=id_b, code=code_b, schema_revision=tenant_head)
+
+                op_a1, op_a2, op_b1 = uuid4(), uuid4(), uuid4()
+                async with platform_factory() as p_sess:
+                    async with open_tenant_session(id_a, platform_session=p_sess, engine_pool=pool) as sess_a:
+                        await enqueue_tenant_task(
+                            sess_a, task, _TenantNotePayloadV1(tenant_id=id_a, note="A-1"), business_op_id=op_a1
+                        )
+                        await enqueue_tenant_task(
+                            sess_a, task, _TenantNotePayloadV1(tenant_id=id_a, note="A-2"), business_op_id=op_a2
+                        )
+                        await sess_a.commit()
+                    async with open_tenant_session(id_b, platform_session=p_sess, engine_pool=pool) as sess_b:
+                        await enqueue_tenant_task(
+                            sess_b, task, _TenantNotePayloadV1(tenant_id=id_b, note="B-1"), business_op_id=op_b1
+                        )
+                        await sess_b.commit()
+
+                async def _hook_mark_relayed(
+                    tenant_session: AsyncSession,
+                    row: TenantOutbox,
+                    relayed_at: datetime,
+                ) -> None:
+                    nonlocal current_now
+                    await mark_outbox_row_relayed(tenant_session, row, relayed_at)
+                    if row.business_op_id == op_a1:
+                        if transition == "expired_clock":
+                            current_now = base_now + timedelta(minutes=15)
+                        else:
+                            async with platform_factory() as mut_sess:
+                                tenant_a = await mut_sess.get(Tenant, id_a)
+                                assert tenant_a is not None
+                                if transition == "maintenance":
+                                    tenant_a.lifecycle_status = TenantLifecycleStatus.MAINTENANCE
+                                elif transition == "disabled":
+                                    tenant_a.lifecycle_status = TenantLifecycleStatus.DISABLED
+                                elif transition == "outdated_schema":
+                                    tenant_a.schema_revision = "outdated_rev"
+                                await mut_sess.commit()
+
+                summary = await relay_all_ready_tenants_once(
+                    platform_factory,
+                    registry=registry,
+                    engine_pool=pool,
+                    batch_size=10,
+                    mark_relayed=_hook_mark_relayed,
+                    now_fn=_clock,
+                )
+                assert summary.scanned_tenants == 2
+                assert summary.relayed_count == 2  # A-1 与 B-1
+                assert summary.paused_tenants == 1
+                assert summary.failed_tenants == 0
+
+                async with platform_factory() as p_sess:
+                    dispatched_ops = set(await p_sess.scalars(select(TaskDispatch.business_op_id)))
+                    assert dispatched_ops == {op_a1, op_b1}
+                    assert op_a2 not in dispatched_ops
+                    assert await p_sess.scalar(text("SELECT COUNT(*) FROM procrastinate_jobs")) == 2
+
+                # 恢复租户 A 为 ready / 最新库版本 / 未到期后再次运行转交 -> A-2 只入队一次并成功补标
+                async with platform_factory() as p_sess:
+                    tenant_a = await p_sess.get(Tenant, id_a)
+                    assert tenant_a is not None
+                    tenant_a.lifecycle_status = TenantLifecycleStatus.READY
+                    tenant_a.schema_revision = tenant_head
+                    tenant_a.expires_at = None
+                    await p_sess.commit()
+
+                async with (
+                    platform_factory() as p_sess,
+                    open_tenant_session(id_a, platform_session=p_sess, engine_pool=pool) as sess_a,
+                ):
+                    row_a2 = await sess_a.scalar(select(TenantOutbox).where(TenantOutbox.business_op_id == op_a2))
+                    assert row_a2 is not None
+                    assert row_a2.relayed_at is None
+                    assert row_a2.attempt_count == 0
+
+                resume_summary = await relay_all_ready_tenants_once(
+                    platform_factory,
+                    registry=registry,
+                    engine_pool=pool,
+                    batch_size=10,
+                    now_fn=_clock,
+                )
+                assert resume_summary.relayed_count == 1
+                assert resume_summary.paused_tenants == 0
+
+                async with platform_factory() as p_sess:
+                    dispatched_ops = set(await p_sess.scalars(select(TaskDispatch.business_op_id)))
+                    assert dispatched_ops == {op_a1, op_a2, op_b1}
+                    assert await p_sess.scalar(text("SELECT COUNT(*) FROM procrastinate_jobs")) == 3
+
+                async with (
+                    platform_factory() as p_sess,
+                    open_tenant_session(id_a, platform_session=p_sess, engine_pool=pool) as sess_a,
+                ):
+                    row_a2_after = await sess_a.scalar(select(TenantOutbox).where(TenantOutbox.business_op_id == op_a2))
+                    assert row_a2_after is not None
+                    assert row_a2_after.relayed_at is not None
+                    assert row_a2_after.attempt_count == 1
+            finally:
+                await pool.dispose_all()
+                await platform_engine.dispose()
+
+        _run_async(_scenario())
+
+    _assert_databases_removed(platform_admin_url, (plat_db, db_a, db_b))
+
+
+def test_finite_max_id_bound_prevents_continuous_writer_from_starving_other_tenant(
+    platform_admin_url: str,
+) -> None:
+    """【高危回归】单轮扫描固定 max_id 上限：A 边转交边持续写入时本轮有限结束且 B 照常转交，A 新增行在下一轮转交。"""
+    tenant_head = get_tenant_schema_head()
+    code_a = _random_tenant_code("fair_a")
+    code_b = _random_tenant_code("fair_b")
+    id_a = uuid4()
+    id_b = uuid4()
+
+    with (
+        temporary_platform_database(platform_admin_url) as (plat_db, plat_url),
+        _managed_tenant_database(platform_admin_url, tenant_code=code_a, comment=tenant_identity_marker(id_a)) as db_a,
+        _managed_tenant_database(platform_admin_url, tenant_code=code_b, comment=tenant_identity_marker(id_b)) as db_b,
+    ):
+
+        async def _scenario() -> None:
+            platform_engine = create_platform_engine(plat_url)
+            platform_factory = create_platform_session_factory(platform_engine)
+            pool = TenantEnginePool()
+            registry = TaskRegistry()
+
+            async def _noop(payload: TaskPayload) -> None:
+                _ = payload
+
+            task = registry.register(
+                name="s2t6.fairness",
+                payload_models={1: _TenantNotePayloadV1},
+                retry_policy=NO_RETRY,
+                handler=_noop,
+            )
+
+            try:
+                async with platform_factory() as p_sess:
+                    await _seed_tenant_row(p_sess, tenant_id=id_a, code=code_a, schema_revision=tenant_head)
+                    await _seed_tenant_row(p_sess, tenant_id=id_b, code=code_b, schema_revision=tenant_head)
+
+                initial_a_ops = [uuid4() for _ in range(3)]
+                op_b = uuid4()
+                appended_a_ops: list[UUID] = []
+
+                async with platform_factory() as p_sess:
+                    async with open_tenant_session(id_a, platform_session=p_sess, engine_pool=pool) as sess_a:
+                        for idx, op_id in enumerate(initial_a_ops):
+                            await enqueue_tenant_task(
+                                sess_a,
+                                task,
+                                _TenantNotePayloadV1(tenant_id=id_a, note=f"A初始-{idx}"),
+                                business_op_id=op_id,
+                            )
+                        await sess_a.commit()
+                    async with open_tenant_session(id_b, platform_session=p_sess, engine_pool=pool) as sess_b:
+                        await enqueue_tenant_task(
+                            sess_b, task, _TenantNotePayloadV1(tenant_id=id_b, note="B积压"), business_op_id=op_b
+                        )
+                        await sess_b.commit()
+
+                # 钩子：A 每处理 1 行就在独立会话向 A 追加 1 条新发件箱行，若无 max_id 上限将无限追赶
+                async def _append_while_relaying(
+                    tenant_session: AsyncSession,
+                    row: TenantOutbox,
+                    relayed_at: datetime,
+                ) -> None:
+                    await mark_outbox_row_relayed(tenant_session, row, relayed_at)
+                    if row.business_op_id in initial_a_ops:
+                        new_op = uuid4()
+                        appended_a_ops.append(new_op)
+                        async with (
+                            platform_factory() as p_append,
+                            open_tenant_session(id_a, platform_session=p_append, engine_pool=pool) as s_append,
+                        ):
+                            await enqueue_tenant_task(
+                                s_append,
+                                task,
+                                _TenantNotePayloadV1(tenant_id=id_a, note=f"A新增-{len(appended_a_ops)}"),
+                                business_op_id=new_op,
+                            )
+                            await s_append.commit()
+
+                round1 = await relay_all_ready_tenants_once(
+                    platform_factory,
+                    registry=registry,
+                    engine_pool=pool,
+                    batch_size=2,
+                    mark_relayed=_append_while_relaying,
+                )
+                assert len(appended_a_ops) == 3
+                assert round1.scanned_tenants == 2
+                assert round1.relayed_count == 4  # A 初始 3 条 + B 积压 1 条
+                assert round1.failed_tenants == 0
+
+                async with platform_factory() as p_sess:
+                    ops_after_r1 = set(await p_sess.scalars(select(TaskDispatch.business_op_id)))
+                    assert ops_after_r1 == {*initial_a_ops, op_b}
+                    assert ops_after_r1.isdisjoint(set(appended_a_ops))
+
+                # 第 2 轮把第 1 轮期间新增的 3 条全部转交
+                round2 = await relay_all_ready_tenants_once(
+                    platform_factory,
+                    registry=registry,
+                    engine_pool=pool,
+                    batch_size=2,
+                )
+                assert round2.relayed_count == 3
+                async with platform_factory() as p_sess:
+                    ops_after_r2 = set(await p_sess.scalars(select(TaskDispatch.business_op_id)))
+                    assert ops_after_r2 == {*initial_a_ops, *appended_a_ops, op_b}
+                    assert await p_sess.scalar(text("SELECT COUNT(*) FROM procrastinate_jobs")) == 7
+            finally:
+                await pool.dispose_all()
+                await platform_engine.dispose()
+
+        _run_async(_scenario())
+
+    _assert_databases_removed(platform_admin_url, (plat_db, db_a, db_b))
+
+
+@pytest.mark.parametrize("relay_mode", ["exception", "early_return"])
+def test_worker_fault_exit_bounds_inflight_job_drain_cancels_handler_and_exits_nonzero(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    relay_mode: str,
+) -> None:
+    """【高危回归】在途真实作业阻塞时，转交循环异常或提前返回必须在有限窗口内取消作业、注销 worker 并非 0 退出。"""
+    secret_relay_sentinel = "SECRET_RELAY_FAULT_8821"
+
+    with temporary_platform_database(platform_admin_url) as (plat_db, plat_url):
+        started_event = asyncio.Event()
+        cancelled_event = asyncio.Event()
+        cleanup_completed = False
+        registry = TaskRegistry()
+
+        async def _blocking_handler(payload: TaskPayload) -> str:
+            nonlocal cleanup_completed
+            _ = payload
+            started_event.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled_event.set()
+                cleanup_completed = True
+                raise
+            return "unreachable"
+
+        blocking_task = registry.register(
+            name="s2t6.blocking_drain",
+            payload_models={1: _PlainPlatformPayloadV1},
+            retry_policy=NO_RETRY,
+            handler=_blocking_handler,
+        )
+
+        async def _seed_blocking_job() -> None:
+            engine = create_platform_engine(plat_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as p_sess:
+                    await defer_platform_task(
+                        p_sess,
+                        blocking_task,
+                        _PlainPlatformPayloadV1(note="阻塞在途作业"),
+                        tenant_id=None,
+                        business_op_id=uuid4(),
+                    )
+                    await p_sess.commit()
+            finally:
+                await engine.dispose()
+
+        _run_async(_seed_blocking_job())
+
+        async def _faulty_relay(*_args: object, **_kwargs: object) -> None:
+            await asyncio.wait_for(started_event.wait(), timeout=5.0)
+            if relay_mode == "exception":
+                raise RuntimeError(secret_relay_sentinel)
+            return
+
+        settings = Settings(
+            platform_database_url=SecretStr(plat_url),
+            token_signing_key=SecretStr(secrets.token_hex(32)),
+            app_env=AppEnv.TEST,
+        )
+
+        # 通过 main() 入口验证：在有限超时内取消在途作业、注销 worker、输出中文错误且不泄露敏感信息，返回非 0
+        async def _run_with_short_drain(_settings: Settings) -> None:
+            await asyncio.wait_for(
+                run_worker_async(
+                    _settings,
+                    registry=registry,
+                    concurrency=1,
+                    shutdown_graceful_timeout=0.3,
+                    install_signal_handlers=False,
+                ),
+                timeout=8.0,
+            )
+
+        with monkeypatch.context() as patch_ctx:
+            patch_ctx.setenv("PLATFORM_DATABASE_URL", plat_url)
+            patch_ctx.setenv("TOKEN_SIGNING_KEY", secrets.token_hex(32))
+            patch_ctx.setenv("APP_ENV", "test")
+            patch_ctx.setattr(worker_module, "run_outbox_relay_loop", _faulty_relay)
+            patch_ctx.setattr(worker_module, "run_worker_async", _run_with_short_drain)
+            capsys.readouterr()
+            exit_code = worker_module.main([])
+            captured = capsys.readouterr()
+
+        assert exit_code != 0
+        assert started_event.is_set()
+        assert cancelled_event.is_set()
+        assert cleanup_completed is True
+        expected_msg = "发件箱转交循环 异常退出" if relay_mode == "exception" else "发件箱转交循环 意外结束"
+        assert expected_msg in captured.err
+        combined_output = f"{captured.out}\n{captured.err}"
+        assert secret_relay_sentinel not in combined_output
+        assert plat_url not in combined_output
+        assert "postgresql" not in combined_output.lower()
+
+        # 确认 worker 已从 procrastinate_workers 干净注销
+        async def _assert_worker_unregistered() -> None:
+            engine = create_platform_engine(plat_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as p_sess:
+                    worker_count = await p_sess.scalar(text("SELECT COUNT(*) FROM procrastinate_workers"))
+                    assert worker_count == 0
+            finally:
+                await engine.dispose()
+
+        _run_async(_assert_worker_unregistered())
+
+        # 同时核对 run_worker_async 拒绝非正数或无限大的 shutdown_graceful_timeout
+        with pytest.raises(ValueError, match="shutdown_graceful_timeout"):
+            _run_async(run_worker_async(settings, shutdown_graceful_timeout=0.0, install_signal_handlers=False))
+        with pytest.raises(ValueError, match="shutdown_graceful_timeout"):
+            _run_async(
+                run_worker_async(settings, shutdown_graceful_timeout=float("inf"), install_signal_handlers=False)
+            )
+
+    _assert_databases_removed(platform_admin_url, (plat_db,))
+
+
+def test_tenant_task_structured_logs_distinguish_all_four_failure_reasons_by_job_id_without_leaking_payload(
+    platform_admin_url: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """【高危回归】4 类租户任务失败在结构化日志中可按 job_id 精准区分白名单中文原因且零载荷泄露。"""
+    tenant_head = get_tenant_schema_head()
+    code_maint = _random_tenant_code("log_mnt")
+    code_dis = _random_tenant_code("log_dis")
+    code_exp = _random_tenant_code("log_exp")
+    code_prov = _random_tenant_code("log_prv")
+    id_maint = uuid4()
+    id_dis = uuid4()
+    id_exp = uuid4()
+    id_prov = uuid4()
+    id_missing = uuid4()
+    formatter = JsonLogFormatter()
+
+    sentinels = (
+        "PAYLOAD_SENTINEL_MAINT_1101",
+        "PAYLOAD_SENTINEL_DIS_2202",
+        "PAYLOAD_SENTINEL_EXP_3303",
+        "PAYLOAD_SENTINEL_MISS_4404",
+        "PAYLOAD_SENTINEL_PROV_5505",
+    )
+
+    with temporary_platform_database(platform_admin_url) as (plat_db, plat_url):
+
+        async def _scenario() -> None:
+            platform_engine = create_platform_engine(plat_url)
+            platform_factory = create_platform_session_factory(platform_engine)
+            pool = TenantEnginePool()
+            registry = TaskRegistry()
+
+            async def _tenant_handler(payload: TaskPayload) -> str:
+                assert isinstance(payload, _TenantNotePayloadV1)
+
+                async def _body(t_session: AsyncSession) -> str:
+                    _ = t_session
+                    return "ok"
+
+                return await run_tenant_task_context(payload.tenant_id, _body)
+
+            task = registry.register(
+                name="s2t6.failure_reason_logs",
+                payload_models={1: _TenantNotePayloadV1},
+                retry_policy=TaskRetryPolicy(max_retries=2, wait_seconds=0),
+                handler=_tenant_handler,
+            )
+
+            try:
+                async with platform_factory() as p_sess:
+                    await _seed_tenant_row(
+                        p_sess,
+                        tenant_id=id_maint,
+                        code=code_maint,
+                        lifecycle_status=TenantLifecycleStatus.MAINTENANCE,
+                        schema_revision=tenant_head,
+                    )
+                    await _seed_tenant_row(
+                        p_sess,
+                        tenant_id=id_dis,
+                        code=code_dis,
+                        lifecycle_status=TenantLifecycleStatus.DISABLED,
+                        schema_revision=tenant_head,
+                    )
+                    await _seed_tenant_row(
+                        p_sess,
+                        tenant_id=id_exp,
+                        code=code_exp,
+                        lifecycle_status=TenantLifecycleStatus.READY,
+                        schema_revision=tenant_head,
+                        expires_at=datetime.now(UTC) - timedelta(minutes=5),
+                    )
+                    await _seed_tenant_row(
+                        p_sess,
+                        tenant_id=id_prov,
+                        code=code_prov,
+                        lifecycle_status=TenantLifecycleStatus.PROVISIONING,
+                        schema_revision=None,
+                    )
+
+                    j_maint = await defer_platform_task(
+                        p_sess,
+                        task,
+                        _TenantNotePayloadV1(tenant_id=id_maint, note=sentinels[0]),
+                        tenant_id=id_maint,
+                        business_op_id=uuid4(),
+                    )
+                    j_dis = await defer_platform_task(
+                        p_sess,
+                        task,
+                        _TenantNotePayloadV1(tenant_id=id_dis, note=sentinels[1]),
+                        tenant_id=id_dis,
+                        business_op_id=uuid4(),
+                    )
+                    j_exp = await defer_platform_task(
+                        p_sess,
+                        task,
+                        _TenantNotePayloadV1(tenant_id=id_exp, note=sentinels[2]),
+                        tenant_id=id_exp,
+                        business_op_id=uuid4(),
+                    )
+                    j_miss = await defer_platform_task(
+                        p_sess,
+                        task,
+                        _TenantNotePayloadV1(tenant_id=id_missing, note=sentinels[3]),
+                        tenant_id=id_missing,
+                        business_op_id=uuid4(),
+                    )
+                    j_prov = await defer_platform_task(
+                        p_sess,
+                        task,
+                        _TenantNotePayloadV1(tenant_id=id_prov, note=sentinels[4]),
+                        tenant_id=id_prov,
+                        business_op_id=uuid4(),
+                    )
+                    await p_sess.commit()
+
+                assert j_maint.procrastinate_job_id is not None
+                assert j_dis.procrastinate_job_id is not None
+                assert j_exp.procrastinate_job_id is not None
+                assert j_miss.procrastinate_job_id is not None
+                assert j_prov.procrastinate_job_id is not None
+
+                proc_app = create_procrastinate_app(plat_url, registry=registry)
+                runtime_ctx = TaskRuntimeContext(platform_session_factory=platform_factory, engine_pool=pool)
+
+                caplog.clear()
+                with (
+                    caplog.at_level(logging.WARNING, logger="app.tasks.app"),
+                    bind_task_runtime(runtime_ctx),
+                ):
+                    async with proc_app.open_async():
+                        for _ in range(4):
+                            await proc_app.run_worker_async(
+                                queues=["default"],
+                                wait=False,
+                                listen_notify=False,
+                                install_signal_handlers=False,
+                            )
+
+                # 1. 校验数据库终态与尝试次数
+                async with platform_factory() as p_sess:
+                    states = {
+                        row["id"]: (row["status"], row["attempts"])
+                        for row in (
+                            await p_sess.execute(
+                                text("SELECT id, status::text AS status, attempts FROM procrastinate_jobs")
+                            )
+                        ).mappings()
+                    }
+                assert states[j_maint.procrastinate_job_id] == ("failed", 3)
+                assert states[j_dis.procrastinate_job_id] == ("failed", 1)
+                assert states[j_exp.procrastinate_job_id] == ("failed", 1)
+                assert states[j_miss.procrastinate_job_id] == ("failed", 1)
+                assert states[j_prov.procrastinate_job_id] == ("failed", 1)
+
+                # 2. 按 job_id 校验结构化 JSON 日志中的具体白名单中文 failure_reason
+                formatted_logs = [json.loads(formatter.format(rec)) for rec in caplog.records]
+                failed_by_job = {
+                    rec["job_id"]: rec for rec in formatted_logs if rec.get("status") == "failed" and "job_id" in rec
+                }
+
+                assert (
+                    failed_by_job[j_maint.procrastinate_job_id]["failure_reason"]
+                    == TenantTaskFailureReason.MAINTENANCE_RETRIES_EXHAUSTED.value
+                )
+                assert (
+                    failed_by_job[j_dis.procrastinate_job_id]["failure_reason"]
+                    == TenantTaskFailureReason.TENANT_DISABLED.value
+                )
+                assert (
+                    failed_by_job[j_exp.procrastinate_job_id]["failure_reason"]
+                    == TenantTaskFailureReason.TENANT_EXPIRED.value
+                )
+                assert (
+                    failed_by_job[j_miss.procrastinate_job_id]["failure_reason"]
+                    == TenantTaskFailureReason.TENANT_NOT_FOUND.value
+                )
+                assert (
+                    failed_by_job[j_prov.procrastinate_job_id]["failure_reason"]
+                    == TenantTaskFailureReason.TENANT_NOT_READY.value
+                )
+
+                # 维护中前 2 次重试日志同样带有受控中文原因
+                retrying_maint = [
+                    rec
+                    for rec in formatted_logs
+                    if rec.get("job_id") == j_maint.procrastinate_job_id and rec.get("status") == "retrying"
+                ]
+                assert len(retrying_maint) == 2
+                assert all(
+                    rec.get("failure_reason") == TenantTaskFailureReason.MAINTENANCE_RETRYING.value
+                    for rec in retrying_maint
+                )
+
+                # 3. 确认全部结构化日志零载荷哨兵与连接串泄露
+                serialized = json.dumps(formatted_logs, ensure_ascii=False)
+                for sentinel in sentinels:
+                    assert sentinel not in serialized
+                assert plat_url not in serialized
+                assert "postgresql" not in serialized.lower()
+            finally:
+                await pool.dispose_all()
+                await platform_engine.dispose()
+
+        _run_async(_scenario())
+
+    _assert_databases_removed(platform_admin_url, (plat_db,))

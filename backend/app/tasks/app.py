@@ -22,6 +22,7 @@ from app.tasks.registry import (
     TaskRegistry,
     UnregisteredPayloadVersionError,
 )
+from app.tasks.tenant_context import resolve_controlled_failure_reason
 
 logger = logging.getLogger(__name__)
 
@@ -113,34 +114,51 @@ def _bind_single_task(procrastinate_app: procrastinate.App, registered: Register
             )
             raise
         except TaskNonRetryableError as exc:
+            failure_reason = resolve_controlled_failure_reason(exc, will_retry=False)
+            extra: dict[str, object] = {
+                **base_extra,
+                "status": "failed",
+                "exception_type": type(exc).__qualname__,
+            }
+            if failure_reason is not None:
+                extra["failure_reason"] = failure_reason
             logger.error(
-                "任务命中不可重试错误，已终止且不重试",
-                extra={
-                    **base_extra,
-                    "status": "failed",
-                    "exception_type": type(exc).__qualname__,
-                },
+                f"租户任务命中不可重试错误，已终止：{failure_reason}"
+                if failure_reason is not None
+                else "任务命中不可重试错误，已终止且不重试",
+                extra=extra,
             )
             raise
         except Exception as exc:
             will_retry = strategy.get_retry_decision(exception=exc, job=job) is not None
+            failure_reason = resolve_controlled_failure_reason(exc, will_retry=will_retry)
             if will_retry:
+                retry_extra: dict[str, object] = {
+                    **base_extra,
+                    "status": "retrying",
+                    "exception_type": type(exc).__qualname__,
+                }
+                if failure_reason is not None:
+                    retry_extra["failure_reason"] = failure_reason
                 logger.warning(
-                    "任务执行异常，将按声明重试",
-                    extra={
-                        **base_extra,
-                        "status": "retrying",
-                        "exception_type": type(exc).__qualname__,
-                    },
+                    f"租户任务暂无法执行，将按声明重试：{failure_reason}"
+                    if failure_reason is not None
+                    else "任务执行异常，将按声明重试",
+                    extra=retry_extra,
                 )
             else:
+                failed_extra: dict[str, object] = {
+                    **base_extra,
+                    "status": "failed",
+                    "exception_type": type(exc).__qualname__,
+                }
+                if failure_reason is not None:
+                    failed_extra["failure_reason"] = failure_reason
                 logger.error(
-                    "任务执行失败（重试已用尽或禁止重试）",
-                    extra={
-                        **base_extra,
-                        "status": "failed",
-                        "exception_type": type(exc).__qualname__,
-                    },
+                    f"租户任务执行失败：{failure_reason}"
+                    if failure_reason is not None
+                    else "任务执行失败（重试已用尽或禁止重试）",
+                    extra=failed_extra,
                 )
             raise
 
