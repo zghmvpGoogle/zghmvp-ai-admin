@@ -88,11 +88,19 @@ class TenantMigrationResult:
     error_message: str | None = None
 
 
+class _MigrationCommitStage(StrEnum):
+    """本次 migrate_tenant 调用对平台库实际已提交的写入阶段。"""
+
+    NONE = "none"
+    MIGRATING_COMMITTED = "migrating_committed"
+    FINAL_COMMITTED = "final_committed"
+
+
 @dataclass
 class _MigrationStageTracker:
-    """内部阶段跟踪：供批量迁移在异常逃逸时如实区分失败阶段（未更新 vs 已置迁移中）。"""
+    """内部阶段跟踪：供批量迁移在异常逃逸时如实区分失败阶段（未更新 / 已置迁移中 / 终态已提交）。"""
 
-    migrating_committed: bool = False
+    commit_stage: _MigrationCommitStage = _MigrationCommitStage.NONE
     final_result: TenantMigrationResult | None = None
 
 
@@ -385,11 +393,14 @@ async def _migrate_tenant_impl(
     lock_key = tenant_migration_lock_key(tenant_id)
     session_factory = create_platform_session_factory(platform_engine)
 
+    commit_stage = _MigrationCommitStage.NONE
+
     async def _persist_failure(
         *,
         safe_error: str,
         previous_revision: str | None,
     ) -> TenantMigrationResult:
+        nonlocal commit_stage
         async with session_factory() as p_sess:
             failed_tenant = await _lock_tenant_row(p_sess, tenant_id)
             from_lifecycle = failed_tenant.lifecycle_status
@@ -436,9 +447,7 @@ async def _migrate_tenant_impl(
                         **actor_detail,
                     },
                 )
-            await p_sess.commit()
-
-            return TenantMigrationResult(
+            persisted = TenantMigrationResult(
                 tenant_id=failed_tenant.id,
                 tenant_code=failed_tenant.code,
                 database_name=failed_tenant.database_name,
@@ -452,12 +461,19 @@ async def _migrate_tenant_impl(
                 status_persisted=True,
                 error_message=safe_error,
             )
+            await p_sess.commit()
+            commit_stage = _MigrationCommitStage.FINAL_COMMITTED
+            if stage_tracker is not None:
+                stage_tracker.commit_stage = commit_stage
+                stage_tracker.final_result = persisted
+            return persisted
 
     async def _persist_success(
         *,
         migrated_revision: str,
         previous_revision: str | None,
     ) -> TenantMigrationResult:
+        nonlocal commit_stage
         async with session_factory() as p_sess:
             succeeded_tenant = await _lock_tenant_row(p_sess, tenant_id)
             from_lifecycle = succeeded_tenant.lifecycle_status
@@ -496,9 +512,7 @@ async def _migrate_tenant_impl(
                 )
 
             final_lifecycle = succeeded_tenant.lifecycle_status
-            await p_sess.commit()
-
-            return TenantMigrationResult(
+            persisted = TenantMigrationResult(
                 tenant_id=succeeded_tenant.id,
                 tenant_code=succeeded_tenant.code,
                 database_name=succeeded_tenant.database_name,
@@ -512,6 +526,12 @@ async def _migrate_tenant_impl(
                 status_persisted=True,
                 error_message=None,
             )
+            await p_sess.commit()
+            commit_stage = _MigrationCommitStage.FINAL_COMMITTED
+            if stage_tracker is not None:
+                stage_tracker.commit_stage = commit_stage
+                stage_tracker.final_result = persisted
+            return persisted
 
     # 独立 NullPool 连接持有会话级咨询锁，确保无论正常结束、异常还是取消收尾，最终必释放锁
     lock_engine = create_async_engine(
@@ -525,7 +545,7 @@ async def _migrate_tenant_impl(
     deferred_cancels: list[asyncio.CancelledError] = []
     final_result: TenantMigrationResult | None = None
     release_error: Exception | None = None
-    unwinding = False
+    unwinding_exc: BaseException | None = None
     try:
         lock_conn = await lock_engine.connect()
         lock_acquired = bool(
@@ -550,30 +570,37 @@ async def _migrate_tenant_impl(
                     previous_lifecycle_status=current.lifecycle_status,
                     lifecycle_status=current.lifecycle_status,
                     migration_status=current.migration_status,
-                    status_persisted=True,
+                    status_persisted=False,
                     error_message=_MIGRATION_IN_PROGRESS_MESSAGE,
                 )
         else:
-            # 1. 行锁读取租户记录并独立提交 migration_status = 'migrating'
-            async with session_factory() as p_sess:
-                tenant = await _lock_tenant_row(p_sess, tenant_id)
-                tenant_code = tenant.code
-                database_name = tenant.database_name
-                previous_revision = tenant.schema_revision
-
-                tenant.migration_status = TenantMigrationStatus.MIGRATING
-                tenant.migration_status_changed_at = datetime.now(UTC)
-                await p_sess.commit()
-
-            if stage_tracker is not None:
-                stage_tracker.migrating_committed = True
-
-            # 2. 前置库身份核对（S2-T4 专用连接）+ 同物理连接二次身份核对与真实 Alembic upgrade head
+            tenant_code = ""
+            database_name = ""
+            previous_revision: str | None = None
             cancel_flag = threading.Event()
             ddl_future: asyncio.Future[str] | None = None
             migrated_revision: str | None = None
             ddl_failure_error: str | None = None
             try:
+                # 1. 行锁读取租户记录并独立提交 migration_status = 'migrating'；
+                #    取消保护覆盖 commit 与 session 异步退出边界，一旦 commit 成功立即记录 MIGRATING_COMMITTED
+                async with session_factory() as p_sess:
+                    tenant = await _lock_tenant_row(p_sess, tenant_id)
+                    tenant_code = tenant.code
+                    database_name = tenant.database_name
+                    previous_revision = tenant.schema_revision
+
+                    tenant.migration_status = TenantMigrationStatus.MIGRATING
+                    tenant.migration_status_changed_at = datetime.now(UTC)
+                    await _await_uninterruptible(p_sess.commit(), cancel_sink=deferred_cancels)
+                    commit_stage = _MigrationCommitStage.MIGRATING_COMMITTED
+                    if stage_tracker is not None:
+                        stage_tracker.commit_stage = commit_stage
+
+                if deferred_cancels:
+                    raise deferred_cancels[0]
+
+                # 2. 前置库身份核对（S2-T4 专用连接）+ 同物理连接二次身份核对与真实 Alembic upgrade head
                 async with (
                     session_factory() as p_sess,
                     open_tenant_provisioning_session(
@@ -605,9 +632,13 @@ async def _migrate_tenant_impl(
                 )
                 migrated_revision = await asyncio.shield(ddl_future)
             except asyncio.CancelledError as cancel_exc:
-                # 取消路径：必须等待已启动的同步 DDL 线程完全退出并回写确定状态后，再释放咨询锁并传播取消
                 if not deferred_cancels:
                     deferred_cancels.append(cancel_exc)
+                # 首笔 migrating 尚未提交时无需写回平台库，直接释放咨询锁并传播取消
+                if commit_stage is _MigrationCommitStage.NONE:
+                    raise
+
+                # 已提交 migrating 后收到取消：必须等待同步 DDL 线程退出并回写确定状态后，再释放咨询锁并传播取消
                 cancel_flag.set()
                 if ddl_future is not None:
                     while not ddl_future.done():
@@ -628,45 +659,37 @@ async def _migrate_tenant_impl(
                     if ddl_future is not None and not ddl_future.cancelled():
                         ddl_exc = ddl_future.exception()
                         if ddl_exc is None:
-                            persisted = await _await_uninterruptible(
+                            await _await_uninterruptible(
                                 _persist_success(
                                     migrated_revision=ddl_future.result(),
                                     previous_revision=previous_revision,
                                 ),
                                 cancel_sink=deferred_cancels,
                             )
-                            if stage_tracker is not None:
-                                stage_tracker.final_result = persisted
                         elif isinstance(ddl_exc, _MigrationCancelledBeforeDdlError):
-                            persisted = await _await_uninterruptible(
+                            await _await_uninterruptible(
                                 _persist_failure(
                                     safe_error=_CANCELLED_FAILURE_MESSAGE,
                                     previous_revision=previous_revision,
                                 ),
                                 cancel_sink=deferred_cancels,
                             )
-                            if stage_tracker is not None:
-                                stage_tracker.final_result = persisted
                         else:
-                            persisted = await _await_uninterruptible(
+                            await _await_uninterruptible(
                                 _persist_failure(
                                     safe_error=format_safe_database_error(ddl_exc, prefix="租户库迁移失败"),
                                     previous_revision=previous_revision,
                                 ),
                                 cancel_sink=deferred_cancels,
                             )
-                            if stage_tracker is not None:
-                                stage_tracker.final_result = persisted
                     else:
-                        persisted = await _await_uninterruptible(
+                        await _await_uninterruptible(
                             _persist_failure(
                                 safe_error=_CANCELLED_FAILURE_MESSAGE,
                                 previous_revision=previous_revision,
                             ),
                             cancel_sink=deferred_cancels,
                         )
-                        if stage_tracker is not None:
-                            stage_tracker.final_result = persisted
                 except Exception as cleanup_exc:
                     logger.error(
                         "租户迁移取消收尾回写失败",
@@ -679,6 +702,10 @@ async def _migrate_tenant_impl(
                     )
                 raise
             except Exception as exc:
+                # 首笔 migrating 提交前的异常（如行锁超时、租户不存在）以及平台全局不可用故障（08*/57P*/53*）
+                # 均直接向上抛出，绝不伪装成单租户迁移失败或写入虚假 tenant.migration_failed 审计
+                if commit_stage is _MigrationCommitStage.NONE or is_platform_unavailable_error(exc):
+                    raise
                 ddl_failure_error = format_safe_database_error(exc, prefix="租户库迁移失败")
                 logger.error(
                     "租户库迁移失败",
@@ -701,8 +728,6 @@ async def _migrate_tenant_impl(
                     _persist_failure(safe_error=ddl_failure_error, previous_revision=previous_revision),
                     cancel_sink=deferred_cancels,
                 )
-                if stage_tracker is not None:
-                    stage_tracker.final_result = persisted_failure
                 final_result = persisted_failure
             else:
                 assert migrated_revision is not None
@@ -710,8 +735,6 @@ async def _migrate_tenant_impl(
                     _persist_success(migrated_revision=migrated_revision, previous_revision=previous_revision),
                     cancel_sink=deferred_cancels,
                 )
-                if stage_tracker is not None:
-                    stage_tracker.final_result = persisted_success
 
                 # 成功收尾阶段清理缓存引擎失败绝不吞掉：保留已提交版本与状态，不写虚假迁移失败审计
                 try:
@@ -760,8 +783,8 @@ async def _migrate_tenant_impl(
                         },
                     )
                     final_result = persisted_success
-    except BaseException:
-        unwinding = True
+    except BaseException as exc:
+        unwinding_exc = exc
         raise
     finally:
         if lock_conn is not None:
@@ -781,23 +804,42 @@ async def _migrate_tenant_impl(
         except Exception as exc:
             if release_error is None:
                 release_error = exc
-        if not unwinding and deferred_cancels:
+
+        # 外部取消具有最高优先级：若写回或释放阶段已收到调用者取消，即便随后叠加 lock_timeout 等普通异常，
+        # 也须先记录脱敏诊断并在完成解锁后优先重新抛出 CancelledError，防止批量入口继续启动下一租户
+        if deferred_cancels and not isinstance(unwinding_exc, asyncio.CancelledError):
+            if unwinding_exc is not None:
+                logger.error(
+                    "租户迁移在取消收尾期间发生异常，已完成解锁并优先传播取消信号",
+                    extra={
+                        "tenant_id": str(tenant_id),
+                        "error_type": type(unwinding_exc).__name__,
+                        "sqlstate": extract_pg_sqlstate(unwinding_exc),
+                    },
+                )
             raise deferred_cancels[0]
 
     if release_error is not None:
         if is_platform_unavailable_error(release_error):
             raise release_error
         assert final_result is not None
-        safe_release_err = format_safe_database_error(
-            release_error,
-            prefix="租户库迁移状态已提交但释放锁连接失败",
-        )
+        if commit_stage is _MigrationCommitStage.FINAL_COMMITTED:
+            release_prefix = "租户库迁移状态已提交但释放锁连接失败"
+            persisted_flag: bool | None = True
+        elif commit_stage is _MigrationCommitStage.MIGRATING_COMMITTED:
+            release_prefix = "租户库迁移已置为迁移中但释放锁连接失败"
+            persisted_flag = None
+        else:
+            release_prefix = "租户库迁移未提交状态且释放锁连接失败"
+            persisted_flag = False
+        safe_release_err = format_safe_database_error(release_error, prefix=release_prefix)
         logger.error(
-            "租户库迁移状态已提交但释放锁连接失败",
+            release_prefix,
             extra={
                 "tenant_id": str(final_result.tenant_id),
                 "tenant_code": final_result.tenant_code,
                 "database_name": final_result.database_name,
+                "commit_stage": commit_stage.value,
                 "error_type": type(release_error).__name__,
                 "sqlstate": extract_pg_sqlstate(release_error),
             },
@@ -813,7 +855,7 @@ async def _migrate_tenant_impl(
             lifecycle_status=final_result.lifecycle_status,
             migration_status=final_result.migration_status,
             recovered_from_maintenance=final_result.recovered_from_maintenance,
-            status_persisted=True,
+            status_persisted=persisted_flag,
             error_message=safe_release_err,
         )
 
@@ -909,10 +951,13 @@ async def migrate_all_tenants(
                     "database_name": row_db_name,
                     "error_type": type(exc).__name__,
                     "sqlstate": extract_pg_sqlstate(exc),
-                    "migrating_committed": stage_tracker.migrating_committed,
+                    "commit_stage": stage_tracker.commit_stage.value,
                 },
             )
-            if stage_tracker.final_result is not None:
+            if (
+                stage_tracker.commit_stage is _MigrationCommitStage.FINAL_COMMITTED
+                and stage_tracker.final_result is not None
+            ):
                 persisted = stage_tracker.final_result
                 results.append(
                     TenantMigrationResult(
@@ -930,7 +975,7 @@ async def migrate_all_tenants(
                         error_message=f"{safe_error}（最终状态已提交，收尾阶段发生异常）",
                     )
                 )
-            elif stage_tracker.migrating_committed:
+            elif stage_tracker.commit_stage is _MigrationCommitStage.MIGRATING_COMMITTED:
                 results.append(
                     TenantMigrationResult(
                         tenant_id=row_tenant_id,

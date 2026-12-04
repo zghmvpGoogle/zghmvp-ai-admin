@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 import threading
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from sqlalchemy.pool import NullPool
 
 from app.cli import main as cli_main
@@ -42,6 +42,7 @@ from app.tenancy import (
     TenantDatabaseConflictError,
     TenantEnginePool,
     TenantMigrationOutcome,
+    TenantMigrationResult,
     create_tenant_database,
     dispose_all_tenant_engines,
     drop_tenant_database,
@@ -2952,5 +2953,394 @@ def test_regression_r2_5_batch_stage_isolation_cleanup_lock_release_and_platform
         finally:
             _run_async(drop_tenant_database(plat_url_3, tenant_id=id_1, tenant_code=code_1))
             _run_async(drop_tenant_database(plat_url_3, tenant_id=id_2, tenant_code=code_2))
+
+    _assert_databases_absent(platform_admin_url, [db_1, db_2])
+
+
+def test_regression_r3_1_cancel_after_migrating_commit_before_session_exit_and_batch_cancel_with_lock_timeout(
+    platform_admin_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """【第 3 轮｜项 2 收口】首笔提交后 session 退出取消确定收尾，以及批量取消叠加 lock_timeout 不启下一租户。"""
+    import app.tenancy.migrator as migrator_mod
+
+    base_head = get_tenant_schema_head()
+    code_1 = _random_code("a_r3c")
+    code_2 = _random_code("b_r3c")
+    id_1 = uuid4()
+    id_2 = uuid4()
+    db_1 = tenant_database_name(code_1)
+    db_2 = tenant_database_name(code_2)
+
+    extra_cfg, _ = _build_test_alembic_config_with_extra_revision(
+        tmp_path,
+        revision_id="9900aabbcc95",
+        upgrade_body='    op.create_table("test_r3_cancel_tbl", sa.Column("id", sa.Integer(), primary_key=True))',
+    )
+
+    # ① 首笔 migrating 提交已对独立连接可见、原 session 尚未退出时发送取消 -> 确定收尾、锁释放、传播 CancelledError
+    with temporary_platform_database(platform_admin_url) as (_plat_db_1, plat_url_1):
+        try:
+
+            async def _scenario_session_exit_cancel() -> None:
+                platform_engine = create_platform_engine(plat_url_1)
+                orig_factory_fn = migrator_mod.create_platform_session_factory
+                real_factory = orig_factory_fn(platform_engine)
+                try:
+                    await create_tenant_database(plat_url_1, tenant_id=id_1, tenant_code=code_1)
+                    async with real_factory() as sess:
+                        await _seed_tenant(
+                            sess, tenant_id=id_1, code=code_1, lifecycle_status=TenantLifecycleStatus.READY
+                        )
+                    await migrate_tenant(id_1, platform_engine=platform_engine)
+
+                    in_first_aexit = asyncio.Event()
+                    block_first_aexit = asyncio.Event()
+                    first_session_intercepted = False
+
+                    class _InterceptingSessionContext:
+                        def __init__(self, inner_cm: AsyncSession) -> None:
+                            self._inner_cm = inner_cm
+
+                        async def __aenter__(self) -> AsyncSession:
+                            return await self._inner_cm.__aenter__()
+
+                        async def __aexit__(
+                            self,
+                            exc_type: type[BaseException] | None,
+                            exc: BaseException | None,
+                            tb: object,
+                        ) -> object:
+                            nonlocal first_session_intercepted
+                            if not first_session_intercepted:
+                                first_session_intercepted = True
+                                # 确认首笔 migrating 提交已对独立连接可见，但原 session 尚未完成 __aexit__
+                                check_eng = create_engine(plat_url_1, poolclass=NullPool)
+                                try:
+                                    with check_eng.connect() as conn:
+                                        status_val = conn.execute(
+                                            text("SELECT migration_status FROM tenants WHERE id = :tid"),
+                                            {"tid": id_1},
+                                        ).scalar_one()
+                                        assert str(status_val) == TenantMigrationStatus.MIGRATING.value
+                                finally:
+                                    check_eng.dispose()
+                                in_first_aexit.set()
+                                try:
+                                    await block_first_aexit.wait()
+                                finally:
+                                    await self._inner_cm.__aexit__(exc_type, exc, tb)
+                            return await self._inner_cm.__aexit__(exc_type, exc, tb)
+
+                    def _wrapped_factory(eng: AsyncEngine) -> Callable[[], _InterceptingSessionContext]:
+                        base_fac = orig_factory_fn(eng)
+
+                        def _make_cm() -> _InterceptingSessionContext:
+                            return _InterceptingSessionContext(base_fac())
+
+                        return _make_cm
+
+                    monkeypatch.setattr(migrator_mod, "create_platform_session_factory", _wrapped_factory)
+                    lock_key_1 = tenant_migration_lock_key(id_1)
+                    task = asyncio.create_task(
+                        migrate_tenant(id_1, platform_engine=platform_engine, alembic_config=extra_cfg)
+                    )
+                    await asyncio.wait_for(in_first_aexit.wait(), timeout=10.0)
+
+                    # 在原 session 退出前发送取消
+                    task.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await task
+
+                    monkeypatch.setattr(migrator_mod, "create_platform_session_factory", orig_factory_fn)
+                    assert _count_advisory_lock_sync(plat_url_1, lock_key_1) == 0
+
+                    async with real_factory() as verify_sess:
+                        row = await verify_sess.get(Tenant, id_1, populate_existing=True)
+                        assert row is not None
+                        assert row.migration_status is TenantMigrationStatus.FAILED
+                        assert row.lifecycle_status is TenantLifecycleStatus.MAINTENANCE
+                        assert row.migration_error is not None
+                        assert "CancelledError" in row.migration_error
+                        fail_audit = (
+                            await verify_sess.execute(
+                                select(PlatformAuditLog).where(
+                                    PlatformAuditLog.action == AuditAction.TENANT_MIGRATION_FAILED.value,
+                                    PlatformAuditLog.target_id == str(id_1),
+                                )
+                            )
+                        ).scalar_one_or_none()
+                        assert fail_audit is not None
+                finally:
+                    monkeypatch.setattr(migrator_mod, "create_platform_session_factory", orig_factory_fn)
+                    await dispose_all_tenant_engines()
+                    await platform_engine.dispose()
+
+            _run_async(_scenario_session_exit_cancel())
+        finally:
+            _run_async(drop_tenant_database(plat_url_1, tenant_id=id_1, tenant_code=code_1))
+
+    # ② 批量迁移首租户最终写回等行锁时取消且 lock_timeout 先触发 -> 优先抛 CancelledError，第二租户未启动
+    with temporary_platform_database(platform_admin_url) as (plat_db_2, plat_url_2):
+        try:
+
+            async def _scenario_batch_cancel_plus_lock_timeout() -> None:
+                setup_eng = create_platform_engine(plat_url_2)
+                setup_fac = create_platform_session_factory(setup_eng)
+                try:
+                    await create_tenant_database(plat_url_2, tenant_id=id_1, tenant_code=code_1)
+                    await create_tenant_database(plat_url_2, tenant_id=id_2, tenant_code=code_2)
+                    async with setup_fac() as sess:
+                        await _seed_tenant(
+                            sess, tenant_id=id_1, code=code_1, lifecycle_status=TenantLifecycleStatus.READY
+                        )
+                        await _seed_tenant(
+                            sess, tenant_id=id_2, code=code_2, lifecycle_status=TenantLifecycleStatus.READY
+                        )
+                    await migrate_tenant(id_1, platform_engine=setup_eng)
+                    await migrate_tenant(id_2, platform_engine=setup_eng)
+                finally:
+                    await dispose_all_tenant_engines()
+                    await setup_eng.dispose()
+
+                admin_eng = create_engine(platform_admin_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+                try:
+                    with admin_eng.connect() as conn:
+                        conn.execute(text(f"ALTER DATABASE \"{plat_db_2}\" SET lock_timeout = '350ms'"))
+                finally:
+                    admin_eng.dispose()
+
+                orig_dispose = migrator_mod.dispose_tenant_engine
+                holder_eng = create_engine(plat_url_2, poolclass=NullPool)
+                holder_conn = holder_eng.connect()
+                holder_txn = holder_conn.begin()
+                holder_acquired = False
+
+                async def _lock_row_before_final_writeback(
+                    tid: UUID,
+                    *,
+                    engine_pool: TenantEnginePool | None = None,
+                ) -> bool:
+                    nonlocal holder_acquired
+                    if tid == id_1 and not holder_acquired:
+                        holder_acquired = True
+                        holder_conn.execute(
+                            text("SELECT id FROM tenants WHERE id = :tid FOR UPDATE"),
+                            {"tid": id_1},
+                        )
+                    return await orig_dispose(tid, engine_pool=engine_pool)
+
+                monkeypatch.setattr(migrator_mod, "dispose_tenant_engine", _lock_row_before_final_writeback)
+                run_eng = create_platform_engine(plat_url_2)
+                try:
+                    batch_task = asyncio.create_task(
+                        migrate_all_tenants(platform_engine=run_eng, alembic_config=extra_cfg)
+                    )
+                    # 等待首租户 DDL 结束并阻塞在最终写回的 SELECT ... FOR UPDATE 上
+                    await asyncio.to_thread(_wait_for_row_lock_waiter_sync, platform_admin_url, plat_db_2)
+                    # 在 lock_timeout 到期前发送外部取消，且保持行锁不放让 lock_timeout 叠加触发
+                    batch_task.cancel()
+
+                    with pytest.raises(asyncio.CancelledError):
+                        await batch_task
+                finally:
+                    monkeypatch.setattr(migrator_mod, "dispose_tenant_engine", orig_dispose)
+                    holder_txn.rollback()
+                    holder_conn.close()
+                    holder_eng.dispose()
+                    await dispose_all_tenant_engines()
+                    await run_eng.dispose()
+
+                assert holder_acquired is True
+                assert _count_advisory_lock_sync(plat_url_2, tenant_migration_lock_key(id_1)) == 0
+                assert _count_advisory_lock_sync(plat_url_2, tenant_migration_lock_key(id_2)) == 0
+
+                # 验证第二租户完全未启动
+                verify_eng = create_platform_engine(plat_url_2)
+                verify_fac = create_platform_session_factory(verify_eng)
+                try:
+                    async with verify_fac() as sess:
+                        t_2 = await sess.get(Tenant, id_2, populate_existing=True)
+                        assert t_2 is not None
+                        assert t_2.schema_revision == base_head
+                        assert t_2.migration_status is TenantMigrationStatus.COMPLETED
+                finally:
+                    await verify_eng.dispose()
+
+                db2_check = create_engine(make_url(plat_url_2).set(database=db_2), poolclass=NullPool)
+                try:
+                    with db2_check.connect() as conn:
+                        assert conn.execute(text("SELECT to_regclass('test_r3_cancel_tbl')")).scalar_one() is None
+                finally:
+                    db2_check.dispose()
+
+            _run_async(_scenario_batch_cancel_plus_lock_timeout())
+        finally:
+            _run_async(drop_tenant_database(plat_url_2, tenant_id=id_1, tenant_code=code_1))
+            _run_async(drop_tenant_database(plat_url_2, tenant_id=id_2, tenant_code=code_2))
+
+    _assert_databases_absent(platform_admin_url, [db_1, db_2])
+
+
+def test_regression_r3_2_in_executor_precheck_53300_aborts_batch_and_lock_not_acquired_close_error(
+    platform_admin_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """【第 3 轮｜项 7 收口】真实执行器内部预检抛 53300 中止批处理，以及未取锁关连接失败不声称已提交。"""
+    import psycopg.errors as pg_errors
+
+    import app.tenancy.migrator as migrator_mod
+    import app.tenancy.routing as routing_mod
+
+    base_head = get_tenant_schema_head()
+    code_1 = _random_code("a_r3p")
+    code_2 = _random_code("b_r3p")
+    id_1 = uuid4()
+    id_2 = uuid4()
+    db_1 = tenant_database_name(code_1)
+    db_2 = tenant_database_name(code_2)
+
+    extra_cfg, _ = _build_test_alembic_config_with_extra_revision(
+        tmp_path,
+        revision_id="9900aabbcc96",
+        upgrade_body='    op.create_table("test_r3_precheck_tbl", sa.Column("id", sa.Integer(), primary_key=True))',
+    )
+
+    class _FakeTooManyConnections(pg_errors.TooManyConnections):
+        sqlstate = "53300"
+
+    with temporary_platform_database(platform_admin_url) as (_plat_db, plat_url):
+        settings = _make_settings(plat_url)
+        try:
+
+            async def _setup() -> None:
+                eng = create_platform_engine(plat_url)
+                fac = create_platform_session_factory(eng)
+                try:
+                    await create_tenant_database(plat_url, tenant_id=id_1, tenant_code=code_1)
+                    await create_tenant_database(plat_url, tenant_id=id_2, tenant_code=code_2)
+                    async with fac() as sess:
+                        await _seed_tenant(
+                            sess, tenant_id=id_1, code=code_1, lifecycle_status=TenantLifecycleStatus.READY
+                        )
+                        await _seed_tenant(
+                            sess, tenant_id=id_2, code=code_2, lifecycle_status=TenantLifecycleStatus.READY
+                        )
+                    await migrate_tenant(id_1, platform_engine=eng)
+                    await migrate_tenant(id_2, platform_engine=eng)
+                finally:
+                    await dispose_all_tenant_engines()
+                    await eng.dispose()
+
+            _run_async(_setup())
+
+            # ① 不替换 migrate_tenant，而是在真实执行器内部调用的平台预检 verify_tenant_database_identity 处注入 53300
+            orig_verify = routing_mod.verify_tenant_database_identity
+            verify_called_for: list[UUID] = []
+
+            async def _precheck_raise_53300(
+                platform_conn_or_session: AsyncSession | AsyncConnection,
+                *,
+                tenant_id: UUID,
+                database_name: str,
+            ) -> None:
+                verify_called_for.append(tenant_id)
+                if tenant_id == id_1:
+                    raise _FakeTooManyConnections("FATAL: sorry, too many clients already")
+                await orig_verify(platform_conn_or_session, tenant_id=tenant_id, database_name=database_name)
+
+            monkeypatch.setattr(routing_mod, "verify_tenant_database_identity", _precheck_raise_53300)
+            out_buf, err_buf = io.StringIO(), io.StringIO()
+            rc = cli_main(
+                ["tenants", "migrate"],
+                settings=settings,
+                alembic_config=extra_cfg,
+                stdout=out_buf,
+                stderr=err_buf,
+            )
+            monkeypatch.setattr(routing_mod, "verify_tenant_database_identity", orig_verify)
+
+            assert rc == 1
+            assert verify_called_for == [id_1]
+            assert out_buf.getvalue() == ""
+            assert "SQLSTATE 53300" in err_buf.getvalue()
+            assert "数据库连接数已达上限" in err_buf.getvalue()
+            assert "too many clients" not in err_buf.getvalue()
+            assert _count_advisory_lock_sync(plat_url, tenant_migration_lock_key(id_1)) == 0
+
+            async def _verify_no_false_failure_and_t2_untouched() -> None:
+                eng = create_platform_engine(plat_url)
+                fac = create_platform_session_factory(eng)
+                try:
+                    async with fac() as sess:
+                        t_1 = await sess.get(Tenant, id_1, populate_existing=True)
+                        t_2 = await sess.get(Tenant, id_2, populate_existing=True)
+                        assert t_1 is not None
+                        assert t_2 is not None
+                        # 健康租户 1 未被误转为维护中，租户 2 未执行迁移，审计表无虚假 tenant.migration_failed
+                        assert t_1.lifecycle_status is TenantLifecycleStatus.READY
+                        assert t_2.schema_revision == base_head
+                        assert t_2.lifecycle_status is TenantLifecycleStatus.READY
+                        audits = (await sess.execute(select(PlatformAuditLog))).scalars().all()
+                        assert audits == []
+                finally:
+                    await eng.dispose()
+
+            _run_async(_verify_no_false_failure_and_t2_untouched())
+
+            db2_check = create_engine(make_url(plat_url).set(database=db_2), poolclass=NullPool)
+            try:
+                with db2_check.connect() as conn:
+                    assert conn.execute(text("SELECT to_regclass('test_r3_precheck_tbl')")).scalar_one() is None
+            finally:
+                db2_check.dispose()
+
+            # ② 未取得咨询锁（独立连接持锁）只读查询状态后关闭连接失败 -> 明确汇报未提交状态（status_persisted=False）
+            lock_key_2 = tenant_migration_lock_key(id_2)
+            orig_release = migrator_mod._release_lock_connection
+
+            async def _fail_release_no_lock(
+                lock_conn: AsyncConnection,
+                *,
+                lock_key: int | None,
+                tenant_id: UUID,
+            ) -> None:
+                await orig_release(lock_conn, lock_key=lock_key, tenant_id=tenant_id)
+                if tenant_id == id_2:
+                    raise RuntimeError("close_read_only_lock_conn_err")
+
+            holder_eng = create_engine(plat_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+            try:
+                with holder_eng.connect() as holder_conn:
+                    assert holder_conn.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": lock_key_2}).scalar_one()
+                    monkeypatch.setattr(migrator_mod, "_release_lock_connection", _fail_release_no_lock)
+                    try:
+
+                        async def _call_without_lock() -> object:
+                            eng = create_platform_engine(plat_url)
+                            try:
+                                return await migrate_tenant(id_2, platform_engine=eng)
+                            finally:
+                                await eng.dispose()
+
+                        res = _run_async(_call_without_lock())
+                    finally:
+                        monkeypatch.setattr(migrator_mod, "_release_lock_connection", orig_release)
+                        holder_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": lock_key_2})
+            finally:
+                holder_eng.dispose()
+
+            assert _count_advisory_lock_sync(plat_url, lock_key_2) == 0
+            assert isinstance(res, TenantMigrationResult)
+            assert res.outcome is TenantMigrationOutcome.FAILED
+            assert res.status_persisted is False
+            assert res.error_message is not None
+            assert "租户库迁移未提交状态且释放锁连接失败" in res.error_message
+            assert "状态已提交" not in res.error_message
+        finally:
+            _run_async(drop_tenant_database(plat_url, tenant_id=id_1, tenant_code=code_1))
+            _run_async(drop_tenant_database(plat_url, tenant_id=id_2, tenant_code=code_2))
 
     _assert_databases_absent(platform_admin_url, [db_1, db_2])
