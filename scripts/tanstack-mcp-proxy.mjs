@@ -16,10 +16,12 @@ import { fileURLToPath } from 'node:url'
 
 export const TANSTACK_MCP_URL = 'https://tanstack.com/api/mcp'
 const DEFAULT_TIMEOUT_MS = 30_000
+const BODY_CANCEL_TIMEOUT_MS = 500
 
 /**
  * 创建增量 SSE（text/event-stream）解析器。
- * 支持 \r\n、\n、\r 行结束符与跨分片边界，每遇到空行立即派发完整 data 事件。
+ * 严格遵循 WHATWG SSE 规范：支持 \r\n、\n、\r 行结束符与跨分片边界，仅在遇到空行时
+ * 派发完整 data 事件；EOF 时丢弃未以空行结束的尾部残留缓冲。
  */
 export function createSseParser(onEvent) {
   let lineBuf = ''
@@ -79,17 +81,16 @@ export function createSseParser(onEvent) {
       }
     },
     finish() {
-      if (lineBuf.length > 0) {
-        processLine(lineBuf)
-        lineBuf = ''
-      }
-      flushEvent()
+      // 按 WHATWG SSE 规范，未以空行结束的残留缓冲属于未完成事件，EOF 时必须丢弃
+      lineBuf = ''
+      dataLines = []
+      ignoreLeadingLf = false
     },
   }
 }
 
 /**
- * 一次性解析完整 SSE 文本，提取所有非空 data 事件。
+ * 一次性解析完整 SSE 文本，提取所有以空行结束的非空 data 事件。
  */
 export function parseSseEvents(text) {
   const events = []
@@ -99,8 +100,16 @@ export function parseSseEvents(text) {
   return events
 }
 
-function isValidJsonRpcId(id) {
-  return id === null || typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id))
+function isValidRequestId(id) {
+  return typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id))
+}
+
+function isValidResponseId(id) {
+  return id === null || isValidRequestId(id)
+}
+
+function isValidJsonRpcParams(params) {
+  return typeof params === 'object' && params !== null
 }
 
 function isValidJsonRpcErrorObject(error) {
@@ -115,7 +124,7 @@ function isValidJsonRpcErrorObject(error) {
 }
 
 /**
- * 校验单条消息是否符合 JSON-RPC 2.0 规范（请求、通知、成功响应或错误响应）。
+ * 校验单条消息是否符合 JSON-RPC 2.0 规范，并严格互斥区分请求/通知与响应。
  */
 export function isValidJsonRpcMessage(payload) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
@@ -125,25 +134,38 @@ export function isValidJsonRpcMessage(payload) {
     return false
   }
 
-  if (typeof payload.method === 'string' && payload.method.length > 0) {
-    if (Object.hasOwn(payload, 'id') && !isValidJsonRpcId(payload.id)) {
+  const hasMethod = Object.hasOwn(payload, 'method')
+  const hasResult = Object.hasOwn(payload, 'result')
+  const hasError = Object.hasOwn(payload, 'error')
+
+  if (hasMethod) {
+    // 请求/通知禁止混入 result 或 error
+    if (hasResult || hasError) {
+      return false
+    }
+    if (typeof payload.method !== 'string' || payload.method.length === 0) {
+      return false
+    }
+    if (Object.hasOwn(payload, 'params') && payload.params !== undefined && !isValidJsonRpcParams(payload.params)) {
+      return false
+    }
+    if (Object.hasOwn(payload, 'id') && !isValidRequestId(payload.id)) {
       return false
     }
     return true
   }
 
-  const hasResult = Object.hasOwn(payload, 'result')
-  const hasError = Object.hasOwn(payload, 'error')
+  // 响应禁止含 method，必须有合法 id，且 result 与 error 严格互斥
   if (hasResult === hasError) {
     return false
   }
   if (hasError && !isValidJsonRpcErrorObject(payload.error)) {
     return false
   }
-  if (Object.hasOwn(payload, 'id') && !isValidJsonRpcId(payload.id)) {
+  if (!Object.hasOwn(payload, 'id') || !isValidResponseId(payload.id)) {
     return false
   }
-  if (hasResult && !Object.hasOwn(payload, 'id')) {
+  if (hasResult && payload.id === null) {
     return false
   }
   return true
@@ -162,8 +184,9 @@ function normalizeJsonRpcErrorId(payload, fallbackId) {
     payload &&
     typeof payload === 'object' &&
     !Array.isArray(payload) &&
+    !Object.hasOwn(payload, 'method') &&
     Object.hasOwn(payload, 'error') &&
-    (payload.id === null || payload.id === undefined) &&
+    payload.id === null &&
     fallbackId !== undefined
   ) {
     return { ...payload, id: fallbackId }
@@ -191,16 +214,74 @@ function safeStreamErrorMessage(err) {
 }
 
 /**
- * 串行、支持背压与落盘回调的 stdout 写入器，避免进程退出前截断大响应。
+ * 主动取消未消费的响应体，释放连接并防止上游保持连接打开导致进程无法自然退出。
+ */
+async function cancelResponseBody(response, controller) {
+  if (!response?.body || typeof response.body.cancel !== 'function') {
+    return
+  }
+  let cancelTimer
+  try {
+    await Promise.race([
+      response.body.cancel(),
+      new Promise((resolve) => {
+        cancelTimer = setTimeout(() => {
+          controller?.abort()
+          resolve()
+        }, BODY_CANCEL_TIMEOUT_MS)
+        cancelTimer.unref?.()
+      }),
+    ])
+  } catch {
+    // 忽略取消响应体时的清理异常
+  } finally {
+    clearTimeout(cancelTimer)
+  }
+}
+
+/**
+ * 串行、支持背压与全生命周期错误监听的 stdout 写入器，防止截断大响应或 EPIPE 未捕获异常。
  */
 export function createStdoutLineWriter(stream = process.stdout) {
   let chain = Promise.resolve()
+  let failedError = null
+  let closed = false
+  let activeReject = null
+  let activeResolve = null
+
+  const onStreamError = (err) => {
+    failedError = failedError ?? err ?? new Error('stdout write failed')
+    const reject = activeReject
+    activeReject = null
+    activeResolve = null
+    if (reject) {
+      reject(failedError)
+    }
+  }
+
+  const onStreamClose = () => {
+    closed = true
+    const resolve = activeResolve
+    activeReject = null
+    activeResolve = null
+    if (resolve) {
+      resolve()
+    }
+  }
+
+  // 持久化监听覆盖整个流生命周期，避免写回调之后触发的 EPIPE 事件演变为 uncaughtException
+  stream.on('error', onStreamError)
+  stream.on('close', onStreamClose)
 
   const writeLine = (line) => {
     const task = chain.then(
       () =>
         new Promise((resolve, reject) => {
-          if (stream.destroyed || stream.writableEnded) {
+          if (failedError) {
+            reject(failedError)
+            return
+          }
+          if (closed || stream.destroyed || stream.writableEnded) {
             resolve()
             return
           }
@@ -208,19 +289,22 @@ export function createStdoutLineWriter(stream = process.stdout) {
           const finish = (err) => {
             if (settled) return
             settled = true
-            stream.off('error', onError)
-            stream.off('close', onClose)
+            activeReject = null
+            activeResolve = null
             if (err) {
+              failedError = failedError ?? err
               reject(err)
             } else {
               resolve()
             }
           }
-          const onError = (err) => finish(err)
-          const onClose = () => finish()
-          stream.once('error', onError)
-          stream.once('close', onClose)
-          stream.write(`${line}\n`, (err) => finish(err))
+          activeReject = (err) => finish(err)
+          activeResolve = () => finish()
+          try {
+            stream.write(`${line}\n`, (err) => finish(err))
+          } catch (err) {
+            finish(err)
+          }
         }),
     )
     chain = task.catch(() => {})
@@ -231,6 +315,9 @@ export function createStdoutLineWriter(stream = process.stdout) {
     writeLine,
     flush() {
       return chain
+    },
+    isFailed() {
+      return failedError !== null
     },
   }
 }
@@ -253,11 +340,11 @@ export function createTanStackMcpBridge({
   let sessionId = null
   let protocolVersion = null
 
-  async function emitPayload(payload, fallbackId, onRequestResponded) {
+  async function emitPayload(payload, requestId, onRequestResponded) {
     if (Array.isArray(payload)) {
       let emitted = false
       for (const item of payload) {
-        if (await emitPayload(item, fallbackId, onRequestResponded)) {
+        if (await emitPayload(item, requestId, onRequestResponded)) {
           emitted = true
         }
       }
@@ -268,20 +355,30 @@ export function createTanStackMcpBridge({
       return false
     }
 
-    if (typeof payload.result?.protocolVersion === 'string') {
-      protocolVersion = payload.result.protocolVersion
+    // 服务端主动发出的请求或通知：直接转发，不视为当前请求的最终响应
+    if (Object.hasOwn(payload, 'method')) {
+      await writeLine(JSON.stringify(payload))
+      return true
     }
 
-    const normalized = normalizeJsonRpcErrorId(payload, fallbackId)
-    const isFinalResponse =
-      fallbackId !== undefined &&
-      (Object.hasOwn(normalized, 'result') || Object.hasOwn(normalized, 'error')) &&
-      normalized.id === fallbackId
+    // JSON-RPC 响应：notification 不应产出响应；request 仅接受与原 requestId 严格匹配的响应
+    if (requestId === undefined) {
+      logError('ignored unexpected JSON-RPC response for notification')
+      return false
+    }
+
+    const normalized = normalizeJsonRpcErrorId(payload, requestId)
+    if (normalized.id !== requestId) {
+      logError('ignored JSON-RPC response with mismatched id')
+      return false
+    }
+
+    if (typeof normalized.result?.protocolVersion === 'string') {
+      protocolVersion = normalized.result.protocolVersion
+    }
 
     await writeLine(JSON.stringify(normalized))
-    if (isFinalResponse) {
-      onRequestResponded()
-    }
+    onRequestResponded()
     return true
   }
 
@@ -354,6 +451,13 @@ export function createTanStackMcpBridge({
       }
 
       if (response.status === 202 || response.status === 204) {
+        await cancelResponseBody(response, controller)
+        return
+      }
+
+      if (isNotification && !response.ok) {
+        await cancelResponseBody(response, controller)
+        logError(`HTTP ${response.status} for notification`)
         return
       }
 
@@ -386,10 +490,12 @@ export function createTanStackMcpBridge({
           if (response.body && typeof response.body.getReader === 'function') {
             const reader = response.body.getReader()
             const decoder = new TextDecoder()
+            let streamDone = false
             try {
               while (true) {
                 const { value, done } = await reader.read()
                 if (done) {
+                  streamDone = true
                   const tail = decoder.decode()
                   if (tail.length > 0) {
                     parser.push(tail)
@@ -404,6 +510,9 @@ export function createTanStackMcpBridge({
                 }
               }
             } finally {
+              if (!streamDone) {
+                await reader.cancel().catch(() => {})
+              }
               reader.releaseLock()
             }
           } else {
@@ -415,8 +524,6 @@ export function createTanStackMcpBridge({
           if (!response.ok && !isNotification && !respondedForRequest) {
             await writeLine(JSON.stringify(makeJsonRpcError(requestId, -32000, `TanStack MCP HTTP ${response.status}`)))
             markResponded()
-          } else if (!response.ok && isNotification) {
-            logError(`HTTP ${response.status} for notification`)
           } else if (!isNotification && !respondedForRequest) {
             await writeLine(
               JSON.stringify(
@@ -438,13 +545,8 @@ export function createTanStackMcpBridge({
           }
 
           if (parsed !== undefined) {
-            if (!isNotification || response.ok) {
-              const emitted = await emitPayload(parsed, requestId, markResponded)
-              if (emitted) {
-                return
-              }
-            } else {
-              logError(`HTTP ${response.status} for notification`)
+            await emitPayload(parsed, requestId, markResponded)
+            if (isNotification || respondedForRequest) {
               return
             }
           }
@@ -454,8 +556,6 @@ export function createTanStackMcpBridge({
           if (!isNotification && !respondedForRequest) {
             await writeLine(JSON.stringify(makeJsonRpcError(requestId, -32000, `TanStack MCP HTTP ${response.status}`)))
             markResponded()
-          } else if (isNotification) {
-            logError(`HTTP ${response.status} for notification`)
           }
         } else if (!isNotification && !respondedForRequest) {
           await writeLine(
@@ -510,7 +610,7 @@ export function runStdioBridge({
   const maybeFinish = () => {
     if (!ended || pending.size > 0) return
     void writer.flush().finally(() => {
-      if (!stdout.isTTY && !stdout.destroyed && !stdout.writableEnded) {
+      if (!writer.isFailed() && !stdout.isTTY && !stdout.destroyed && !stdout.writableEnded) {
         stdout.end()
       }
     })

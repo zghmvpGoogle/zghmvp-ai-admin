@@ -17,10 +17,12 @@ import {
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { Writable } from 'node:stream'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   createSseParser,
+  createStdoutLineWriter,
   createTanStackMcpBridge,
   isValidJsonRpcMessage,
   parseSseEvents,
@@ -725,6 +727,291 @@ test('scripts/tanstack-mcp-proxy.mjs 回归：stdin 立即 EOF 时大响应完�
     assert.equal(parsed.result.blob.length, largeBlob.length)
     assert.equal(parsed.result.blob, largeBlob)
   } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('scripts/tanstack-mcp-proxy.mjs 第 2 轮回归：响应 id 不匹配时不误转发且原请求收到标准错误', async () => {
+  const server = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', (c) => {
+      body += c
+    })
+    req.on('end', () => {
+      const msg = JSON.parse(body)
+      if (msg.method === 'wrong_number_id') {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: 999, result: { leaked: true } }))
+        return
+      }
+      if (msg.method === 'wrong_type_id') {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        // 请求 id 为数字 502，上游返回字符串 "502"，严格不等
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: '502', result: { wrongType: true } }))
+        return
+      }
+      if (msg.method === 'sse_wrong_id') {
+        res.writeHead(200, { 'content-type': 'text/event-stream' })
+        res.end(`data: ${JSON.stringify({ jsonrpc: '2.0', id: 888, result: { wrongSse: true } })}\n\n`)
+        return
+      }
+    })
+  })
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+
+  try {
+    const stdout = []
+    const stderr = []
+    const bridge = createTanStackMcpBridge({
+      url: `http://127.0.0.1:${port}/mcp`,
+      apiKey: 'k',
+      writeLine: (line) => stdout.push(line),
+      logError: (msg) => stderr.push(msg),
+    })
+
+    await bridge.handleLine(JSON.stringify({ jsonrpc: '2.0', id: 501, method: 'wrong_number_id' }))
+    await bridge.handleLine(JSON.stringify({ jsonrpc: '2.0', id: 502, method: 'wrong_type_id' }))
+    await bridge.handleLine(JSON.stringify({ jsonrpc: '2.0', id: 503, method: 'sse_wrong_id' }))
+
+    assert.equal(stdout.length, 3, '错误 id 的响应不得误转发，每个原请求只应收到 1 条标准错误')
+
+    for (const [idx, expectedId] of [
+      [0, 501],
+      [1, 502],
+      [2, 503],
+    ]) {
+      const resp = JSON.parse(stdout[idx])
+      assert.equal(isValidJsonRpcMessage(resp), true)
+      assert.strictEqual(resp.id, expectedId)
+      assert.equal(resp.error.code, -32000)
+      assert.equal(Object.hasOwn(resp, 'result'), false)
+    }
+
+    assert.ok(stderr.filter((s) => s.includes('mismatched id')).length >= 3)
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('scripts/tanstack-mcp-proxy.mjs 第 2 轮回归：严格互斥校验请求/通知与响应及 params 类型', async () => {
+  // 混入 method + result / method + error 的畸形消息必须拒绝
+  assert.equal(isValidJsonRpcMessage({ jsonrpc: '2.0', method: 'foo', id: 1, result: {} }), false)
+  assert.equal(
+    isValidJsonRpcMessage({ jsonrpc: '2.0', method: 'foo', id: 1, error: { code: -32000, message: 'x' } }),
+    false,
+  )
+  assert.equal(isValidJsonRpcMessage({ jsonrpc: '2.0', method: 'notifications/test', result: { ok: true } }), false)
+
+  // 非法 params（字符串、数字、null、布尔）必须拒绝；对象与数组放行
+  assert.equal(isValidJsonRpcMessage({ jsonrpc: '2.0', method: 'foo', params: 'invalid' }), false)
+  assert.equal(isValidJsonRpcMessage({ jsonrpc: '2.0', method: 'foo', params: 42 }), false)
+  assert.equal(isValidJsonRpcMessage({ jsonrpc: '2.0', method: 'foo', params: null }), false)
+  assert.equal(isValidJsonRpcMessage({ jsonrpc: '2.0', method: 'foo', params: true }), false)
+  assert.equal(isValidJsonRpcMessage({ jsonrpc: '2.0', method: 'foo', params: { ok: true } }), true)
+  assert.equal(isValidJsonRpcMessage({ jsonrpc: '2.0', method: 'foo', params: [1, 2] }), true)
+
+  // 请求非法 id 与响应非法 id/缺失 id 必须拒绝
+  assert.equal(isValidJsonRpcMessage({ jsonrpc: '2.0', method: 'foo', id: null }), false)
+  assert.equal(isValidJsonRpcMessage({ jsonrpc: '2.0', method: 'foo', id: true }), false)
+  assert.equal(isValidJsonRpcMessage({ jsonrpc: '2.0', id: null, result: {} }), false)
+  assert.equal(isValidJsonRpcMessage({ jsonrpc: '2.0', error: { code: -32001, message: 'no id' } }), false)
+
+  // 端到端校验：上游返回 method+result 畸形消息时，代理拒绝透传并返回标准错误
+  const server = http.createServer((req, res) => {
+    req.resume()
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/fake', id: 601, result: { ok: true } }))
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+
+  try {
+    const stdout = []
+    const bridge = createTanStackMcpBridge({
+      url: `http://127.0.0.1:${port}/mcp`,
+      apiKey: 'k',
+      writeLine: (line) => stdout.push(line),
+      logError: () => {},
+    })
+    await bridge.handleLine(JSON.stringify({ jsonrpc: '2.0', id: 601, method: 'tools/list' }))
+    assert.equal(stdout.length, 1)
+    const resp = JSON.parse(stdout[0])
+    assert.equal(isValidJsonRpcMessage(resp), true)
+    assert.equal(resp.id, 601)
+    assert.equal(resp.error.code, -32000)
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('scripts/tanstack-mcp-proxy.mjs 第 2 轮回归：丢弃 SSE 末尾未以空行结束的未完成事件', async () => {
+  assert.deepEqual(parseSseEvents('data: {"jsonrpc":"2.0","id":1,"result":{}}\n'), [])
+  assert.deepEqual(parseSseEvents('data: {"jsonrpc":"2.0","id":1,"result":{}}'), [])
+
+  const server = http.createServer((req, res) => {
+    req.resume()
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    // 故意只有单个 \n，缺少 SSE 规范要求的空行事件分隔符后直接关闭连接
+    res.end(`data: ${JSON.stringify({ jsonrpc: '2.0', id: 701, result: { truncated: true } })}\n`)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+
+  try {
+    const stdout = []
+    const bridge = createTanStackMcpBridge({
+      url: `http://127.0.0.1:${port}/mcp`,
+      apiKey: 'k',
+      writeLine: (line) => stdout.push(line),
+      logError: () => {},
+    })
+    await bridge.handleLine(JSON.stringify({ jsonrpc: '2.0', id: 701, method: 'tools/list' }))
+    assert.equal(stdout.length, 1)
+    const resp = JSON.parse(stdout[0])
+    assert.equal(isValidJsonRpcMessage(resp), true)
+    assert.equal(resp.id, 701)
+    assert.equal(resp.error.code, -32000)
+    assert.equal(Object.hasOwn(resp, 'result'), false)
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('scripts/tanstack-mcp-proxy.mjs 第 2 轮回归：stdout 触发 EPIPE 时不抛出 uncaughtException', async () => {
+  // 1. 单元测试：复现 Node 真实顺序——write 回调先收到 EPIPE，下一 tick 流再派发 error 事件
+  const fakeStream = new Writable({
+    write(_chunk, _encoding, cb) {
+      const err = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })
+      cb(err)
+      queueMicrotask(() => fakeStream.emit('error', err))
+    },
+  })
+  const writer = createStdoutLineWriter(fakeStream)
+  await assert.rejects(() => writer.writeLine('{"jsonrpc":"2.0","id":1,"result":{}}'), { code: 'EPIPE' })
+  // 等待 microtask 里的 error 事件触发并确认不会变成 uncaughtException
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(writer.isFailed(), true)
+  // 后续写入直接拒绝且不再触发未捕获异常
+  await assert.rejects(() => writer.writeLine('second'), { code: 'EPIPE' })
+
+  // 2. 真实子进程管道测试：下游在响应写出前关闭 stdout 读端触发内核 EPIPE
+  const server = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', (c) => {
+      body += c
+    })
+    req.on('end', () => {
+      const msg = JSON.parse(body)
+      setTimeout(() => {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { blob: 'Z'.repeat(512 * 1024) } }))
+      }, 60)
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+  const mockUrl = `http://127.0.0.1:${port}/mcp`
+  const proxyModuleUrl = pathToFileURL(path.join(ROOT, 'scripts/tanstack-mcp-proxy.mjs')).href
+
+  try {
+    const child = spawn(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { runStdioBridge } from ${JSON.stringify(proxyModuleUrl)};
+         process.on('uncaughtException', (e) => { process.stderr.write('UNCAUGHT:' + e.message); process.exit(99); });
+         runStdioBridge({ url: ${JSON.stringify(mockUrl)}, apiKey: 'k' });`,
+      ],
+      { stdio: ['pipe', 'pipe', 'pipe'] },
+    )
+
+    let stderr = ''
+    child.stderr.on('data', (c) => {
+      stderr += c.toString()
+    })
+    child.stdin.end(`${JSON.stringify({ jsonrpc: '2.0', id: 801, method: 'tools/call', params: {} })}\n`)
+    // 立即关闭下游读端以在响应写回时触发真实 EPIPE
+    child.stdout.destroy()
+
+    let timeoutId
+    const exitResult = await Promise.race([
+      new Promise((resolve) => child.on('close', (code, signal) => resolve({ code, signal }))),
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => {
+          child.kill('SIGKILL')
+          reject(new Error('Child hung after EPIPE'))
+        }, 5_000)
+      }),
+    ]).finally(() => clearTimeout(timeoutId))
+
+    assert.notEqual(exitResult.code, 99, `不应触发 uncaughtException，stderr=${stderr}`)
+    assert.ok(!stderr.includes('UNCAUGHT:'), `stderr 不应包含未捕获异常：${stderr}`)
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('scripts/tanstack-mcp-proxy.mjs 第 2 轮回归：202 响应保持正文打开时主动取消并迅速退出', async () => {
+  const openSockets = new Set()
+  const server = http.createServer((req, res) => {
+    req.resume()
+    res.writeHead(202)
+    res.flushHeaders()
+    // 故意保持 202 响应体连接打开不调用 res.end()
+  })
+  server.on('connection', (socket) => {
+    openSockets.add(socket)
+    socket.on('close', () => openSockets.delete(socket))
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+  const mockUrl = `http://127.0.0.1:${port}/mcp`
+  const proxyModuleUrl = pathToFileURL(path.join(ROOT, 'scripts/tanstack-mcp-proxy.mjs')).href
+
+  try {
+    const child = spawn(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { runStdioBridge } from ${JSON.stringify(proxyModuleUrl)}; runStdioBridge({ url: ${JSON.stringify(mockUrl)}, apiKey: 'k' });`,
+      ],
+      { stdio: ['pipe', 'pipe', 'pipe'] },
+    )
+
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', (c) => {
+      stdout += c.toString()
+    })
+    child.stderr.on('data', (c) => {
+      stderr += c.toString()
+    })
+
+    const startedAt = Date.now()
+    child.stdin.end(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
+
+    let timeoutId
+    const exitResult = await Promise.race([
+      new Promise((resolve) => child.on('close', (code, signal) => resolve({ code, signal }))),
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => {
+          child.kill('SIGKILL')
+          reject(new Error('Child hung on open 202 response body'))
+        }, 3_000)
+      }),
+    ]).finally(() => clearTimeout(timeoutId))
+
+    const elapsedMs = Date.now() - startedAt
+    assert.equal(exitResult.code, 0, `stderr=${stderr}`)
+    assert.equal(exitResult.signal, null)
+    assert.equal(stdout, '')
+    assert.ok(elapsedMs < 2_500, `应在取消 202 响应体后迅速退出，实际耗时 ${elapsedMs}ms`)
+  } finally {
+    for (const s of openSockets) s.destroy()
     await new Promise((resolve) => server.close(resolve))
   }
 })
