@@ -1,0 +1,2014 @@
+"""开发环境一键初始化与重置命令（scripts.dev_env）的真实 PostgreSQL 18 集成与回归测试。"""
+
+import ast
+import asyncio
+import io
+import json
+import logging
+import os
+import pwd
+import re
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
+from pathlib import Path
+from urllib.parse import quote
+from uuid import uuid4
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from psycopg import sql
+from pydantic import SecretStr
+from sqlalchemy import func, select
+from sqlalchemy.engine import URL, make_url
+
+import scripts.dev_env as dev_env
+from app.core.security import hash_password, validate_password_policy, verify_password
+from app.core.settings import AppEnv, Settings
+from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin, PlatformAdminStatus
+from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, PlatformAuditLog
+from app.db.platform.session import create_platform_engine, create_platform_session_factory
+from app.main import create_app
+
+_INITIAL_PWD_RE = re.compile(r"初始密码（仅显示一次，首次登录必须修改）：(\S+)")
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+_REPO_ROOT = _BACKEND_DIR.parent
+
+
+def _to_psycopg_dsn(raw_sa_url: str) -> str:
+    return make_url(raw_sa_url).set(drivername="postgresql").render_as_string(hide_password=False)
+
+
+def _explicit_pg_url(raw_url: str) -> str:
+    """为测试夹具传入的基准连接补齐显式 username 与 port（不改动负向测试的原始非法连接）。"""
+    parsed = make_url(raw_url)
+    username = parsed.username or pwd.getpwuid(os.getuid()).pw_name
+    host = parsed.host or "localhost"
+    port = parsed.port or 5432
+    return parsed.set(username=username, host=host, port=port).render_as_string(hide_password=False)
+
+
+def _db_url_for(raw_admin_url: str, db_name: str) -> str:
+    return make_url(_explicit_pg_url(raw_admin_url)).set(database=db_name).render_as_string(hide_password=False)
+
+
+def _pick_free_local_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _find_local_pg18_bin_dir() -> Path | None:
+    """查找本机 PostgreSQL 18 可执行目录（initdb / pg_ctl / postgres）。"""
+    candidates: list[Path] = [
+        Path("/opt/homebrew/opt/postgresql@18/bin"),
+        Path("/usr/local/opt/postgresql@18/bin"),
+        Path("/usr/lib/postgresql/18/bin"),
+    ]
+    which_initdb = shutil.which("initdb")
+    if which_initdb:
+        candidates.append(Path(which_initdb).resolve().parent)
+
+    for bin_dir in candidates:
+        initdb_bin = bin_dir / "initdb"
+        pg_ctl_bin = bin_dir / "pg_ctl"
+        postgres_bin = bin_dir / "postgres"
+        if not (initdb_bin.is_file() and pg_ctl_bin.is_file() and postgres_bin.is_file()):
+            continue
+        ver = subprocess.run([str(postgres_bin), "--version"], capture_output=True, text=True, check=False)
+        if ver.returncode == 0 and "PostgreSQL) 18." in ver.stdout:
+            return bin_dir
+    return None
+
+
+def _assert_ephemeral_pg18_requires_password(*, user: str, port: int, valid_url: str) -> None:
+    """确认临时 PG 18 TCP 实例版本为 18 且拒绝无口令与错误口令连接。"""
+    with psycopg.connect(_to_psycopg_dsn(valid_url), autocommit=True) as conn:
+        ver_num = conn.execute("SHOW server_version_num").fetchone()
+        assert ver_num is not None
+        assert int(ver_num[0]) // 10000 == 18
+
+    no_pwd_dsn = f"postgresql://{user}@127.0.0.1:{port}/postgres"
+    wrong_pwd_dsn = f"postgresql://{user}:wrong_{secrets.token_hex(8)}@127.0.0.1:{port}/postgres"
+    with pytest.raises(psycopg.OperationalError):
+        psycopg.connect(no_pwd_dsn, autocommit=True).close()
+    with pytest.raises(psycopg.OperationalError):
+        psycopg.connect(wrong_pwd_dsn, autocommit=True).close()
+
+
+def _stop_local_pg18_reliably(pg_ctl_bin: Path, data_dir: Path, pg_env: dict[str, str]) -> None:
+    """可靠停止临时本地 PG 18 实例；若 pg_ctl 未能退出则按 postmaster.pid 强制终止，绝不遗留存活进程。"""
+    subprocess.run(
+        [str(pg_ctl_bin), "-D", str(data_dir), "-m", "immediate", "stop"],
+        env=pg_env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    pid_file = data_dir / "postmaster.pid"
+    if not pid_file.is_file():
+        return
+    with suppress(OSError, ValueError):
+        pid = int(pid_file.read_text(encoding="utf-8").splitlines()[0].strip())
+        if pid > 0:
+            os.kill(pid, signal.SIGKILL)
+
+
+@contextmanager
+def _ephemeral_second_pg18_instance(tmp_path: Path) -> Generator[tuple[str, int]]:
+    """启动第二个强制 scram-sha-256 认证的真实 PG 18 临时实例（优先 initdb/pg_ctl，其次 Docker），退出时彻底停止。"""
+    port = _pick_free_local_port()
+    user = f"pg18_b_{uuid4().hex[:8]}"
+    ephemeral_pwd = f"Pg18B#{secrets.token_urlsafe(18)}"
+    pg18_bin = _find_local_pg18_bin_dir()
+
+    if pg18_bin is not None and os.geteuid() != 0:
+        data_dir = tmp_path / "pg18_b_data"
+        log_file = tmp_path / "pg18_b.log"
+        pw_file = tmp_path / f".pg18_b_pw_{uuid4().hex}"
+        pg_env = {**os.environ, "LC_ALL": "C"}
+
+        fd = os.open(pw_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(f"{ephemeral_pwd}\n")
+                fh.flush()
+            subprocess.run(
+                [
+                    str(pg18_bin / "initdb"),
+                    "-D",
+                    str(data_dir),
+                    "-U",
+                    user,
+                    f"--pwfile={pw_file}",
+                    "--auth=scram-sha-256",
+                    "--encoding=UTF8",
+                    "--locale=C",
+                ],
+                env=pg_env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+        finally:
+            with suppress(FileNotFoundError):
+                pw_file.unlink()
+        assert not pw_file.exists()
+
+        # 核验 pg_hba.conf 严禁存在任何 trust 认证行，仅允许 scram-sha-256
+        hba_lines = [
+            line.strip()
+            for line in (data_dir / "pg_hba.conf").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        assert hba_lines
+        for line in hba_lines:
+            auth_method = line.split()[-1]
+            assert auth_method == "scram-sha-256", f"pg_hba.conf 出现非 scram-sha-256 认证行：{line}"
+
+        inst_b_url = f"postgresql+psycopg://{user}:{quote(ephemeral_pwd, safe='')}@127.0.0.1:{port}/postgres"
+        try:
+            subprocess.run(
+                [
+                    str(pg18_bin / "pg_ctl"),
+                    "-D",
+                    str(data_dir),
+                    "-l",
+                    str(log_file),
+                    "-o",
+                    f"-h 127.0.0.1 -p {port} -c unix_socket_directories=''",
+                    "start",
+                ],
+                env=pg_env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            _assert_ephemeral_pg18_requires_password(user=user, port=port, valid_url=inst_b_url)
+            yield inst_b_url, port
+        finally:
+            _stop_local_pg18_reliably(pg18_bin / "pg_ctl", data_dir, pg_env)
+        return
+
+    docker_bin = shutil.which("docker")
+    if docker_bin is None:
+        raise RuntimeError("未找到可用的 PostgreSQL 18 双实例启动工具（initdb/pg_ctl 或 docker）")
+
+    container_name = f"test-dev-env-pg18-{uuid4().hex[:10]}"
+    inst_b_url = f"postgresql+psycopg://{user}:{quote(ephemeral_pwd, safe='')}@127.0.0.1:{port}/postgres"
+    try:
+        subprocess.run(
+            [
+                docker_bin,
+                "run",
+                "-d",
+                "--rm",
+                "--name",
+                container_name,
+                "-e",
+                f"POSTGRES_USER={user}",
+                "-e",
+                f"POSTGRES_PASSWORD={ephemeral_pwd}",
+                "-e",
+                "POSTGRES_INITDB_ARGS=--auth=scram-sha-256",
+                "-p",
+                f"127.0.0.1:{port}:5432",
+                "postgres:18",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        deadline = time.monotonic() + 30.0
+        while True:
+            try:
+                _assert_ephemeral_pg18_requires_password(user=user, port=port, valid_url=inst_b_url)
+                break
+            except psycopg.Error:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.25)
+        yield inst_b_url, port
+    finally:
+        subprocess.run([docker_bin, "rm", "-f", container_name], check=False, capture_output=True, text=True)
+
+
+@contextmanager
+def _managed_single_sentinel_role(raw_admin_url: str, *, password: str) -> Generator[str]:
+    """创建带指定哨兵口令的临时非超管 CREATEDB 角色，退出时清理并断言残留为 0。"""
+    role_name = f"test_dev_sent_{uuid4().hex[:10]}"
+    su_dsn = _to_psycopg_dsn(raw_admin_url)
+    with psycopg.connect(su_dsn, autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            sql.SQL("CREATE ROLE {} LOGIN CREATEDB NOSUPERUSER PASSWORD {}").format(
+                sql.Identifier(role_name),
+                sql.Literal(password),
+            )
+        )
+    try:
+        yield role_name
+    finally:
+        with psycopg.connect(su_dsn, autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role_name)))
+            cur.execute("SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = %s", (role_name,))
+            assert cur.fetchall() == [], f"测试哨兵角色 {role_name} 清理后仍有残留"
+
+
+def _make_test_worktree(tmp_path: Path, name: str) -> tuple[Path, Path]:
+    """在 tmp_path 下构造独立的模拟 worktree 目录与其私有 gitdir。"""
+    wt_dir = tmp_path / name
+    git_dir = tmp_path / f".gitdir-{name}"
+    wt_dir.mkdir(parents=True, exist_ok=True)
+    git_dir.mkdir(parents=True, exist_ok=True)
+    return wt_dir, git_dir
+
+
+@contextmanager
+def _managed_temp_db_name(raw_admin_url: str) -> Generator[tuple[str, str]]:
+    """分配唯一测试临时库名（不预先建库），退出时彻底清理并断言在 pg_database 中残留为 0。"""
+    db_name = f"test_dev_env_{uuid4().hex[:12]}"
+    db_url = _db_url_for(raw_admin_url, db_name)
+    admin_dsn = _to_psycopg_dsn(raw_admin_url)
+    try:
+        yield db_name, db_url
+    finally:
+        with psycopg.connect(admin_dsn, autocommit=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(db_name)))
+                cur.execute("SELECT datname FROM pg_catalog.pg_database WHERE datname = %s", (db_name,))
+                remaining = cur.fetchall()
+            assert remaining == [], f"测试临时库 {db_name} 清理后仍有残留"
+
+
+@contextmanager
+def _managed_temp_roles(raw_admin_url: str) -> Generator[tuple[str, str, str, str]]:
+    """创建一对临时分权角色（非超管 CREATEDB 管理角色 + 非超管 NOCREATEDB 普通应用角色），退出时清理并断言残留为 0。"""
+    suffix = uuid4().hex[:10]
+    admin_role = f"test_dev_adm_{suffix}"
+    app_role = f"test_dev_app_{suffix}"
+    admin_pwd = f"Adm#{secrets.token_urlsafe(12)}"
+    app_pwd = f"App#{secrets.token_urlsafe(12)}"
+    su_dsn = _to_psycopg_dsn(raw_admin_url)
+    with psycopg.connect(su_dsn, autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            sql.SQL("CREATE ROLE {} LOGIN CREATEDB NOSUPERUSER PASSWORD {}").format(
+                sql.Identifier(admin_role),
+                sql.Literal(admin_pwd),
+            )
+        )
+        cur.execute(
+            sql.SQL("CREATE ROLE {} LOGIN NOCREATEDB NOSUPERUSER PASSWORD {}").format(
+                sql.Identifier(app_role),
+                sql.Literal(app_pwd),
+            )
+        )
+    try:
+        yield admin_role, admin_pwd, app_role, app_pwd
+    finally:
+        with psycopg.connect(su_dsn, autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(app_role)))
+            cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(admin_role)))
+            cur.execute(
+                "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname IN (%s, %s)",
+                (admin_role, app_role),
+            )
+            assert cur.fetchall() == [], "测试临时角色清理后仍有残留"
+
+
+def _read_database_comment(raw_admin_url: str, db_name: str) -> tuple[bool, str | None]:
+    with psycopg.connect(_to_psycopg_dsn(raw_admin_url), autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT pg_catalog.shobj_description(d.oid, 'pg_database') "
+            "FROM pg_catalog.pg_database AS d WHERE d.datname = %s",
+            (db_name,),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return False, None
+    return True, row[0] if isinstance(row[0], str) else None
+
+
+def _base_dev_env(admin_url: str, db_url: str, **extra: str) -> dict[str, str]:
+    env = {
+        "APP_ENV": "development",
+        "DEV_POSTGRES_ADMIN_URL": admin_url,
+        "PLATFORM_DATABASE_URL": db_url,
+    }
+    env.update(extra)
+    return env
+
+
+def test_setup_first_run_creates_owned_db_migrates_seeds_and_allows_real_login(
+    platform_admin_url: str,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-alpha")
+
+    with _managed_temp_db_name(platform_admin_url) as (db_name, db_url):
+        env = _base_dev_env(_explicit_pg_url(platform_admin_url), db_url)
+        stdout, stderr = io.StringIO(), io.StringIO()
+
+        with caplog.at_level(logging.DEBUG):
+            code = dev_env.main(
+                ["setup"],
+                env=env,
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_dir,
+                worktree_git_dir=git_dir,
+                stdout=stdout,
+                stderr=stderr,
+            )
+
+        out_text = stdout.getvalue()
+        err_text = stderr.getvalue()
+        assert code == 0, err_text
+        assert err_text == ""
+
+        # 1. 验证数据库已创建且写入绑定生命周期 UUID 与库名的归属标记
+        exists, comment = _read_database_comment(platform_admin_url, db_name)
+        assert exists is True
+        marker = dev_env.parse_worktree_marker(comment)
+        expected_identity = dev_env.resolve_worktree_identity(wt_dir, worktree_git_dir=git_dir)
+        expected_marker = dev_env.build_worktree_marker(expected_identity, database=db_name)
+        assert marker == expected_marker
+
+        # 2. 验证终端打印一次性初始密码且日志/stderr/审计中无明文泄露
+        match = _INITIAL_PWD_RE.search(out_text)
+        assert match is not None
+        initial_pwd = match.group(1)
+        assert out_text.count(initial_pwd) == 1
+        assert "用户名：admin" in out_text
+        assert initial_pwd not in err_text
+        assert initial_pwd not in caplog.text
+        validate_password_policy(initial_pwd, username="admin")
+
+        # 3. 核验数据库表、平台管理员身份与平台审计
+        async def _verify_db() -> None:
+            engine = create_platform_engine(db_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as session:
+                    account = (
+                        await session.execute(select(PlatformAccount).where(PlatformAccount.username == "admin"))
+                    ).scalar_one()
+                    assert account.display_name == dev_env.DEFAULT_SEED_ADMIN_DISPLAY_NAME
+                    assert account.email == dev_env.DEFAULT_SEED_ADMIN_EMAIL
+                    assert account.password_hash.startswith("$argon2id$")
+                    assert verify_password(initial_pwd, account.password_hash) is True
+                    assert account.password_change_required is True
+                    assert account.status is PlatformAccountStatus.ACTIVE
+
+                    admin = await session.get(PlatformAdmin, account.id)
+                    assert admin is not None
+                    assert admin.status is PlatformAdminStatus.ENABLED
+
+                    audits = (await session.execute(select(PlatformAuditLog))).scalars().all()
+                    assert len(audits) == 1
+                    audit = audits[0]
+                    assert audit.actor_type is AuditActorType.CLI
+                    assert audit.action == AuditAction.PLATFORM_ADMIN_CREATED.value
+                    assert audit.outcome is AuditOutcome.ALLOWED
+                    serialized = json.dumps(
+                        {
+                            "actor_description": audit.actor_description,
+                            "detail": audit.detail,
+                            "reason": audit.reason,
+                        },
+                        ensure_ascii=False,
+                    )
+                    assert initial_pwd not in serialized
+            finally:
+                await engine.dispose()
+
+        asyncio.run(_verify_db())
+
+        # 4. 用打印的一次性密码走真实后端登录接口验证可登录并要求首次改密
+        app_settings = Settings(
+            platform_database_url=SecretStr(db_url),
+            token_signing_key=SecretStr(secrets.token_hex(32)),
+            app_env=AppEnv.DEVELOPMENT,
+        )
+        with TestClient(create_app(settings=app_settings)) as client:
+            resp = client.post(
+                "/api/v1/session/login",
+                json={"login": "admin", "password": initial_pwd},
+            )
+            assert resp.status_code == 200
+            body = resp.json()
+            assert body["next_step"] == "password_change"
+            assert body["access_token"]
+
+            me_resp = client.get(
+                "/api/v1/session/me",
+                headers={"Authorization": f"Bearer {body['access_token']}"},
+            )
+            assert me_resp.status_code == 200
+            me_body = me_resp.json()
+            assert me_body["account"]["username"] == "admin"
+            assert me_body["password_change_required"] is True
+            assert me_body["can_enter_platform"] is True
+
+
+def test_setup_repeat_preserves_changed_password_and_case_insensitive_seed_idempotency(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-repeat")
+
+    with _managed_temp_db_name(platform_admin_url) as (db_name, db_url):
+        env = _base_dev_env(_explicit_pg_url(platform_admin_url), db_url)
+
+        # 首次初始化
+        out_1, err_1 = io.StringIO(), io.StringIO()
+        code_1 = dev_env.main(
+            ["setup"],
+            env=env,
+            app_env_files=None,
+            local_env_files=None,
+            worktree_path=wt_dir,
+            worktree_git_dir=git_dir,
+            stdout=out_1,
+            stderr=err_1,
+        )
+        assert code_1 == 0
+        m1 = _INITIAL_PWD_RE.search(out_1.getvalue())
+        assert m1 is not None
+        initial_pwd = m1.group(1)
+
+        # 模拟开发者已修改密码并清除首次改密标记
+        changed_pwd = f"Changed#{secrets.token_urlsafe(12)}9!"
+        changed_hash = hash_password(changed_pwd)
+
+        async def _change_password() -> None:
+            engine = create_platform_engine(db_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as session:
+                    account = (
+                        await session.execute(select(PlatformAccount).where(PlatformAccount.username == "admin"))
+                    ).scalar_one()
+                    account.password_hash = changed_hash
+                    account.password_change_required = False
+                    await session.commit()
+            finally:
+                await engine.dispose()
+
+        asyncio.run(_change_password())
+
+        # 再次执行 setup（使用默认账号 admin，保留已改密码）
+        out_2, err_2 = io.StringIO(), io.StringIO()
+        code_2 = dev_env.main(
+            ["setup"],
+            env=env,
+            app_env_files=None,
+            local_env_files=None,
+            worktree_path=wt_dir,
+            worktree_git_dir=git_dir,
+            stdout=out_2,
+            stderr=err_2,
+        )
+        assert code_2 == 0, err_2.getvalue()
+        assert err_2.getvalue() == ""
+        assert "用户名：admin" in out_2.getvalue()
+        assert "保留原账号与当前密码" in out_2.getvalue()
+        assert _INITIAL_PWD_RE.search(out_2.getvalue()) is None
+
+        # 直接验证 seed_first_platform_admin 对大小写不同的用户名 "ADMIN" 同样幂等保留
+        identity = dev_env.resolve_worktree_identity(wt_dir, worktree_git_dir=git_dir)
+        marker = dev_env.build_worktree_marker(identity, database=db_name)
+        seed_upper = asyncio.run(
+            dev_env.seed_first_platform_admin(
+                db_url,
+                target_db=db_name,
+                marker=marker,
+                username="ADMIN",
+                os_user="test_runner",
+                hostname="localhost",
+            )
+        )
+        assert seed_upper.created is False
+        assert seed_upper.username == "admin"
+        assert seed_upper.initial_password is None
+
+        # 验证数据库密码哈希未被覆盖，且仅存在 1 个管理员与 1 条创建审计
+        async def _verify_preserved() -> None:
+            engine = create_platform_engine(db_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as session:
+                    account_count = (await session.execute(select(func.count(PlatformAccount.id)))).scalar_one()
+                    assert account_count == 1
+                    account = (
+                        await session.execute(select(PlatformAccount).where(PlatformAccount.username == "admin"))
+                    ).scalar_one()
+                    assert account.password_hash == changed_hash
+                    assert account.password_change_required is False
+                    assert verify_password(changed_pwd, account.password_hash) is True
+                    assert verify_password(initial_pwd, account.password_hash) is False
+
+                    audit_count = (await session.execute(select(func.count(PlatformAuditLog.id)))).scalar_one()
+                    assert audit_count == 1
+            finally:
+                await engine.dispose()
+
+        asyncio.run(_verify_preserved())
+
+
+def test_reset_with_matching_worktree_marker_drops_recreates_and_reseeds(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-reset-ok")
+
+    with _managed_temp_db_name(platform_admin_url) as (db_name, db_url):
+        env = _base_dev_env(_explicit_pg_url(platform_admin_url), db_url)
+
+        # 1. 目标库尚不存在时执行 reset 也能正常新建初始化
+        out_0, err_0 = io.StringIO(), io.StringIO()
+        assert (
+            dev_env.main(
+                ["reset"],
+                env=env,
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_dir,
+                worktree_git_dir=git_dir,
+                stdout=out_0,
+                stderr=err_0,
+            )
+            == 0
+        )
+        m0 = _INITIAL_PWD_RE.search(out_0.getvalue())
+        assert m0 is not None
+        first_pwd = m0.group(1)
+
+        # 2. 在库中写入额外测试表并保持一条活跃连接，验证 reset 强制断开并彻底重建
+        lingering_conn = psycopg.connect(_to_psycopg_dsn(db_url), autocommit=True)
+        try:
+            with lingering_conn.cursor() as cur:
+                cur.execute("CREATE TABLE _dev_reset_sentinel (id INT PRIMARY KEY)")
+                cur.execute("INSERT INTO _dev_reset_sentinel (id) VALUES (42)")
+
+            out_1, err_1 = io.StringIO(), io.StringIO()
+            code_1 = dev_env.main(
+                ["reset"],
+                env=env,
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_dir,
+                worktree_git_dir=git_dir,
+                stdout=out_1,
+                stderr=err_1,
+            )
+            assert code_1 == 0, err_1.getvalue()
+            assert err_1.getvalue() == ""
+            assert "已核对归属标记并删除旧开发平台库" in out_1.getvalue()
+
+            m1 = _INITIAL_PWD_RE.search(out_1.getvalue())
+            assert m1 is not None
+            second_pwd = m1.group(1)
+            assert second_pwd != first_pwd
+            assert out_1.getvalue().count(second_pwd) == 1
+        finally:
+            lingering_conn.close()
+
+        # 3. 验证重建后归属标记完好、旧 sentinel 表已消失、新初始密码有效
+        exists, comment = _read_database_comment(platform_admin_url, db_name)
+        assert exists is True
+        expected_identity = dev_env.resolve_worktree_identity(wt_dir, worktree_git_dir=git_dir)
+        assert dev_env.parse_worktree_marker(comment) == dev_env.build_worktree_marker(
+            expected_identity,
+            database=db_name,
+        )
+
+        with psycopg.connect(_to_psycopg_dsn(db_url), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute("SELECT to_regclass('public._dev_reset_sentinel')")
+            row = cur.fetchone()
+            assert row is not None
+            assert row[0] is None
+
+        async def _verify_reseeded() -> None:
+            engine = create_platform_engine(db_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as session:
+                    account = (
+                        await session.execute(select(PlatformAccount).where(PlatformAccount.username == "admin"))
+                    ).scalar_one()
+                    assert verify_password(second_pwd, account.password_hash) is True
+                    assert verify_password(first_pwd, account.password_hash) is False
+                    assert account.password_change_required is True
+            finally:
+                await engine.dispose()
+
+        asyncio.run(_verify_reseeded())
+
+
+def test_reset_and_setup_refuse_foreign_unmarked_recreated_same_path_and_copied_comment_dbs(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """回归覆盖第 5 项：异路径 worktree、无标记、同路径重建的新 worktree、以及跨库复制 COMMENT 均拒绝且保数。"""
+    wt_owner, git_owner = _make_test_worktree(tmp_path, "wt-owner")
+    wt_other, git_other = _make_test_worktree(tmp_path, "wt-other")
+    # 模拟删除并同路径重建 worktree：相同 wt_owner 路径，全新私有 gitdir（将生成新 UUID 生命周期标识）
+    git_recreated = tmp_path / ".gitdir-wt-owner-recreated"
+    git_recreated.mkdir()
+
+    # 场景 A：已授权库 + 异路径 worktree + 同路径重建新 worktree + 复制 COMMENT 到另一库
+    with (
+        _managed_temp_db_name(platform_admin_url) as (db_a, url_a),
+        _managed_temp_db_name(platform_admin_url) as (db_b, url_b),
+    ):
+        env_a = _base_dev_env(_explicit_pg_url(platform_admin_url), url_a)
+        assert (
+            dev_env.main(
+                ["setup"],
+                env=env_a,
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_owner,
+                worktree_git_dir=git_owner,
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+        with psycopg.connect(_to_psycopg_dsn(url_a), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute("CREATE TABLE _precious_a (payload TEXT NOT NULL)")
+            cur.execute("INSERT INTO _precious_a (payload) VALUES ('survive-a')")
+
+        # A1. 异路径 worktree 对 db_a 执行 reset / setup → 拒绝且保数
+        for subcommand in ("reset", "setup"):
+            out_buf, err_buf = io.StringIO(), io.StringIO()
+            code = dev_env.main(
+                [subcommand],
+                env=env_a,
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_other,
+                worktree_git_dir=git_other,
+                stdout=out_buf,
+                stderr=err_buf,
+            )
+            assert code != 0
+            assert out_buf.getvalue() == ""
+            assert "归属于其他 worktree" in err_buf.getvalue()
+
+        # A2. 同路径重建的新 worktree（相同 worktree_path，新 gitdir UUID）对 db_a 执行 setup / reset → 拒绝且保数
+        for subcommand in ("setup", "reset"):
+            out_buf, err_buf = io.StringIO(), io.StringIO()
+            code = dev_env.main(
+                [subcommand],
+                env=env_a,
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_owner,
+                worktree_git_dir=git_recreated,
+                stdout=out_buf,
+                stderr=err_buf,
+            )
+            assert code != 0
+            assert out_buf.getvalue() == ""
+            assert "生命周期标识不匹配" in err_buf.getvalue()
+
+        # 验证 db_a 哨兵数据完好无损
+        with psycopg.connect(_to_psycopg_dsn(url_a), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute("SELECT payload FROM _precious_a")
+            assert cur.fetchall() == [("survive-a",)]
+
+        # A3. 将 db_a 的 COMMENT 原样复制到同实例另一库 db_b，原 worktree 对 db_b 执行 setup / reset → 拒绝且保数
+        exists_a, comment_a = _read_database_comment(platform_admin_url, db_a)
+        assert exists_a is True
+        assert comment_a is not None
+        with psycopg.connect(_to_psycopg_dsn(platform_admin_url), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_b)))
+            cur.execute(
+                sql.SQL("COMMENT ON DATABASE {} IS {}").format(
+                    sql.Identifier(db_b),
+                    sql.Literal(comment_a),
+                )
+            )
+        with psycopg.connect(_to_psycopg_dsn(url_b), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute("CREATE TABLE _precious_b (payload TEXT NOT NULL)")
+            cur.execute("INSERT INTO _precious_b (payload) VALUES ('survive-b')")
+
+        env_b = _base_dev_env(_explicit_pg_url(platform_admin_url), url_b)
+        for subcommand in ("setup", "reset"):
+            out_buf, err_buf = io.StringIO(), io.StringIO()
+            code = dev_env.main(
+                [subcommand],
+                env=env_b,
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_owner,
+                worktree_git_dir=git_owner,
+                stdout=out_buf,
+                stderr=err_buf,
+            )
+            assert code != 0
+            assert out_buf.getvalue() == ""
+            assert "归属标记绑定库名为" in err_buf.getvalue()
+
+        with psycopg.connect(_to_psycopg_dsn(url_b), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute("SELECT payload FROM _precious_b")
+            assert cur.fetchall() == [("survive-b",)]
+
+        # A4. 原 worktree 对原库 db_a 仍可正常 setup 与 reset
+        assert (
+            dev_env.main(
+                ["setup"],
+                env=env_a,
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_owner,
+                worktree_git_dir=git_owner,
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+        assert (
+            dev_env.main(
+                ["reset"],
+                env=env_a,
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_owner,
+                worktree_git_dir=git_owner,
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+
+    # 场景 B：目标库无归属标记（NULL、普通注释、非本工具 JSON）
+    with _managed_temp_db_name(platform_admin_url) as (db_name, db_url):
+        with psycopg.connect(_to_psycopg_dsn(platform_admin_url), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
+        with psycopg.connect(_to_psycopg_dsn(db_url), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute("CREATE TABLE _unmarked_data (payload TEXT NOT NULL)")
+            cur.execute("INSERT INTO _unmarked_data (payload) VALUES ('keep-me')")
+
+        env = _base_dev_env(_explicit_pg_url(platform_admin_url), db_url)
+        for comment_value in (None, "manual database comment", '{"schema":"other.v1"}'):
+            if comment_value is not None:
+                with (
+                    psycopg.connect(_to_psycopg_dsn(platform_admin_url), autocommit=True) as conn,
+                    conn.cursor() as cur,
+                ):
+                    cur.execute(
+                        sql.SQL("COMMENT ON DATABASE {} IS {}").format(
+                            sql.Identifier(db_name),
+                            sql.Literal(comment_value),
+                        )
+                    )
+            for subcommand in ("reset", "setup"):
+                out_buf, err_buf = io.StringIO(), io.StringIO()
+                code = dev_env.main(
+                    [subcommand],
+                    env=env,
+                    app_env_files=None,
+                    local_env_files=None,
+                    worktree_path=wt_owner,
+                    worktree_git_dir=git_owner,
+                    stdout=out_buf,
+                    stderr=err_buf,
+                )
+                assert code != 0
+                assert out_buf.getvalue() == ""
+                assert "缺少有效的当前 worktree 归属标记" in err_buf.getvalue()
+
+        with psycopg.connect(_to_psycopg_dsn(db_url), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute("SELECT payload FROM _unmarked_data")
+            assert cur.fetchall() == [("keep-me",)]
+
+
+def test_real_git_worktree_delete_and_recreate_same_path_generates_new_lifecycle_id(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """使用真实 git init + git worktree add/remove 验证同路径重建 worktree 自动换发新生命周期 UUID。"""
+    main_repo = tmp_path / "repo"
+    wt_path = tmp_path / "linked-wt"
+    main_repo.mkdir()
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+    subprocess.run(["git", "init", "-b", "main"], cwd=main_repo, env=git_env, check=True, capture_output=True)
+    (main_repo / "README.md").write_text("init\n", encoding="utf-8")
+    subprocess.run(["git", "add", "README.md"], cwd=main_repo, env=git_env, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=main_repo, env=git_env, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "worktree", "add", "-b", "wt-branch-1", str(wt_path)],
+        cwd=main_repo,
+        env=git_env,
+        check=True,
+        capture_output=True,
+    )
+
+    with _managed_temp_db_name(platform_admin_url) as (_db_name, db_url):
+        env = _base_dev_env(_explicit_pg_url(platform_admin_url), db_url)
+        assert (
+            dev_env.main(
+                ["setup"],
+                env=env,
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_path,
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+
+        # 删除并同路径重建 linked-wt
+        subprocess.run(
+            ["git", "worktree", "remove", "--force", str(wt_path)],
+            cwd=main_repo,
+            env=git_env,
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            ["git", "worktree", "add", "-b", "wt-branch-2", str(wt_path)],
+            cwd=main_repo,
+            env=git_env,
+            check=True,
+            capture_output=True,
+        )
+
+        for subcommand in ("setup", "reset"):
+            err_buf = io.StringIO()
+            code = dev_env.main(
+                [subcommand],
+                env=env,
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_path,
+                stdout=io.StringIO(),
+                stderr=err_buf,
+            )
+            assert code != 0
+            assert "生命周期标识不匹配" in err_buf.getvalue()
+
+
+def test_least_privilege_split_roles_setup_repeat_login_and_reset(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """回归覆盖第 4 项：分权配置（非超管 CREATEDB 管理角色 + 非超管 NOCREATEDB 平台应用角色）全链路跑通。"""
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-split-roles")
+    base_url = make_url(_explicit_pg_url(platform_admin_url))
+
+    with (
+        _managed_temp_roles(platform_admin_url) as (admin_role, admin_pwd, app_role, app_pwd),
+        _managed_temp_db_name(platform_admin_url) as (_db_name, _su_db_url),
+    ):
+        db_name = make_url(_su_db_url).database
+        assert db_name is not None
+        admin_role_url = base_url.set(username=admin_role, password=admin_pwd).render_as_string(hide_password=False)
+        app_role_url = base_url.set(username=app_role, password=app_pwd, database=db_name).render_as_string(
+            hide_password=False
+        )
+        env = _base_dev_env(admin_role_url, app_role_url)
+
+        # 1. 首次 setup：管理角色建库并授权 public schema，普通应用角色完成全部迁移与种子
+        out_1, err_1 = io.StringIO(), io.StringIO()
+        code_1 = dev_env.main(
+            ["setup"],
+            env=env,
+            app_env_files=None,
+            local_env_files=None,
+            worktree_path=wt_dir,
+            worktree_git_dir=git_dir,
+            stdout=out_1,
+            stderr=err_1,
+        )
+        assert code_1 == 0, err_1.getvalue()
+        m1 = _INITIAL_PWD_RE.search(out_1.getvalue())
+        assert m1 is not None
+        initial_pwd = m1.group(1)
+
+        # 2. 用普通应用角色连接验证真实登录 + 改密
+        app_settings = Settings(
+            platform_database_url=SecretStr(app_role_url),
+            token_signing_key=SecretStr(secrets.token_hex(32)),
+            app_env=AppEnv.DEVELOPMENT,
+        )
+        with TestClient(create_app(settings=app_settings)) as client:
+            resp = client.post("/api/v1/session/login", json={"login": "admin", "password": initial_pwd})
+            assert resp.status_code == 200
+            assert resp.json()["next_step"] == "password_change"
+
+        changed_pwd = f"SplitRole#{secrets.token_urlsafe(10)}7!"
+        changed_hash = hash_password(changed_pwd)
+
+        async def _update_pwd() -> None:
+            engine = create_platform_engine(app_role_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as session:
+                    acc = (
+                        await session.execute(select(PlatformAccount).where(PlatformAccount.username == "admin"))
+                    ).scalar_one()
+                    acc.password_hash = changed_hash
+                    acc.password_change_required = False
+                    await session.commit()
+            finally:
+                await engine.dispose()
+
+        asyncio.run(_update_pwd())
+
+        # 3. 重复 setup：保留已改密码
+        out_2, err_2 = io.StringIO(), io.StringIO()
+        code_2 = dev_env.main(
+            ["setup"],
+            env=env,
+            app_env_files=None,
+            local_env_files=None,
+            worktree_path=wt_dir,
+            worktree_git_dir=git_dir,
+            stdout=out_2,
+            stderr=err_2,
+        )
+        assert code_2 == 0, err_2.getvalue()
+        assert "保留原账号与当前密码" in out_2.getvalue()
+
+        # 4. 分权角色执行 reset：管理角色仍保留库 owner 权限，成功删库重建并重新种子化
+        out_3, err_3 = io.StringIO(), io.StringIO()
+        code_3 = dev_env.main(
+            ["reset"],
+            env=env,
+            app_env_files=None,
+            local_env_files=None,
+            worktree_path=wt_dir,
+            worktree_git_dir=git_dir,
+            stdout=out_3,
+            stderr=err_3,
+        )
+        assert code_3 == 0, err_3.getvalue()
+        assert "已核对归属标记并删除旧开发平台库" in out_3.getvalue()
+        m3 = _INITIAL_PWD_RE.search(out_3.getvalue())
+        assert m3 is not None
+        assert m3.group(1) != initial_pwd
+
+
+def test_user_query_param_and_omitted_authority_user_with_pguser_are_rejected_without_touching_db(
+    platform_admin_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """回归覆盖第 3 项（项 4 收口）：?user= 与省略 authority 用户（即使设置 PGUSER）均提前拒绝，旧库与权限不变。"""
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-user-guard")
+    explicit_admin = _explicit_pg_url(platform_admin_url)
+    base_url = make_url(explicit_admin)
+
+    with (
+        _managed_temp_roles(explicit_admin) as (role_1, pwd_1, role_2, pwd_2),
+        _managed_temp_db_name(explicit_admin) as (db_name, _su_db_url),
+    ):
+        admin_r1_url = base_url.set(username=role_1, password=pwd_1).render_as_string(hide_password=False)
+        app_r1_url = base_url.set(username=role_1, password=pwd_1, database=db_name).render_as_string(
+            hide_password=False
+        )
+        # 先用合法显式 authority 建立受保护库并写入哨兵表，同时记录 role_2 对库无 CREATE 权限
+        assert (
+            dev_env.main(
+                ["setup"],
+                env=_base_dev_env(admin_r1_url, app_r1_url),
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_dir,
+                worktree_git_dir=git_dir,
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+        with psycopg.connect(_to_psycopg_dsn(app_r1_url), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute("CREATE TABLE _user_guard_sentinel (val TEXT NOT NULL)")
+            cur.execute("INSERT INTO _user_guard_sentinel VALUES ('role-intact')")
+            cur.execute("SELECT has_schema_privilege(%s, 'public', 'CREATE')", (role_2,))
+            before_row = cur.fetchone()
+            assert before_row == (False,)
+
+        # ① query.user 与 authority 用户不一致（在平台 URL 与管理 URL 双向测试）→ 提前拒绝且库与权限不变
+        q_user_platform = make_url(app_r1_url).update_query_dict({"user": role_2}).render_as_string(hide_password=False)
+        q_user_admin = make_url(admin_r1_url).update_query_dict({"user": role_2}).render_as_string(hide_password=False)
+        for bad_adm, bad_plat in ((admin_r1_url, q_user_platform), (q_user_admin, app_r1_url)):
+            for cmd in ("setup", "reset"):
+                err_buf = io.StringIO()
+                code = dev_env.main(
+                    [cmd],
+                    env=_base_dev_env(bad_adm, bad_plat),
+                    app_env_files=None,
+                    local_env_files=None,
+                    worktree_path=wt_dir,
+                    worktree_git_dir=git_dir,
+                    stdout=io.StringIO(),
+                    stderr=err_buf,
+                )
+                assert code != 0
+                assert "禁止的查询参数" in err_buf.getvalue()
+
+        # ② 省略 authority 用户名且 PGUSER 指向 role_2（与 OS 用户不同）→ 提前拒绝且零连库
+        monkeypatch.setenv("PGUSER", role_2)
+        monkeypatch.setenv("PGPASSWORD", pwd_2)
+        no_user_platform = f"postgresql+psycopg://{base_url.host}:{base_url.port}/{db_name}"
+        no_user_admin = f"postgresql+psycopg://{base_url.host}:{base_url.port}/{base_url.database}"
+        for bad_adm, bad_plat in ((admin_r1_url, no_user_platform), (no_user_admin, app_r1_url)):
+            for cmd in ("setup", "reset"):
+                err_buf = io.StringIO()
+                code = dev_env.main(
+                    [cmd],
+                    env=_base_dev_env(bad_adm, bad_plat),
+                    app_env_files=None,
+                    local_env_files=None,
+                    worktree_path=wt_dir,
+                    worktree_git_dir=git_dir,
+                    stdout=io.StringIO(),
+                    stderr=err_buf,
+                )
+                assert code != 0
+                assert "显式指定用户名" in err_buf.getvalue()
+
+        # 验证旧库数据、归属与 role_2 权限完全未变动
+        with psycopg.connect(_to_psycopg_dsn(app_r1_url), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute("SELECT val FROM _user_guard_sentinel")
+            assert cur.fetchall() == [("role-intact",)]
+            cur.execute("SELECT has_schema_privilege(%s, 'public', 'CREATE')", (role_2,))
+            assert cur.fetchone() == (False,)
+
+
+def test_concurrent_reset_and_foreign_setup_serialized_by_pg_advisory_lock(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """回归覆盖第 2 项（跨维护库共享 postgres 锁域）：不同维护库管理 URL 下并发 reset/setup 仍严格串行。"""
+    wt_a, git_a = _make_test_worktree(tmp_path, "wt-lock-a")
+    wt_b, git_b = _make_test_worktree(tmp_path, "wt-lock-b")
+    explicit_admin = _explicit_pg_url(platform_admin_url)
+
+    # 创建一个临时维护库 other_maint_db，验证 /postgres 与 /other_maint_db 两条管理 URL 落入同一个咨询锁域
+    with _managed_temp_db_name(explicit_admin) as (other_maint_db, other_maint_admin_url):
+        with psycopg.connect(_to_psycopg_dsn(explicit_admin), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(other_maint_db)))
+
+        # 场景 1：/postgres 持锁期间，经 /other_maint_db 与 /postgres 发起的双 reset 必须全部阻塞至解锁后再重查归属
+        with _managed_temp_db_name(explicit_admin) as (db_name, db_url):
+            env_via_postgres = _base_dev_env(explicit_admin, db_url)
+            env_via_other_maint = _base_dev_env(other_maint_admin_url, db_url)
+            assert (
+                dev_env.main(
+                    ["setup"],
+                    env=env_via_postgres,
+                    app_env_files=None,
+                    local_env_files=None,
+                    worktree_path=wt_a,
+                    worktree_git_dir=git_a,
+                    stdout=io.StringIO(),
+                    stderr=io.StringIO(),
+                )
+                == 0
+            )
+
+            lock_key = dev_env.advisory_lock_key_for_database(db_name)
+            results: dict[str, tuple[int, str, str]] = {}
+            start_barrier = threading.Barrier(3)
+
+            def _worker(name: str, cmd: str, worker_env: dict[str, str], wt: Path, gd: Path) -> None:
+                start_barrier.wait(timeout=10)
+                out_buf, err_buf = io.StringIO(), io.StringIO()
+                code = dev_env.main(
+                    [cmd],
+                    env=worker_env,
+                    app_env_files=None,
+                    local_env_files=None,
+                    worktree_path=wt,
+                    worktree_git_dir=gd,
+                    stdout=out_buf,
+                    stderr=err_buf,
+                )
+                results[name] = (code, out_buf.getvalue(), err_buf.getvalue())
+
+            # 主线程在固定公共维护库 postgres 上持锁，同时经 /other_maint_db 与 /postgres 发起两个 reset
+            with psycopg.connect(_to_psycopg_dsn(explicit_admin), autocommit=True) as holder:
+                holder.execute("SELECT pg_advisory_lock(%s)", (lock_key,))
+                t1 = threading.Thread(
+                    target=_worker,
+                    args=("reset_other_maint", "reset", env_via_other_maint, wt_a, git_a),
+                )
+                t2 = threading.Thread(
+                    target=_worker,
+                    args=("reset_postgres", "reset", env_via_postgres, wt_a, git_a),
+                )
+                t1.start()
+                t2.start()
+                start_barrier.wait(timeout=10)
+
+                # 有界轮询 postgres 库的 pg_locks，明确确认两条竞争会话均正等待 holder 在 postgres 库持有的该咨询锁
+                expected_classid = (lock_key >> 32) & 0xFFFFFFFF
+                expected_objid = lock_key & 0xFFFFFFFF
+                wait_deadline = time.monotonic() + 10.0
+                waiting_count = 0
+                while time.monotonic() < wait_deadline:
+                    with holder.cursor() as cur:
+                        cur.execute(
+                            "SELECT COUNT(*) FROM pg_catalog.pg_locks "
+                            "WHERE locktype = 'advisory' "
+                            "  AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = 'postgres') "
+                            "  AND classid = %s::oid "
+                            "  AND objid = %s::oid "
+                            "  AND objsubid = 1 "
+                            "  AND granted = false",
+                            (expected_classid, expected_objid),
+                        )
+                        row = cur.fetchone()
+                        waiting_count = int(row[0]) if row is not None else 0
+                    if waiting_count == 2:
+                        break
+                    time.sleep(0.025)
+                assert waiting_count == 2, f"预期 2 个竞争会话在 postgres 库等待咨询锁，实际等待数：{waiting_count}"
+                assert t1.is_alive()
+                assert t2.is_alive()
+
+                # 在持锁状态下模拟外来 worktree wt_b 取代同名库并写入哨兵数据
+                wt_b_identity = dev_env.resolve_worktree_identity(wt_b, worktree_git_dir=git_b)
+                wt_b_marker = dev_env.build_worktree_marker(wt_b_identity, database=db_name)
+                with holder.cursor() as cur:
+                    cur.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(db_name)))
+                    cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
+                    cur.execute(
+                        sql.SQL("COMMENT ON DATABASE {} IS {}").format(
+                            sql.Identifier(db_name),
+                            sql.Literal(wt_b_marker.to_comment()),
+                        )
+                    )
+                with psycopg.connect(_to_psycopg_dsn(db_url), autocommit=True) as b_conn, b_conn.cursor() as cur:
+                    cur.execute("CREATE TABLE _foreign_race_sentinel (tag TEXT NOT NULL)")
+                    cur.execute("INSERT INTO _foreign_race_sentinel (tag) VALUES ('wt-b-intact')")
+
+                holder.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
+
+            t1.join(timeout=30)
+            t2.join(timeout=30)
+            assert not t1.is_alive()
+            assert not t2.is_alive()
+
+            # 两个跨维护库并发 reset 唤醒后必须重查最新归属标记并全部拒绝，wt_b 库数据完好无损
+            for name in ("reset_other_maint", "reset_postgres"):
+                code, _out, err = results[name]
+                assert code != 0
+                assert "归属于其他 worktree" in err
+
+            with psycopg.connect(_to_psycopg_dsn(db_url), autocommit=True) as b_conn, b_conn.cursor() as cur:
+                cur.execute("SELECT tag FROM _foreign_race_sentinel")
+                assert cur.fetchall() == [("wt-b-intact",)]
+
+            # 验证释放咨询锁后立即可被其他会话重新获取（无锁泄漏）
+            with psycopg.connect(_to_psycopg_dsn(explicit_admin), autocommit=True) as probe, probe.cursor() as cur:
+                cur.execute("SELECT pg_try_advisory_lock(%s)", (lock_key,))
+                lock_row = cur.fetchone()
+                assert lock_row == (True,)
+                cur.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
+
+        # 场景 2：经 /postgres 的 setup 与经 /other_maint_db 的 reset 同步屏障重叠执行，串行化后均返回 0 且状态一致
+        with _managed_temp_db_name(explicit_admin) as (db_name, db_url):
+            env_via_postgres = _base_dev_env(explicit_admin, db_url)
+            env_via_other_maint = _base_dev_env(other_maint_admin_url, db_url)
+            overlap_barrier = threading.Barrier(2)
+            overlap_results: dict[str, int] = {}
+
+            def _overlap_worker(cmd: str, worker_env: dict[str, str]) -> None:
+                overlap_barrier.wait(timeout=10)
+                overlap_results[cmd] = dev_env.main(
+                    [cmd],
+                    env=worker_env,
+                    app_env_files=None,
+                    local_env_files=None,
+                    worktree_path=wt_a,
+                    worktree_git_dir=git_a,
+                    stdout=io.StringIO(),
+                    stderr=io.StringIO(),
+                )
+
+            ts = threading.Thread(target=_overlap_worker, args=("setup", env_via_postgres))
+            tr = threading.Thread(target=_overlap_worker, args=("reset", env_via_other_maint))
+            ts.start()
+            tr.start()
+            ts.join(timeout=60)
+            tr.join(timeout=60)
+            assert not ts.is_alive()
+            assert not tr.is_alive()
+            assert overlap_results == {"setup": 0, "reset": 0}
+
+            exists, comment = _read_database_comment(explicit_admin, db_name)
+            assert exists is True
+            wt_a_id = dev_env.resolve_worktree_identity(wt_a, worktree_git_dir=git_a)
+            assert dev_env.parse_worktree_marker(comment) == dev_env.build_worktree_marker(wt_a_id, database=db_name)
+
+            async def _assert_final_admin() -> None:
+                engine = create_platform_engine(db_url)
+                factory = create_platform_session_factory(engine)
+                try:
+                    async with factory() as session:
+                        count = (await session.execute(select(func.count(PlatformAccount.id)))).scalar_one()
+                        assert count == 1
+                finally:
+                    await engine.dispose()
+
+            asyncio.run(_assert_final_admin())
+
+
+def test_app_env_and_platform_url_follow_app_precedence_and_cannot_be_overridden_by_dotenv_local(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """回归覆盖第 3 项（及第 6 项仅用虚构假 DSN）：.env.local 绝不能覆盖 APP_ENV 或 PLATFORM_DATABASE_URL。"""
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-precedence")
+
+    def _forbid_connect(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("非开发环境严禁尝试连接数据库")
+
+    monkeypatch.setattr(dev_env.psycopg, "connect", _forbid_connect)
+
+    fake_admin = "postgresql+psycopg://fake_adm:fake_adm_pw@localhost:5432/postgres"
+    fake_platform = "postgresql+psycopg://fake_app:fake_app_pw@localhost:5432/fake_dev_db"
+    fake_hijack_platform = "postgresql+psycopg://fake_app:fake_app_pw@localhost:5432/hijacked_db"
+
+    local_env = tmp_path / ".env.local"
+    local_env.write_text(
+        f"APP_ENV=development\n"
+        f"PLATFORM_DATABASE_URL={fake_hijack_platform}\n"
+        f"DEV_POSTGRES_ADMIN_URL={fake_admin}\n"
+        f"DEV_AI_API_KEY=CANARY_AI_SECRET_IGNORED\n"
+        f"TANSTACK_API_KEY=CANARY_TANSTACK_IGNORED\n",
+        encoding="utf-8",
+    )
+
+    # 1. .env 为 production / test / 缺失 APP_ENV 时，即便 .env.local 写了 APP_ENV=development 也必须拒绝且零连库
+    for app_env_content in (
+        f"APP_ENV=production\nPLATFORM_DATABASE_URL={fake_platform}\n",
+        f"APP_ENV=test\nPLATFORM_DATABASE_URL={fake_platform}\n",
+        f"PLATFORM_DATABASE_URL={fake_platform}\n",
+    ):
+        app_env_file = tmp_path / ".env"
+        app_env_file.write_text(app_env_content, encoding="utf-8")
+        for subcommand in ("setup", "reset"):
+            out_buf, err_buf = io.StringIO(), io.StringIO()
+            code = dev_env.main(
+                [subcommand],
+                env={},
+                app_env_files=(app_env_file,),
+                local_env_files=(local_env,),
+                worktree_path=wt_dir,
+                worktree_git_dir=git_dir,
+                stdout=out_buf,
+                stderr=err_buf,
+            )
+            assert code != 0
+            assert out_buf.getvalue() == ""
+            assert "拒绝执行" in err_buf.getvalue()
+
+    # 2. 进程环境 APP_ENV=production 覆盖 .env 中的 development → 同样拒绝且零连库
+    dev_app_env = tmp_path / ".env.dev"
+    dev_app_env.write_text(f"APP_ENV=development\nPLATFORM_DATABASE_URL={fake_platform}\n", encoding="utf-8")
+    for subcommand in ("setup", "reset"):
+        err_buf = io.StringIO()
+        code = dev_env.main(
+            [subcommand],
+            env={"APP_ENV": "production"},
+            app_env_files=(dev_app_env,),
+            local_env_files=(local_env,),
+            worktree_path=wt_dir,
+            worktree_git_dir=git_dir,
+            stdout=io.StringIO(),
+            stderr=err_buf,
+        )
+        assert code != 0
+        assert "拒绝执行" in err_buf.getvalue()
+
+    # 3. 正常分文件配置（.env 放 APP_ENV/PLATFORM_DATABASE_URL，.env.local 放 DEV_POSTGRES_ADMIN_URL）
+    #    验证 PLATFORM_DATABASE_URL 来自 .env 而未被 .env.local 劫持，且 DEV_AI_API_KEY / TANSTACK_API_KEY 不被读取
+    collected = dev_env._collect_dev_env(
+        env={},
+        app_env_files=(dev_app_env,),
+        local_env_files=(local_env,),
+    )
+    assert set(collected.keys()) == dev_env._ALLOWED_ENV_KEYS
+    assert collected["APP_ENV"] == "development"
+    assert collected["PLATFORM_DATABASE_URL"] == fake_platform
+    assert collected["DEV_POSTGRES_ADMIN_URL"] == fake_admin
+    assert "CANARY_AI_SECRET_IGNORED" not in str(collected)
+    assert "CANARY_TANSTACK_IGNORED" not in str(collected)
+
+    config, admin_url, platform_url = dev_env.load_dev_env_config(
+        env={},
+        app_env_files=(dev_app_env,),
+        local_env_files=(local_env,),
+    )
+    assert config.target_database == "fake_dev_db"
+    assert admin_url.database == "postgres"
+    assert platform_url.database == "fake_dev_db"
+
+
+def test_dual_pg18_instances_same_db_name_rejects_omitted_port_pgport_and_routing_params(
+    platform_admin_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """回归覆盖第 1 项：真实双 PG 18 实例同名库下，PGPORT + 省略端口与路由覆盖参数均被拒绝且双侧无任何变更。"""
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-dual-pg18")
+    inst_a_admin = _explicit_pg_url(platform_admin_url)
+    parsed_a = make_url(inst_a_admin)
+    assert parsed_a.host is not None
+    assert parsed_a.port is not None
+    assert parsed_a.username is not None
+
+    with (
+        _ephemeral_second_pg18_instance(tmp_path) as (inst_b_admin, inst_b_port),
+        _managed_temp_db_name(inst_a_admin) as (same_db_name, inst_a_db_url),
+    ):
+        assert inst_b_port != parsed_a.port
+        # 1. 实例 A 通过合法显式单端点初始化并写入哨兵表
+        assert (
+            dev_env.main(
+                ["setup"],
+                env=_base_dev_env(inst_a_admin, inst_a_db_url),
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_dir,
+                worktree_git_dir=git_dir,
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+        with psycopg.connect(_to_psycopg_dsn(inst_a_db_url), autocommit=True) as conn_a, conn_a.cursor() as cur:
+            cur.execute("CREATE TABLE _inst_a_sentinel (val TEXT NOT NULL)")
+            cur.execute("INSERT INTO _inst_a_sentinel VALUES ('a-intact')")
+            cur.execute("SELECT COUNT(*) FROM platform_accounts")
+            assert cur.fetchone() == (1,)
+            cur.execute("SELECT version_num FROM alembic_version ORDER BY version_num")
+            before_versions_a = [row[0] for row in cur.fetchall()]
+            assert before_versions_a
+
+        # 2. 实例 B 建立同名库（写入哨兵表、无迁移无账号；即便带上相同注释也不应被跨实例触碰）
+        _, comment_a = _read_database_comment(inst_a_admin, same_db_name)
+        assert comment_a is not None
+        inst_b_db_url = _db_url_for(inst_b_admin, same_db_name)
+        with psycopg.connect(_to_psycopg_dsn(inst_b_admin), autocommit=True) as conn_b_adm, conn_b_adm.cursor() as cur:
+            cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(same_db_name)))
+            cur.execute(
+                sql.SQL("COMMENT ON DATABASE {} IS {}").format(
+                    sql.Identifier(same_db_name),
+                    sql.Literal(comment_a),
+                )
+            )
+        with psycopg.connect(_to_psycopg_dsn(inst_b_db_url), autocommit=True) as conn_b, conn_b.cursor() as cur:
+            cur.execute("CREATE TABLE _inst_b_sentinel (val TEXT NOT NULL)")
+            cur.execute("INSERT INTO _inst_b_sentinel VALUES ('b-intact')")
+
+        # 3. 场景 ①：PGPORT 指向实例 B，一边省略端口、另一边显式端口 → setup & reset 全部拒绝
+        monkeypatch.setenv("PGPORT", str(inst_b_port))
+        admin_a_no_port = URL.create(
+            drivername=parsed_a.drivername,
+            username=parsed_a.username,
+            password=parsed_a.password,
+            host=parsed_a.host,
+            port=None,
+            database=parsed_a.database,
+        ).render_as_string(hide_password=False)
+        plat_a_no_port = URL.create(
+            drivername=parsed_a.drivername,
+            username=parsed_a.username,
+            password=parsed_a.password,
+            host=parsed_a.host,
+            port=None,
+            database=same_db_name,
+        ).render_as_string(hide_password=False)
+        assert make_url(admin_a_no_port).port is None
+        assert make_url(plat_a_no_port).port is None
+        for bad_adm, bad_plat in ((admin_a_no_port, inst_a_db_url), (inst_a_admin, plat_a_no_port)):
+            for cmd in ("setup", "reset"):
+                err_buf = io.StringIO()
+                code = dev_env.main(
+                    [cmd],
+                    env=_base_dev_env(bad_adm, bad_plat),
+                    app_env_files=None,
+                    local_env_files=None,
+                    worktree_path=wt_dir,
+                    worktree_git_dir=git_dir,
+                    stdout=io.StringIO(),
+                    stderr=err_buf,
+                )
+                assert code != 0
+                assert "显式指定有效端口号" in err_buf.getvalue()
+
+        # 4. 场景 ②：冻结路由参数（query.port 指向实例 B、hostaddr、多主机）→ setup & reset 全部拒绝
+        parsed_a_db = make_url(inst_a_db_url)
+        sneaky_platform_urls = (
+            parsed_a_db.update_query_dict({"port": str(inst_b_port)}).render_as_string(hide_password=False),
+            parsed_a_db.update_query_dict({"hostaddr": "127.0.0.1"}).render_as_string(hide_password=False),
+            inst_a_db_url.replace(
+                f"@{parsed_a.host}:{parsed_a.port}",
+                f"@{parsed_a.host}:1,127.0.0.1:{inst_b_port}",
+                1,
+            ),
+            inst_a_db_url.replace(f"@{parsed_a.host}:", f"@{parsed_a.host},127.0.0.1:", 1),
+        )
+        for bad_plat in sneaky_platform_urls:
+            for cmd in ("setup", "reset"):
+                code = dev_env.main(
+                    [cmd],
+                    env=_base_dev_env(inst_a_admin, bad_plat),
+                    app_env_files=None,
+                    local_env_files=None,
+                    worktree_path=wt_dir,
+                    worktree_git_dir=git_dir,
+                    stdout=io.StringIO(),
+                    stderr=io.StringIO(),
+                )
+                assert code != 0
+
+        # 5. 断言实例 A 与实例 B 两侧数据、迁移版本与账号均无任何变更
+        with psycopg.connect(_to_psycopg_dsn(inst_a_db_url), autocommit=True) as conn_a, conn_a.cursor() as cur:
+            cur.execute("SELECT val FROM _inst_a_sentinel")
+            assert cur.fetchall() == [("a-intact",)]
+            cur.execute("SELECT COUNT(*) FROM platform_accounts")
+            assert cur.fetchone() == (1,)
+            cur.execute("SELECT version_num FROM alembic_version ORDER BY version_num")
+            after_versions_a = [row[0] for row in cur.fetchall()]
+            assert after_versions_a == before_versions_a
+
+        with psycopg.connect(_to_psycopg_dsn(inst_b_db_url), autocommit=True) as conn_b, conn_b.cursor() as cur:
+            cur.execute("SELECT val FROM _inst_b_sentinel")
+            assert cur.fetchall() == [("b-intact",)]
+            cur.execute("SELECT to_regclass('public.alembic_version')")
+            assert cur.fetchone() == (None,)
+            cur.execute("SELECT to_regclass('public.platform_accounts')")
+            assert cur.fetchone() == (None,)
+
+        # 6. 合法显式单一端点在 PGPORT 仍指向实例 B 时依然精准命中实例 A 并幂等成功，实例 B 仍不受影响
+        assert (
+            dev_env.main(
+                ["setup"],
+                env=_base_dev_env(inst_a_admin, inst_a_db_url),
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_dir,
+                worktree_git_dir=git_dir,
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+        with psycopg.connect(_to_psycopg_dsn(inst_b_db_url), autocommit=True) as conn_b, conn_b.cursor() as cur:
+            cur.execute("SELECT to_regclass('public.alembic_version')")
+            assert cur.fetchone() == (None,)
+
+
+def test_physical_connection_verification_blocks_migration_and_seed_on_unauthorized_db(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """回归覆盖第 1 项：迁移与种子在物理连接上直接复核当前库名与归属标记，未授权库绝不写入。"""
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-phys-check")
+    identity = dev_env.resolve_worktree_identity(wt_dir, worktree_git_dir=git_dir)
+
+    with _managed_temp_db_name(platform_admin_url) as (unauth_db, unauth_url):
+        with psycopg.connect(_to_psycopg_dsn(platform_admin_url), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(unauth_db)))
+        with psycopg.connect(_to_psycopg_dsn(unauth_url), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute("CREATE TABLE _unauth_guard (id INT PRIMARY KEY)")
+            cur.execute("INSERT INTO _unauth_guard VALUES (99)")
+
+        expected_marker = dev_env.build_worktree_marker(identity, database=unauth_db)
+
+        # 直接对未打标的库调用迁移与种子均必须被物理连接归属复核拦截
+        with pytest.raises(dev_env.DevEnvError, match="缺少有效的当前 worktree 归属标记"):
+            dev_env.migrate_platform_database(make_url(unauth_url), target_db=unauth_db, marker=expected_marker)
+
+        with pytest.raises(dev_env.DevEnvError, match="缺少有效的当前 worktree 归属标记"):
+            asyncio.run(
+                dev_env.seed_first_platform_admin(
+                    unauth_url,
+                    target_db=unauth_db,
+                    marker=expected_marker,
+                    os_user="test_runner",
+                    hostname="localhost",
+                )
+            )
+
+        # 未授权库未被写入 alembic_version，原表数据完好
+        with psycopg.connect(_to_psycopg_dsn(unauth_url), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute("SELECT to_regclass('public.alembic_version')")
+            av_row = cur.fetchone()
+            assert av_row is not None
+            assert av_row[0] is None
+            cur.execute("SELECT id FROM _unauth_guard")
+            assert cur.fetchall() == [(99,)]
+
+        # 对真实存在的未授权库附加 query.port / hostaddr / 多主机路由参数执行 setup & reset，均被拒绝且库内无任何变更
+        parsed_unauth = make_url(unauth_url)
+        host = parsed_unauth.host or "localhost"
+        port = parsed_unauth.port or 5432
+        sneaky_urls = (
+            parsed_unauth.update_query_dict({"port": str(port + 1)}).render_as_string(hide_password=False),
+            parsed_unauth.update_query_dict({"hostaddr": "127.0.0.1"}).render_as_string(hide_password=False),
+            unauth_url.replace(f"@{host}:", f"@{host},127.0.0.1:", 1),
+        )
+        for bad_platform_url in sneaky_urls:
+            for cmd in ("setup", "reset"):
+                err_buf = io.StringIO()
+                code = dev_env.main(
+                    [cmd],
+                    env=_base_dev_env(_explicit_pg_url(platform_admin_url), bad_platform_url),
+                    app_env_files=None,
+                    local_env_files=None,
+                    worktree_path=wt_dir,
+                    worktree_git_dir=git_dir,
+                    stdout=io.StringIO(),
+                    stderr=err_buf,
+                )
+                assert code != 0
+        with psycopg.connect(_to_psycopg_dsn(unauth_url), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute("SELECT to_regclass('public.alembic_version')")
+            av_row2 = cur.fetchone()
+            assert av_row2 is not None
+            assert av_row2[0] is None
+            cur.execute("SELECT id FROM _unauth_guard")
+            assert cur.fetchall() == [(99,)]
+
+    # 单一合法端点对新建临时库正常执行成功
+    with _managed_temp_db_name(platform_admin_url) as (_ok_db, ok_url):
+        assert (
+            dev_env.main(
+                ["setup"],
+                env=_base_dev_env(_explicit_pg_url(platform_admin_url), ok_url),
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_dir,
+                worktree_git_dir=git_dir,
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+
+
+@pytest.mark.parametrize("bad_env", ["production", "test", "staging", "", "   "])
+@pytest.mark.parametrize("subcommand", ["setup", "reset"])
+def test_non_development_env_refuses_immediately_before_touching_database(
+    bad_env: str,
+    subcommand: str,
+    platform_admin_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-non-dev")
+
+    def _forbid_connect(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("非开发环境严禁尝试连接数据库")
+
+    monkeypatch.setattr(dev_env.psycopg, "connect", _forbid_connect)
+
+    env = {
+        "APP_ENV": bad_env,
+        "DEV_POSTGRES_ADMIN_URL": platform_admin_url,
+        "PLATFORM_DATABASE_URL": _db_url_for(platform_admin_url, "dev_platform_should_not_touch"),
+    }
+    if not bad_env:
+        env.pop("APP_ENV")
+
+    out_buf, err_buf = io.StringIO(), io.StringIO()
+    code = dev_env.main(
+        [subcommand],
+        env=env,
+        app_env_files=None,
+        local_env_files=None,
+        worktree_path=wt_dir,
+        worktree_git_dir=git_dir,
+        stdout=out_buf,
+        stderr=err_buf,
+    )
+    assert code != 0
+    assert out_buf.getvalue() == ""
+    assert "拒绝执行" in err_buf.getvalue()
+    assert "APP_ENV=development" in err_buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    "system_db",
+    ["postgres", "POSTGRES", "template0", "template1", "Template1", "pg_internal", "PG_CUSTOM"],
+)
+@pytest.mark.parametrize("subcommand", ["setup", "reset"])
+def test_system_databases_are_strictly_rejected(
+    system_db: str,
+    subcommand: str,
+    platform_admin_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-sysdb")
+
+    def _forbid_connect(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("系统库保护必须在连接数据库前拦截")
+
+    monkeypatch.setattr(dev_env.psycopg, "connect", _forbid_connect)
+
+    env = _base_dev_env(_explicit_pg_url(platform_admin_url), _db_url_for(platform_admin_url, system_db))
+    out_buf, err_buf = io.StringIO(), io.StringIO()
+    code = dev_env.main(
+        [subcommand],
+        env=env,
+        app_env_files=None,
+        local_env_files=None,
+        worktree_path=wt_dir,
+        worktree_git_dir=git_dir,
+        stdout=out_buf,
+        stderr=err_buf,
+    )
+    assert code != 0
+    assert out_buf.getvalue() == ""
+    assert "系统保留库" in err_buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("admin_url", "platform_url", "expected_snippet"),
+    [
+        (
+            "postgresql+psycopg://postgres:CANARY_PWD_1@localhost:5432/postgres",
+            "postgresql+psycopg://postgres:CANARY_PWD_2@localhost:5433/dev_platform",
+            "同一 PostgreSQL 实例",
+        ),
+        (
+            "postgresql+psycopg://postgres:CANARY_PWD_1@localhost:5432/dev_platform",
+            "postgresql+psycopg://postgres:CANARY_PWD_2@localhost:5432/dev_platform",
+            "不能直接指向目标平台库",
+        ),
+        (
+            "postgresql+psycopg://postgres:CANARY_PWD_1@localhost:5432/postgres?dbname=other_db",
+            "postgresql+psycopg://postgres:CANARY_PWD_2@localhost:5432/dev_platform",
+            "禁止的查询参数",
+        ),
+        (
+            "postgresql+psycopg://postgres:CANARY_PWD_1@localhost:5432/postgres",
+            "postgresql+psycopg://postgres:CANARY_PWD_2@localhost:5432/dev_platform?service=prod",
+            "禁止的查询参数",
+        ),
+        (
+            "postgresql+psycopg://postgres:CANARY_PWD_1@localhost:5432/postgres",
+            "postgresql+psycopg://postgres:CANARY_PWD_2@localhost:5432/dev_platform?port=5433",
+            "禁止的查询参数",
+        ),
+        (
+            "postgresql+psycopg://postgres:CANARY_PWD_1@localhost:5432/postgres",
+            "postgresql+psycopg://postgres:CANARY_PWD_2@localhost:5432/dev_platform?hostaddr=127.0.0.2",
+            "禁止的查询参数",
+        ),
+        (
+            "postgresql+psycopg://postgres:CANARY_PWD_1@localhost:5432/postgres",
+            "postgresql+psycopg://postgres:CANARY_PWD_2@localhost:5432/dev_platform?target_session_attrs=read-write",
+            "禁止的查询参数",
+        ),
+        (
+            "postgresql+psycopg://postgres:CANARY_PWD_1@localhost:5432/postgres",
+            "postgresql+psycopg://postgres:CANARY_PWD_2@localhost:5432/dev_platform?password=CANARY_Q_PWD",
+            "禁止的查询参数",
+        ),
+        (
+            "postgresql+psycopg://postgres:CANARY_PWD_1@localhost:5432/postgres",
+            "postgresql+psycopg://postgres:CANARY_PWD_2@localhost:5432/dev_platform?sslpassword=CANARY_SSL_PWD",
+            "禁止的查询参数",
+        ),
+        (
+            "postgresql+psycopg://postgres:CANARY_PWD_1@localhost:5432/postgres",
+            "postgresql+psycopg://postgres:CANARY_PWD_2@localhost,127.0.0.1:5432/dev_platform",
+            "多主机连接列表",
+        ),
+        (
+            "postgresql+psycopg://postgres:CANARY_PWD_1@localhost:5432/postgres",
+            "postgresql+psycopg://postgres:CANARY_PWD_2@localhost:5432/dev_platform?host=127.0.0.1",
+            "禁止的查询参数",
+        ),
+        (
+            "postgresql+psycopg://postgres:CANARY_PWD_1@localhost:5432/postgres",
+            "postgresql+psycopg://postgres:CANARY_PWD_2@localhost:5432/dev_platform?user=other_role",
+            "禁止的查询参数",
+        ),
+        (
+            "postgresql+psycopg://postgres:CANARY_PWD_1@localhost/postgres",
+            "postgresql+psycopg://postgres:CANARY_PWD_2@localhost:5432/dev_platform",
+            "显式指定有效端口号",
+        ),
+        (
+            "postgresql+psycopg://postgres:CANARY_PWD_1@localhost:5432/postgres",
+            "postgresql+psycopg://localhost:5432/dev_platform",
+            "显式指定用户名",
+        ),
+        (
+            "postgresql+psycopg://postgres:CANARY_PWD_1@localhost:badport/postgres",
+            "postgresql+psycopg://postgres:CANARY_PWD_2@localhost:5432/dev_platform",
+            "连接地址格式无效",
+        ),
+        (
+            "postgresql+psycopg://postgres:CANARY_PWD_1@localhost:5432/postgres",
+            "postgresql+psycopg://postgres:CANARY_PWD_2@localhost:5432/bad;drop",
+            "格式无效",
+        ),
+    ],
+)
+def test_invalid_urls_routing_params_and_mismatched_instances_fail_without_leaking_credentials(
+    admin_url: str,
+    platform_url: str,
+    expected_snippet: str,
+    tmp_path: Path,
+) -> None:
+    """回归覆盖第 1 项：覆盖 query.port / hostaddr / target_session_attrs / password / sslpassword / 多主机路由。"""
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-invalid-url")
+    env = _base_dev_env(admin_url, platform_url)
+    out_buf, err_buf = io.StringIO(), io.StringIO()
+    code = dev_env.main(
+        ["setup"],
+        env=env,
+        app_env_files=None,
+        local_env_files=None,
+        worktree_path=wt_dir,
+        worktree_git_dir=git_dir,
+        stdout=out_buf,
+        stderr=err_buf,
+    )
+    assert code != 0
+    assert out_buf.getvalue() == ""
+    assert expected_snippet in err_buf.getvalue()
+    for canary in ("CANARY_PWD_1", "CANARY_PWD_2", "CANARY_Q_PWD", "CANARY_SSL_PWD"):
+        assert canary not in err_buf.getvalue()
+
+
+def test_db_connection_failure_and_cli_args_never_leak_or_write_secrets_to_disk(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """回归覆盖第 6 项：错误与日志不泄露口令，且任何运行路径均不会把连接口令写入磁盘文件。"""
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-conn-fail")
+    canary_pwd = f"CANARY_CONN_SECRET_{uuid4().hex[:10]}"
+    bad_admin = f"postgresql+psycopg://postgres:{canary_pwd}@127.0.0.1:1/postgres?connect_timeout=1"
+    bad_platform = f"postgresql+psycopg://postgres:{canary_pwd}@127.0.0.1:1/dev_unreachable_test"
+
+    out_buf, err_buf = io.StringIO(), io.StringIO()
+    with caplog.at_level(logging.DEBUG):
+        code = dev_env.main(
+            ["setup"],
+            env=_base_dev_env(bad_admin, bad_platform),
+            app_env_files=None,
+            local_env_files=None,
+            worktree_path=wt_dir,
+            worktree_git_dir=git_dir,
+            stdout=out_buf,
+            stderr=err_buf,
+        )
+    assert code == 1
+    assert "数据库操作失败" in err_buf.getvalue()
+    assert canary_pwd not in err_buf.getvalue()
+    assert canary_pwd not in out_buf.getvalue()
+    assert canary_pwd not in caplog.text
+
+    # 扫描整个 tmp_path 确认零文件包含连接口令哨兵
+    for file_path in tmp_path.rglob("*"):
+        if file_path.is_file():
+            assert canary_pwd not in file_path.read_text(encoding="utf-8", errors="ignore")
+
+    # 禁止命令行传入密码等未知参数且绝不回显哨兵值
+    arg_out, arg_err = io.StringIO(), io.StringIO()
+    arg_code = dev_env.main(
+        ["setup", "--password", "CANARY_CLI_ARG_9900"],
+        env={},
+        app_env_files=None,
+        local_env_files=None,
+        worktree_path=wt_dir,
+        worktree_git_dir=git_dir,
+        stdout=arg_out,
+        stderr=arg_err,
+    )
+    assert arg_code == 2
+    assert "CANARY_CLI_ARG_9900" not in arg_err.getvalue()
+    assert "CANARY_CLI_ARG_9900" not in arg_out.getvalue()
+
+
+def test_subprocess_entrypoint_uses_in_memory_env_default_admin_and_zero_disk_credentials(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """回归覆盖第 4、6、8 项：受控 tmp_path 工作树/git-dir/TMPDIR 下跑子进程 setup & reset，扫描零口令落盘。"""
+    explicit_admin = _explicit_pg_url(platform_admin_url)
+    base_url = make_url(explicit_admin)
+    sentinel_pwd = f"CANARY_SUBPROC_DISK_{uuid4().hex[:12]}"
+    sentinel_pwd_encoded = quote(sentinel_pwd, safe="")
+
+    # 在 tmp_path 内构造受控 git repo + 独立 linked worktree（git-dir 位于 tmp_path 内）+ 独立 TMPDIR
+    main_repo = tmp_path / "repo"
+    wt_subproc = tmp_path / "wt-subproc"
+    sub_tmpdir = tmp_path / "sub-tmp"
+    main_repo.mkdir()
+    sub_tmpdir.mkdir()
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+    subprocess.run(["git", "init", "-b", "main"], cwd=main_repo, env=git_env, check=True, capture_output=True)
+    (main_repo / "README.md").write_text("subproc\n", encoding="utf-8")
+    subprocess.run(["git", "add", "README.md"], cwd=main_repo, env=git_env, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=main_repo, env=git_env, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "worktree", "add", "-b", "wt-subproc", str(wt_subproc)],
+        cwd=main_repo,
+        env=git_env,
+        check=True,
+        capture_output=True,
+    )
+
+    with (
+        _managed_single_sentinel_role(explicit_admin, password=sentinel_pwd) as sentinel_role,
+        _managed_temp_db_name(explicit_admin) as (db_name, _su_db_url),
+    ):
+        sentinel_admin_url = base_url.set(username=sentinel_role, password=sentinel_pwd).render_as_string(
+            hide_password=False
+        )
+        sentinel_platform_url = base_url.set(
+            username=sentinel_role,
+            password=sentinel_pwd,
+            database=db_name,
+        ).render_as_string(hide_password=False)
+
+        proc_env = {
+            **os.environ,
+            "PYTHONPATH": str(_BACKEND_DIR),
+            "TMPDIR": str(sub_tmpdir),
+            "TEMP": str(sub_tmpdir),
+            "TMP": str(sub_tmpdir),
+            "APP_ENV": "development",
+            "DEV_POSTGRES_ADMIN_URL": sentinel_admin_url,
+            "PLATFORM_DATABASE_URL": sentinel_platform_url,
+        }
+
+        # 1. 真实子进程执行 setup 与 reset（均仅经进程环境变量传哨兵口令）
+        for subcommand in ("setup", "reset"):
+            proc = subprocess.run(
+                [sys.executable, "-m", "scripts.dev_env", subcommand],
+                cwd=wt_subproc,
+                env=proc_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert proc.returncode == 0, proc.stderr
+            assert "用户名：admin" in proc.stdout
+            match = _INITIAL_PWD_RE.search(proc.stdout)
+            assert match is not None
+            pwd_val = match.group(1)
+            assert proc.stdout.count(pwd_val) == 1
+            assert pwd_val not in proc.stderr
+            for secret in (sentinel_pwd, sentinel_pwd_encoded):
+                assert secret not in proc.stdout
+                assert secret not in proc.stderr
+
+        # 2. 验证归属标记绑定受控临时 worktree（私有 git-dir 位于 tmp_path 内）
+        exists, comment = _read_database_comment(explicit_admin, db_name)
+        assert exists is True
+        marker = dev_env.parse_worktree_marker(comment)
+        expected_identity = dev_env.resolve_worktree_identity(wt_subproc)
+        assert marker == dev_env.build_worktree_marker(expected_identity, database=db_name)
+
+        # 3. 递归扫描整个 tmp_path（覆盖 worktree、git-dir、cwd、sub_tmpdir），确认非空扫描且零哨兵口令落盘
+        scanned_files = [p for p in tmp_path.rglob("*") if p.is_file()]
+        assert any(p.name == dev_env.WORKTREE_ID_FILENAME for p in scanned_files)
+        for file_path in scanned_files:
+            content = file_path.read_text(encoding="utf-8", errors="ignore")
+            assert sentinel_pwd not in content, f"文件 {file_path} 泄露了哨兵口令原文"
+            assert sentinel_pwd_encoded not in content, f"文件 {file_path} 泄露了 URL 编码后的哨兵口令"
+
+
+def test_static_guard_no_hardcoded_secrets_no_fstring_ddl_and_strict_env_whitelist() -> None:
+    """静态回归：无硬编码密码、无 f-string DDL、仅调用 T3 create_platform_admin、且不含未签定 DEV_SEED_ADMIN_*。"""
+    source_path = _BACKEND_DIR / "scripts" / "dev_env.py"
+    source = source_path.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(source_path))
+
+    # 1. 禁止定义任何密码/密钥硬编码字符串/字节常量
+    forbidden_name_tokens = ("PASSWORD", "PASSWD", "SECRET_KEY", "API_KEY", "TOKEN_SIGNING")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and any(tok in target.id.upper() for tok in forbidden_name_tokens):
+                    assert not (isinstance(node.value, ast.Constant) and isinstance(node.value.value, str | bytes)), (
+                        f"禁止硬编码敏感常量：{target.id}"
+                    )
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and any(tok in node.target.id.upper() for tok in forbidden_name_tokens)
+        ):
+            assert not (isinstance(node.value, ast.Constant) and isinstance(node.value.value, str | bytes)), (
+                f"禁止硬编码敏感常量：{node.target.id}"
+            )
+
+    # 2. 禁止用 f-string 拼接 CREATE/DROP/COMMENT DATABASE SQL
+    ddl_keywords = ("CREATE DATABASE", "DROP DATABASE", "COMMENT ON DATABASE")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            literal_text = "".join(
+                part.value for part in node.values if isinstance(part, ast.Constant) and isinstance(part.value, str)
+            ).upper()
+            for kw in ddl_keywords:
+                assert kw not in literal_text, f"禁止使用 f-string 拼接 DDL：{kw}"
+
+    # 3. 种子必须调用 T3 服务层 create_platform_admin，不得直接构造 PlatformAccount/PlatformAdmin 实例写入
+    called_names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name):
+                called_names.add(node.func.id)
+            elif isinstance(node.func, ast.Attribute):
+                called_names.add(node.func.attr)
+    assert "create_platform_admin" in called_names
+    assert "PlatformAccount" not in called_names
+    assert "PlatformAdmin" not in called_names
+
+    # 4. 严格核对允许环境变量白名单仅含 3 项，且绝对不含 DEV_SEED_ADMIN_*
+    assert set(dev_env._ALLOWED_ENV_KEYS) == {"APP_ENV", "PLATFORM_DATABASE_URL", "DEV_POSTGRES_ADMIN_URL"}
+    assert not any(key.startswith("DEV_SEED_ADMIN_") for key in dev_env._ALLOWED_ENV_KEYS)
+
+    # 5. .env.example 所有配置行均不含真实值或密码，包含 DEV_POSTGRES_ADMIN_URL 且不含未签定 DEV_SEED_ADMIN_*
+    env_example = (_REPO_ROOT / ".env.example").read_text(encoding="utf-8")
+    keys_found: set[str] = set()
+    for raw_line in env_example.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        assert "=" in line
+        key, val = line.split("=", 1)
+        clean_key = key.strip()
+        keys_found.add(clean_key)
+        assert val.strip() == "", f".env.example 不得包含变量值：{clean_key}"
+
+    assert "DEV_POSTGRES_ADMIN_URL" in keys_found
+    assert not any(key.startswith("DEV_SEED_ADMIN_") for key in keys_found)
