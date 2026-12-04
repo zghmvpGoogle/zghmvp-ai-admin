@@ -1,0 +1,45 @@
+/* Form Fields & Checkbox - 32px 标准控件高度、6px 输入框圆角、4px 复选框圆角 */
+
+.input {
+  height: 2rem;
+  padding-block: 0.25rem;
+  padding-inline: 0.75rem;
+  font-size: 0.875rem;
+}
+
+.textarea {
+  font-size: 0.875rem;
+}
+
+.input-group,
+.search-field__group,
+.number-field__group {
+  min-height: 2rem;
+  height: 2rem;
+}
+
+.input-group:has([data-slot='input-group-textarea']) {
+  height: auto;
+}
+
+.select__trigger,
+.autocomplete__trigger {
+  min-height: 2rem;
+  padding-block: 0.25rem;
+  padding-inline: 0.75rem;
+  font-size: 0.875rem;
+}
+
+.select__clear-button,
+.autocomplete__clear-button {
+  border-radius: var(--radius-sm);
+}
+
+/* 复选框采用 4px 微圆角 */
+.checkbox__control {
+  border-radius: var(--radius-sm);
+
+  &::before {
+    border-radius: var(--radius-sm);
+  }
+}

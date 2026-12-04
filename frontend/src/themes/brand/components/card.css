@@ -1,0 +1,22 @@
+/* Card - 纯白容器 × 8px 微圆角 × 1px separator 细边 */
+
+.card {
+  border-radius: var(--radius);
+  border: 1px solid var(--separator);
+  background-color: var(--surface);
+}
+
+/* 重申被块级覆盖影响的语义变体 */
+.card--secondary {
+  background-color: var(--surface-secondary);
+}
+
+.card--tertiary {
+  background-color: var(--surface-tertiary);
+}
+
+.card--transparent {
+  border: none;
+  background-color: transparent;
+  @apply shadow-none;
+}

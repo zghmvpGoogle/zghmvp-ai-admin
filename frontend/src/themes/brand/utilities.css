@@ -1,0 +1,30 @@
+/* 扩展 Tailwind dark: 变体以识别 brand-dark 类名与 data-theme="brand-dark" */
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *, .brand-dark, .brand-dark *, [data-theme="brand-dark"], [data-theme="brand-dark"] *));
+
+/* 品牌排版与扩展语义令牌映射到 Tailwind 工具类 */
+@theme inline {
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+
+  /* 状态与高亮细边框语义色 */
+  --color-accent-border: var(--brand-accent-border);
+  --color-success-border: var(--brand-success-border);
+  --color-warning-border: var(--brand-warning-border);
+  --color-danger-border: var(--brand-danger-border);
+
+  /* Ant Design X 风格 AI 助手用户气泡语义色 */
+  --color-ai-user: var(--brand-ai-user-bg);
+  --color-ai-user-border: var(--brand-ai-user-border);
+
+  /* 图表专用分类色板（ECharts / AntV S2 / React Flow 共用） */
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
+  --color-chart-7: var(--chart-7);
+  --color-chart-8: var(--chart-8);
+}
