@@ -15,6 +15,7 @@ from app.db.platform.auth_sessions import ServerSession, SessionStatus
 CLI_PASSWORD_RESET_REASON: Final[str] = "cli_password_reset"
 LOGOUT_REVOKED_REASON: Final[str] = "logout"
 PASSWORD_CHANGED_REVOKED_REASON: Final[str] = "password_changed"
+REFRESH_TOKEN_REUSED_REASON: Final[str] = "refresh_token_reused"
 REPLACED_BY_LOGIN_REASON: Final[str] = "replaced_by_login"
 _MAX_REVOKED_REASON_LENGTH: Final[int] = 128
 

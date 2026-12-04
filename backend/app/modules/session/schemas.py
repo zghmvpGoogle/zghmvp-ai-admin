@@ -68,6 +68,11 @@ class EnterPlatformResponse(BaseModel):
     expires_in: int = Field(gt=0, description="访问令牌有效期（秒）")
 
 
+class RefreshSessionResponse(BaseModel):
+    access_token: str = Field(description="按当前会话版本号签发的新短有效期 JWT 访问令牌")
+    expires_in: int = Field(gt=0, description="访问令牌有效期（秒）")
+
+
 class SessionAccountInfo(BaseModel):
     account_id: UUID = Field(description="平台账号编号")
     username: str = Field(description="用户名")
@@ -99,6 +104,7 @@ __all__ = [
     "LoginNextStep",
     "LoginRequest",
     "LoginResponse",
+    "RefreshSessionResponse",
     "SessionAccountInfo",
     "SessionMenuItem",
     "SessionType",

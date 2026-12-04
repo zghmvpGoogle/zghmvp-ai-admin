@@ -1,15 +1,25 @@
-"""会话接口路由：登录、当前会话、修改本人密码、进入平台管理与退出（单一标签 session）。"""
+"""会话接口路由：登录、刷新令牌、当前会话、修改本人密码、进入平台管理与退出（单一标签 session）。"""
 
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from app.auth.guard import CurrentSessionDep, csrf_and_refresh_cookie_openapi_parameters, require_csrf_header
+from app.auth.guard import (
+    ClockDep,
+    CurrentSessionDep,
+    csrf_and_refresh_cookie_openapi_parameters,
+    require_csrf_header,
+)
 from app.auth.routes import RouteCategory, route_policy
 from app.core.deps import PlatformSessionDep, SettingsDep
-from app.core.errors import ErrorCode, ErrorResponse
+from app.core.errors import AppError, ErrorCode, ErrorResponse
 from app.core.openapi import contract_examples
-from app.core.tokens import REFRESH_COOKIE_NAME, clear_refresh_cookie, set_refresh_cookie
+from app.core.tokens import (
+    REFRESH_COOKIE_NAME,
+    REFRESH_COOKIE_PATH,
+    clear_refresh_cookie,
+    set_refresh_cookie,
+)
 from app.modules.session import service
 from app.modules.session.schemas import (
     ChangePasswordRequest,
@@ -19,6 +29,7 @@ from app.modules.session.schemas import (
     LoginNextStep,
     LoginRequest,
     LoginResponse,
+    RefreshSessionResponse,
     SessionAccountInfo,
     SessionType,
 )
@@ -73,6 +84,15 @@ _AUTH_REQUIRED_EXAMPLE = ErrorResponse(
     message="请先登录",
     detail=None,
 )
+_AUTH_SESSION_REVOKED_EXAMPLE = ErrorResponse(
+    code=ErrorCode.AUTH_SESSION_REVOKED,
+    message="当前会话已失效，请重新登录",
+    detail=None,
+)
+_REFRESH_SUCCESS_EXAMPLE = RefreshSessionResponse(
+    access_token="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6MX0.signature",
+    expires_in=900,
+)
 _CHANGE_PASSWORD_SUCCESS_EXAMPLE = ChangePasswordResponse(
     access_token="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6Mn0.signature",
     expires_in=900,
@@ -102,6 +122,13 @@ _PERMISSION_DENIED_EXAMPLE = ErrorResponse(
 )
 
 
+def _clear_refresh_cookie_headers() -> dict[str, str]:
+    """借助统一 clear_refresh_cookie 原语生成清除刷新 Cookie 的 Set-Cookie 响应头，供异常响应携带。"""
+    temp_response = Response()
+    clear_refresh_cookie(temp_response)
+    return {"Set-Cookie": temp_response.headers["set-cookie"]}
+
+
 @router.post(
     "/login",
     operation_id="login",
@@ -122,6 +149,7 @@ async def login(
     response: Response,
     db_session: PlatformSessionDep,
     settings: SettingsDep,
+    clock: ClockDep,
 ) -> LoginResponse:
     outcome = await service.login_with_password(
         db_session,
@@ -130,7 +158,69 @@ async def login(
         signing_key=settings.token_signing_key.get_secret_value(),
         user_agent=request.headers.get("user-agent"),
         existing_refresh_cookie=request.cookies.get(REFRESH_COOKIE_NAME),
+        clock=clock,
     )
+    set_refresh_cookie(response, outcome.refresh_token, max_age=outcome.refresh_cookie_max_age)
+    return outcome.response
+
+
+@router.post(
+    "/refresh",
+    operation_id="refreshSession",
+    summary="刷新访问令牌",
+    dependencies=[Depends(require_csrf_header)],
+    openapi_extra={
+        **route_policy(RouteCategory.PUBLIC),
+        "parameters": csrf_and_refresh_cookie_openapi_parameters(
+            cookie_description=(
+                f"HttpOnly 刷新令牌 Cookie（Path={REFRESH_COOKIE_PATH}），用于换取新访问令牌并轮换刷新令牌"
+            )
+        ),
+    },
+    responses={
+        **contract_examples(_REFRESH_SUCCESS_EXAMPLE),
+        401: {
+            "model": ErrorResponse,
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "auth_required": {
+                            "summary": "缺少有效刷新令牌、防跨站校验头或会话已过期",
+                            "value": _AUTH_REQUIRED_EXAMPLE.model_dump(mode="json"),
+                        },
+                        "auth_session_revoked": {
+                            "summary": "会话已撤销、账号状态异常或检测到旧刷新令牌重放",
+                            "value": _AUTH_SESSION_REVOKED_EXAMPLE.model_dump(mode="json"),
+                        },
+                    }
+                }
+            },
+        },
+    },
+)
+async def refresh_session(
+    request: Request,
+    response: Response,
+    db_session: PlatformSessionDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> RefreshSessionResponse:
+    try:
+        outcome = await service.refresh_session_tokens(
+            db_session,
+            refresh_cookie=request.cookies.get(REFRESH_COOKIE_NAME),
+            signing_key=settings.token_signing_key.get_secret_value(),
+            clock=clock,
+        )
+    except service.RefreshSessionError as exc:
+        if exc.clear_cookie:
+            raise AppError(
+                exc.code,
+                exc.message,
+                detail=exc.detail,
+                headers=_clear_refresh_cookie_headers(),
+            ) from None
+        raise
     set_refresh_cookie(response, outcome.refresh_token, max_age=outcome.refresh_cookie_max_age)
     return outcome.response
 
@@ -170,6 +260,7 @@ async def change_password(
     auth_session: CurrentSessionDep,
     db_session: PlatformSessionDep,
     settings: SettingsDep,
+    clock: ClockDep,
 ) -> ChangePasswordResponse:
     return await service.change_current_password(
         db_session,
@@ -178,6 +269,7 @@ async def change_password(
         new_password=payload.new_password,
         new_password_confirm=payload.new_password_confirm,
         signing_key=settings.token_signing_key.get_secret_value(),
+        clock=clock,
     )
 
 
@@ -198,11 +290,13 @@ async def enter_platform(
     auth_session: CurrentSessionDep,
     db_session: PlatformSessionDep,
     settings: SettingsDep,
+    clock: ClockDep,
 ) -> EnterPlatformResponse:
     return await service.enter_platform_workspace(
         db_session,
         auth_session,
         signing_key=settings.token_signing_key.get_secret_value(),
+        clock=clock,
     )
 
 
@@ -228,10 +322,12 @@ async def logout(
     response: Response,
     auth_session: CurrentSessionDep,
     db_session: PlatformSessionDep,
+    clock: ClockDep,
 ) -> None:
     await service.logout_current_session(
         db_session,
         auth_session,
         refresh_cookie=request.cookies.get(REFRESH_COOKIE_NAME),
+        clock=clock,
     )
     clear_refresh_cookie(response)

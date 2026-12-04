@@ -3,6 +3,7 @@
 不注册为 AI 工具：本模块为 HTTP 鉴权与会话核对底座，严禁开放给 AI 智能体调用。
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated
@@ -78,7 +79,34 @@ def _get_platform_session_factory(request: Request) -> async_sessionmaker[AsyncS
     return factory
 
 
-async def enforce_route_policy(request: Request) -> AuthenticatedSession | None:
+type UtcClock = Callable[[], datetime]
+
+
+def utc_now() -> datetime:
+    """获取当前 UTC 时间（集中入口，便于测试通过依赖覆盖注入可控时钟）。"""
+    return datetime.now(UTC)
+
+
+def read_clock(clock: UtcClock) -> datetime:
+    """读取时钟并强校验返回结果携带时区信息（Fail-Fast）。"""
+    now = clock()
+    if now.tzinfo is None:
+        raise ValueError("时钟返回的当前时间必须携带时区信息")
+    return now
+
+
+def get_clock() -> UtcClock:
+    """FastAPI 时钟依赖：默认返回真实 UTC 时钟，测试可通过 dependency_overrides[get_clock] 注入。"""
+    return utc_now
+
+
+ClockDep = Annotated[UtcClock, Depends(get_clock)]
+
+
+async def enforce_route_policy(
+    request: Request,
+    clock: ClockDep,
+) -> AuthenticatedSession | None:
     """读取当前路由的 route_policy 声明并执行 #9 核对顺序（第 1–6 步）；公开路由放行返回 None。"""
     route = request.scope.get("route")
     if not isinstance(route, APIRoute):
@@ -92,7 +120,7 @@ async def enforce_route_policy(request: Request) -> AuthenticatedSession | None:
     # 第 1 步：校验 Bearer 访问令牌签名、结构与有效期
     token = _extract_bearer_token(request)
     settings = _get_app_settings(request)
-    now = datetime.now(UTC)
+    now = read_clock(clock)
     claims = decode_access_token(
         token,
         signing_key=settings.token_signing_key.get_secret_value(),
@@ -183,8 +211,16 @@ async def require_csrf_header(request: Request) -> None:
         raise AppError(ErrorCode.AUTH_REQUIRED, "缺少或无效的请求校验头")
 
 
-def csrf_and_refresh_cookie_openapi_parameters() -> list[dict[str, object]]:
+def csrf_and_refresh_cookie_openapi_parameters(
+    *,
+    cookie_description: str | None = None,
+) -> list[dict[str, object]]:
     """生成必填自定义 CSRF 请求头与必填刷新令牌 Cookie 的 OpenAPI parameters 声明（运行期缺项仍返 401）。"""
+    effective_cookie_description = (
+        cookie_description
+        if cookie_description is not None
+        else f"HttpOnly 刷新令牌 Cookie（Path={REFRESH_COOKIE_PATH}），须与当前访问令牌归属同一会话"
+    )
     return [
         {
             "name": CSRF_HEADER_NAME,
@@ -201,7 +237,7 @@ def csrf_and_refresh_cookie_openapi_parameters() -> list[dict[str, object]]:
             "name": REFRESH_COOKIE_NAME,
             "in": "cookie",
             "required": True,
-            "description": f"HttpOnly 刷新令牌 Cookie（Path={REFRESH_COOKIE_PATH}），须与当前访问令牌归属同一会话",
+            "description": effective_cookie_description,
             "schema": {"type": "string"},
         },
     ]
@@ -212,11 +248,16 @@ CsrfHeaderDep = Annotated[None, Depends(require_csrf_header)]
 
 __all__ = [
     "AuthenticatedSession",
+    "ClockDep",
     "CsrfHeaderDep",
     "CurrentSessionDep",
+    "UtcClock",
     "bearer_security",
     "csrf_and_refresh_cookie_openapi_parameters",
     "enforce_route_policy",
+    "get_clock",
     "get_current_session",
+    "read_clock",
     "require_csrf_header",
+    "utc_now",
 ]

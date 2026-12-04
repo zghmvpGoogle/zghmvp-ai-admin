@@ -30,7 +30,8 @@ import type {
   EnterPlatformResponse,
   ErrorResponse,
   LoginRequest,
-  LoginResponse
+  LoginResponse,
+  RefreshSessionResponse
 } from '../../model';
 
 import { apiFetch } from '../../../../lib/api-client';
@@ -184,6 +185,101 @@ export const useLogin = <TError = ErrorResponse,
         TContext
       > => {
       return useMutation(getLoginMutationOptions(options), queryClient);
+    }
+    export type refreshSessionResponse200 = {
+  data: RefreshSessionResponse
+  status: 200
+}
+
+export type refreshSessionResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type refreshSessionResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401>
+}
+
+export type refreshSessionResponseSuccess = (refreshSessionResponse200) & {
+  headers: Headers;
+};
+export type refreshSessionResponseError = (refreshSessionResponse401 | refreshSessionResponseDefault) & {
+  headers: Headers;
+};
+
+export type refreshSessionResponse = (refreshSessionResponseSuccess | refreshSessionResponseError)
+
+export const getRefreshSessionUrl = () => {
+
+
+
+
+  return `/api/v1/session/refresh`
+}
+
+/**
+ * @summary 刷新访问令牌
+ */
+export const refreshSession = async ( options?: RequestInit): Promise<refreshSessionResponse> => {
+
+  return apiFetch<refreshSessionResponse>(getRefreshSessionUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRefreshSessionMutationKey = () => ['refreshSession'] as const;
+
+export const getRefreshSessionMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof refreshSession>>, TError,void, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof refreshSession>>, TError,void, TContext> => {
+
+const mutationKey = getRefreshSessionMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof refreshSession>>, void> = () => {
+
+
+          return  refreshSession()
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RefreshSessionMutationResult = NonNullable<Awaited<ReturnType<typeof refreshSession>>>
+
+    export type RefreshSessionMutationError = ErrorResponse
+
+
+    /** @summary 刷新访问令牌 */
+export const useRefreshSession = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof refreshSession>>, TError,void, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof refreshSession>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getRefreshSessionMutationOptions(options), queryClient);
     }
     export type getCurrentSessionResponse200 = {
   data: CurrentSessionResponse

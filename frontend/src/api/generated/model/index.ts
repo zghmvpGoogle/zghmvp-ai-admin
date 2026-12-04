@@ -17,6 +17,7 @@ export * from './jsonValue';
 export * from './loginNextStep';
 export * from './loginRequest';
 export * from './loginResponse';
+export * from './refreshSessionResponse';
 export * from './sessionAccountInfo';
 export * from './sessionMenuItem';
 export * from './sessionType';

@@ -58,6 +58,34 @@ export const LoginDefaultResponse = zod.object({
 })
 
 /**
+ * @summary 刷新访问令牌
+ */
+export const RefreshSessionHeader = zod.object({
+  "X-Requested-With": zod.enum(['XMLHttpRequest']).describe('防跨站请求伪造自定义请求头，固定填 XMLHttpRequest')
+})
+
+export const refreshSession200ResponseExpiresInExclusiveMin = 0;
+
+
+
+export const RefreshSession200Response = zod.object({
+  "access_token": zod.string().describe('按当前会话版本号签发的新短有效期 JWT 访问令牌'),
+  "expires_in": zod.int().gt(refreshSession200ResponseExpiresInExclusiveMin).describe('访问令牌有效期（秒）')
+})
+
+export const RefreshSession401Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const RefreshSessionDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
  * @summary 获取当前会话
  */
 export const getCurrentSession200ResponseSessionVersionMin = 1;

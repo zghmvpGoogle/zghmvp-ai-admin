@@ -1,11 +1,12 @@
-"""会话领域业务服务：登录建会话、查询当前会话、修改本人密码、进入平台管理与退出撤销。
+"""会话领域业务服务：登录建会话、刷新令牌轮换与重放撤销、查询当前会话、修改本人密码、进入平台管理与退出撤销。
 
-不注册为 AI 工具：本模块函数涉及登录凭据核验、口令变更、令牌签发、会话切换与会话撤销，
+不注册为 AI 工具：本模块函数涉及登录凭据核验、口令变更、令牌签发与轮换、会话切换与会话撤销，
 属于鉴权与账号安全操作，严禁开放给 AI 智能体调用。
 """
 
+import math
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Final
 from uuid import UUID, uuid4
 
@@ -13,11 +14,12 @@ from pydantic import JsonValue
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.guard import AuthenticatedSession
+from app.auth.guard import AuthenticatedSession, UtcClock, read_clock, utc_now
 from app.auth.permissions import filter_menus_for_session, resolve_platform_subject
 from app.auth.sessions import (
     LOGOUT_REVOKED_REASON,
     PASSWORD_CHANGED_REVOKED_REASON,
+    REFRESH_TOKEN_REUSED_REASON,
     REPLACED_BY_LOGIN_REASON,
     revoke_account_sessions,
 )
@@ -62,6 +64,7 @@ from app.modules.session.schemas import (
     EnterPlatformResponse,
     LoginNextStep,
     LoginResponse,
+    RefreshSessionResponse,
     SessionAccountInfo,
     SessionMenuItem,
 )
@@ -76,6 +79,21 @@ class LoginOutcome:
     response: LoginResponse
     refresh_token: str
     refresh_cookie_max_age: int
+
+
+@dataclass(frozen=True, slots=True)
+class RefreshOutcome:
+    response: RefreshSessionResponse
+    refresh_token: str
+    refresh_cookie_max_age: int
+
+
+class RefreshSessionError(AppError):
+    """刷新会话失败异常：继承 AppError，并标明是否应清除客户端刷新 Cookie。"""
+
+    def __init__(self, code: ErrorCode, message: str, *, clear_cookie: bool) -> None:
+        super().__init__(code, message)
+        self.clear_cookie = clear_cookie
 
 
 def _get_positive_int_config(key: str) -> int:
@@ -138,6 +156,7 @@ async def login_with_password(
     signing_key: str,
     user_agent: str | None = None,
     existing_refresh_cookie: str | None = None,
+    clock: UtcClock = utc_now,
 ) -> LoginOutcome:
     """校验用户名/邮箱与密码，加行锁复核后建立待选租户会话，签发访问令牌与刷新令牌并记录审计。"""
     if "\x00" in login_identifier:
@@ -272,7 +291,7 @@ async def login_with_password(
             )
         ).scalar_one_or_none()
 
-    now = datetime.now(UTC)
+    now = read_clock(clock)
     if (
         parsed_old is not None
         and old_session is not None
@@ -346,6 +365,132 @@ async def login_with_password(
         ),
         refresh_token=issued_refresh.raw_token,
         refresh_cookie_max_age=absolute_timeout,
+    )
+
+
+# 不注册为 AI 工具：刷新访问令牌、轮换刷新令牌与重放撤销属于鉴权与令牌安全操作，严禁开放给 AI 智能体调用。
+async def refresh_session_tokens(
+    session: AsyncSession,
+    *,
+    refresh_cookie: str | None,
+    signing_key: str,
+    clock: UtcClock = utc_now,
+) -> RefreshOutcome:
+    """凭 HttpOnly 刷新令牌轮换刷新令牌并签发新访问令牌；检测到旧令牌重放时立即撤销整条会话并写平台审计。"""
+    parsed = parse_refresh_token(refresh_cookie)
+    if parsed is None:
+        raise RefreshSessionError(ErrorCode.AUTH_REQUIRED, "缺少或无效的刷新令牌", clear_cookie=False)
+
+    # 仅锁 ServerSession（FOR NO KEY UPDATE，与审计外键 FOR KEY SHARE 及并发改密/进平台/退出无锁环死锁），
+    # 锁等待结束后再读取可注入时钟 now
+    locked_session = (
+        await session.execute(
+            select(ServerSession)
+            .where(ServerSession.id == parsed.session_id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    now = read_clock(clock)
+
+    if locked_session is None:
+        raise RefreshSessionError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录", clear_cookie=False)
+
+    # 与 guard.py / logout 保持完全一致的边界与优先级：先判空闲/绝对到期，再判已撤销，避免过期会话被误判为重放撤销
+    if now >= locked_session.idle_expires_at or now >= locked_session.absolute_expires_at:
+        raise RefreshSessionError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录", clear_cookie=True)
+
+    if locked_session.status is not SessionStatus.ACTIVE:
+        raise RefreshSessionError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，请重新登录", clear_cookie=True)
+
+    # 旧刷新令牌重放检测（不设宽限期）：常量时间比对随机串摘要，不匹配立即撤销整条会话并记录系统审计
+    if not verify_refresh_token_secret(parsed.secret, locked_session.refresh_token_hash):
+        locked_session.status = SessionStatus.REVOKED
+        locked_session.revoked_reason = REFRESH_TOKEN_REUSED_REASON
+        locked_session.revoked_at = now
+        await session.flush()
+
+        await record_platform_audit(
+            session,
+            actor_type=AuditActorType.SYSTEM,
+            actor_account_id=None,
+            action=AuditAction.SESSION_REFRESH_REUSE_REVOKED,
+            target_type="server_session",
+            target_id=locked_session.id,
+            outcome=AuditOutcome.ALLOWED,
+            reason="刷新令牌重放",
+            detail={
+                "session_id": str(locked_session.id),
+                "account_id": str(locked_session.account_id),
+                "revoked_reason": REFRESH_TOKEN_REUSED_REASON,
+            },
+        )
+        await session.commit()
+        raise RefreshSessionError(
+            ErrorCode.AUTH_SESSION_REVOKED,
+            "检测到异常刷新请求，当前会话已撤销，请重新登录",
+            clear_cookie=True,
+        )
+
+    # 核对平台账号状态（快照读，不加会与改密/进平台形成锁环的账号锁）
+    account = (
+        await session.execute(
+            select(PlatformAccount)
+            .where(PlatformAccount.id == locked_session.account_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if account is None or account.status is not PlatformAccountStatus.ACTIVE:
+        raise RefreshSessionError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效", clear_cookie=True)
+
+    # 平台管理会话同步核对平台管理员身份仍为启用，与 getCurrentSession / 平台路由第 5 步口径一致
+    if locked_session.session_type is SessionType.PLATFORM:
+        admin = (
+            await session.execute(
+                select(PlatformAdmin)
+                .where(PlatformAdmin.account_id == locked_session.account_id)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if admin is None or admin.status is not PlatformAdminStatus.ENABLED:
+            raise RefreshSessionError(
+                ErrorCode.AUTH_SESSION_REVOKED,
+                "平台管理员身份已失效，请重新登录",
+                clear_cookie=True,
+            )
+
+    access_ttl = _get_positive_int_config(SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY)
+    idle_timeout = _get_positive_int_config(SESSION_IDLE_TIMEOUT_SECONDS_KEY)
+    absolute_timeout = _get_positive_int_config(SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY)
+
+    new_refresh = generate_refresh_token(locked_session.id)
+    issued_access = create_access_token(
+        account_id=locked_session.account_id,
+        session_id=locked_session.id,
+        session_version=locked_session.session_version,
+        signing_key=signing_key,
+        ttl_seconds=access_ttl,
+        issued_at=now,
+    )
+    remaining_absolute_seconds = math.ceil((locked_session.absolute_expires_at - now).total_seconds())
+    cookie_max_age = max(1, min(absolute_timeout, remaining_absolute_seconds))
+
+    locked_session.refresh_token_hash = new_refresh.secret_hash
+    locked_session.last_refreshed_at = now
+    locked_session.idle_expires_at = min(
+        now + timedelta(seconds=idle_timeout),
+        locked_session.absolute_expires_at,
+    )
+    # 保持 session_version 与 session_type 不变，且绝不更新 account.last_login_at
+    await session.commit()
+
+    return RefreshOutcome(
+        response=RefreshSessionResponse(
+            access_token=issued_access.token,
+            expires_in=issued_access.expires_in,
+        ),
+        refresh_token=new_refresh.raw_token,
+        refresh_cookie_max_age=cookie_max_age,
     )
 
 
@@ -470,6 +615,7 @@ async def change_current_password(
     new_password: str,
     new_password_confirm: str,
     signing_key: str,
+    clock: UtcClock = utc_now,
 ) -> ChangePasswordResponse:
     """核验当前密码与新密码规则后，在同一事务内更新密码哈希、清除需改密标记、撤销其他会话并递增当前会话版本。"""
     for field_name, raw_value in (
@@ -566,7 +712,7 @@ async def change_current_password(
     locked_session_row = next((item for item in locked_sessions if item.id == auth_session.session_id), None)
 
     # 全部相关会话锁等待结束后再取当前时刻，防止等兄弟锁期间当前会话跨过空闲/绝对到期点仍被提交
-    now = datetime.now(UTC)
+    now = read_clock(clock)
     locked_session = _assert_locked_session_matches(locked_session_row, auth_session, now=now)
 
     if locked_account is None or locked_account.status is not PlatformAccountStatus.ACTIVE:
@@ -632,6 +778,7 @@ async def enter_platform_workspace(
     auth_session: AuthenticatedSession,
     *,
     signing_key: str,
+    clock: UtcClock = utc_now,
 ) -> EnterPlatformResponse:
     """核对可用平台管理员与已完成改密后，在同一事务内将会话类型设为 platform、递增版本并签发新访问令牌。"""
     # 锁顺序：PlatformAccount (FOR SHARE) -> PlatformAdmin (FOR SHARE) -> ServerSession (FOR NO KEY UPDATE)
@@ -661,7 +808,7 @@ async def enter_platform_workspace(
         )
     ).scalar_one_or_none()
 
-    now = datetime.now(UTC)
+    now = read_clock(clock)
     locked_session = _assert_locked_session_matches(locked_session_row, auth_session, now=now)
 
     if locked_account is None or locked_account.status is not PlatformAccountStatus.ACTIVE:
@@ -726,6 +873,7 @@ async def logout_current_session(
     auth_session: AuthenticatedSession,
     *,
     refresh_cookie: str | None,
+    clock: UtcClock = utc_now,
 ) -> None:
     """强校验刷新 Cookie 归属同会话且摘要匹配后，原子撤销当前服务端会话并写入平台审计。"""
     parsed_refresh = parse_refresh_token(refresh_cookie)
@@ -740,7 +888,7 @@ async def logout_current_session(
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
-    now = datetime.now(UTC)
+    now = read_clock(clock)
     # 严格按「过期 -> 撤销 -> 版本号匹配」复核后再校验刷新 Cookie，避免旧版本令牌注销新版本会话
     locked_session = _assert_locked_session_matches(locked_session_row, auth_session, now=now)
     if not verify_refresh_token_secret(parsed_refresh.secret, locked_session.refresh_token_hash):
