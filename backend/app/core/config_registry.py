@@ -11,6 +11,9 @@ PASSWORD_MAX_LENGTH_KEY = "security.password_max_length"
 PASSWORD_MIN_CHAR_CLASSES_KEY = "security.password_min_char_classes"
 PASSWORD_FORBID_USERNAME_KEY = "security.password_forbid_username"
 PASSWORD_FORBID_SAME_AS_CURRENT_KEY = "security.password_forbid_same_as_current"
+SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY = "session.access_token_ttl_seconds"
+SESSION_IDLE_TIMEOUT_SECONDS_KEY = "session.idle_timeout_seconds"
+SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY = "session.absolute_timeout_seconds"
 WORKER_CONCURRENCY_KEY = "tasks.worker_concurrency"
 
 
@@ -89,7 +92,7 @@ class ConfigRegistry:
 
 CONFIG_REGISTRY = ConfigRegistry()
 
-# 系统参数默认声明（分页上限 + Q7 密码策略规则 + 平台队列并发；其余参数随所属工单逐步登记）
+# 系统参数默认声明（分页上限 + Q7 密码策略与会话超时规则 + 平台队列并发；其余参数随所属工单逐步登记）
 for _default_declaration in (
     ConfigDeclaration(
         name=PAGE_SIZE_MAX_KEY,
@@ -144,6 +147,33 @@ for _default_declaration in (
         allow_tenant_override=False,
         sensitive=False,
         stricter_direction=StricterDirection.NONE,
+    ),
+    ConfigDeclaration(
+        name=SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY,
+        description="访问令牌有效期（秒，默认 15 分钟，租户覆盖只可调短不可调长）",
+        value_type=ConfigValueType.INT,
+        default=900,
+        allow_tenant_override=True,
+        sensitive=False,
+        stricter_direction=StricterDirection.LOWER,
+    ),
+    ConfigDeclaration(
+        name=SESSION_IDLE_TIMEOUT_SECONDS_KEY,
+        description="会话空闲超时时间（秒，默认 8 小时，租户覆盖只可调短不可调长）",
+        value_type=ConfigValueType.INT,
+        default=28800,
+        allow_tenant_override=True,
+        sensitive=False,
+        stricter_direction=StricterDirection.LOWER,
+    ),
+    ConfigDeclaration(
+        name=SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY,
+        description="会话绝对超时时间（秒，默认 7 天，租户覆盖只可调短不可调长）",
+        value_type=ConfigValueType.INT,
+        default=604800,
+        allow_tenant_override=True,
+        sensitive=False,
+        stricter_direction=StricterDirection.LOWER,
     ),
     ConfigDeclaration(
         name=WORKER_CONCURRENCY_KEY,

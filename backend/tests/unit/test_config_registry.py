@@ -10,6 +10,9 @@ from app.core.config_registry import (
     PASSWORD_MAX_LENGTH_KEY,
     PASSWORD_MIN_CHAR_CLASSES_KEY,
     PASSWORD_MIN_LENGTH_KEY,
+    SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY,
+    SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY,
+    SESSION_IDLE_TIMEOUT_SECONDS_KEY,
     WORKER_CONCURRENCY_KEY,
     ConfigDeclaration,
     ConfigRegistry,
@@ -55,6 +58,26 @@ def test_password_policy_configs_are_registered_with_q7_defaults_and_stricter_di
         assert decl.sensitive is sensitive
         assert decl.stricter_direction is direction
         assert get_config_value(key) == default
+        assert key in registered_names
+
+
+def test_session_timeout_configs_are_registered_with_q7_defaults_and_lower_stricter_direction() -> None:
+    expected = {
+        SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY: ("session.access_token_ttl_seconds", 900),
+        SESSION_IDLE_TIMEOUT_SECONDS_KEY: ("session.idle_timeout_seconds", 28800),
+        SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY: ("session.absolute_timeout_seconds", 604800),
+    }
+    registered_names = {item.name for item in list_config_declarations()}
+    for key, (expected_name, expected_default) in expected.items():
+        assert key == expected_name
+        decl = get_config_declaration(key)
+        assert decl.description
+        assert decl.value_type is ConfigValueType.INT
+        assert decl.default == expected_default
+        assert decl.allow_tenant_override is True
+        assert decl.sensitive is False
+        assert decl.stricter_direction is StricterDirection.LOWER
+        assert get_config_value(key) == expected_default
         assert key in registered_names
 
 

@@ -2,19 +2,21 @@ from types import FunctionType
 
 import pytest
 from fastapi import FastAPI
+from fastapi.routing import APIRoute, iter_route_contexts
 from pydantic import BaseModel
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from app.auth.routes import ROUTE_CATEGORY_KEY, RouteCategory, route_policy
+from app.auth.guard import enforce_route_policy
+from app.auth.routes import ROUTE_CATEGORY_KEY, RouteCategory, parse_route_policy, route_policy
 from app.core.errors import register_error_handlers
 from app.core.openapi import contract_examples
 from app.main import app
 from tests.architecture.route_rules import route_violations
 
 # 安全网白名单：只随签定契约变更，不得为通过测试而放宽
-PUBLIC_OR_LIMITED_OPERATIONS = frozenset({"getHealth"})
+PUBLIC_OR_LIMITED_OPERATIONS = frozenset({"getHealth", "login", "getCurrentSession", "logout"})
 
 
 class _SampleOut(BaseModel):
@@ -27,6 +29,22 @@ class _SampleIn(BaseModel):
 
 def test_app_routes_are_declared() -> None:
     assert route_violations(app, PUBLIC_OR_LIMITED_OPERATIONS) == []
+
+
+def test_app_routes_bind_runtime_route_policy_guard() -> None:
+    """保证每条业务 APIRoute 均绑定 enforce_route_policy，使 route_policy 声明与运行期核对不可能分裂。"""
+    contexts = [ctx for ctx in iter_route_contexts(app.routes) if isinstance(ctx.route, APIRoute)]
+    assert contexts
+    for ctx in contexts:
+        route = ctx.route
+        assert isinstance(route, APIRoute)
+        # 声明可被运行期解析器无误解析
+        parse_route_policy(route.openapi_extra)
+        ctx_deps = getattr(ctx, "dependencies", ()) or ()
+        dep_calls = {dep.dependency for dep in ctx_deps} | {dep.call for dep in route.dependant.dependencies}
+        assert enforce_route_policy in dep_calls, (
+            f"路由 {ctx.path} ({route.operation_id}) 未绑定运行期核对依赖 enforce_route_policy"
+        )
 
 
 def test_route_policy_rejects_invalid_combinations() -> None:

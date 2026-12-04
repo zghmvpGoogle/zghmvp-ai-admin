@@ -2,13 +2,76 @@
 import { http, HttpResponse } from 'msw'
 
 export const responseExamples = {
+  "getCurrentSession": {
+    "200": {
+      "session_type": "pending_tenant",
+      "session_version": 1,
+      "password_change_required": true,
+      "can_enter_platform": true,
+      "account": {
+        "account_id": "00000000-0000-4000-8000-000000000001",
+        "username": "admin",
+        "display_name": "平台管理员",
+        "email": "admin@example.com"
+      },
+      "menus": [],
+      "permissions": []
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录"
+    }
+  },
   "getHealth": {
     "200": {
       "status": "ok"
+    }
+  },
+  "login": {
+    "200": {
+      "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEifQ.signature",
+      "expires_in": 900,
+      "next_step": "password_change"
+    },
+    "401": {
+      "code": "AUTH_INVALID_CREDENTIALS",
+      "message": "账号或密码错误"
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "请求参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "login"
+            ],
+            "code": "string_too_short",
+            "message": "请输入用户名或邮箱"
+          }
+        ]
+      }
+    },
+    "429": {
+      "code": "RATE_LIMITED",
+      "message": "登录失败次数过多，请稍后重试",
+      "detail": {
+        "retry_after_seconds": 900
+      }
+    }
+  },
+  "logout": {
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录"
     }
   }
 } as const
 
 export const handlers = [
+  http.post("*/api/v1/session/login", () => HttpResponse.json(responseExamples["login"]["200"], { status: 200 })),
+  http.post("*/api/v1/session/logout", () => new HttpResponse(null, { status: 204 })),
+  http.get("*/api/v1/session/me", () => HttpResponse.json(responseExamples["getCurrentSession"]["200"], { status: 200 })),
   http.get("*/api/v1/health", () => HttpResponse.json(responseExamples["getHealth"]["200"], { status: 200 })),
 ]

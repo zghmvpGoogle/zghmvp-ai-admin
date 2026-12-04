@@ -1,0 +1,413 @@
+"""会话领域业务服务：登录建会话、查询当前会话与退出撤销。
+
+不注册为 AI 工具：本模块函数涉及登录凭据核验、令牌签发、会话建立与会话撤销，
+属于鉴权与账号安全操作，严禁开放给 AI 智能体调用。
+"""
+
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Final
+from uuid import UUID, uuid4
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.guard import AuthenticatedSession
+from app.auth.sessions import LOGOUT_REVOKED_REASON, REPLACED_BY_LOGIN_REASON
+from app.core.config_registry import (
+    SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY,
+    SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY,
+    SESSION_IDLE_TIMEOUT_SECONDS_KEY,
+    get_config_value,
+)
+from app.core.errors import AppError, ErrorCode
+from app.core.request_id import get_client_ip
+from app.core.security import (
+    check_needs_rehash,
+    hash_password_async,
+    verify_dummy_password_async,
+    verify_password_async,
+)
+from app.core.tokens import (
+    create_access_token,
+    generate_refresh_token,
+    parse_refresh_token,
+    verify_refresh_token_secret,
+)
+from app.db.platform.accounts import (
+    PlatformAccount,
+    PlatformAccountStatus,
+    PlatformAdmin,
+    PlatformAdminStatus,
+)
+from app.db.platform.audit import (
+    AuditAction,
+    AuditActorType,
+    AuditDetailScalar,
+    AuditOutcome,
+    record_platform_audit,
+)
+from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
+from app.modules.session.schemas import (
+    CurrentSessionResponse,
+    LoginNextStep,
+    LoginResponse,
+    SessionAccountInfo,
+    SessionMenuItem,
+)
+
+_INVALID_CREDENTIALS_MESSAGE: Final[str] = "账号或密码错误"
+_MAX_USER_AGENT_LENGTH: Final[int] = 512
+_MAX_CLIENT_IP_LENGTH: Final[int] = 64
+
+
+@dataclass(frozen=True, slots=True)
+class LoginOutcome:
+    response: LoginResponse
+    refresh_token: str
+    refresh_cookie_max_age: int
+
+
+def _get_positive_int_config(key: str) -> int:
+    value = get_config_value(key)
+    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+        raise TypeError(f"配置项 {key} 必须为正整数")
+    return value
+
+
+def normalize_user_agent(raw_user_agent: str | None) -> str | None:
+    """去除控制字符与首尾空白并截断至 512 字符，防止超长或畸形 User-Agent 导致落库失败。"""
+    if raw_user_agent is None:
+        return None
+    sanitized = "".join(ch for ch in raw_user_agent if ord(ch) >= 32 and ord(ch) != 127).strip()
+    if not sanitized:
+        return None
+    return sanitized[:_MAX_USER_AGENT_LENGTH]
+
+
+def _normalize_client_ip(raw_ip: str | None) -> str | None:
+    if raw_ip is None:
+        return None
+    cleaned = raw_ip.strip()
+    if not cleaned:
+        return None
+    return cleaned[:_MAX_CLIENT_IP_LENGTH]
+
+
+async def _record_login_failed_and_commit(
+    session: AsyncSession,
+    *,
+    account_exists: bool,
+    account_id: UUID | None,
+    failure_reason: str,
+) -> None:
+    """提交登录失败审计后再由调用方抛错，防止异常回滚吞掉失败审计记录；未知账号绝不记录登录标识原文。"""
+    await record_platform_audit(
+        session,
+        actor_type=AuditActorType.ACCOUNT,
+        actor_account_id=account_id if account_exists else None,
+        action=AuditAction.SESSION_LOGIN_FAILED,
+        target_type="platform_account",
+        target_id=account_id if account_exists else None,
+        outcome=AuditOutcome.DENIED,
+        denied_reason=failure_reason,
+        detail={
+            "account_exists": account_exists,
+            "failure_reason": failure_reason,
+        },
+    )
+    await session.commit()
+
+
+# 不注册为 AI 工具：账号密码登录与凭据签发属于鉴权核心操作，严禁开放给 AI 智能体调用。
+async def login_with_password(
+    session: AsyncSession,
+    *,
+    login_identifier: str,
+    password: str,
+    signing_key: str,
+    user_agent: str | None = None,
+    existing_refresh_cookie: str | None = None,
+) -> LoginOutcome:
+    """校验用户名/邮箱与密码，加行锁复核后建立待选租户会话，签发访问令牌与刷新令牌并记录审计。"""
+    if "\x00" in login_identifier:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "用户名或邮箱不能包含非法空字符",
+            detail={
+                "fields": [
+                    {
+                        "loc": ["body", "login"],
+                        "code": "invalid_characters",
+                        "message": "用户名或邮箱不能包含非法空字符",
+                    }
+                ]
+            },
+        )
+    if "\x00" in password:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "密码不能包含非法空字符",
+            detail={
+                "fields": [
+                    {
+                        "loc": ["body", "password"],
+                        "code": "invalid_characters",
+                        "message": "密码不能包含非法空字符",
+                    }
+                ]
+            },
+        )
+
+    normalized_login = login_identifier.strip().lower()
+    if "@" in normalized_login:
+        lookup_stmt = select(PlatformAccount).where(func.lower(PlatformAccount.email) == normalized_login)
+    else:
+        lookup_stmt = select(PlatformAccount).where(func.lower(PlatformAccount.username) == normalized_login)
+
+    account = (await session.execute(lookup_stmt)).scalar_one_or_none()
+    if account is None:
+        await verify_dummy_password_async(password)
+        await _record_login_failed_and_commit(
+            session,
+            account_exists=False,
+            account_id=None,
+            failure_reason="invalid_credentials",
+        )
+        raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, _INVALID_CREDENTIALS_MESSAGE)
+
+    if account.status is not PlatformAccountStatus.ACTIVE:
+        await verify_dummy_password_async(password)
+        await _record_login_failed_and_commit(
+            session,
+            account_exists=True,
+            account_id=account.id,
+            failure_reason="account_inactive",
+        )
+        raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, _INVALID_CREDENTIALS_MESSAGE)
+
+    initial_password_hash = account.password_hash
+    password_valid = await verify_password_async(password, initial_password_hash)
+    if not password_valid:
+        await _record_login_failed_and_commit(
+            session,
+            account_exists=True,
+            account_id=account.id,
+            failure_reason="invalid_credentials",
+        )
+        raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, _INVALID_CREDENTIALS_MESSAGE)
+
+    # 在行锁之外预计算重算后的 Argon2id 哈希，避免在数据库行锁期间阻塞事件循环或拉长锁持有时间
+    rehashed_password_hash: str | None = None
+    if check_needs_rehash(initial_password_hash):
+        rehashed_password_hash = await hash_password_async(password)
+
+    # 关键并发防线（PR #64 衔接）：在写入新会话前加账号行锁，强制从库刷新并复核密码哈希与状态未被并发改写
+    locked_account = (
+        await session.execute(
+            select(PlatformAccount)
+            .where(PlatformAccount.id == account.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+
+    if locked_account is None:
+        await _record_login_failed_and_commit(
+            session,
+            account_exists=False,
+            account_id=None,
+            failure_reason="invalid_credentials",
+        )
+        raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, _INVALID_CREDENTIALS_MESSAGE)
+
+    if locked_account.status is not PlatformAccountStatus.ACTIVE:
+        await _record_login_failed_and_commit(
+            session,
+            account_exists=True,
+            account_id=locked_account.id,
+            failure_reason="account_inactive",
+        )
+        raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, _INVALID_CREDENTIALS_MESSAGE)
+
+    if locked_account.password_hash != initial_password_hash:
+        reverified = await verify_password_async(password, locked_account.password_hash)
+        if not reverified:
+            await _record_login_failed_and_commit(
+                session,
+                account_exists=True,
+                account_id=locked_account.id,
+                failure_reason="credentials_changed",
+            )
+            raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, _INVALID_CREDENTIALS_MESSAGE)
+        # 并发流程仅更新了密码哈希参数（如 Argon2 重算）而口令本身未变，保留库内最新哈希
+        rehashed_password_hash = None
+
+    if rehashed_password_hash is not None:
+        locked_account.password_hash = rehashed_password_hash
+
+    # 同一浏览器一个会话：先获取旧会话 FOR UPDATE 行锁，再读取当前时刻判断空闲与绝对到期，
+    # 避免等锁期间跨过到期点仍误判旧会话有效并撤销记 replaced_by_login
+    revoked_previous_session_id: str | None = None
+    parsed_old = parse_refresh_token(existing_refresh_cookie)
+    old_session: ServerSession | None = None
+    if parsed_old is not None:
+        old_session = (
+            await session.execute(
+                select(ServerSession)
+                .where(ServerSession.id == parsed_old.session_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+
+    now = datetime.now(UTC)
+    if (
+        parsed_old is not None
+        and old_session is not None
+        and old_session.status is SessionStatus.ACTIVE
+        and now < old_session.idle_expires_at
+        and now < old_session.absolute_expires_at
+        and verify_refresh_token_secret(parsed_old.secret, old_session.refresh_token_hash)
+    ):
+        old_session.status = SessionStatus.REVOKED
+        old_session.revoked_reason = REPLACED_BY_LOGIN_REASON
+        old_session.revoked_at = now
+        revoked_previous_session_id = str(old_session.id)
+
+    access_ttl = _get_positive_int_config(SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY)
+    idle_timeout = _get_positive_int_config(SESSION_IDLE_TIMEOUT_SECONDS_KEY)
+    absolute_timeout = _get_positive_int_config(SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY)
+
+    new_session_id = uuid4()
+    issued_refresh = generate_refresh_token(new_session_id)
+    new_session = ServerSession(
+        id=new_session_id,
+        account_id=locked_account.id,
+        session_type=SessionType.PENDING_TENANT,
+        session_version=1,
+        status=SessionStatus.ACTIVE,
+        refresh_token_hash=issued_refresh.secret_hash,
+        idle_expires_at=now + timedelta(seconds=idle_timeout),
+        absolute_expires_at=now + timedelta(seconds=absolute_timeout),
+        user_agent=normalize_user_agent(user_agent),
+        client_ip=_normalize_client_ip(get_client_ip()),
+    )
+    session.add(new_session)
+    locked_account.last_login_at = now
+    await session.flush()
+
+    audit_detail: dict[str, AuditDetailScalar] = {
+        "session_id": str(new_session.id),
+        "password_change_required": locked_account.password_change_required,
+    }
+    if revoked_previous_session_id is not None:
+        audit_detail["revoked_previous_session_id"] = revoked_previous_session_id
+
+    await record_platform_audit(
+        session,
+        actor_type=AuditActorType.ACCOUNT,
+        actor_account_id=locked_account.id,
+        action=AuditAction.SESSION_LOGIN_SUCCEEDED,
+        target_type="server_session",
+        target_id=new_session.id,
+        outcome=AuditOutcome.ALLOWED,
+        detail=audit_detail,
+    )
+    await session.commit()
+
+    issued_access = create_access_token(
+        account_id=locked_account.id,
+        session_id=new_session.id,
+        session_version=new_session.session_version,
+        signing_key=signing_key,
+        ttl_seconds=access_ttl,
+        issued_at=now,
+    )
+    next_step = (
+        LoginNextStep.PASSWORD_CHANGE if locked_account.password_change_required else LoginNextStep.TENANT_SELECTION
+    )
+    return LoginOutcome(
+        response=LoginResponse(
+            access_token=issued_access.token,
+            expires_in=issued_access.expires_in,
+            next_step=next_step,
+        ),
+        refresh_token=issued_refresh.raw_token,
+        refresh_cookie_max_age=absolute_timeout,
+    )
+
+
+# 不注册为 AI 工具：查询当前登录会话与权限摘要属于前端鉴权底座能力，不对 AI 智能体开放。
+async def get_current_session_info(
+    session: AsyncSession,
+    auth_session: AuthenticatedSession,
+) -> CurrentSessionResponse:
+    """返回当前会话元数据、账号信息、是否可进入平台管理以及菜单与权限码。"""
+    admin = await session.get(PlatformAdmin, auth_session.account_id)
+    can_enter_platform = admin is not None and admin.status is PlatformAdminStatus.ENABLED
+
+    # pending_tenant 会话固定返回空菜单与空权限码；platform 会话的菜单与权限码由后续 T7 接入
+    menus: list[SessionMenuItem] = []
+    permissions: list[str] = []
+
+    return CurrentSessionResponse(
+        session_type=auth_session.session_type,
+        session_version=auth_session.session_version,
+        password_change_required=auth_session.password_change_required,
+        can_enter_platform=can_enter_platform,
+        account=SessionAccountInfo(
+            account_id=auth_session.account_id,
+            username=auth_session.username,
+            display_name=auth_session.display_name,
+            email=auth_session.email,
+        ),
+        menus=menus,
+        permissions=permissions,
+    )
+
+
+# 不注册为 AI 工具：退出并撤销当前服务端会话属于鉴权安全操作，严禁开放给 AI 智能体调用。
+async def logout_current_session(
+    session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    *,
+    refresh_cookie: str | None,
+) -> None:
+    """强校验刷新 Cookie 归属同会话且摘要匹配后，原子撤销当前服务端会话并写入平台审计。"""
+    parsed_refresh = parse_refresh_token(refresh_cookie)
+    if parsed_refresh is None or parsed_refresh.session_id != auth_session.session_id:
+        raise AppError(ErrorCode.AUTH_REQUIRED, "缺少或无效的刷新令牌")
+
+    locked_session = (
+        await session.execute(
+            select(ServerSession)
+            .where(ServerSession.id == auth_session.session_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    now = datetime.now(UTC)
+    if locked_session is None or now >= locked_session.idle_expires_at or now >= locked_session.absolute_expires_at:
+        raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
+    if locked_session.status is not SessionStatus.ACTIVE:
+        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，请重新登录")
+    if not verify_refresh_token_secret(parsed_refresh.secret, locked_session.refresh_token_hash):
+        raise AppError(ErrorCode.AUTH_REQUIRED, "缺少或无效的刷新令牌")
+
+    locked_session.status = SessionStatus.REVOKED
+    locked_session.revoked_reason = LOGOUT_REVOKED_REASON
+    locked_session.revoked_at = now
+    await session.flush()
+
+    await record_platform_audit(
+        session,
+        actor_type=AuditActorType.ACCOUNT,
+        actor_account_id=auth_session.account_id,
+        action=AuditAction.SESSION_LOGGED_OUT,
+        target_type="server_session",
+        target_id=auth_session.session_id,
+        outcome=AuditOutcome.ALLOWED,
+        detail={"session_id": str(auth_session.session_id)},
+    )
+    await session.commit()
