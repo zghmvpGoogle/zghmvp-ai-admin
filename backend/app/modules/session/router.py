@@ -76,7 +76,7 @@ _AUTH_REQUIRED_EXAMPLE = ErrorResponse(
 _CHANGE_PASSWORD_SUCCESS_EXAMPLE = ChangePasswordResponse(
     access_token="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6Mn0.signature",
     expires_in=900,
-    next_step=LoginNextStep.TENANT_SELECTION,
+    next_step="tenant_selection",
 )
 _CHANGE_PASSWORD_VALIDATION_EXAMPLE = ErrorResponse(
     code=ErrorCode.VALIDATION_FAILED,
@@ -84,7 +84,7 @@ _CHANGE_PASSWORD_VALIDATION_EXAMPLE = ErrorResponse(
     detail={
         "fields": [
             {
-                "loc": ["current_password"],
+                "loc": ["body", "current_password"],
                 "code": "invalid_current_password",
                 "message": "当前密码错误",
             }

@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.routing import Mount, Route
 
-from app.auth.routes import PERMISSION_KEY, ROUTE_CATEGORY_KEY, RouteCategory
+from app.auth.routes import PERMISSION_KEY, ROUTE_CATEGORY_KEY, RouteCategory, validate_route_permission
 from app.core.errors import is_fastapi_http_validation_error_schema, is_fastapi_validation_error_schema
 
 _VALID_CATEGORIES = frozenset(category.value for category in RouteCategory)
@@ -125,11 +125,16 @@ def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
         else:
             category = RouteCategory(raw_category)
 
-        # R1c: 平台/租户类必须带 x-permission；公开/限用途类不得带
+        # R1c: 平台/租户类必须带已登记且作用域匹配的 x-permission；公开/限用途类不得带
         permission = extra.get(PERMISSION_KEY)
         if category in {RouteCategory.PLATFORM, RouteCategory.TENANT}:
             if not isinstance(permission, str) or not permission.strip():
                 violations.append(f"[R1c] {category.value} 类路由 {route_label} 必须声明权限码（{PERMISSION_KEY}）")
+            else:
+                try:
+                    validate_route_permission(category, permission)
+                except ValueError as exc:
+                    violations.append(f"[R1c] {category.value} 类路由 {route_label} 权限码非法：{exc}")
         elif category in {RouteCategory.PUBLIC, RouteCategory.LIMITED}:
             if permission is not None:
                 violations.append(f"[R1c] {category.value} 类路由 {route_label} 不得声明权限码（{PERMISSION_KEY}）")

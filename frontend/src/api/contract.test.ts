@@ -6,6 +6,7 @@ import { ErrorCode } from '@/api/generated/model'
 import { handlers, responseExamples } from '@/api/generated/msw/handlers'
 import { getHealth } from '@/api/generated/react-query/health/health'
 import type { OperationContract } from '@/api/generated/response-schemas'
+import { ChangePassword200Response, Login200Response } from '@/api/generated/zod/session/session.zod'
 import { ApiError, apiFetch, ContractError, createApiFetch } from '@/lib/api-client'
 import { buildContractFiles, type OpenApiDocument } from '@/lib/contract-codegen'
 
@@ -289,5 +290,38 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
     await expect(getHealth()).rejects.toSatisfy((error: unknown) => {
       return error instanceof ContractError && error.status === 500
     })
+  })
+
+  test('ChangePassword200Response 仅接受 next_step=tenant_selection，Login200Response 接受双值', () => {
+    const sampleToken = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig'
+    expect(
+      ChangePassword200Response.safeParse({
+        access_token: sampleToken,
+        expires_in: 900,
+        next_step: 'tenant_selection',
+      }).success,
+    ).toBe(true)
+    expect(
+      ChangePassword200Response.safeParse({
+        access_token: sampleToken,
+        expires_in: 900,
+        next_step: 'password_change',
+      }).success,
+    ).toBe(false)
+
+    expect(
+      Login200Response.safeParse({
+        access_token: sampleToken,
+        expires_in: 900,
+        next_step: 'password_change',
+      }).success,
+    ).toBe(true)
+    expect(
+      Login200Response.safeParse({
+        access_token: sampleToken,
+        expires_in: 900,
+        next_step: 'tenant_selection',
+      }).success,
+    ).toBe(true)
   })
 })

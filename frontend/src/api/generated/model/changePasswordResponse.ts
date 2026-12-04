@@ -4,7 +4,6 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
-import type { LoginNextStep } from './loginNextStep';
 
 export interface ChangePasswordResponse {
   /** 会话版本号递增后的新短有效期 JWT 访问令牌 */
@@ -14,6 +13,6 @@ export interface ChangePasswordResponse {
      * @exclusiveMinimum 0
      */
   expires_in: number;
-  /** 改密成功后的下一步：tenant_selection */
-  next_step: LoginNextStep;
+  /** 改密成功后的下一步：固定为 tenant_selection */
+  next_step: 'tenant_selection';
 }

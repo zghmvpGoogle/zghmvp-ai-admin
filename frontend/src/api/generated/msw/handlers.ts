@@ -19,6 +19,7 @@ export const responseExamples = {
         "fields": [
           {
             "loc": [
+              "body",
               "current_password"
             ],
             "code": "invalid_current_password",

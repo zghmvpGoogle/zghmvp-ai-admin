@@ -1,6 +1,7 @@
 """会话领域接口入参与出参模型。"""
 
 from enum import StrEnum
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
@@ -59,7 +60,7 @@ class ChangePasswordRequest(BaseModel):
 class ChangePasswordResponse(BaseModel):
     access_token: str = Field(description="会话版本号递增后的新短有效期 JWT 访问令牌")
     expires_in: int = Field(gt=0, description="访问令牌有效期（秒）")
-    next_step: LoginNextStep = Field(description="改密成功后的下一步：tenant_selection")
+    next_step: Literal["tenant_selection"] = Field(description="改密成功后的下一步：固定为 tenant_selection")
 
 
 class EnterPlatformResponse(BaseModel):

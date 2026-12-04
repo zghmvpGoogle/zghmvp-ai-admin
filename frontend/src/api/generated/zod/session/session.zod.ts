@@ -122,7 +122,7 @@ export const changePassword200ResponseExpiresInExclusiveMin = 0;
 export const ChangePassword200Response = zod.object({
   "access_token": zod.string().describe('会话版本号递增后的新短有效期 JWT 访问令牌'),
   "expires_in": zod.int().gt(changePassword200ResponseExpiresInExclusiveMin).describe('访问令牌有效期（秒）'),
-  "next_step": zod.enum(['password_change', 'tenant_selection']).describe('改密成功后的下一步：tenant_selection')
+  "next_step": zod.literal("tenant_selection").meta({ title: 'Next Step', description: '改密成功后的下一步：固定为 tenant_selection' })
 })
 
 export const ChangePassword401Response = zod.object({

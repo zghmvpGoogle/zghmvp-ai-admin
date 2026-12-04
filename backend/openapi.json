@@ -280,6 +280,7 @@
                     "fields": [
                       {
                         "loc": [
+                          "body",
                           "current_password"
                         ],
                         "code": "invalid_current_password",
@@ -486,8 +487,10 @@
             "description": "访问令牌有效期（秒）"
           },
           "next_step": {
-            "$ref": "#/components/schemas/LoginNextStep",
-            "description": "改密成功后的下一步：tenant_selection"
+            "type": "string",
+            "const": "tenant_selection",
+            "title": "Next Step",
+            "description": "改密成功后的下一步：固定为 tenant_selection"
           }
         },
         "type": "object",

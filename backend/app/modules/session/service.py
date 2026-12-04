@@ -10,7 +10,7 @@ from typing import Final
 from uuid import UUID, uuid4
 
 from pydantic import JsonValue
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.guard import AuthenticatedSession
@@ -212,12 +212,13 @@ async def login_with_password(
     if check_needs_rehash(initial_password_hash):
         rehashed_password_hash = await hash_password_async(password)
 
-    # 关键并发防线（PR #64 衔接）：在写入新会话前加账号行锁，强制从库刷新并复核密码哈希与状态未被并发改写
+    # 关键并发防线（PR #64 衔接）：在写入新会话前加账号行锁（FOR NO KEY UPDATE，与审计外键 FOR KEY SHARE 相容），
+    # 强制从库刷新并复核密码哈希与状态未被并发改写
     locked_account = (
         await session.execute(
             select(PlatformAccount)
             .where(PlatformAccount.id == account.id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
@@ -415,13 +416,49 @@ def _raise_current_password_invalid() -> None:
         detail={
             "fields": [
                 {
-                    "loc": ["current_password"],
+                    "loc": ["body", "current_password"],
                     "code": "invalid_current_password",
                     "message": "当前密码错误",
                 }
             ]
         },
     )
+
+
+def _extract_validation_fields(
+    exc: AppError,
+    *,
+    loc_prefix: tuple[str, ...] = (),
+) -> list[JsonValue]:
+    """仅提取 VALIDATION_FAILED 中合法非空的 detail.fields；非校验错误原样重抛，契约违背 Fail-Fast 抛错。"""
+    if exc.code is not ErrorCode.VALIDATION_FAILED:
+        raise exc
+    raw_fields = exc.detail.get("fields") if exc.detail is not None else None
+    if not isinstance(raw_fields, list) or not raw_fields:
+        raise RuntimeError("密码规则校验抛出的 VALIDATION_FAILED 缺少非空 detail.fields 列表") from exc
+
+    normalized: list[JsonValue] = []
+    for item in raw_fields:
+        if not isinstance(item, dict):
+            raise RuntimeError("密码规则校验返回的 detail.fields 元素必须是对象") from exc
+        loc = item.get("loc")
+        code = item.get("code")
+        message = item.get("message")
+        if (
+            not isinstance(loc, list)
+            or not loc
+            or not all(isinstance(part, str | int) and not isinstance(part, bool) for part in loc)
+            or not isinstance(code, str)
+            or not code
+            or not isinstance(message, str)
+            or not message
+        ):
+            raise RuntimeError("密码规则校验返回的 detail.fields 元素不符合字段错误契约") from exc
+        prefixed_loc: list[JsonValue] = (
+            list(loc) if loc_prefix and tuple(loc[: len(loc_prefix)]) == loc_prefix else [*loc_prefix, *loc]
+        )
+        normalized.append({"loc": prefixed_loc, "code": code, "message": message})
+    return normalized
 
 
 # 不注册为 AI 工具：修改本人登录密码、撤销其他会话与递增会话版本属于账号安全红线操作，严禁开放给 AI 智能体。
@@ -447,7 +484,7 @@ async def change_current_password(
                 detail={
                     "fields": [
                         {
-                            "loc": [field_name],
+                            "loc": ["body", field_name],
                             "code": "invalid_characters",
                             "message": "密码不能包含非法空字符",
                         }
@@ -474,16 +511,12 @@ async def change_current_password(
             field_name="new_password",
         )
     except AppError as exc:
-        err_fields = exc.detail.get("fields") if exc.detail else None
-        if isinstance(err_fields, list):
-            fields.extend(err_fields)
-        else:
-            fields.append({"loc": ["new_password"], "code": "invalid_password", "message": exc.message})
+        fields.extend(_extract_validation_fields(exc, loc_prefix=("body",)))
 
     if new_password_confirm != new_password:
         fields.append(
             {
-                "loc": ["new_password_confirm"],
+                "loc": ["body", "new_password_confirm"],
                 "code": "password_confirm_mismatch",
                 "message": "两次输入的新密码不一致",
             }
@@ -500,25 +533,39 @@ async def change_current_password(
     # 在行锁之外预计算新密码 Argon2id 哈希，避免在数据库行锁期间拉长锁持有时间
     new_password_hash = await hash_password_async(new_password)
 
-    # 严格按全局锁顺序加行锁：先 PlatformAccount 再 ServerSession，杜绝与登录/重置/退出死锁
+    # 严格按全局锁顺序加行锁：
+    # 1) PlatformAccount 使用 FOR NO KEY UPDATE（与审计表外键 FOR KEY SHARE 完全相容，杜绝与 logout 形成锁环死锁）；
+    # 2) 按 id 确定性顺序先锁齐当前会话及全部活跃兄弟会话，确保全部锁等待结束后再采样 now 复核到期。
     locked_account = (
         await session.execute(
             select(PlatformAccount)
             .where(PlatformAccount.id == auth_session.account_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
-    locked_session_row = (
-        await session.execute(
-            select(ServerSession)
-            .where(ServerSession.id == auth_session.session_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
+    locked_sessions = list(
+        (
+            await session.execute(
+                select(ServerSession)
+                .where(
+                    ServerSession.account_id == auth_session.account_id,
+                    or_(
+                        ServerSession.id == auth_session.session_id,
+                        ServerSession.status == SessionStatus.ACTIVE,
+                    ),
+                )
+                .order_by(ServerSession.id)
+                .with_for_update(key_share=True)
+                .execution_options(populate_existing=True)
+            )
         )
-    ).scalar_one_or_none()
+        .scalars()
+        .all()
+    )
+    locked_session_row = next((item for item in locked_sessions if item.id == auth_session.session_id), None)
 
-    # 拿到全部行锁后再取当前时刻，防止等锁期间跨过会话到期点或发生并发撤销/版本变更
+    # 全部相关会话锁等待结束后再取当前时刻，防止等兄弟锁期间当前会话跨过空闲/绝对到期点仍被提交
     now = datetime.now(UTC)
     locked_session = _assert_locked_session_matches(locked_session_row, auth_session, now=now)
 
@@ -575,7 +622,7 @@ async def change_current_password(
     return ChangePasswordResponse(
         access_token=issued_access.token,
         expires_in=issued_access.expires_in,
-        next_step=LoginNextStep.TENANT_SELECTION,
+        next_step="tenant_selection",
     )
 
 
@@ -587,8 +634,8 @@ async def enter_platform_workspace(
     signing_key: str,
 ) -> EnterPlatformResponse:
     """核对可用平台管理员与已完成改密后，在同一事务内将会话类型设为 platform、递增版本并签发新访问令牌。"""
-    # 锁顺序：PlatformAccount (FOR SHARE) -> PlatformAdmin (FOR SHARE) -> ServerSession (FOR UPDATE)
-    # 与并发禁用平台管理员（PlatformAdmin FOR UPDATE -> ServerSession UPDATE）保持同序且互斥，防止产生僵尸平台会话
+    # 锁顺序：PlatformAccount (FOR SHARE) -> PlatformAdmin (FOR SHARE) -> ServerSession (FOR NO KEY UPDATE)
+    # 与审计外键 FOR KEY SHARE 相容，且与并发禁用平台管理员同序互斥，防止产生僵尸平台会话
     locked_account = (
         await session.execute(
             select(PlatformAccount)
@@ -609,7 +656,7 @@ async def enter_platform_workspace(
         await session.execute(
             select(ServerSession)
             .where(ServerSession.id == auth_session.session_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
@@ -685,19 +732,17 @@ async def logout_current_session(
     if parsed_refresh is None or parsed_refresh.session_id != auth_session.session_id:
         raise AppError(ErrorCode.AUTH_REQUIRED, "缺少或无效的刷新令牌")
 
-    locked_session = (
+    locked_session_row = (
         await session.execute(
             select(ServerSession)
             .where(ServerSession.id == auth_session.session_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     now = datetime.now(UTC)
-    if locked_session is None or now >= locked_session.idle_expires_at or now >= locked_session.absolute_expires_at:
-        raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
-    if locked_session.status is not SessionStatus.ACTIVE:
-        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，请重新登录")
+    # 严格按「过期 -> 撤销 -> 版本号匹配」复核后再校验刷新 Cookie，避免旧版本令牌注销新版本会话
+    locked_session = _assert_locked_session_matches(locked_session_row, auth_session, now=now)
     if not verify_refresh_token_secret(parsed_refresh.secret, locked_session.refresh_token_hash):
         raise AppError(ErrorCode.AUTH_REQUIRED, "缺少或无效的刷新令牌")
 
