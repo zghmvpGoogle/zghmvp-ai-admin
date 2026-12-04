@@ -258,7 +258,14 @@ describe('极客蓝混合品牌主题（brand-light / brand-dark）', () => {
     }
   })
 
-  it('ButtonGroup / ToggleButtonGroup 覆写外侧微圆角且表格 hover 不覆盖 selected / drop-target', () => {
+  it('ButtonGroup / ToggleButtonGroup 覆写外侧微圆角（默认/lg 6px、sm 4px）且表格 hover 不覆盖 selected / drop-target', () => {
+    expect(buttonCss).toContain('.button-group .button,')
+    expect(buttonCss).toContain('.toggle-button-group .toggle-button {')
+    expect(buttonCss).toContain('--button-group-radius: var(--field-radius);')
+    expect(buttonCss).toContain('.button-group .button--sm,')
+    expect(buttonCss).toContain('.toggle-button-group .toggle-button--sm {')
+    expect(buttonCss).toContain('--button-group-radius: var(--radius-sm);')
+    expect(buttonCss).not.toContain('--button-group-radius: var(--radius);')
     expect(buttonCss).toContain('.button-group--horizontal .button:first-child')
     expect(buttonCss).toContain('.button-group--vertical .button:first-child')
     expect(buttonCss).toContain('.button-group--horizontal .button:first-child:last-child')

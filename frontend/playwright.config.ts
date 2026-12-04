@@ -1,8 +1,6 @@
-import { existsSync } from 'node:fs'
+import { defineConfig, devices } from '@playwright/test'
 
-import { chromium, defineConfig, devices } from '@playwright/test'
-
-const useSystemChrome = !process.env.CI && !existsSync(chromium.executablePath())
+const channel = process.env.PLAYWRIGHT_CHANNEL?.trim()
 
 export default defineConfig({
   testDir: './e2e',
@@ -20,7 +18,7 @@ export default defineConfig({
       name: 'chromium',
       use: {
         ...devices['Desktop Chrome'],
-        ...(useSystemChrome ? { channel: 'chrome' as const } : {}),
+        ...(channel ? { channel } : {}),
       },
     },
   ],

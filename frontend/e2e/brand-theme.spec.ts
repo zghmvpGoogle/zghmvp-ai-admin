@@ -10,6 +10,81 @@ interface RadiusCorners {
   bottomLeft: string
 }
 
+interface ShadowLayer {
+  color: string
+  offsetX: number
+  offsetY: number
+  blur: number
+  spread: number
+  inset: boolean
+}
+
+function splitShadowLayers(boxShadow: string): string[] {
+  if (!boxShadow || boxShadow === 'none') return []
+  const layers: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < boxShadow.length; i += 1) {
+    const ch = boxShadow[i]
+    if (ch === '(') depth += 1
+    else if (ch === ')') depth -= 1
+    else if (ch === ',' && depth === 0) {
+      layers.push(boxShadow.slice(start, i).trim())
+      start = i + 1
+    }
+  }
+  const tail = boxShadow.slice(start).trim()
+  if (tail) layers.push(tail)
+  return layers
+}
+
+function parseShadowLayers(boxShadow: string): ShadowLayer[] {
+  const result: ShadowLayer[] = []
+  for (const raw of splitShadowLayers(boxShadow)) {
+    const inset = /\binset\b/.test(raw)
+    const withoutInset = raw.replace(/\binset\b/g, '').trim()
+    const match =
+      /^(.*?\)|#[0-9a-fA-F]+|[a-zA-Z]+)\s+(-?\d+(?:\.\d+)?)px\s+(-?\d+(?:\.\d+)?)px\s+(-?\d+(?:\.\d+)?)px(?:\s+(-?\d+(?:\.\d+)?)px)?$/.exec(
+        withoutInset,
+      )
+    if (!match) continue
+    const [, color, offsetX, offsetY, blur, spread] = match
+    if (!color || !offsetX || !offsetY || !blur) continue
+    result.push({
+      color: color.trim(),
+      offsetX: Number.parseFloat(offsetX),
+      offsetY: Number.parseFloat(offsetY),
+      blur: Number.parseFloat(blur),
+      spread: spread ? Number.parseFloat(spread) : 0,
+      inset,
+    })
+  }
+  return result
+}
+
+function findFocusRingLayer(boxShadow: string, focusColor: string): ShadowLayer | undefined {
+  return parseShadowLayers(boxShadow).find(
+    (layer) =>
+      !layer.inset &&
+      layer.color === focusColor &&
+      layer.offsetX === 0 &&
+      layer.offsetY === 0 &&
+      layer.blur === 0 &&
+      layer.spread >= 2,
+  )
+}
+
+async function resolveComputedColor(page: Page, cssValue: string): Promise<string> {
+  return page.evaluate((value) => {
+    const probe = document.createElement('span')
+    probe.style.color = value
+    document.body.append(probe)
+    const computed = getComputedStyle(probe).color
+    probe.remove()
+    return computed
+  }, cssValue)
+}
+
 async function readCorners(page: Page, testId: string): Promise<RadiusCorners> {
   return page.evaluate((id) => {
     const el = document.querySelector(`[data-testid="${id}"]`)
@@ -24,7 +99,7 @@ async function readCorners(page: Page, testId: string): Promise<RadiusCorners> {
   }, testId)
 }
 
-async function tabToElement(page: Page, testId: string, maxTabs = 25): Promise<void> {
+async function tabToElement(page: Page, testId: string, maxTabs = 40): Promise<void> {
   for (let i = 0; i < maxTabs; i += 1) {
     await page.keyboard.press('Tab')
     const matched = await page.evaluate((id) => document.activeElement?.getAttribute('data-testid') === id, testId)
@@ -186,6 +261,24 @@ test.describe('极客蓝混合品牌主题运行时计算样式与交互回归',
       bottomRight: '4px',
       bottomLeft: '0px',
     })
+    expect(await readCorners(page, 'brand-bg-lg-first')).toEqual({
+      topLeft: '6px',
+      topRight: '0px',
+      bottomRight: '0px',
+      bottomLeft: '6px',
+    })
+    expect(await readCorners(page, 'brand-bg-lg-middle')).toEqual({
+      topLeft: '0px',
+      topRight: '0px',
+      bottomRight: '0px',
+      bottomLeft: '0px',
+    })
+    expect(await readCorners(page, 'brand-bg-lg-last')).toEqual({
+      topLeft: '0px',
+      topRight: '6px',
+      bottomRight: '6px',
+      bottomLeft: '0px',
+    })
     expect(await readCorners(page, 'brand-bg-v-first')).toEqual({
       topLeft: '6px',
       topRight: '6px',
@@ -228,6 +321,18 @@ test.describe('极客蓝混合品牌主题运行时计算样式与交互回归',
       bottomRight: '0px',
       bottomLeft: '4px',
     })
+    expect(await readCorners(page, 'brand-tbg-lg-first')).toEqual({
+      topLeft: '6px',
+      topRight: '0px',
+      bottomRight: '0px',
+      bottomLeft: '6px',
+    })
+    expect(await readCorners(page, 'brand-tbg-lg-last')).toEqual({
+      topLeft: '0px',
+      topRight: '6px',
+      bottomRight: '6px',
+      bottomLeft: '0px',
+    })
     expect(await readCorners(page, 'brand-tbg-detached-first')).toEqual({
       topLeft: '6px',
       topRight: '6px',
@@ -254,23 +359,35 @@ test.describe('极客蓝混合品牌主题运行时计算样式与交互回归',
     const lightNormalHoverBg = await normalCell.evaluate((el) => getComputedStyle(el).backgroundColor)
     expect(lightNormalHoverBg).toBe('oklch(0.9851 0 0)')
 
-    // 4. 键盘 Tab 聚焦焦点环校验（主按钮与输入框均呈现真实可见焦点环）
+    // 4. 键盘 Tab 聚焦焦点环校验（对比聚焦前后差异，精确验证 2px spread + 计算后 --focus 色）
+    const lightFocusColor = await resolveComputedColor(page, 'var(--focus)')
+    const primaryBeforeFocus = await page
+      .getByTestId('brand-primary-button')
+      .evaluate((el) => getComputedStyle(el).boxShadow)
+    const inputBeforeFocus = await page
+      .getByTestId('brand-field-input')
+      .evaluate((el) => getComputedStyle(el).boxShadow)
+
+    // 聚焦前不应匹配任何焦点环（避免把主按钮常驻 0 2px 0 装饰阴影或输入框 0 0 0 0 transparent 误判为焦点环）
+    expect(findFocusRingLayer(primaryBeforeFocus, lightFocusColor)).toBeUndefined()
+    expect(findFocusRingLayer(inputBeforeFocus, lightFocusColor)).toBeUndefined()
+
     await tabToElement(page, 'brand-primary-button')
     const primaryFocusStyle = await page.getByTestId('brand-primary-button').evaluate((el) => {
       const style = getComputedStyle(el)
       return {
         boxShadow: style.boxShadow,
-        outlineStyle: style.outlineStyle,
-        outlineWidth: style.outlineWidth,
         dataFocusVisible: el.getAttribute('data-focus-visible'),
       }
     })
     expect(primaryFocusStyle.dataFocusVisible).toBe('true')
-    const hasVisiblePrimaryRing =
-      (primaryFocusStyle.boxShadow !== 'none' &&
-        !/^0px 0px 0px 0px (transparent|rgba\(0,\s*0,\s*0,\s*0\))$/.test(primaryFocusStyle.boxShadow)) ||
-      (primaryFocusStyle.outlineStyle !== 'none' && primaryFocusStyle.outlineWidth !== '0px')
-    expect(hasVisiblePrimaryRing, `主按钮焦点环丢失: ${JSON.stringify(primaryFocusStyle)}`).toBe(true)
+    expect(primaryFocusStyle.boxShadow).not.toBe(primaryBeforeFocus)
+    const primaryRingLayer = findFocusRingLayer(primaryFocusStyle.boxShadow, lightFocusColor)
+    expect(
+      primaryRingLayer,
+      `主按钮缺少真实 --focus 焦点环: ${primaryFocusStyle.boxShadow} (expected ${lightFocusColor})`,
+    ).toBeDefined()
+    expect(primaryRingLayer?.spread).toBe(4)
 
     await tabToElement(page, 'brand-field-input')
     const inputFocusStyle = await page.getByTestId('brand-field-input').evaluate((el) => {
@@ -280,9 +397,14 @@ test.describe('极客蓝混合品牌主题运行时计算样式与交互回归',
         borderColor: style.borderTopColor,
       }
     })
-    expect(inputFocusStyle.boxShadow).not.toBe('none')
-    expect(inputFocusStyle.boxShadow).not.toMatch(/^0px 0px 0px 0px (transparent|rgba\(0,\s*0,\s*0,\s*0\))$/)
-    expect(inputFocusStyle.borderColor).toBe('oklch(0.5218 0.2301 266.85)')
+    expect(inputFocusStyle.boxShadow).not.toBe(inputBeforeFocus)
+    const inputRingLayer = findFocusRingLayer(inputFocusStyle.boxShadow, lightFocusColor)
+    expect(
+      inputRingLayer,
+      `输入框缺少真实 2px --focus 焦点环: ${inputFocusStyle.boxShadow} (expected ${lightFocusColor})`,
+    ).toBeDefined()
+    expect(inputRingLayer?.spread).toBe(2)
+    expect(inputFocusStyle.borderColor).toBe(lightFocusColor)
 
     // 5. 真实 Portal 弹层在 brand-light 下挂载于 document.body 且样式正确
     await page.getByTestId('brand-popover-trigger').click()

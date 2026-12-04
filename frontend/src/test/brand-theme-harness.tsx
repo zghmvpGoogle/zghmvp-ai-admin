@@ -85,6 +85,18 @@ function BrandThemeHarness() {
                 </Button>
               </ButtonGroup>
 
+              <ButtonGroup size="lg" variant="outline" data-testid="brand-button-group-lg">
+                <Button data-testid="brand-bg-lg-first">大号首项</Button>
+                <Button data-testid="brand-bg-lg-middle">
+                  <ButtonGroup.Separator />
+                  大号中项
+                </Button>
+                <Button data-testid="brand-bg-lg-last">
+                  <ButtonGroup.Separator />
+                  大号尾项
+                </Button>
+              </ButtonGroup>
+
               <ButtonGroup orientation="vertical" variant="outline" data-testid="brand-button-group-vertical">
                 <Button data-testid="brand-bg-v-first">上移</Button>
                 <Button data-testid="brand-bg-v-last">
@@ -125,6 +137,21 @@ function BrandThemeHarness() {
                 <ToggleButton id="s2" data-testid="brand-tbg-sm-last">
                   <ToggleButtonGroup.Separator />
                   明细
+                </ToggleButton>
+              </ToggleButtonGroup>
+
+              <ToggleButtonGroup
+                size="lg"
+                selectionMode="single"
+                defaultSelectedKeys={['l1']}
+                data-testid="brand-toggle-group-lg"
+              >
+                <ToggleButton id="l1" data-testid="brand-tbg-lg-first">
+                  大号切换一
+                </ToggleButton>
+                <ToggleButton id="l2" data-testid="brand-tbg-lg-last">
+                  <ToggleButtonGroup.Separator />
+                  大号切换二
                 </ToggleButton>
               </ToggleButtonGroup>
 

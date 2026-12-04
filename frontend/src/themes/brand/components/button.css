@@ -1,8 +1,7 @@
 /* Button & ToggleButton - 消除胶囊大圆角，对齐 Ant Design 5 标准控件（32px / 6px 圆角） */
 
 .button {
-  --button-radius: var(--field-radius);
-  border-radius: var(--button-radius);
+  border-radius: var(--field-radius);
   height: 2rem;
   padding-inline: 0.75rem;
   font-size: 0.875rem;
@@ -16,17 +15,15 @@
 }
 
 .button--sm {
-  --button-radius: var(--radius-sm);
   height: 1.5rem;
-  border-radius: var(--button-radius);
+  border-radius: var(--radius-sm);
   padding-inline: 0.5rem;
   font-size: 0.75rem;
 }
 
 .button--lg {
-  --button-radius: var(--radius);
   height: 2.5rem;
-  border-radius: var(--button-radius);
+  border-radius: var(--radius);
   padding-inline: 1rem;
   font-size: 0.9375rem;
 }
@@ -83,25 +80,22 @@
 }
 
 .toggle-button {
-  --button-radius: var(--field-radius);
-  border-radius: var(--button-radius);
+  border-radius: var(--field-radius);
   height: 2rem;
   padding-inline: 0.75rem;
   font-size: 0.875rem;
 }
 
 .toggle-button--sm {
-  --button-radius: var(--radius-sm);
   height: 1.5rem;
-  border-radius: var(--button-radius);
+  border-radius: var(--radius-sm);
   padding-inline: 0.5rem;
   font-size: 0.75rem;
 }
 
 .toggle-button--lg {
-  --button-radius: var(--radius);
   height: 2.5rem;
-  border-radius: var(--button-radius);
+  border-radius: var(--radius);
   padding-inline: 1rem;
 }
 
@@ -118,41 +112,51 @@
   width: 2.5rem;
 }
 
-/* ButtonGroup & ToggleButtonGroup - 覆盖 HeroUI 默认 rounded-3xl（24px）外侧圆角，保持内接角为 0 */
+/* ButtonGroup & ToggleButtonGroup - 覆盖 HeroUI 默认 rounded-3xl（24px）外侧圆角，默认/lg 严格保持 6px、sm 4px、内接角 0px */
+.button-group .button,
+.toggle-button-group .toggle-button {
+  --button-group-radius: var(--field-radius);
+}
+
+.button-group .button--sm,
+.toggle-button-group .toggle-button--sm {
+  --button-group-radius: var(--radius-sm);
+}
+
 .button-group--horizontal .button:first-child,
 .toggle-button-group--horizontal .toggle-button:first-child {
-  border-start-start-radius: var(--button-radius, var(--field-radius));
-  border-end-start-radius: var(--button-radius, var(--field-radius));
+  border-start-start-radius: var(--button-group-radius);
+  border-end-start-radius: var(--button-group-radius);
 }
 
 .button-group--horizontal .button:last-child,
 .toggle-button-group--horizontal .toggle-button:last-child {
-  border-start-end-radius: var(--button-radius, var(--field-radius));
-  border-end-end-radius: var(--button-radius, var(--field-radius));
+  border-start-end-radius: var(--button-group-radius);
+  border-end-end-radius: var(--button-group-radius);
 }
 
 .button-group--horizontal .button:first-child:last-child,
 .toggle-button-group--horizontal .toggle-button:first-child:last-child {
-  border-radius: var(--button-radius, var(--field-radius));
+  border-radius: var(--button-group-radius);
 }
 
 .button-group--vertical .button:first-child,
 .toggle-button-group--vertical .toggle-button:first-child {
-  border-start-start-radius: var(--button-radius, var(--field-radius));
-  border-start-end-radius: var(--button-radius, var(--field-radius));
+  border-start-start-radius: var(--button-group-radius);
+  border-start-end-radius: var(--button-group-radius);
 }
 
 .button-group--vertical .button:last-child,
 .toggle-button-group--vertical .toggle-button:last-child {
-  border-end-start-radius: var(--button-radius, var(--field-radius));
-  border-end-end-radius: var(--button-radius, var(--field-radius));
+  border-end-start-radius: var(--button-group-radius);
+  border-end-end-radius: var(--button-group-radius);
 }
 
 .button-group--vertical .button:first-child:last-child,
 .toggle-button-group--vertical .toggle-button:first-child:last-child {
-  border-radius: var(--button-radius, var(--field-radius));
+  border-radius: var(--button-group-radius);
 }
 
 .toggle-button-group--detached .toggle-button {
-  border-radius: var(--button-radius, var(--field-radius));
+  border-radius: var(--button-group-radius);
 }
