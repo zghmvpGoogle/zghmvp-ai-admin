@@ -5,6 +5,11 @@ import pytest
 from app.core.config_registry import (
     CONFIG_REGISTRY,
     PAGE_SIZE_MAX_KEY,
+    PASSWORD_FORBID_SAME_AS_CURRENT_KEY,
+    PASSWORD_FORBID_USERNAME_KEY,
+    PASSWORD_MAX_LENGTH_KEY,
+    PASSWORD_MIN_CHAR_CLASSES_KEY,
+    PASSWORD_MIN_LENGTH_KEY,
     ConfigDeclaration,
     ConfigRegistry,
     ConfigRegistryError,
@@ -27,8 +32,29 @@ def test_page_size_max_is_registered_as_site_wide_limit() -> None:
     assert decl.sensitive is False
     assert decl.stricter_direction is StricterDirection.NONE
     assert get_config_value(PAGE_SIZE_MAX_KEY) == 100
-    assert list_config_declarations() == (decl,)
+    assert decl in list_config_declarations()
     assert CONFIG_REGISTRY.get_value(PAGE_SIZE_MAX_KEY) == 100
+
+
+def test_password_policy_configs_are_registered_with_q7_defaults_and_stricter_directions() -> None:
+    expected = {
+        PASSWORD_MIN_LENGTH_KEY: (ConfigValueType.INT, 10, True, False, StricterDirection.HIGHER),
+        PASSWORD_MAX_LENGTH_KEY: (ConfigValueType.INT, 128, True, False, StricterDirection.LOWER),
+        PASSWORD_MIN_CHAR_CLASSES_KEY: (ConfigValueType.INT, 3, True, False, StricterDirection.HIGHER),
+        PASSWORD_FORBID_USERNAME_KEY: (ConfigValueType.BOOL, True, True, False, StricterDirection.HIGHER),
+        PASSWORD_FORBID_SAME_AS_CURRENT_KEY: (ConfigValueType.BOOL, True, True, False, StricterDirection.HIGHER),
+    }
+    registered_names = {item.name for item in list_config_declarations()}
+    for key, (val_type, default, allow_override, sensitive, direction) in expected.items():
+        decl = get_config_declaration(key)
+        assert decl.description
+        assert decl.value_type is val_type
+        assert decl.default == default
+        assert decl.allow_tenant_override is allow_override
+        assert decl.sensitive is sensitive
+        assert decl.stricter_direction is direction
+        assert get_config_value(key) == default
+        assert key in registered_names
 
 
 def test_reading_unregistered_config_raises_fail_fast() -> None:
