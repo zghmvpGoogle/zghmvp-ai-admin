@@ -1,7 +1,9 @@
 """模块导入方向架构守卫：基于标准库 ast 扫描全包导入边、门面符号访问与表名字符串。"""
 
 import ast
-from dataclasses import dataclass
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
 
 BASE_LAYERS: tuple[str, ...] = (
@@ -253,51 +255,87 @@ def import_violations(edges: list[ImportEdge]) -> list[str]:
     return violations
 
 
+class _ScopeKind(StrEnum):
+    MODULE = "module"
+    FUNCTION = "function"
+    CLASS = "class"
+    COMPREHENSION = "comprehension"
+
+
+@dataclass
+class _ScopeFrame:
+    kind: _ScopeKind
+    bindings: dict[str, bool] = field(default_factory=dict)
+    dotted_dispatch_imported: bool = False
+
+
 class _DispatchFacadeVisitor(ast.NodeVisitor):
-    """按词法作用域追踪 app.tasks.dispatch 导入与直接赋值别名，并避免遮蔽无关局部变量误报。"""
+    """严格遵循 Python 词法作用域模型追踪 app.tasks.dispatch 导入与别名。
+
+    关键不变量：
+    - 类体命名空间（CLASS）仅对当前类体顶层求值的表达式可见，不参与嵌套函数/方法/lambda/推导式/嵌套类的裸名查找；
+    - 推导式最外层 iter 在外围作用域求值，循环目标、ifs、后续 iter 与元素表达式在独立推导式局部作用域求值；
+    - 海象运算符（NamedExpr）按 PEP 572 绑定到最近的外围非推导式作用域。
+    """
 
     def __init__(self, *, module_name: str, is_pkg: bool) -> None:
         self._module_name = module_name
         self._is_pkg = is_pkg
-        # 每层作用域记录：name -> True（指向 app.tasks.dispatch 模块）或 False（被其他绑定遮蔽）
-        self._scopes: list[dict[str, bool]] = [{}]
-        self._dotted_imports: list[bool] = [False]
+        self._frames: list[_ScopeFrame] = [_ScopeFrame(kind=_ScopeKind.MODULE)]
         self.violations: list[str] = []
 
+    def _visible_frames(self) -> Iterator[_ScopeFrame]:
+        yield self._frames[-1]
+        for frame in reversed(self._frames[:-1]):
+            if frame.kind is not _ScopeKind.CLASS:
+                yield frame
+
+    def _non_comprehension_frame(self) -> _ScopeFrame:
+        for frame in reversed(self._frames):
+            if frame.kind is not _ScopeKind.COMPREHENSION:
+                return frame
+        return self._frames[0]
+
     def _is_dispatch_name(self, name: str) -> bool:
-        for scope in reversed(self._scopes):
-            if name in scope:
-                return scope[name]
+        for frame in self._visible_frames():
+            if name in frame.bindings:
+                return frame.bindings[name]
         return False
 
     def _is_app_shadowed(self) -> bool:
-        for scope in reversed(self._scopes):
-            if "app" in scope:
-                return not scope["app"]
+        for frame in self._visible_frames():
+            if "app" in frame.bindings:
+                return not frame.bindings["app"]
         return False
 
     def _is_dispatch_expr(self, node: ast.AST) -> bool:
+        if isinstance(node, ast.NamedExpr):
+            return self._is_dispatch_expr(node.value)
         if isinstance(node, ast.Name):
             return self._is_dispatch_name(node.id)
         if _dotted_expr_name(node) == "app.tasks.dispatch":
-            return any(self._dotted_imports) and not self._is_app_shadowed()
+            return (
+                any(frame.dotted_dispatch_imported for frame in self._visible_frames()) and not self._is_app_shadowed()
+            )
         return False
 
-    def _bind_target(self, target: ast.AST, is_dispatch: bool) -> None:
+    def _bind_target_in_frame(self, frame: _ScopeFrame, target: ast.AST, is_dispatch: bool) -> None:
         if isinstance(target, ast.Name):
-            self._scopes[-1][target.id] = is_dispatch
+            frame.bindings[target.id] = is_dispatch
         elif isinstance(target, (ast.Tuple, ast.List)):
             for elt in target.elts:
-                self._bind_target(elt, False)
+                self._bind_target_in_frame(frame, elt, False)
         elif isinstance(target, ast.Starred):
-            self._bind_target(target.value, False)
+            self._bind_target_in_frame(frame, target.value, False)
+        else:
+            self.visit(target)
 
-    def _bind_assign(self, target: ast.AST, value: ast.AST | None) -> None:
+    def _bind_assign_in_frame(self, frame: _ScopeFrame, target: ast.AST, value: ast.AST | None) -> None:
         if value is None:
-            self._bind_target(target, False)
+            self._bind_target_in_frame(frame, target, False)
             return
         if isinstance(target, ast.Name):
-            self._scopes[-1][target.id] = self._is_dispatch_expr(value)
+            frame.bindings[target.id] = self._is_dispatch_expr(value)
             return
         if (
             isinstance(target, (ast.Tuple, ast.List))
@@ -305,63 +343,60 @@ class _DispatchFacadeVisitor(ast.NodeVisitor):
             and len(target.elts) == len(value.elts)
         ):
             for t_elt, v_elt in zip(target.elts, value.elts, strict=True):
-                self._bind_assign(t_elt, v_elt)
+                self._bind_assign_in_frame(frame, t_elt, v_elt)
             return
-        self._bind_target(target, False)
+        self._bind_target_in_frame(frame, target, False)
 
     def _bind_arguments(self, args: ast.arguments) -> None:
+        bindings = self._frames[-1].bindings
         for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs):
-            self._scopes[-1][arg.arg] = False
+            bindings[arg.arg] = False
         if args.vararg is not None:
-            self._scopes[-1][args.vararg.arg] = False
+            bindings[args.vararg.arg] = False
         if args.kwarg is not None:
-            self._scopes[-1][args.kwarg.arg] = False
+            bindings[args.kwarg.arg] = False
 
     def visit_Import(self, node: ast.Import) -> None:
+        frame = self._frames[-1]
         for alias in node.names:
             if alias.name == "app.tasks.dispatch":
                 if alias.asname is not None:
-                    self._scopes[-1][alias.asname] = True
+                    frame.bindings[alias.asname] = True
                 else:
-                    self._dotted_imports[-1] = True
-                    self._scopes[-1].pop("app", None)
+                    frame.dotted_dispatch_imported = True
+                    frame.bindings.pop("app", None)
             elif alias.asname is not None:
-                self._scopes[-1][alias.asname] = False
+                frame.bindings[alias.asname] = False
             else:
                 top_name = alias.name.split(".", 1)[0]
                 if top_name != "app":
-                    self._scopes[-1][top_name] = False
+                    frame.bindings[top_name] = False
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         base = _resolve_from_base(self._module_name, self._is_pkg, node.level, node.module)
+        bindings = self._frames[-1].bindings
         for alias in node.names:
             if alias.name == "*":
                 continue
             bound = alias.asname or alias.name
-            if base == "app.tasks" and alias.name == "dispatch":
-                self._scopes[-1][bound] = True
-            else:
-                self._scopes[-1][bound] = False
+            bindings[bound] = base == "app.tasks" and alias.name == "dispatch"
 
     def visit_Assign(self, node: ast.Assign) -> None:
         self.visit(node.value)
+        frame = self._frames[-1]
         for target in node.targets:
-            if not isinstance(target, ast.Name):
-                self.visit(target)
-            self._bind_assign(target, node.value)
+            self._bind_assign_in_frame(frame, target, node.value)
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         if node.annotation is not None:
             self.visit(node.annotation)
         if node.value is not None:
             self.visit(node.value)
-        if not isinstance(node.target, ast.Name):
-            self.visit(node.target)
-        self._bind_assign(node.target, node.value)
+        self._bind_assign_in_frame(self._frames[-1], node.target, node.value)
 
     def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
         self.visit(node.value)
-        self._bind_assign(node.target, node.value)
+        self._bind_assign_in_frame(self._non_comprehension_frame(), node.target, node.value)
 
     def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         for decorator in node.decorator_list:
@@ -378,16 +413,14 @@ class _DispatchFacadeVisitor(ast.NodeVisitor):
         if node.returns is not None:
             self.visit(node.returns)
 
-        self._scopes[-1][node.name] = False
-        self._scopes.append({})
-        self._dotted_imports.append(False)
+        self._frames[-1].bindings[node.name] = False
+        self._frames.append(_ScopeFrame(kind=_ScopeKind.FUNCTION))
         try:
             self._bind_arguments(node.args)
             for stmt in node.body:
                 self.visit(stmt)
         finally:
-            self._scopes.pop()
-            self._dotted_imports.pop()
+            self._frames.pop()
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         self._visit_function(node)
@@ -403,53 +436,86 @@ class _DispatchFacadeVisitor(ast.NodeVisitor):
         for keyword in node.keywords:
             self.visit(keyword.value)
 
-        self._scopes[-1][node.name] = False
-        self._scopes.append({})
-        self._dotted_imports.append(False)
+        self._frames[-1].bindings[node.name] = False
+        self._frames.append(_ScopeFrame(kind=_ScopeKind.CLASS))
         try:
             for stmt in node.body:
                 self.visit(stmt)
         finally:
-            self._scopes.pop()
-            self._dotted_imports.pop()
+            self._frames.pop()
 
     def visit_Lambda(self, node: ast.Lambda) -> None:
         for default in (*node.args.defaults, *(d for d in node.args.kw_defaults if d is not None)):
             self.visit(default)
-        self._scopes.append({})
-        self._dotted_imports.append(False)
+        self._frames.append(_ScopeFrame(kind=_ScopeKind.FUNCTION))
         try:
             self._bind_arguments(node.args)
             self.visit(node.body)
         finally:
-            self._scopes.pop()
-            self._dotted_imports.pop()
+            self._frames.pop()
+
+    def _visit_comprehension(
+        self,
+        generators: Sequence[ast.comprehension],
+        body_exprs: Sequence[ast.AST | None],
+    ) -> None:
+        # Python 规范：最外层 generators[0].iter 在外围作用域中求值
+        if generators:
+            self.visit(generators[0].iter)
+        self._frames.append(_ScopeFrame(kind=_ScopeKind.COMPREHENSION))
+        try:
+            comp_frame = self._frames[-1]
+            for idx, gen in enumerate(generators):
+                if idx > 0:
+                    self.visit(gen.iter)
+                self._bind_target_in_frame(comp_frame, gen.target, False)
+                for if_clause in gen.ifs:
+                    self.visit(if_clause)
+            for expr in body_exprs:
+                if expr is not None:
+                    self.visit(expr)
+        finally:
+            self._frames.pop()
+
+    def visit_ListComp(self, node: ast.ListComp) -> None:
+        self._visit_comprehension(node.generators, (node.elt,))
+
+    def visit_SetComp(self, node: ast.SetComp) -> None:
+        self._visit_comprehension(node.generators, (node.elt,))
+
+    def visit_GeneratorExp(self, node: ast.GeneratorExp) -> None:
+        self._visit_comprehension(node.generators, (node.elt,))
+
+    def visit_DictComp(self, node: ast.DictComp) -> None:
+        self._visit_comprehension(node.generators, (node.key, node.value))
 
     def visit_For(self, node: ast.For) -> None:
         self.visit(node.iter)
-        self._bind_target(node.target, False)
+        self._bind_target_in_frame(self._frames[-1], node.target, False)
         for stmt in (*node.body, *node.orelse):
             self.visit(stmt)
 
     def visit_AsyncFor(self, node: ast.AsyncFor) -> None:
         self.visit(node.iter)
-        self._bind_target(node.target, False)
+        self._bind_target_in_frame(self._frames[-1], node.target, False)
         for stmt in (*node.body, *node.orelse):
             self.visit(stmt)
 
     def visit_With(self, node: ast.With) -> None:
+        frame = self._frames[-1]
         for item in node.items:
             self.visit(item.context_expr)
             if item.optional_vars is not None:
-                self._bind_target(item.optional_vars, False)
+                self._bind_target_in_frame(frame, item.optional_vars, False)
         for stmt in node.body:
             self.visit(stmt)
 
     def visit_AsyncWith(self, node: ast.AsyncWith) -> None:
+        frame = self._frames[-1]
         for item in node.items:
             self.visit(item.context_expr)
             if item.optional_vars is not None:
-                self._bind_target(item.optional_vars, False)
+                self._bind_target_in_frame(frame, item.optional_vars, False)
         for stmt in node.body:
             self.visit(stmt)
 
@@ -457,7 +523,7 @@ class _DispatchFacadeVisitor(ast.NodeVisitor):
         if node.type is not None:
             self.visit(node.type)
         if node.name is not None:
-            self._scopes[-1][node.name] = False
+            self._frames[-1].bindings[node.name] = False
         for stmt in node.body:
             self.visit(stmt)
 

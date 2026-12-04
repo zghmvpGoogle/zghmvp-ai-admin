@@ -280,6 +280,74 @@ def test_dispatch_facade_guard_and_scripts_r5_regression(tmp_path: Path) -> None
     assert any("[R5]" in item and "scripts.raw_queue" in item and "procrastinate" in item for item in script_violations)
 
 
+def test_dispatch_facade_guard_matches_python_class_and_comprehension_scoping(tmp_path: Path) -> None:
+    # 正例（不误报）：推导式局部循环变量（含解包、嵌套推导式、集合/字典/生成器）与类体顶层遮蔽均 0 违规
+    valid_root = _write_tree(
+        tmp_path / "valid_scoping",
+        {
+            "__init__.py": "",
+            "modules/__init__.py": "",
+            "modules/alpha/__init__.py": "",
+            "modules/alpha/service.py": (
+                "from app.tasks import dispatch\n"
+                "facade = dispatch\n"
+                "rows = []\n"
+                "pairs = []\n"
+                "a = [facade.value for facade in rows]\n"
+                "b = {facade.value for facade in rows}\n"
+                "c = {facade.key: facade.value for facade in rows}\n"
+                "d = (facade.value for facade in rows)\n"
+                "e = [facade.value for (_k, facade) in pairs]\n"
+                "f = [y for facade in rows for y in facade.items]\n"
+                "g = [[facade.value for facade in row] for row in rows]\n"
+                "class Box:\n"
+                "    facade = None\n"
+                "    top_expr = facade.value\n"
+                "    outer_iter = [x for x in facade.items]\n"
+                "    def method(self, default=facade.value):\n"
+                "        return default\n"
+            ),
+        },
+    )
+    assert collect_dispatch_facade_violations(valid_root, "app") == []
+
+    # 反例（不漏报）：
+    # 1) 类内 facade = None 不能遮蔽方法/lambda/嵌套类/推导式体对模块级 facade 的裸名访问；
+    # 2) 推导式最外层 iter 仍在外围作用域求值；
+    # 3) 推导式循环目标不泄漏到推导式之外；
+    # 4) 推导式内 PEP 572 海象运算符绑定到外围非推导式作用域。
+    invalid_root = _write_tree(
+        tmp_path / "invalid_scoping",
+        {
+            "__init__.py": "",
+            "modules/__init__.py": "",
+            "modules/alpha/__init__.py": "",
+            "modules/alpha/service.py": (
+                "from app.tasks import dispatch\n"
+                "facade = dispatch\n"
+                "rows = []\n"
+                "class C:\n"
+                "    facade = None\n"
+                "    def method(self):\n"
+                "        return facade.RegisteredTask\n"
+                "    lam = lambda: facade.RegisteredTask\n"
+                "    comp_body = [facade.RegisteredTask for _ in range(1)]\n"
+                "    class Inner:\n"
+                "        leaked = facade.RegisteredTask\n"
+                "bad_iter = [x for x in facade.RegisteredTask]\n"
+                "ok_comp = [facade.value for facade in rows]\n"
+                "after_comp = facade.RegisteredTask\n"
+                "walrus_comp = [x for x in rows if (alias_w := facade)]\n"
+                "after_walrus = alias_w.RegisteredTask\n"
+            ),
+        },
+    )
+    violations = collect_dispatch_facade_violations(invalid_root, "app")
+    # 应捕获全部 7 处非公开属性 RegisteredTask 访问，且绝不误报 ok_comp 里的 facade.value
+    assert sum("[R6]" in item and "RegisteredTask" in item for item in violations) == 7
+    assert not any("value" in item for item in violations)
+
+
 def test_table_name_literal_guard_catches_raw_sql_outside_allowed_paths(tmp_path: Path) -> None:
     app_root = _write_tree(
         tmp_path,
