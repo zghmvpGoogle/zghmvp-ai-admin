@@ -16,7 +16,16 @@ from app.main import app
 from tests.architecture.route_rules import route_violations
 
 # 安全网白名单：只随签定契约变更，不得为通过测试而放宽
-PUBLIC_OR_LIMITED_OPERATIONS = frozenset({"getHealth", "login", "getCurrentSession", "logout"})
+PUBLIC_OR_LIMITED_OPERATIONS = frozenset(
+    {
+        "getHealth",
+        "login",
+        "getCurrentSession",
+        "changePassword",
+        "enterPlatform",
+        "logout",
+    }
+)
 
 
 class _SampleOut(BaseModel):

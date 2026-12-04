@@ -14,10 +14,19 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import app.auth.guard as auth_guard
 import app.modules.session.service as session_service
 from app.auth.guard import CurrentSessionDep, enforce_route_policy
+from app.auth.permissions import (
+    PLATFORM_ADMIN_FORCE_LOGOUT,
+    PLATFORM_ADMIN_READ,
+    PLATFORM_ADMIN_RESET_PASSWORD,
+    PLATFORM_ADMIN_UPDATE_STATUS,
+    PlatformSubject,
+)
 from app.auth.routes import RouteCategory, route_policy
 from app.core.errors import ErrorCode, ErrorResponse
+from app.core.request_id import REQUEST_ID_HEADER
 from app.core.security import hash_password
 from app.core.settings import Settings
 from app.core.tokens import (
@@ -1038,3 +1047,834 @@ def test_openapi_declares_accurate_session_auth_schemes_and_required_credentials
     assert csrf_param["schema"]["enum"] == [CSRF_HEADER_VALUE]
     cookie_param = params[("cookie", REFRESH_COOKIE_NAME)]
     assert cookie_param["required"] is True
+
+    change_pw_op = schema["paths"]["/api/v1/session/password"]["post"]
+    assert change_pw_op["operationId"] == "changePassword"
+    assert change_pw_op["x-route-category"] == "limited"
+    assert change_pw_op["security"] == [{"BearerAuth": []}]
+
+    enter_platform_op = schema["paths"]["/api/v1/session/platform"]["post"]
+    assert enter_platform_op["operationId"] == "enterPlatform"
+    assert enter_platform_op["x-route-category"] == "limited"
+    assert enter_platform_op["security"] == [{"BearerAuth": []}]
+
+
+def _create_plain_account(
+    platform_db_url: str,
+    prefix: str,
+    *,
+    raw_password: str = "Plain#User2026!",
+    password_change_required: bool = False,
+) -> tuple[UUID, str, str]:
+    suffix = uuid4().hex[:8]
+    username = f"{prefix}_{suffix}"
+    email = f"{prefix}_{suffix}@example.com"
+
+    async def _insert(session: AsyncSession) -> UUID:
+        account = PlatformAccount(
+            username=username,
+            display_name=f"普通账号_{suffix}",
+            email=email,
+            password_hash=hash_password(raw_password),
+            password_change_required=password_change_required,
+        )
+        session.add(account)
+        await session.commit()
+        return account.id
+
+    account_id = _run_db(platform_db_url, _insert)
+    return account_id, username, raw_password
+
+
+def test_change_password_and_enter_platform_full_flow_with_session_isolation_and_audits(
+    https_client: TestClient,
+    platform_db_url: str,
+    test_settings: Settings,
+) -> None:
+    """完整主链路：初始登录 -> 未改密进平台被拒 -> 改密成功(撤销其他会话/旧令牌失效) -> 进入平台 -> 菜单与 4 权限码。"""
+    created = _create_admin(platform_db_url, "t7_flow")
+    initial_password = created.initial_password.get_secret_value()
+    new_password = "NewStrong#Pass2026!"
+    other_admin = _create_admin(platform_db_url, "t7_other")
+    other_password = other_admin.initial_password.get_secret_value()
+
+    # 1) 浏览器 A 初始密码登录 -> next_step=password_change
+    login_a = https_client.post(
+        "/api/v1/session/login",
+        json={"login": created.username, "password": initial_password},
+    )
+    assert login_a.status_code == 200
+    assert login_a.json()["next_step"] == "password_change"
+    token_a1 = login_a.json()["access_token"]
+    refresh_a = https_client.cookies.get(REFRESH_COOKIE_NAME, path="/api/v1/session")
+    assert refresh_a is not None
+    claims_a1 = jwt.decode(
+        token_a1,
+        test_settings.token_signing_key.get_secret_value(),
+        algorithms=[ACCESS_TOKEN_ALGORITHM],
+    )
+    session_a_id = UUID(claims_a1["sid"])
+    assert claims_a1["sv"] == 1
+
+    # 2) 同账号在浏览器 B 建立第二条会话，另一账号在浏览器 C 建立会话
+    with (
+        TestClient(create_app(settings=test_settings), base_url="https://testserver") as client_b,
+        TestClient(create_app(settings=test_settings), base_url="https://testserver") as client_c,
+    ):
+        login_b = client_b.post(
+            "/api/v1/session/login",
+            json={"login": created.username, "password": initial_password},
+        )
+        assert login_b.status_code == 200
+        token_b1 = login_b.json()["access_token"]
+        refresh_b = client_b.cookies.get(REFRESH_COOKIE_NAME, path="/api/v1/session")
+        assert refresh_b is not None
+        session_b_id = UUID(
+            jwt.decode(
+                token_b1,
+                test_settings.token_signing_key.get_secret_value(),
+                algorithms=[ACCESS_TOKEN_ALGORITHM],
+            )["sid"]
+        )
+        assert session_b_id != session_a_id
+
+        login_c = client_c.post(
+            "/api/v1/session/login",
+            json={"login": other_admin.username, "password": other_password},
+        )
+        assert login_c.status_code == 200
+        token_c1 = login_c.json()["access_token"]
+
+        # 3) 未改密调用 enterPlatform -> 403 PASSWORD_CHANGE_REQUIRED
+        resp_enter_before = https_client.post(
+            "/api/v1/session/platform",
+            headers={"Authorization": f"Bearer {token_a1}"},
+        )
+        assert resp_enter_before.status_code == 403
+        assert resp_enter_before.json()["code"] == ErrorCode.PASSWORD_CHANGE_REQUIRED
+
+        # 4) 修改本人密码成功 -> 200 + 新访问令牌(sv=2) + next_step=tenant_selection
+        req_id_pw = f"req-pw-{uuid4().hex[:8]}"
+        resp_pw = https_client.post(
+            "/api/v1/session/password",
+            json={
+                "current_password": initial_password,
+                "new_password": new_password,
+                "new_password_confirm": new_password,
+            },
+            headers={"Authorization": f"Bearer {token_a1}", REQUEST_ID_HEADER: req_id_pw},
+        )
+        assert resp_pw.status_code == 200
+        pw_body = resp_pw.json()
+        assert pw_body["expires_in"] == 900
+        assert pw_body["next_step"] == "tenant_selection"
+        token_a2 = pw_body["access_token"]
+        claims_a2 = jwt.decode(
+            token_a2,
+            test_settings.token_signing_key.get_secret_value(),
+            algorithms=[ACCESS_TOKEN_ALGORITHM],
+        )
+        assert UUID(claims_a2["sid"]) == session_a_id
+        assert claims_a2["sv"] == 2
+
+        # 5) 改密后会话状态核验：
+        #    - 旧版本访问令牌 A1 -> 401 AUTH_SESSION_STALE
+        #    - 同账号另一会话令牌 B1 -> 401 AUTH_SESSION_REVOKED
+        #    - 其他账号令牌 C1 -> 200 不受影响
+        #    - 新令牌 A2 -> 200 且 password_change_required=False, pending_tenant 下菜单与权限码为空
+        resp_a1_me = https_client.get("/api/v1/session/me", headers={"Authorization": f"Bearer {token_a1}"})
+        assert resp_a1_me.status_code == 401
+        assert resp_a1_me.json()["code"] == ErrorCode.AUTH_SESSION_STALE
+
+        resp_b1_me = client_b.get("/api/v1/session/me", headers={"Authorization": f"Bearer {token_b1}"})
+        assert resp_b1_me.status_code == 401
+        assert resp_b1_me.json()["code"] == ErrorCode.AUTH_SESSION_REVOKED
+
+        resp_c1_me = client_c.get("/api/v1/session/me", headers={"Authorization": f"Bearer {token_c1}"})
+        assert resp_c1_me.status_code == 200
+
+        resp_a2_me = https_client.get("/api/v1/session/me", headers={"Authorization": f"Bearer {token_a2}"})
+        assert resp_a2_me.status_code == 200
+        assert resp_a2_me.json() == {
+            "session_type": "pending_tenant",
+            "session_version": 2,
+            "password_change_required": False,
+            "can_enter_platform": True,
+            "account": {
+                "account_id": str(created.account_id),
+                "username": created.username,
+                "display_name": created.display_name,
+                "email": created.email,
+            },
+            "menus": [],
+            "permissions": [],
+        }
+
+        # 校验数据库：password_changed_at 已记录，会话 B 撤销原因为 password_changed
+        async def _inspect_after_pw(session: AsyncSession) -> tuple[PlatformAccount | None, ServerSession | None]:
+            return (
+                await session.get(PlatformAccount, created.account_id),
+                await session.get(ServerSession, session_b_id),
+            )
+
+        db_account, db_session_b = _run_db(platform_db_url, _inspect_after_pw)
+        assert db_account is not None
+        assert db_account.password_change_required is False
+        assert db_account.password_changed_at is not None
+        assert db_session_b is not None
+        assert db_session_b.status is SessionStatus.REVOKED
+        assert db_session_b.revoked_reason == "password_changed"
+        assert db_session_b.revoked_at is not None
+
+        # 用旧密码重新登录被拒，用新密码登录成功且 next_step=tenant_selection（不带 A 的 cookie）
+        with TestClient(create_app(settings=test_settings), base_url="https://testserver") as fresh_client:
+            bad_login = fresh_client.post(
+                "/api/v1/session/login",
+                json={"login": created.username, "password": initial_password},
+            )
+            assert bad_login.status_code == 401
+            assert bad_login.json()["code"] == ErrorCode.AUTH_INVALID_CREDENTIALS
+
+            good_login = fresh_client.post(
+                "/api/v1/session/login",
+                json={"login": created.username, "password": new_password},
+            )
+            assert good_login.status_code == 200
+            assert good_login.json()["next_step"] == "tenant_selection"
+
+        # 6) 改密后调用 enterPlatform -> 200 + 新访问令牌(sv=3)
+        req_id_enter = f"req-enter-{uuid4().hex[:8]}"
+        resp_enter = https_client.post(
+            "/api/v1/session/platform",
+            headers={"Authorization": f"Bearer {token_a2}", REQUEST_ID_HEADER: req_id_enter},
+        )
+        assert resp_enter.status_code == 200
+        enter_body = resp_enter.json()
+        assert enter_body["expires_in"] == 900
+        token_a3 = enter_body["access_token"]
+        claims_a3 = jwt.decode(
+            token_a3,
+            test_settings.token_signing_key.get_secret_value(),
+            algorithms=[ACCESS_TOKEN_ALGORITHM],
+        )
+        assert UUID(claims_a3["sid"]) == session_a_id
+        assert claims_a3["sv"] == 3
+
+        # 进入前的访问令牌 A2 立即失效 -> 401 AUTH_SESSION_STALE
+        resp_a2_stale = https_client.get("/api/v1/session/me", headers={"Authorization": f"Bearer {token_a2}"})
+        assert resp_a2_stale.status_code == 401
+        assert resp_a2_stale.json()["code"] == ErrorCode.AUTH_SESSION_STALE
+
+        # 新令牌 A3 调用 getCurrentSession 返回 platform、平台菜单“平台管理员”和 4 个稳定排序的平台权限码
+        resp_a3_me = https_client.get("/api/v1/session/me", headers={"Authorization": f"Bearer {token_a3}"})
+        assert resp_a3_me.status_code == 200
+        assert resp_a3_me.json() == {
+            "session_type": "platform",
+            "session_version": 3,
+            "password_change_required": False,
+            "can_enter_platform": True,
+            "account": {
+                "account_id": str(created.account_id),
+                "username": created.username,
+                "display_name": created.display_name,
+                "email": created.email,
+            },
+            "menus": [
+                {
+                    "key": "platform.admins",
+                    "title": "平台管理员",
+                    "path": "/platform/admins",
+                }
+            ],
+            "permissions": sorted(
+                [
+                    PLATFORM_ADMIN_READ,
+                    PLATFORM_ADMIN_RESET_PASSWORD,
+                    PLATFORM_ADMIN_FORCE_LOGOUT,
+                    PLATFORM_ADMIN_UPDATE_STATUS,
+                ]
+            ),
+        }
+
+    # 7) 审计表全量断言：两条动作齐全、字段合规，且全表不含任何密码或令牌明文
+    async def _fetch_all_audits(session: AsyncSession) -> list[PlatformAuditLog]:
+        return list((await session.execute(select(PlatformAuditLog))).scalars().all())
+
+    all_audits = _run_db(platform_db_url, _fetch_all_audits)
+    pw_audit = next(
+        (
+            row
+            for row in all_audits
+            if row.action == AuditAction.SESSION_PASSWORD_CHANGED.value
+            and row.actor_account_id == created.account_id
+            and row.target_id == str(session_a_id)
+        ),
+        None,
+    )
+    assert pw_audit is not None
+    assert pw_audit.outcome is AuditOutcome.ALLOWED
+    assert pw_audit.request_id == req_id_pw
+    assert pw_audit.client_ip == "testclient"
+    assert pw_audit.detail == {
+        "session_id": str(session_a_id),
+        "new_session_version": 2,
+        "revoked_other_session_count": 1,
+        "was_forced_change": True,
+    }
+
+    enter_audit = next(
+        (
+            row
+            for row in all_audits
+            if row.action == AuditAction.SESSION_PLATFORM_ENTERED.value
+            and row.actor_account_id == created.account_id
+            and row.target_id == str(session_a_id)
+        ),
+        None,
+    )
+    assert enter_audit is not None
+    assert enter_audit.outcome is AuditOutcome.ALLOWED
+    assert enter_audit.request_id == req_id_enter
+    assert enter_audit.client_ip == "testclient"
+    assert enter_audit.detail == {
+        "session_id": str(session_a_id),
+        "new_session_version": 3,
+    }
+
+    dumped = json.dumps(
+        [
+            {
+                "actor_description": row.actor_description,
+                "action": row.action,
+                "target_type": row.target_type,
+                "target_id": row.target_id,
+                "denied_reason": row.denied_reason,
+                "reason": row.reason,
+                "detail": row.detail,
+            }
+            for row in all_audits
+        ],
+        ensure_ascii=False,
+    )
+    for secret in (
+        initial_password,
+        new_password,
+        other_password,
+        token_a1,
+        token_a2,
+        token_a3,
+        token_b1,
+        refresh_a,
+        refresh_b,
+    ):
+        assert secret not in dumped
+
+
+def test_change_password_validation_errors_pinpoint_exact_fields_without_leaking_secrets(
+    https_client: TestClient,
+    platform_db_url: str,
+) -> None:
+    """三类改密校验错误各自精准定位 current_password / new_password / new_password_confirm，且不泄露密码原文。"""
+    created = _create_admin(platform_db_url, "pw_val")
+    current_password = created.initial_password.get_secret_value()
+
+    login_resp = https_client.post(
+        "/api/v1/session/login",
+        json={"login": created.username, "password": current_password},
+    )
+    assert login_resp.status_code == 200
+    token = login_resp.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1) 当前密码错误（即使同时提交与真实密码相同的新密码，也不能在验密前泄露是否与当前密码相同）
+    wrong_current = "Wrong#Current2026!"
+    resp_wrong_cur = https_client.post(
+        "/api/v1/session/password",
+        json={
+            "current_password": wrong_current,
+            "new_password": current_password,
+            "new_password_confirm": current_password,
+        },
+        headers=headers,
+    )
+    assert resp_wrong_cur.status_code == 422
+    parsed_cur = ErrorResponse.model_validate(resp_wrong_cur.json())
+    assert parsed_cur.code is ErrorCode.VALIDATION_FAILED
+    assert parsed_cur.detail is not None
+    cur_fields = parsed_cur.detail["fields"]
+    assert isinstance(cur_fields, list)
+    assert len(cur_fields) == 1
+    assert isinstance(cur_fields[0], dict)
+    assert cur_fields[0]["loc"] == ["current_password"]
+    assert cur_fields[0]["code"] == "invalid_current_password"
+    assert wrong_current not in resp_wrong_cur.text
+    assert current_password not in resp_wrong_cur.text
+
+    # 2) 新密码违反密码规则（过短 / 过长 / 字符类别不足 / 含用户名 / 与当前密码相同） -> 全部定位到 new_password
+    bad_new_cases = [
+        ("Short1!a", "password_too_short"),
+        ("A" * 127 + "a1", "password_too_long"),
+        ("abcdefgh1234", "password_char_classes_insufficient"),
+        (f"Prefix{created.username.upper()}#99", "password_contains_username"),
+        (current_password, "password_same_as_current"),
+    ]
+    for bad_new, expected_code in bad_new_cases:
+        resp_bad_new = https_client.post(
+            "/api/v1/session/password",
+            json={
+                "current_password": current_password,
+                "new_password": bad_new,
+                "new_password_confirm": bad_new,
+            },
+            headers=headers,
+        )
+        assert resp_bad_new.status_code == 422
+        parsed_new = ErrorResponse.model_validate(resp_bad_new.json())
+        assert parsed_new.code is ErrorCode.VALIDATION_FAILED
+        assert parsed_new.detail is not None
+        new_fields = parsed_new.detail["fields"]
+        assert isinstance(new_fields, list)
+        assert any(
+            isinstance(item, dict) and item.get("loc") == ["new_password"] and item.get("code") == expected_code
+            for item in new_fields
+        )
+        assert bad_new not in resp_bad_new.text
+        assert current_password not in resp_bad_new.text
+
+    # 3) 确认新密码不一致 -> 精准定位到 new_password_confirm
+    valid_new = "ValidNew#Pass2026!"
+    mismatch_confirm = "Mismatch#Pass2026!"
+    resp_mismatch = https_client.post(
+        "/api/v1/session/password",
+        json={
+            "current_password": current_password,
+            "new_password": valid_new,
+            "new_password_confirm": mismatch_confirm,
+        },
+        headers=headers,
+    )
+    assert resp_mismatch.status_code == 422
+    parsed_confirm = ErrorResponse.model_validate(resp_mismatch.json())
+    assert parsed_confirm.code is ErrorCode.VALIDATION_FAILED
+    assert parsed_confirm.detail is not None
+    confirm_fields = parsed_confirm.detail["fields"]
+    assert isinstance(confirm_fields, list)
+    assert len(confirm_fields) == 1
+    assert isinstance(confirm_fields[0], dict)
+    assert confirm_fields[0]["loc"] == ["new_password_confirm"]
+    assert confirm_fields[0]["code"] == "password_confirm_mismatch"
+    assert valid_new not in resp_mismatch.text
+    assert mismatch_confirm not in resp_mismatch.text
+
+    # 4) 含 NUL 字符 -> 422 VALIDATION_FAILED
+    resp_nul = https_client.post(
+        "/api/v1/session/password",
+        json={
+            "current_password": current_password,
+            "new_password": "Valid\x00#Pass2026!",
+            "new_password_confirm": "Valid\x00#Pass2026!",
+        },
+        headers=headers,
+    )
+    assert resp_nul.status_code == 422
+    assert resp_nul.json()["code"] == ErrorCode.VALIDATION_FAILED
+
+
+def test_enter_platform_denies_non_admin_and_disabled_admin_and_me_stays_consistent(
+    https_client: TestClient,
+    platform_db_url: str,
+) -> None:
+    """非管理员与禁用管理员调用 enterPlatform 得 403 PERMISSION_DENIED 并记拒绝审计；禁用后 me 一致拒绝。"""
+    # 1) 无 PlatformAdmin 记录的普通平台账号
+    plain_id, plain_username, plain_password = _create_plain_account(platform_db_url, "plain_user")
+    login_plain = https_client.post(
+        "/api/v1/session/login",
+        json={"login": plain_username, "password": plain_password},
+    )
+    assert login_plain.status_code == 200
+    token_plain = login_plain.json()["access_token"]
+
+    me_plain = https_client.get("/api/v1/session/me", headers={"Authorization": f"Bearer {token_plain}"})
+    assert me_plain.status_code == 200
+    assert me_plain.json()["can_enter_platform"] is False
+    assert me_plain.json()["menus"] == []
+    assert me_plain.json()["permissions"] == []
+
+    enter_plain = https_client.post("/api/v1/session/platform", headers={"Authorization": f"Bearer {token_plain}"})
+    assert enter_plain.status_code == 403
+    assert enter_plain.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+    # 2) 被禁用的平台管理员（已完成改密）
+    created = _create_admin(platform_db_url, "disabled_admin")
+    raw_password = created.initial_password.get_secret_value()
+
+    async def _clear_pw_and_disable(session: AsyncSession) -> None:
+        await session.execute(
+            update(PlatformAccount)
+            .where(PlatformAccount.id == created.account_id)
+            .values(password_change_required=False)
+        )
+        await session.execute(
+            update(PlatformAdmin)
+            .where(PlatformAdmin.account_id == created.account_id)
+            .values(status=PlatformAdminStatus.DISABLED)
+        )
+        await session.commit()
+
+    _run_db(platform_db_url, _clear_pw_and_disable)
+
+    login_disabled = https_client.post(
+        "/api/v1/session/login",
+        json={"login": created.username, "password": raw_password},
+    )
+    assert login_disabled.status_code == 200
+    token_disabled = login_disabled.json()["access_token"]
+
+    enter_disabled = https_client.post(
+        "/api/v1/session/platform",
+        headers={"Authorization": f"Bearer {token_disabled}"},
+    )
+    assert enter_disabled.status_code == 403
+    assert enter_disabled.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+    # 核对两条拒绝审计已落库
+    async def _fetch_denied_enter_audits(session: AsyncSession) -> list[PlatformAuditLog]:
+        rows = (
+            (
+                await session.execute(
+                    select(PlatformAuditLog).where(
+                        PlatformAuditLog.action == AuditAction.SESSION_PLATFORM_ENTERED.value,
+                        PlatformAuditLog.outcome == AuditOutcome.DENIED,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return list(rows)
+
+    denied_audits = _run_db(platform_db_url, _fetch_denied_enter_audits)
+    assert any(row.actor_account_id == plain_id and row.denied_reason == "not_platform_admin" for row in denied_audits)
+    assert any(
+        row.actor_account_id == created.account_id and row.denied_reason == "platform_admin_disabled"
+        for row in denied_audits
+    )
+
+    # 3) 边界一致性：已进入 platform 会话后若后台禁用管理员（未吊销会话行），getCurrentSession 返回 AUTH_SESSION_REVOKED
+    active_admin = _create_admin(platform_db_url, "me_boundary")
+    active_pw = active_admin.initial_password.get_secret_value()
+    login_active = https_client.post(
+        "/api/v1/session/login",
+        json={"login": active_admin.username, "password": active_pw},
+    )
+    token_1 = login_active.json()["access_token"]
+    pw_resp = https_client.post(
+        "/api/v1/session/password",
+        json={
+            "current_password": active_pw,
+            "new_password": "Boundary#NewPass2026!",
+            "new_password_confirm": "Boundary#NewPass2026!",
+        },
+        headers={"Authorization": f"Bearer {token_1}"},
+    )
+    assert pw_resp.status_code == 200
+    enter_resp = https_client.post(
+        "/api/v1/session/platform",
+        headers={"Authorization": f"Bearer {pw_resp.json()['access_token']}"},
+    )
+    assert enter_resp.status_code == 200
+    platform_token = enter_resp.json()["access_token"]
+
+    async def _disable_only(session: AsyncSession) -> None:
+        await session.execute(
+            update(PlatformAdmin)
+            .where(PlatformAdmin.account_id == active_admin.account_id)
+            .values(status=PlatformAdminStatus.DISABLED)
+        )
+        await session.commit()
+
+    _run_db(platform_db_url, _disable_only)
+
+    me_revoked = https_client.get("/api/v1/session/me", headers={"Authorization": f"Bearer {platform_token}"})
+    assert me_revoked.status_code == 401
+    assert me_revoked.json()["code"] == ErrorCode.AUTH_SESSION_REVOKED
+
+
+def test_platform_route_guard_enforces_steps_5_and_6_including_permission_denied(
+    platform_db_url: str,
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """验证平台类路由守卫完整核对顺序（第 4–6 步）：需改密 -> 待选租户 -> 禁用管理员 -> 无权限码 -> 放行。"""
+    created = _create_admin(platform_db_url, "plat_guard")
+    initial_pw = created.initial_password.get_secret_value()
+    new_pw = "GuardStrong#Pass2026!"
+
+    probe_app = create_app(settings=test_settings)
+    probe_router = APIRouter(prefix="/api/v1", dependencies=[Depends(enforce_route_policy)])
+
+    @probe_router.get(
+        "/platform/probe-admins",
+        operation_id="probePlatformAdmins",
+        openapi_extra=route_policy(RouteCategory.PLATFORM, PLATFORM_ADMIN_READ),
+    )
+    async def probe_platform_admins(auth_session: CurrentSessionDep) -> dict[str, str]:
+        return {"account_id": str(auth_session.account_id)}
+
+    @probe_router.post(
+        "/platform/probe-update-status",
+        operation_id="probePlatformUpdateStatus",
+        openapi_extra=route_policy(RouteCategory.PLATFORM, PLATFORM_ADMIN_UPDATE_STATUS),
+    )
+    async def probe_platform_update(auth_session: CurrentSessionDep) -> dict[str, str]:
+        return {"account_id": str(auth_session.account_id)}
+
+    probe_app.include_router(probe_router)
+
+    with TestClient(probe_app, base_url="https://testserver") as client:
+        # 1) 初始密码登录（pending_tenant + password_change_required=True） -> 第 4 步返回 PASSWORD_CHANGE_REQUIRED
+        login_resp = client.post(
+            "/api/v1/session/login",
+            json={"login": created.username, "password": initial_pw},
+        )
+        assert login_resp.status_code == 200
+        token_1 = login_resp.json()["access_token"]
+
+        resp_pw_req = client.get("/api/v1/platform/probe-admins", headers={"Authorization": f"Bearer {token_1}"})
+        assert resp_pw_req.status_code == 403
+        assert resp_pw_req.json()["code"] == ErrorCode.PASSWORD_CHANGE_REQUIRED
+
+        # 2) 完成改密后仍为 pending_tenant -> 第 5 步返回 TENANT_SELECTION_REQUIRED
+        pw_resp = client.post(
+            "/api/v1/session/password",
+            json={"current_password": initial_pw, "new_password": new_pw, "new_password_confirm": new_pw},
+            headers={"Authorization": f"Bearer {token_1}"},
+        )
+        assert pw_resp.status_code == 200
+        token_2 = pw_resp.json()["access_token"]
+
+        resp_need_enter = client.get("/api/v1/platform/probe-admins", headers={"Authorization": f"Bearer {token_2}"})
+        assert resp_need_enter.status_code == 403
+        assert resp_need_enter.json()["code"] == ErrorCode.TENANT_SELECTION_REQUIRED
+
+        # 3) 进入平台管理后 -> 第 5–6 步通过，返回 200
+        enter_resp = client.post("/api/v1/session/platform", headers={"Authorization": f"Bearer {token_2}"})
+        assert enter_resp.status_code == 200
+        token_3 = enter_resp.json()["access_token"]
+
+        resp_ok = client.get("/api/v1/platform/probe-admins", headers={"Authorization": f"Bearer {token_3}"})
+        assert resp_ok.status_code == 200
+        assert resp_ok.json() == {"account_id": str(created.account_id)}
+
+        # 4) 第 6 步统一权限判定：不持有目标权限码的主体 -> 403 PERMISSION_DENIED
+        monkeypatch.setattr(
+            auth_guard,
+            "resolve_platform_subject",
+            lambda account_id, *, is_active_platform_admin: PlatformSubject(
+                account_id=account_id,
+                is_active_platform_admin=is_active_platform_admin,
+                permissions=frozenset({PLATFORM_ADMIN_READ}),
+            ),
+        )
+        assert (
+            client.get("/api/v1/platform/probe-admins", headers={"Authorization": f"Bearer {token_3}"}).status_code
+            == 200
+        )
+        resp_denied = client.post(
+            "/api/v1/platform/probe-update-status",
+            headers={"Authorization": f"Bearer {token_3}"},
+        )
+        assert resp_denied.status_code == 403
+        assert resp_denied.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+        # 5) 平台管理员被禁用 -> 第 5 步返回 401 AUTH_SESSION_REVOKED
+        async def _disable_admin(session: AsyncSession) -> None:
+            await session.execute(
+                update(PlatformAdmin)
+                .where(PlatformAdmin.account_id == created.account_id)
+                .values(status=PlatformAdminStatus.DISABLED)
+            )
+            await session.commit()
+
+        _run_db(platform_db_url, _disable_admin)
+        resp_revoked = client.get("/api/v1/platform/probe-admins", headers={"Authorization": f"Bearer {token_3}"})
+        assert resp_revoked.status_code == 401
+        assert resp_revoked.json()["code"] == ErrorCode.AUTH_SESSION_REVOKED
+
+
+def test_change_password_and_enter_platform_recheck_expiry_after_row_lock(
+    https_client: TestClient,
+    platform_db_url: str,
+    test_settings: Settings,
+) -> None:
+    """并发锁后时序回归：等 ServerSession 行锁期间跨过空闲到期点，拿锁后按最新时刻拒绝，不改写密码或会话类型。"""
+
+    def _run_expiry_under_lock(action: str) -> None:
+        created = _create_admin(platform_db_url, f"lock_{action}")
+        raw_pw = created.initial_password.get_secret_value()
+        if action == "enter":
+
+            async def _clear_pw(session: AsyncSession) -> None:
+                await session.execute(
+                    update(PlatformAccount)
+                    .where(PlatformAccount.id == created.account_id)
+                    .values(password_change_required=False)
+                )
+                await session.commit()
+
+            _run_db(platform_db_url, _clear_pw)
+
+        login_resp = https_client.post(
+            "/api/v1/session/login",
+            json={"login": created.username, "password": raw_pw},
+        )
+        assert login_resp.status_code == 200
+        token = login_resp.json()["access_token"]
+        session_id = UUID(
+            jwt.decode(
+                token,
+                test_settings.token_signing_key.get_secret_value(),
+                algorithms=[ACCESS_TOKEN_ALGORITHM],
+            )["sid"]
+        )
+
+        lock_acquired = threading.Event()
+        holder_error: list[Exception] = []
+
+        async def _set_near_expiry(session: AsyncSession) -> datetime:
+            expires_at = datetime.now(UTC) + timedelta(milliseconds=800)
+            await session.execute(
+                update(ServerSession).where(ServerSession.id == session_id).values(idle_expires_at=expires_at)
+            )
+            await session.commit()
+            return expires_at
+
+        target_expiry = _run_db(platform_db_url, _set_near_expiry)
+
+        def _hold_session_lock() -> None:
+            async def _lock_and_wait() -> None:
+                engine = create_platform_engine(platform_db_url)
+                factory = create_platform_session_factory(engine)
+                try:
+                    async with factory() as holder_session:
+                        await holder_session.execute(
+                            select(ServerSession).where(ServerSession.id == session_id).with_for_update()
+                        )
+                        lock_acquired.set()
+                        remaining = (target_expiry - datetime.now(UTC)).total_seconds() + 0.15
+                        if remaining > 0:
+                            await asyncio.sleep(remaining)
+                        await holder_session.commit()
+                finally:
+                    await engine.dispose()
+
+            try:
+                asyncio.run(_lock_and_wait())
+            except Exception as exc:
+                holder_error.append(exc)
+                lock_acquired.set()
+
+        holder_thread = threading.Thread(target=_hold_session_lock, daemon=True)
+        holder_thread.start()
+        assert lock_acquired.wait(timeout=5.0)
+        assert datetime.now(UTC) < target_expiry
+
+        if action == "pw":
+            resp = https_client.post(
+                "/api/v1/session/password",
+                json={
+                    "current_password": raw_pw,
+                    "new_password": "ShouldNotApply#2026!",
+                    "new_password_confirm": "ShouldNotApply#2026!",
+                },
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        else:
+            resp = https_client.post(
+                "/api/v1/session/platform",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+
+        holder_thread.join(timeout=5.0)
+        assert not holder_error
+        assert resp.status_code == 401
+        assert resp.json()["code"] == ErrorCode.AUTH_REQUIRED
+
+        async def _inspect(session: AsyncSession) -> tuple[PlatformAccount | None, ServerSession | None]:
+            return (
+                await session.get(PlatformAccount, created.account_id),
+                await session.get(ServerSession, session_id),
+            )
+
+        account_after, session_after = _run_db(platform_db_url, _inspect)
+        assert account_after is not None
+        assert session_after is not None
+        assert session_after.session_version == 1
+        assert session_after.session_type is SessionType.PENDING_TENANT
+        if action == "pw":
+            assert account_after.password_change_required is True
+            assert account_after.password_changed_at is None
+
+    _run_expiry_under_lock("pw")
+    _run_expiry_under_lock("enter")
+
+
+def test_concurrent_reset_during_change_password_fails_under_lock_without_overwriting(
+    https_client: TestClient,
+    platform_db_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """并发防线：改密验密通过后、拿行锁前若被服务器命令重置密码，改密必须失败且不得覆盖重置后的新密码。"""
+    created = _create_admin(platform_db_url, "race_pw_chg")
+    initial_pw = created.initial_password.get_secret_value()
+
+    login_resp = https_client.post(
+        "/api/v1/session/login",
+        json={"login": created.username, "password": initial_pw},
+    )
+    assert login_resp.status_code == 200
+    token = login_resp.json()["access_token"]
+
+    original_verify = session_service.verify_password_async
+    injected = False
+
+    async def _verify_with_concurrent_reset(password: str, password_hash: str) -> bool:
+        nonlocal injected
+        ok = await original_verify(password, password_hash)
+        if ok and not injected:
+            injected = True
+            engine = create_platform_engine(platform_db_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as other_session:
+                    await reset_platform_admin_password_cli(
+                        other_session,
+                        account_identifier=created.username,
+                        operator="race-ops",
+                        reason="模拟并发重置密码",
+                        os_user="ops",
+                    )
+            finally:
+                await engine.dispose()
+        return ok
+
+    monkeypatch.setattr(session_service, "verify_password_async", _verify_with_concurrent_reset)
+
+    resp = https_client.post(
+        "/api/v1/session/password",
+        json={
+            "current_password": initial_pw,
+            "new_password": "StaleChange#Pass2026!",
+            "new_password_confirm": "StaleChange#Pass2026!",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert injected is True
+    assert resp.status_code == 401
+    assert resp.json()["code"] == ErrorCode.AUTH_SESSION_REVOKED
+
+    # 确认重置后的账号仍处于 password_change_required=True 且未被 StaleChange 覆盖
+    account_after = _run_db(platform_db_url, lambda s: s.get(PlatformAccount, created.account_id))
+    assert isinstance(account_after, PlatformAccount)
+    assert account_after.password_change_required is True
+    assert account_after.password_changed_at is None

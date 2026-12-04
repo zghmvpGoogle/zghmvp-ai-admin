@@ -43,6 +43,30 @@ class LoginResponse(BaseModel):
     next_step: LoginNextStep = Field(description="登录后下一步：password_change 或 tenant_selection")
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256, description="当前密码")
+    new_password: str = Field(min_length=1, max_length=256, description="新密码")
+    new_password_confirm: str = Field(min_length=1, max_length=256, description="确认新密码")
+
+    @field_validator("current_password", "new_password", "new_password_confirm")
+    @classmethod
+    def _validate_no_nul(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("密码不能包含非法空字符")
+        return value
+
+
+class ChangePasswordResponse(BaseModel):
+    access_token: str = Field(description="会话版本号递增后的新短有效期 JWT 访问令牌")
+    expires_in: int = Field(gt=0, description="访问令牌有效期（秒）")
+    next_step: LoginNextStep = Field(description="改密成功后的下一步：tenant_selection")
+
+
+class EnterPlatformResponse(BaseModel):
+    access_token: str = Field(description="切换为平台管理会话且版本号递增后的新访问令牌")
+    expires_in: int = Field(gt=0, description="访问令牌有效期（秒）")
+
+
 class SessionAccountInfo(BaseModel):
     account_id: UUID = Field(description="平台账号编号")
     username: str = Field(description="用户名")
@@ -67,7 +91,10 @@ class CurrentSessionResponse(BaseModel):
 
 
 __all__ = [
+    "ChangePasswordRequest",
+    "ChangePasswordResponse",
     "CurrentSessionResponse",
+    "EnterPlatformResponse",
     "LoginNextStep",
     "LoginRequest",
     "LoginResponse",

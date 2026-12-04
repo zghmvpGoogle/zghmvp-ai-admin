@@ -96,6 +96,84 @@ export const GetCurrentSessionDefaultResponse = zod.object({
 })
 
 /**
+ * @summary 修改本人密码
+ */
+export const changePasswordBodyCurrentPasswordMin = 1;
+export const changePasswordBodyCurrentPasswordMax = 256;
+
+export const changePasswordBodyNewPasswordMin = 1;
+export const changePasswordBodyNewPasswordMax = 256;
+
+export const changePasswordBodyNewPasswordConfirmMin = 1;
+export const changePasswordBodyNewPasswordConfirmMax = 256;
+
+
+
+export const ChangePasswordBody = zod.object({
+  "current_password": zod.string().min(changePasswordBodyCurrentPasswordMin).max(changePasswordBodyCurrentPasswordMax).describe('当前密码'),
+  "new_password": zod.string().min(changePasswordBodyNewPasswordMin).max(changePasswordBodyNewPasswordMax).describe('新密码'),
+  "new_password_confirm": zod.string().min(changePasswordBodyNewPasswordConfirmMin).max(changePasswordBodyNewPasswordConfirmMax).describe('确认新密码')
+})
+
+export const changePassword200ResponseExpiresInExclusiveMin = 0;
+
+
+
+export const ChangePassword200Response = zod.object({
+  "access_token": zod.string().describe('会话版本号递增后的新短有效期 JWT 访问令牌'),
+  "expires_in": zod.int().gt(changePassword200ResponseExpiresInExclusiveMin).describe('访问令牌有效期（秒）'),
+  "next_step": zod.enum(['password_change', 'tenant_selection']).describe('改密成功后的下一步：tenant_selection')
+})
+
+export const ChangePassword401Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const ChangePassword422Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const ChangePasswordDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 进入平台管理工作区
+ */
+export const enterPlatform200ResponseExpiresInExclusiveMin = 0;
+
+
+
+export const EnterPlatform200Response = zod.object({
+  "access_token": zod.string().describe('切换为平台管理会话且版本号递增后的新访问令牌'),
+  "expires_in": zod.int().gt(enterPlatform200ResponseExpiresInExclusiveMin).describe('访问令牌有效期（秒）')
+})
+
+export const EnterPlatform401Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const EnterPlatform403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const EnterPlatformDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
  * @summary 退出当前会话
  */
 export const LogoutHeader = zod.object({

@@ -5,7 +5,10 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from './changePasswordRequest';
+export * from './changePasswordResponse';
 export * from './currentSessionResponse';
+export * from './enterPlatformResponse';
 export * from './errorCode';
 export * from './errorResponse';
 export * from './errorResponseDetail';

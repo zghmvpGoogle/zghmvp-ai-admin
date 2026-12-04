@@ -14,6 +14,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.auth.permissions import authorize_platform_permission, resolve_platform_subject
 from app.auth.routes import PASSWORD_CHANGE_ALLOWED_OPERATIONS, RouteCategory, parse_route_policy
 from app.core.errors import AppError, ErrorCode
 from app.core.settings import Settings
@@ -24,7 +25,12 @@ from app.core.tokens import (
     REFRESH_COOKIE_PATH,
     decode_access_token,
 )
-from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
+from app.db.platform.accounts import (
+    PlatformAccount,
+    PlatformAccountStatus,
+    PlatformAdmin,
+    PlatformAdminStatus,
+)
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
 
 bearer_security = HTTPBearer(
@@ -73,7 +79,7 @@ def _get_platform_session_factory(request: Request) -> async_sessionmaker[AsyncS
 
 
 async def enforce_route_policy(request: Request) -> AuthenticatedSession | None:
-    """读取当前路由的 route_policy 声明并执行 #9 核对顺序（第 1–4 步）；公开路由放行返回 None。"""
+    """读取当前路由的 route_policy 声明并执行 #9 核对顺序（第 1–6 步）；公开路由放行返回 None。"""
     route = request.scope.get("route")
     if not isinstance(route, APIRoute):
         raise RuntimeError("会话核对底座仅允许绑定到 APIRoute")
@@ -93,13 +99,14 @@ async def enforce_route_policy(request: Request) -> AuthenticatedSession | None:
         now=now,
     )
 
-    # 第 2–3 步：单次查询服务端会话记录与平台账号，按固定顺序核对状态、到期时间与版本号
+    # 第 2–3 步：单次查询服务端会话记录、平台账号与平台管理员身份，按固定顺序核对状态、到期时间与版本号
     factory = _get_platform_session_factory(request)
     async with factory() as db_session:
         row = (
             await db_session.execute(
-                select(ServerSession, PlatformAccount)
+                select(ServerSession, PlatformAccount, PlatformAdmin)
                 .outerjoin(PlatformAccount, PlatformAccount.id == ServerSession.account_id)
+                .outerjoin(PlatformAdmin, PlatformAdmin.account_id == ServerSession.account_id)
                 .where(ServerSession.id == claims.session_id)
             )
         ).one_or_none()
@@ -107,7 +114,7 @@ async def enforce_route_policy(request: Request) -> AuthenticatedSession | None:
     if row is None:
         raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
 
-    server_session, account = row
+    server_session, account, platform_admin = row
     if server_session.account_id != claims.account_id:
         raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
 
@@ -130,9 +137,20 @@ async def enforce_route_policy(request: Request) -> AuthenticatedSession | None:
     if account.password_change_required and operation_id not in PASSWORD_CHANGE_ALLOWED_OPERATIONS:
         raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
 
-    # 平台类与租户类接口的第 5–6 步核对随后续切片补全，未实现前 Fail-Fast 绝不放行
-    if policy.category in {RouteCategory.PLATFORM, RouteCategory.TENANT}:
-        raise NotImplementedError(f"{policy.category.value} 类路由的会话类型与权限码核对尚未启用")
+    # 第 5–6 步：平台类接口核对会话类型、可用平台管理员身份与统一权限码判定
+    if policy.category is RouteCategory.PLATFORM:
+        if server_session.session_type is not SessionType.PLATFORM:
+            raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先进入平台管理工作区")
+        is_active_platform_admin = platform_admin is not None and platform_admin.status is PlatformAdminStatus.ENABLED
+        if not is_active_platform_admin:
+            raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "平台管理员身份已失效，请重新登录")
+        assert policy.permission is not None
+        subject = resolve_platform_subject(account.id, is_active_platform_admin=True)
+        authorize_platform_permission(subject, policy.permission)
+
+    # 租户类接口的第 5–6 步核对随第 4 切片补全，未实现前 Fail-Fast 绝不放行
+    if policy.category is RouteCategory.TENANT:
+        raise NotImplementedError("tenant 类路由的会话类型与权限码核对尚未启用")
 
     authenticated = AuthenticatedSession(
         session_id=server_session.id,
