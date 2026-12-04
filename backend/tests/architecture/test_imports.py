@@ -29,6 +29,7 @@ def test_import_guard_allows_valid_layering(tmp_path: Path) -> None:
             "tasks/__init__.py": "",
             "tasks/jobs.py": (
                 "import procrastinate\n"
+                "from app.db.platform.task_dispatches import TaskDispatch\n"
                 "from app.modules.alpha import service\n"
                 "from app.modules.alpha.schemas import Item\n"
             ),
@@ -72,6 +73,8 @@ def test_import_guard_catches_all_rule_violations(tmp_path: Path) -> None:
                 "from app.tasks.jobs import job\n"
             ),
             "modules/alpha/service.py": (
+                "from app.db.platform import task_dispatches\n"
+                "from app.db.platform.task_dispatches import TaskDispatch\n"
                 "from app.modules.alpha import router\n"
                 "from app.modules import beta\n"
                 "from app.modules.beta.internal import secret\n"
@@ -102,5 +105,16 @@ def test_import_guard_catches_all_rule_violations(tmp_path: Path) -> None:
     assert any("[R4]" in item and "app.core.bad" in item for item in violations)
     # R4b: 任务层导入非 service/schemas
     assert any("[R4b]" in item and "app.tasks.bad" in item for item in violations)
-    # R5: app.tasks 之外导入 procrastinate
+    # R5: app.tasks 之外导入 procrastinate 或平台派发登记模型（含 from app.db.platform import task_dispatches）
     assert any("[R5]" in item and "app.core.bad" in item for item in violations)
+    assert any(
+        "[R5]" in item and "app.modules.alpha.service" in item and "app.db.platform.task_dispatches" in item
+        for item in violations
+    )
+    assert (
+        sum(
+            "[R5]" in item and "app.modules.alpha.service" in item and "app.db.platform.task_dispatches" in item
+            for item in violations
+        )
+        == 2
+    )
