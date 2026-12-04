@@ -14,8 +14,11 @@ BASE_LAYERS: tuple[str, ...] = (
     "app.ai",
 )
 
-# 第 3 个切片落地平台队列模型模块时，同 PR 将其模块路径加入此集合
-FORBIDDEN_OUTSIDE_TASKS: tuple[str, ...] = ("procrastinate",)
+# 平台队列库与派发登记模型仅允许在 app.tasks 内导入（ADR 0012）
+FORBIDDEN_OUTSIDE_TASKS: tuple[str, ...] = (
+    "procrastinate",
+    "app.db.platform.task_dispatches",
+)
 
 
 @dataclass(frozen=True)
@@ -49,7 +52,7 @@ def _resolve_from_base(importer: str, is_pkg: bool, level: int, module: str | No
 
 def _expand_from_targets(base: str, aliases: list[ast.alias]) -> list[str]:
     parts = base.split(".") if base else []
-    should_append_name = base in {"app", "app.modules"} or (
+    should_append_name = base in {"app", "app.modules", "app.db.platform", "app.db.tenant"} or (
         len(parts) == 3 and parts[0] == "app" and parts[1] == "modules"
     )
     if not should_append_name:
