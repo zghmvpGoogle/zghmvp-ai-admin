@@ -361,6 +361,7 @@ test.describe('极客蓝混合品牌主题运行时计算样式与交互回归',
 
     // 4. 键盘 Tab 聚焦焦点环校验（对比聚焦前后差异，精确验证 2px spread + 计算后 --focus 色）
     const lightFocusColor = await resolveComputedColor(page, 'var(--focus)')
+    const lightRingOffsetColor = await resolveComputedColor(page, 'var(--background)')
     const primaryBeforeFocus = await page
       .getByTestId('brand-primary-button')
       .evaluate((el) => getComputedStyle(el).boxShadow)
@@ -382,12 +383,37 @@ test.describe('极客蓝混合品牌主题运行时计算样式与交互回归',
     })
     expect(primaryFocusStyle.dataFocusVisible).toBe('true')
     expect(primaryFocusStyle.boxShadow).not.toBe(primaryBeforeFocus)
-    const primaryRingLayer = findFocusRingLayer(primaryFocusStyle.boxShadow, lightFocusColor)
+    const primaryFocusLayers = parseShadowLayers(primaryFocusStyle.boxShadow)
+    const primaryRingIndex = primaryFocusLayers.findIndex(
+      (layer) =>
+        !layer.inset &&
+        layer.color === lightFocusColor &&
+        layer.offsetX === 0 &&
+        layer.offsetY === 0 &&
+        layer.blur === 0 &&
+        layer.spread === 4,
+    )
+    const primaryOffsetIndex = primaryFocusLayers.findIndex(
+      (layer) =>
+        !layer.inset &&
+        layer.color === lightRingOffsetColor &&
+        layer.offsetX === 0 &&
+        layer.offsetY === 0 &&
+        layer.blur === 0 &&
+        layer.spread === 2,
+    )
     expect(
-      primaryRingLayer,
-      `主按钮缺少真实 --focus 焦点环: ${primaryFocusStyle.boxShadow} (expected ${lightFocusColor})`,
-    ).toBeDefined()
-    expect(primaryRingLayer?.spread).toBe(4)
+      primaryRingIndex,
+      `主按钮缺少 4px 外层 --focus 焦点环: ${primaryFocusStyle.boxShadow} (expected ${lightFocusColor})`,
+    ).toBeGreaterThanOrEqual(0)
+    expect(
+      primaryOffsetIndex,
+      `主按钮缺少 2px 背景色间隔层: ${primaryFocusStyle.boxShadow} (expected ${lightRingOffsetColor})`,
+    ).toBeGreaterThanOrEqual(0)
+    expect(
+      primaryOffsetIndex,
+      `2px 背景色间隔层必须位于 4px --focus 层之前以形成 2px 可见焦点环: ${primaryFocusStyle.boxShadow}`,
+    ).toBeLessThan(primaryRingIndex)
 
     await tabToElement(page, 'brand-field-input')
     const inputFocusStyle = await page.getByTestId('brand-field-input').evaluate((el) => {
