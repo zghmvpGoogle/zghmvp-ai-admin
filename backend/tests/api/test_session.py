@@ -2753,9 +2753,9 @@ def test_refresh_session_reuse_revokes_entire_session_and_writes_system_audit_wi
             )
             assert reuse_resp.status_code == 401
             assert reuse_resp.json()["code"] == ErrorCode.AUTH_SESSION_REVOKED
-            _assert_refresh_cookie_attributes(reuse_resp.headers.get("set-cookie", ""), cleared=True)
+            assert "set-cookie" not in reuse_resp.headers
 
-            # 再次重放 cookie_1 仅返 AUTH_SESSION_REVOKED，不得重复写入第二条重放审计
+            # 再次重放 cookie_1 仅返 AUTH_SESSION_REVOKED，不得重复写入第二条重放审计，且不发 Set-Cookie
             reuse_again = attacker_client.post(
                 "/api/v1/session/refresh",
                 headers={
@@ -2765,7 +2765,7 @@ def test_refresh_session_reuse_revokes_entire_session_and_writes_system_audit_wi
             )
             assert reuse_again.status_code == 401
             assert reuse_again.json()["code"] == ErrorCode.AUTH_SESSION_REVOKED
-            _assert_refresh_cookie_attributes(reuse_again.headers.get("set-cookie", ""), cleared=True)
+            assert "set-cookie" not in reuse_again.headers
 
         # 刷新前旧 AT、刷新后新 AT 调用 getCurrentSession 均返回 AUTH_SESSION_REVOKED
         for tok in (token_1, token_2):
@@ -2773,14 +2773,14 @@ def test_refresh_session_reuse_revokes_entire_session_and_writes_system_audit_wi
             assert me_resp.status_code == 401
             assert me_resp.json()["code"] == ErrorCode.AUTH_SESSION_REVOKED
 
-        # 合法用户手里的最新 cookie_2 再次刷新也返回 AUTH_SESSION_REVOKED 并清除 Cookie
+        # 合法用户手里的最新 cookie_2 再次刷新也返回 AUTH_SESSION_REVOKED 且不发 Set-Cookie
         refresh_with_cookie_2 = client.post(
             "/api/v1/session/refresh",
             headers={CSRF_HEADER_NAME: CSRF_HEADER_VALUE},
         )
         assert refresh_with_cookie_2.status_code == 401
         assert refresh_with_cookie_2.json()["code"] == ErrorCode.AUTH_SESSION_REVOKED
-        _assert_refresh_cookie_attributes(refresh_with_cookie_2.headers.get("set-cookie", ""), cleared=True)
+        assert "set-cookie" not in refresh_with_cookie_2.headers
 
     # 验证服务端会话记录与平台审计表
     async def _inspect(session: AsyncSession) -> tuple[ServerSession | None, list[PlatformAuditLog]]:
@@ -2943,7 +2943,7 @@ def test_refresh_session_idle_and_absolute_expiry_with_injectable_clock(
         assert isinstance(sess_mid, ServerSession)
         assert sess_mid.idle_expires_at == t_before_idle + timedelta(hours=8)
 
-        # 再推进整整 8 小时（now == idle_expires_at 精确边界）-> AUTH_REQUIRED + 清除 Cookie，不撤销会话
+        # 再推进整整 8 小时（now == idle_expires_at 精确边界）-> AUTH_REQUIRED，不发 Set-Cookie，不撤销会话
         clock_idle.advance(timedelta(hours=8))
         expired_idle = client_idle.post(
             "/api/v1/session/refresh",
@@ -2951,7 +2951,7 @@ def test_refresh_session_idle_and_absolute_expiry_with_injectable_clock(
         )
         assert expired_idle.status_code == 401
         assert expired_idle.json()["code"] == ErrorCode.AUTH_REQUIRED
-        _assert_refresh_cookie_attributes(expired_idle.headers.get("set-cookie", ""), cleared=True)
+        assert "set-cookie" not in expired_idle.headers
 
         sess_after_idle = _run_db(platform_db_url, lambda s: s.get(ServerSession, session_idle_id))
         assert isinstance(sess_after_idle, ServerSession)
@@ -3008,7 +3008,7 @@ def test_refresh_session_idle_and_absolute_expiry_with_injectable_clock(
             expected_max_age=3600,
         )
 
-        # 推进到整整第 7 天（now == absolute_expires_at 精确边界）-> AUTH_REQUIRED + 清除 Cookie
+        # 推进到整整第 7 天（now == absolute_expires_at 精确边界）-> AUTH_REQUIRED，不发 Set-Cookie
         clock_abs.advance(timedelta(hours=1))
         assert clock_abs() == expected_abs_expiry
         expired_abs = client_abs.post(
@@ -3017,7 +3017,7 @@ def test_refresh_session_idle_and_absolute_expiry_with_injectable_clock(
         )
         assert expired_abs.status_code == 401
         assert expired_abs.json()["code"] == ErrorCode.AUTH_REQUIRED
-        _assert_refresh_cookie_attributes(expired_abs.headers.get("set-cookie", ""), cleared=True)
+        assert "set-cookie" not in expired_abs.headers
 
         sess_after_abs = _run_db(platform_db_url, lambda s: s.get(ServerSession, session_abs_id))
         assert isinstance(sess_after_abs, ServerSession)
@@ -3062,7 +3062,7 @@ def test_refresh_session_rejects_logged_out_session_and_disabled_platform_admin(
         )
         assert refresh_after_logout.status_code == 401
         assert refresh_after_logout.json()["code"] == ErrorCode.AUTH_SESSION_REVOKED
-        _assert_refresh_cookie_attributes(refresh_after_logout.headers.get("set-cookie", ""), cleared=True)
+        assert "set-cookie" not in refresh_after_logout.headers
 
         async def _count_reuse_audits(session: AsyncSession) -> int:
             rows = (
@@ -3122,7 +3122,7 @@ def test_refresh_session_rejects_logged_out_session_and_disabled_platform_admin(
         )
         assert refresh_disabled.status_code == 401
         assert refresh_disabled.json()["code"] == ErrorCode.AUTH_SESSION_REVOKED
-        _assert_refresh_cookie_attributes(refresh_disabled.headers.get("set-cookie", ""), cleared=True)
+        assert "set-cookie" not in refresh_disabled.headers
 
 
 def test_refresh_session_rechecks_expiry_after_acquiring_row_lock(
@@ -3180,7 +3180,7 @@ def test_refresh_session_rechecks_expiry_after_acquiring_row_lock(
             )
             refresh_result["status"] = resp.status_code
             refresh_result["code"] = resp.json().get("code")
-            refresh_result["set_cookie"] = resp.headers.get("set-cookie", "")
+            refresh_result["has_set_cookie"] = "set-cookie" in resp.headers
 
         t_holder = threading.Thread(target=_hold_row_lock, daemon=True)
         t_refresh = threading.Thread(target=_call_refresh, daemon=True)
@@ -3202,9 +3202,7 @@ def test_refresh_session_rechecks_expiry_after_acquiring_row_lock(
         assert not holder_errors
         assert refresh_result["status"] == 401
         assert refresh_result["code"] == ErrorCode.AUTH_REQUIRED
-        set_cookie_val = refresh_result["set_cookie"]
-        assert isinstance(set_cookie_val, str)
-        _assert_refresh_cookie_attributes(set_cookie_val, cleared=True)
+        assert refresh_result["has_set_cookie"] is False
 
         sess_after = _run_db(platform_db_url, lambda s: s.get(ServerSession, session_id))
         assert isinstance(sess_after, ServerSession)
@@ -3275,7 +3273,7 @@ def test_concurrent_refresh_with_same_cookie_rotates_once_and_revokes_on_replay_
             )
             bucket["status"] = resp.status_code
             bucket["body"] = resp.json()
-            bucket["set_cookie"] = resp.headers.get("set-cookie", "")
+            bucket["has_set_cookie"] = "set-cookie" in resp.headers
 
         t1 = threading.Thread(target=_run_refresh, args=(client_1, res_1), daemon=True)
         t2 = threading.Thread(target=_run_refresh, args=(client_2, res_2), daemon=True)
@@ -3291,13 +3289,12 @@ def test_concurrent_refresh_with_same_cookie_rotates_once_and_revokes_on_replay_
             monkeypatch.setattr(session_service, "generate_refresh_token", orig_generate)
 
         assert res_1["status"] == 200
+        assert res_1["has_set_cookie"] is True
         assert res_2["status"] == 401
         res_2_body = res_2["body"]
         assert isinstance(res_2_body, dict)
         assert res_2_body["code"] == ErrorCode.AUTH_SESSION_REVOKED
-        res_2_cookie = res_2["set_cookie"]
-        assert isinstance(res_2_cookie, str)
-        _assert_refresh_cookie_attributes(res_2_cookie, cleared=True)
+        assert res_2["has_set_cookie"] is False
 
         res_1_body = res_1["body"]
         assert isinstance(res_1_body, dict)
@@ -3427,3 +3424,115 @@ def test_concurrent_refresh_and_change_password_have_no_deadlock(
         assert sess_after.status is SessionStatus.ACTIVE
         assert sess_after.session_version == 2
         assert sess_after.last_refreshed_at == t0
+
+
+def test_concurrent_stale_refresh_401_does_not_clear_newer_login_refresh_cookie(
+    platform_db_url: str,
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """并发回归（PR #74 复核项 1）：旧刷新请求晚于新登录返回 401 时绝不下发 Set-Cookie，不得误删新会话 Cookie。"""
+    created = _create_admin(platform_db_url, "refresh_no_wipe")
+    raw_password = created.initial_password.get_secret_value()
+    t0 = datetime(2026, 12, 4, 18, 0, 0, tzinfo=UTC)
+    clock = _MutableClock(t0)
+
+    # 使用共享同一 Cookie Jar 的两个独立 TestClient 模拟同一浏览器的两个并发标签页：
+    # 标签页 B 带着旧会话 Cookie 发起 refreshSession 后在进入行锁前暂停，
+    # 标签页 A 完成重新登录换上新会话 Cookie（先返回 200 Set-Cookie 写入共享 Cookie Jar），
+    # 随后标签页 B 的旧刷新请求恢复并返回 401 AUTH_SESSION_REVOKED（无 Set-Cookie），
+    # 共享 Cookie Jar 中的新登录 Cookie 完好保留且可正常续期。
+    with (
+        _make_clocked_client(test_settings, clock) as browser_client,
+        _make_clocked_client(test_settings, clock) as tab_b_client,
+    ):
+        tab_b_client.cookies = browser_client.cookies
+
+        login_1 = browser_client.post(
+            "/api/v1/session/login",
+            json={"login": created.username, "password": raw_password},
+        )
+        assert login_1.status_code == 200
+        cookie_1 = browser_client.cookies.get(REFRESH_COOKIE_NAME, path="/api/v1/session")
+        assert cookie_1 is not None
+        parsed_1 = parse_refresh_token(cookie_1)
+        assert parsed_1 is not None
+        session_1_id = parsed_1.session_id
+
+        stale_refresh_in_flight = threading.Event()
+        release_stale_refresh = threading.Event()
+        orig_parse = session_service.parse_refresh_token
+        paused_once = False
+        pause_lock = threading.Lock()
+
+        def _pause_stale_refresh_before_lock(raw_token: str | None) -> object:
+            nonlocal paused_once
+            parsed = orig_parse(raw_token)
+            should_pause = False
+            if raw_token == cookie_1:
+                with pause_lock:
+                    if not paused_once:
+                        paused_once = True
+                        should_pause = True
+            if should_pause:
+                stale_refresh_in_flight.set()
+                release_stale_refresh.wait(timeout=5.0)
+            return parsed
+
+        monkeypatch.setattr(session_service, "parse_refresh_token", _pause_stale_refresh_before_lock)
+
+        stale_result: dict[str, object] = {}
+
+        def _tab_b_stale_refresh() -> None:
+            resp = tab_b_client.post(
+                "/api/v1/session/refresh",
+                headers={
+                    CSRF_HEADER_NAME: CSRF_HEADER_VALUE,
+                    "Cookie": f"{REFRESH_COOKIE_NAME}={cookie_1}",
+                },
+            )
+            stale_result["status"] = resp.status_code
+            stale_result["code"] = resp.json().get("code")
+            stale_result["has_set_cookie"] = "set-cookie" in resp.headers
+
+        t_tab_b = threading.Thread(target=_tab_b_stale_refresh, daemon=True)
+        try:
+            t_tab_b.start()
+            assert stale_refresh_in_flight.wait(timeout=5.0)
+
+            # 标签页 A 重新登录并先返回 200，浏览器 Cookie Jar 更新为 session_2 的新刷新 Cookie
+            login_2 = browser_client.post(
+                "/api/v1/session/login",
+                json={"login": created.username, "password": raw_password},
+            )
+            assert login_2.status_code == 200
+            cookie_2 = browser_client.cookies.get(REFRESH_COOKIE_NAME, path="/api/v1/session")
+            assert cookie_2 is not None
+            assert cookie_2 != cookie_1
+            parsed_2 = parse_refresh_token(cookie_2)
+            assert parsed_2 is not None
+            assert parsed_2.session_id != session_1_id
+        finally:
+            release_stale_refresh.set()
+            t_tab_b.join(timeout=10.0)
+            monkeypatch.setattr(session_service, "parse_refresh_token", orig_parse)
+
+        # 标签页 B 的旧刷新请求晚于新登录返回 401，但绝不能下发 Set-Cookie 清除浏览器的 cookie_2
+        assert stale_result["status"] == 401
+        assert stale_result["code"] == ErrorCode.AUTH_SESSION_REVOKED
+        assert stale_result["has_set_cookie"] is False
+        assert browser_client.cookies.get(REFRESH_COOKIE_NAME, path="/api/v1/session") == cookie_2
+
+        # 使用同一浏览器 Cookie Jar 立即续期新会话 -> 200 成功轮换
+        clock.advance(timedelta(minutes=5))
+        refresh_new = browser_client.post(
+            "/api/v1/session/refresh",
+            headers={CSRF_HEADER_NAME: CSRF_HEADER_VALUE},
+        )
+        assert refresh_new.status_code == 200
+        cookie_3 = browser_client.cookies.get(REFRESH_COOKIE_NAME, path="/api/v1/session")
+        assert cookie_3 is not None
+        assert cookie_3 != cookie_2
+        parsed_3 = parse_refresh_token(cookie_3)
+        assert parsed_3 is not None
+        assert parsed_3.session_id == parsed_2.session_id

@@ -12,7 +12,7 @@ from app.auth.guard import (
 )
 from app.auth.routes import RouteCategory, route_policy
 from app.core.deps import PlatformSessionDep, SettingsDep
-from app.core.errors import AppError, ErrorCode, ErrorResponse
+from app.core.errors import ErrorCode, ErrorResponse
 from app.core.openapi import contract_examples
 from app.core.tokens import (
     REFRESH_COOKIE_NAME,
@@ -122,13 +122,6 @@ _PERMISSION_DENIED_EXAMPLE = ErrorResponse(
 )
 
 
-def _clear_refresh_cookie_headers() -> dict[str, str]:
-    """借助统一 clear_refresh_cookie 原语生成清除刷新 Cookie 的 Set-Cookie 响应头，供异常响应携带。"""
-    temp_response = Response()
-    clear_refresh_cookie(temp_response)
-    return {"Set-Cookie": temp_response.headers["set-cookie"]}
-
-
 @router.post(
     "/login",
     operation_id="login",
@@ -205,22 +198,13 @@ async def refresh_session(
     settings: SettingsDep,
     clock: ClockDep,
 ) -> RefreshSessionResponse:
-    try:
-        outcome = await service.refresh_session_tokens(
-            db_session,
-            refresh_cookie=request.cookies.get(REFRESH_COOKIE_NAME),
-            signing_key=settings.token_signing_key.get_secret_value(),
-            clock=clock,
-        )
-    except service.RefreshSessionError as exc:
-        if exc.clear_cookie:
-            raise AppError(
-                exc.code,
-                exc.message,
-                detail=exc.detail,
-                headers=_clear_refresh_cookie_headers(),
-            ) from None
-        raise
+    # 失败响应绝不发送 Set-Cookie：防止并发标签页在另一标签页刚重新登录后，旧刷新请求的 401 误删新会话 Cookie
+    outcome = await service.refresh_session_tokens(
+        db_session,
+        refresh_cookie=request.cookies.get(REFRESH_COOKIE_NAME),
+        signing_key=settings.token_signing_key.get_secret_value(),
+        clock=clock,
+    )
     set_refresh_cookie(response, outcome.refresh_token, max_age=outcome.refresh_cookie_max_age)
     return outcome.response
 

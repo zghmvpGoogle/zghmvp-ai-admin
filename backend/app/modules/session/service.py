@@ -88,14 +88,6 @@ class RefreshOutcome:
     refresh_cookie_max_age: int
 
 
-class RefreshSessionError(AppError):
-    """刷新会话失败异常：继承 AppError，并标明是否应清除客户端刷新 Cookie。"""
-
-    def __init__(self, code: ErrorCode, message: str, *, clear_cookie: bool) -> None:
-        super().__init__(code, message)
-        self.clear_cookie = clear_cookie
-
-
 def _get_positive_int_config(key: str) -> int:
     value = get_config_value(key)
     if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
@@ -379,7 +371,7 @@ async def refresh_session_tokens(
     """凭 HttpOnly 刷新令牌轮换刷新令牌并签发新访问令牌；检测到旧令牌重放时立即撤销整条会话并写平台审计。"""
     parsed = parse_refresh_token(refresh_cookie)
     if parsed is None:
-        raise RefreshSessionError(ErrorCode.AUTH_REQUIRED, "缺少或无效的刷新令牌", clear_cookie=False)
+        raise AppError(ErrorCode.AUTH_REQUIRED, "缺少或无效的刷新令牌")
 
     # 仅锁 ServerSession（FOR NO KEY UPDATE，与审计外键 FOR KEY SHARE 及并发改密/进平台/退出无锁环死锁），
     # 锁等待结束后再读取可注入时钟 now
@@ -394,14 +386,14 @@ async def refresh_session_tokens(
     now = read_clock(clock)
 
     if locked_session is None:
-        raise RefreshSessionError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录", clear_cookie=False)
+        raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
 
     # 与 guard.py / logout 保持完全一致的边界与优先级：先判空闲/绝对到期，再判已撤销，避免过期会话被误判为重放撤销
     if now >= locked_session.idle_expires_at or now >= locked_session.absolute_expires_at:
-        raise RefreshSessionError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录", clear_cookie=True)
+        raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
 
     if locked_session.status is not SessionStatus.ACTIVE:
-        raise RefreshSessionError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，请重新登录", clear_cookie=True)
+        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，请重新登录")
 
     # 旧刷新令牌重放检测（不设宽限期）：常量时间比对随机串摘要，不匹配立即撤销整条会话并记录系统审计
     if not verify_refresh_token_secret(parsed.secret, locked_session.refresh_token_hash):
@@ -426,10 +418,9 @@ async def refresh_session_tokens(
             },
         )
         await session.commit()
-        raise RefreshSessionError(
+        raise AppError(
             ErrorCode.AUTH_SESSION_REVOKED,
             "检测到异常刷新请求，当前会话已撤销，请重新登录",
-            clear_cookie=True,
         )
 
     # 核对平台账号状态（快照读，不加会与改密/进平台形成锁环的账号锁）
@@ -441,7 +432,7 @@ async def refresh_session_tokens(
         )
     ).scalar_one_or_none()
     if account is None or account.status is not PlatformAccountStatus.ACTIVE:
-        raise RefreshSessionError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效", clear_cookie=True)
+        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
 
     # 平台管理会话同步核对平台管理员身份仍为启用，与 getCurrentSession / 平台路由第 5 步口径一致
     if locked_session.session_type is SessionType.PLATFORM:
@@ -453,10 +444,9 @@ async def refresh_session_tokens(
             )
         ).scalar_one_or_none()
         if admin is None or admin.status is not PlatformAdminStatus.ENABLED:
-            raise RefreshSessionError(
+            raise AppError(
                 ErrorCode.AUTH_SESSION_REVOKED,
                 "平台管理员身份已失效，请重新登录",
-                clear_cookie=True,
             )
 
     access_ttl = _get_positive_int_config(SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY)

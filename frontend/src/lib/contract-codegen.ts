@@ -5,8 +5,16 @@
 
 export type HttpMethod = 'get' | 'post' | 'put' | 'patch' | 'delete'
 
+export interface ExampleObject {
+  summary?: string
+  description?: string
+  value?: unknown
+  externalValue?: string
+}
+
 export interface MediaTypeObject {
   example?: unknown
+  examples?: Record<string, ExampleObject>
   schema?: unknown
 }
 
@@ -28,8 +36,10 @@ export interface OperationEntry {
   method: HttpMethod
   path: string
   successStatus: number
+  successExampleName: string | null
   declaredSuccessStatuses: Record<number, 'no-content' | 'json'>
   examples: Record<string, unknown>
+  namedExamples: Record<string, Record<string, unknown>>
 }
 
 export interface GeneratedContractResult {
@@ -112,6 +122,7 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
   const entries: OperationEntry[] = []
   const missingOperationIds: string[] = []
   const missingExamples: string[] = []
+  const invalidExamples: string[] = []
 
   for (const [path, pathItem] of Object.entries(paths)) {
     for (const method of METHODS) {
@@ -125,8 +136,10 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
 
       const responses = operation.responses ?? {}
       const examples: Record<string, unknown> = {}
+      const namedExamples: Record<string, Record<string, unknown>> = {}
       const declaredSuccessStatuses: Record<number, 'no-content' | 'json'> = {}
       let successStatus: number | null = null
+      let successExampleName: string | null = null
       let has204 = false
 
       const sortedResponses = Object.entries(responses).sort(([a], [b]) => a.localeCompare(b))
@@ -139,10 +152,46 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
         } else if (is2xx && jsonMedia) {
           declaredSuccessStatuses[Number(statusKey)] = 'json'
         }
-        if (jsonMedia && 'example' in jsonMedia) {
+        if (!jsonMedia) continue
+
+        const hasSingular = 'example' in jsonMedia
+        const rawNamedEntries = jsonMedia.examples ? Object.entries(jsonMedia.examples) : []
+        const hasNamed = rawNamedEntries.length > 0
+
+        if (hasSingular && hasNamed) {
+          invalidExamples.push(
+            `${operation.operationId} ${statusKey}（${method.toUpperCase()} ${path}）：不可同时声明 example 与 examples`,
+          )
+          continue
+        }
+
+        if (hasSingular) {
           examples[statusKey] = jsonMedia.example
           if (successStatus === null && is2xx) {
             successStatus = Number(statusKey)
+            successExampleName = null
+          }
+        } else if (hasNamed) {
+          const sortedNamed = rawNamedEntries.sort(([a], [b]) => a.localeCompare(b))
+          const parsedNamed: Record<string, unknown> = {}
+          let validNamed = true
+          for (const [exampleName, exampleObj] of sortedNamed) {
+            if (!('value' in exampleObj)) {
+              invalidExamples.push(
+                `${operation.operationId} ${statusKey} 命名样例 ${exampleName}（${method.toUpperCase()} ${path}）：缺少内联 value`,
+              )
+              validNamed = false
+              continue
+            }
+            parsedNamed[exampleName] = exampleObj.value
+          }
+          if (validNamed) {
+            namedExamples[statusKey] = parsedNamed
+            const firstExampleName = sortedNamed[0]?.[0] ?? null
+            if (successStatus === null && is2xx && firstExampleName !== null) {
+              successStatus = Number(statusKey)
+              successExampleName = firstExampleName
+            }
           }
         }
       }
@@ -161,19 +210,24 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
         method,
         path,
         successStatus,
+        successExampleName,
         declaredSuccessStatuses,
         examples,
+        namedExamples,
       })
     }
   }
 
-  if (missingOperationIds.length > 0 || missingExamples.length > 0) {
+  if (missingOperationIds.length > 0 || missingExamples.length > 0 || invalidExamples.length > 0) {
     const messages: string[] = []
     if (missingOperationIds.length > 0) {
       messages.push(`以下接口缺少 operationId：\n- ${missingOperationIds.join('\n- ')}`)
     }
     if (missingExamples.length > 0) {
       messages.push(`以下接口缺少 2xx application/json 契约样例：\n- ${missingExamples.join('\n- ')}`)
+    }
+    if (invalidExamples.length > 0) {
+      messages.push(`以下接口的 OpenAPI 样例声明非法：\n- ${invalidExamples.join('\n- ')}`)
     }
     throw new Error(messages.join('\n'))
   }
@@ -186,9 +240,15 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
       a.operationId.localeCompare(b.operationId),
   )
 
+  const sortedByOperationId = [...entries].sort((a, b) => a.operationId.localeCompare(b.operationId))
+
   const examplesMap: Record<string, Record<string, unknown>> = {}
-  for (const entry of [...entries].sort((a, b) => a.operationId.localeCompare(b.operationId))) {
+  const namedExamplesMap: Record<string, Record<string, Record<string, unknown>>> = {}
+  for (const entry of sortedByOperationId) {
     examplesMap[entry.operationId] = entry.examples
+    if (Object.keys(entry.namedExamples).length > 0) {
+      namedExamplesMap[entry.operationId] = entry.namedExamples
+    }
   }
 
   const handlerLines = entries.map((entry) => {
@@ -198,14 +258,56 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
     }
     const opKey = JSON.stringify(entry.operationId)
     const statusKey = JSON.stringify(String(entry.successStatus))
+    if (entry.successExampleName !== null) {
+      const exampleKey = JSON.stringify(entry.successExampleName)
+      return `  http.${entry.method}(${mswPath}, () => HttpResponse.json(namedResponseExamples[${opKey}][${statusKey}][${exampleKey}], { status: ${String(entry.successStatus)} })),`
+    }
     return `  http.${entry.method}(${mswPath}, () => HttpResponse.json(responseExamples[${opKey}][${statusKey}], { status: ${String(entry.successStatus)} })),`
   })
+
+  const errorHandlerBlockLines: string[] = []
+  for (const entry of sortedByOperationId) {
+    const mswPath = JSON.stringify(toMswPath(entry.path))
+    const opKey = JSON.stringify(entry.operationId)
+    const statusKeys = [...new Set([...Object.keys(entry.examples), ...Object.keys(entry.namedExamples)])]
+      .filter((key) => /^\d{3}$/.test(key) && !/^2\d\d$/.test(key))
+      .sort((a, b) => a.localeCompare(b))
+
+    if (statusKeys.length === 0) continue
+
+    const statusLines: string[] = []
+    for (const statusKey of statusKeys) {
+      const statusNum = Number(statusKey)
+      const quotedStatus = JSON.stringify(statusKey)
+      const namedGroup = entry.namedExamples[statusKey]
+      if (namedGroup) {
+        const namedLines = Object.keys(namedGroup)
+          .sort((a, b) => a.localeCompare(b))
+          .map((exampleName) => {
+            const quotedName = JSON.stringify(exampleName)
+            return `      ${quotedName}: http.${entry.method}(${mswPath}, () => HttpResponse.json(namedResponseExamples[${opKey}][${quotedStatus}][${quotedName}], { status: ${String(statusNum)} })),`
+          })
+        statusLines.push(`    ${quotedStatus}: {`, ...namedLines, '    },')
+      } else {
+        statusLines.push(
+          `    ${quotedStatus}: http.${entry.method}(${mswPath}, () => HttpResponse.json(responseExamples[${opKey}][${quotedStatus}], { status: ${String(statusNum)} })),`,
+        )
+      }
+    }
+    errorHandlerBlockLines.push(`  ${opKey}: {`, ...statusLines, '  },')
+  }
 
   const mswSource = [
     '// 由 scripts/gen-msw.ts 从 backend/openapi.json 的契约样例生成，禁止手改',
     "import { http, HttpResponse } from 'msw'",
     '',
     `export const responseExamples = ${JSON.stringify(examplesMap, null, 2)} as const`,
+    '',
+    `export const namedResponseExamples = ${JSON.stringify(namedExamplesMap, null, 2)} as const`,
+    '',
+    'export const errorHandlers = {',
+    ...errorHandlerBlockLines,
+    '} as const',
     '',
     'export const handlers = [',
     ...handlerLines,
