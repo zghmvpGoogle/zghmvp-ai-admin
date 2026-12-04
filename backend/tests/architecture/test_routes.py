@@ -1,0 +1,154 @@
+from types import FunctionType
+
+import pytest
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+from app.auth.routes import ROUTE_CATEGORY_KEY, RouteCategory, route_policy
+from app.core.openapi import contract_examples
+from app.main import app
+from tests.architecture.route_rules import route_violations
+
+# 安全网白名单：只随签定契约变更，不得为通过测试而放宽
+PUBLIC_OR_LIMITED_OPERATIONS = frozenset({"getHealth"})
+
+
+class _SampleOut(BaseModel):
+    ok: bool
+
+
+def test_app_routes_are_declared() -> None:
+    assert route_violations(app, PUBLIC_OR_LIMITED_OPERATIONS) == []
+
+
+def test_route_policy_rejects_invalid_combinations() -> None:
+    with pytest.raises(ValueError, match="必须声明权限码"):
+        route_policy(RouteCategory.TENANT)
+    with pytest.raises(ValueError, match="必须声明权限码"):
+        route_policy(RouteCategory.PLATFORM)
+    with pytest.raises(ValueError, match="不声明权限码"):
+        route_policy(RouteCategory.PUBLIC, permission="system:user:read")
+    with pytest.raises(ValueError, match="不声明权限码"):
+        route_policy(RouteCategory.LIMITED, permission="system:user:read")
+
+
+def _bind_module(fn: FunctionType, module_name: str = "app.modules.sample.router") -> None:
+    fn.__module__ = module_name
+
+
+def test_route_guard_catches_missing_operation_id() -> None:
+    probe = FastAPI()
+
+    def endpoint() -> _SampleOut:
+        return _SampleOut(ok=True)
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample",
+        endpoint,
+        methods=["GET"],
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, "sample:read"),
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+    violations = route_violations(probe, frozenset())
+    assert any("[R1a]" in item for item in violations)
+
+
+def test_route_guard_catches_missing_route_category() -> None:
+    probe = FastAPI()
+
+    def endpoint() -> _SampleOut:
+        return _SampleOut(ok=True)
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample",
+        endpoint,
+        methods=["GET"],
+        operation_id="getSample",
+        tags=["sample"],
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+    violations = route_violations(probe, frozenset())
+    assert any("[R1b]" in item for item in violations)
+
+
+def test_route_guard_catches_missing_permission_on_tenant_route() -> None:
+    probe = FastAPI()
+
+    def endpoint() -> _SampleOut:
+        return _SampleOut(ok=True)
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample",
+        endpoint,
+        methods=["GET"],
+        operation_id="getSample",
+        tags=["sample"],
+        openapi_extra={ROUTE_CATEGORY_KEY: RouteCategory.TENANT.value},
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+    violations = route_violations(probe, frozenset())
+    assert any("[R1c]" in item for item in violations)
+
+
+def test_route_guard_catches_unwhitelisted_public_route_and_stale_whitelist() -> None:
+    probe = FastAPI()
+
+    def endpoint() -> _SampleOut:
+        return _SampleOut(ok=True)
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample",
+        endpoint,
+        methods=["GET"],
+        operation_id="getSample",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.PUBLIC),
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+    violations = route_violations(probe, frozenset({"staleOp"}))
+    assert any("[R1d]" in item and "getSample" in item for item in violations)
+    assert any("[R1d]" in item and "staleOp" in item for item in violations)
+
+
+def test_route_guard_catches_wrong_tag() -> None:
+    probe = FastAPI()
+
+    def endpoint() -> _SampleOut:
+        return _SampleOut(ok=True)
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample",
+        endpoint,
+        methods=["GET"],
+        operation_id="getSample",
+        tags=["other"],
+        openapi_extra=route_policy(RouteCategory.TENANT, "sample:read"),
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+    violations = route_violations(probe, frozenset())
+    assert any("[R1e]" in item for item in violations)
+
+
+def test_route_guard_catches_missing_contract_example() -> None:
+    probe = FastAPI()
+
+    def endpoint() -> _SampleOut:
+        return _SampleOut(ok=True)
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample",
+        endpoint,
+        methods=["GET"],
+        operation_id="getSample",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, "sample:read"),
+    )
+    violations = route_violations(probe, frozenset())
+    assert any("[R1f]" in item for item in violations)

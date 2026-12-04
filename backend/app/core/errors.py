@@ -1,0 +1,28 @@
+"""稳定错误码：前后端共用，前端只按 code 分支处理。"""
+
+from enum import StrEnum
+
+from pydantic import BaseModel, Field, JsonValue
+
+
+class ErrorCode(StrEnum):
+    AUTH_REQUIRED = "AUTH_REQUIRED"
+    AUTH_TOKEN_EXPIRED = "AUTH_TOKEN_EXPIRED"
+    AUTH_SESSION_REVOKED = "AUTH_SESSION_REVOKED"
+    AUTH_SESSION_STALE = "AUTH_SESSION_STALE"
+    PASSWORD_CHANGE_REQUIRED = "PASSWORD_CHANGE_REQUIRED"
+    TENANT_SELECTION_REQUIRED = "TENANT_SELECTION_REQUIRED"
+    TENANT_UNAVAILABLE = "TENANT_UNAVAILABLE"
+    TENANT_MAINTENANCE = "TENANT_MAINTENANCE"
+    PERMISSION_DENIED = "PERMISSION_DENIED"
+    PLAN_LIMIT_EXCEEDED = "PLAN_LIMIT_EXCEEDED"
+    ANNOUNCEMENT_ACK_REQUIRED = "ANNOUNCEMENT_ACK_REQUIRED"
+    AI_CONFIRMATION_INVALID = "AI_CONFIRMATION_INVALID"
+    OBJECT_VERSION_CONFLICT = "OBJECT_VERSION_CONFLICT"
+    VALIDATION_FAILED = "VALIDATION_FAILED"
+
+
+class ErrorResponse(BaseModel):
+    code: ErrorCode = Field(description="稳定的机器码，前端只按它分支处理")
+    message: str = Field(description="中文提示，可直接展示给用户")
+    detail: dict[str, JsonValue] | None = Field(default=None, description="附加信息，如 VALIDATION_FAILED 的 fields")
