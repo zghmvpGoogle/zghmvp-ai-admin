@@ -1,7 +1,10 @@
-"""稳定错误码与全局校验错误处理器：前后端共用，前端只按 code 分支处理。"""
+"""稳定错误码与全局错误处理器：前后端共用，HTTP 状态由错误码表唯一推导。"""
 
 import logging
+from collections.abc import Mapping
 from enum import StrEnum
+from types import MappingProxyType
+from typing import Final
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -9,6 +12,7 @@ from fastapi.openapi.utils import validation_error_definition, validation_error_
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, JsonValue
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.request_id import REQUEST_ID_HEADER, get_request_id, resolve_request_id
 
@@ -17,6 +21,7 @@ logger = logging.getLogger(__name__)
 _SCHEMA_REF_PREFIX = "#/components/schemas/"
 _HTTP_VALIDATION_ERROR_REF = f"{_SCHEMA_REF_PREFIX}HTTPValidationError"
 _ERROR_RESPONSE_REF = f"{_SCHEMA_REF_PREFIX}ErrorResponse"
+_REQUEST_ID_HEADER_LOWER = b"x-request-id"
 
 
 class ErrorCode(StrEnum):
@@ -42,6 +47,33 @@ class ErrorCode(StrEnum):
     INTERNAL_ERROR = "INTERNAL_ERROR"
 
 
+# 稳定错误码到 HTTP 状态的唯一映射来源（与架构方案“稳定错误码”表逐行一致）
+ERROR_CODE_STATUS: Final[Mapping[ErrorCode, int]] = MappingProxyType(
+    {
+        ErrorCode.AUTH_REQUIRED: 401,
+        ErrorCode.AUTH_INVALID_CREDENTIALS: 401,
+        ErrorCode.AUTH_TOKEN_EXPIRED: 401,
+        ErrorCode.AUTH_SESSION_REVOKED: 401,
+        ErrorCode.AUTH_SESSION_STALE: 401,
+        ErrorCode.PASSWORD_CHANGE_REQUIRED: 403,
+        ErrorCode.TENANT_SELECTION_REQUIRED: 403,
+        ErrorCode.TENANT_UNAVAILABLE: 403,
+        ErrorCode.TENANT_MAINTENANCE: 503,
+        ErrorCode.PERMISSION_DENIED: 403,
+        ErrorCode.PLAN_LIMIT_EXCEEDED: 403,
+        ErrorCode.ANNOUNCEMENT_ACK_REQUIRED: 403,
+        ErrorCode.NOT_FOUND: 404,
+        ErrorCode.METHOD_NOT_ALLOWED: 405,
+        ErrorCode.AI_CONFIRMATION_INVALID: 409,
+        ErrorCode.OBJECT_VERSION_CONFLICT: 409,
+        ErrorCode.LAST_PLATFORM_ADMIN: 409,
+        ErrorCode.VALIDATION_FAILED: 422,
+        ErrorCode.RATE_LIMITED: 429,
+        ErrorCode.INTERNAL_ERROR: 500,
+    }
+)
+
+
 class ErrorResponse(BaseModel):
     code: ErrorCode = Field(description="稳定的机器码，前端只按它分支处理")
     message: str = Field(description="中文提示，可直接展示给用户")
@@ -49,33 +81,112 @@ class ErrorResponse(BaseModel):
 
 
 class AppError(Exception):
-    """业务与鉴权层抛出的结构化错误，由全局处理器转换为统一 ErrorResponse。"""
+    """业务与鉴权层抛出的结构化错误，HTTP 状态由 ERROR_CODE_STATUS 唯一推导。"""
 
     def __init__(
         self,
-        *,
-        status_code: int,
         code: ErrorCode,
         message: str,
-        detail: dict[str, JsonValue] | None = None,
-        headers: dict[str, str] | None = None,
+        *,
+        detail: Mapping[str, JsonValue] | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> None:
+        if code is ErrorCode.RATE_LIMITED:
+            retry_after = detail.get("retry_after_seconds") if detail is not None else None
+            if not isinstance(retry_after, int) or isinstance(retry_after, bool) or retry_after <= 0:
+                raise ValueError("RATE_LIMITED 错误必须提供正整数 detail.retry_after_seconds")
         super().__init__(message)
-        self.status_code = status_code
         self.code = code
+        self.status_code = ERROR_CODE_STATUS[code]
         self.message = message
-        self.detail = detail
-        self.headers = headers
+        self.detail: dict[str, JsonValue] | None = dict(detail) if detail is not None else None
+        self.headers: dict[str, str] | None = dict(headers) if headers is not None else None
 
 
-_HTTP_STATUS_ERROR_MAP: dict[int, tuple[ErrorCode, str]] = {
-    401: (ErrorCode.AUTH_REQUIRED, "请先登录"),
-    403: (ErrorCode.PERMISSION_DENIED, "无权执行此操作"),
-    404: (ErrorCode.NOT_FOUND, "请求的资源不存在"),
-    405: (ErrorCode.METHOD_NOT_ALLOWED, "请求方法不被允许"),
-    422: (ErrorCode.VALIDATION_FAILED, "请求参数校验失败"),
-    429: (ErrorCode.RATE_LIMITED, "请求过于频繁，请稍后重试"),
-}
+# 仅显式映射框架自身路由/鉴权产生的 HTTPException；其余未映射状态统一按未处理异常返回 500
+_FRAMEWORK_HTTP_STATUS_MAP: Final[Mapping[int, tuple[ErrorCode, str]]] = MappingProxyType(
+    {
+        401: (ErrorCode.AUTH_REQUIRED, "请先登录"),
+        404: (ErrorCode.NOT_FOUND, "请求的资源不存在"),
+        405: (ErrorCode.METHOD_NOT_ALLOWED, "请求方法不被允许"),
+    }
+)
+
+
+def _extract_request_id_from_scope(scope: Scope) -> str:
+    state = scope.get("state")
+    if isinstance(state, dict) and isinstance(state.get("request_id"), str):
+        return state["request_id"]
+    ctx_id = get_request_id()
+    if ctx_id is not None:
+        return ctx_id
+    for key, value in scope.get("headers", ()):
+        if key.lower() == _REQUEST_ID_HEADER_LOWER:
+            return resolve_request_id(value.decode("latin-1"))
+    return resolve_request_id(None)
+
+
+def _build_unexpected_error_response(
+    *,
+    request_id: str,
+    method: str | None,
+    path: str | None,
+    exception_type: str,
+    http_status: int | None = None,
+) -> JSONResponse:
+    """仅记录安全诊断摘要与请求编号，返回统一 500 响应，绝不输出异常正文或堆栈。"""
+    extra: dict[str, object] = {
+        "request_id": request_id,
+        "method": method,
+        "path": path,
+        "exception_type": exception_type,
+    }
+    if http_status is not None:
+        extra["http_status"] = http_status
+    logger.error("请求处理发生未预期异常", extra=extra)
+    payload = ErrorResponse(
+        code=ErrorCode.INTERNAL_ERROR,
+        message="系统内部错误，请稍后重试",
+        detail=None,
+    )
+    return JSONResponse(
+        status_code=ERROR_CODE_STATUS[ErrorCode.INTERNAL_ERROR],
+        content=payload.model_dump(mode="json"),
+        headers={REQUEST_ID_HEADER: request_id},
+    )
+
+
+class _UnhandledExceptionMiddleware:
+    """捕获未处理异常并返回统一 500 响应，不再向 Starlette/Uvicorn 二次重抛泄漏原文。"""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        response_started = False
+
+        async def _send(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, _send)
+        except Exception as exc:
+            request_id = _extract_request_id_from_scope(scope)
+            response = _build_unexpected_error_response(
+                request_id=request_id,
+                method=scope.get("method"),
+                path=scope.get("path"),
+                exception_type=type(exc).__qualname__,
+            )
+            if not response_started:
+                await response(scope, receive, send)
 
 
 def is_fastapi_http_validation_error_schema(schema: object) -> bool:
@@ -178,7 +289,8 @@ def _rewrite_validation_error_schema(schema: dict[str, object]) -> dict[str, obj
 
 
 def register_error_handlers(app: FastAPI) -> None:
-    """注册统一错误响应处理器（业务错误、参数校验、404/405、未处理异常），并统一 OpenAPI 422 契约。"""
+    """注册统一错误响应处理器（业务错误、参数校验、401/404/405、未处理异常），并统一 OpenAPI 422 契约。"""
+    app.add_middleware(_UnhandledExceptionMiddleware)
 
     @app.exception_handler(AppError)
     async def _handle_app_error(_request: Request, exc: AppError) -> JSONResponse:
@@ -204,45 +316,29 @@ def register_error_handlers(app: FastAPI) -> None:
             message="请求参数校验失败",
             detail={"fields": fields},
         )
-        return JSONResponse(status_code=422, content=payload.model_dump(mode="json"))
+        return JSONResponse(
+            status_code=ERROR_CODE_STATUS[ErrorCode.VALIDATION_FAILED],
+            content=payload.model_dump(mode="json"),
+        )
 
     @app.exception_handler(StarletteHTTPException)
-    async def _handle_http_exception(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
-        code, message = _HTTP_STATUS_ERROR_MAP.get(
-            exc.status_code,
-            (ErrorCode.INTERNAL_ERROR, "系统内部错误，请稍后重试"),
-        )
-        payload = ErrorResponse(code=code, message=message, detail=None)
-        return JSONResponse(
-            status_code=exc.status_code,
-            content=payload.model_dump(mode="json"),
-            headers=dict(exc.headers) if exc.headers else None,
-        )
-
-    @app.exception_handler(Exception)
-    async def _handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-        raw_req_id = getattr(request.state, "request_id", None) or get_request_id()
-        request_id = (
-            raw_req_id if isinstance(raw_req_id, str) else resolve_request_id(request.headers.get(REQUEST_ID_HEADER))
-        )
-        logger.error(
-            "请求处理发生未预期异常",
-            exc_info=exc,
-            extra={
-                "request_id": request_id,
-                "method": request.method,
-                "path": request.url.path,
-            },
-        )
-        payload = ErrorResponse(
-            code=ErrorCode.INTERNAL_ERROR,
-            message="系统内部错误，请稍后重试",
-            detail=None,
-        )
-        return JSONResponse(
-            status_code=500,
-            content=payload.model_dump(mode="json"),
-            headers={REQUEST_ID_HEADER: request_id},
+    async def _handle_http_exception(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        mapped = _FRAMEWORK_HTTP_STATUS_MAP.get(exc.status_code)
+        if mapped is not None:
+            code, message = mapped
+            payload = ErrorResponse(code=code, message=message, detail=None)
+            return JSONResponse(
+                status_code=ERROR_CODE_STATUS[code],
+                content=payload.model_dump(mode="json"),
+                headers=dict(exc.headers) if exc.headers else None,
+            )
+        request_id = _extract_request_id_from_scope(request.scope)
+        return _build_unexpected_error_response(
+            request_id=request_id,
+            method=request.method,
+            path=request.url.path,
+            exception_type=type(exc).__qualname__,
+            http_status=exc.status_code,
         )
 
     original_openapi = app.openapi

@@ -2,15 +2,17 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr, ValidationError
 
-from app.core.settings import AppEnv, SettingsError, load_settings
+from app.core.settings import AppEnv, Settings, SettingsError, load_settings
 from app.main import create_app
 
-_VALID_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/platform_test"
+_DB_SECRET_PASSWORD = "db_super_secret_pw_9981"
+_VALID_URL = f"postgresql+psycopg://postgres:{_DB_SECRET_PASSWORD}@localhost:5432/platform_test"
 _VALID_KEY = "a" * 32
 
 
-def test_load_settings_succeeds_with_valid_env() -> None:
+def test_load_settings_succeeds_and_hides_both_secrets_in_repr_and_str() -> None:
     settings = load_settings(
         env={
             "PLATFORM_DATABASE_URL": _VALID_URL,
@@ -19,10 +21,37 @@ def test_load_settings_succeeds_with_valid_env() -> None:
         },
         env_file=None,
     )
-    assert settings.platform_database_url == _VALID_URL
+    assert settings.platform_database_url.get_secret_value() == _VALID_URL
     assert settings.token_signing_key.get_secret_value() == _VALID_KEY
     assert settings.app_env is AppEnv.DEVELOPMENT
     assert _VALID_KEY not in repr(settings)
+    assert _VALID_KEY not in str(settings)
+    assert _DB_SECRET_PASSWORD not in repr(settings)
+    assert _DB_SECRET_PASSWORD not in str(settings)
+
+
+def test_direct_settings_construction_enforces_same_validators() -> None:
+    with pytest.raises(ValidationError, match="32 字节"):
+        Settings(
+            platform_database_url=SecretStr(_VALID_URL),
+            token_signing_key=SecretStr("a" * 31),
+            app_env=AppEnv.TEST,
+        )
+
+    with pytest.raises(ValidationError, match="PLATFORM_DATABASE_URL"):
+        Settings(
+            platform_database_url=SecretStr("sqlite:///tmp/illegal.db"),
+            token_signing_key=SecretStr(_VALID_KEY),
+            app_env=AppEnv.TEST,
+        )
+
+    with pytest.raises(ValidationError, match="PLATFORM_DATABASE_URL") as exc_info:
+        Settings(
+            platform_database_url=SecretStr(f"postgresql+psycopg://u:{_DB_SECRET_PASSWORD}@localhost:x/platform"),
+            token_signing_key=SecretStr(_VALID_KEY),
+            app_env=AppEnv.TEST,
+        )
+    assert _DB_SECRET_PASSWORD not in str(exc_info.value)
 
 
 @pytest.mark.parametrize("missing_key", ["PLATFORM_DATABASE_URL", "TOKEN_SIGNING_KEY", "APP_ENV"])
@@ -79,11 +108,12 @@ def test_load_settings_rejects_signing_key_shorter_than_32_bytes() -> None:
     [
         "sqlite:///tmp/test.db",
         "postgresql+psycopg2://postgres:postgres@localhost:5432/platform",
+        f"postgresql+psycopg://postgres:{_DB_SECRET_PASSWORD}@localhost:x/platform",
         "not-a-valid-url",
     ],
 )
-def test_load_settings_rejects_non_psycopg_postgres_url(bad_url: str) -> None:
-    with pytest.raises(SettingsError, match="PLATFORM_DATABASE_URL"):
+def test_load_settings_rejects_invalid_or_non_psycopg_url_without_leaking_password(bad_url: str) -> None:
+    with pytest.raises(SettingsError, match="PLATFORM_DATABASE_URL") as exc_info:
         load_settings(
             env={
                 "PLATFORM_DATABASE_URL": bad_url,
@@ -92,6 +122,7 @@ def test_load_settings_rejects_non_psycopg_postgres_url(bad_url: str) -> None:
             },
             env_file=None,
         )
+    assert _DB_SECRET_PASSWORD not in str(exc_info.value)
 
 
 def test_load_settings_rejects_invalid_app_env() -> None:
@@ -106,27 +137,51 @@ def test_load_settings_rejects_invalid_app_env() -> None:
         )
 
 
-def test_load_settings_reads_dotenv_and_env_overrides(tmp_path: Path) -> None:
-    dotenv = tmp_path / ".env"
-    dotenv.write_text(
+def test_load_settings_parses_dotenv_quotes_inline_comments_and_hash_in_value(tmp_path: Path) -> None:
+    # 带引号短密钥 + 长行尾注释：真实值只有 1 字节，不得把注释算作密钥长度
+    short_key_dotenv = tmp_path / "short.env"
+    short_key_dotenv.write_text(
         "\n".join(
             [
-                "# 注释行",
-                f'PLATFORM_DATABASE_URL="{_VALID_URL}"',
-                f"export TOKEN_SIGNING_KEY='{_VALID_KEY}'",
-                "APP_ENV=development",
+                f'PLATFORM_DATABASE_URL="{_VALID_URL}"  # platform db',
+                'TOKEN_SIGNING_KEY="x"  # deployment signing key comment longer than 32 bytes',
+                "APP_ENV=development # local dev",
             ]
         )
         + "\n",
         encoding="utf-8",
     )
+    with pytest.raises(SettingsError, match="当前 1 字节"):
+        load_settings(env={}, env_file=short_key_dotenv)
 
-    from_file = load_settings(env={}, env_file=dotenv)
-    assert from_file.platform_database_url == _VALID_URL
+    # 带引号合法 32 字节密钥（值内含 #）+ 行尾注释：保留值内 # 并忽略行尾注释
+    key_with_hash = "abc#1234567890123456789012345678"
+    valid_dotenv = tmp_path / "valid.env"
+    valid_dotenv.write_text(
+        "\n".join(
+            [
+                "# 整行注释",
+                f'PLATFORM_DATABASE_URL="{_VALID_URL}"  # db comment',
+                f"export TOKEN_SIGNING_KEY='{key_with_hash}'  # key comment",
+                "APP_ENV=development # env comment",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    from_file = load_settings(env={}, env_file=valid_dotenv)
+    assert from_file.platform_database_url.get_secret_value() == _VALID_URL
+    assert from_file.token_signing_key.get_secret_value() == key_with_hash
     assert from_file.app_env is AppEnv.DEVELOPMENT
 
-    overridden = load_settings(env={"APP_ENV": "production"}, env_file=dotenv)
+    overridden = load_settings(env={"APP_ENV": "production"}, env_file=valid_dotenv)
     assert overridden.app_env is AppEnv.PRODUCTION
+
+    # 未闭合引号明确报中文错
+    unclosed_dotenv = tmp_path / "unclosed.env"
+    unclosed_dotenv.write_text(f'TOKEN_SIGNING_KEY="{_VALID_KEY}\n', encoding="utf-8")
+    with pytest.raises(SettingsError, match="引号未闭合"):
+        load_settings(env={}, env_file=unclosed_dotenv)
 
 
 def test_app_startup_fails_fast_when_settings_missing_or_short_key(

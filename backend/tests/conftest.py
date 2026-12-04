@@ -23,6 +23,7 @@ from app.main import create_app
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
 TEST_PG_ADMIN_URL_ENV = "TEST_POSTGRES_ADMIN_URL"
+REQUIRED_PG_MAJOR_VERSION = 18
 _FORBIDDEN_QUERY_PARAMS = frozenset({"dbname", "database", "service"})
 
 
@@ -41,7 +42,7 @@ def require_test_pg_admin_url() -> str:
 def _validate_admin_url(raw_url: str) -> URL:
     try:
         parsed = make_url(raw_url)
-    except ArgumentError as exc:
+    except (ArgumentError, ValueError) as exc:
         raise ValueError(f"{TEST_PG_ADMIN_URL_ENV} 格式无效") from exc
     if parsed.drivername != "postgresql+psycopg":
         raise ValueError(f"{TEST_PG_ADMIN_URL_ENV} 必须使用 postgresql+psycopg 驱动，禁止 SQLite 等替代库")
@@ -51,15 +52,28 @@ def _validate_admin_url(raw_url: str) -> URL:
     return parsed
 
 
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """按工单要求在每次测试会话启动时强制校验真实 PostgreSQL 18 管理库连接地址。"""
+    _ = session
+    require_test_pg_admin_url()
+
+
 @contextmanager
 def temporary_platform_database(raw_admin_url: str) -> Generator[tuple[str, str]]:
-    """在真实 PostgreSQL 上创建临时平台库、执行 platform 迁移到 head，退出时强制删除。"""
+    """在真实 PostgreSQL 18 上创建临时平台库、执行 platform 迁移到 head，退出时强制删除。"""
     admin_url = _validate_admin_url(raw_admin_url)
     temp_db = f"test_platform_{uuid4().hex[:12]}"
     admin_engine = create_engine(admin_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
     created = False
     try:
         with admin_engine.connect() as admin_conn:
+            raw_version = admin_conn.execute(text("SHOW server_version_num")).scalar_one()
+            major_version = int(raw_version) // 10000
+            if major_version != REQUIRED_PG_MAJOR_VERSION:
+                raise RuntimeError(
+                    f"测试数据库必须为 PostgreSQL {REQUIRED_PG_MAJOR_VERSION}，"
+                    f"当前服务端主版本为 {major_version}（server_version_num={raw_version}），已中止建库"
+                )
             admin_conn.execute(text(f'CREATE DATABASE "{temp_db}"'))
             created = True
 
@@ -99,7 +113,7 @@ def platform_db_url(platform_admin_url: str) -> Iterator[str]:
 @pytest.fixture(scope="session")
 def test_settings(platform_db_url: str) -> Settings:
     return Settings(
-        platform_database_url=platform_db_url,
+        platform_database_url=SecretStr(platform_db_url),
         token_signing_key=SecretStr(secrets.token_hex(32)),
         app_env=AppEnv.TEST,
     )

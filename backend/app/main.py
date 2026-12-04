@@ -28,7 +28,7 @@ def create_app(
     async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
         configure_logging()
         resolved = settings if settings is not None else load_settings(env_file=env_file)
-        engine = create_platform_engine(resolved.platform_database_url)
+        engine = create_platform_engine(resolved.platform_database_url.get_secret_value())
         application.state.settings = resolved
         application.state.platform_engine = engine
         application.state.platform_session_factory = create_platform_session_factory(engine)
@@ -42,8 +42,8 @@ def create_app(
         lifespan=lifespan,
         responses={"default": {"model": ErrorResponse, "description": "错误：按 code 分支处理，message 可直接展示"}},
     )
-    application.add_middleware(RequestIdMiddleware)
     register_error_handlers(application)
+    application.add_middleware(RequestIdMiddleware)
     application.include_router(api_router)
     return application
 

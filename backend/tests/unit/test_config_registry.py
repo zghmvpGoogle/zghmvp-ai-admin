@@ -1,3 +1,5 @@
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from app.core.config_registry import (
@@ -15,17 +17,18 @@ from app.core.config_registry import (
 )
 
 
-def test_page_size_max_is_registered_with_full_metadata() -> None:
+def test_page_size_max_is_registered_as_site_wide_limit() -> None:
     decl = get_config_declaration(PAGE_SIZE_MAX_KEY)
     assert decl.name == "pagination.page_size_max"
     assert decl.description
     assert decl.value_type is ConfigValueType.INT
     assert decl.default == 100
-    assert decl.allow_tenant_override is True
+    assert decl.allow_tenant_override is False
     assert decl.sensitive is False
-    assert decl.stricter_direction is StricterDirection.LOWER
+    assert decl.stricter_direction is StricterDirection.NONE
     assert get_config_value(PAGE_SIZE_MAX_KEY) == 100
     assert list_config_declarations() == (decl,)
+    assert CONFIG_REGISTRY.get_value(PAGE_SIZE_MAX_KEY) == 100
 
 
 def test_reading_unregistered_config_raises_fail_fast() -> None:
@@ -35,7 +38,9 @@ def test_reading_unregistered_config_raises_fail_fast() -> None:
         get_config_value("nonexistent.setting")
 
 
-def test_registry_rejects_duplicate_and_type_mismatch() -> None:
+def test_registry_allows_only_immutable_scalars_and_rejects_invalid_entries() -> None:
+    assert set(ConfigValueType) == {ConfigValueType.INT, ConfigValueType.BOOL, ConfigValueType.STR}
+
     registry = ConfigRegistry()
     sample = ConfigDeclaration(
         name="security.max_attempts",
@@ -46,7 +51,7 @@ def test_registry_rejects_duplicate_and_type_mismatch() -> None:
         sensitive=False,
         stricter_direction=StricterDirection.LOWER,
     )
-    registry.register(sample)
+    registered = registry.register(sample)
 
     with pytest.raises(ConfigRegistryError, match="已登记"):
         registry.register(sample)
@@ -65,22 +70,9 @@ def test_registry_rejects_duplicate_and_type_mismatch() -> None:
             )
         )
 
-
-def test_registry_returns_defensive_copy_for_list_defaults() -> None:
-    registry = ConfigRegistry()
-    registry.register(
-        ConfigDeclaration(
-            name="upload.allowed_types",
-            description="允许上传的文件扩展名",
-            value_type=ConfigValueType.STR_LIST,
-            default=["xlsx", "csv"],
-            allow_tenant_override=True,
-            sensitive=False,
-            stricter_direction=StricterDirection.SUBSET,
-        )
-    )
-    first = registry.get_value("upload.allowed_types")
-    assert isinstance(first, list)
-    first.append("exe")
-    assert registry.get_value("upload.allowed_types") == ["xlsx", "csv"]
-    assert CONFIG_REGISTRY.get_value(PAGE_SIZE_MAX_KEY) == 100
+    # 已登记对象为 frozen dataclass 且默认值仅不可变标量，任何外部访问入口均不可改写默认值
+    attr_name = "default"
+    for exposed in (registered, registry.get_declaration("security.max_attempts"), registry.list_declarations()[0]):
+        with pytest.raises(FrozenInstanceError):
+            setattr(exposed, attr_name, 999)
+    assert registry.get_value("security.max_attempts") == 5

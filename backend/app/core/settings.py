@@ -6,7 +6,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Final
 
-from pydantic import BaseModel, ConfigDict, SecretStr
+from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError, field_validator
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
@@ -30,12 +30,90 @@ class SettingsError(RuntimeError):
     """启动配置缺失或非法时抛出的明确错误。"""
 
 
+def _extract_secret_text(value: object, field_label: str) -> str:
+    raw = value.get_secret_value() if isinstance(value, SecretStr) else value
+    if not isinstance(raw, str):
+        raise ValueError(f"{field_label} 必须为字符串")
+    return raw
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    platform_database_url: str
+    platform_database_url: SecretStr
     token_signing_key: SecretStr
     app_env: AppEnv
+
+    @field_validator("platform_database_url", mode="before")
+    @classmethod
+    def _check_platform_database_url(cls, value: object) -> SecretStr:
+        raw = _extract_secret_text(value, "平台库连接地址 PLATFORM_DATABASE_URL").strip()
+        if not raw:
+            raise ValueError("平台库连接地址 PLATFORM_DATABASE_URL 不能为空")
+        try:
+            parsed = make_url(raw)
+        except ArgumentError, ValueError:
+            raise ValueError("平台库连接地址 PLATFORM_DATABASE_URL 格式无效") from None
+        if parsed.drivername != "postgresql+psycopg" or not parsed.database:
+            raise ValueError("平台库连接地址 PLATFORM_DATABASE_URL 必须使用 postgresql+psycopg 驱动并包含数据库名")
+        return SecretStr(raw)
+
+    @field_validator("token_signing_key", mode="before")
+    @classmethod
+    def _check_token_signing_key(cls, value: object) -> SecretStr:
+        raw = _extract_secret_text(value, "令牌签名密钥 TOKEN_SIGNING_KEY")
+        if not raw.strip():
+            raise ValueError("令牌签名密钥 TOKEN_SIGNING_KEY 不能为空")
+        byte_len = len(raw.encode("utf-8"))
+        if byte_len < _MIN_SIGNING_KEY_BYTES:
+            raise ValueError(
+                f"令牌签名密钥 TOKEN_SIGNING_KEY 长度不足 {_MIN_SIGNING_KEY_BYTES} 字节（当前 {byte_len} 字节）"
+            )
+        return SecretStr(raw)
+
+    @field_validator("app_env", mode="before")
+    @classmethod
+    def _check_app_env(cls, value: object) -> AppEnv:
+        if isinstance(value, AppEnv):
+            return value
+        allowed = "、".join(item.value for item in AppEnv)
+        if not isinstance(value, str):
+            raise ValueError(f"运行环境标识 APP_ENV 无效，仅允许 {allowed}")
+        stripped = value.strip()
+        try:
+            return AppEnv(stripped)
+        except ValueError:
+            raise ValueError(f"运行环境标识 APP_ENV 无效：{stripped!r}，仅允许 {allowed}") from None
+
+
+def _parse_env_value(raw_val: str, path: Path, lineno: int) -> str:
+    text = raw_val.strip()
+    if not text or text.startswith("#"):
+        return ""
+    if text[0] in {"'", '"'}:
+        quote = text[0]
+        chars: list[str] = []
+        idx = 1
+        while idx < len(text):
+            ch = text[idx]
+            if quote == '"' and ch == "\\" and idx + 1 < len(text):
+                nxt = text[idx + 1]
+                chars.append(nxt if nxt in {'"', "\\"} else f"\\{nxt}")
+                idx += 2
+                continue
+            if ch == quote:
+                trailing = text[idx + 1 :].strip()
+                if trailing and not trailing.startswith("#"):
+                    raise SettingsError(f"配置文件 {path} 第 {lineno} 行引号后存在多余内容")
+                return "".join(chars)
+            chars.append(ch)
+            idx += 1
+        raise SettingsError(f"配置文件 {path} 第 {lineno} 行引号未闭合")
+
+    for idx in range(1, len(text)):
+        if text[idx] == "#" and text[idx - 1] in {" ", "\t"}:
+            return text[:idx].rstrip()
+    return text
 
 
 def _parse_env_file(path: Path) -> dict[str, str]:
@@ -49,11 +127,7 @@ def _parse_env_file(path: Path) -> dict[str, str]:
         if "=" not in line:
             raise SettingsError(f"配置文件 {path} 第 {lineno} 行格式无效：缺少 '='")
         key, raw_val = line.split("=", 1)
-        key = key.strip()
-        val = raw_val.strip()
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
-            val = val[1:-1]
-        values[key] = val
+        values[key.strip()] = _parse_env_value(raw_val, path, lineno)
     return values
 
 
@@ -77,34 +151,6 @@ def _collect_raw_env(
     return merged
 
 
-def _validate_platform_database_url(raw_url: str) -> str:
-    try:
-        parsed = make_url(raw_url)
-    except ArgumentError as exc:
-        raise SettingsError("平台库连接地址 PLATFORM_DATABASE_URL 格式无效") from exc
-
-    if parsed.drivername != "postgresql+psycopg" or not parsed.database:
-        raise SettingsError("平台库连接地址 PLATFORM_DATABASE_URL 必须使用 postgresql+psycopg 驱动并包含数据库名")
-    return raw_url
-
-
-def _validate_signing_key(raw_key: str) -> SecretStr:
-    byte_len = len(raw_key.encode("utf-8"))
-    if byte_len < _MIN_SIGNING_KEY_BYTES:
-        raise SettingsError(
-            f"令牌签名密钥 TOKEN_SIGNING_KEY 长度不足 {_MIN_SIGNING_KEY_BYTES} 字节（当前 {byte_len} 字节）"
-        )
-    return SecretStr(raw_key)
-
-
-def _validate_app_env(raw_env: str) -> AppEnv:
-    try:
-        return AppEnv(raw_env)
-    except ValueError as exc:
-        allowed = "、".join(item.value for item in AppEnv)
-        raise SettingsError(f"运行环境标识 APP_ENV 无效：{raw_env!r}，仅允许 {allowed}") from exc
-
-
 def load_settings(
     *,
     env: Mapping[str, str] | None = None,
@@ -116,8 +162,14 @@ def load_settings(
     if missing:
         raise SettingsError(f"缺少必需的启动配置：{'、'.join(missing)}")
 
-    return Settings(
-        platform_database_url=_validate_platform_database_url(merged["PLATFORM_DATABASE_URL"].strip()),
-        token_signing_key=_validate_signing_key(merged["TOKEN_SIGNING_KEY"]),
-        app_env=_validate_app_env(merged["APP_ENV"].strip()),
-    )
+    try:
+        return Settings.model_validate(
+            {
+                "platform_database_url": merged["PLATFORM_DATABASE_URL"],
+                "token_signing_key": merged["TOKEN_SIGNING_KEY"],
+                "app_env": merged["APP_ENV"],
+            }
+        )
+    except ValidationError as exc:
+        messages = [str(err.get("msg", "启动配置无效")).removeprefix("Value error, ") for err in exc.errors()]
+        raise SettingsError("；".join(messages)) from None

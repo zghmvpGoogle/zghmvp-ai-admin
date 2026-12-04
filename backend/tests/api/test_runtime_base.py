@@ -1,18 +1,39 @@
+import io
+import json
 import logging
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+from types import TracebackType
 
+import httpx2 as httpx
 import pytest
-from fastapi import FastAPI
+import uvicorn
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.pool import NullPool
 
+import tests.conftest as conftest_mod
 from app.core.deps import PlatformSessionDep
-from app.core.errors import AppError, ErrorCode, ErrorResponse, register_error_handlers
+from app.core.errors import ERROR_CODE_STATUS, AppError, ErrorCode, ErrorResponse, register_error_handlers
+from app.core.logging import JsonLogFormatter, RequestIdLogFilter
 from app.core.request_id import REQUEST_ID_HEADER, RequestIdMiddleware
 from app.core.settings import Settings
+from app.db.platform.session import create_platform_engine
 from app.main import create_app
-from tests.conftest import require_test_pg_admin_url, temporary_platform_database
+from tests.conftest import BACKEND_DIR, require_test_pg_admin_url, temporary_platform_database
+
+
+class _Utf8ProbePayload(BaseModel):
+    name: str
 
 
 def test_request_id_generated_and_propagated(client: TestClient) -> None:
@@ -56,52 +77,30 @@ def test_method_not_allowed_returns_unified_405_with_allow_and_request_id(client
     assert parsed.detail is None
 
 
-def test_unhandled_exception_returns_500_without_traceback_and_logs_request_id(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
+@pytest.mark.parametrize("code", list(ErrorCode))
+def test_every_error_code_derives_unique_status_from_single_source_table(code: ErrorCode) -> None:
+    assert set(ERROR_CODE_STATUS) == set(ErrorCode)
+    detail = {"retry_after_seconds": 15} if code is ErrorCode.RATE_LIMITED else None
+    err = AppError(code, "测试中文提示", detail=detail)
+    assert err.status_code == ERROR_CODE_STATUS[code]
+
+
+def test_rate_limited_requires_valid_retry_after_and_app_error_returns_429() -> None:
+    with pytest.raises(ValueError, match="retry_after_seconds"):
+        AppError(ErrorCode.RATE_LIMITED, "过于频繁")
+    with pytest.raises(ValueError, match="retry_after_seconds"):
+        AppError(ErrorCode.RATE_LIMITED, "过于频繁", detail={"retry_after_seconds": True})
+
     probe = FastAPI()
-    probe.add_middleware(RequestIdMiddleware)
     register_error_handlers(probe)
-
-    @probe.get("/boom")
-    async def boom() -> dict[str, str]:
-        raise RuntimeError("INTERNAL_SECRET_DIAGNOSTIC_DO_NOT_LEAK")
-
-    with (
-        caplog.at_level(logging.ERROR),
-        TestClient(probe, raise_server_exceptions=False) as probe_client,
-    ):
-        resp = probe_client.get("/boom", headers={REQUEST_ID_HEADER: "req-500-trace"})
-
-    assert resp.status_code == 500
-    assert resp.headers.get(REQUEST_ID_HEADER) == "req-500-trace"
-    assert "INTERNAL_SECRET_DIAGNOSTIC_DO_NOT_LEAK" not in resp.text
-    assert "Traceback" not in resp.text
-    parsed = ErrorResponse.model_validate(resp.json())
-    assert parsed.code is ErrorCode.INTERNAL_ERROR
-    assert parsed.message
-    assert parsed.detail is None
-
-    matching_logs = [
-        record
-        for record in caplog.records
-        if record.levelno >= logging.ERROR and getattr(record, "request_id", None) == "req-500-trace"
-    ]
-    assert matching_logs, "未处理异常的错误日志必须携带请求编号"
-
-
-def test_app_error_returns_unified_error_response() -> None:
-    probe = FastAPI()
     probe.add_middleware(RequestIdMiddleware)
-    register_error_handlers(probe)
 
     @probe.post("/rate-limited")
     async def rate_limited() -> dict[str, str]:
         raise AppError(
-            status_code=429,
-            code=ErrorCode.RATE_LIMITED,
-            message="登录尝试次数过多，请稍后重试",
-            detail={"retry_after_seconds": 900},
+            ErrorCode.RATE_LIMITED,
+            "登录尝试次数过多，请稍后重试",
+            detail={"retry_after_seconds": 15},
         )
 
     with TestClient(probe) as probe_client:
@@ -111,20 +110,164 @@ def test_app_error_returns_unified_error_response() -> None:
     assert resp.headers.get(REQUEST_ID_HEADER)
     parsed = ErrorResponse.model_validate(resp.json())
     assert parsed.code is ErrorCode.RATE_LIMITED
-    assert parsed.detail == {"retry_after_seconds": 900}
+    assert parsed.detail == {"retry_after_seconds": 15}
+
+
+def test_unmapped_http_exceptions_and_non_utf8_body_return_500_with_error_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    probe = FastAPI()
+    register_error_handlers(probe)
+    probe.add_middleware(RequestIdMiddleware)
+
+    @probe.post("/utf8-probe")
+    async def utf8_probe(payload: _Utf8ProbePayload) -> _Utf8ProbePayload:
+        return payload
+
+    @probe.get("/teapot")
+    async def teapot() -> dict[str, str]:
+        raise HTTPException(status_code=418, detail="SECRET_TEAPOT_DETAIL")
+
+    @probe.get("/raw-429")
+    async def raw_429() -> dict[str, str]:
+        raise HTTPException(status_code=429, detail="raw rate limit without retry_after")
+
+    with caplog.at_level(logging.ERROR), TestClient(probe) as probe_client:
+        r_utf8 = probe_client.post(
+            "/utf8-probe",
+            content=b'{"name": "\xff"}',
+            headers={"content-type": "application/json", REQUEST_ID_HEADER: "req-non-utf8"},
+        )
+        r_418 = probe_client.get("/teapot", headers={REQUEST_ID_HEADER: "req-http-418"})
+        r_429 = probe_client.get("/raw-429", headers={REQUEST_ID_HEADER: "req-http-429"})
+
+    for resp, expected_req_id in (
+        (r_utf8, "req-non-utf8"),
+        (r_418, "req-http-418"),
+        (r_429, "req-http-429"),
+    ):
+        assert resp.status_code == 500
+        assert resp.headers.get(REQUEST_ID_HEADER) == expected_req_id
+        parsed = ErrorResponse.model_validate(resp.json())
+        assert parsed.code is ErrorCode.INTERNAL_ERROR
+        assert parsed.detail is None
+        assert "SECRET_TEAPOT_DETAIL" not in resp.text
+        assert any(
+            rec.levelno >= logging.ERROR and getattr(rec, "request_id", None) == expected_req_id
+            for rec in caplog.records
+        )
+
+
+def test_platform_engine_hides_sql_parameters(test_settings: Settings) -> None:
+    engine = create_platform_engine(test_settings.platform_database_url.get_secret_value())
+    try:
+        assert engine.sync_engine.hide_parameters is True
+    finally:
+        engine.sync_engine.dispose()
+
+
+def test_real_uvicorn_structured_logs_and_no_sentinel_leak_across_app_and_asgi(
+    test_settings: Settings,
+) -> None:
+    sentinel = "SENSITIVE_DB_PARAM_SENTINEL_99421"
+    probe = create_app(settings=test_settings)
+
+    @probe.get("/_probe/integrity-boom")
+    async def integrity_boom() -> dict[str, str]:
+        raise IntegrityError(
+            "INSERT INTO accounts (email, secret) VALUES (%(email)s, %(secret)s)",
+            {"email": "a@example.invalid", "secret": sentinel},
+            Exception(f"duplicate key value violates unique constraint: ({sentinel})"),
+        )
+
+    app_buf = io.StringIO()
+    app_handler = logging.StreamHandler(app_buf)
+    app_handler.setFormatter(JsonLogFormatter())
+    app_handler.addFilter(RequestIdLogFilter())
+
+    asgi_buf = io.StringIO()
+    asgi_handler = logging.StreamHandler(asgi_buf)
+    asgi_handler.setFormatter(JsonLogFormatter())
+    asgi_handler.addFilter(RequestIdLogFilter())
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(16)
+    port = sock.getsockname()[1]
+
+    config = uvicorn.Config(probe, host="127.0.0.1", port=port)
+    server = uvicorn.Server(config)
+
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 10.0
+        while not server.started and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert server.started, "Uvicorn 测试服务未在预期时间内启动"
+
+        # 在 lifespan 的 configure_logging() 接管 Uvicorn logger 后挂接采集器，同时采集应用与 ASGI 日志出口
+        root_logger = logging.getLogger()
+        uv_error_logger = logging.getLogger("uvicorn.error")
+        root_logger.addHandler(app_handler)
+        uv_error_logger.addHandler(asgi_handler)
+        try:
+            base_url = f"http://127.0.0.1:{port}"
+            r_client_id = httpx.get(f"{base_url}/api/v1/health", headers={REQUEST_ID_HEADER: "uvicorn-req-custom"})
+            r_auto_id = httpx.get(f"{base_url}/api/v1/health")
+            r_boom = httpx.get(f"{base_url}/_probe/integrity-boom", headers={REQUEST_ID_HEADER: "uvicorn-req-boom"})
+        finally:
+            root_logger.removeHandler(app_handler)
+            uv_error_logger.removeHandler(asgi_handler)
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10.0)
+        sock.close()
+
+    assert r_client_id.status_code == 200
+    assert r_client_id.headers.get(REQUEST_ID_HEADER) == "uvicorn-req-custom"
+
+    assert r_auto_id.status_code == 200
+    auto_req_id = r_auto_id.headers.get(REQUEST_ID_HEADER)
+    assert auto_req_id is not None
+    assert len(auto_req_id) >= 16
+
+    assert r_boom.status_code == 500
+    assert r_boom.headers.get(REQUEST_ID_HEADER) == "uvicorn-req-boom"
+    assert sentinel not in r_boom.text
+    assert "Traceback" not in r_boom.text
+    parsed_boom = ErrorResponse.model_validate(r_boom.json())
+    assert parsed_boom.code is ErrorCode.INTERNAL_ERROR
+
+    app_log_text = app_buf.getvalue()
+    asgi_log_text = asgi_buf.getvalue()
+    assert sentinel not in app_log_text
+    assert sentinel not in asgi_log_text
+
+    records = [json.loads(line) for line in app_log_text.splitlines() if line.strip()]
+    assert any(rec.get("request_id") == "uvicorn-req-custom" and rec.get("path") == "/api/v1/health" for rec in records)
+    assert any(rec.get("request_id") == auto_req_id and rec.get("path") == "/api/v1/health" for rec in records)
+    assert any(
+        rec.get("request_id") == "uvicorn-req-boom"
+        and rec.get("level") == "ERROR"
+        and rec.get("exception_type") == "IntegrityError"
+        for rec in records
+    )
 
 
 def test_per_request_async_platform_session_di_uses_real_postgres(test_settings: Settings) -> None:
     probe = create_app(settings=test_settings)
-    seen_session_ids: list[int] = []
+    seen_sessions: list[AsyncSession] = []
 
     @probe.get("/_probe/db")
     async def probe_db(session: PlatformSessionDep) -> dict[str, str]:
-        seen_session_ids.append(id(session))
+        assert "req_tag" not in session.info
+        session.info["req_tag"] = len(seen_sessions)
+        seen_sessions.append(session)
         db_name = (await session.execute(text("SELECT current_database()"))).scalar_one()
         return {"database": str(db_name)}
 
-    expected_db = make_url(test_settings.platform_database_url).database
+    expected_db = make_url(test_settings.platform_database_url.get_secret_value()).database
     with TestClient(probe) as probe_client:
         r1 = probe_client.get("/_probe/db")
         r2 = probe_client.get("/_probe/db")
@@ -133,8 +276,10 @@ def test_per_request_async_platform_session_di_uses_real_postgres(test_settings:
     assert r2.status_code == 200
     assert r1.json() == {"database": expected_db}
     assert r2.json() == {"database": expected_db}
-    assert len(seen_session_ids) == 2
-    assert seen_session_ids[0] != seen_session_ids[1]
+    assert len(seen_sessions) == 2
+    assert seen_sessions[0] is not seen_sessions[1]
+    assert seen_sessions[0].info["req_tag"] == 0
+    assert seen_sessions[1].info["req_tag"] == 1
 
 
 def test_temporary_platform_database_creates_migrates_and_drops_cleanly(platform_admin_url: str) -> None:
@@ -167,7 +312,67 @@ def test_temporary_platform_database_creates_migrates_and_drops_cleanly(platform
         admin_engine.dispose()
 
 
-def test_require_test_pg_admin_url_fails_fast_when_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_temporary_platform_database_rejects_non_pg18_before_create_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    executed_sql: list[str] = []
+
+    class _FakeScalar:
+        def scalar_one(self) -> str:
+            return "170004"
+
+    class _FakeConn:
+        def __enter__(self) -> _FakeConn:
+            return self
+
+        def __exit__(
+            self,
+            _exc_type: type[BaseException] | None,
+            _exc: BaseException | None,
+            _tb: TracebackType | None,
+        ) -> None:
+            return None
+
+        def execute(self, statement: object) -> _FakeScalar:
+            executed_sql.append(str(statement))
+            return _FakeScalar()
+
+    class _FakeEngine:
+        def connect(self) -> _FakeConn:
+            return _FakeConn()
+
+        def dispose(self) -> None:
+            return None
+
+    def _fake_create_engine(_url: URL, **_kwargs: object) -> _FakeEngine:
+        return _FakeEngine()
+
+    monkeypatch.setattr(conftest_mod, "create_engine", _fake_create_engine)
+
+    with (
+        pytest.raises(RuntimeError, match="PostgreSQL 18"),
+        temporary_platform_database("postgresql+psycopg://postgres:postgres@localhost:5432/postgres"),
+    ):
+        pass
+
+    assert executed_sql == ["SHOW server_version_num"]
+
+
+def test_missing_test_pg_admin_url_fails_fast_even_for_unit_subset(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("TEST_POSTGRES_ADMIN_URL", raising=False)
     with pytest.raises(RuntimeError, match="TEST_POSTGRES_ADMIN_URL"):
         require_test_pg_admin_url()
+
+    env = {k: v for k, v in os.environ.items() if k != "TEST_POSTGRES_ADMIN_URL"}
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "tests/unit/test_config_registry.py"],
+        cwd=BACKEND_DIR,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    combined = f"{result.stdout}\n{result.stderr}"
+    assert "TEST_POSTGRES_ADMIN_URL" in combined
+    assert "skipped" not in combined.lower()
