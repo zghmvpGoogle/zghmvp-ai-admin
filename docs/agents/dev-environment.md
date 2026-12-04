@@ -56,11 +56,22 @@
 | `streamdown` | GitHub `vercel/streamdown` | 提交 `fce220c2a1d9858960864d1b9b2814ef6491abb7` | 流式 Markdown 渲染 | `npx skills@1.10.1 add https://github.com/vercel/streamdown --skill streamdown -a claude-code codex -y` |
 | `building-pydantic-ai-agents` | GitHub `pydantic/skills` | 提交 `06d0f39341721a983bd6ac931e3629d2006ed70d`（技能元数据 1.1.2） | Pydantic AI 智能体、工具、流式输出与测试 | `npx skills@1.10.1 add https://github.com/pydantic/skills --skill building-pydantic-ai-agents -a claude-code codex -y` |
 | `polars` | GitHub `polars-inc/skills`（Polars PyPI 页面列出的官方技能） | 提交 `2a54e745c96793b10e4db3031af868a507b72d7c` | Polars 表达式写法 | `npx skills@1.10.1 add https://github.com/polars-inc/skills --skill polars -a claude-code codex -y` |
+| `ui-ux-pro-max` | GitHub `nextlevelbuilder/ui-ux-pro-max-skill`（MIT） | 提交 `0cc7527f7ab6308c7049d548f4e12e4ab58c09bb`（技能版本 `2.15.0`） | 全局 Design System（Token、配色、字体、图表色板、UX 基线）本地检索；仅确立/调整全局视觉基线时参考 | `npx skills@1.10.1 add https://github.com/nextlevelbuilder/ui-ux-pro-max-skill --skill ui-ux-pro-max -a claude-code codex -y` |
+| `jakubkrehel/skills`（14 个设计技能，见下） | GitHub `jakubkrehel/skills`（MIT） | 提交 `672ae44ace6aaed65b86cbb1e2fd6fbea0e79578` | 日常 B 端界面打磨（布局、排版、色彩、动效、可访问性、文案、UI 细节）与变更评审（`interface-review`、`break` 等） | `npx skills@1.10.1 add https://github.com/jakubkrehel/skills --skill better-accessibility better-colors better-interface better-layout better-motion better-typography better-ui better-writing break build-design explain-interface interface-review state-machine variant -a claude-code codex -y` |
 | TanStack 技能（Router、Table 等） | TanStack Intent，随 npm 包分发 | 跟随 `pnpm-lock.yaml` 中的包版本；CLI `@tanstack/intent` 0.5.6 | 按已安装版本加载 TanStack 技能 | 在 `frontend/` 执行 `pnpm install` 后执行 `pnpm exec intent install` |
 
 说明：
 
 - `skills-lock.json` 由 `skills` CLI 维护，记录每个技能的来源、提交和内容哈希。HeroUI 的两个技能由 HeroUI 自己的脚本安装，不在该文件里，以上表的压缩包 sha256 为准。
+- **`ui-ux-pro-max` 的裁剪与运行方式**：
+  - 上游仓库 `.claude/skills/` 另附 6 个 `claudekit` 扩展技能（`banner-design`、`brand`、`design`、`design-system`、`slides`、`ui-styling`），其中 `ui-styling`（5.8 MB）基于 shadcn/ui + Radix UI，与本项目 HeroUI v3 + React Aria 技术栈冲突，其余属于营销/海报/PPT/外部生图场景，因此仅安装核心的 `ui-ux-pro-max` 技能，不全局安装 `ui-ux-pro-max-cli`，也不引入新的 npm/Python 依赖。
+  - 其本地检索脚本 `.agents/skills/ui-ux-pro-max/scripts/search.py` 仅使用 Python 3 标准库，无网络请求与外部依赖，可在仓库根目录直接用 `python3 .agents/skills/ui-ux-pro-max/scripts/search.py "<查询>" --design-system`（或 `--domain <领域>`）运行；未获明确授权时不要使用 `--persist` 覆写已有设计规范，项目最终视觉基线统一以 `frontend/DESIGN.md` 为准。
+- **`jakubkrehel/skills` 的落地清单与安全裁剪**：
+  - 已落地的 14 个设计/界面评审技能均为纯 Markdown 规范（无可执行脚本或二进制）：
+    - 日常自动/按需触发的 9 个领域技能：`better-accessibility`（WCAG 2.2 可访问性/键盘焦点）、`better-colors`（语义色/对比度）、`better-interface`（整屏综合审计）、`better-layout`（分组/对齐/响应式与信息密度）、`better-motion`（微交互与动效节奏）、`better-typography`（字阶/行高/等宽数字与截断）、`better-ui`（圆角/阴影/图标状态打磨）、`better-writing`（标签/错误/空态/确认文案）、`build-design`（按 Figma 或设计稿还原）。
+    - 手动调用的 5 个专项技能（frontmatter 含 `disable-model-invocation: true`，不会在普通任务中自动触发）：`interface-review`（分支/PR 界面回归审查）、`break`（组件极端状态压测）、`state-machine`（枚举并预览组件全部状态）、`variant`（多方案变体对比）、`explain-interface`（拆解参考页面或动效实现）。
+  - 审阅中排除了同仓库的 2 个非设计技能：`upskill`（读取本机 `~/.claude`、`~/.codex` 等跨客户端历史会话并生成持久化钩子，被 Gen Agent Trust Hub 标为 High Risk）和 `afk`（无人值守长时自动探索提交脚本，非设计用途）。
+  - 与项目既有规则的边界约定见 `frontend/AGENTS.md` 的“设计类技能使用约定”。
 - HeroUI 官方安装方式是 `curl https://heroui.com/install | bash`，远程脚本的内容随时可能变化，执行的不一定是审阅过的代码，所以不直接执行它。`scripts/install-heroui-skills.sh` 先下载官方安装脚本并比对审阅时的 sha256（`9e438a7ae364044d8104399d729c639ed4861bfd16a439d942f043789bfbab06`），再下载技能压缩包并比对上表的完整 sha256，任何一项不一致都会停下；校验通过后，按官方脚本 project 模式的做法解压到 `.agents/skills/`，并在 `.claude/skills/` 建相对链接。官方脚本本身只做“下载压缩包并解压到各工具的 skills 目录”这一件事。
 - 官方脚本默认从 `https://docs.heroui.com/skills/` 下载，该域名在部分网络下无法连接；`https://heroui.com/skills/` 提供同样的压缩包，本仓库的脚本使用后者。
 - TanStack Intent 的允许清单写在 `frontend/package.json` 的 `intent.skills`：只允许 `@tanstack/react-router`、`@tanstack/router-core`、`@tanstack/router-plugin`、`@tanstack/virtual-file-routes`、`@tanstack/react-table`、`@tanstack/table-core`。`ai` 包也随包提供技能，但未加入（与上面的 `ai-sdk` 技能重复）。TanStack Query、Virtual 目前没有 Intent 技能。`intent install` 把加载说明写进 `frontend/AGENTS.md` 顶部的 `intent-skills` 块，用 `pnpm exec intent list` / `pnpm exec intent load <包>#<技能>` 使用。
