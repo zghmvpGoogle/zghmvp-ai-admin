@@ -185,7 +185,8 @@ def test_production_entrypoints_do_not_expose_override_bypass_parameters() -> No
     assert "platform_database_url" not in prov_params
 
     verify_params = set(inspect.signature(verify_platform_schema_head).parameters)
-    assert "expected_head" not in verify_params
+    assert verify_params == {"platform_engine"}
+    assert verify_params.isdisjoint({"expected_head", "alembic_ini"})
 
 
 def test_tenancy_pool_config_declarations_registered_as_site_wide() -> None:

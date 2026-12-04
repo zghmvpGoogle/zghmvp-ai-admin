@@ -256,7 +256,7 @@ class TenantEnginePool:
             pool_size = int(get_config_value(TENANT_POOL_SIZE_KEY))
             max_overflow = int(get_config_value(TENANT_POOL_MAX_OVERFLOW_KEY))
             engine = self._engine_factory(target_url, pool_size, max_overflow)
-            session_factory = async_sessionmaker(engine, expire_on_commit=False)
+            session_factory = async_sessionmaker(engine, expire_on_commit=False, close_resets_only=False)
             new_entry = _TenantEngineEntry(
                 database_name=database_name,
                 target_url=target_url,

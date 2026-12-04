@@ -8,6 +8,7 @@ import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from typing import cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -17,8 +18,9 @@ from fastapi import Header, Request
 from fastapi.responses import Response
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.pool import NullPool
 
@@ -358,15 +360,19 @@ def test_concurrent_first_access_creates_single_engine_and_dispose_drains_and_re
                 assert first_engine.sync_engine.hide_parameters is True
                 assert pool.get_engine(tid) is first_engine
 
-                # 2. 懒会话已借出但尚未发出首条 SQL 时触发 dispose：dispose 必须等待归还且阻断新借用
+                # 2. 懒会话已借出但尚未发出首条 SQL 时触发 dispose：dispose 必须等待归还且阻断新借用；
+                # 退出上下文并 dispose 后，保留的旧懒会话引用必须彻底关闭且不触发任何连接 checkout
                 borrowed = asyncio.Event()
                 release_lazy = asyncio.Event()
+                captured_lazy_session: AsyncSession | None = None
 
                 async def _lazy_holder() -> None:
+                    nonlocal captured_lazy_session
                     async with (
                         platform_factory() as p_sess,
-                        open_tenant_session(tid, platform_session=p_sess, engine_pool=pool) as _lazy_sess,
+                        open_tenant_session(tid, platform_session=p_sess, engine_pool=pool) as lazy_sess,
                     ):
+                        captured_lazy_session = lazy_sess
                         borrowed.set()
                         await release_lazy.wait()
 
@@ -386,6 +392,22 @@ def test_concurrent_first_access_creates_single_engine_and_dispose_drains_and_re
                 await holder_task
                 dispose_results = await asyncio.gather(dispose_task, second_dispose_task)
                 assert sorted(dispose_results) == [False, True]
+
+                checkouts_after_dispose = 0
+
+                def _count_checkout(*_args: object) -> None:
+                    nonlocal checkouts_after_dispose
+                    checkouts_after_dispose += 1
+
+                event.listen(first_engine.sync_engine, "checkout", _count_checkout)
+                try:
+                    assert captured_lazy_session is not None
+                    with pytest.raises(InvalidRequestError, match="permanently closed"):
+                        await captured_lazy_session.execute(text("SELECT 1"))
+                    assert checkouts_after_dispose == 0
+                finally:
+                    event.remove(first_engine.sync_engine, "checkout", _count_checkout)
+
                 assert await waiting_borrow == db_name
                 assert len(created_engines) == 2
 
@@ -895,6 +917,9 @@ def test_app_startup_rejects_outdated_or_uninitialized_platform_schema_with_chin
         async def _check_worker_helper() -> None:
             async_engine = create_platform_engine(outdated_db_url)
             try:
+                verify_fn = cast(Callable[..., Awaitable[str]], verify_platform_schema_head)
+                with pytest.raises(TypeError):
+                    await verify_fn(async_engine, alembic_ini=ALEMBIC_INI)
                 with pytest.raises(PlatformSchemaVersionError, match="拒绝启动"):
                     await verify_platform_schema_head(async_engine)
             finally:
