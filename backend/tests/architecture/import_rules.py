@@ -1,7 +1,9 @@
-"""模块导入方向架构守卫：基于标准库 ast 扫描全包导入边。"""
+"""模块导入方向架构守卫：基于标准库 ast 扫描全包导入边、门面符号访问与表名字符串。"""
 
 import ast
-from dataclasses import dataclass
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
 
 BASE_LAYERS: tuple[str, ...] = (
@@ -14,10 +16,33 @@ BASE_LAYERS: tuple[str, ...] = (
     "app.ai",
 )
 
-# 平台队列库与派发登记模型仅允许在 app.tasks 内导入（ADR 0012）
-FORBIDDEN_OUTSIDE_TASKS: tuple[str, ...] = (
-    "procrastinate",
-    "app.db.platform.task_dispatches",
+# app.tasks.dispatch 门面对外公开 API 白名单：业务模块及其他非 app.tasks 模块禁止经门面访问其余符号
+DISPATCH_FACADE_PUBLIC_API: frozenset[str] = frozenset(
+    {
+        "DispatchResult",
+        "DispatchStatus",
+        "OutboxEnqueueResult",
+        "TaskPayload",
+        "defer_platform_task",
+        "enqueue_tenant_task",
+    }
+)
+
+# 队列库与表模型导入边界（ADR 0012）
+FORBIDDEN_QUEUE_TABLE_TOKENS: tuple[str, ...] = (
+    "procrastinate_",
+    "task_dispatches",
+    "tenant_outbox",
+)
+_TABLE_LITERAL_ALLOWED_PREFIXES: tuple[str, ...] = (
+    "app.tasks",
+    "migrations",
+)
+_TABLE_LITERAL_ALLOWED_MODULES: frozenset[str] = frozenset(
+    {
+        "app.db.platform.task_dispatches",
+        "app.db.tenant.outbox",
+    }
 )
 
 
@@ -52,16 +77,23 @@ def _resolve_from_base(importer: str, is_pkg: bool, level: int, module: str | No
 
 def _expand_from_targets(base: str, aliases: list[ast.alias]) -> list[str]:
     parts = base.split(".") if base else []
-    should_append_name = base in {"app", "app.modules", "app.db.platform", "app.db.tenant"} or (
-        len(parts) == 3 and parts[0] == "app" and parts[1] == "modules"
-    )
+    should_append_name = base in {
+        "app",
+        "app.modules",
+        "app.tasks",
+        "app.tasks.dispatch",
+        "app.db.platform",
+        "app.db.tenant",
+    } or (len(parts) == 3 and parts[0] == "app" and parts[1] == "modules")
     if not should_append_name:
         return [base] if base else []
 
     targets: list[str] = []
     for alias in aliases:
         if alias.name == "*":
-            if base:
+            if base == "app.tasks.dispatch":
+                targets.append("app.tasks.dispatch.*")
+            elif base:
                 targets.append(base)
         elif base == "app":
             targets.append(f"app.{alias.name}")
@@ -104,6 +136,16 @@ def _module_submodule(module: str) -> str | None:
     parts = module.split(".")
     if len(parts) >= 4 and parts[0] == "app" and parts[1] == "modules":
         return parts[3]
+    return None
+
+
+def _dotted_expr_name(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        parent = _dotted_expr_name(node.value)
+        if parent is not None:
+            return f"{parent}.{node.attr}"
     return None
 
 
@@ -179,10 +221,383 @@ def import_violations(edges: list[ImportEdge]) -> list[str]:
         ):
             violations.append(f"[R4b] {loc} 任务层导入 {dst} 违规：只能导入业务模块的 service 或 schemas")
 
-        # R5: app.tasks 之外禁止导入 procrastinate 或平台队列模型
-        if any(_matches_prefix(dst, banned) for banned in FORBIDDEN_OUTSIDE_TASKS) and not _matches_prefix(
-            src, "app.tasks"
+        # R5: 队列库与派发/发件箱模型导入隔离（ADR 0012）
+        if _matches_prefix(dst, "procrastinate") and not _matches_prefix(src, "app.tasks"):
+            violations.append(f"[R5] {loc} 禁止在 app.tasks 之外导入任务队列库 {dst}")
+        if (
+            _matches_prefix(dst, "app.db.platform.task_dispatches")
+            and not _matches_prefix(src, "app.tasks")
+            and not _matches_prefix(src, "app.db.platform")
         ):
-            violations.append(f"[R5] {loc} 禁止在 app.tasks 之外直接导入任务队列 {dst}")
+            violations.append(f"[R5] {loc} 禁止在 app.tasks 与 app.db.platform 之外导入平台派发登记模型 {dst}")
+        if (
+            _matches_prefix(dst, "app.db.tenant.outbox")
+            and not _matches_prefix(src, "app.tasks")
+            and not _matches_prefix(src, "app.db.tenant")
+        ):
+            violations.append(f"[R5] {loc} 禁止在 app.tasks 与 app.db.tenant 之外导入租户发件箱模型 {dst}")
 
+        # R6: 业务模块从 app.tasks 只能导入 app.tasks.dispatch，且通过门面仅可导入白名单公开 API
+        if src_domain is not None and _matches_prefix(dst, "app.tasks"):
+            if not _matches_prefix(dst, "app.tasks.dispatch"):
+                violations.append(f"[R6] {loc} 业务模块导入 {dst} 违规：从 app.tasks 只能导入 app.tasks.dispatch")
+            elif dst.startswith("app.tasks.dispatch."):
+                symbol = dst.removeprefix("app.tasks.dispatch.")
+                if symbol not in DISPATCH_FACADE_PUBLIC_API:
+                    violations.append(f"[R6] {loc} 禁止经门面 app.tasks.dispatch 导入非公开符号 {symbol}")
+
+        # R6b: 非 app.tasks 模块（如 scripts/、底座层）经 app.tasks.dispatch 导入符号同样受白名单约束
+        if not _matches_prefix(src, "app.tasks") and src_domain is None and dst.startswith("app.tasks.dispatch."):
+            symbol = dst.removeprefix("app.tasks.dispatch.")
+            if symbol not in DISPATCH_FACADE_PUBLIC_API:
+                violations.append(f"[R6] {loc} 禁止经门面 app.tasks.dispatch 导入非公开符号 {symbol}")
+
+    return violations
+
+
+class _ScopeKind(StrEnum):
+    MODULE = "module"
+    FUNCTION = "function"
+    CLASS = "class"
+    COMPREHENSION = "comprehension"
+
+
+@dataclass
+class _ScopeFrame:
+    kind: _ScopeKind
+    bindings: dict[str, bool] = field(default_factory=dict)
+    dotted_dispatch_imported: bool = False
+
+
+class _DispatchFacadeVisitor(ast.NodeVisitor):
+    """严格遵循 Python 词法作用域模型追踪 app.tasks.dispatch 导入与别名。
+
+    关键不变量：
+    - 类体命名空间（CLASS）仅对当前类体顶层求值的表达式可见，不参与嵌套函数/方法/lambda/推导式/嵌套类的裸名查找；
+    - 推导式最外层 iter 在外围作用域求值，循环目标、ifs、后续 iter 与元素表达式在独立推导式局部作用域求值；
+    - 海象运算符（NamedExpr）按 PEP 572 绑定到最近的外围非推导式作用域。
+    """
+
+    def __init__(self, *, module_name: str, is_pkg: bool) -> None:
+        self._module_name = module_name
+        self._is_pkg = is_pkg
+        self._frames: list[_ScopeFrame] = [_ScopeFrame(kind=_ScopeKind.MODULE)]
+        self.violations: list[str] = []
+
+    def _visible_frames(self) -> Iterator[_ScopeFrame]:
+        yield self._frames[-1]
+        for frame in reversed(self._frames[:-1]):
+            if frame.kind is not _ScopeKind.CLASS:
+                yield frame
+
+    def _non_comprehension_frame(self) -> _ScopeFrame:
+        for frame in reversed(self._frames):
+            if frame.kind is not _ScopeKind.COMPREHENSION:
+                return frame
+        return self._frames[0]
+
+    def _is_dispatch_name(self, name: str) -> bool:
+        for frame in self._visible_frames():
+            if name in frame.bindings:
+                return frame.bindings[name]
+        return False
+
+    def _is_app_shadowed(self) -> bool:
+        for frame in self._visible_frames():
+            if "app" in frame.bindings:
+                return not frame.bindings["app"]
+        return False
+
+    def _is_dispatch_expr(self, node: ast.AST) -> bool:
+        if isinstance(node, ast.NamedExpr):
+            return self._is_dispatch_expr(node.value)
+        if isinstance(node, ast.Name):
+            return self._is_dispatch_name(node.id)
+        if _dotted_expr_name(node) == "app.tasks.dispatch":
+            return (
+                any(frame.dotted_dispatch_imported for frame in self._visible_frames()) and not self._is_app_shadowed()
+            )
+        return False
+
+    def _bind_target_in_frame(self, frame: _ScopeFrame, target: ast.AST, is_dispatch: bool) -> None:
+        if isinstance(target, ast.Name):
+            frame.bindings[target.id] = is_dispatch
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            for elt in target.elts:
+                self._bind_target_in_frame(frame, elt, False)
+        elif isinstance(target, ast.Starred):
+            self._bind_target_in_frame(frame, target.value, False)
+        else:
+            self.visit(target)
+
+    def _bind_assign_in_frame(self, frame: _ScopeFrame, target: ast.AST, value: ast.AST | None) -> None:
+        if value is None:
+            self._bind_target_in_frame(frame, target, False)
+            return
+        if isinstance(target, ast.Name):
+            frame.bindings[target.id] = self._is_dispatch_expr(value)
+            return
+        if (
+            isinstance(target, (ast.Tuple, ast.List))
+            and isinstance(value, (ast.Tuple, ast.List))
+            and len(target.elts) == len(value.elts)
+        ):
+            for t_elt, v_elt in zip(target.elts, value.elts, strict=True):
+                self._bind_assign_in_frame(frame, t_elt, v_elt)
+            return
+        self._bind_target_in_frame(frame, target, False)
+
+    def _bind_arguments(self, args: ast.arguments) -> None:
+        bindings = self._frames[-1].bindings
+        for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs):
+            bindings[arg.arg] = False
+        if args.vararg is not None:
+            bindings[args.vararg.arg] = False
+        if args.kwarg is not None:
+            bindings[args.kwarg.arg] = False
+
+    def visit_Import(self, node: ast.Import) -> None:
+        frame = self._frames[-1]
+        for alias in node.names:
+            if alias.name == "app.tasks.dispatch":
+                if alias.asname is not None:
+                    frame.bindings[alias.asname] = True
+                else:
+                    frame.dotted_dispatch_imported = True
+                    frame.bindings.pop("app", None)
+            elif alias.asname is not None:
+                frame.bindings[alias.asname] = False
+            else:
+                top_name = alias.name.split(".", 1)[0]
+                if top_name != "app":
+                    frame.bindings[top_name] = False
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        base = _resolve_from_base(self._module_name, self._is_pkg, node.level, node.module)
+        bindings = self._frames[-1].bindings
+        for alias in node.names:
+            if alias.name == "*":
+                continue
+            bound = alias.asname or alias.name
+            bindings[bound] = base == "app.tasks" and alias.name == "dispatch"
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        self.visit(node.value)
+        frame = self._frames[-1]
+        for target in node.targets:
+            self._bind_assign_in_frame(frame, target, node.value)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        if node.annotation is not None:
+            self.visit(node.annotation)
+        if node.value is not None:
+            self.visit(node.value)
+        self._bind_assign_in_frame(self._frames[-1], node.target, node.value)
+
+    def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
+        self.visit(node.value)
+        self._bind_assign_in_frame(self._non_comprehension_frame(), node.target, node.value)
+
+    def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        for default in (*node.args.defaults, *(d for d in node.args.kw_defaults if d is not None)):
+            self.visit(default)
+        for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
+            if arg.annotation is not None:
+                self.visit(arg.annotation)
+        if node.args.vararg is not None and node.args.vararg.annotation is not None:
+            self.visit(node.args.vararg.annotation)
+        if node.args.kwarg is not None and node.args.kwarg.annotation is not None:
+            self.visit(node.args.kwarg.annotation)
+        if node.returns is not None:
+            self.visit(node.returns)
+
+        self._frames[-1].bindings[node.name] = False
+        self._frames.append(_ScopeFrame(kind=_ScopeKind.FUNCTION))
+        try:
+            self._bind_arguments(node.args)
+            for stmt in node.body:
+                self.visit(stmt)
+        finally:
+            self._frames.pop()
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._visit_function(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._visit_function(node)
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        for base in node.bases:
+            self.visit(base)
+        for keyword in node.keywords:
+            self.visit(keyword.value)
+
+        self._frames[-1].bindings[node.name] = False
+        self._frames.append(_ScopeFrame(kind=_ScopeKind.CLASS))
+        try:
+            for stmt in node.body:
+                self.visit(stmt)
+        finally:
+            self._frames.pop()
+
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        for default in (*node.args.defaults, *(d for d in node.args.kw_defaults if d is not None)):
+            self.visit(default)
+        self._frames.append(_ScopeFrame(kind=_ScopeKind.FUNCTION))
+        try:
+            self._bind_arguments(node.args)
+            self.visit(node.body)
+        finally:
+            self._frames.pop()
+
+    def _visit_comprehension(
+        self,
+        generators: Sequence[ast.comprehension],
+        body_exprs: Sequence[ast.AST | None],
+    ) -> None:
+        # Python 规范：最外层 generators[0].iter 在外围作用域中求值
+        if generators:
+            self.visit(generators[0].iter)
+        self._frames.append(_ScopeFrame(kind=_ScopeKind.COMPREHENSION))
+        try:
+            comp_frame = self._frames[-1]
+            for idx, gen in enumerate(generators):
+                if idx > 0:
+                    self.visit(gen.iter)
+                self._bind_target_in_frame(comp_frame, gen.target, False)
+                for if_clause in gen.ifs:
+                    self.visit(if_clause)
+            for expr in body_exprs:
+                if expr is not None:
+                    self.visit(expr)
+        finally:
+            self._frames.pop()
+
+    def visit_ListComp(self, node: ast.ListComp) -> None:
+        self._visit_comprehension(node.generators, (node.elt,))
+
+    def visit_SetComp(self, node: ast.SetComp) -> None:
+        self._visit_comprehension(node.generators, (node.elt,))
+
+    def visit_GeneratorExp(self, node: ast.GeneratorExp) -> None:
+        self._visit_comprehension(node.generators, (node.elt,))
+
+    def visit_DictComp(self, node: ast.DictComp) -> None:
+        self._visit_comprehension(node.generators, (node.key, node.value))
+
+    def visit_For(self, node: ast.For) -> None:
+        self.visit(node.iter)
+        self._bind_target_in_frame(self._frames[-1], node.target, False)
+        for stmt in (*node.body, *node.orelse):
+            self.visit(stmt)
+
+    def visit_AsyncFor(self, node: ast.AsyncFor) -> None:
+        self.visit(node.iter)
+        self._bind_target_in_frame(self._frames[-1], node.target, False)
+        for stmt in (*node.body, *node.orelse):
+            self.visit(stmt)
+
+    def visit_With(self, node: ast.With) -> None:
+        frame = self._frames[-1]
+        for item in node.items:
+            self.visit(item.context_expr)
+            if item.optional_vars is not None:
+                self._bind_target_in_frame(frame, item.optional_vars, False)
+        for stmt in node.body:
+            self.visit(stmt)
+
+    def visit_AsyncWith(self, node: ast.AsyncWith) -> None:
+        frame = self._frames[-1]
+        for item in node.items:
+            self.visit(item.context_expr)
+            if item.optional_vars is not None:
+                self._bind_target_in_frame(frame, item.optional_vars, False)
+        for stmt in node.body:
+            self.visit(stmt)
+
+    def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+        if node.type is not None:
+            self.visit(node.type)
+        if node.name is not None:
+            self._frames[-1].bindings[node.name] = False
+        for stmt in node.body:
+            self.visit(stmt)
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        if self._is_dispatch_expr(node.value) and node.attr not in DISPATCH_FACADE_PUBLIC_API:
+            target_label = _dotted_expr_name(node.value) or "dispatch"
+            self.violations.append(
+                f"[R6] {self._module_name}:{node.lineno} 禁止经门面别名 {target_label} 访问非公开属性 {node.attr}"
+            )
+            return
+        self.visit(node.value)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        if (
+            isinstance(node.func, ast.Name)
+            and node.func.id == "getattr"
+            and len(node.args) >= 2
+            and self._is_dispatch_expr(node.args[0])
+        ):
+            attr_arg = node.args[1]
+            if not (
+                isinstance(attr_arg, ast.Constant)
+                and isinstance(attr_arg.value, str)
+                and attr_arg.value in DISPATCH_FACADE_PUBLIC_API
+            ):
+                target_label = _dotted_expr_name(node.args[0]) or "dispatch"
+                self.violations.append(
+                    f"[R6] {self._module_name}:{node.lineno} 禁止通过 getattr({target_label}, ...) 访问非公开符号"
+                )
+        self.generic_visit(node)
+
+
+def collect_dispatch_facade_violations(package_root: Path, package: str) -> list[str]:
+    """R6 增强：按词法作用域拦截非 app.tasks 模块经 app.tasks.dispatch 别名属性访问或 getattr 绕过。"""
+    violations: list[str] = []
+    for file_path in sorted(package_root.rglob("*.py")):
+        module_name, is_pkg = _module_name_for_file(package_root, package, file_path)
+        if _matches_prefix(module_name, "app.tasks"):
+            continue
+        tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+        visitor = _DispatchFacadeVisitor(module_name=module_name, is_pkg=is_pkg)
+        visitor.visit(tree)
+        violations.extend(visitor.violations)
+    return violations
+
+
+def _is_allowed_table_literal_module(module: str) -> bool:
+    if module in _TABLE_LITERAL_ALLOWED_MODULES:
+        return True
+    return any(_matches_prefix(module, prefix) for prefix in _TABLE_LITERAL_ALLOWED_PREFIXES)
+
+
+def collect_forbidden_table_string_violations(package_root: Path, package: str) -> list[str]:
+    """R7: 禁止在 app/tasks、队列 ORM 模型定义与迁移目录之外出现队列表名字符串。"""
+    violations: list[str] = []
+    for file_path in sorted(package_root.rglob("*.py")):
+        module_name, _is_pkg = _module_name_for_file(package_root, package, file_path)
+        if _is_allowed_table_literal_module(module_name):
+            continue
+        tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Constant):
+                continue
+            if isinstance(node.value, str):
+                raw_text = node.value
+            elif isinstance(node.value, bytes):
+                raw_text = node.value.decode("utf-8", errors="ignore")
+            else:
+                continue
+            lowered = raw_text.lower()
+            violations.extend(
+                f"[R7] {module_name}:{node.lineno} 禁止在 app.tasks、队列模型定义与迁移目录之外"
+                f"出现队列表名字符串 {token!r}"
+                for token in FORBIDDEN_QUEUE_TABLE_TOKENS
+                if token in lowered
+            )
     return violations

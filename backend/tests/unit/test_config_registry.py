@@ -1,9 +1,14 @@
+import subprocess
+import sys
 from dataclasses import FrozenInstanceError
+from pathlib import Path
 
 import pytest
 
 from app.core.config_registry import (
     CONFIG_REGISTRY,
+    DEFAULT_TENANT_POOL_MAX_OVERFLOW,
+    DEFAULT_TENANT_POOL_SIZE,
     PAGE_SIZE_MAX_KEY,
     PASSWORD_FORBID_SAME_AS_CURRENT_KEY,
     PASSWORD_FORBID_USERNAME_KEY,
@@ -13,6 +18,9 @@ from app.core.config_registry import (
     SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY,
     SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY,
     SESSION_IDLE_TIMEOUT_SECONDS_KEY,
+    TENANT_POOL_MAX_OVERFLOW_KEY,
+    TENANT_POOL_SIZE_KEY,
+    WORKER_CONCURRENCY_KEY,
     ConfigDeclaration,
     ConfigRegistry,
     ConfigRegistryError,
@@ -23,6 +31,8 @@ from app.core.config_registry import (
     get_config_value,
     list_config_declarations,
 )
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
 def test_page_size_max_is_registered_as_site_wide_limit() -> None:
@@ -78,6 +88,58 @@ def test_session_timeout_configs_are_registered_with_q7_defaults_and_lower_stric
         assert decl.stricter_direction is StricterDirection.LOWER
         assert get_config_value(key) == expected_default
         assert key in registered_names
+
+
+def test_tenancy_pool_configs_registered_directly_without_importing_tenancy() -> None:
+    expected = {
+        TENANT_POOL_SIZE_KEY: (ConfigValueType.INT, DEFAULT_TENANT_POOL_SIZE, 3),
+        TENANT_POOL_MAX_OVERFLOW_KEY: (ConfigValueType.INT, DEFAULT_TENANT_POOL_MAX_OVERFLOW, 2),
+    }
+    registered_names = {item.name for item in list_config_declarations()}
+    for key, (val_type, default_const, expected_val) in expected.items():
+        decl = get_config_declaration(key)
+        assert decl.description
+        assert decl.value_type is val_type
+        assert decl.default == default_const == expected_val
+        assert decl.allow_tenant_override is False
+        assert decl.sensitive is False
+        assert decl.stricter_direction is StricterDirection.NONE
+        assert get_config_value(key) == expected_val
+        assert key in registered_names
+
+    # 在全新进程中仅导入 config_registry（不导入 app.tenancy），即可直接读取这两项配置声明
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; "
+                "from app.core.config_registry import get_config_value, "
+                "TENANT_POOL_SIZE_KEY, TENANT_POOL_MAX_OVERFLOW_KEY; "
+                "assert 'app.tenancy' not in sys.modules; "
+                "assert get_config_value(TENANT_POOL_SIZE_KEY) == 3; "
+                "assert get_config_value(TENANT_POOL_MAX_OVERFLOW_KEY) == 2"
+            ),
+        ],
+        cwd=BACKEND_DIR,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert probe.returncode == 0, probe.stderr
+
+
+def test_worker_concurrency_is_registered_as_site_wide_default() -> None:
+    decl = get_config_declaration(WORKER_CONCURRENCY_KEY)
+    assert decl.name == "tasks.worker_concurrency"
+    assert decl.description
+    assert decl.value_type is ConfigValueType.INT
+    assert decl.default == 4
+    assert decl.allow_tenant_override is False
+    assert decl.sensitive is False
+    assert decl.stricter_direction is StricterDirection.NONE
+    assert get_config_value(WORKER_CONCURRENCY_KEY) == 4
+    assert decl in list_config_declarations()
 
 
 def test_reading_unregistered_config_raises_fail_fast() -> None:

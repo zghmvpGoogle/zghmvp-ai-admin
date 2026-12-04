@@ -14,6 +14,12 @@ PASSWORD_FORBID_SAME_AS_CURRENT_KEY = "security.password_forbid_same_as_current"
 SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY = "session.access_token_ttl_seconds"
 SESSION_IDLE_TIMEOUT_SECONDS_KEY = "session.idle_timeout_seconds"
 SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY = "session.absolute_timeout_seconds"
+TENANT_POOL_SIZE_KEY = "tenancy.tenant_pool_size"
+TENANT_POOL_MAX_OVERFLOW_KEY = "tenancy.tenant_pool_max_overflow"
+WORKER_CONCURRENCY_KEY = "tasks.worker_concurrency"
+
+DEFAULT_TENANT_POOL_SIZE = 3
+DEFAULT_TENANT_POOL_MAX_OVERFLOW = 2
 
 
 class ConfigValueType(StrEnum):
@@ -91,7 +97,7 @@ class ConfigRegistry:
 
 CONFIG_REGISTRY = ConfigRegistry()
 
-# 系统参数默认声明（分页上限 + Q7 密码策略规则；其余参数随所属工单逐步登记）
+# 系统参数默认声明（分页上限 + Q7 密码策略与会话超时规则 + 租户连接池 + 平台队列并发；其余参数随所属工单逐步登记）
 for _default_declaration in (
     ConfigDeclaration(
         name=PAGE_SIZE_MAX_KEY,
@@ -173,6 +179,33 @@ for _default_declaration in (
         allow_tenant_override=True,
         sensitive=False,
         stricter_direction=StricterDirection.LOWER,
+    ),
+    ConfigDeclaration(
+        name=TENANT_POOL_SIZE_KEY,
+        description="单个租户库每进程连接池常驻连接数（平台级，不允许租户覆盖）",
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_TENANT_POOL_SIZE,
+        allow_tenant_override=False,
+        sensitive=False,
+        stricter_direction=StricterDirection.NONE,
+    ),
+    ConfigDeclaration(
+        name=TENANT_POOL_MAX_OVERFLOW_KEY,
+        description="单个租户库每进程连接池最大溢出连接数（平台级，不允许租户覆盖）",
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_TENANT_POOL_MAX_OVERFLOW,
+        allow_tenant_override=False,
+        sensitive=False,
+        stricter_direction=StricterDirection.NONE,
+    ),
+    ConfigDeclaration(
+        name=WORKER_CONCURRENCY_KEY,
+        description="平台任务队列 worker 默认并发任务数",
+        value_type=ConfigValueType.INT,
+        default=4,
+        allow_tenant_override=False,
+        sensitive=False,
+        stricter_direction=StricterDirection.NONE,
     ),
 ):
     CONFIG_REGISTRY.register(_default_declaration)
