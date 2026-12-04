@@ -246,28 +246,34 @@ async def login_with_password(
     if rehashed_password_hash is not None:
         locked_account.password_hash = rehashed_password_hash
 
-    now = datetime.now(UTC)
-
-    # 同一浏览器一个会话：仅当旧刷新 Cookie 对应的会话存在、有效、未过空闲与绝对到期且摘要一致时才撤销
+    # 同一浏览器一个会话：先获取旧会话 FOR UPDATE 行锁，再读取当前时刻判断空闲与绝对到期，
+    # 避免等锁期间跨过到期点仍误判旧会话有效并撤销记 replaced_by_login
     revoked_previous_session_id: str | None = None
     parsed_old = parse_refresh_token(existing_refresh_cookie)
+    old_session: ServerSession | None = None
     if parsed_old is not None:
         old_session = (
             await session.execute(
-                select(ServerSession).where(ServerSession.id == parsed_old.session_id).with_for_update()
+                select(ServerSession)
+                .where(ServerSession.id == parsed_old.session_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
-        if (
-            old_session is not None
-            and old_session.status is SessionStatus.ACTIVE
-            and now < old_session.idle_expires_at
-            and now < old_session.absolute_expires_at
-            and verify_refresh_token_secret(parsed_old.secret, old_session.refresh_token_hash)
-        ):
-            old_session.status = SessionStatus.REVOKED
-            old_session.revoked_reason = REPLACED_BY_LOGIN_REASON
-            old_session.revoked_at = now
-            revoked_previous_session_id = str(old_session.id)
+
+    now = datetime.now(UTC)
+    if (
+        parsed_old is not None
+        and old_session is not None
+        and old_session.status is SessionStatus.ACTIVE
+        and now < old_session.idle_expires_at
+        and now < old_session.absolute_expires_at
+        and verify_refresh_token_secret(parsed_old.secret, old_session.refresh_token_hash)
+    ):
+        old_session.status = SessionStatus.REVOKED
+        old_session.revoked_reason = REPLACED_BY_LOGIN_REASON
+        old_session.revoked_at = now
+        revoked_previous_session_id = str(old_session.id)
 
     access_ttl = _get_positive_int_config(SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY)
     idle_timeout = _get_positive_int_config(SESSION_IDLE_TIMEOUT_SECONDS_KEY)
@@ -373,12 +379,15 @@ async def logout_current_session(
     if parsed_refresh is None or parsed_refresh.session_id != auth_session.session_id:
         raise AppError(ErrorCode.AUTH_REQUIRED, "缺少或无效的刷新令牌")
 
-    now = datetime.now(UTC)
     locked_session = (
         await session.execute(
-            select(ServerSession).where(ServerSession.id == auth_session.session_id).with_for_update()
+            select(ServerSession)
+            .where(ServerSession.id == auth_session.session_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
+    now = datetime.now(UTC)
     if locked_session is None or now >= locked_session.idle_expires_at or now >= locked_session.absolute_expires_at:
         raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
     if locked_session.status is not SessionStatus.ACTIVE:

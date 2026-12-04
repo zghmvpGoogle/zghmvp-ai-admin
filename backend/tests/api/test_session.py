@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import threading
 from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -824,6 +825,106 @@ def test_login_with_expired_old_refresh_cookie_does_not_revoke_or_record_replace
 
     # 同一客户端带着会话 1 的已过期刷新 Cookie 再次登录
     resp_2 = https_client.post("/api/v1/session/login", json={"login": created.username, "password": raw_password})
+    assert resp_2.status_code == 200
+    session_2_id = UUID(
+        jwt.decode(
+            resp_2.json()["access_token"],
+            test_settings.token_signing_key.get_secret_value(),
+            algorithms=[ACCESS_TOKEN_ALGORITHM],
+        )["sid"]
+    )
+    assert session_2_id != session_1_id
+
+    async def _inspect(session: AsyncSession) -> tuple[ServerSession | None, PlatformAuditLog | None]:
+        s1 = await session.get(ServerSession, session_1_id)
+        audit_2 = (
+            await session.execute(
+                select(PlatformAuditLog).where(
+                    PlatformAuditLog.action == AuditAction.SESSION_LOGIN_SUCCEEDED.value,
+                    PlatformAuditLog.target_id == str(session_2_id),
+                )
+            )
+        ).scalar_one_or_none()
+        return s1, audit_2
+
+    old_row, audit_2 = _run_db(platform_db_url, _inspect)
+    assert old_row is not None
+    assert old_row.status is SessionStatus.ACTIVE
+    assert old_row.revoked_reason is None
+    assert old_row.revoked_at is None
+    assert audit_2 is not None
+    assert "revoked_previous_session_id" not in audit_2.detail
+
+
+def test_login_rechecks_old_session_expiry_after_acquiring_row_lock(
+    https_client: TestClient,
+    platform_db_url: str,
+    test_settings: Settings,
+) -> None:
+    """等旧会话 FOR UPDATE 行锁期间跨过空闲到期点时，拿到锁后按最新时刻判定已过期，不得误撤销旧行。"""
+    created = _create_admin(platform_db_url, "lock_expire")
+    raw_password = created.initial_password.get_secret_value()
+
+    resp_1 = https_client.post("/api/v1/session/login", json={"login": created.username, "password": raw_password})
+    assert resp_1.status_code == 200
+    session_1_id = UUID(
+        jwt.decode(
+            resp_1.json()["access_token"],
+            test_settings.token_signing_key.get_secret_value(),
+            algorithms=[ACCESS_TOKEN_ALGORITHM],
+        )["sid"]
+    )
+
+    # 设置旧会话在 800ms 后空闲到期（加锁前尚未到期，释放行锁时已跨过到期点）
+    lock_acquired = threading.Event()
+    holder_error: list[Exception] = []
+
+    async def _set_near_expiry(session: AsyncSession) -> datetime:
+        expires_at = datetime.now(UTC) + timedelta(milliseconds=800)
+        await session.execute(
+            update(ServerSession).where(ServerSession.id == session_1_id).values(idle_expires_at=expires_at)
+        )
+        await session.commit()
+        return expires_at
+
+    target_expiry = _run_db(platform_db_url, _set_near_expiry)
+
+    def _hold_old_session_lock() -> None:
+        async def _lock_and_wait() -> None:
+            engine = create_platform_engine(platform_db_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as holder_session:
+                    row = (
+                        await holder_session.execute(
+                            select(ServerSession).where(ServerSession.id == session_1_id).with_for_update()
+                        )
+                    ).scalar_one()
+                    assert row.id == session_1_id
+                    lock_acquired.set()
+                    # 持续持有行锁直到严格跨过 target_expiry
+                    remaining = (target_expiry - datetime.now(UTC)).total_seconds() + 0.15
+                    if remaining > 0:
+                        await asyncio.sleep(remaining)
+                    await holder_session.commit()
+            finally:
+                await engine.dispose()
+
+        try:
+            asyncio.run(_lock_and_wait())
+        except Exception as exc:
+            holder_error.append(exc)
+            lock_acquired.set()
+
+    holder_thread = threading.Thread(target=_hold_old_session_lock, daemon=True)
+    holder_thread.start()
+    assert lock_acquired.wait(timeout=5.0)
+    assert datetime.now(UTC) < target_expiry, "登录发起前旧会话必须尚未到期"
+
+    # 在旧会话未到期、但行锁被占用时发起重新登录；等待锁释放后已过空闲到期点
+    resp_2 = https_client.post("/api/v1/session/login", json={"login": created.username, "password": raw_password})
+    holder_thread.join(timeout=5.0)
+    assert not holder_error
     assert resp_2.status_code == 200
     session_2_id = UUID(
         jwt.decode(
