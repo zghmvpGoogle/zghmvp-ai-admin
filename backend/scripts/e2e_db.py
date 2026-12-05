@@ -802,6 +802,104 @@ def inspect_platform_account(
     return {"exists": True, "account_id": str(row[0]), "status": str(row[1])}
 
 
+async def _inspect_platform_secret_async(
+    platform_db_url: str,
+    *,
+    key: str,
+    forbidden_plaintext: str,
+) -> dict[str, object]:
+    from sqlalchemy import select
+
+    from app.db.platform.audit import AuditAction, PlatformAuditLog
+    from app.db.platform.config import PlatformConfigValue
+    from app.db.platform.session import create_platform_engine, create_platform_session_factory
+
+    engine = create_platform_engine(platform_db_url)
+    session_factory = create_platform_session_factory(engine)
+    try:
+        async with session_factory() as p_sess:
+            cfg_row = (
+                await p_sess.execute(select(PlatformConfigValue).where(PlatformConfigValue.key == key))
+            ).scalar_one_or_none()
+
+            audit_rows = (
+                await p_sess.execute(
+                    select(PlatformAuditLog.action, PlatformAuditLog.detail).where(
+                        PlatformAuditLog.action.in_(
+                            (
+                                AuditAction.PLATFORM_SETTING_UPDATED,
+                                AuditAction.PLATFORM_SETTING_SENSITIVE_VIEWED,
+                            )
+                        )
+                    )
+                )
+            ).all()
+
+        plaintext_bytes = forbidden_plaintext.encode("utf-8")
+        has_ciphertext = cfg_row is not None and cfg_row.secret_ciphertext is not None
+        ciphertext_contains_plaintext = (
+            has_ciphertext
+            and cfg_row is not None
+            and cfg_row.secret_ciphertext is not None
+            and plaintext_bytes in cfg_row.secret_ciphertext
+        )
+        value_json_text = (
+            json.dumps(cfg_row.value_json, ensure_ascii=False)
+            if cfg_row is not None and cfg_row.value_json is not None
+            else ""
+        )
+        audit_contains_plaintext = any(
+            forbidden_plaintext in json.dumps(row.detail, ensure_ascii=False) for row in audit_rows
+        )
+        return {
+            "exists": cfg_row is not None,
+            "has_value_json": cfg_row is not None and cfg_row.value_json is not None,
+            "has_ciphertext": has_ciphertext,
+            "ciphertext_len": (
+                len(cfg_row.secret_ciphertext) if has_ciphertext and cfg_row and cfg_row.secret_ciphertext else 0
+            ),
+            "last4": cfg_row.secret_last4 if cfg_row is not None else None,
+            "plaintext_in_config_row": ciphertext_contains_plaintext or (forbidden_plaintext in value_json_text),
+            "audit_event_count": len(audit_rows),
+            "plaintext_in_audit": audit_contains_plaintext,
+        }
+    finally:
+        await engine.dispose()
+
+
+def inspect_platform_secret(
+    admin_url: URL,
+    *,
+    platform_db: str,
+    expected_run_id: str,
+    key: str,
+    forbidden_plaintext: str,
+) -> dict[str, object]:
+    """只读核验平台库敏感配置已加密落库且配置行与平台审计均不含明文。"""
+    clean_db = validate_e2e_database_name(platform_db)
+    clean_run_id = validate_run_id(expected_run_id)
+    clean_key = key.strip()
+    if not clean_key:
+        raise E2EDbError("待核验的配置键不能为空")
+    if not forbidden_plaintext:
+        raise E2EDbError("用于防泄露核验的明文哨兵不能为空")
+
+    with psycopg.connect(to_psycopg_dsn(admin_url), autocommit=True) as admin_conn:
+        exists, comment = _lookup_database_and_comment(admin_conn, clean_db)
+        if not exists:
+            raise E2EDbError(f"临时平台库「{clean_db}」不存在")
+        _verify_database_ownership(db_name=clean_db, comment=comment, expected_run_id=clean_run_id)
+
+    target_url = admin_url.set(database=clean_db).render_as_string(hide_password=False)
+    return asyncio.run(
+        _inspect_platform_secret_async(
+            target_url,
+            key=clean_key,
+            forbidden_plaintext=forbidden_plaintext,
+        )
+    )
+
+
 def install_step5_failure_trigger(
     admin_url: URL,
     *,
@@ -1623,6 +1721,15 @@ def build_parser() -> argparse.ArgumentParser:
     inspect_account_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
     inspect_account_parser.add_argument("--username", required=True, help="平台账号用户名")
 
+    inspect_secret_parser = subparsers.add_parser(
+        "inspect-platform-secret",
+        help="只读核验平台库敏感配置密文存储及审计防泄露，输出 JSON（绝不打印明文）",
+    )
+    inspect_secret_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
+    inspect_secret_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
+    inspect_secret_parser.add_argument("--key", required=True, help="敏感配置键")
+    inspect_secret_parser.add_argument("--forbidden-plaintext", required=True, help="禁止出现在库与审计中的明文哨兵")
+
     install_trig_parser = subparsers.add_parser(
         "install-step5-fail-trigger",
         help="在已核验的 E2E 临时平台库上安装第 5 步成员关系测试故障触发器",
@@ -1753,6 +1860,16 @@ def main(
                 username=args.username,
             )
             out.write(json.dumps(info, ensure_ascii=False) + "\n")
+            return 0
+        if args.command == "inspect-platform-secret":
+            secret_info = inspect_platform_secret(
+                admin_url,
+                platform_db=args.database,
+                expected_run_id=args.run_id,
+                key=args.key,
+                forbidden_plaintext=args.forbidden_plaintext,
+            )
+            out.write(json.dumps(secret_info, ensure_ascii=False) + "\n")
             return 0
         if args.command == "install-step5-fail-trigger":
             install_step5_failure_trigger(

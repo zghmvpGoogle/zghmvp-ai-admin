@@ -745,8 +745,15 @@ test.describe.serial('组织权限切片 S3A 全栈端到端验收（真实 uvic
         await expect(nav.getByRole('link', { name: '用户管理' })).toBeVisible()
         await expect(nav.getByRole('link', { name: '部门管理' })).toHaveCount(0)
         await expect(nav.getByRole('link', { name: '角色权限' })).toHaveCount(0)
+        await expect(nav.getByRole('link', { name: '数据字典' })).toHaveCount(0)
+        await expect(nav.getByRole('link', { name: '系统参数' })).toHaveCount(0)
 
-        for (const forbiddenPath of ['/system/departments', '/system/roles']) {
+        for (const forbiddenPath of [
+          '/system/departments',
+          '/system/roles',
+          '/system/dictionaries',
+          '/system/settings',
+        ]) {
           await page.goto(forbiddenPath)
           await expect(page.getByRole('region', { name: '无权限访问' })).toBeVisible()
           await expect(page.getByRole('heading', { name: '无权限访问' })).toBeVisible()
@@ -782,8 +789,10 @@ test.describe.serial('组织权限切片 S3A 全栈端到端验收（真实 uvic
         await expect(nav.getByRole('link', { name: '部门管理' })).toBeVisible()
         await expect(nav.getByRole('link', { name: '用户管理' })).toHaveCount(0)
         await expect(nav.getByRole('link', { name: '角色权限' })).toHaveCount(0)
+        await expect(nav.getByRole('link', { name: '数据字典' })).toHaveCount(0)
+        await expect(nav.getByRole('link', { name: '系统参数' })).toHaveCount(0)
 
-        for (const forbiddenPath of ['/system/users', '/system/roles']) {
+        for (const forbiddenPath of ['/system/users', '/system/roles', '/system/dictionaries', '/system/settings']) {
           await page.goto(forbiddenPath)
           await expect(page.getByRole('region', { name: '无权限访问' })).toBeVisible()
           await expect(page.getByRole('heading', { name: '无权限访问' })).toBeVisible()

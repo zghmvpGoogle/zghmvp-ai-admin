@@ -37,6 +37,7 @@ from app.core.security import hash_password, validate_password_policy, verify_pa
 from app.core.settings import AppEnv, Settings
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin, PlatformAdminStatus
 from app.db.platform.audit import AuditAction, AuditOutcome, PlatformAuditLog
+from app.db.platform.config import PlatformConfigValue
 from app.db.platform.plans import (
     DEFAULT_AI_MONTHLY_TOKEN_QUOTA,
     DEFAULT_AI_REQUESTS_PER_USER_PER_MINUTE,
@@ -56,7 +57,9 @@ from app.db.platform.tenants import (
     TenantProvisioningStep,
 )
 from app.db.tenant.audit import TenantAuditEvent
+from app.db.tenant.config import TenantConfigOverride
 from app.db.tenant.departments import Department
+from app.db.tenant.dictionaries import DictionaryItem, DictionaryType
 from app.db.tenant.employees import Employee, EmployeeDepartment, EmployeeType
 from app.db.tenant.meta import TenantMeta
 from app.db.tenant.rbac import EmployeeDenyRule, EmployeeRoleAssignment, Role
@@ -3448,3 +3451,123 @@ def test_setup_seeds_golden_sample_via_services_allows_subject_logins_and_repeat
             )
             assert r_relogin.status_code == 200
             assert r_relogin.json()["next_step"] == "tenant_selection"
+
+
+def test_setup_seeds_s4_dictionaries_and_non_secret_overrides_idempotently(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """S4-P4 开发种子校验：alpha 含 2 组自定义字典与会话超时覆盖，beta 含水印覆盖，零敏感配置预置，重复 setup 幂等。"""
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-s4-seed")
+
+    with _managed_temp_db_name(platform_admin_url) as (_db_name, db_url):
+        env = _base_dev_env(_explicit_pg_url(platform_admin_url), db_url)
+        out_1, err_1 = io.StringIO(), io.StringIO()
+        code_1 = dev_env.main(
+            ["setup"],
+            env=env,
+            app_env_files=None,
+            local_env_files=None,
+            worktree_path=wt_dir,
+            worktree_git_dir=git_dir,
+            stdout=out_1,
+            stderr=err_1,
+        )
+        assert code_1 == 0, err_1.getvalue()
+        assert "已初始化 S4 数据字典与租户系统参数覆盖开发数据" in out_1.getvalue()
+
+        async def _inspect_s4_seed() -> tuple[dict[str, str], int, int]:
+            p_engine = create_platform_engine(db_url)
+            p_factory = create_platform_session_factory(p_engine)
+            try:
+                async with p_factory() as p_sess:
+                    secret_rows = list(
+                        (
+                            await p_sess.execute(
+                                select(PlatformConfigValue).where(PlatformConfigValue.secret_ciphertext.is_not(None))
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    assert secret_rows == []
+                    tenants = list((await p_sess.execute(select(Tenant).order_by(Tenant.code.asc()))).scalars().all())
+                    audit_cnt = int((await p_sess.execute(select(func.count(PlatformAuditLog.id)))).scalar_one())
+                    return {t.code: t.database_name for t in tenants}, len(secret_rows), audit_cnt
+            finally:
+                await p_engine.dispose()
+
+        tenant_dbs, secret_count, p_audit_before = asyncio.run(_inspect_s4_seed())
+        assert secret_count == 0
+        assert sorted(tenant_dbs) == ["alpha", "beta"]
+
+        async def _inspect_tenant(db_name_target: str) -> tuple[dict[str, list[str]], dict[str, object]]:
+            t_engine = create_platform_engine(_db_url_for(platform_admin_url, db_name_target))
+            t_factory = create_platform_session_factory(t_engine)
+            try:
+                async with t_factory() as t_sess:
+                    types = list(
+                        (
+                            await t_sess.execute(
+                                select(DictionaryType)
+                                .where(DictionaryType.is_builtin.is_(False))
+                                .order_by(DictionaryType.code.asc())
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    dict_map: dict[str, list[str]] = {}
+                    for dt in types:
+                        items = list(
+                            (
+                                await t_sess.execute(
+                                    select(DictionaryItem)
+                                    .where(DictionaryItem.type_id == dt.id)
+                                    .order_by(DictionaryItem.sort_order.asc())
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        dict_map[dt.code] = [it.value for it in items]
+                    overrides = list((await t_sess.execute(select(TenantConfigOverride))).scalars().all())
+                    override_map = {ov.key: ov.value_json for ov in overrides}
+                    return dict_map, override_map
+            finally:
+                await t_engine.dispose()
+
+        alpha_dicts, alpha_overrides = asyncio.run(_inspect_tenant(tenant_dbs["alpha"]))
+        assert alpha_dicts == {
+            "contract_type": ["annual", "project", "trial"],
+            "customer_level": ["vip", "standard", "prospect"],
+        }
+        assert alpha_overrides.get("session.idle_timeout_seconds") == 14400
+
+        beta_dicts, beta_overrides = asyncio.run(_inspect_tenant(tenant_dbs["beta"]))
+        assert beta_dicts == {}
+        assert beta_overrides.get("watermark.enabled") is True
+
+        # 重复 setup 必须完全幂等
+        out_2, err_2 = io.StringIO(), io.StringIO()
+        code_2 = dev_env.main(
+            ["setup"],
+            env=env,
+            app_env_files=None,
+            local_env_files=None,
+            worktree_path=wt_dir,
+            worktree_git_dir=git_dir,
+            stdout=out_2,
+            stderr=err_2,
+        )
+        assert code_2 == 0, err_2.getvalue()
+        assert "S4 数据字典与租户系统参数覆盖开发数据已存在，已跳过" in out_2.getvalue()
+
+        _, _, p_audit_after = asyncio.run(_inspect_s4_seed())
+        assert p_audit_after == p_audit_before
+        alpha_dicts_2, alpha_overrides_2 = asyncio.run(_inspect_tenant(tenant_dbs["alpha"]))
+        beta_dicts_2, beta_overrides_2 = asyncio.run(_inspect_tenant(tenant_dbs["beta"]))
+        assert alpha_dicts_2 == alpha_dicts
+        assert alpha_overrides_2 == alpha_overrides
+        assert beta_dicts_2 == beta_dicts
+        assert beta_overrides_2 == beta_overrides
