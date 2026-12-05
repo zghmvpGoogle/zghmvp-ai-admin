@@ -38,3 +38,4 @@ yarn-debug.log*
 playwright-report/
 test-results/
 e2e-diagnostics/
+.dev-data/

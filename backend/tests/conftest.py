@@ -1,8 +1,10 @@
 """后端测试公共夹具：在真实 PostgreSQL 18 上自建临时平台库、迁移到 head、结束时删除。"""
 
+import atexit
 import os
 import secrets
 import subprocess
+import tempfile
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -28,6 +30,9 @@ ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
 TEST_PG_ADMIN_URL_ENV = "TEST_POSTGRES_ADMIN_URL"
 REQUIRED_PG_MAJOR_VERSION = 18
 _FORBIDDEN_QUERY_PARAMS = frozenset({"dbname", "database", "service"})
+_SESSION_STORAGE_TMPDIR = tempfile.TemporaryDirectory(prefix="zghmvp-pytest-storage-")
+atexit.register(_SESSION_STORAGE_TMPDIR.cleanup)
+TEST_STORAGE_ROOT = Path(_SESSION_STORAGE_TMPDIR.name).resolve()
 
 
 def require_test_pg_admin_url() -> str:
@@ -58,7 +63,14 @@ def _validate_admin_url(raw_url: str) -> URL:
 def pytest_sessionstart(session: pytest.Session) -> None:
     """按工单要求在每次测试会话启动时强制校验真实 PostgreSQL 18 管理库连接地址。"""
     _ = session
+    os.environ.setdefault("FILE_STORAGE_ROOT", str(TEST_STORAGE_ROOT))
     require_test_pg_admin_url()
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """清理测试会话级临时文件存储根目录。"""
+    _ = (session, exitstatus)
+    _SESSION_STORAGE_TMPDIR.cleanup()
 
 
 def _read_git_common_config_state(cwd: Path) -> tuple[Path, tuple[str | None, str | None]] | None:
@@ -239,6 +251,7 @@ def test_settings(platform_db_url: str) -> Settings:
         platform_database_url=SecretStr(platform_db_url),
         token_signing_key=SecretStr(secrets.token_hex(32)),
         app_env=AppEnv.TEST,
+        file_storage_root=TEST_STORAGE_ROOT,
     )
 
 

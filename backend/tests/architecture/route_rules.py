@@ -212,9 +212,24 @@ def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
                 has_example = False
                 for code in success_codes:
                     content = responses[code].get("content", {})
+                    if not isinstance(content, dict):
+                        continue
                     json_media = content.get("application/json", {})
                     if isinstance(json_media, dict) and "example" in json_media:
                         has_example = True
+                        break
+                    for media_type, media_obj in content.items():
+                        if (
+                            media_type != "application/json"
+                            and isinstance(media_obj, dict)
+                            and "example" in media_obj
+                            and isinstance(media_obj.get("schema"), dict)
+                            and media_obj["schema"].get("type") == "string"
+                            and media_obj["schema"].get("format") == "binary"
+                        ):
+                            has_example = True
+                            break
+                    if has_example:
                         break
                 if not has_example:
                     op_label = op_id or "无 operation_id"

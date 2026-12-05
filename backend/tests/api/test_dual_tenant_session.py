@@ -70,7 +70,7 @@ from app.tenancy import (
     open_tenant_session,
     tenant_database_name,
 )
-from tests.conftest import temporary_platform_database
+from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
 from tests.support.pg import async_wait_for_lock_waiters
 
 _PROBE_PERM_INCLUDED = "probe:dual:read"
@@ -308,6 +308,7 @@ def dual_tenant_env(platform_admin_url: str) -> Iterator[_DualTenantEnv]:
                 platform_database_url=SecretStr(p_url),
                 token_signing_key=SecretStr(secrets.token_hex(32)),
                 app_env=AppEnv.TEST,
+                file_storage_root=TEST_STORAGE_ROOT,
             )
             yield _DualTenantEnv(
                 platform_admin_url=platform_admin_url,

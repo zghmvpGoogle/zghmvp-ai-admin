@@ -8,6 +8,7 @@ import signal
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 import procrastinate
 import procrastinate.worker
@@ -303,6 +304,7 @@ async def run_worker_async(
         runtime_ctx = TaskRuntimeContext(
             platform_session_factory=platform_session_factory,
             engine_pool=engine_pool,
+            file_storage_root=settings.file_storage_root,
         )
         with bind_task_runtime(runtime_ctx):
             async with (
@@ -392,6 +394,7 @@ async def drain_queued_tasks_once(
     *,
     registry: TaskRegistry = DEFAULT_TASK_REGISTRY,
     concurrency: int | None = None,
+    file_storage_root: Path | None = None,
 ) -> None:
     """校验平台库版本后，通过 Procrastinate 官方 run_worker_async(wait=False) 同步消费当前队列中的全部任务。"""
     effective_concurrency = get_worker_concurrency() if concurrency is None else concurrency
@@ -411,6 +414,7 @@ async def drain_queued_tasks_once(
         runtime_ctx = TaskRuntimeContext(
             platform_session_factory=platform_session_factory,
             engine_pool=engine_pool,
+            file_storage_root=file_storage_root,
         )
         with bind_task_runtime(runtime_ctx):
             async with proc_app.open_async():

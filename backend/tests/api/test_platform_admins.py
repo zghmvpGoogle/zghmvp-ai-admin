@@ -43,7 +43,7 @@ from app.modules.platform.service import (
     reset_platform_admin_password,
     update_platform_admin_status,
 )
-from tests.conftest import temporary_platform_database
+from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
 
 _EXPECTED_LIST_ITEM_KEYS = frozenset({"account_id", "username", "display_name", "email", "status", "last_login_at"})
 
@@ -60,6 +60,7 @@ def _make_settings(db_url: str) -> Settings:
         platform_database_url=SecretStr(db_url),
         token_signing_key=SecretStr(secrets.token_hex(32)),
         app_env=AppEnv.TEST,
+        file_storage_root=TEST_STORAGE_ROOT,
     )
 
 

@@ -17,6 +17,7 @@ from app.modules.health.router import router as health_router
 from app.modules.org.router import router as org_router
 from app.modules.plans.router import router as plans_router
 from app.modules.platform.router import router as platform_router
+from app.modules.roles.router import router as roles_router
 from app.modules.session.router import router as session_router
 from app.modules.tenants.router import router as tenants_router
 from app.modules.users.router import router as users_router
@@ -30,6 +31,7 @@ api_router.include_router(plans_router)
 api_router.include_router(tenants_router)
 api_router.include_router(org_router)
 api_router.include_router(users_router)
+api_router.include_router(roles_router)
 
 
 def create_app(

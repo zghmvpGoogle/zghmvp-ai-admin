@@ -24,6 +24,7 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  CreateEmployeeExportRequest,
   CreateEmployeeRequest,
   EmployeeCreatedResponse,
   EmployeeDetail,
@@ -31,6 +32,7 @@ import type {
   EmployeeListItem,
   EmployeeListResponse,
   ErrorResponse,
+  ExportJobResponse,
   ListEmployeesParams,
   PreviewEmployeeTransferRequest,
   PreviewEmployeeTransferResponse,
@@ -1157,3 +1159,386 @@ export const useEnableEmployee = <TError = ErrorResponse,
       > => {
       return useMutation(getEnableEmployeeMutationOptions(options), queryClient);
     }
+    export type createEmployeeExportResponse201 = {
+  data: ExportJobResponse
+  status: 201
+}
+
+export type createEmployeeExportResponse202 = {
+  data: ExportJobResponse
+  status: 202
+}
+
+export type createEmployeeExportResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type createEmployeeExportResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type createEmployeeExportResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type createEmployeeExportResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 201 | 202 | 401 | 403 | 422>
+}
+
+export type createEmployeeExportResponseSuccess = (createEmployeeExportResponse201 | createEmployeeExportResponse202) & {
+  headers: Headers;
+};
+export type createEmployeeExportResponseError = (createEmployeeExportResponse401 | createEmployeeExportResponse403 | createEmployeeExportResponse422 | createEmployeeExportResponseDefault) & {
+  headers: Headers;
+};
+
+export type createEmployeeExportResponse = (createEmployeeExportResponseSuccess | createEmployeeExportResponseError)
+
+export const getCreateEmployeeExportUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/users/exports`
+}
+
+/**
+ * @summary 发起受限员工正式导出（同步返回 201，异步发件箱排队返回 202）
+ */
+export const createEmployeeExport = async (createEmployeeExportRequest: CreateEmployeeExportRequest, options?: RequestInit): Promise<createEmployeeExportResponse> => {
+
+  return apiFetch<createEmployeeExportResponse>(getCreateEmployeeExportUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(createEmployeeExportRequest)
+  }
+);}
+
+
+
+
+
+export const getCreateEmployeeExportMutationKey = () => ['createEmployeeExport'] as const;
+
+export const getCreateEmployeeExportMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createEmployeeExport>>, TError,CreateEmployeeExportMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof createEmployeeExport>>, TError,CreateEmployeeExportMutationVariables, TContext> => {
+
+const mutationKey = getCreateEmployeeExportMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createEmployeeExport>>, CreateEmployeeExportMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createEmployeeExport(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateEmployeeExportMutationResult = NonNullable<Awaited<ReturnType<typeof createEmployeeExport>>>
+    export type CreateEmployeeExportMutationBody = CreateEmployeeExportRequest
+    export type CreateEmployeeExportMutationError = ErrorResponse
+    export type CreateEmployeeExportMutationVariables = {data: CreateEmployeeExportRequest}
+
+    /** @summary 发起受限员工正式导出（同步返回 201，异步发件箱排队返回 202） */
+export const useCreateEmployeeExport = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createEmployeeExport>>, TError,CreateEmployeeExportMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createEmployeeExport>>,
+        TError,
+        CreateEmployeeExportMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateEmployeeExportMutationOptions(options), queryClient);
+    }
+    export type getEmployeeExportResponse200 = {
+  data: ExportJobResponse
+  status: 200
+}
+
+export type getEmployeeExportResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type getEmployeeExportResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type getEmployeeExportResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type getEmployeeExportResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404>
+}
+
+export type getEmployeeExportResponseSuccess = (getEmployeeExportResponse200) & {
+  headers: Headers;
+};
+export type getEmployeeExportResponseError = (getEmployeeExportResponse401 | getEmployeeExportResponse403 | getEmployeeExportResponse404 | getEmployeeExportResponseDefault) & {
+  headers: Headers;
+};
+
+export type getEmployeeExportResponse = (getEmployeeExportResponseSuccess | getEmployeeExportResponseError)
+
+export const getGetEmployeeExportUrl = (exportId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/users/exports/${exportId}`
+}
+
+/**
+ * @summary 查询本人发起的员工导出任务状态
+ */
+export const getEmployeeExport = async (exportId: string, options?: RequestInit): Promise<getEmployeeExportResponse> => {
+
+  return apiFetch<getEmployeeExportResponse>(getGetEmployeeExportUrl(exportId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetEmployeeExportQueryKey = (exportId: string,) => {
+    return [
+    `/api/v1/tenant/users/exports/${exportId}`
+    ] as const;
+    }
+
+
+export const getGetEmployeeExportQueryOptions = <TData = Awaited<ReturnType<typeof getEmployeeExport>>, TError = ErrorResponse>(exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEmployeeExport>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetEmployeeExportQueryKey(exportId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getEmployeeExport>>> = ({ signal }) => getEmployeeExport(exportId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: exportId !== null && exportId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getEmployeeExport>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetEmployeeExportQueryResult = NonNullable<Awaited<ReturnType<typeof getEmployeeExport>>>
+export type GetEmployeeExportQueryError = ErrorResponse
+
+
+/** @summary 查询本人发起的员工导出任务状态 */
+export function useGetEmployeeExport<TData = Awaited<ReturnType<typeof getEmployeeExport>>, TError = ErrorResponse>(
+ exportId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEmployeeExport>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getEmployeeExport>>,
+          TError,
+          Awaited<ReturnType<typeof getEmployeeExport>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询本人发起的员工导出任务状态 */
+export function useGetEmployeeExport<TData = Awaited<ReturnType<typeof getEmployeeExport>>, TError = ErrorResponse>(
+ exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEmployeeExport>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getEmployeeExport>>,
+          TError,
+          Awaited<ReturnType<typeof getEmployeeExport>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询本人发起的员工导出任务状态 */
+export function useGetEmployeeExport<TData = Awaited<ReturnType<typeof getEmployeeExport>>, TError = ErrorResponse>(
+ exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEmployeeExport>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询本人发起的员工导出任务状态 */
+export function useGetEmployeeExport<TData = Awaited<ReturnType<typeof getEmployeeExport>>, TError = ErrorResponse>(
+ exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEmployeeExport>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetEmployeeExportQueryOptions(exportId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type downloadEmployeeExportResponse200 = {
+  data: Blob
+  status: 200
+}
+
+export type downloadEmployeeExportResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type downloadEmployeeExportResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type downloadEmployeeExportResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type downloadEmployeeExportResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type downloadEmployeeExportResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404 | 409>
+}
+
+export type downloadEmployeeExportResponseSuccess = (downloadEmployeeExportResponse200) & {
+  headers: Headers;
+};
+export type downloadEmployeeExportResponseError = (downloadEmployeeExportResponse401 | downloadEmployeeExportResponse403 | downloadEmployeeExportResponse404 | downloadEmployeeExportResponse409 | downloadEmployeeExportResponseDefault) & {
+  headers: Headers;
+};
+
+export type downloadEmployeeExportResponse = (downloadEmployeeExportResponseSuccess | downloadEmployeeExportResponseError)
+
+export const getDownloadEmployeeExportUrl = (exportId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/users/exports/${exportId}/file`
+}
+
+/**
+ * @summary 逐行对称复核当前授权并下载员工导出 .xlsx 文件
+ */
+export const downloadEmployeeExport = async (exportId: string, options?: RequestInit): Promise<downloadEmployeeExportResponse> => {
+
+  return apiFetch<downloadEmployeeExportResponse>(getDownloadEmployeeExportUrl(exportId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getDownloadEmployeeExportQueryKey = (exportId: string,) => {
+    return [
+    `/api/v1/tenant/users/exports/${exportId}/file`
+    ] as const;
+    }
+
+
+export const getDownloadEmployeeExportQueryOptions = <TData = Awaited<ReturnType<typeof downloadEmployeeExport>>, TError = ErrorResponse>(exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadEmployeeExport>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getDownloadEmployeeExportQueryKey(exportId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof downloadEmployeeExport>>> = ({ signal }) => downloadEmployeeExport(exportId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: exportId !== null && exportId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof downloadEmployeeExport>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type DownloadEmployeeExportQueryResult = NonNullable<Awaited<ReturnType<typeof downloadEmployeeExport>>>
+export type DownloadEmployeeExportQueryError = ErrorResponse
+
+
+/** @summary 逐行对称复核当前授权并下载员工导出 .xlsx 文件 */
+export function useDownloadEmployeeExport<TData = Awaited<ReturnType<typeof downloadEmployeeExport>>, TError = ErrorResponse>(
+ exportId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadEmployeeExport>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof downloadEmployeeExport>>,
+          TError,
+          Awaited<ReturnType<typeof downloadEmployeeExport>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 逐行对称复核当前授权并下载员工导出 .xlsx 文件 */
+export function useDownloadEmployeeExport<TData = Awaited<ReturnType<typeof downloadEmployeeExport>>, TError = ErrorResponse>(
+ exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadEmployeeExport>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof downloadEmployeeExport>>,
+          TError,
+          Awaited<ReturnType<typeof downloadEmployeeExport>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 逐行对称复核当前授权并下载员工导出 .xlsx 文件 */
+export function useDownloadEmployeeExport<TData = Awaited<ReturnType<typeof downloadEmployeeExport>>, TError = ErrorResponse>(
+ exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadEmployeeExport>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 逐行对称复核当前授权并下载员工导出 .xlsx 文件 */
+export function useDownloadEmployeeExport<TData = Awaited<ReturnType<typeof downloadEmployeeExport>>, TError = ErrorResponse>(
+ exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadEmployeeExport>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getDownloadEmployeeExportQueryOptions(exportId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+

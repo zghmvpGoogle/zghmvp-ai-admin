@@ -1746,6 +1746,43 @@ async def seed_default_tenants(
     return tuple(existing_results[code] for code, _ in tenants)
 
 
+def ensure_worktree_storage_dir(
+    worktree_root: Path,
+    *,
+    app_env_files: Sequence[Path] | object | None = None,
+) -> Path:
+    """创建当前 worktree 的 `.dev-data/storage` 目录，并在本地 .env 缺项时补齐 FILE_STORAGE_ROOT。"""
+    storage_dir = (worktree_root / ".dev-data" / "storage").resolve()
+    storage_dir.mkdir(parents=True, exist_ok=True)
+    for candidate in _resolve_file_sequence(
+        app_env_files,
+        default_files=_DEFAULT_APP_ENV_FILES,
+        param_name="app_env_files",
+    ):
+        if not candidate.is_file():
+            continue
+        try:
+            resolved_env = candidate.resolve()
+            resolved_env.relative_to(worktree_root.resolve())
+        except OSError, ValueError:
+            continue
+        parsed = _parse_env_file(resolved_env)
+        if not parsed.get("FILE_STORAGE_ROOT", "").strip():
+            raw = resolved_env.read_text(encoding="utf-8")
+            lines = raw.splitlines()
+            updated = False
+            for idx, line in enumerate(lines):
+                stripped = line.strip()
+                if stripped.startswith("FILE_STORAGE_ROOT=") or stripped.startswith("export FILE_STORAGE_ROOT="):
+                    lines[idx] = f"FILE_STORAGE_ROOT={storage_dir}"
+                    updated = True
+                    break
+            if not updated:
+                lines.append(f"FILE_STORAGE_ROOT={storage_dir}")
+            resolved_env.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return storage_dir
+
+
 def _run_setup_pipeline(
     admin_conn: psycopg.Connection[tuple[object, ...]],
     config: DevEnvConfig,
@@ -1758,6 +1795,7 @@ def _run_setup_pipeline(
     os_user: str,
     hostname: str,
     stdout: TextIO,
+    app_env_files: Sequence[Path] | object | None = None,
 ) -> None:
     created_db = ensure_platform_database(
         admin_conn,
@@ -1771,6 +1809,9 @@ def _run_setup_pipeline(
         stdout.write(f"已创建开发平台库「{config.target_database}」并写入当前 worktree 归属标记。\n")
     else:
         stdout.write(f"开发平台库「{config.target_database}」已存在且归属当前 worktree，继续执行迁移与种子。\n")
+
+    storage_dir = ensure_worktree_storage_dir(Path(marker.worktree_path), app_env_files=app_env_files)
+    stdout.write(f"已就绪本地文件存储目录：{storage_dir}\n")
 
     migrate_platform_database(platform_url, target_db=config.target_database, marker=marker)
     stdout.write("已完成平台库迁移至 head。\n")
@@ -1928,6 +1969,7 @@ def main(
                     os_user=os_user,
                     hostname=hostname,
                     stdout=out,
+                    app_env_files=app_env_files,
                 )
                 return 0
 
@@ -1943,6 +1985,7 @@ def main(
                     os_user=os_user,
                     hostname=hostname,
                     stdout=out,
+                    app_env_files=app_env_files,
                 )
                 return 0
 

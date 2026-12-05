@@ -63,7 +63,7 @@ from app.db.tenant.rbac import (
 from app.main import create_app
 from app.tenancy import TenantEnginePool, dispose_all_tenant_engines, open_tenant_session
 from scripts._pg_admin import to_psycopg_dsn
-from tests.conftest import temporary_platform_database
+from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
 from tests.fixtures.permission_matrix_sample import (
     GOLDEN_ACCOUNT_PASSWORD,
     GoldenSample,
@@ -86,6 +86,7 @@ def _make_settings(platform_db_url: str, signing_key: str | None = None) -> Sett
         platform_database_url=SecretStr(platform_db_url),
         token_signing_key=SecretStr(signing_key or secrets.token_hex(32)),
         app_env=AppEnv.TEST,
+        file_storage_root=TEST_STORAGE_ROOT,
     )
 
 

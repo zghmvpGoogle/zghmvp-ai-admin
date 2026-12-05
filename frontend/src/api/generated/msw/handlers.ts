@@ -156,6 +156,48 @@ export const responseExamples = {
       }
     }
   },
+  "createEmployeeExport": {
+    "201": {
+      "export_id": "00000000-0000-4000-8000-000000000601",
+      "scope": "all_filtered",
+      "status": "ready",
+      "row_count": 1,
+      "file_name": "员工列表_20261205_100005.xlsx",
+      "created_at": "2026-12-04T09:30:00Z",
+      "finished_at": "2026-12-05T10:00:05Z",
+      "expires_at": "2026-12-12T10:00:05Z",
+      "error_message": null
+    },
+    "202": {
+      "export_id": "00000000-0000-4000-8000-000000000601",
+      "scope": "all_filtered",
+      "status": "queued",
+      "row_count": 2500,
+      "file_name": null,
+      "created_at": "2026-12-04T09:30:00Z",
+      "finished_at": null,
+      "expires_at": null,
+      "error_message": null
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "422": {
+      "code": "EXPORT_ROW_LIMIT_EXCEEDED",
+      "message": "符合条件的记录共 120000 行，超过单次导出上限 100000 行，请缩小筛选条件后重试",
+      "detail": {
+        "row_count": 120000,
+        "limit": 100000
+      }
+    }
+  },
   "createPlan": {
     "201": {
       "plan_id": "00000000-0000-4000-8000-000000000101",
@@ -197,6 +239,110 @@ export const responseExamples = {
             ],
             "code": "duplicate_plan_code",
             "message": "套餐编码已存在"
+          }
+        ]
+      }
+    }
+  },
+  "createRole": {
+    "201": {
+      "role_id": "00000000-0000-4000-8000-000000000402",
+      "code": "dept_manager",
+      "name": "部门经理",
+      "builtin": false,
+      "parent_role": null,
+      "data_scope_type": "department_and_below",
+      "permission_count": 3,
+      "assignment_count": 0,
+      "has_deprecated_permissions": false,
+      "updated_at": "2026-12-05T10:00:00Z",
+      "description": "负责本部门及下级部门日常人员查看、编辑与导出",
+      "permission_codes": [
+        "user:employee:edit",
+        "user:employee:export",
+        "user:employee:read"
+      ],
+      "data_scope": {
+        "type": "department_and_below",
+        "department_ids": []
+      },
+      "field_policies": [
+        {
+          "field_key": "user.employee.phone",
+          "level": "plain"
+        }
+      ],
+      "version": 1
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "角色编码「dept_manager」已存在",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "code"
+            ],
+            "code": "duplicate_role_code",
+            "message": "角色编码「dept_manager」已存在"
+          }
+        ]
+      }
+    }
+  },
+  "createRoleAssignment": {
+    "201": {
+      "assignment_id": "00000000-0000-4000-8000-000000000403",
+      "employee_id": "00000000-0000-4000-8000-000000000301",
+      "role": {
+        "role_id": "00000000-0000-4000-8000-000000000402",
+        "code": "dept_manager",
+        "name": "部门经理"
+      },
+      "department": {
+        "department_id": "00000000-0000-4000-8000-000000000203",
+        "name": "销售一部"
+      },
+      "created_at": "2026-12-05T10:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "APPROVAL_REQUIRED",
+      "message": "该操作属于高危操作，需经高危审批",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "员工不存在",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "该员工在此部门域已持有该角色，请勿重复分配",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "role_id"
+            ],
+            "code": "duplicate_role_assignment",
+            "message": "该员工在此部门域已持有该角色，请勿重复分配"
           }
         ]
       }
@@ -364,6 +510,71 @@ export const responseExamples = {
       }
     }
   },
+  "deleteRole": {
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "角色不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_IN_USE",
+      "message": "角色仍被成员分配或下级角色引用，不能删除",
+      "detail": {
+        "references": {
+          "role_assignments": 2,
+          "child_roles": 1
+        }
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "系统内置角色不可删除",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "path",
+              "role_id"
+            ],
+            "code": "builtin_role_immutable",
+            "message": "系统内置角色不可删除"
+          }
+        ]
+      }
+    }
+  },
+  "deleteRoleAssignment": {
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "角色分配记录不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "LAST_TENANT_ADMIN",
+      "message": "操作会导致本租户没有可用租户管理员，请至少保留一名可用租户管理员",
+      "detail": null
+    }
+  },
   "disableEmployee": {
     "200": {
       "employee_id": "00000000-0000-4000-8000-000000000301",
@@ -469,6 +680,31 @@ export const responseExamples = {
       "message": "租户尚未完成开通，当前状态不允许停用",
       "detail": {
         "status": "provisioning"
+      }
+    }
+  },
+  "downloadEmployeeExport": {
+    "200": "UEsDBBQAAAAIAAAAIQAAAAAAAAAAAAAAAAAJAAAAdGVzdC54bHN4UEsFBgAAAAABAAEAOwAAADcAAAAAAA==",
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "导出任务不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "EXPORT_STALE",
+      "message": "您的访问或导出权限已变化，旧导出文件不可下载，请按当前权限重新生成",
+      "detail": {
+        "reason": "authorization_changed"
       }
     }
   },
@@ -746,6 +982,34 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "getEmployeeExport": {
+    "200": {
+      "export_id": "00000000-0000-4000-8000-000000000601",
+      "scope": "all_filtered",
+      "status": "ready",
+      "row_count": 1,
+      "file_name": "员工列表_20261205_100005.xlsx",
+      "created_at": "2026-12-04T09:30:00Z",
+      "finished_at": "2026-12-05T10:00:05Z",
+      "expires_at": "2026-12-12T10:00:05Z",
+      "error_message": null
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "导出任务不存在",
+      "detail": null
+    }
+  },
   "getHealth": {
     "200": {
       "status": "ok"
@@ -783,6 +1047,52 @@ export const responseExamples = {
     "404": {
       "code": "NOT_FOUND",
       "message": "功能套餐不存在",
+      "detail": null
+    }
+  },
+  "getRole": {
+    "200": {
+      "role_id": "00000000-0000-4000-8000-000000000402",
+      "code": "dept_manager",
+      "name": "部门经理",
+      "builtin": false,
+      "parent_role": null,
+      "data_scope_type": "department_and_below",
+      "permission_count": 3,
+      "assignment_count": 2,
+      "has_deprecated_permissions": false,
+      "updated_at": "2026-12-05T10:00:00Z",
+      "description": "负责本部门及下级部门日常人员查看、编辑与导出",
+      "permission_codes": [
+        "user:employee:edit",
+        "user:employee:export",
+        "user:employee:read"
+      ],
+      "data_scope": {
+        "type": "department_and_below",
+        "department_ids": []
+      },
+      "field_policies": [
+        {
+          "field_key": "user.employee.phone",
+          "level": "plain"
+        }
+      ],
+      "version": 1
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "角色不存在",
       "detail": null
     }
   },
@@ -1047,6 +1357,29 @@ export const responseExamples = {
       }
     }
   },
+  "listFieldCatalog": {
+    "200": [
+      {
+        "field_key": "user.employee.phone",
+        "title": "手机号",
+        "levels": [
+          "plain",
+          "mask",
+          "hide"
+        ]
+      }
+    ],
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    }
+  },
   "listMyTenants": {
     "200": {
       "items": [
@@ -1076,6 +1409,38 @@ export const responseExamples = {
     "403": {
       "code": "PASSWORD_CHANGE_REQUIRED",
       "message": "请先修改初始密码后再继续操作",
+      "detail": null
+    }
+  },
+  "listPermissionCatalog": {
+    "200": [
+      {
+        "module": "users",
+        "module_title": "用户管理",
+        "permissions": [
+          {
+            "code": "user:employee:edit",
+            "title": "编辑与调岗员工"
+          },
+          {
+            "code": "user:employee:export",
+            "title": "导出员工"
+          },
+          {
+            "code": "user:employee:read",
+            "title": "查看员工"
+          }
+        ]
+      }
+    ],
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
       "detail": null
     }
   },
@@ -1227,6 +1592,65 @@ export const responseExamples = {
       "code": "TENANT_SELECTION_REQUIRED",
       "message": "请先进入平台管理工作区",
       "detail": null
+    }
+  },
+  "listRoles": {
+    "200": {
+      "items": [
+        {
+          "role_id": "00000000-0000-4000-8000-000000000401",
+          "code": "tenant_admin",
+          "name": "租户管理员",
+          "builtin": true,
+          "parent_role": null,
+          "data_scope_type": "all",
+          "permission_count": 14,
+          "assignment_count": 1,
+          "has_deprecated_permissions": false,
+          "updated_at": "2026-12-05T10:00:00Z"
+        },
+        {
+          "role_id": "00000000-0000-4000-8000-000000000402",
+          "code": "dept_manager",
+          "name": "部门经理",
+          "builtin": false,
+          "parent_role": null,
+          "data_scope_type": "department_and_below",
+          "permission_count": 3,
+          "assignment_count": 2,
+          "has_deprecated_permissions": false,
+          "updated_at": "2026-12-05T10:00:00Z"
+        }
+      ],
+      "total": 2,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "查询参数不合法",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "query",
+              "page"
+            ],
+            "code": "greater_than_equal",
+            "message": "页码必须大于或等于 1"
+          }
+        ]
+      }
     }
   },
   "listTenantAdminCandidates": {
@@ -1897,6 +2321,74 @@ export const responseExamples = {
       }
     }
   },
+  "updateRole": {
+    "200": {
+      "role_id": "00000000-0000-4000-8000-000000000402",
+      "code": "dept_manager",
+      "name": "部门经理（已更新）",
+      "builtin": false,
+      "parent_role": null,
+      "data_scope_type": "department",
+      "permission_count": 2,
+      "assignment_count": 2,
+      "has_deprecated_permissions": false,
+      "updated_at": "2026-12-05T10:00:00Z",
+      "description": "仅查看与编辑本部门员工",
+      "permission_codes": [
+        "user:employee:edit",
+        "user:employee:read"
+      ],
+      "data_scope": {
+        "type": "department",
+        "department_ids": []
+      },
+      "field_policies": [
+        {
+          "field_key": "user.employee.phone",
+          "level": "mask"
+        }
+      ],
+      "version": 2
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "角色不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "角色已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "上级角色不能指向自身或下级角色（禁止角色继承成环）",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "parent_role_id"
+            ],
+            "code": "cyclic_parent_role",
+            "message": "上级角色不能指向自身或下级角色（禁止角色继承成环）"
+          }
+        ]
+      }
+    }
+  },
   "updateTenantExpiry": {
     "200": {
       "tenant_id": "00000000-0000-4000-8000-000000000201",
@@ -2056,10 +2548,26 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["createEmployee"]["403"], { status: 403 })),
     "422": http.post("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["createEmployee"]["422"], { status: 422 })),
   },
+  "createEmployeeExport": {
+    "401": http.post("*/api/v1/tenant/users/exports", () => HttpResponse.json(responseExamples["createEmployeeExport"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/users/exports", () => HttpResponse.json(responseExamples["createEmployeeExport"]["403"], { status: 403 })),
+    "422": http.post("*/api/v1/tenant/users/exports", () => HttpResponse.json(responseExamples["createEmployeeExport"]["422"], { status: 422 })),
+  },
   "createPlan": {
     "401": http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["403"], { status: 403 })),
     "422": http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["422"], { status: 422 })),
+  },
+  "createRole": {
+    "401": http.post("*/api/v1/tenant/roles", () => HttpResponse.json(responseExamples["createRole"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/roles", () => HttpResponse.json(responseExamples["createRole"]["403"], { status: 403 })),
+    "422": http.post("*/api/v1/tenant/roles", () => HttpResponse.json(responseExamples["createRole"]["422"], { status: 422 })),
+  },
+  "createRoleAssignment": {
+    "401": http.post("*/api/v1/tenant/roles/assignments", () => HttpResponse.json(responseExamples["createRoleAssignment"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/roles/assignments", () => HttpResponse.json(responseExamples["createRoleAssignment"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/roles/assignments", () => HttpResponse.json(responseExamples["createRoleAssignment"]["404"], { status: 404 })),
+    "422": http.post("*/api/v1/tenant/roles/assignments", () => HttpResponse.json(responseExamples["createRoleAssignment"]["422"], { status: 422 })),
   },
   "createTenant": {
     "401": http.post("*/api/v1/platform/tenants", () => HttpResponse.json(responseExamples["createTenant"]["401"], { status: 401 })),
@@ -2073,6 +2581,19 @@ export const errorHandlers = {
     "409": http.delete("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["deleteDepartment"]["409"], { status: 409 })),
     "422": http.delete("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["deleteDepartment"]["422"], { status: 422 })),
   },
+  "deleteRole": {
+    "401": http.delete("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["deleteRole"]["401"], { status: 401 })),
+    "403": http.delete("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["deleteRole"]["403"], { status: 403 })),
+    "404": http.delete("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["deleteRole"]["404"], { status: 404 })),
+    "409": http.delete("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["deleteRole"]["409"], { status: 409 })),
+    "422": http.delete("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["deleteRole"]["422"], { status: 422 })),
+  },
+  "deleteRoleAssignment": {
+    "401": http.delete("*/api/v1/tenant/roles/assignments/:assignment_id", () => HttpResponse.json(responseExamples["deleteRoleAssignment"]["401"], { status: 401 })),
+    "403": http.delete("*/api/v1/tenant/roles/assignments/:assignment_id", () => HttpResponse.json(responseExamples["deleteRoleAssignment"]["403"], { status: 403 })),
+    "404": http.delete("*/api/v1/tenant/roles/assignments/:assignment_id", () => HttpResponse.json(responseExamples["deleteRoleAssignment"]["404"], { status: 404 })),
+    "409": http.delete("*/api/v1/tenant/roles/assignments/:assignment_id", () => HttpResponse.json(responseExamples["deleteRoleAssignment"]["409"], { status: 409 })),
+  },
   "disableEmployee": {
     "401": http.post("*/api/v1/tenant/users/employees/:employee_id/disable", () => HttpResponse.json(responseExamples["disableEmployee"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/tenant/users/employees/:employee_id/disable", () => HttpResponse.json(responseExamples["disableEmployee"]["403"], { status: 403 })),
@@ -2085,6 +2606,12 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/platform/tenants/:tenant_id/disable", () => HttpResponse.json(responseExamples["disableTenant"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/platform/tenants/:tenant_id/disable", () => HttpResponse.json(responseExamples["disableTenant"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/platform/tenants/:tenant_id/disable", () => HttpResponse.json(responseExamples["disableTenant"]["409"], { status: 409 })),
+  },
+  "downloadEmployeeExport": {
+    "401": http.get("*/api/v1/tenant/users/exports/:export_id/file", () => HttpResponse.json(responseExamples["downloadEmployeeExport"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/users/exports/:export_id/file", () => HttpResponse.json(responseExamples["downloadEmployeeExport"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/users/exports/:export_id/file", () => HttpResponse.json(responseExamples["downloadEmployeeExport"]["404"], { status: 404 })),
+    "409": http.get("*/api/v1/tenant/users/exports/:export_id/file", () => HttpResponse.json(responseExamples["downloadEmployeeExport"]["409"], { status: 409 })),
   },
   "enableEmployee": {
     "401": http.post("*/api/v1/tenant/users/employees/:employee_id/enable", () => HttpResponse.json(responseExamples["enableEmployee"]["401"], { status: 401 })),
@@ -2127,10 +2654,20 @@ export const errorHandlers = {
     "403": http.get("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["getEmployee"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["getEmployee"]["404"], { status: 404 })),
   },
+  "getEmployeeExport": {
+    "401": http.get("*/api/v1/tenant/users/exports/:export_id", () => HttpResponse.json(responseExamples["getEmployeeExport"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/users/exports/:export_id", () => HttpResponse.json(responseExamples["getEmployeeExport"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/users/exports/:export_id", () => HttpResponse.json(responseExamples["getEmployeeExport"]["404"], { status: 404 })),
+  },
   "getPlan": {
     "401": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["404"], { status: 404 })),
+  },
+  "getRole": {
+    "401": http.get("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["getRole"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["getRole"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["getRole"]["404"], { status: 404 })),
   },
   "getTenant": {
     "401": http.get("*/api/v1/platform/tenants/:tenant_id", () => HttpResponse.json(responseExamples["getTenant"]["401"], { status: 401 })),
@@ -2151,9 +2688,17 @@ export const errorHandlers = {
     "403": http.get("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["listEmployees"]["403"], { status: 403 })),
     "422": http.get("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["listEmployees"]["422"], { status: 422 })),
   },
+  "listFieldCatalog": {
+    "401": http.get("*/api/v1/tenant/roles/field-catalog", () => HttpResponse.json(responseExamples["listFieldCatalog"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/roles/field-catalog", () => HttpResponse.json(responseExamples["listFieldCatalog"]["403"], { status: 403 })),
+  },
   "listMyTenants": {
     "401": http.get("*/api/v1/session/tenants", () => HttpResponse.json(responseExamples["listMyTenants"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/session/tenants", () => HttpResponse.json(responseExamples["listMyTenants"]["403"], { status: 403 })),
+  },
+  "listPermissionCatalog": {
+    "401": http.get("*/api/v1/tenant/roles/permission-catalog", () => HttpResponse.json(responseExamples["listPermissionCatalog"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/roles/permission-catalog", () => HttpResponse.json(responseExamples["listPermissionCatalog"]["403"], { status: 403 })),
   },
   "listPlanPermissionOptions": {
     "401": http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["401"], { status: 401 })),
@@ -2166,6 +2711,11 @@ export const errorHandlers = {
   "listPlatformAdmins": {
     "401": http.get("*/api/v1/platform/admins", () => HttpResponse.json(responseExamples["listPlatformAdmins"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/platform/admins", () => HttpResponse.json(responseExamples["listPlatformAdmins"]["403"], { status: 403 })),
+  },
+  "listRoles": {
+    "401": http.get("*/api/v1/tenant/roles", () => HttpResponse.json(responseExamples["listRoles"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/roles", () => HttpResponse.json(responseExamples["listRoles"]["403"], { status: 403 })),
+    "422": http.get("*/api/v1/tenant/roles", () => HttpResponse.json(responseExamples["listRoles"]["422"], { status: 422 })),
   },
   "listTenantAdminCandidates": {
     "401": http.get("*/api/v1/platform/tenants/admin-candidates", () => HttpResponse.json(responseExamples["listTenantAdminCandidates"]["401"], { status: 401 })),
@@ -2254,6 +2804,13 @@ export const errorHandlers = {
     "409": http.put("*/api/v1/platform/admins/:account_id/status", () => HttpResponse.json(responseExamples["updatePlatformAdminStatus"]["409"], { status: 409 })),
     "422": http.put("*/api/v1/platform/admins/:account_id/status", () => HttpResponse.json(responseExamples["updatePlatformAdminStatus"]["422"], { status: 422 })),
   },
+  "updateRole": {
+    "401": http.put("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["updateRole"]["401"], { status: 401 })),
+    "403": http.put("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["updateRole"]["403"], { status: 403 })),
+    "404": http.put("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["updateRole"]["404"], { status: 404 })),
+    "409": http.put("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["updateRole"]["409"], { status: 409 })),
+    "422": http.put("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["updateRole"]["422"], { status: 422 })),
+  },
   "updateTenantExpiry": {
     "401": http.put("*/api/v1/platform/tenants/:tenant_id/expiry", () => HttpResponse.json(responseExamples["updateTenantExpiry"]["401"], { status: 401 })),
     "403": http.put("*/api/v1/platform/tenants/:tenant_id/expiry", () => HttpResponse.json(responseExamples["updateTenantExpiry"]["403"], { status: 403 })),
@@ -2274,16 +2831,23 @@ export const handlers = [
   http.post("*/api/v1/tenant/users/employees/:employee_id/disable", () => HttpResponse.json(responseExamples["disableEmployee"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees/:employee_id/enable", () => HttpResponse.json(responseExamples["enableEmployee"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees/:employee_id/transfer", () => HttpResponse.json(responseExamples["transferEmployee"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/users/exports/:export_id/file", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadEmployeeExport"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),
   http.delete("*/api/v1/tenant/org/departments/:department_id", () => new HttpResponse(null, { status: 204 })),
   http.put("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["updateDepartment"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/roles/assignments/:assignment_id", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["getEmployee"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["updateEmployee"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/users/exports/:export_id", () => HttpResponse.json(responseExamples["getEmployeeExport"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants/admin-candidates", () => HttpResponse.json(responseExamples["listTenantAdminCandidates"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["getDepartmentTree"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["createDepartment"]["201"], { status: 201 })),
+  http.post("*/api/v1/tenant/roles/assignments", () => HttpResponse.json(responseExamples["createRoleAssignment"]["201"], { status: 201 })),
+  http.get("*/api/v1/tenant/roles/field-catalog", () => HttpResponse.json(responseExamples["listFieldCatalog"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/roles/permission-catalog", () => HttpResponse.json(responseExamples["listPermissionCatalog"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["listEmployees"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["createEmployee"]["201"], { status: 201 })),
+  http.post("*/api/v1/tenant/users/exports", () => HttpResponse.json(responseExamples["createEmployeeExport"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/users/filter-options", () => HttpResponse.json(responseExamples["listEmployeeFilterOptions"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/abandon", () => new HttpResponse(null, { status: 204 })),
   http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["202"], { status: 202 })),
@@ -2299,6 +2863,9 @@ export const handlers = [
   http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["200"], { status: 200 })),
   http.put("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["updatePlan"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants/:tenant_id", () => HttpResponse.json(responseExamples["getTenant"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/roles/:role_id", () => new HttpResponse(null, { status: 204 })),
+  http.get("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["getRole"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["updateRole"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/admins", () => HttpResponse.json(responseExamples["listPlatformAdmins"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["listPlans"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["201"], { status: 201 })),
@@ -2312,5 +2879,7 @@ export const handlers = [
   http.post("*/api/v1/session/refresh", () => HttpResponse.json(responseExamples["refreshSession"]["200"], { status: 200 })),
   http.post("*/api/v1/session/tenant", () => HttpResponse.json(responseExamples["enterTenant"]["200"], { status: 200 })),
   http.get("*/api/v1/session/tenants", () => HttpResponse.json(responseExamples["listMyTenants"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/roles", () => HttpResponse.json(responseExamples["listRoles"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/roles", () => HttpResponse.json(responseExamples["createRole"]["201"], { status: 201 })),
   http.get("*/api/v1/health", () => HttpResponse.json(responseExamples["getHealth"]["200"], { status: 200 })),
 ]

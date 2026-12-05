@@ -14,10 +14,12 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Final, Literal, NoReturn
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from fastapi.responses import StreamingResponse
 from psycopg import errors as psycopg_errors
 from pydantic import JsonValue
 from sqlalchemy import delete, func, or_, select, text
@@ -27,6 +29,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
+import app.modules.exports.service as exports_service
 import app.modules.org.service as org_service
 import app.modules.platform.service as platform_service
 import app.modules.session.service as session_service
@@ -44,6 +47,7 @@ from app.auth import (
     bump_policy_version,
     ensure_tenant_admin_remains,
     field_level,
+    has_permission_anywhere,
     lock_policy_version,
     lock_tenant_membership_guard,
     refresh_tenant_grants,
@@ -56,6 +60,7 @@ from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_n
 from app.auth.permissions import (
     USER_EMPLOYEE_CREATE,
     USER_EMPLOYEE_EDIT,
+    USER_EMPLOYEE_EXPORT,
     USER_EMPLOYEE_READ,
     USER_EMPLOYEE_UPDATE_STATUS,
 )
@@ -76,6 +81,7 @@ from app.db.tenant.employees import Employee, EmployeeDepartment, EmployeeType
 from app.db.tenant.rbac import EmployeeRoleAssignment, Role
 from app.modules.tenants.schemas import MemberAccountView
 from app.modules.users.schemas import (
+    CreateEmployeeExportRequest,
     CreateEmployeeRequest,
     EmployeeAllowedAction,
     EmployeeCreatedResponse,
@@ -88,6 +94,8 @@ from app.modules.users.schemas import (
     EmployeeRoleSummary,
     EmployeeSortField,
     ExistingEmployeeAccountInput,
+    ExportJobResponse,
+    ExportScope,
     ListEmployeesQuery,
     NewEmployeeAccountInput,
     PreviewEmployeeTransferRequest,
@@ -2477,16 +2485,385 @@ async def enable_employee(
         raise
 
 
+EMPLOYEE_EXPORT_SOURCE_KEY: Final[str] = "users.employees"
+_EMPLOYEE_EXPORT_COLUMNS: Final[tuple[exports_service.ExportColumnSpec, ...]] = (
+    exports_service.ExportColumnSpec(key="employee_no", header="工号"),
+    exports_service.ExportColumnSpec(key="display_name", header="姓名"),
+    exports_service.ExportColumnSpec(key="username", header="登录账号"),
+    exports_service.ExportColumnSpec(key="email", header="邮箱"),
+    exports_service.ExportColumnSpec(key="phone", header="手机号"),
+    exports_service.ExportColumnSpec(key="primary_department", header="主部门"),
+    exports_service.ExportColumnSpec(key="part_time_departments", header="兼职部门"),
+    exports_service.ExportColumnSpec(key="position", header="岗位"),
+    exports_service.ExportColumnSpec(key="roles", header="角色"),
+    exports_service.ExportColumnSpec(key="member_status", header="成员状态"),
+    exports_service.ExportColumnSpec(key="last_login_at", header="最后登录时间"),
+)
+
+
+def _employee_item_to_export_row(item: EmployeeListItem) -> exports_service.ExportRowRecord:
+    status_label = "正常" if item.member_status is TenantMembershipStatus.ACTIVE else "已停用"
+    login_str = (
+        item.last_login_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC") if item.last_login_at is not None else ""
+    )
+    cells = (
+        item.employee_no,
+        item.display_name,
+        item.username,
+        item.email,
+        item.phone or "",
+        item.primary_department.name,
+        "、".join(d.name for d in item.part_time_departments),
+        item.position or "",
+        "、".join(r.name for r in item.roles),
+        status_label,
+        login_str,
+    )
+    return exports_service.ExportRowRecord(
+        object_id=item.employee_id,
+        domain_id=item.primary_department.department_id,
+        cells=cells,
+        field_levels={FIELD_EMPLOYEE_PHONE: item.phone_level},
+    )
+
+
+class EmployeeExportDataSource:
+    """受限员工正式导出数据源实现：100% 复用列表筛选、排序、跨库补齐与逐行字段策略函数。"""
+
+    @property
+    def source_key(self) -> str:
+        return EMPLOYEE_EXPORT_SOURCE_KEY
+
+    @property
+    def read_permission(self) -> str:
+        return USER_EMPLOYEE_READ
+
+    @property
+    def export_permission(self) -> str:
+        return USER_EMPLOYEE_EXPORT
+
+    @property
+    def default_file_stem(self) -> str:
+        return "员工列表"
+
+    @property
+    def ascii_fallback_filename(self) -> str:
+        return "employees.xlsx"
+
+    @property
+    def columns(self) -> tuple[exports_service.ExportColumnSpec, ...]:
+        return _EMPLOYEE_EXPORT_COLUMNS
+
+    @property
+    def field_keys(self) -> tuple[str, ...]:
+        return (FIELD_EMPLOYEE_PHONE,)
+
+    def normalize_query(self, query: ListEmployeesQuery) -> dict[str, object]:
+        dumped: dict[str, object] = query.model_dump(mode="json")
+        return dumped
+
+    def parse_query(self, raw: Mapping[str, object]) -> ListEmployeesQuery:
+        return ListEmployeesQuery.model_validate(dict(raw))
+
+    async def has_any_export_domain(
+        self,
+        ctx: TenantContext,
+        tenant_session: AsyncSession,
+    ) -> bool:
+        if allowed_domains(ctx, USER_EMPLOYEE_READ) & allowed_domains(ctx, USER_EMPLOYEE_EXPORT):
+            return True
+        caller_primary_dept = (
+            await tenant_session.execute(
+                select(Employee.primary_department_id).where(
+                    Employee.id == ctx.employee_id,
+                    Employee.employee_type == EmployeeType.MEMBER.value,
+                )
+            )
+        ).scalar_one_or_none()
+        if caller_primary_dept is None:
+            return False
+        return authorize_record(
+            ctx,
+            USER_EMPLOYEE_READ,
+            domain_id=caller_primary_dept,
+            owner_employee_id=ctx.employee_id,
+        ) and authorize_record(
+            ctx,
+            USER_EMPLOYEE_EXPORT,
+            domain_id=caller_primary_dept,
+            owner_employee_id=ctx.employee_id,
+        )
+
+    async def count_eligible_rows(
+        self,
+        ctx: TenantContext,
+        tenant_session: AsyncSession,
+        platform_session: AsyncSession,
+        query: ListEmployeesQuery,
+        *,
+        scope: ExportScope,
+    ) -> int:
+        if scope is ExportScope.CURRENT_PAGE:
+            page_resp = await _fetch_employee_page_in_snapshot(
+                ctx,
+                tenant_session,
+                platform_session,
+                query,
+                permission_codes=(USER_EMPLOYEE_READ,),
+            )
+            return sum(
+                1
+                for item in page_resp.items
+                if authorize_record(
+                    ctx,
+                    USER_EMPLOYEE_EXPORT,
+                    domain_id=item.primary_department.department_id,
+                    owner_employee_id=item.employee_id,
+                )
+            )
+
+        platform_hits = await _load_platform_filter_hits(
+            platform_session,
+            tenant_id=ctx.tenant_id,
+            query=query,
+        )
+        department_ids: frozenset[UUID] | None = None
+        if query.department_id is not None:
+            department_ids = await org_service.subtree_department_ids(
+                tenant_session,
+                query.department_id,
+                include_descendants=query.include_descendants,
+            )
+        filter_clause = build_employee_filter_clause(
+            ctx,
+            query,
+            platform_hits=platform_hits,
+            department_ids=department_ids,
+            permission_codes=(USER_EMPLOYEE_READ, USER_EMPLOYEE_EXPORT),
+        )
+        count_val = (await tenant_session.execute(select(func.count(Employee.id)).where(filter_clause))).scalar_one()
+        return int(count_val)
+
+    async def fetch_eligible_rows_batch(
+        self,
+        ctx: TenantContext,
+        tenant_session: AsyncSession,
+        platform_session: AsyncSession,
+        query: ListEmployeesQuery,
+        *,
+        scope: ExportScope,
+        batch_offset: int,
+        batch_limit: int,
+    ) -> list[exports_service.ExportRowRecord]:
+        if scope is ExportScope.CURRENT_PAGE:
+            if batch_offset > 0:
+                return []
+            page_resp = await _fetch_employee_page_in_snapshot(
+                ctx,
+                tenant_session,
+                platform_session,
+                query,
+                permission_codes=(USER_EMPLOYEE_READ,),
+            )
+            return [
+                _employee_item_to_export_row(item)
+                for item in page_resp.items
+                if authorize_record(
+                    ctx,
+                    USER_EMPLOYEE_EXPORT,
+                    domain_id=item.primary_department.department_id,
+                    owner_employee_id=item.employee_id,
+                )
+            ]
+
+        platform_hits = await _load_platform_filter_hits(
+            platform_session,
+            tenant_id=ctx.tenant_id,
+            query=query,
+        )
+        department_ids: frozenset[UUID] | None = None
+        if query.department_id is not None:
+            department_ids = await org_service.subtree_department_ids(
+                tenant_session,
+                query.department_id,
+                include_descendants=query.include_descendants,
+            )
+        filter_clause = build_employee_filter_clause(
+            ctx,
+            query,
+            platform_hits=platform_hits,
+            department_ids=department_ids,
+            permission_codes=(USER_EMPLOYEE_READ, USER_EMPLOYEE_EXPORT),
+        )
+        filtered_cte = (
+            select(
+                Employee.id.label("id"),
+                Employee.account_id.label("account_id"),
+                Employee.employee_no.label("employee_no"),
+                Employee.primary_department_id.label("primary_department_id"),
+                Employee.display_name.label("display_name"),
+                Employee.position.label("position"),
+                Employee.phone.label("phone"),
+                Employee.version.label("version"),
+                Employee.created_at.label("created_at"),
+            )
+            .where(filter_clause)
+            .cte("export_filtered")
+        )
+        sort_exprs = _build_sort_expressions(filtered_cte, query.sort)
+        stmt = (
+            select(
+                filtered_cte.c.id,
+                filtered_cte.c.account_id,
+                filtered_cte.c.employee_no,
+                filtered_cte.c.primary_department_id,
+                filtered_cte.c.display_name,
+                filtered_cte.c.position,
+                filtered_cte.c.phone,
+                filtered_cte.c.version,
+            )
+            .order_by(*sort_exprs)
+            .offset(batch_offset)
+            .limit(batch_limit)
+        )
+        raw_rows = (await tenant_session.execute(stmt)).all()
+        if not raw_rows:
+            return []
+
+        batch_rows: list[EmployeeRowData] = []
+        for raw in raw_rows:
+            emp_id, account_id, emp_no, primary_dept_id = raw[0], raw[1], raw[2], raw[3]
+            if account_id is None or emp_no is None or primary_dept_id is None:
+                raise RuntimeError(f"正式成员员工记录 {emp_id} 违反非空契约")
+            batch_rows.append(
+                EmployeeRowData(
+                    id=emp_id,
+                    account_id=account_id,
+                    employee_no=emp_no,
+                    primary_department_id=primary_dept_id,
+                    display_name=raw[4],
+                    position=raw[5],
+                    phone=raw[6],
+                    version=int(raw[7]),
+                )
+            )
+
+        enrichments = await _enrich_employee_rows(
+            ctx,
+            tenant_session,
+            platform_session,
+            batch_rows,
+            include_assignments=False,
+        )
+        return [_employee_item_to_export_row(project_employee_row(ctx, row, enrichments[row.id])) for row in batch_rows]
+
+    async def load_live_objects_by_ids(
+        self,
+        tenant_session: AsyncSession,
+        object_ids: Sequence[UUID],
+    ) -> dict[UUID, exports_service.ExportObjectLiveState]:
+        if not object_ids:
+            return {}
+        id_array = sa.cast(list(object_ids), ARRAY(PG_UUID(as_uuid=True)))
+        rows = (
+            await tenant_session.execute(
+                select(Employee.id, Employee.primary_department_id).where(
+                    Employee.employee_type == EmployeeType.MEMBER.value,
+                    Employee.id == sa.any_(id_array),
+                )
+            )
+        ).all()
+        return {
+            emp_id: exports_service.ExportObjectLiveState(object_id=emp_id, domain_id=dept_id)
+            for emp_id, dept_id in rows
+            if dept_id is not None
+        }
+
+
+EMPLOYEE_EXPORT_DATA_SOURCE: Final[EmployeeExportDataSource] = EmployeeExportDataSource()
+exports_service.register_export_data_source(EMPLOYEE_EXPORT_DATA_SOURCE)
+
+
+# 不注册为 AI 工具：签定表禁止 AI 触发正式文件导出。
+async def create_employee_export(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    payload: CreateEmployeeExportRequest,
+    storage_root: Path,
+    clock: UtcClock = utc_now,
+) -> tuple[int, ExportJobResponse]:
+    """创建受限员工正式导出任务（委托 exports.service 统一执行资格分流与水印文件生成）。"""
+    return await exports_service.create_export(
+        ctx,
+        tenant_session,
+        platform_session,
+        source=EMPLOYEE_EXPORT_DATA_SOURCE,
+        scope=payload.scope,
+        query=payload.query,
+        storage_root=storage_root,
+        clock=clock,
+    )
+
+
+# 不注册为 AI 工具：导出任务状态仅供发起人前端轮询下载进度。
+async def get_employee_export(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    *,
+    export_id: UUID,
+) -> ExportJobResponse:
+    """查询本人发起的受限员工导出任务状态。"""
+    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
+    if not has_permission_anywhere(aligned_ctx, USER_EMPLOYEE_EXPORT):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "无权执行此操作")
+    return await exports_service.get_export_job(
+        aligned_ctx,
+        tenant_session,
+        source_key=EMPLOYEE_EXPORT_SOURCE_KEY,
+        export_id=export_id,
+    )
+
+
+# 不注册为 AI 工具：导出文件下载需逐行实时复核权限并流式返回二进制文件。
+async def download_employee_export(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    export_id: UUID,
+    storage_root: Path,
+    clock: UtcClock = utc_now,
+) -> StreamingResponse:
+    """逐行对称复核当前授权后流式下载本人发起的员工导出 .xlsx 文件。"""
+    return await exports_service.download_export_file(
+        ctx,
+        tenant_session,
+        platform_session,
+        source=EMPLOYEE_EXPORT_DATA_SOURCE,
+        export_id=export_id,
+        storage_root=storage_root,
+        clock=clock,
+    )
+
+
 __all__ = [
+    "EMPLOYEE_EXPORT_DATA_SOURCE",
+    "EMPLOYEE_EXPORT_SOURCE_KEY",
+    "EmployeeExportDataSource",
     "EmployeePlatformFilterHits",
     "EmployeeRowData",
     "EmployeeRowEnrichment",
     "build_employee_filter_clause",
     "create_employee",
+    "create_employee_export",
     "disable_employee",
+    "download_employee_export",
     "enable_employee",
     "fetch_employee_page",
     "get_employee",
+    "get_employee_export",
     "list_employee_filter_options",
     "list_employees",
     "preview_employee_transfer",

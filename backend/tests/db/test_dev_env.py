@@ -59,7 +59,7 @@ from app.db.tenant.meta import TenantMeta
 from app.main import create_app
 from app.tenancy import get_tenant_schema_head, tenant_database_name, tenant_identity_marker
 from scripts._git_env import REPO_LOCAL_GIT_ENV_VARS, sanitized_git_env
-from tests.conftest import _assert_git_common_config_intact, _read_git_common_config_state
+from tests.conftest import TEST_STORAGE_ROOT, _assert_git_common_config_intact, _read_git_common_config_state
 from tests.support.pg import (
     drop_database_force,
     lookup_database_comment,
@@ -636,6 +636,7 @@ def test_setup_first_run_creates_owned_db_migrates_seeds_and_allows_real_login(
             platform_database_url=SecretStr(db_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
             app_env=AppEnv.DEVELOPMENT,
+            file_storage_root=TEST_STORAGE_ROOT,
         )
         with TestClient(create_app(settings=app_settings)) as client:
             resp = client.post(
@@ -1585,6 +1586,7 @@ def test_least_privilege_split_roles_setup_repeat_login_and_reset(
             platform_database_url=SecretStr(app_role_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
             app_env=AppEnv.DEVELOPMENT,
+            file_storage_root=TEST_STORAGE_ROOT,
         )
         with TestClient(create_app(settings=app_settings)) as client:
             resp = client.post("/api/v1/session/login", json={"login": "admin", "password": initial_pwd})

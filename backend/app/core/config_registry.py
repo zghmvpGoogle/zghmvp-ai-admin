@@ -25,6 +25,9 @@ OUTBOX_RELAY_BATCH_SIZE_KEY = "tasks.outbox_relay_batch_size"
 GRANTS_CACHE_MAX_ENTRIES_KEY = "auth.grants_cache_max_entries"
 POLICY_CALIBRATION_INTERVAL_SECONDS_KEY = "auth.policy_calibration_interval_seconds"
 USERS_TRANSFER_REVOKE_OLD_ROLES_KEY = "users.transfer_revoke_old_roles"
+EXPORT_SYNC_MAX_ROWS_KEY = "export.sync_max_rows"
+EXPORT_ASYNC_MAX_ROWS_KEY = "export.async_max_rows"
+EXPORT_FILE_RETENTION_DAYS_KEY = "export.file_retention_days"
 
 DEFAULT_LOGIN_MAX_FAILURES = 5
 DEFAULT_LOGIN_FAILURE_WINDOW_SECONDS = 900
@@ -44,6 +47,15 @@ DEFAULT_POLICY_CALIBRATION_INTERVAL_SECONDS = 30
 MIN_POLICY_CALIBRATION_INTERVAL_SECONDS = 5
 MAX_POLICY_CALIBRATION_INTERVAL_SECONDS = 300
 DEFAULT_USERS_TRANSFER_REVOKE_OLD_ROLES = True
+DEFAULT_EXPORT_SYNC_MAX_ROWS = 2000
+MIN_EXPORT_SYNC_MAX_ROWS = 100
+MAX_EXPORT_SYNC_MAX_ROWS = 5000
+DEFAULT_EXPORT_ASYNC_MAX_ROWS = 100000
+MIN_EXPORT_ASYNC_MAX_ROWS = 5000
+MAX_EXPORT_ASYNC_MAX_ROWS = 200000
+DEFAULT_EXPORT_FILE_RETENTION_DAYS = 7
+MIN_EXPORT_FILE_RETENTION_DAYS = 1
+MAX_EXPORT_FILE_RETENTION_DAYS = 30
 
 
 class ConfigValueType(StrEnum):
@@ -308,6 +320,33 @@ for _default_declaration in (
         allow_tenant_override=True,
         sensitive=False,
         stricter_direction=StricterDirection.NONE,
+    ),
+    ConfigDeclaration(
+        name=EXPORT_SYNC_MAX_ROWS_KEY,
+        description="正式导出同步生成最大行数上限（允许范围 100–5000，租户覆盖只可调小不可调大）",
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_EXPORT_SYNC_MAX_ROWS,
+        allow_tenant_override=True,
+        sensitive=False,
+        stricter_direction=StricterDirection.LOWER,
+    ),
+    ConfigDeclaration(
+        name=EXPORT_ASYNC_MAX_ROWS_KEY,
+        description="正式导出异步生成最大行数硬上限（允许范围 5000–200000，租户覆盖只可调小不可调大）",
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_EXPORT_ASYNC_MAX_ROWS,
+        allow_tenant_override=True,
+        sensitive=False,
+        stricter_direction=StricterDirection.LOWER,
+    ),
+    ConfigDeclaration(
+        name=EXPORT_FILE_RETENTION_DAYS_KEY,
+        description="正式导出文件留存天数（允许范围 1–30 天，租户覆盖只可调短不可调长）",
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_EXPORT_FILE_RETENTION_DAYS,
+        allow_tenant_override=True,
+        sensitive=False,
+        stricter_direction=StricterDirection.LOWER,
     ),
 ):
     CONFIG_REGISTRY.register(_default_declaration)

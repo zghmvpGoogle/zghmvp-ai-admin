@@ -21,6 +21,13 @@ _PROTECTED_TABLES: frozenset[str] = frozenset({"platform_accounts", "plans", "de
 ORM_DELETE_ALLOWLIST: Final[Mapping[tuple[str, str], str]] = MappingProxyType(
     {
         ("app.modules.org.service", "Department"): "叶子部门删除：在 policy_version 互斥下复核六类引用后删除",
+        ("app.modules.roles.service", "Role"): "叶子角色删除：在 policy_version 互斥下复核分配与子角色计数为 0 后删除",
+    }
+)
+_ORM_DELETE_REQUIRED_FUNC: Final[Mapping[tuple[str, str], str]] = MappingProxyType(
+    {
+        ("app.modules.org.service", "Department"): "delete_department",
+        ("app.modules.roles.service", "Role"): "delete_role",
     }
 )
 _PACKAGE_SUBMODULE_MODELS: Final[Mapping[tuple[str, str], str]] = MappingProxyType(
@@ -503,11 +510,12 @@ def _scan_scope(
                 if deleted_model is not None:
                     allow_key = (module_name, deleted_model)
                     if allow_key in ORM_DELETE_ALLOWLIST:
+                        required_func = _ORM_DELETE_REQUIRED_FUNC[allow_key]
                         seen_count = allowlisted_delete_counts.get(allow_key, 0) + 1
                         allowlisted_delete_counts[allow_key] = seen_count
                         where_call = _find_parent_where_call(root, node)
                         is_scoped_leaf_delete = (
-                            enclosing_func_name == "delete_department"
+                            enclosing_func_name == required_func
                             and where_call is not None
                             and _is_equality_on_model_id(
                                 where_call,
@@ -524,7 +532,7 @@ def _scan_scope(
                         elif not is_scoped_leaf_delete:
                             violations.append(
                                 f"[R-FKRowLock] {module_name}:{node.lineno} 白名单内 delete({deleted_model}) "
-                                f"必须位于 delete_department 内且带 {deleted_model}.id == ... 单行条件"
+                                f"必须位于 {required_func} 内且带 {deleted_model}.id == ... 单行条件"
                             )
                     else:
                         violations.append(
@@ -815,8 +823,10 @@ def test_fk_row_lock_guard_allows_no_key_update_and_share_and_catches_bare_for_u
 def test_fk_row_lock_guard_protects_tenant_models_and_enforces_single_leaf_department_delete(
     tmp_path: Path,
 ) -> None:
-    assert ("app.modules.org.service", "Department") in ORM_DELETE_ALLOWLIST
-    assert len(ORM_DELETE_ALLOWLIST) == 1
+    assert set(ORM_DELETE_ALLOWLIST) == {
+        ("app.modules.org.service", "Department"),
+        ("app.modules.roles.service", "Role"),
+    }
 
     app_root = tmp_path / "app"
     files = {

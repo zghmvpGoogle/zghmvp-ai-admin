@@ -62,7 +62,7 @@ from app.tenancy import (
     open_tenant_session,
     tenant_database_name,
 )
-from tests.conftest import temporary_platform_database
+from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
 
 
 def test_inv3_inv6_and_refresh_tenant_grants_end_to_end(platform_admin_url: str) -> None:
@@ -219,6 +219,7 @@ def test_inv3_inv6_and_refresh_tenant_grants_end_to_end(platform_admin_url: str)
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
             app_env=AppEnv.TEST,
+            file_storage_root=TEST_STORAGE_ROOT,
         )
         app = create_app(settings=settings)
         probe_router = APIRouter(prefix="/api/v1", dependencies=[Depends(enforce_route_policy)])

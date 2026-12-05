@@ -76,7 +76,7 @@ from app.tenancy import (
     tenant_database_name,
     tenant_identity_marker,
 )
-from tests.conftest import BACKEND_DIR, temporary_platform_database
+from tests.conftest import BACKEND_DIR, TEST_STORAGE_ROOT, temporary_platform_database
 
 _REAL_TENANT_MIGRATIONS_DIR = BACKEND_DIR / "migrations" / "tenant"
 _EXTRA_REVISION_ID = "9900s2t90001"
@@ -104,6 +104,7 @@ def _make_settings(platform_db_url: str) -> Settings:
         platform_database_url=SecretStr(platform_db_url),
         token_signing_key=SecretStr(secrets.token_hex(32)),
         app_env=AppEnv.TEST,
+        file_storage_root=TEST_STORAGE_ROOT,
     )
 
 

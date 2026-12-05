@@ -14,7 +14,7 @@ _BACKEND_DIR = Path(__file__).resolve().parents[2]
 _REPO_ROOT = _BACKEND_DIR.parent
 _DEFAULT_ENV_FILES: tuple[Path, ...] = (_REPO_ROOT / ".env", _BACKEND_DIR / ".env")
 _MIN_SIGNING_KEY_BYTES = 32
-_REQUIRED_KEYS: tuple[str, ...] = ("PLATFORM_DATABASE_URL", "TOKEN_SIGNING_KEY", "APP_ENV")
+_REQUIRED_KEYS: tuple[str, ...] = ("PLATFORM_DATABASE_URL", "TOKEN_SIGNING_KEY", "APP_ENV", "FILE_STORAGE_ROOT")
 _FORBIDDEN_DB_URL_QUERY_PARAMS = frozenset({"dbname", "database", "service", "password", "sslpassword"})
 AUTO_ENV_FILE: Final[object] = object()
 
@@ -37,6 +37,7 @@ class Settings(BaseModel):
     platform_database_url: SecretStr
     token_signing_key: SecretStr
     app_env: AppEnv
+    file_storage_root: Path
 
     @field_validator("platform_database_url", mode="after")
     @classmethod
@@ -81,6 +82,33 @@ class Settings(BaseModel):
             return AppEnv(stripped)
         except ValueError:
             raise ValueError(f"运行环境标识 APP_ENV 无效：{stripped!r}，仅允许 {allowed}") from None
+
+    @field_validator("file_storage_root", mode="before")
+    @classmethod
+    def _check_file_storage_root(cls, value: object) -> Path:
+        if isinstance(value, Path):
+            raw_str = str(value).strip()
+            candidate = value
+        elif isinstance(value, str):
+            raw_str = value.strip()
+            candidate = Path(raw_str)
+        else:
+            raise ValueError("文件存储根目录 FILE_STORAGE_ROOT 无效，必须指定目录路径")
+        if not raw_str or "\x00" in raw_str:
+            raise ValueError("文件存储根目录 FILE_STORAGE_ROOT 不能为空")
+        expanded = candidate.expanduser()
+        try:
+            exists = expanded.exists()
+            is_dir = expanded.is_dir() if exists else False
+        except OSError:
+            raise ValueError("文件存储根目录 FILE_STORAGE_ROOT 无法访问，请检查目录路径与权限") from None
+        if not exists:
+            raise ValueError("文件存储根目录 FILE_STORAGE_ROOT 不存在，请先创建可写目录")
+        if not is_dir:
+            raise ValueError("文件存储根目录 FILE_STORAGE_ROOT 不是目录，请指定可写目录路径")
+        if not os.access(expanded, os.R_OK | os.W_OK | os.X_OK):
+            raise ValueError("文件存储根目录 FILE_STORAGE_ROOT 不可写，请检查目录读写权限")
+        return expanded.resolve()
 
 
 def _parse_env_value(raw_val: str, path: Path, lineno: int) -> str:
@@ -165,6 +193,7 @@ def load_settings(
                 "platform_database_url": merged["PLATFORM_DATABASE_URL"],
                 "token_signing_key": merged["TOKEN_SIGNING_KEY"],
                 "app_env": merged["APP_ENV"],
+                "file_storage_root": merged["FILE_STORAGE_ROOT"],
             }
         )
     except ValidationError as exc:

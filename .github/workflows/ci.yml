@@ -64,9 +64,10 @@ jobs:
       - run: uv run ruff check
       - run: uv run ruff format --check
       - run: uv run ty check
-      - run: uv run pytest
+      - run: mkdir -p /tmp/zghmvp-ci-storage && uv run pytest
         env:
           TEST_POSTGRES_ADMIN_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
+          FILE_STORAGE_ROOT: /tmp/zghmvp-ci-storage
 
   contract:
     runs-on: ubuntu-latest
@@ -87,8 +88,10 @@ jobs:
         working-directory: backend
       - run: pnpm install --frozen-lockfile
         working-directory: frontend
-      - run: pnpm api:generate
+      - run: mkdir -p /tmp/zghmvp-ci-storage && pnpm api:generate
         working-directory: frontend
+        env:
+          FILE_STORAGE_ROOT: /tmp/zghmvp-ci-storage
       - name: 接口生成物与提交一致
         run: |
           git diff --exit-code -- backend/openapi.json frontend/src/api/generated

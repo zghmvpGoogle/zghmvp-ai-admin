@@ -37,7 +37,8 @@ export interface OperationEntry {
   path: string
   successStatus: number
   successExampleName: string | null
-  declaredSuccessStatuses: Record<number, 'no-content' | 'json'>
+  binaryMediaType: string | null
+  declaredSuccessStatuses: Record<number, 'no-content' | 'binary' | 'json'>
   examples: Record<string, unknown>
   namedExamples: Record<string, Record<string, unknown>>
 }
@@ -137,9 +138,10 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
       const responses = operation.responses ?? {}
       const examples: Record<string, unknown> = {}
       const namedExamples: Record<string, Record<string, unknown>> = {}
-      const declaredSuccessStatuses: Record<number, 'no-content' | 'json'> = {}
+      const declaredSuccessStatuses: Record<number, 'no-content' | 'binary' | 'json'> = {}
       let successStatus: number | null = null
       let successExampleName: string | null = null
+      let binaryMediaType: string | null = null
       let has204 = false
 
       const sortedResponses = Object.entries(responses).sort(([a], [b]) => a.localeCompare(b))
@@ -151,6 +153,27 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
           declaredSuccessStatuses[204] = 'no-content'
         } else if (is2xx && jsonMedia) {
           declaredSuccessStatuses[Number(statusKey)] = 'json'
+        } else if (is2xx && response.content) {
+          for (const [mediaType, mediaObj] of Object.entries(response.content)) {
+            const schema = mediaObj.schema
+            const isBinarySchema =
+              typeof schema === 'object' &&
+              schema !== null &&
+              'type' in schema &&
+              'format' in schema &&
+              schema.type === 'string' &&
+              schema.format === 'binary'
+            if (isBinarySchema && 'example' in mediaObj) {
+              declaredSuccessStatuses[Number(statusKey)] = 'binary'
+              examples[statusKey] = mediaObj.example
+              if (successStatus === null) {
+                successStatus = Number(statusKey)
+                successExampleName = null
+                binaryMediaType = mediaType
+              }
+              break
+            }
+          }
         }
         if (!jsonMedia) continue
 
@@ -211,6 +234,7 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
         path,
         successStatus,
         successExampleName,
+        binaryMediaType,
         declaredSuccessStatuses,
         examples,
         namedExamples,
@@ -258,6 +282,10 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
     }
     const opKey = JSON.stringify(entry.operationId)
     const statusKey = JSON.stringify(String(entry.successStatus))
+    if (entry.declaredSuccessStatuses[entry.successStatus] === 'binary') {
+      const contentType = JSON.stringify(entry.binaryMediaType ?? 'application/octet-stream')
+      return `  http.${entry.method}(${mswPath}, () => new HttpResponse(Uint8Array.from(atob(responseExamples[${opKey}][${statusKey}]), (c) => c.charCodeAt(0)), { status: ${String(entry.successStatus)}, headers: { 'Content-Type': ${contentType} } })),`
+    }
     if (entry.successExampleName !== null) {
       const exampleKey = JSON.stringify(entry.successExampleName)
       return `  http.${entry.method}(${mswPath}, () => HttpResponse.json(namedResponseExamples[${opKey}][${statusKey}][${exampleKey}], { status: ${String(entry.successStatus)} })),`
@@ -327,6 +355,9 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
         if (kind === 'no-content') {
           return `${code}: 'no-content'`
         }
+        if (kind === 'binary') {
+          return `${code}: 'binary'`
+        }
         const schemaName = toZodStatusResponseName(entry.operationId, code)
         zodImportsSet.add(schemaName)
         return `${code}: ${schemaName}`
@@ -342,7 +373,7 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
     "import type { ZodType } from 'zod'",
     '',
     ...(zodImports.length > 0 ? [`import { ${zodImports.join(', ')} } from './zod/index.zod'`, ''] : []),
-    "export type SuccessContract = 'no-content' | ZodType",
+    "export type SuccessContract = 'no-content' | 'binary' | ZodType",
     '',
     'export interface OperationContract {',
     '  readonly operationId: string',

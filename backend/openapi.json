@@ -5738,6 +5738,1487 @@
         "x-route-category": "tenant",
         "x-permission": "user:employee:update_status"
       }
+    },
+    "/api/v1/tenant/users/exports": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "发起受限员工正式导出（同步返回 201，异步发件箱排队返回 202）",
+        "operationId": "createEmployeeExport",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEmployeeExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportJobResponse"
+                },
+                "example": {
+                  "export_id": "00000000-0000-4000-8000-000000000601",
+                  "scope": "all_filtered",
+                  "status": "ready",
+                  "row_count": 1,
+                  "file_name": "员工列表_20261205_100005.xlsx",
+                  "created_at": "2026-12-04T09:30:00Z",
+                  "finished_at": "2026-12-05T10:00:05Z",
+                  "expires_at": "2026-12-12T10:00:05Z",
+                  "error_message": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "EXPORT_ROW_LIMIT_EXCEEDED",
+                  "message": "符合条件的记录共 120000 行，超过单次导出上限 100000 行，请缩小筛选条件后重试",
+                  "detail": {
+                    "row_count": 120000,
+                    "limit": 100000
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "异步导出任务已入队（超过同步阈值但未超异步硬上限）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportJobResponse"
+                },
+                "example": {
+                  "export_id": "00000000-0000-4000-8000-000000000601",
+                  "scope": "all_filtered",
+                  "status": "queued",
+                  "row_count": 2500,
+                  "file_name": null,
+                  "created_at": "2026-12-04T09:30:00Z",
+                  "finished_at": null,
+                  "expires_at": null,
+                  "error_message": null
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "user:employee:export"
+      }
+    },
+    "/api/v1/tenant/users/exports/{export_id}": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "查询本人发起的员工导出任务状态",
+        "operationId": "getEmployeeExport",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "export_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Export Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportJobResponse"
+                },
+                "example": {
+                  "export_id": "00000000-0000-4000-8000-000000000601",
+                  "scope": "all_filtered",
+                  "status": "ready",
+                  "row_count": 1,
+                  "file_name": "员工列表_20261205_100005.xlsx",
+                  "created_at": "2026-12-04T09:30:00Z",
+                  "finished_at": "2026-12-05T10:00:05Z",
+                  "expires_at": "2026-12-12T10:00:05Z",
+                  "error_message": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "导出任务不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "user:employee:export"
+      }
+    },
+    "/api/v1/tenant/users/exports/{export_id}/file": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "逐行对称复核当前授权并下载员工导出 .xlsx 文件",
+        "operationId": "downloadEmployeeExport",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "export_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Export Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "带水印的员工导出 .xlsx 二进制文件流",
+            "headers": {
+              "Content-Disposition": {
+                "description": "RFC 5987 中文附件下载头",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                },
+                "example": "UEsDBBQAAAAIAAAAIQAAAAAAAAAAAAAAAAAJAAAAdGVzdC54bHN4UEsFBgAAAAABAAEAOwAAADcAAAAAAA=="
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "导出任务不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "EXPORT_STALE",
+                  "message": "您的访问或导出权限已变化，旧导出文件不可下载，请按当前权限重新生成",
+                  "detail": {
+                    "reason": "authorization_changed"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "user:employee:export"
+      }
+    },
+    "/api/v1/tenant/roles": {
+      "get": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "分页查询租户角色列表",
+        "operationId": "listRoles",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码（从 1 开始）",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码（从 1 开始）"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "每页条数（默认 20，超过系统配置上限时按上限截断）",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数（默认 20，超过系统配置上限时按上限截断）"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "role_id": "00000000-0000-4000-8000-000000000401",
+                      "code": "tenant_admin",
+                      "name": "租户管理员",
+                      "builtin": true,
+                      "parent_role": null,
+                      "data_scope_type": "all",
+                      "permission_count": 14,
+                      "assignment_count": 1,
+                      "has_deprecated_permissions": false,
+                      "updated_at": "2026-12-05T10:00:00Z"
+                    },
+                    {
+                      "role_id": "00000000-0000-4000-8000-000000000402",
+                      "code": "dept_manager",
+                      "name": "部门经理",
+                      "builtin": false,
+                      "parent_role": null,
+                      "data_scope_type": "department_and_below",
+                      "permission_count": 3,
+                      "assignment_count": 2,
+                      "has_deprecated_permissions": false,
+                      "updated_at": "2026-12-05T10:00:00Z"
+                    }
+                  ],
+                  "total": 2,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "查询参数不合法",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "query",
+                          "page"
+                        ],
+                        "code": "greater_than_equal",
+                        "message": "页码必须大于或等于 1"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "role:role:read"
+      },
+      "post": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "新增自定义角色",
+        "operationId": "createRole",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRoleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleDetail"
+                },
+                "example": {
+                  "role_id": "00000000-0000-4000-8000-000000000402",
+                  "code": "dept_manager",
+                  "name": "部门经理",
+                  "builtin": false,
+                  "parent_role": null,
+                  "data_scope_type": "department_and_below",
+                  "permission_count": 3,
+                  "assignment_count": 0,
+                  "has_deprecated_permissions": false,
+                  "updated_at": "2026-12-05T10:00:00Z",
+                  "description": "负责本部门及下级部门日常人员查看、编辑与导出",
+                  "permission_codes": [
+                    "user:employee:edit",
+                    "user:employee:export",
+                    "user:employee:read"
+                  ],
+                  "data_scope": {
+                    "type": "department_and_below",
+                    "department_ids": []
+                  },
+                  "field_policies": [
+                    {
+                      "field_key": "user.employee.phone",
+                      "level": "plain"
+                    }
+                  ],
+                  "version": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "角色编码「dept_manager」已存在",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "code"
+                        ],
+                        "code": "duplicate_role_code",
+                        "message": "角色编码「dept_manager」已存在"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "role:role:create"
+      }
+    },
+    "/api/v1/tenant/roles/permission-catalog": {
+      "get": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "查询当前套餐内可分配的有效权限码目录",
+        "operationId": "listPermissionCatalog",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RolePermissionCatalogGroup"
+                  },
+                  "type": "array",
+                  "title": "Response Listpermissioncatalog"
+                },
+                "example": [
+                  {
+                    "module": "users",
+                    "module_title": "用户管理",
+                    "permissions": [
+                      {
+                        "code": "user:employee:edit",
+                        "title": "编辑与调岗员工"
+                      },
+                      {
+                        "code": "user:employee:export",
+                        "title": "导出员工"
+                      },
+                      {
+                        "code": "user:employee:read",
+                        "title": "查看员工"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "role:role:read"
+      }
+    },
+    "/api/v1/tenant/roles/field-catalog": {
+      "get": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "查询敏感字段策略目录",
+        "operationId": "listFieldCatalog",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RoleFieldCatalogItem"
+                  },
+                  "type": "array",
+                  "title": "Response Listfieldcatalog"
+                },
+                "example": [
+                  {
+                    "field_key": "user.employee.phone",
+                    "title": "手机号",
+                    "levels": [
+                      "plain",
+                      "mask",
+                      "hide"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "role:role:read"
+      }
+    },
+    "/api/v1/tenant/roles/assignments": {
+      "post": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "为员工在指定部门域分配角色",
+        "operationId": "createRoleAssignment",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRoleAssignmentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleAssignmentResponse"
+                },
+                "example": {
+                  "assignment_id": "00000000-0000-4000-8000-000000000403",
+                  "employee_id": "00000000-0000-4000-8000-000000000301",
+                  "role": {
+                    "role_id": "00000000-0000-4000-8000-000000000402",
+                    "code": "dept_manager",
+                    "name": "部门经理"
+                  },
+                  "department": {
+                    "department_id": "00000000-0000-4000-8000-000000000203",
+                    "name": "销售一部"
+                  },
+                  "created_at": "2026-12-05T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "APPROVAL_REQUIRED",
+                  "message": "该操作属于高危操作，需经高危审批",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "员工不存在",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "该员工在此部门域已持有该角色，请勿重复分配",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "role_id"
+                        ],
+                        "code": "duplicate_role_assignment",
+                        "message": "该员工在此部门域已持有该角色，请勿重复分配"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "role:assignment:update"
+      }
+    },
+    "/api/v1/tenant/roles/assignments/{assignment_id}": {
+      "delete": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "撤销员工角色分配",
+        "operationId": "deleteRoleAssignment",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "assignment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Assignment Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "角色分配记录不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "LAST_TENANT_ADMIN",
+                  "message": "操作会导致本租户没有可用租户管理员，请至少保留一名可用租户管理员",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "role:assignment:update"
+      }
+    },
+    "/api/v1/tenant/roles/{role_id}": {
+      "get": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "查询租户角色详情",
+        "operationId": "getRole",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "role_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Role Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleDetail"
+                },
+                "example": {
+                  "role_id": "00000000-0000-4000-8000-000000000402",
+                  "code": "dept_manager",
+                  "name": "部门经理",
+                  "builtin": false,
+                  "parent_role": null,
+                  "data_scope_type": "department_and_below",
+                  "permission_count": 3,
+                  "assignment_count": 2,
+                  "has_deprecated_permissions": false,
+                  "updated_at": "2026-12-05T10:00:00Z",
+                  "description": "负责本部门及下级部门日常人员查看、编辑与导出",
+                  "permission_codes": [
+                    "user:employee:edit",
+                    "user:employee:export",
+                    "user:employee:read"
+                  ],
+                  "data_scope": {
+                    "type": "department_and_below",
+                    "department_ids": []
+                  },
+                  "field_policies": [
+                    {
+                      "field_key": "user.employee.phone",
+                      "level": "plain"
+                    }
+                  ],
+                  "version": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "角色不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "role:role:read"
+      },
+      "put": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "编辑自定义角色",
+        "operationId": "updateRole",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "role_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Role Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRoleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleDetail"
+                },
+                "example": {
+                  "role_id": "00000000-0000-4000-8000-000000000402",
+                  "code": "dept_manager",
+                  "name": "部门经理（已更新）",
+                  "builtin": false,
+                  "parent_role": null,
+                  "data_scope_type": "department",
+                  "permission_count": 2,
+                  "assignment_count": 2,
+                  "has_deprecated_permissions": false,
+                  "updated_at": "2026-12-05T10:00:00Z",
+                  "description": "仅查看与编辑本部门员工",
+                  "permission_codes": [
+                    "user:employee:edit",
+                    "user:employee:read"
+                  ],
+                  "data_scope": {
+                    "type": "department",
+                    "department_ids": []
+                  },
+                  "field_policies": [
+                    {
+                      "field_key": "user.employee.phone",
+                      "level": "mask"
+                    }
+                  ],
+                  "version": 2
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "角色不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "角色已被他人修改，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "上级角色不能指向自身或下级角色（禁止角色继承成环）",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "parent_role_id"
+                        ],
+                        "code": "cyclic_parent_role",
+                        "message": "上级角色不能指向自身或下级角色（禁止角色继承成环）"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "role:role:update"
+      },
+      "delete": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "删除自定义角色",
+        "operationId": "deleteRole",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "role_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Role Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "角色不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_IN_USE",
+                  "message": "角色仍被成员分配或下级角色引用，不能删除",
+                  "detail": {
+                    "references": {
+                      "role_assignments": 2,
+                      "child_roles": 1
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "系统内置角色不可删除",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "path",
+                          "role_id"
+                        ],
+                        "code": "builtin_role_immutable",
+                        "message": "系统内置角色不可删除"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "role:role:delete"
+      }
     }
   },
   "components": {
@@ -5876,6 +7357,25 @@
         "title": "CreateDepartmentRequest",
         "description": "新增子部门请求体。"
       },
+      "CreateEmployeeExportRequest": {
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/ExportScope",
+            "description": "导出范围：current_page（当前页中同时具导出权的行）或 all_filtered（当前筛选全部同时具导出权的行）"
+          },
+          "query": {
+            "$ref": "#/components/schemas/ListEmployeesQuery",
+            "description": "与 listEmployees 完全相同的筛选、排序、page 与 page_size 参数"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scope"
+        ],
+        "title": "CreateEmployeeExportRequest",
+        "description": "发起受限员工正式导出请求体（筛选与排序参数与员工列表完全同源）。"
+      },
       "CreateEmployeeRequest": {
         "properties": {
           "account": {
@@ -5981,6 +7481,111 @@
         ],
         "title": "CreatePlanRequest",
         "description": "新建功能套餐请求体。"
+      },
+      "CreateRoleAssignmentRequest": {
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Employee Id",
+            "description": "目标员工编号（须在当前主体员工读取范围内）"
+          },
+          "role_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Role Id",
+            "description": "分配的角色编号"
+          },
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Department Id",
+            "description": "角色生效的部门域编号（调用方须在该部门域具备分配角色权限）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "employee_id",
+          "role_id",
+          "department_id"
+        ],
+        "title": "CreateRoleAssignmentRequest",
+        "description": "新增员工角色分配请求体。"
+      },
+      "CreateRoleRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 2,
+            "pattern": "^[a-z][a-z0-9_]{1,31}$",
+            "title": "Code",
+            "description": "角色编码（2–32 位小写字母、数字、下划线，以小写字母开头，本租户唯一且不可修改）"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "description": "角色名称（去除首尾空白后 1–64 个字符）"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "角色说明（选填，最多 200 个字符）"
+          },
+          "parent_role_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Role Id",
+            "description": "上级角色编号（选填，只继承功能权限码，禁止成环）"
+          },
+          "permission_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Permission Codes",
+            "description": "直接授予的功能权限码列表（须在权限目录中有效且在当前租户套餐内）"
+          },
+          "data_scope": {
+            "$ref": "#/components/schemas/RoleDataScopeConfig",
+            "description": "角色数据范围配置"
+          },
+          "field_policies": {
+            "items": {
+              "$ref": "#/components/schemas/RoleFieldPolicyItem"
+            },
+            "type": "array",
+            "title": "Field Policies",
+            "description": "角色敏感字段可见级别配置列表"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "data_scope"
+        ],
+        "title": "CreateRoleRequest",
+        "description": "新增角色请求体。"
       },
       "CreateTenantRequest": {
         "properties": {
@@ -6890,6 +8495,7 @@
           "TENANT_MAINTENANCE",
           "PERMISSION_DENIED",
           "PLAN_LIMIT_EXCEEDED",
+          "APPROVAL_REQUIRED",
           "ANNOUNCEMENT_ACK_REQUIRED",
           "NOT_FOUND",
           "METHOD_NOT_ALLOWED",
@@ -6899,7 +8505,10 @@
           "OBJECT_IN_USE",
           "LAST_TENANT_ADMIN",
           "TENANT_STATE_CONFLICT",
+          "EXPORT_NOT_READY",
+          "EXPORT_STALE",
           "VALIDATION_FAILED",
+          "EXPORT_ROW_LIMIT_EXCEEDED",
           "RATE_LIMITED",
           "INTERNAL_ERROR"
         ],
@@ -6986,6 +8595,123 @@
         "title": "ExistingInitialAdminInput",
         "description": "初始租户管理员入参：选择已有平台账号模式。"
       },
+      "ExportJobResponse": {
+        "properties": {
+          "export_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Export Id",
+            "description": "导出任务编号"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ExportScope",
+            "description": "导出范围：current_page（当前页）或 all_filtered（当前筛选全部）"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExportJobStatus",
+            "description": "任务状态：queued / running / ready / empty / failed"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count",
+            "description": "符合导出资格的数据行数"
+          },
+          "file_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Name",
+            "description": "下载展示中文文件名（如 员工列表_20261205.xlsx）"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "导出发起时间（UTC）"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At",
+            "description": "导出完成或失败时间（UTC）"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "导出文件到期失效时间（UTC）"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message",
+            "description": "失败中文原因（不含内部文件路径）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "export_id",
+          "scope",
+          "status",
+          "created_at"
+        ],
+        "title": "ExportJobResponse",
+        "description": "正式导出任务状态响应模型（供创建导出、轮询进度共用）。"
+      },
+      "ExportJobStatus": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "ready",
+          "empty",
+          "failed"
+        ],
+        "title": "ExportJobStatus",
+        "description": "导出任务状态。"
+      },
+      "ExportScope": {
+        "type": "string",
+        "enum": [
+          "current_page",
+          "all_filtered"
+        ],
+        "title": "ExportScope",
+        "description": "正式导出范围。"
+      },
       "FieldPolicyLevel": {
         "type": "string",
         "enum": [
@@ -7065,6 +8791,90 @@
         }
       },
       "JsonValue": {},
+      "ListEmployeesQuery": {
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "页码（从 1 开始）",
+            "default": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "每页条数（默认 20，超过系统配置上限时按上限截断）",
+            "default": 20
+          },
+          "sort": {
+            "$ref": "#/components/schemas/EmployeeSortField",
+            "description": "排序字段（默认按工号升序）",
+            "default": "employee_no"
+          },
+          "keyword": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyword",
+            "description": "搜索关键字（去除首尾空白后 2–64 个字符，匹配工号、姓名、用户名与邮箱，绝不匹配手机号）"
+          },
+          "department_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Id",
+            "description": "按主部门筛选的部门编号（与当前主体可读数据范围求交集）"
+          },
+          "include_descendants": {
+            "type": "boolean",
+            "title": "Include Descendants",
+            "description": "按主部门筛选时是否包含全部下级部门（默认包含）",
+            "default": true
+          },
+          "member_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TenantMembershipStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "按本租户成员状态筛选：active（正常）或 disabled（已停用）"
+          },
+          "role_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Id",
+            "description": "按已分配角色编号筛选"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ListEmployeesQuery",
+        "description": "受限员工列表查询参数（未声明参数一律按 422 VALIDATION_FAILED 拒绝）。"
+      },
       "LoginNextStep": {
         "type": "string",
         "enum": [
@@ -7384,6 +9194,34 @@
         ],
         "title": "NewInitialAdminInput",
         "description": "初始租户管理员入参：新建平台账号模式。"
+      },
+      "ParentRoleSummary": {
+        "properties": {
+          "role_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Role Id",
+            "description": "角色编号"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "角色编码"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "角色名称"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role_id",
+          "code",
+          "name"
+        ],
+        "title": "ParentRoleSummary",
+        "description": "角色摘要（上级角色与角色分配角色引用共用）。"
       },
       "PlanDetailResponse": {
         "properties": {
@@ -7896,6 +9734,432 @@
         "title": "ResetPlatformAdminPasswordResponse",
         "description": "管理页重置平台管理员密码响应（临时密码仅本次返回）。"
       },
+      "RoleAssignmentResponse": {
+        "properties": {
+          "assignment_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Assignment Id",
+            "description": "角色分配记录编号"
+          },
+          "employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Employee Id",
+            "description": "目标员工编号"
+          },
+          "role": {
+            "$ref": "#/components/schemas/ParentRoleSummary",
+            "description": "分配的角色摘要"
+          },
+          "department": {
+            "$ref": "#/components/schemas/RoleDepartmentSummary",
+            "description": "角色生效的部门域摘要"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "分配创建时间（UTC）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "assignment_id",
+          "employee_id",
+          "role",
+          "department",
+          "created_at"
+        ],
+        "title": "RoleAssignmentResponse",
+        "description": "新增员工角色分配成功响应模型。"
+      },
+      "RoleDataScopeConfig": {
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/TenantDataScopeType",
+            "description": "数据范围类型（all / department_and_below / department / self / custom_departments）"
+          },
+          "department_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Department Ids",
+            "description": "指定部门编号列表（仅 type=custom_departments 时使用）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "title": "RoleDataScopeConfig",
+        "description": "角色数据范围配置（custom_departments 时必填至少一个部门编号，其余类型不得携带部门编号）。"
+      },
+      "RoleDepartmentSummary": {
+        "properties": {
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Department Id",
+            "description": "部门编号"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "部门名称"
+          }
+        },
+        "type": "object",
+        "required": [
+          "department_id",
+          "name"
+        ],
+        "title": "RoleDepartmentSummary",
+        "description": "角色分配生效部门域摘要。"
+      },
+      "RoleDetail": {
+        "properties": {
+          "role_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Role Id",
+            "description": "角色编号"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "角色编码（租户内唯一）"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "角色名称"
+          },
+          "builtin": {
+            "type": "boolean",
+            "title": "Builtin",
+            "description": "是否为系统内置角色（内置角色不可修改、不可删除）"
+          },
+          "parent_role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ParentRoleSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "上级继承角色（无继承时为 null）"
+          },
+          "data_scope_type": {
+            "$ref": "#/components/schemas/TenantDataScopeType",
+            "description": "数据范围类型"
+          },
+          "permission_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Permission Count",
+            "description": "角色自身直接绑定的权限码数量"
+          },
+          "assignment_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Assignment Count",
+            "description": "当前已分配的成员-部门域记录数量"
+          },
+          "has_deprecated_permissions": {
+            "type": "boolean",
+            "title": "Has Deprecated Permissions",
+            "description": "是否直接引用了已废弃（deprecated）的权限码"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "最后更新时间（UTC）"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "角色说明（未填写时为 null）"
+          },
+          "permission_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Permission Codes",
+            "description": "角色自身直接绑定的权限码列表（按字典序排列）"
+          },
+          "data_scope": {
+            "$ref": "#/components/schemas/RoleDataScopeConfig",
+            "description": "角色自身数据范围配置"
+          },
+          "field_policies": {
+            "items": {
+              "$ref": "#/components/schemas/RoleFieldPolicyItem"
+            },
+            "type": "array",
+            "title": "Field Policies",
+            "description": "角色敏感字段策略列表（按字段键升序排列）"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "乐观锁版本号"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role_id",
+          "code",
+          "name",
+          "builtin",
+          "parent_role",
+          "data_scope_type",
+          "permission_count",
+          "assignment_count",
+          "has_deprecated_permissions",
+          "updated_at",
+          "description",
+          "permission_codes",
+          "data_scope",
+          "field_policies",
+          "version"
+        ],
+        "title": "RoleDetail",
+        "description": "角色详情响应模型（在列表行字段基础上附带说明、权限码、数据范围、字段策略与乐观锁版本号）。"
+      },
+      "RoleFieldCatalogItem": {
+        "properties": {
+          "field_key": {
+            "type": "string",
+            "title": "Field Key",
+            "description": "敏感字段键"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "敏感字段中文名称"
+          },
+          "levels": {
+            "items": {
+              "$ref": "#/components/schemas/FieldPolicyLevel"
+            },
+            "type": "array",
+            "title": "Levels",
+            "description": "该敏感字段支持配置的可见级别列表"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field_key",
+          "title",
+          "levels"
+        ],
+        "title": "RoleFieldCatalogItem",
+        "description": "单个敏感字段目录条目（供角色表单渲染三选一策略）。"
+      },
+      "RoleFieldPolicyItem": {
+        "properties": {
+          "field_key": {
+            "type": "string",
+            "title": "Field Key",
+            "description": "敏感字段键（来自字段目录，如 user.employee.phone）"
+          },
+          "level": {
+            "$ref": "#/components/schemas/FieldPolicyLevel",
+            "description": "可见级别（plain / mask / hide）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "field_key",
+          "level"
+        ],
+        "title": "RoleFieldPolicyItem",
+        "description": "单条敏感字段策略配置项。"
+      },
+      "RoleListItem": {
+        "properties": {
+          "role_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Role Id",
+            "description": "角色编号"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "角色编码（租户内唯一）"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "角色名称"
+          },
+          "builtin": {
+            "type": "boolean",
+            "title": "Builtin",
+            "description": "是否为系统内置角色（内置角色不可修改、不可删除）"
+          },
+          "parent_role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ParentRoleSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "上级继承角色（无继承时为 null）"
+          },
+          "data_scope_type": {
+            "$ref": "#/components/schemas/TenantDataScopeType",
+            "description": "数据范围类型"
+          },
+          "permission_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Permission Count",
+            "description": "角色自身直接绑定的权限码数量"
+          },
+          "assignment_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Assignment Count",
+            "description": "当前已分配的成员-部门域记录数量"
+          },
+          "has_deprecated_permissions": {
+            "type": "boolean",
+            "title": "Has Deprecated Permissions",
+            "description": "是否直接引用了已废弃（deprecated）的权限码"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "最后更新时间（UTC）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role_id",
+          "code",
+          "name",
+          "builtin",
+          "parent_role",
+          "data_scope_type",
+          "permission_count",
+          "assignment_count",
+          "has_deprecated_permissions",
+          "updated_at"
+        ],
+        "title": "RoleListItem",
+        "description": "角色分页列表单行响应模型。"
+      },
+      "RoleListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RoleListItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前页角色列表"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "角色总条数"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "当前页码（从 1 开始）"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "实际生效的每页条数（超过全站上限按上限截断）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "RoleListResponse",
+        "description": "角色分页列表响应模型。"
+      },
+      "RolePermissionCatalogGroup": {
+        "properties": {
+          "module": {
+            "type": "string",
+            "title": "Module",
+            "description": "所属模块键"
+          },
+          "module_title": {
+            "type": "string",
+            "title": "Module Title",
+            "description": "所属模块中文名"
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/RolePermissionCatalogItem"
+            },
+            "type": "array",
+            "title": "Permissions",
+            "description": "该模块下的可分配有效权限码列表"
+          }
+        },
+        "type": "object",
+        "required": [
+          "module",
+          "module_title",
+          "permissions"
+        ],
+        "title": "RolePermissionCatalogGroup",
+        "description": "按模块分组的当前租户套餐内可分配有效权限码。"
+      },
+      "RolePermissionCatalogItem": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "权限码"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "权限中文名称"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "title"
+        ],
+        "title": "RolePermissionCatalogItem",
+        "description": "当前租户套餐内单个可分配的有效权限码条目。"
+      },
       "SessionAccountInfo": {
         "properties": {
           "account_id": {
@@ -8164,6 +10428,18 @@
         ],
         "title": "TenantAdminCandidateListResponse",
         "description": "初始租户管理员候选账号分页列表响应模型。"
+      },
+      "TenantDataScopeType": {
+        "type": "string",
+        "enum": [
+          "all",
+          "department_and_below",
+          "department",
+          "self",
+          "custom_departments"
+        ],
+        "title": "TenantDataScopeType",
+        "description": "角色数据范围类型（与 app.auth.permission_engine.DataScopeType 逐字一致）。"
       },
       "TenantDetailResponse": {
         "properties": {
@@ -8789,6 +11065,78 @@
         ],
         "title": "UpdatePlatformAdminStatusRequest",
         "description": "启用或禁用平台管理员请求体。"
+      },
+      "UpdateRoleRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "description": "角色名称（去除首尾空白后 1–64 个字符）"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "角色说明（选填，传 null 或空串清空，最多 200 个字符）"
+          },
+          "parent_role_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Role Id",
+            "description": "上级角色编号（选填，传 null 清空继承，禁止指向自身或下级角色成环）"
+          },
+          "permission_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Permission Codes",
+            "description": "直接授予的功能权限码列表（全量覆盖，须在权限目录中有效且在当前租户套餐内）"
+          },
+          "data_scope": {
+            "$ref": "#/components/schemas/RoleDataScopeConfig",
+            "description": "角色数据范围配置（全量覆盖）"
+          },
+          "field_policies": {
+            "items": {
+              "$ref": "#/components/schemas/RoleFieldPolicyItem"
+            },
+            "type": "array",
+            "title": "Field Policies",
+            "description": "角色敏感字段可见级别配置列表（全量覆盖）"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "当前角色乐观锁版本号（不匹配时返回 OBJECT_VERSION_CONFLICT）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "data_scope",
+          "version"
+        ],
+        "title": "UpdateRoleRequest",
+        "description": "编辑角色请求体（角色编码不可修改，需携带当前版本号进行乐观锁校验）。"
       },
       "UpdateTenantExpiryRequest": {
         "properties": {
