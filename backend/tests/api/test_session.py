@@ -29,8 +29,10 @@ from app.auth.permissions import (
     PLATFORM_PLAN_READ,
     PLATFORM_PLAN_UPDATE,
     PLATFORM_PLAN_UPDATE_STATUS,
+    PLATFORM_TENANT_ABANDON,
     PLATFORM_TENANT_CREATE,
     PLATFORM_TENANT_READ,
+    PLATFORM_TENANT_RETRY_PROVISIONING,
     PLATFORM_TENANT_UPDATE_EXPIRY,
     PLATFORM_TENANT_UPDATE_PLAN,
     PLATFORM_TENANT_UPDATE_STATUS,
@@ -1398,6 +1400,8 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
                     PLATFORM_PLAN_UPDATE_STATUS,
                     PLATFORM_TENANT_READ,
                     PLATFORM_TENANT_CREATE,
+                    PLATFORM_TENANT_RETRY_PROVISIONING,
+                    PLATFORM_TENANT_ABANDON,
                     PLATFORM_TENANT_UPDATE_STATUS,
                     PLATFORM_TENANT_UPDATE_PLAN,
                     PLATFORM_TENANT_UPDATE_EXPIRY,
@@ -2728,7 +2732,7 @@ def test_refresh_session_rotates_token_preserves_last_login_and_tracks_platform_
         assert me_platform.status_code == 200
         assert me_platform.json()["session_type"] == "platform"
         assert me_platform.json()["session_version"] == 3
-        assert len(me_platform.json()["permissions"]) == 13
+        assert len(me_platform.json()["permissions"]) == 15
 
         db_sess_2, db_acc_2 = _run_db(platform_db_url, _inspect_db)
         assert db_sess_2 is not None

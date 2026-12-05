@@ -735,7 +735,227 @@ export function useGetTenantProvisioning<TData = Awaited<ReturnType<typeof getTe
 
 
 
-export type disableTenantResponse200 = {
+export type retryTenantProvisioningResponse202 = {
+  data: TenantProvisioningResponse
+  status: 202
+}
+
+export type retryTenantProvisioningResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type retryTenantProvisioningResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type retryTenantProvisioningResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type retryTenantProvisioningResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type retryTenantProvisioningResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 202 | 401 | 403 | 404 | 409>
+}
+
+export type retryTenantProvisioningResponseSuccess = (retryTenantProvisioningResponse202) & {
+  headers: Headers;
+};
+export type retryTenantProvisioningResponseError = (retryTenantProvisioningResponse401 | retryTenantProvisioningResponse403 | retryTenantProvisioningResponse404 | retryTenantProvisioningResponse409 | retryTenantProvisioningResponseDefault) & {
+  headers: Headers;
+};
+
+export type retryTenantProvisioningResponse = (retryTenantProvisioningResponseSuccess | retryTenantProvisioningResponseError)
+
+export const getRetryTenantProvisioningUrl = (tenantId: string,) => {
+
+
+
+
+  return `/api/v1/platform/tenants/${tenantId}/provisioning/retry`
+}
+
+/**
+ * @summary 续跑失败的租户开通任务
+ */
+export const retryTenantProvisioning = async (tenantId: string, options?: RequestInit): Promise<retryTenantProvisioningResponse> => {
+
+  return apiFetch<retryTenantProvisioningResponse>(getRetryTenantProvisioningUrl(tenantId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRetryTenantProvisioningMutationKey = () => ['retryTenantProvisioning'] as const;
+
+export const getRetryTenantProvisioningMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retryTenantProvisioning>>, TError,RetryTenantProvisioningMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof retryTenantProvisioning>>, TError,RetryTenantProvisioningMutationVariables, TContext> => {
+
+const mutationKey = getRetryTenantProvisioningMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof retryTenantProvisioning>>, RetryTenantProvisioningMutationVariables> = (props) => {
+          const {tenantId} = props ?? {};
+
+          return  retryTenantProvisioning(tenantId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RetryTenantProvisioningMutationResult = NonNullable<Awaited<ReturnType<typeof retryTenantProvisioning>>>
+
+    export type RetryTenantProvisioningMutationError = ErrorResponse
+    export type RetryTenantProvisioningMutationVariables = {tenantId: string}
+
+    /** @summary 续跑失败的租户开通任务 */
+export const useRetryTenantProvisioning = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retryTenantProvisioning>>, TError,RetryTenantProvisioningMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof retryTenantProvisioning>>,
+        TError,
+        RetryTenantProvisioningMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRetryTenantProvisioningMutationOptions(options), queryClient);
+    }
+    export type abandonTenantProvisioningResponse204 = {
+  data: void
+  status: 204
+}
+
+export type abandonTenantProvisioningResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type abandonTenantProvisioningResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type abandonTenantProvisioningResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type abandonTenantProvisioningResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type abandonTenantProvisioningResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 204 | 401 | 403 | 404 | 409>
+}
+
+export type abandonTenantProvisioningResponseSuccess = (abandonTenantProvisioningResponse204) & {
+  headers: Headers;
+};
+export type abandonTenantProvisioningResponseError = (abandonTenantProvisioningResponse401 | abandonTenantProvisioningResponse403 | abandonTenantProvisioningResponse404 | abandonTenantProvisioningResponse409 | abandonTenantProvisioningResponseDefault) & {
+  headers: Headers;
+};
+
+export type abandonTenantProvisioningResponse = (abandonTenantProvisioningResponseSuccess | abandonTenantProvisioningResponseError)
+
+export const getAbandonTenantProvisioningUrl = (tenantId: string,) => {
+
+
+
+
+  return `/api/v1/platform/tenants/${tenantId}/provisioning/abandon`
+}
+
+/**
+ * @summary 放弃未完成的租户开通
+ */
+export const abandonTenantProvisioning = async (tenantId: string, options?: RequestInit): Promise<abandonTenantProvisioningResponse> => {
+
+  return apiFetch<abandonTenantProvisioningResponse>(getAbandonTenantProvisioningUrl(tenantId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getAbandonTenantProvisioningMutationKey = () => ['abandonTenantProvisioning'] as const;
+
+export const getAbandonTenantProvisioningMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof abandonTenantProvisioning>>, TError,AbandonTenantProvisioningMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof abandonTenantProvisioning>>, TError,AbandonTenantProvisioningMutationVariables, TContext> => {
+
+const mutationKey = getAbandonTenantProvisioningMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof abandonTenantProvisioning>>, AbandonTenantProvisioningMutationVariables> = (props) => {
+          const {tenantId} = props ?? {};
+
+          return  abandonTenantProvisioning(tenantId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AbandonTenantProvisioningMutationResult = NonNullable<Awaited<ReturnType<typeof abandonTenantProvisioning>>>
+
+    export type AbandonTenantProvisioningMutationError = ErrorResponse
+    export type AbandonTenantProvisioningMutationVariables = {tenantId: string}
+
+    /** @summary 放弃未完成的租户开通 */
+export const useAbandonTenantProvisioning = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof abandonTenantProvisioning>>, TError,AbandonTenantProvisioningMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof abandonTenantProvisioning>>,
+        TError,
+        AbandonTenantProvisioningMutationVariables,
+        TContext
+      > => {
+      return useMutation(getAbandonTenantProvisioningMutationOptions(options), queryClient);
+    }
+    export type disableTenantResponse200 = {
   data: TenantListItem
   status: 200
 }

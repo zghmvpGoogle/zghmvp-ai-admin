@@ -22,10 +22,12 @@ DISPATCH_FACADE_PUBLIC_API: frozenset[str] = frozenset(
         "DispatchResult",
         "DispatchStatus",
         "OutboxEnqueueResult",
+        "PlatformTaskJobState",
         "TaskPayload",
         "TenantTaskPayload",
         "defer_platform_task",
         "enqueue_tenant_task",
+        "get_platform_task_job_state",
     }
 )
 

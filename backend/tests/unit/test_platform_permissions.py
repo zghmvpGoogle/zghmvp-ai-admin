@@ -17,8 +17,10 @@ from app.auth.permissions import (
     PLATFORM_PLAN_READ,
     PLATFORM_PLAN_UPDATE,
     PLATFORM_PLAN_UPDATE_STATUS,
+    PLATFORM_TENANT_ABANDON,
     PLATFORM_TENANT_CREATE,
     PLATFORM_TENANT_READ,
+    PLATFORM_TENANT_RETRY_PROVISIONING,
     PLATFORM_TENANT_UPDATE_EXPIRY,
     PLATFORM_TENANT_UPDATE_PLAN,
     PLATFORM_TENANT_UPDATE_STATUS,
@@ -62,6 +64,8 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
     tenant_codes = {
         PLATFORM_TENANT_READ,
         PLATFORM_TENANT_CREATE,
+        PLATFORM_TENANT_RETRY_PROVISIONING,
+        PLATFORM_TENANT_ABANDON,
         PLATFORM_TENANT_UPDATE_STATUS,
         PLATFORM_TENANT_UPDATE_PLAN,
         PLATFORM_TENANT_UPDATE_EXPIRY,
@@ -81,6 +85,8 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
     assert tenant_codes == {
         "platform:tenant:read",
         "platform:tenant:create",
+        "platform:tenant:retry_provisioning",
+        "platform:tenant:abandon",
         "platform:tenant:update_status",
         "platform:tenant:update_plan",
         "platform:tenant:update_expiry",

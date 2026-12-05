@@ -53,6 +53,11 @@ class AuditAction(StrEnum):
     TENANT_MIGRATION_FAILED = "tenant.migration_failed"
     TENANT_MIGRATION_RECOVERED = "tenant.migration_recovered"
     TENANT_PROVISIONING_REQUESTED = "tenant.provisioning_requested"
+    TENANT_PROVISIONING_STEP_SUCCEEDED = "tenant.provisioning_step_succeeded"
+    TENANT_PROVISIONING_STEP_FAILED = "tenant.provisioning_step_failed"
+    TENANT_PROVISIONED = "tenant.provisioned"
+    TENANT_PROVISIONING_RETRIED = "tenant.provisioning_retried"
+    TENANT_PROVISIONING_ABANDONED = "tenant.provisioning_abandoned"
     TENANT_STATUS_CHANGED = "tenant.status_changed"
     TENANT_PLAN_CHANGED = "tenant.plan_changed"
     TENANT_EXPIRY_CHANGED = "tenant.expiry_changed"
@@ -123,6 +128,21 @@ _ACTION_POLICIES: Final[Mapping[AuditAction, _AuditActionPolicy]] = MappingProxy
             cli_required_detail_keys=frozenset({"os_user"}),
         ),
         AuditAction.TENANT_PROVISIONING_REQUESTED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.TENANT_PROVISIONING_STEP_SUCCEEDED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.SYSTEM}),
+        ),
+        AuditAction.TENANT_PROVISIONING_STEP_FAILED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.SYSTEM}),
+        ),
+        AuditAction.TENANT_PROVISIONED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.SYSTEM}),
+        ),
+        AuditAction.TENANT_PROVISIONING_RETRIED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.TENANT_PROVISIONING_ABANDONED: _AuditActionPolicy(
             allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
         ),
         AuditAction.TENANT_STATUS_CHANGED: _AuditActionPolicy(
@@ -208,6 +228,51 @@ AUDIT_DETAIL_WHITELIST: Final[Mapping[AuditAction, frozenset[str]]] = MappingPro
                 "initial_admin_account_id",
                 "pending_admin_username",
                 "expires_at",
+            }
+        ),
+        AuditAction.TENANT_PROVISIONING_STEP_SUCCEEDED: frozenset(
+            {
+                "tenant_code",
+                "initiated_by_account_id",
+                "attempt_id",
+                "step",
+                "step_key",
+                "attempts",
+            }
+        ),
+        AuditAction.TENANT_PROVISIONING_STEP_FAILED: frozenset(
+            {
+                "tenant_code",
+                "initiated_by_account_id",
+                "attempt_id",
+                "step",
+                "step_key",
+                "attempts",
+                "error_message",
+            }
+        ),
+        AuditAction.TENANT_PROVISIONED: frozenset(
+            {
+                "tenant_code",
+                "initiated_by_account_id",
+                "attempt_id",
+            }
+        ),
+        AuditAction.TENANT_PROVISIONING_RETRIED: frozenset(
+            {
+                "tenant_code",
+                "attempt_id",
+                "previous_attempt_id",
+                "retried_from_step",
+            }
+        ),
+        AuditAction.TENANT_PROVISIONING_ABANDONED: frozenset(
+            {
+                "tenant_code",
+                "database_dropped",
+                "database_name",
+                "attempt_id",
+                "previous_lifecycle_status",
             }
         ),
         AuditAction.TENANT_STATUS_CHANGED: frozenset(

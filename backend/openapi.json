@@ -2459,6 +2459,289 @@
         "x-permission": "platform:tenant:read"
       }
     },
+    "/api/v1/platform/tenants/{tenant_id}/provisioning/retry": {
+      "post": {
+        "tags": [
+          "tenants"
+        ],
+        "summary": "续跑失败的租户开通任务",
+        "operationId": "retryTenantProvisioning",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantProvisioningResponse"
+                },
+                "example": {
+                  "task_id": "00000000-0000-4000-8000-000000000401",
+                  "status": "provisioning",
+                  "steps": [
+                    {
+                      "step": 1,
+                      "key": "create_database",
+                      "title": "创建租户数据库",
+                      "status": "pending",
+                      "attempts": 0,
+                      "started_at": null,
+                      "finished_at": null,
+                      "error_message": null
+                    },
+                    {
+                      "step": 2,
+                      "key": "migrate_database",
+                      "title": "执行租户库迁移",
+                      "status": "pending",
+                      "attempts": 0,
+                      "started_at": null,
+                      "finished_at": null,
+                      "error_message": null
+                    },
+                    {
+                      "step": 3,
+                      "key": "initialize_tenant",
+                      "title": "初始化租户数据",
+                      "status": "pending",
+                      "attempts": 0,
+                      "started_at": null,
+                      "finished_at": null,
+                      "error_message": null
+                    },
+                    {
+                      "step": 4,
+                      "key": "initial_admin_account",
+                      "title": "准备初始租户管理员账号",
+                      "status": "pending",
+                      "attempts": 0,
+                      "started_at": null,
+                      "finished_at": null,
+                      "error_message": null
+                    },
+                    {
+                      "step": 5,
+                      "key": "membership",
+                      "title": "建立租户成员关系与员工资料",
+                      "status": "pending",
+                      "attempts": 0,
+                      "started_at": null,
+                      "finished_at": null,
+                      "error_message": null
+                    },
+                    {
+                      "step": 6,
+                      "key": "mark_ready",
+                      "title": "标记租户已就绪",
+                      "status": "pending",
+                      "attempts": 0,
+                      "started_at": null,
+                      "finished_at": null,
+                      "error_message": null
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "租户不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "TENANT_STATE_CONFLICT",
+                  "message": "仅开通失败状态的租户允许续跑",
+                  "detail": {
+                    "status": "provisioning"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:tenant:retry_provisioning"
+      }
+    },
+    "/api/v1/platform/tenants/{tenant_id}/provisioning/abandon": {
+      "post": {
+        "tags": [
+          "tenants"
+        ],
+        "summary": "放弃未完成的租户开通",
+        "operationId": "abandonTenantProvisioning",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "租户不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "TENANT_STATE_CONFLICT",
+                  "message": "仅开通中或开通失败状态的租户允许放弃开通",
+                  "detail": {
+                    "status": "ready"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:tenant:abandon"
+      }
+    },
     "/api/v1/platform/tenants/{tenant_id}/disable": {
       "post": {
         "tags": [

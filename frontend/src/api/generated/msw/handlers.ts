@@ -2,6 +2,30 @@
 import { http, HttpResponse } from 'msw'
 
 export const responseExamples = {
+  "abandonTenantProvisioning": {
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "租户不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "TENANT_STATE_CONFLICT",
+      "message": "仅开通中或开通失败状态的租户允许放弃开通",
+      "detail": {
+        "status": "ready"
+      }
+    }
+  },
   "changePassword": {
     "200": {
       "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6Mn0.signature",
@@ -718,6 +742,96 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "retryTenantProvisioning": {
+    "202": {
+      "task_id": "00000000-0000-4000-8000-000000000401",
+      "status": "provisioning",
+      "steps": [
+        {
+          "step": 1,
+          "key": "create_database",
+          "title": "创建租户数据库",
+          "status": "pending",
+          "attempts": 0,
+          "started_at": null,
+          "finished_at": null,
+          "error_message": null
+        },
+        {
+          "step": 2,
+          "key": "migrate_database",
+          "title": "执行租户库迁移",
+          "status": "pending",
+          "attempts": 0,
+          "started_at": null,
+          "finished_at": null,
+          "error_message": null
+        },
+        {
+          "step": 3,
+          "key": "initialize_tenant",
+          "title": "初始化租户数据",
+          "status": "pending",
+          "attempts": 0,
+          "started_at": null,
+          "finished_at": null,
+          "error_message": null
+        },
+        {
+          "step": 4,
+          "key": "initial_admin_account",
+          "title": "准备初始租户管理员账号",
+          "status": "pending",
+          "attempts": 0,
+          "started_at": null,
+          "finished_at": null,
+          "error_message": null
+        },
+        {
+          "step": 5,
+          "key": "membership",
+          "title": "建立租户成员关系与员工资料",
+          "status": "pending",
+          "attempts": 0,
+          "started_at": null,
+          "finished_at": null,
+          "error_message": null
+        },
+        {
+          "step": 6,
+          "key": "mark_ready",
+          "title": "标记租户已就绪",
+          "status": "pending",
+          "attempts": 0,
+          "started_at": null,
+          "finished_at": null,
+          "error_message": null
+        }
+      ]
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "租户不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "TENANT_STATE_CONFLICT",
+      "message": "仅开通失败状态的租户允许续跑",
+      "detail": {
+        "status": "provisioning"
+      }
+    }
+  },
   "updatePlan": {
     "200": {
       "plan_id": "00000000-0000-4000-8000-000000000101",
@@ -978,6 +1092,12 @@ export const namedResponseExamples = {
 } as const
 
 export const errorHandlers = {
+  "abandonTenantProvisioning": {
+    "401": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/abandon", () => HttpResponse.json(responseExamples["abandonTenantProvisioning"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/abandon", () => HttpResponse.json(responseExamples["abandonTenantProvisioning"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/abandon", () => HttpResponse.json(responseExamples["abandonTenantProvisioning"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/abandon", () => HttpResponse.json(responseExamples["abandonTenantProvisioning"]["409"], { status: 409 })),
+  },
   "changePassword": {
     "401": http.post("*/api/v1/session/password", () => HttpResponse.json(responseExamples["changePassword"]["401"], { status: 401 })),
     "422": http.post("*/api/v1/session/password", () => HttpResponse.json(responseExamples["changePassword"]["422"], { status: 422 })),
@@ -1072,6 +1192,12 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/platform/admins/:account_id/reset-password", () => HttpResponse.json(responseExamples["resetPlatformAdminPassword"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/platform/admins/:account_id/reset-password", () => HttpResponse.json(responseExamples["resetPlatformAdminPassword"]["404"], { status: 404 })),
   },
+  "retryTenantProvisioning": {
+    "401": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["409"], { status: 409 })),
+  },
   "updatePlan": {
     "401": http.put("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["updatePlan"]["401"], { status: 401 })),
     "403": http.put("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["updatePlan"]["403"], { status: 403 })),
@@ -1108,6 +1234,8 @@ export const errorHandlers = {
 export const handlers = [
   http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants/admin-candidates", () => HttpResponse.json(responseExamples["listTenantAdminCandidates"]["200"], { status: 200 })),
+  http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/abandon", () => new HttpResponse(null, { status: 204 })),
+  http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["202"], { status: 202 })),
   http.post("*/api/v1/platform/admins/:account_id/force-logout", () => new HttpResponse(null, { status: 204 })),
   http.post("*/api/v1/platform/admins/:account_id/reset-password", () => HttpResponse.json(responseExamples["resetPlatformAdminPassword"]["200"], { status: 200 })),
   http.put("*/api/v1/platform/admins/:account_id/status", () => HttpResponse.json(responseExamples["updatePlatformAdminStatus"]["200"], { status: 200 })),

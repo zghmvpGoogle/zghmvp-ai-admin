@@ -80,9 +80,11 @@ PLATFORM_PLAN_CREATE: Final[str] = "platform:plan:create"
 PLATFORM_PLAN_UPDATE: Final[str] = "platform:plan:update"
 PLATFORM_PLAN_UPDATE_STATUS: Final[str] = "platform:plan:update_status"
 
-# 租户管理模块权限码（#26 / #34；续跑与放弃权限码随 S2-T9 #35 登记）
+# 租户管理模块权限码（#26 / #34 / #35）
 PLATFORM_TENANT_READ: Final[str] = "platform:tenant:read"
 PLATFORM_TENANT_CREATE: Final[str] = "platform:tenant:create"
+PLATFORM_TENANT_RETRY_PROVISIONING: Final[str] = "platform:tenant:retry_provisioning"
+PLATFORM_TENANT_ABANDON: Final[str] = "platform:tenant:abandon"
 PLATFORM_TENANT_UPDATE_STATUS: Final[str] = "platform:tenant:update_status"
 PLATFORM_TENANT_UPDATE_PLAN: Final[str] = "platform:tenant:update_plan"
 PLATFORM_TENANT_UPDATE_EXPIRY: Final[str] = "platform:tenant:update_expiry"
@@ -167,6 +169,22 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         module_title="租户管理",
         name="开通租户",
         description="登记新租户、查询初始管理员候选账号并投递开通任务",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_TENANT_RETRY_PROVISIONING,
+        scope=PermissionScope.PLATFORM,
+        module="tenants",
+        module_title="租户管理",
+        name="续跑租户开通",
+        description="对开通失败的租户发起失败续跑",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_TENANT_ABANDON,
+        scope=PermissionScope.PLATFORM,
+        module="tenants",
+        module_title="租户管理",
+        name="放弃租户开通",
+        description="放弃开通中或开通失败的租户并清理租户库与平台登记",
     ),
     PermissionDescriptor(
         code=PLATFORM_TENANT_UPDATE_STATUS,
@@ -413,8 +431,10 @@ __all__ = [
     "PLATFORM_PLAN_READ",
     "PLATFORM_PLAN_UPDATE",
     "PLATFORM_PLAN_UPDATE_STATUS",
+    "PLATFORM_TENANT_ABANDON",
     "PLATFORM_TENANT_CREATE",
     "PLATFORM_TENANT_READ",
+    "PLATFORM_TENANT_RETRY_PROVISIONING",
     "PLATFORM_TENANT_UPDATE_EXPIRY",
     "PLATFORM_TENANT_UPDATE_PLAN",
     "PLATFORM_TENANT_UPDATE_STATUS",

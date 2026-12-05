@@ -235,26 +235,20 @@ def _map_unique_integrity_error(exc: IntegrityError, username: str, email: str) 
     return None
 
 
-# 不注册为 AI 工具：创建平台管理员属于服务器专属最高权限运维操作（ADR 0013），且涉及初始密码明文。
-async def create_platform_admin(
+# 不注册为 AI 工具：底层平台账号创建原语由平台管理员创建与租户开通第 4 步共用，禁止开放给 AI 智能体调用。
+async def create_platform_account(
     session: AsyncSession,
     *,
     username: str,
     display_name: str,
     email: str,
-    os_user: str,
-    hostname: str | None = None,
-) -> CreatedPlatformAdmin:
-    """创建平台管理员账号（平台账号 + 平台管理员身份 + 平台审计），允许在已有管理员时重复执行（Q4）。"""
-    clean_os_user = os_user.strip()
-    if not clean_os_user:
-        raise ValueError("操作系统用户（os_user）不能为空")
-    if len(f"os_user={clean_os_user}") > _MAX_ACTOR_DESCRIPTION_LENGTH:
-        raise ValueError(
-            f"操作系统用户（os_user）过长，拼接审计执行者说明后不能超过 {_MAX_ACTOR_DESCRIPTION_LENGTH} 个字符"
-        )
-
+    password_hash: str,
+    password_change_required: bool = True,
+) -> PlatformAccount:
+    """在调用方平台库事务内校验格式与唯一性、构造并 flush 新 PlatformAccount（不自行提交、不授予 PlatformAdmin）。"""
     clean_username, clean_display_name, clean_email = _validate_create_inputs(username, display_name, email)
+    if not password_hash or not password_hash.strip():
+        raise ValueError("密码哈希不能为空")
 
     existing_username = (
         await session.execute(
@@ -278,17 +272,49 @@ async def create_platform_admin(
             detail={"fields": [_field_error("email", "duplicate_email", "邮箱已被其他账号使用")]},
         )
 
-    initial_password = generate_temporary_password(username=clean_username)
-    password_hash = await hash_password_async(initial_password)
-
     account = PlatformAccount(
         username=clean_username,
         display_name=clean_display_name,
         email=clean_email,
         password_hash=password_hash,
-        password_change_required=True,
+        password_change_required=password_change_required,
         status=PlatformAccountStatus.ACTIVE,
     )
+    session.add(account)
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        mapped = _map_unique_integrity_error(exc, clean_username, clean_email)
+        if mapped is not None:
+            raise mapped from None
+        raise
+    return account
+
+
+# 不注册为 AI 工具：创建平台管理员属于服务器专属最高权限运维操作（ADR 0013），且涉及初始密码明文。
+async def create_platform_admin(
+    session: AsyncSession,
+    *,
+    username: str,
+    display_name: str,
+    email: str,
+    os_user: str,
+    hostname: str | None = None,
+) -> CreatedPlatformAdmin:
+    """创建平台管理员账号（平台账号 + 平台管理员身份 + 平台审计），允许在已有管理员时重复执行（Q4）。"""
+    clean_os_user = os_user.strip()
+    if not clean_os_user:
+        raise ValueError("操作系统用户（os_user）不能为空")
+    if len(f"os_user={clean_os_user}") > _MAX_ACTOR_DESCRIPTION_LENGTH:
+        raise ValueError(
+            f"操作系统用户（os_user）过长，拼接审计执行者说明后不能超过 {_MAX_ACTOR_DESCRIPTION_LENGTH} 个字符"
+        )
+
+    clean_username, clean_display_name, clean_email = _validate_create_inputs(username, display_name, email)
+
+    initial_password = generate_temporary_password(username=clean_username)
+    password_hash = await hash_password_async(initial_password)
+
     audit_detail: dict[str, AuditDetailScalar] = {
         "username": clean_username,
         "email": clean_email,
@@ -299,8 +325,14 @@ async def create_platform_admin(
         audit_detail["hostname"] = hostname.strip()
 
     try:
-        session.add(account)
-        await session.flush()
+        account = await create_platform_account(
+            session,
+            username=clean_username,
+            display_name=clean_display_name,
+            email=clean_email,
+            password_hash=password_hash,
+            password_change_required=True,
+        )
 
         admin = PlatformAdmin(
             account_id=account.id,
@@ -319,11 +351,8 @@ async def create_platform_admin(
             detail=audit_detail,
         )
         await session.commit()
-    except IntegrityError as exc:
+    except Exception:
         await session.rollback()
-        mapped = _map_unique_integrity_error(exc, clean_username, clean_email)
-        if mapped is not None:
-            raise mapped from None
         raise
 
     return CreatedPlatformAdmin(

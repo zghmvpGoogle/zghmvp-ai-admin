@@ -231,6 +231,73 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
                         },
                     ),
                     (
+                        AuditAction.TENANT_PROVISIONING_STEP_SUCCEEDED,
+                        {
+                            "actor_type": AuditActorType.SYSTEM,
+                            "actor_account_id": None,
+                            "actor_description": "平台开通任务",
+                        },
+                        {
+                            "tenant_code": "demo_a",
+                            "initiated_by_account_id": str(account_id),
+                            "attempt_id": str(uuid4()),
+                            "step": 1,
+                            "step_key": "create_database",
+                            "attempts": 1,
+                        },
+                    ),
+                    (
+                        AuditAction.TENANT_PROVISIONING_STEP_FAILED,
+                        {
+                            "actor_type": AuditActorType.SYSTEM,
+                            "actor_account_id": None,
+                            "actor_description": "平台开通任务",
+                        },
+                        {
+                            "tenant_code": "demo_a",
+                            "initiated_by_account_id": str(account_id),
+                            "attempt_id": str(uuid4()),
+                            "step": 1,
+                            "step_key": "create_database",
+                            "attempts": 1,
+                            "error_message": "数据库已存在且不属于该租户",
+                        },
+                    ),
+                    (
+                        AuditAction.TENANT_PROVISIONED,
+                        {
+                            "actor_type": AuditActorType.SYSTEM,
+                            "actor_account_id": None,
+                            "actor_description": "平台开通任务",
+                        },
+                        {
+                            "tenant_code": "demo_a",
+                            "initiated_by_account_id": str(account_id),
+                            "attempt_id": str(uuid4()),
+                        },
+                    ),
+                    (
+                        AuditAction.TENANT_PROVISIONING_RETRIED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "tenant_code": "demo_a",
+                            "attempt_id": str(uuid4()),
+                            "previous_attempt_id": str(uuid4()),
+                            "retried_from_step": 2,
+                        },
+                    ),
+                    (
+                        AuditAction.TENANT_PROVISIONING_ABANDONED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "tenant_code": "demo_a",
+                            "database_dropped": True,
+                            "database_name": "tenant_demo_a",
+                            "attempt_id": str(uuid4()),
+                            "previous_lifecycle_status": "failed",
+                        },
+                    ),
+                    (
                         AuditAction.TENANT_STATUS_CHANGED,
                         {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
                         {
@@ -469,6 +536,16 @@ def test_audit_writer_reads_only_http_context_and_forbids_override_params(
             AuditAction.TENANT_PROVISIONING_REQUESTED,
             AuditActorType.ACCOUNT,
             {"tenant_code": "demo_a", "database_url": "postgresql+psycopg://u:p@localhost/tenant_demo_a"},
+        ),
+        (
+            AuditAction.TENANT_PROVISIONING_STEP_FAILED,
+            AuditActorType.SYSTEM,
+            {"step": 4, "password_hash": "$argon2id$hash"},
+        ),
+        (
+            AuditAction.TENANT_PROVISIONING_ABANDONED,
+            AuditActorType.ACCOUNT,
+            {"tenant_code": "demo_a", "database_url": "postgresql://u:p@localhost/tenant_demo_a"},
         ),
         # 跨动作字段也不允许混用
         (AuditAction.SESSION_LOGGED_OUT, AuditActorType.ACCOUNT, {"username": "admin"}),
