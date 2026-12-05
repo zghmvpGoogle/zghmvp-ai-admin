@@ -43,7 +43,7 @@ export const responseExamples = {
         "ai_monthly_token_quota": 5000000,
         "ai_requests_per_user_per_minute": 10
       },
-      "tenant_count": 2,
+      "tenant_count": 0,
       "updated_at": "2026-12-04T12:00:00Z",
       "permission_codes": [],
       "version": 1
@@ -145,18 +145,7 @@ export const responseExamples = {
     }
   },
   "listPlanPermissionOptions": {
-    "200": [
-      {
-        "module": "users",
-        "module_title": "用户管理",
-        "permissions": [
-          {
-            "code": "tenant:user:read",
-            "title": "查看用户"
-          }
-        ]
-      }
-    ],
+    "200": [],
     "401": {
       "code": "AUTH_REQUIRED",
       "message": "请先登录"

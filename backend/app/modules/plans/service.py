@@ -440,9 +440,9 @@ async def get_enabled_plan(
     field_loc: Sequence[str | int] = ("body", "plan_id"),
 ) -> Plan:
     """供下游 tenants 模块调用：校验目标功能套餐存在且处于启用状态（可选 FOR SHARE 防止并发停用）。"""
-    stmt = select(Plan).where(Plan.id == plan_id)
+    stmt = select(Plan).where(Plan.id == plan_id).execution_options(populate_existing=True)
     if for_share:
-        stmt = stmt.with_for_update(read=True).execution_options(populate_existing=True)
+        stmt = stmt.with_for_update(read=True)
     plan = (await session.execute(stmt)).scalar_one_or_none()
     if plan is None:
         raise AppError(

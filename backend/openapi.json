@@ -568,16 +568,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/PlanStatus"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "按套餐状态筛选（enabled / disabled）",
-              "title": "Status"
+              "$ref": "#/components/schemas/PlanStatus"
             },
             "description": "按套餐状态筛选（enabled / disabled）"
           }
@@ -700,7 +691,7 @@
                     "ai_monthly_token_quota": 5000000,
                     "ai_requests_per_user_per_minute": 10
                   },
-                  "tenant_count": 2,
+                  "tenant_count": 0,
                   "updated_at": "2026-12-04T12:00:00Z",
                   "permission_codes": [],
                   "version": 1
@@ -796,18 +787,7 @@
                   "type": "array",
                   "title": "Response Listplanpermissionoptions"
                 },
-                "example": [
-                  {
-                    "module": "users",
-                    "module_title": "用户管理",
-                    "permissions": [
-                      {
-                        "code": "tenant:user:read",
-                        "title": "查看用户"
-                      }
-                    ]
-                  }
-                ]
+                "example": []
               }
             }
           },

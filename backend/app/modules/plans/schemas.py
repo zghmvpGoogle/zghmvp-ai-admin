@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Final
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from app.db.platform.plans import (
     DEFAULT_AI_MONTHLY_TOKEN_QUOTA,
@@ -31,12 +31,6 @@ AI_REQUESTS_PER_USER_PER_MINUTE_MIN: Final[int] = 1
 AI_REQUESTS_PER_USER_PER_MINUTE_MAX: Final[int] = 600
 
 
-def _reject_bool_as_int(value: object) -> object:
-    if isinstance(value, bool):
-        raise ValueError("必须为整数，不能传入布尔值")
-    return value
-
-
 def _validate_plan_name(value: str) -> str:
     if "\x00" in value:
         raise ValueError("套餐名称不能包含非法空字符")
@@ -53,48 +47,36 @@ class PlanQuotasInput(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    max_users: int = Field(
+    max_users: StrictInt = Field(
         default=DEFAULT_MAX_USERS,
         ge=MAX_USERS_MIN,
         le=MAX_USERS_MAX,
         description="最大用户数上限（1–100000，默认 200）",
     )
-    storage_quota_gb: int = Field(
+    storage_quota_gb: StrictInt = Field(
         default=DEFAULT_STORAGE_QUOTA_GB,
         ge=STORAGE_QUOTA_GB_MIN,
         le=STORAGE_QUOTA_GB_MAX,
         description="存储空间配额（GB，1–10240，默认 10）",
     )
-    max_concurrent_tasks: int = Field(
+    max_concurrent_tasks: StrictInt = Field(
         default=DEFAULT_MAX_CONCURRENT_TASKS,
         ge=MAX_CONCURRENT_TASKS_MIN,
         le=MAX_CONCURRENT_TASKS_MAX,
         description="最大并发任务数（1–50，默认 5）",
     )
-    ai_monthly_token_quota: int = Field(
+    ai_monthly_token_quota: StrictInt = Field(
         default=DEFAULT_AI_MONTHLY_TOKEN_QUOTA,
         ge=AI_MONTHLY_TOKEN_QUOTA_MIN,
         le=AI_MONTHLY_TOKEN_QUOTA_MAX,
         description="AI 月度 Token 配额（0–10000000000，默认 5000000）",
     )
-    ai_requests_per_user_per_minute: int = Field(
+    ai_requests_per_user_per_minute: StrictInt = Field(
         default=DEFAULT_AI_REQUESTS_PER_USER_PER_MINUTE,
         ge=AI_REQUESTS_PER_USER_PER_MINUTE_MIN,
         le=AI_REQUESTS_PER_USER_PER_MINUTE_MAX,
         description="单用户每分钟 AI 请求上限（1–600，默认 10）",
     )
-
-    @field_validator(
-        "max_users",
-        "storage_quota_gb",
-        "max_concurrent_tasks",
-        "ai_monthly_token_quota",
-        "ai_requests_per_user_per_minute",
-        mode="before",
-    )
-    @classmethod
-    def _no_bool_values(cls, value: object) -> object:
-        return _reject_bool_as_int(value)
 
 
 class PlanQuotas(BaseModel):
@@ -169,7 +151,7 @@ class UpdatePlanRequest(BaseModel):
     quotas: PlanQuotasInput = Field(
         description="套餐资源配额",
     )
-    version: int = Field(
+    version: StrictInt = Field(
         ge=1,
         description="当前套餐版本号（乐观锁，不匹配时返回 OBJECT_VERSION_CONFLICT）",
     )
@@ -178,11 +160,6 @@ class UpdatePlanRequest(BaseModel):
     @classmethod
     def _validate_name(cls, value: str) -> str:
         return _validate_plan_name(value)
-
-    @field_validator("version", mode="before")
-    @classmethod
-    def _validate_version_int(cls, value: object) -> object:
-        return _reject_bool_as_int(value)
 
 
 class UpdatePlanStatusRequest(BaseModel):

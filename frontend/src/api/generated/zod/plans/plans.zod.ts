@@ -21,7 +21,7 @@ export const listPlansQueryPageSizeMin = 1;
 export const ListPlansQueryParams = zod.object({
   "page": zod.int().min(listPlansQueryPageMin).default(listPlansQueryPageDefault).describe('页码（从 1 开始）'),
   "page_size": zod.int().min(listPlansQueryPageSizeMin).default(listPlansQueryPageSizeDefault).describe('每页条数（默认 20，超出全站上限按上限截断）'),
-  "status": zod.union([zod.enum(['enabled', 'disabled']).describe('功能套餐状态：停用仅阻止新开通或切换选择，不影响已绑定租户。'),zod.null()]).optional().describe('按套餐状态筛选（enabled / disabled）')
+  "status": zod.enum(['enabled', 'disabled']).optional().describe('按套餐状态筛选（enabled / disabled）')
 })
 
 export const listPlans200ResponseItemsItemPermissionCountMin = 0;

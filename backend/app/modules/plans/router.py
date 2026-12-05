@@ -5,6 +5,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Query
+from pydantic import WithJsonSchema
 
 from app.auth.guard import CurrentSessionDep
 from app.auth.permissions import (
@@ -24,7 +25,6 @@ from app.modules.plans.schemas import (
     PlanListItem,
     PlanListResponse,
     PlanPermissionOptionGroup,
-    PlanPermissionOptionItem,
     PlanQuotas,
     PlanStatus,
     UpdatePlanRequest,
@@ -57,6 +57,18 @@ _PLAN_LIST_SUCCESS_EXAMPLE = PlanListResponse(
     total=1,
     page=1,
     page_size=20,
+)
+_PLAN_CREATED_SUCCESS_EXAMPLE = PlanDetailResponse(
+    plan_id=_SAMPLE_PLAN_ID,
+    code="basic",
+    name="基础套餐",
+    status=PlanStatus.ENABLED,
+    permission_count=0,
+    quotas=_SAMPLE_QUOTAS,
+    tenant_count=0,
+    updated_at=_SAMPLE_UPDATED_AT,
+    permission_codes=[],
+    version=1,
 )
 _PLAN_DETAIL_SUCCESS_EXAMPLE = PlanDetailResponse(
     plan_id=_SAMPLE_PLAN_ID,
@@ -92,15 +104,7 @@ _PLAN_STATUS_DISABLED_EXAMPLE = PlanListItem(
     tenant_count=2,
     updated_at=_SAMPLE_UPDATED_AT,
 )
-_PERMISSION_OPTIONS_SUCCESS_EXAMPLE = [
-    PlanPermissionOptionGroup(
-        module="users",
-        module_title="用户管理",
-        permissions=[
-            PlanPermissionOptionItem(code="tenant:user:read", title="查看用户"),
-        ],
-    )
-]
+_PERMISSION_OPTIONS_SUCCESS_EXAMPLE: list[PlanPermissionOptionGroup] = service.list_plan_permission_options()
 _AUTH_REQUIRED_EXAMPLE = ErrorResponse(
     code=ErrorCode.AUTH_REQUIRED,
     message="请先登录",
@@ -167,7 +171,11 @@ async def list_plans(
     db_session: PlatformSessionDep,
     page: Annotated[int, Query(ge=1, description="页码（从 1 开始）")] = 1,
     page_size: Annotated[int, Query(ge=1, description="每页条数（默认 20，超出全站上限按上限截断）")] = 20,
-    status: Annotated[PlanStatus | None, Query(description="按套餐状态筛选（enabled / disabled）")] = None,
+    status: Annotated[
+        PlanStatus | None,
+        WithJsonSchema({"$ref": "#/components/schemas/PlanStatus"}),
+        Query(description="按套餐状态筛选（enabled / disabled）"),
+    ] = None,
 ) -> PlanListResponse:
     return await service.list_plans(db_session, page=page, page_size=page_size, status=status)
 
@@ -220,7 +228,7 @@ async def get_plan(
     status_code=201,
     openapi_extra=route_policy(RouteCategory.PLATFORM, PLATFORM_PLAN_CREATE),
     responses=contract_examples(
-        _PLAN_DETAIL_SUCCESS_EXAMPLE,
+        _PLAN_CREATED_SUCCESS_EXAMPLE,
         status_code=201,
         errors={
             401: _AUTH_REQUIRED_EXAMPLE,

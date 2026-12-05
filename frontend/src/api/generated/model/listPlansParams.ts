@@ -18,5 +18,5 @@ export type ListPlansParams = {
    */
   page_size?: number;
   /** 按套餐状态筛选（enabled / disabled） */
-  status?: PlanStatus | null;
+  status?: PlanStatus;
 };

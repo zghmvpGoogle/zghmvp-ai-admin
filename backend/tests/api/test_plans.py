@@ -39,11 +39,14 @@ from app.db.platform.plans import (
 )
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.platform.tenants import Tenant
+from app.main import app as main_app
 from app.main import create_app
 from app.modules.plans.schemas import CreatePlanRequest, PlanQuotasInput, UpdatePlanRequest
 from app.modules.plans.service import create_plan as service_create_plan
 from app.modules.plans.service import get_enabled_plan
+from app.modules.plans.service import list_plan_permission_options as service_list_plan_permission_options
 from app.modules.plans.service import update_plan as service_update_plan
+from app.modules.plans.service import update_plan_status as service_update_plan_status
 from app.modules.platform.schemas import CreatedPlatformAdmin
 from app.modules.platform.service import create_platform_admin
 
@@ -951,3 +954,206 @@ def test_update_plan_status_idempotent_audit_and_get_enabled_plan(
 
     reenabled = _run_db(platform_db_url, lambda s: get_enabled_plan(s, plan_id))
     assert reenabled.status is PlanStatus.ENABLED
+
+
+@pytest.mark.parametrize("for_share", [False, True])
+def test_get_enabled_plan_refreshes_orm_identity_map_across_concurrent_status_changes(
+    platform_db_url: str,
+    for_share: bool,
+) -> None:
+    """回归 1：get_enabled_plan 在 for_share=False/True 两种模式下均必须刷新 ORM 缓存，实时感知其他事务停用与启用。"""
+    admin = _create_admin(platform_db_url, f"plan_ref_{'s' if for_share else 'd'}")
+
+    async def _scenario() -> None:
+        engine = create_platform_engine(platform_db_url)
+        factory = create_platform_session_factory(engine)
+        try:
+            async with factory() as setup_session:
+                created = await service_create_plan(
+                    setup_session,
+                    payload=CreatePlanRequest(code=_unique_plan_code("refresh"), name="缓存刷新回归套餐"),
+                    actor_account_id=admin.account_id,
+                )
+            plan_id = created.plan_id
+
+            async with factory() as session_a:
+                # 会话 A 先加载启用态套餐进入 ORM 身份映射
+                loaded = await get_enabled_plan(session_a, plan_id, for_share=for_share)
+                assert loaded.status is PlanStatus.ENABLED
+                if for_share:
+                    # 结束只读事务以释放 FOR SHARE 行锁；factory(expire_on_commit=False) 仍保留缓存实例
+                    await session_a.commit()
+
+                # 会话 B 停用并提交
+                async with factory() as session_b:
+                    disabled_item = await service_update_plan_status(
+                        session_b,
+                        plan_id=plan_id,
+                        status=PlanStatus.DISABLED,
+                        actor_account_id=admin.account_id,
+                    )
+                    assert disabled_item.status is PlanStatus.DISABLED
+
+                # 会话 A 再次调用 get_enabled_plan 必须刷新最新状态并报 plan_disabled
+                with pytest.raises(AppError) as exc_info:
+                    await get_enabled_plan(session_a, plan_id, for_share=for_share)
+                assert exc_info.value.code is ErrorCode.VALIDATION_FAILED
+                assert exc_info.value.detail == {
+                    "fields": [
+                        {
+                            "loc": ["body", "plan_id"],
+                            "code": "plan_disabled",
+                            "message": "所选功能套餐已停用",
+                        }
+                    ]
+                }
+                if for_share:
+                    await session_a.commit()
+
+                # 会话 B 重新启用并提交
+                async with factory() as session_b:
+                    enabled_item = await service_update_plan_status(
+                        session_b,
+                        plan_id=plan_id,
+                        status=PlanStatus.ENABLED,
+                        actor_account_id=admin.account_id,
+                    )
+                    assert enabled_item.status is PlanStatus.ENABLED
+
+                # 会话 A 再次调用 get_enabled_plan 必须恢复放行并返回启用态对象
+                refreshed = await get_enabled_plan(session_a, plan_id, for_share=for_share)
+                assert refreshed.id == plan_id
+                assert refreshed.status is PlanStatus.ENABLED
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_scenario())
+
+
+def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
+    https_client: TestClient,
+    platform_db_url: str,
+) -> None:
+    """回归 2 & 4：listPlans 的 status 不含 null、非法值（含 status=null）报 422；OpenAPI 样例与真实目录/状态一致。"""
+    _admin, token = _login_and_enter_platform(https_client, platform_db_url, "plan_qnull")
+
+    # 省略 status / enabled / disabled 均返回 200
+    for params in ({}, {"status": "enabled"}, {"status": "disabled"}):
+        resp = https_client.get("/api/v1/platform/plans", params=params, headers=_auth_headers(token))
+        assert resp.status_code == 200
+
+    # status=null 与非法枚举值返回 422 VALIDATION_FAILED 且 loc 指向 ["query", "status"]
+    for invalid_status in ("null", "invalid"):
+        resp_bad = https_client.get(
+            "/api/v1/platform/plans",
+            params={"status": invalid_status},
+            headers=_auth_headers(token),
+        )
+        assert resp_bad.status_code == 422
+        body = resp_bad.json()
+        assert body["code"] == ErrorCode.VALIDATION_FAILED
+        assert any(field["loc"] == ["query", "status"] for field in body["detail"]["fields"])
+
+    # OpenAPI 契约核对：status 参数仅引用 PlanStatus（无 null / anyOf）且 required=False
+    openapi = main_app.openapi()
+    list_params = openapi["paths"]["/api/v1/platform/plans"]["get"]["parameters"]
+    status_param = next(item for item in list_params if item["name"] == "status")
+    assert status_param["required"] is False
+    assert status_param["schema"] == {"$ref": "#/components/schemas/PlanStatus"}
+
+    # OpenAPI 样例核对：listPlanPermissionOptions 与当前真实 TENANT 权限目录一致（[]），createPlan(201) tenant_count=0
+    perm_opts_example = openapi["paths"]["/api/v1/platform/plans/permission-options"]["get"]["responses"]["200"][
+        "content"
+    ]["application/json"]["example"]
+    assert perm_opts_example == [group.model_dump(mode="json") for group in service_list_plan_permission_options()]
+    assert perm_opts_example == []
+
+    create_example = openapi["paths"]["/api/v1/platform/plans"]["post"]["responses"]["201"]["content"][
+        "application/json"
+    ]["example"]
+    assert create_example["tenant_count"] == 0
+
+
+@pytest.mark.parametrize(
+    ("quota_field", "bad_value"),
+    [
+        ("max_users", "200"),
+        ("max_users", True),
+        ("max_users", 10.5),
+        ("max_users", 10.0),
+        ("storage_quota_gb", "10"),
+        ("storage_quota_gb", False),
+        ("storage_quota_gb", 10.5),
+        ("max_concurrent_tasks", "5"),
+        ("max_concurrent_tasks", 5.0),
+        ("ai_monthly_token_quota", "5000000"),
+        ("ai_monthly_token_quota", 100.5),
+        ("ai_requests_per_user_per_minute", "10"),
+        ("ai_requests_per_user_per_minute", 10.0),
+    ],
+)
+def test_create_and_update_plan_reject_non_strict_int_quotas(
+    https_client: TestClient,
+    platform_db_url: str,
+    quota_field: str,
+    bad_value: object,
+) -> None:
+    """回归 3：5 项配额严格整数校验，拒绝数字字符串、布尔值与小数（含 .0），精准定位字段 loc。"""
+    _admin, token = _login_and_enter_platform(https_client, platform_db_url, "plan_strict")
+
+    resp_create = https_client.post(
+        "/api/v1/platform/plans",
+        json={"code": _unique_plan_code("sq"), "name": "严格整数测试", "quotas": {quota_field: bad_value}},
+        headers=_auth_headers(token),
+    )
+    assert resp_create.status_code == 422
+    assert resp_create.json()["code"] == ErrorCode.VALIDATION_FAILED
+    assert any(f["loc"] == ["body", "quotas", quota_field] for f in resp_create.json()["detail"]["fields"])
+
+    created = https_client.post(
+        "/api/v1/platform/plans",
+        json={"code": _unique_plan_code("squ"), "name": "严格整数编辑目标"},
+        headers=_auth_headers(token),
+    ).json()
+    resp_update = https_client.put(
+        f"/api/v1/platform/plans/{created['plan_id']}",
+        json={
+            "name": "严格整数编辑目标",
+            "permission_codes": [],
+            "quotas": {quota_field: bad_value},
+            "version": 1,
+        },
+        headers=_auth_headers(token),
+    )
+    assert resp_update.status_code == 422
+    assert resp_update.json()["code"] == ErrorCode.VALIDATION_FAILED
+    assert any(f["loc"] == ["body", "quotas", quota_field] for f in resp_update.json()["detail"]["fields"])
+
+
+@pytest.mark.parametrize("bad_version", ["1", True, False, 1.5, 1.0])
+def test_update_plan_rejects_non_strict_int_version(
+    https_client: TestClient,
+    platform_db_url: str,
+    bad_version: object,
+) -> None:
+    """回归 3：updatePlan 的 version 严格整数校验，拒绝数字字符串、布尔值与小数。"""
+    _admin, token = _login_and_enter_platform(https_client, platform_db_url, "plan_sver")
+    created = https_client.post(
+        "/api/v1/platform/plans",
+        json={"code": _unique_plan_code("sv"), "name": "版本号严格校验套餐"},
+        headers=_auth_headers(token),
+    ).json()
+
+    resp = https_client.put(
+        f"/api/v1/platform/plans/{created['plan_id']}",
+        json={
+            "name": "版本号严格校验套餐",
+            "permission_codes": [],
+            "quotas": {},
+            "version": bad_version,
+        },
+        headers=_auth_headers(token),
+    )
+    assert resp.status_code == 422
+    assert resp.json()["code"] == ErrorCode.VALIDATION_FAILED
+    assert any(f["loc"] == ["body", "version"] for f in resp.json()["detail"]["fields"])
