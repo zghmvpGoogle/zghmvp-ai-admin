@@ -204,7 +204,6 @@ interface PlanFormInnerProps {
   isPermissionOptionsLoading: boolean
   isPermissionOptionsError: boolean
   permissionOptionsErrorMessage: string | null
-  conflictNotice: string | null
   onDismissConflictNotice: () => void
   onRetryPermissionOptions: () => void
   onVersionConflict: (message: string) => Promise<void>
@@ -223,7 +222,6 @@ function PlanFormInner({
   isPermissionOptionsLoading,
   isPermissionOptionsError,
   permissionOptionsErrorMessage,
-  conflictNotice,
   onDismissConflictNotice,
   onRetryPermissionOptions,
   onVersionConflict,
@@ -323,19 +321,6 @@ function PlanFormInner({
       }}
     >
       <Drawer.Body className="flex flex-col gap-5 py-4">
-        {conflictNotice !== null ? (
-          <div role="alert">
-            <Alert status="warning">
-              <Alert.Indicator />
-              <Alert.Content>
-                <Alert.Title>{conflictNotice}</Alert.Title>
-                <Alert.Description>已自动重新拉取最新套餐详情并更新表单内容，请核对后重新保存。</Alert.Description>
-              </Alert.Content>
-              <CloseButton aria-label="关闭冲突提示" onPress={onDismissConflictNotice} />
-            </Alert>
-          </div>
-        ) : null}
-
         {formError !== null ? (
           <div role="alert">
             <Alert status="danger">
@@ -571,6 +556,29 @@ function PlanFormDrawerContent({
         <Drawer.Heading>{isEdit ? '编辑功能套餐' : '新建功能套餐'}</Drawer.Heading>
       </Drawer.Header>
 
+      {conflictNotice !== null ? (
+        <div role="alert" className="pt-3">
+          <Alert status="warning">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Title>{conflictNotice}</Alert.Title>
+              <Alert.Description>
+                {conflictRefreshFailed
+                  ? '刷新最新详情失败，请关闭抽屉后重试。'
+                  : '已自动重新拉取最新套餐详情并更新表单内容，请核对后重新保存。'}
+              </Alert.Description>
+            </Alert.Content>
+            <CloseButton
+              aria-label="关闭冲突提示"
+              onPress={() => {
+                setConflictNotice(null)
+                setConflictRefreshFailed(false)
+              }}
+            />
+          </Alert>
+        </div>
+      ) : null}
+
       {submitNotFoundMessage !== null ? (
         <>
           <Drawer.Body className="py-6">
@@ -647,11 +655,6 @@ function PlanFormDrawerContent({
           isPermissionOptionsError={permissionOptionsQuery.isError}
           permissionOptionsErrorMessage={
             permissionOptionsQuery.isError ? resolvePlanPermissionOptionsError(permissionOptionsQuery.error) : null
-          }
-          conflictNotice={
-            conflictNotice !== null && conflictRefreshFailed
-              ? `${conflictNotice}（刷新最新详情失败，请关闭抽屉后重试）`
-              : conflictNotice
           }
           onDismissConflictNotice={() => {
             setConflictNotice(null)

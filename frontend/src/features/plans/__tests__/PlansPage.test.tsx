@@ -260,6 +260,9 @@ describe('PlansPage 功能套餐管理页', () => {
 
     try {
       expect(await screen.findByText('正在加载功能套餐列表…')).toBeInTheDocument()
+      await waitFor(() => {
+        expect(resolveLoading).not.toBeNull()
+      })
 
       act(() => {
         resolveLoading?.()
