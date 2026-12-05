@@ -49,12 +49,28 @@ export type ExpiryValidationResult =
       error: string
     }
 
+export interface ExpiryValidationOptions {
+  /** 原生 datetime-local 输入处于未填完整或格式非法状态（input.validity.badInput === true） */
+  badInput?: boolean
+}
+
+export const INCOMPLETE_EXPIRY_INPUT_ERROR = '请输入完整的日期时间，或点击「清空为不到期」'
+
 /**
  * 校验并转换 datetime-local 输入（北京时间 UTC+8）为带时区的 ISO-8601 字符串：
- * - 空字符串视为清空到期时间（null，永不到期）
+ * - 浏览器标记 badInput（如仅删除某一段导致输入不完整）时绝不当作 null，直接拦截报错
+ * - 真正空字符串且非 badInput 时视为清空到期时间（null，永不到期）
  * - 非空值校验日期合法性且严格晚于当前时间，输出带 `+08:00` 偏移量的 ISO-8601 字符串
  */
-export function validateTenantExpiryInput(rawValue: string, nowMs: number = Date.now()): ExpiryValidationResult {
+export function validateTenantExpiryInput(
+  rawValue: string,
+  nowMs: number = Date.now(),
+  options?: ExpiryValidationOptions,
+): ExpiryValidationResult {
+  if (options?.badInput === true) {
+    return { ok: false, error: INCOMPLETE_EXPIRY_INPUT_ERROR }
+  }
+
   const trimmed = rawValue.trim()
   if (trimmed === '') {
     return { ok: true, iso: null }

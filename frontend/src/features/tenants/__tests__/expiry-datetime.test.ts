@@ -1,4 +1,8 @@
-import { formatIsoToShanghaiDateTimeLocal, validateTenantExpiryInput } from '@/features/tenants'
+import {
+  INCOMPLETE_EXPIRY_INPUT_ERROR,
+  formatIsoToShanghaiDateTimeLocal,
+  validateTenantExpiryInput,
+} from '@/features/tenants'
 
 describe('expiry-datetime 北京时间转换与校验', () => {
   test('UTC ISO 字符串转换为北京时间 datetime-local 格式', () => {
@@ -9,14 +13,19 @@ describe('expiry-datetime 北京时间转换与校验', () => {
     expect(formatIsoToShanghaiDateTimeLocal('invalid-date')).toBe('')
   })
 
-  test('空输入合法并输出 null（不到期）', () => {
-    expect(validateTenantExpiryInput('', Date.parse('2026-12-05T00:00:00Z'))).toEqual({
+  test('空输入合法并输出 null（不到期），但 badInput=true 时绝不当作 null', () => {
+    const fixedNow = Date.parse('2026-12-05T00:00:00Z')
+    expect(validateTenantExpiryInput('', fixedNow)).toEqual({
       ok: true,
       iso: null,
     })
-    expect(validateTenantExpiryInput('   ', Date.parse('2026-12-05T00:00:00Z'))).toEqual({
+    expect(validateTenantExpiryInput('   ', fixedNow)).toEqual({
       ok: true,
       iso: null,
+    })
+    expect(validateTenantExpiryInput('', fixedNow, { badInput: true })).toEqual({
+      ok: false,
+      error: INCOMPLETE_EXPIRY_INPUT_ERROR,
     })
   })
 

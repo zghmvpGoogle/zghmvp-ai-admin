@@ -1,6 +1,6 @@
 import { Alert, Button, Description, FieldError, Input, Label, Modal, TextField } from '@heroui/react'
 import { CalendarClock, X } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import type { TenantListItem } from '@/api/generated/model'
 import { formatIsoToShanghaiDateTimeLocal, validateTenantExpiryInput } from '@/features/tenants/utils/expiry-datetime'
@@ -36,26 +36,46 @@ function ChangeTenantExpiryForm({
   onSubmit,
   onFatalError,
 }: ChangeTenantExpiryFormProps) {
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const [inputResetKey, setInputResetKey] = useState(0)
   const [inputValue, setInputValue] = useState<string>(() => formatIsoToShanghaiDateTimeLocal(tenant.expires_at))
+  const [hasBadInput, setHasBadInput] = useState(false)
   const [fieldError, setFieldError] = useState<string | null>(null)
   const [modalError, setModalError] = useState<string | null>(null)
 
-  const handleInputChange = (nextValue: string) => {
+  const syncInputState = (nextValue: string, nextBadInput: boolean) => {
     setInputValue(nextValue)
+    setHasBadInput(nextBadInput)
     setModalError(null)
-    const validation = validateTenantExpiryInput(nextValue)
+    const validation = validateTenantExpiryInput(nextValue, Date.now(), { badInput: nextBadInput })
     setFieldError(validation.ok ? null : validation.error)
   }
 
+  const handleInputChange = (nextValue: string) => {
+    const nextBadInput = inputRef.current?.validity.badInput === true
+    syncInputState(nextValue, nextBadInput)
+  }
+
   const handleClearToNeverExpire = () => {
+    // 原生 datetime-local 在 badInput=true 时 DOM value 已是空串，显式重置节点确保清除残留分段
+    if (inputRef.current !== null) {
+      inputRef.current.value = ''
+    }
+    setInputResetKey((prev) => prev + 1)
     setInputValue('')
+    setHasBadInput(false)
     setFieldError(null)
     setModalError(null)
   }
 
   const handleSubmit = async () => {
     setModalError(null)
-    const validation = validateTenantExpiryInput(inputValue)
+    const effectiveBadInput = inputRef.current !== null ? inputRef.current.validity.badInput : hasBadInput
+    if (effectiveBadInput !== hasBadInput) {
+      setHasBadInput(effectiveBadInput)
+    }
+
+    const validation = validateTenantExpiryInput(inputValue, Date.now(), { badInput: effectiveBadInput })
     if (!validation.ok) {
       setFieldError(validation.error)
       return
@@ -89,7 +109,7 @@ function ChangeTenantExpiryForm({
     }
   }
 
-  const isClearingToNeverExpire = inputValue.trim() === ''
+  const isClearingToNeverExpire = !hasBadInput && inputValue.trim() === ''
 
   return (
     <>
@@ -142,7 +162,17 @@ function ChangeTenantExpiryForm({
             validationBehavior="aria"
           >
             <Label className="text-sm font-medium text-foreground">到期时间（北京时间 UTC+8）</Label>
-            <Input fullWidth type="datetime-local" className="tabular-nums" />
+            <Input
+              key={inputResetKey}
+              ref={inputRef}
+              fullWidth
+              type="datetime-local"
+              className="tabular-nums"
+              onInput={(event) => {
+                const target = event.currentTarget
+                syncInputState(target.value, target.validity.badInput)
+              }}
+            />
             {fieldError !== null ? (
               <FieldError>{fieldError}</FieldError>
             ) : (

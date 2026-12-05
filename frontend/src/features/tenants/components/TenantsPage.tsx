@@ -86,13 +86,23 @@ export function TenantsPage({
   const [expiryTarget, setExpiryTarget] = useState<TenantListItem | null>(null)
   const [feedback, setFeedback] = useState<PageFeedback | null>(null)
 
-  const listQuery = useListTenants({ page, page_size: pageSize })
   const disableMutation = useDisableTenant()
   const enableMutation = useEnableTenant()
   const updatePlanMutation = useUpdateTenantPlan()
   const updateExpiryMutation = useUpdateTenantExpiry()
 
   const isStatusMutating = disableMutation.isPending || enableMutation.isPending
+  const isAnyWritePending = isStatusMutating || updatePlanMutation.isPending || updateExpiryMutation.isPending
+
+  const listQuery = useListTenants(
+    { page, page_size: pageSize },
+    {
+      query: {
+        refetchOnWindowFocus: !isAnyWritePending,
+        refetchOnReconnect: !isAnyWritePending,
+      },
+    },
+  )
 
   const listData = listQuery.data?.status === 200 ? listQuery.data.data : undefined
   const items: TenantListItem[] = listData?.items ?? []
@@ -113,6 +123,10 @@ export function TenantsPage({
     await queryClient.invalidateQueries({ queryKey: getListTenantsQueryKey() })
   }
 
+  const cancelInFlightListQueries = async () => {
+    await queryClient.cancelQueries({ queryKey: getListTenantsQueryKey() })
+  }
+
   const patchTenantRow = (updated: TenantListItem) => {
     queryClient.setQueriesData<listTenantsResponse>({ queryKey: getListTenantsQueryKey() }, (previous) => {
       if (!previous || previous.status !== 200) {
@@ -126,6 +140,18 @@ export function TenantsPage({
         },
       }
     })
+  }
+
+  const runTenantWrite = async <TResult extends { status: number }>(
+    execute: () => Promise<TResult>,
+  ): Promise<TResult> => {
+    // 写前与落缓存前双次取消在途 listTenants GET（透传 AbortSignal），确保旧列表快照绝不回滚写操作结果
+    await cancelInFlightListQueries()
+    const response = await execute()
+    if (response.status === 200) {
+      await cancelInFlightListQueries()
+    }
+    return response
   }
 
   const applyFatalErrorResolution = (resolution: Extract<TenantActionErrorResolution, { shouldRefreshList: true }>) => {
@@ -148,10 +174,11 @@ export function TenantsPage({
     const tenantLabel = `「${currentAction.tenant.name}」（${currentAction.tenant.code}）`
 
     try {
-      const response =
+      const response = await runTenantWrite(() =>
         currentAction.type === 'disable'
-          ? await disableMutation.mutateAsync({ tenantId: currentAction.tenant.tenant_id })
-          : await enableMutation.mutateAsync({ tenantId: currentAction.tenant.tenant_id })
+          ? disableMutation.mutateAsync({ tenantId: currentAction.tenant.tenant_id })
+          : enableMutation.mutateAsync({ tenantId: currentAction.tenant.tenant_id }),
+      )
 
       setConfirmAction(null)
       if (response.status === 200) {
@@ -180,10 +207,12 @@ export function TenantsPage({
   }
 
   const handleSubmitPlanChange = async (tenant: TenantListItem, planId: string) => {
-    const response = await updatePlanMutation.mutateAsync({
-      tenantId: tenant.tenant_id,
-      data: { plan_id: planId },
-    })
+    const response = await runTenantWrite(() =>
+      updatePlanMutation.mutateAsync({
+        tenantId: tenant.tenant_id,
+        data: { plan_id: planId },
+      }),
+    )
     if (response.status === 200) {
       patchTenantRow(response.data)
       setPlanTarget(null)
@@ -195,10 +224,12 @@ export function TenantsPage({
   }
 
   const handleSubmitExpiryChange = async (tenant: TenantListItem, expiresAt: string | null) => {
-    const response = await updateExpiryMutation.mutateAsync({
-      tenantId: tenant.tenant_id,
-      data: { expires_at: expiresAt },
-    })
+    const response = await runTenantWrite(() =>
+      updateExpiryMutation.mutateAsync({
+        tenantId: tenant.tenant_id,
+        data: { expires_at: expiresAt },
+      }),
+    )
     if (response.status === 200) {
       patchTenantRow(response.data)
       setExpiryTarget(null)
@@ -247,7 +278,7 @@ export function TenantsPage({
             <Button
               size="sm"
               variant="outline"
-              isDisabled={listQuery.isFetching}
+              isDisabled={listQuery.isFetching || isAnyWritePending}
               onPress={() => {
                 void listQuery.refetch()
               }}

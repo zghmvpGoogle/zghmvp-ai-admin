@@ -909,4 +909,271 @@ describe('TenantsPage 租户管理列表与生命周期操作', () => {
       manager.dispose()
     }
   })
+
+  test('B1 回归：未填完整的 datetime-local 输入（badInput=true 且 value 为空）拦截提交不发写请求，明确清空后可正常提交 null', async () => {
+    const user = userEvent.setup()
+    const capturedPayloads: Array<{ expires_at: string | null }> = []
+
+    server.use(
+      http.get('*/api/v1/platform/tenants', () =>
+        HttpResponse.json(
+          {
+            items: [TENANT_READY],
+            total: 1,
+            page: 1,
+            page_size: 20,
+          },
+          { status: 200 },
+        ),
+      ),
+      http.put('*/api/v1/platform/tenants/:tenant_id/expiry', async ({ request }) => {
+        const body = (await request.json()) as { expires_at: string | null }
+        capturedPayloads.push(body)
+        return HttpResponse.json({ ...TENANT_READY, expires_at: body.expires_at }, { status: 200 })
+      }),
+    )
+
+    const { manager } = mountTenantsApp()
+
+    try {
+      const table = await screen.findByRole('grid', { name: '租户列表' })
+      const alphaRow = within(table).getByRole('row', { name: 'alpha' })
+      await user.click(within(alphaRow).getByRole('button', { name: '改到期' }))
+
+      const dialog = await screen.findByRole('dialog')
+      const dateInput = within(dialog).getByLabelText<HTMLInputElement>('到期时间（北京时间 UTC+8）')
+
+      // 模拟浏览器中部分删除 datetime-local 分段：value 变空但 validity.badInput === true
+      const badValidity: ValidityState = {
+        badInput: true,
+        customError: false,
+        patternMismatch: false,
+        rangeOverflow: false,
+        rangeUnderflow: false,
+        stepMismatch: false,
+        tooLong: false,
+        tooShort: false,
+        typeMismatch: false,
+        valid: false,
+        valueMissing: false,
+      }
+      Object.defineProperty(dateInput, 'validity', {
+        value: badValidity,
+        configurable: true,
+      })
+      fireEvent.input(dateInput, { target: { value: '' } })
+
+      // 断言立即标出字段错误，且点击保存绝不发出写请求
+      expect(await within(dialog).findByText('请输入完整的日期时间，或点击「清空为不到期」')).toBeInTheDocument()
+      await user.click(within(dialog).getByRole('button', { name: '保存' }))
+      expect(capturedPayloads).toHaveLength(0)
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+      // 点击“清空为不到期”重置输入（badInput=false 且为空）后，允许正常提交 { expires_at: null }
+      const clearButton = within(dialog).getByRole('button', { name: '清空为不到期' })
+      expect(clearButton).not.toBeDisabled()
+      await user.click(clearButton)
+      await user.click(within(dialog).getByRole('button', { name: '保存' }))
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      })
+      expect(capturedPayloads).toEqual([{ expires_at: null }])
+      expect(within(table).getByText('不到期')).toBeInTheDocument()
+    } finally {
+      manager.dispose()
+    }
+  })
+
+  test('B2 回归：启用套餐超过 1 页（101 个分 2 页）时循环拉全全部页，第 101 项可选且不误判当前套餐已停用', async () => {
+    const user = userEvent.setup()
+    const totalPlans = 101
+    const allPlans: PlanListItem[] = Array.from({ length: totalPlans }, (_, index) => {
+      const seq = index + 1
+      const idSuffix = String(seq).padStart(12, '0')
+      return {
+        ...PLAN_BASIC,
+        plan_id: `00000000-0000-4000-8000-${idSuffix}`,
+        code: `plan_${String(seq)}`,
+        name: `启用套餐 ${String(seq)}`,
+      }
+    })
+    const plan101 = allPlans[100]
+    const plan1 = allPlans[0]
+    if (!plan101 || !plan1) {
+      throw new Error('测试套餐夹具初始化失败')
+    }
+    const tenantOnPlan101: TenantListItem = {
+      ...TENANT_READY,
+      plan: {
+        plan_id: plan101.plan_id,
+        code: plan101.code,
+        name: plan101.name,
+      },
+    }
+
+    const capturedPlanRequests: Array<{ page: string | null; status: string | null }> = []
+    let submittedPlanId: string | null = null
+
+    server.use(
+      http.get('*/api/v1/platform/tenants', () =>
+        HttpResponse.json(
+          {
+            items: [tenantOnPlan101],
+            total: 1,
+            page: 1,
+            page_size: 20,
+          },
+          { status: 200 },
+        ),
+      ),
+      http.get('*/api/v1/platform/plans', ({ request }) => {
+        const url = new URL(request.url)
+        const reqPage = Number(url.searchParams.get('page') ?? '1')
+        const reqPageSize = Number(url.searchParams.get('page_size') ?? '100')
+        capturedPlanRequests.push({
+          page: url.searchParams.get('page'),
+          status: url.searchParams.get('status'),
+        })
+        const start = (reqPage - 1) * reqPageSize
+        return HttpResponse.json(
+          {
+            items: allPlans.slice(start, start + reqPageSize),
+            total: totalPlans,
+            page: reqPage,
+            page_size: reqPageSize,
+          },
+          { status: 200 },
+        )
+      }),
+      http.put('*/api/v1/platform/tenants/:tenant_id/plan', async ({ request }) => {
+        const body = (await request.json()) as { plan_id: string }
+        submittedPlanId = body.plan_id
+        const matched = allPlans.find((item) => item.plan_id === body.plan_id) ?? plan101
+        return HttpResponse.json(
+          {
+            ...tenantOnPlan101,
+            plan: { plan_id: matched.plan_id, code: matched.code, name: matched.name },
+          },
+          { status: 200 },
+        )
+      }),
+    )
+
+    const { manager } = mountTenantsApp()
+
+    try {
+      const table = await screen.findByRole('grid', { name: '租户列表' })
+      const alphaRow = within(table).getByRole('row', { name: 'alpha' })
+      await user.click(within(alphaRow).getByRole('button', { name: '改套餐' }))
+
+      const dialog = await screen.findByRole('dialog')
+
+      // 等待全部 2 页启用套餐拉取完成，且均携带 status=enabled
+      const selectTrigger = await within(dialog).findByRole('button', { name: /目标功能套餐/ })
+      expect(capturedPlanRequests).toEqual([
+        { page: '1', status: 'enabled' },
+        { page: '2', status: 'enabled' },
+      ])
+
+      // 绑定第 101 项（在第 2 页）的租户不得误提示“当前绑定套餐已停用”，且默认选中第 101 项
+      expect(within(dialog).queryByText(/当前绑定套餐已停用/)).not.toBeInTheDocument()
+      expect(selectTrigger).toHaveTextContent('启用套餐 101')
+
+      // 打开下拉可同时看到第 1 页和第 2 页的选项，并切换提交
+      await user.click(selectTrigger)
+      expect(await screen.findByRole('option', { name: /启用套餐 101/ })).toBeInTheDocument()
+      await user.click(screen.getByRole('option', { name: /启用套餐 1\s*plan_1$/ }))
+      await user.click(within(dialog).getByRole('button', { name: '保存' }))
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      })
+      expect(submittedPlanId).toBe(plan1.plan_id)
+      const updatedRow = within(table).getByRole('row', { name: 'alpha' })
+      expect(within(updatedRow).getByText('启用套餐 1')).toBeInTheDocument()
+    } finally {
+      manager.dispose()
+    }
+  })
+
+  test('B3 回归：延迟返回的旧列表 GET 在停用成功后到达，不得将已停用状态回滚为已就绪，且后续新鲜刷新正常校准', async () => {
+    const user = userEvent.setup()
+    let listCallCount = 0
+    let staleGetAborted = false
+    let resolveStaleGet: (() => void) | null = null
+    let currentTenant: TenantListItem = TENANT_READY
+
+    server.use(
+      http.get('*/api/v1/platform/tenants', async ({ request }) => {
+        listCallCount += 1
+        if (listCallCount === 1) {
+          return HttpResponse.json({ items: [TENANT_READY], total: 1, page: 1, page_size: 20 }, { status: 200 })
+        }
+        if (listCallCount === 2) {
+          request.signal.addEventListener('abort', () => {
+            staleGetAborted = true
+          })
+          await new Promise<void>((resolve) => {
+            resolveStaleGet = resolve
+          })
+          // 刻意返回滞后的旧 ready 快照，验证即便晚到也不会覆盖写操作结果
+          return HttpResponse.json({ items: [TENANT_READY], total: 1, page: 1, page_size: 20 }, { status: 200 })
+        }
+        return HttpResponse.json({ items: [currentTenant], total: 1, page: 1, page_size: 20 }, { status: 200 })
+      }),
+      http.post('*/api/v1/platform/tenants/:tenant_id/disable', () => {
+        currentTenant = { ...TENANT_READY, status: TenantDisplayStatus.disabled }
+        return HttpResponse.json(currentTenant, { status: 200 })
+      }),
+    )
+
+    const { manager } = mountTenantsApp()
+
+    try {
+      const table = await screen.findByRole('grid', { name: '租户列表' })
+      expect(listCallCount).toBe(1)
+
+      // 1. 点击刷新触发延迟返回的旧列表 GET（listCallCount === 2）
+      await user.click(screen.getByRole('button', { name: '刷新' }))
+      await waitFor(() => {
+        expect(resolveStaleGet).not.toBeNull()
+      })
+      expect(listCallCount).toBe(2)
+
+      // 2. 在旧 GET 未返回期间执行停用并成功返回 disabled
+      const alphaRow = within(table).getByRole('row', { name: 'alpha' })
+      await user.click(within(alphaRow).getByRole('button', { name: '停用' }))
+      const dialog = await screen.findByRole('alertdialog')
+      await user.click(within(dialog).getByRole('button', { name: '确认停用' }))
+
+      await waitFor(() => {
+        const disabledRow = within(table).getByRole('row', { name: 'alpha' })
+        expect(within(disabledRow).getByText('已停用')).toBeInTheDocument()
+        expect(within(disabledRow).getByRole('button', { name: '启用' })).toBeInTheDocument()
+      })
+      expect(staleGetAborted).toBe(true)
+
+      // 3. 放行该旧列表 GET（返回旧 ready 快照），断言状态始终保持“已停用”且不会回退为“停用”按钮
+      act(() => {
+        resolveStaleGet?.()
+      })
+      await act(async () => {
+        await Promise.resolve()
+      })
+      const stillDisabledRow = within(table).getByRole('row', { name: 'alpha' })
+      expect(within(stillDisabledRow).getByText('已停用')).toBeInTheDocument()
+      expect(within(stillDisabledRow).getByRole('button', { name: '启用' })).toBeInTheDocument()
+      expect(within(stillDisabledRow).queryByRole('button', { name: '停用' })).not.toBeInTheDocument()
+
+      // 4. 写入完成后点击刷新可正常发起新鲜 GET 校准列表
+      await user.click(screen.getByRole('button', { name: '刷新' }))
+      await waitFor(() => {
+        expect(listCallCount).toBe(3)
+      })
+      expect(within(within(table).getByRole('row', { name: 'alpha' })).getByText('已停用')).toBeInTheDocument()
+    } finally {
+      manager.dispose()
+    }
+  })
 })

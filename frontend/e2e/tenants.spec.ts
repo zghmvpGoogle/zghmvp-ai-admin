@@ -259,4 +259,69 @@ test.describe('租户管理页 /platform/tenants 视觉与双模式检查', () =
     expect(consoleErrors).toEqual([])
     expect(pageErrors).toEqual([])
   })
+
+  test('B1 真实浏览器回归：部分删除 datetime-local 产生 badInput 时拦截保存且不发写请求，点击清空后恢复有效空态', async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = []
+    const pageErrors: string[] = []
+    let expiryPutCount = 0
+
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        consoleErrors.push(msg.text())
+      }
+    })
+    page.on('pageerror', (err) => {
+      pageErrors.push(err.message)
+    })
+
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await mockTenantsApi(page)
+    await page.route('**/api/v1/platform/tenants/*/expiry', async (route) => {
+      expiryPutCount += 1
+      const body = route.request().postDataJSON() as { expires_at: string | null }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ...SAMPLE_TENANTS.items[0],
+          expires_at: body.expires_at,
+        }),
+      })
+    })
+
+    await page.goto('/platform/tenants')
+
+    const table = page.getByRole('grid', { name: '租户列表' })
+    const alphaRow = table.getByRole('row', { name: 'alpha' })
+    await alphaRow.getByRole('button', { name: '改到期' }).click()
+
+    const dialog = page.getByRole('dialog')
+    const dateInput = dialog.locator('input[type="datetime-local"]')
+    await expect(dateInput).toBeVisible()
+
+    // 在真实 Chromium 中聚焦日期输入框并删除当前分段，触发原生 validity.badInput === true
+    await dateInput.focus()
+    await page.keyboard.press('Delete')
+    const isBadInput = await dateInput.evaluate((el: HTMLInputElement) => el.validity.badInput)
+    expect(isBadInput).toBe(true)
+
+    await dialog.getByRole('button', { name: '保存' }).click()
+    await expect(dialog.getByText('请输入完整的日期时间，或点击「清空为不到期」')).toBeVisible()
+    expect(expiryPutCount).toBe(0)
+
+    // 明确点击“清空为不到期”后，badInput 归零并允许提交 expires_at: null
+    await dialog.getByRole('button', { name: '清空为不到期' }).click()
+    const afterClearBadInput = await dateInput.evaluate((el: HTMLInputElement) => el.validity.badInput)
+    expect(afterClearBadInput).toBe(false)
+
+    await dialog.getByRole('button', { name: '保存' }).click()
+    await expect(dialog).toBeHidden()
+    expect(expiryPutCount).toBe(1)
+    await expect(alphaRow.getByText('不到期')).toBeVisible()
+
+    expect(consoleErrors).toEqual([])
+    expect(pageErrors).toEqual([])
+  })
 })

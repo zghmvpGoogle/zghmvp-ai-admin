@@ -8,8 +8,10 @@ export {
   TENANTS_PAGE_SIZE_OPTIONS,
 } from '@/features/tenants/constants'
 export {
+  INCOMPLETE_EXPIRY_INPUT_ERROR,
   formatIsoToShanghaiDateTimeLocal,
   validateTenantExpiryInput,
+  type ExpiryValidationOptions,
   type ExpiryValidationResult,
 } from '@/features/tenants/utils/expiry-datetime'
 export { parseTenantsSearch, type TenantsSearch } from '@/features/tenants/utils/search-params'
