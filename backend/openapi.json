@@ -523,6 +523,711 @@
           }
         ]
       }
+    },
+    "/api/v1/platform/plans": {
+      "get": {
+        "tags": [
+          "plans"
+        ],
+        "summary": "查询功能套餐列表",
+        "operationId": "listPlans",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码（从 1 开始）",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码（从 1 开始）"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "每页条数（默认 20，超出全站上限按上限截断）",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数（默认 20，超出全站上限按上限截断）"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PlanStatus"
+            },
+            "description": "按套餐状态筛选（enabled / disabled）"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "plan_id": "00000000-0000-4000-8000-000000000101",
+                      "code": "basic",
+                      "name": "基础套餐",
+                      "status": "enabled",
+                      "permission_count": 0,
+                      "quotas": {
+                        "max_users": 200,
+                        "storage_quota_gb": 10,
+                        "max_concurrent_tasks": 5,
+                        "ai_monthly_token_quota": 5000000,
+                        "ai_requests_per_user_per_minute": 10
+                      },
+                      "tenant_count": 2,
+                      "updated_at": "2026-12-04T12:00:00Z"
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:plan:read"
+      },
+      "post": {
+        "tags": [
+          "plans"
+        ],
+        "summary": "新建功能套餐",
+        "operationId": "createPlan",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePlanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanDetailResponse"
+                },
+                "example": {
+                  "plan_id": "00000000-0000-4000-8000-000000000101",
+                  "code": "basic",
+                  "name": "基础套餐",
+                  "status": "enabled",
+                  "permission_count": 0,
+                  "quotas": {
+                    "max_users": 200,
+                    "storage_quota_gb": 10,
+                    "max_concurrent_tasks": 5,
+                    "ai_monthly_token_quota": 5000000,
+                    "ai_requests_per_user_per_minute": 10
+                  },
+                  "tenant_count": 0,
+                  "updated_at": "2026-12-04T12:00:00Z",
+                  "permission_codes": [],
+                  "version": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "套餐编码「basic」已存在",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "code"
+                        ],
+                        "code": "duplicate_plan_code",
+                        "message": "套餐编码已存在"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:plan:create"
+      }
+    },
+    "/api/v1/platform/plans/permission-options": {
+      "get": {
+        "tags": [
+          "plans"
+        ],
+        "summary": "查询套餐可选租户权限码列表",
+        "operationId": "listPlanPermissionOptions",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PlanPermissionOptionGroup"
+                  },
+                  "type": "array",
+                  "title": "Response Listplanpermissionoptions"
+                },
+                "example": []
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "platform",
+        "x-permission": "platform:plan:read"
+      }
+    },
+    "/api/v1/platform/plans/{plan_id}": {
+      "get": {
+        "tags": [
+          "plans"
+        ],
+        "summary": "查询功能套餐详情",
+        "operationId": "getPlan",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Plan Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanDetailResponse"
+                },
+                "example": {
+                  "plan_id": "00000000-0000-4000-8000-000000000101",
+                  "code": "basic",
+                  "name": "基础套餐",
+                  "status": "enabled",
+                  "permission_count": 0,
+                  "quotas": {
+                    "max_users": 200,
+                    "storage_quota_gb": 10,
+                    "max_concurrent_tasks": 5,
+                    "ai_monthly_token_quota": 5000000,
+                    "ai_requests_per_user_per_minute": 10
+                  },
+                  "tenant_count": 2,
+                  "updated_at": "2026-12-04T12:00:00Z",
+                  "permission_codes": [],
+                  "version": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "功能套餐不存在"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:plan:read"
+      },
+      "put": {
+        "tags": [
+          "plans"
+        ],
+        "summary": "编辑功能套餐",
+        "operationId": "updatePlan",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Plan Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePlanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanDetailResponse"
+                },
+                "example": {
+                  "plan_id": "00000000-0000-4000-8000-000000000101",
+                  "code": "basic",
+                  "name": "基础套餐（升级版）",
+                  "status": "enabled",
+                  "permission_count": 0,
+                  "quotas": {
+                    "max_users": 200,
+                    "storage_quota_gb": 10,
+                    "max_concurrent_tasks": 5,
+                    "ai_monthly_token_quota": 5000000,
+                    "ai_requests_per_user_per_minute": 10
+                  },
+                  "tenant_count": 2,
+                  "updated_at": "2026-12-04T12:00:00Z",
+                  "permission_codes": [],
+                  "version": 2
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "功能套餐不存在"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "功能套餐已被他人修改，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "套餐只能包含租户类权限码，不能包含平台权限码：platform:admin:read",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "permission_codes",
+                          0
+                        ],
+                        "code": "non_tenant_permission_code",
+                        "message": "套餐只能包含租户类权限码，不能包含平台权限码：platform:admin:read"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:plan:update"
+      }
+    },
+    "/api/v1/platform/plans/{plan_id}/status": {
+      "put": {
+        "tags": [
+          "plans"
+        ],
+        "summary": "停用或启用功能套餐",
+        "operationId": "updatePlanStatus",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Plan Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePlanStatusRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanListItem"
+                },
+                "example": {
+                  "plan_id": "00000000-0000-4000-8000-000000000101",
+                  "code": "basic",
+                  "name": "基础套餐",
+                  "status": "disabled",
+                  "permission_count": 0,
+                  "quotas": {
+                    "max_users": 200,
+                    "storage_quota_gb": 10,
+                    "max_concurrent_tasks": 5,
+                    "ai_monthly_token_quota": 5000000,
+                    "ai_requests_per_user_per_minute": 10
+                  },
+                  "tenant_count": 2,
+                  "updated_at": "2026-12-04T12:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "功能套餐不存在"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:plan:update_status"
+      }
     }
   },
   "components": {
@@ -586,6 +1291,45 @@
           "next_step"
         ],
         "title": "ChangePasswordResponse"
+      },
+      "CreatePlanRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 2,
+            "pattern": "^[a-z][a-z0-9_]{1,31}$",
+            "title": "Code",
+            "description": "套餐编码（2–32 位小写字母、数字、下划线，以小写字母开头，全平台唯一且创建后不可修改）"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "description": "套餐名称（1–64 字，去除首尾空白后非空）"
+          },
+          "permission_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Permission Codes",
+            "description": "套餐包含的租户类功能权限码集合（仅接受权限目录中已登记的租户类权限码）"
+          },
+          "quotas": {
+            "$ref": "#/components/schemas/PlanQuotasInput",
+            "description": "套餐资源配额（不传或省略部分字段时按默认值预填）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "name"
+        ],
+        "title": "CreatePlanRequest",
+        "description": "新建功能套餐请求体。"
       },
       "CurrentSessionResponse": {
         "properties": {
@@ -798,6 +1542,336 @@
         ],
         "title": "LoginResponse"
       },
+      "PlanDetailResponse": {
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Plan Id",
+            "description": "功能套餐编号"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "套餐编码（全平台唯一，创建后不可修改）"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "套餐名称"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PlanStatus",
+            "description": "套餐状态（enabled / disabled）"
+          },
+          "permission_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Permission Count",
+            "description": "包含的功能权限码数量"
+          },
+          "quotas": {
+            "$ref": "#/components/schemas/PlanQuotas",
+            "description": "套餐 5 项资源配额"
+          },
+          "tenant_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Tenant Count",
+            "description": "已绑定该套餐的租户数量"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "最后更新时间（UTC）"
+          },
+          "permission_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Permission Codes",
+            "description": "套餐包含的功能权限码列表（按字典序排列）"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "乐观锁版本号"
+          }
+        },
+        "type": "object",
+        "required": [
+          "plan_id",
+          "code",
+          "name",
+          "status",
+          "permission_count",
+          "quotas",
+          "tenant_count",
+          "updated_at",
+          "permission_codes",
+          "version"
+        ],
+        "title": "PlanDetailResponse",
+        "description": "功能套餐详情响应模型。"
+      },
+      "PlanListItem": {
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Plan Id",
+            "description": "功能套餐编号"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "套餐编码（全平台唯一，创建后不可修改）"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "套餐名称"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PlanStatus",
+            "description": "套餐状态（enabled / disabled）"
+          },
+          "permission_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Permission Count",
+            "description": "包含的功能权限码数量"
+          },
+          "quotas": {
+            "$ref": "#/components/schemas/PlanQuotas",
+            "description": "套餐 5 项资源配额"
+          },
+          "tenant_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Tenant Count",
+            "description": "已绑定该套餐的租户数量"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "最后更新时间（UTC）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "plan_id",
+          "code",
+          "name",
+          "status",
+          "permission_count",
+          "quotas",
+          "tenant_count",
+          "updated_at"
+        ],
+        "title": "PlanListItem",
+        "description": "功能套餐列表行响应模型。"
+      },
+      "PlanListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlanListItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前页套餐列表（按编码升序）"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "符合条件的功能套餐总数"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "当前页码（从 1 开始）"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "实际生效的每页条数（超出全站上限按上限截断）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "PlanListResponse",
+        "description": "功能套餐分页列表响应模型。"
+      },
+      "PlanPermissionOptionGroup": {
+        "properties": {
+          "module": {
+            "type": "string",
+            "title": "Module",
+            "description": "所属模块键"
+          },
+          "module_title": {
+            "type": "string",
+            "title": "Module Title",
+            "description": "所属模块中文名"
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/PlanPermissionOptionItem"
+            },
+            "type": "array",
+            "title": "Permissions",
+            "description": "该模块下的可选租户权限码列表"
+          }
+        },
+        "type": "object",
+        "required": [
+          "module",
+          "module_title",
+          "permissions"
+        ],
+        "title": "PlanPermissionOptionGroup",
+        "description": "按模块分组的可选租户权限码。"
+      },
+      "PlanPermissionOptionItem": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "权限码"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "权限中文名"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "title"
+        ],
+        "title": "PlanPermissionOptionItem",
+        "description": "单个可选租户权限码条目。"
+      },
+      "PlanQuotas": {
+        "properties": {
+          "max_users": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Max Users",
+            "description": "最大用户数上限"
+          },
+          "storage_quota_gb": {
+            "type": "integer",
+            "maximum": 10240.0,
+            "minimum": 1.0,
+            "title": "Storage Quota Gb",
+            "description": "存储空间配额（GB）"
+          },
+          "max_concurrent_tasks": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Max Concurrent Tasks",
+            "description": "最大并发任务数"
+          },
+          "ai_monthly_token_quota": {
+            "type": "integer",
+            "maximum": 10000000000.0,
+            "minimum": 0.0,
+            "title": "Ai Monthly Token Quota",
+            "description": "AI 月度 Token 配额"
+          },
+          "ai_requests_per_user_per_minute": {
+            "type": "integer",
+            "maximum": 600.0,
+            "minimum": 1.0,
+            "title": "Ai Requests Per User Per Minute",
+            "description": "单用户每分钟 AI 请求上限"
+          }
+        },
+        "type": "object",
+        "required": [
+          "max_users",
+          "storage_quota_gb",
+          "max_concurrent_tasks",
+          "ai_monthly_token_quota",
+          "ai_requests_per_user_per_minute"
+        ],
+        "title": "PlanQuotas",
+        "description": "功能套餐 5 项资源配额出参模型（全量必填）。"
+      },
+      "PlanQuotasInput": {
+        "properties": {
+          "max_users": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Max Users",
+            "description": "最大用户数上限（1–100000，默认 200）",
+            "default": 200
+          },
+          "storage_quota_gb": {
+            "type": "integer",
+            "maximum": 10240.0,
+            "minimum": 1.0,
+            "title": "Storage Quota Gb",
+            "description": "存储空间配额（GB，1–10240，默认 10）",
+            "default": 10
+          },
+          "max_concurrent_tasks": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Max Concurrent Tasks",
+            "description": "最大并发任务数（1–50，默认 5）",
+            "default": 5
+          },
+          "ai_monthly_token_quota": {
+            "type": "integer",
+            "maximum": 10000000000.0,
+            "minimum": 0.0,
+            "title": "Ai Monthly Token Quota",
+            "description": "AI 月度 Token 配额（0–10000000000，默认 5000000）",
+            "default": 5000000
+          },
+          "ai_requests_per_user_per_minute": {
+            "type": "integer",
+            "maximum": 600.0,
+            "minimum": 1.0,
+            "title": "Ai Requests Per User Per Minute",
+            "description": "单用户每分钟 AI 请求上限（1–600，默认 10）",
+            "default": 10
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PlanQuotasInput",
+        "description": "功能套餐 5 项资源配额入参模型（附 OpenAPI 默认值与范围约束，前端表单据此预填）。"
+      },
+      "PlanStatus": {
+        "type": "string",
+        "enum": [
+          "enabled",
+          "disabled"
+        ],
+        "title": "PlanStatus",
+        "description": "功能套餐状态：停用仅阻止新开通或切换选择，不影响已绑定租户。"
+      },
       "RefreshSessionResponse": {
         "properties": {
           "access_token": {
@@ -886,6 +1960,60 @@
         ],
         "title": "SessionType",
         "description": "会话类型：本切片仅含待选租户与平台管理，租户工作随第 4 切片加入。"
+      },
+      "UpdatePlanRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "description": "套餐名称（1–64 字，去除首尾空白后非空）"
+          },
+          "permission_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Permission Codes",
+            "description": "套餐包含的租户类功能权限码集合（仅接受权限目录中已登记的租户类权限码）"
+          },
+          "quotas": {
+            "$ref": "#/components/schemas/PlanQuotasInput",
+            "description": "套餐资源配额"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "当前套餐版本号（乐观锁，不匹配时返回 OBJECT_VERSION_CONFLICT）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "permission_codes",
+          "quotas",
+          "version"
+        ],
+        "title": "UpdatePlanRequest",
+        "description": "编辑功能套餐请求体（编码不可修改，需携带当前版本号进行乐观锁校验）。"
+      },
+      "UpdatePlanStatusRequest": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/PlanStatus",
+            "description": "目标套餐状态（enabled / disabled）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "UpdatePlanStatusRequest",
+        "description": "停用或启用功能套餐请求体。"
       }
     },
     "securitySchemes": {

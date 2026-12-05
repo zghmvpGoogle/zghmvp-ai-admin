@@ -5,4 +5,5 @@ export type { HTTPStatusCode4xx } from './health/health';
 export type { HTTPStatusCode5xx } from './health/health';
 export type { HTTPStatusCodes } from './health/health';
 export * from './health/health';
+export * from './plans/plans';
 export * from './session/session';
