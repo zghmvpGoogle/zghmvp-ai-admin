@@ -1,8 +1,14 @@
-"""平台管理领域的结构化返回模型。"""
+"""平台管理领域的接口入参、出参与命令结构化模型。"""
 
+from datetime import datetime
+from typing import Final
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
+
+from app.db.platform.accounts import PlatformAdminStatus
+
+DEFAULT_PLATFORM_ADMIN_PAGE_SIZE: Final[int] = 20
 
 
 class CreatedPlatformAdmin(BaseModel):
@@ -31,3 +37,63 @@ class ResetPlatformAdminPasswordResult(BaseModel):
     password_change_required: bool = Field(description="是否要求下次登录强制改密")
     revoked_session_count: int = Field(description="本次撤销的活跃会话数量")
     audit_id: UUID = Field(description="对应的平台审计记录编号")
+
+
+class ListPlatformAdminsQuery(BaseModel):
+    """平台管理员列表分页查询参数（不开放排序与筛选参数，未声明参数一律报错）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    page: int = Field(default=1, ge=1, description="页码（从 1 开始）")
+    page_size: int = Field(
+        default=DEFAULT_PLATFORM_ADMIN_PAGE_SIZE,
+        ge=1,
+        description="每页条数（默认 20，超过系统配置上限按上限截断）",
+    )
+
+
+class PlatformAdminListItem(BaseModel):
+    """平台管理员列表行（严格仅含签定字段）。"""
+
+    account_id: UUID = Field(description="平台账号编号")
+    username: str = Field(description="用户名")
+    display_name: str = Field(description="姓名")
+    email: str = Field(description="邮箱")
+    status: PlatformAdminStatus = Field(description="平台管理员状态：enabled（启用）或 disabled（禁用）")
+    last_login_at: datetime | None = Field(description="最后登录时间（从未登录时为空）")
+
+
+class PlatformAdminListResponse(BaseModel):
+    """平台管理员标准分页响应。"""
+
+    items: list[PlatformAdminListItem] = Field(description="当前页平台管理员列表（固定按用户名升序）")
+    total: int = Field(ge=0, description="平台管理员总条数")
+    page: int = Field(ge=1, description="当前页码")
+    page_size: int = Field(ge=1, description="实际生效的每页条数（超过系统配置上限时按上限截断）")
+
+
+class ResetPlatformAdminPasswordResponse(BaseModel):
+    """管理页重置平台管理员密码响应（临时密码仅本次返回）。"""
+
+    temporary_password: str = Field(description="一次性临时密码（仅本次返回，下次登录必须修改）")
+
+
+class UpdatePlatformAdminStatusRequest(BaseModel):
+    """启用或禁用平台管理员请求体。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: PlatformAdminStatus = Field(description="目标平台管理员状态：enabled（启用）或 disabled（禁用）")
+
+
+__all__ = [
+    "DEFAULT_PLATFORM_ADMIN_PAGE_SIZE",
+    "CreatedPlatformAdmin",
+    "ListPlatformAdminsQuery",
+    "PlatformAdminListItem",
+    "PlatformAdminListResponse",
+    "PlatformAdminStatus",
+    "ResetPlatformAdminPasswordResponse",
+    "ResetPlatformAdminPasswordResult",
+    "UpdatePlatformAdminStatusRequest",
+]

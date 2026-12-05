@@ -5,11 +5,13 @@ import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { z } from 'zod'
 
-import { ErrorCode } from '@/api/generated/model'
+import { ErrorCode, type ListPlansParams } from '@/api/generated/model'
 import { errorHandlers, handlers, namedResponseExamples, responseExamples } from '@/api/generated/msw/handlers'
 import { getHealth } from '@/api/generated/react-query/health/health'
+import { createPlan, listPlanPermissionOptions } from '@/api/generated/react-query/plans/plans'
 import { login, refreshSession } from '@/api/generated/react-query/session/session'
 import type { OperationContract } from '@/api/generated/response-schemas'
+import { ListPlansQueryParams } from '@/api/generated/zod/plans/plans.zod'
 import { ChangePassword200Response, Login200Response } from '@/api/generated/zod/session/session.zod'
 import { ApiError, apiFetch, ContractError, createApiFetch } from '@/lib/api-client'
 import { buildContractFiles, type OpenApiDocument } from '@/lib/contract-codegen'
@@ -446,5 +448,36 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
       },
     }
     expect(() => buildContractFiles(missingValueDoc)).toThrow('缺少内联 value')
+  })
+
+  test('plans 契约与默认 MSW：listPlans.status 仅接受枚举不接受 null，权限选项样例为 []，新建样例 tenant_count 为 0', async () => {
+    // 1) 编译期类型校验：ListPlansParams.status 仅允许 PlanStatus | undefined，禁止 null
+    const validParams: ListPlansParams = { page: 1, page_size: 20, status: 'enabled' }
+    const omittedStatusParams: ListPlansParams = { page: 1 }
+    // @ts-expect-error status 不允许为 null，避免前端发出 ?status=null 触发后端 422
+    const invalidNullParams: ListPlansParams = { status: null }
+    expect(validParams.status).toBe('enabled')
+    expect(omittedStatusParams.status).toBeUndefined()
+    expect(invalidNullParams).toBeDefined()
+
+    // 2) 生成的 Zod 查询参数校验同样拒绝 null
+    expect(ListPlansQueryParams.safeParse({ status: 'enabled' }).success).toBe(true)
+    expect(ListPlansQueryParams.safeParse({ status: 'disabled' }).success).toBe(true)
+    expect(ListPlansQueryParams.safeParse({}).success).toBe(true)
+    expect(ListPlansQueryParams.safeParse({ status: null }).success).toBe(false)
+
+    // 3) 默认 MSW 处理器：listPlanPermissionOptions 返回真实空目录 []，createPlan 返回 201 且 tenant_count=0
+    const permOptions = await listPlanPermissionOptions()
+    expect(permOptions.status).toBe(200)
+    expect(permOptions.data).toEqual([])
+    expect(responseExamples.listPlanPermissionOptions['200']).toEqual([])
+
+    const created = await createPlan({ code: 'basic', name: '基础套餐' })
+    expect(created.status).toBe(201)
+    if (created.status !== 201) {
+      throw new Error(`期望 201 响应，实际收到 ${String(created.status)}`)
+    }
+    expect(created.data.tenant_count).toBe(0)
+    expect(responseExamples.createPlan['201'].tenant_count).toBe(0)
   })
 })

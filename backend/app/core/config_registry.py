@@ -11,6 +11,9 @@ PASSWORD_MAX_LENGTH_KEY = "security.password_max_length"
 PASSWORD_MIN_CHAR_CLASSES_KEY = "security.password_min_char_classes"
 PASSWORD_FORBID_USERNAME_KEY = "security.password_forbid_username"
 PASSWORD_FORBID_SAME_AS_CURRENT_KEY = "security.password_forbid_same_as_current"
+LOGIN_MAX_FAILURES_KEY = "security.login_max_failures"
+LOGIN_FAILURE_WINDOW_SECONDS_KEY = "security.login_failure_window_seconds"
+LOGIN_LOCKOUT_SECONDS_KEY = "security.login_lockout_seconds"
 SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY = "session.access_token_ttl_seconds"
 SESSION_IDLE_TIMEOUT_SECONDS_KEY = "session.idle_timeout_seconds"
 SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY = "session.absolute_timeout_seconds"
@@ -20,6 +23,9 @@ WORKER_CONCURRENCY_KEY = "tasks.worker_concurrency"
 OUTBOX_RELAY_INTERVAL_SECONDS_KEY = "tasks.outbox_relay_interval_seconds"
 OUTBOX_RELAY_BATCH_SIZE_KEY = "tasks.outbox_relay_batch_size"
 
+DEFAULT_LOGIN_MAX_FAILURES = 5
+DEFAULT_LOGIN_FAILURE_WINDOW_SECONDS = 900
+DEFAULT_LOGIN_LOCKOUT_SECONDS = 900
 DEFAULT_TENANT_POOL_SIZE = 3
 DEFAULT_TENANT_POOL_MAX_OVERFLOW = 2
 DEFAULT_OUTBOX_RELAY_INTERVAL_SECONDS = 5
@@ -105,7 +111,7 @@ class ConfigRegistry:
 
 CONFIG_REGISTRY = ConfigRegistry()
 
-# 系统参数默认声明（分页上限 + Q7 密码策略与会话超时规则 + 租户连接池 + 平台队列并发；其余参数随所属工单逐步登记）
+# 系统参数默认声明（分页上限 + Q7 密码策略/登录锁定/会话超时 + 租户连接池 + 平台队列并发；其余参数随所属工单逐步登记）
 for _default_declaration in (
     ConfigDeclaration(
         name=PAGE_SIZE_MAX_KEY,
@@ -160,6 +166,33 @@ for _default_declaration in (
         allow_tenant_override=False,
         sensitive=False,
         stricter_direction=StricterDirection.NONE,
+    ),
+    ConfigDeclaration(
+        name=LOGIN_MAX_FAILURES_KEY,
+        description="登录连续失败锁定阈值（次，默认 5 次，租户覆盖只可调小不可调大）",
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_LOGIN_MAX_FAILURES,
+        allow_tenant_override=True,
+        sensitive=False,
+        stricter_direction=StricterDirection.LOWER,
+    ),
+    ConfigDeclaration(
+        name=LOGIN_FAILURE_WINDOW_SECONDS_KEY,
+        description="登录连续失败统计窗口（秒，默认 15 分钟，超窗重置计数，租户覆盖只可调长不可调短）",
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_LOGIN_FAILURE_WINDOW_SECONDS,
+        allow_tenant_override=True,
+        sensitive=False,
+        stricter_direction=StricterDirection.HIGHER,
+    ),
+    ConfigDeclaration(
+        name=LOGIN_LOCKOUT_SECONDS_KEY,
+        description="登录连续失败锁定时长（秒，默认 15 分钟，租户覆盖只可调长不可调短）",
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_LOGIN_LOCKOUT_SECONDS,
+        allow_tenant_override=True,
+        sensitive=False,
+        stricter_direction=StricterDirection.HIGHER,
     ),
     ConfigDeclaration(
         name=SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY,

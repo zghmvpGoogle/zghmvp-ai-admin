@@ -1,7 +1,7 @@
 // 由 scripts/gen-msw.ts 从 backend/openapi.json 生成，禁止手改
 import type { ZodType } from 'zod'
 
-import { ChangePassword200Response, EnterPlatform200Response, GetCurrentSession200Response, GetHealth200Response, Login200Response, RefreshSession200Response } from './zod/index.zod'
+import { ChangePassword200Response, CreatePlan201Response, EnterPlatform200Response, GetCurrentSession200Response, GetHealth200Response, GetPlan200Response, ListPlanPermissionOptions200Response, ListPlans200Response, ListPlatformAdmins200Response, Login200Response, RefreshSession200Response, ResetPlatformAdminPassword200Response, UpdatePlan200Response, UpdatePlanStatus200Response, UpdatePlatformAdminStatus200Response } from './zod/index.zod'
 
 export type SuccessContract = 'no-content' | ZodType
 
@@ -14,6 +14,16 @@ export interface OperationContract {
 }
 
 export const operationContracts: readonly OperationContract[] = [
+  { operationId: "listPlanPermissionOptions", method: "GET", pathTemplate: "/api/v1/platform/plans/permission-options", pattern: /^\/api\/v1\/platform\/plans\/permission-options$/, statuses: { 200: ListPlanPermissionOptions200Response } },
+  { operationId: "forcePlatformAdminLogout", method: "POST", pathTemplate: "/api/v1/platform/admins/{account_id}/force-logout", pattern: /^\/api\/v1\/platform\/admins\/[^/]+\/force-logout$/, statuses: { 204: 'no-content' } },
+  { operationId: "resetPlatformAdminPassword", method: "POST", pathTemplate: "/api/v1/platform/admins/{account_id}/reset-password", pattern: /^\/api\/v1\/platform\/admins\/[^/]+\/reset-password$/, statuses: { 200: ResetPlatformAdminPassword200Response } },
+  { operationId: "updatePlatformAdminStatus", method: "PUT", pathTemplate: "/api/v1/platform/admins/{account_id}/status", pattern: /^\/api\/v1\/platform\/admins\/[^/]+\/status$/, statuses: { 200: UpdatePlatformAdminStatus200Response } },
+  { operationId: "updatePlanStatus", method: "PUT", pathTemplate: "/api/v1/platform/plans/{plan_id}/status", pattern: /^\/api\/v1\/platform\/plans\/[^/]+\/status$/, statuses: { 200: UpdatePlanStatus200Response } },
+  { operationId: "getPlan", method: "GET", pathTemplate: "/api/v1/platform/plans/{plan_id}", pattern: /^\/api\/v1\/platform\/plans\/[^/]+$/, statuses: { 200: GetPlan200Response } },
+  { operationId: "updatePlan", method: "PUT", pathTemplate: "/api/v1/platform/plans/{plan_id}", pattern: /^\/api\/v1\/platform\/plans\/[^/]+$/, statuses: { 200: UpdatePlan200Response } },
+  { operationId: "listPlatformAdmins", method: "GET", pathTemplate: "/api/v1/platform/admins", pattern: /^\/api\/v1\/platform\/admins$/, statuses: { 200: ListPlatformAdmins200Response } },
+  { operationId: "listPlans", method: "GET", pathTemplate: "/api/v1/platform/plans", pattern: /^\/api\/v1\/platform\/plans$/, statuses: { 200: ListPlans200Response } },
+  { operationId: "createPlan", method: "POST", pathTemplate: "/api/v1/platform/plans", pattern: /^\/api\/v1\/platform\/plans$/, statuses: { 201: CreatePlan201Response } },
   { operationId: "login", method: "POST", pathTemplate: "/api/v1/session/login", pattern: /^\/api\/v1\/session\/login$/, statuses: { 200: Login200Response } },
   { operationId: "logout", method: "POST", pathTemplate: "/api/v1/session/logout", pattern: /^\/api\/v1\/session\/logout$/, statuses: { 204: 'no-content' } },
   { operationId: "getCurrentSession", method: "GET", pathTemplate: "/api/v1/session/me", pattern: /^\/api\/v1\/session\/me$/, statuses: { 200: GetCurrentSession200Response } },

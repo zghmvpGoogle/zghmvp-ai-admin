@@ -15,7 +15,11 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.auth.permissions import authorize_platform_permission, resolve_platform_subject
+from app.auth.permissions import (
+    authorize_platform_permission,
+    is_available_platform_admin,
+    resolve_platform_subject,
+)
 from app.auth.routes import PASSWORD_CHANGE_ALLOWED_OPERATIONS, RouteCategory, parse_route_policy
 from app.core.errors import AppError, ErrorCode
 from app.core.settings import Settings
@@ -30,7 +34,6 @@ from app.db.platform.accounts import (
     PlatformAccount,
     PlatformAccountStatus,
     PlatformAdmin,
-    PlatformAdminStatus,
 )
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
 
@@ -169,10 +172,10 @@ async def enforce_route_policy(
     if policy.category is RouteCategory.PLATFORM:
         if server_session.session_type is not SessionType.PLATFORM:
             raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先进入平台管理工作区")
-        is_active_platform_admin = platform_admin is not None and platform_admin.status is PlatformAdminStatus.ENABLED
-        if not is_active_platform_admin:
+        if not is_available_platform_admin(account, platform_admin):
             raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "平台管理员身份已失效，请重新登录")
-        assert policy.permission is not None
+        if policy.permission is None:
+            raise RuntimeError("platform 类路由缺少有效权限码")
         subject = resolve_platform_subject(account.id, is_active_platform_admin=True)
         authorize_platform_permission(subject, policy.permission)
 

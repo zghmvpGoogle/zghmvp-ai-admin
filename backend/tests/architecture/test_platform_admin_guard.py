@@ -1,0 +1,127 @@
+"""架构守卫：禁止在 app/auth/permissions.py 之外直接对 PlatformAdminStatus.ENABLED 做比较判定。"""
+
+import ast
+from pathlib import Path
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+_ALLOWED_MODULES: frozenset[str] = frozenset({"app.auth.permissions"})
+_PLATFORM_ADMIN_STATUS_NAME = "PlatformAdminStatus"
+_PLATFORM_ADMIN_ENABLED_ATTR = "ENABLED"
+
+
+def _module_name_for_file(package_root: Path, package: str, file_path: Path) -> str:
+    rel = file_path.relative_to(package_root)
+    if file_path.name == "__init__.py":
+        parts = rel.parts[:-1]
+        return ".".join((package, *parts))
+    return ".".join((package, *rel.with_suffix("").parts))
+
+
+def _collect_status_aliases(tree: ast.AST) -> tuple[set[str], set[str]]:
+    """收集当前模块内 PlatformAdminStatus 类名别名及模块别名（如 accounts.PlatformAdminStatus）。"""
+    class_aliases: set[str] = {_PLATFORM_ADMIN_STATUS_NAME}
+    module_aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name == _PLATFORM_ADMIN_STATUS_NAME:
+                    class_aliases.add(alias.asname or alias.name)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.endswith(".accounts") or alias.name.endswith(".schemas"):
+                    module_aliases.add(alias.asname or alias.name)
+    return class_aliases, module_aliases
+
+
+def _is_enabled_enum_reference(
+    node: ast.AST,
+    *,
+    class_aliases: set[str],
+    module_aliases: set[str],
+) -> bool:
+    if isinstance(node, ast.Attribute) and node.attr == _PLATFORM_ADMIN_ENABLED_ATTR:
+        base = node.value
+        if isinstance(base, ast.Name) and base.id in class_aliases:
+            return True
+        if isinstance(base, ast.Attribute) and base.attr == _PLATFORM_ADMIN_STATUS_NAME:
+            if isinstance(base.value, ast.Name) and base.value.id in module_aliases:
+                return True
+            return True
+    if isinstance(node, ast.Tuple | ast.List | ast.Set):
+        return any(
+            _is_enabled_enum_reference(elt, class_aliases=class_aliases, module_aliases=module_aliases)
+            for elt in node.elts
+        )
+    return False
+
+
+def platform_admin_enabled_comparison_violations(package_root: Path, package: str = "app") -> list[str]:
+    """扫描包内全部 Python 文件，拦截 app.auth.permissions 之外对 PlatformAdminStatus.ENABLED 的比较判定。"""
+    violations: list[str] = []
+    for file_path in sorted(package_root.rglob("*.py")):
+        module_name = _module_name_for_file(package_root, package, file_path)
+        if module_name in _ALLOWED_MODULES:
+            continue
+        tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+        class_aliases, module_aliases = _collect_status_aliases(tree)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Compare):
+                continue
+            operands = (node.left, *node.comparators)
+            if any(
+                _is_enabled_enum_reference(operand, class_aliases=class_aliases, module_aliases=module_aliases)
+                for operand in operands
+            ):
+                violations.append(
+                    f"[R-PlatformAdmin] {module_name}:{node.lineno} 禁止在 app.auth.permissions 之外"
+                    "直接比较 PlatformAdminStatus.ENABLED，请统一调用 is_available_platform_admin(account, admin)"
+                )
+    return violations
+
+
+def test_only_auth_permissions_compares_platform_admin_status_enabled() -> None:
+    assert platform_admin_enabled_comparison_violations(BACKEND_DIR / "app", "app") == []
+
+
+def test_platform_admin_guard_allows_permissions_and_assignments_and_catches_comparisons(tmp_path: Path) -> None:
+    app_root = tmp_path / "app"
+    files = {
+        "__init__.py": "",
+        "auth/__init__.py": "",
+        "auth/permissions.py": (
+            "from app.db.platform.accounts import PlatformAdminStatus\n"
+            "def is_available_platform_admin(account, admin):\n"
+            "    return admin is not None and admin.status is PlatformAdminStatus.ENABLED\n"
+        ),
+        "modules/__init__.py": "",
+        "modules/platform/__init__.py": "",
+        "modules/platform/service.py": (
+            "from app.db.platform.accounts import PlatformAdminStatus\n"
+            "def enable(admin):\n"
+            "    admin.status = PlatformAdminStatus.ENABLED\n"
+            "    return {'status': PlatformAdminStatus.ENABLED}\n"
+        ),
+        "modules/session/__init__.py": "",
+        "modules/session/service.py": (
+            "from app.db.platform.accounts import PlatformAdminStatus\n"
+            "from app.db.platform.accounts import PlatformAdminStatus as AdminSt\n"
+            "def bad_checks(admin):\n"
+            "    a = admin.status is PlatformAdminStatus.ENABLED\n"
+            "    b = admin.status is not PlatformAdminStatus.ENABLED\n"
+            "    c = admin.status == PlatformAdminStatus.ENABLED\n"
+            "    d = PlatformAdminStatus.ENABLED != admin.status\n"
+            "    e = admin.status == AdminSt.ENABLED\n"
+            "    f = admin.status in {PlatformAdminStatus.ENABLED}\n"
+            "    return a, b, c, d, e, f\n"
+        ),
+    }
+    for rel, content in files.items():
+        target = app_root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+    violations = platform_admin_enabled_comparison_violations(app_root, "app")
+    assert len(violations) == 6
+    assert all(item.startswith("[R-PlatformAdmin] app.modules.session.service:") for item in violations)
+    assert not any(item.startswith("[R-PlatformAdmin] app.auth.permissions:") for item in violations)
+    assert not any(item.startswith("[R-PlatformAdmin] app.modules.platform.service:") for item in violations)
