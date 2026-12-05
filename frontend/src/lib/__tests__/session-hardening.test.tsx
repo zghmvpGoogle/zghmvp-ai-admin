@@ -1202,7 +1202,7 @@ describe('发现 #5：根路由统一单飞初始化与瞬时故障 Fail-Fast', 
     try {
       await routerPlatform.load()
       expect(refreshCalls).toBe(1)
-      expect(routerPlatform.state.location.pathname).toBe('/platform')
+      expect(routerPlatform.state.location.pathname).toBe('/platform/admins')
     } finally {
       managerPlatform.dispose()
     }
@@ -1490,7 +1490,7 @@ describe('发现 #9：生产根装配可见 PERMISSION_DENIED 提示与 /me 失�
 
     try {
       render(<RouterProvider router={router} />)
-      expect(await screen.findByText('平台管理工作区')).toBeInTheDocument()
+      expect(await screen.findByRole('navigation', { name: '平台管理导航' })).toBeInTheDocument()
       expect(meCalls).toBe(1)
 
       await act(async () => {

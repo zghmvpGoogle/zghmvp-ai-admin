@@ -157,8 +157,8 @@ describe('_platform 路由守卫骨架', () => {
       })
 
       render(<RouterProvider router={router} />)
-      expect(await screen.findByText('平台管理工作区')).toBeInTheDocument()
-      expect(router.state.location.pathname).toBe('/platform')
+      expect(await screen.findByRole('navigation', { name: '平台管理导航' })).toBeInTheDocument()
+      expect(router.state.location.pathname).toBe('/platform/admins')
     } finally {
       manager.dispose()
     }

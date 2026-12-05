@@ -15,6 +15,7 @@ import { Route as PublicIndexRouteImport } from './routes/_public/index'
 import { Route as PublicChangePasswordRouteImport } from './routes/_public/change-password'
 import { Route as PublicLoginRouteImport } from './routes/_public/login'
 import { Route as PlatformPlatformIndexRouteImport } from './routes/_platform/platform/index'
+import { Route as PlatformPlatformAdminsRouteImport } from './routes/_platform/platform/admins'
 
 const PlatformRouteRoute = PlatformRouteRouteImport.update({
   id: '/_platform',
@@ -44,17 +45,24 @@ const PlatformPlatformIndexRoute = PlatformPlatformIndexRouteImport.update({
   path: '/platform/',
   getParentRoute: () => PlatformRouteRoute,
 } as any)
+const PlatformPlatformAdminsRoute = PlatformPlatformAdminsRouteImport.update({
+  id: '/platform/admins',
+  path: '/platform/admins',
+  getParentRoute: () => PlatformRouteRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof PublicIndexRoute
   '/change-password': typeof PublicChangePasswordRoute
   '/login': typeof PublicLoginRoute
+  '/platform/admins': typeof PlatformPlatformAdminsRoute
   '/platform/': typeof PlatformPlatformIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof PublicIndexRoute
   '/change-password': typeof PublicChangePasswordRoute
   '/login': typeof PublicLoginRoute
+  '/platform/admins': typeof PlatformPlatformAdminsRoute
   '/platform': typeof PlatformPlatformIndexRoute
 }
 export interface FileRoutesById {
@@ -64,13 +72,15 @@ export interface FileRoutesById {
   '/_public/change-password': typeof PublicChangePasswordRoute
   '/_public/login': typeof PublicLoginRoute
   '/_public/': typeof PublicIndexRoute
+  '/_platform/platform/admins': typeof PlatformPlatformAdminsRoute
   '/_platform/platform/': typeof PlatformPlatformIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/change-password' | '/login' | '/platform/'
+  fullPaths:
+    '/' | '/change-password' | '/login' | '/platform/admins' | '/platform/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/change-password' | '/login' | '/platform'
+  to: '/' | '/change-password' | '/login' | '/platform/admins' | '/platform'
   id:
     | '__root__'
     | '/_platform'
@@ -78,6 +88,7 @@ export interface FileRouteTypes {
     | '/_public/change-password'
     | '/_public/login'
     | '/_public/'
+    | '/_platform/platform/admins'
     | '/_platform/platform/'
   fileRoutesById: FileRoutesById
 }
@@ -130,14 +141,23 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlatformPlatformIndexRouteImport
       parentRoute: typeof PlatformRouteRoute
     }
+    '/_platform/platform/admins': {
+      id: '/_platform/platform/admins'
+      path: '/platform/admins'
+      fullPath: '/platform/admins'
+      preLoaderRoute: typeof PlatformPlatformAdminsRouteImport
+      parentRoute: typeof PlatformRouteRoute
+    }
   }
 }
 
 interface PlatformRouteRouteChildren {
+  PlatformPlatformAdminsRoute: typeof PlatformPlatformAdminsRoute
   PlatformPlatformIndexRoute: typeof PlatformPlatformIndexRoute
 }
 
 const PlatformRouteRouteChildren: PlatformRouteRouteChildren = {
+  PlatformPlatformAdminsRoute: PlatformPlatformAdminsRoute,
   PlatformPlatformIndexRoute: PlatformPlatformIndexRoute,
 }
 

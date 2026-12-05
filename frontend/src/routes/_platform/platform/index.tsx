@@ -1,5 +1,17 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
+
+import { DEFAULT_PLATFORM_ADMINS_PAGE, DEFAULT_PLATFORM_ADMINS_PAGE_SIZE } from '@/features/platform'
 
 export const Route = createFileRoute('/_platform/platform/')({
-  component: () => <main className="min-h-screen bg-background p-6 text-foreground">平台管理工作区</main>,
+  beforeLoad: () => {
+    redirect({
+      to: '/platform/admins',
+      search: {
+        page: DEFAULT_PLATFORM_ADMINS_PAGE,
+        page_size: DEFAULT_PLATFORM_ADMINS_PAGE_SIZE,
+      },
+      replace: true,
+      throw: true,
+    })
+  },
 })
