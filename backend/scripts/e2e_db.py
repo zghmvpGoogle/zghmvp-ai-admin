@@ -456,6 +456,31 @@ def _drop_registered_tenant_databases_for_platform(
     return dropped_tenants
 
 
+def _drop_run_conflict_databases(
+    admin_url: URL,
+    *,
+    run_id: str,
+    include_probes: bool,
+) -> list[str]:
+    """按库名咨询锁逐一核验并优先删除归属本轮 run_id（可选含 probe）的冲突库，绝不触碰真实租户库。"""
+    conflict_candidates = _list_lingering_conflict_databases(
+        admin_url,
+        run_id=run_id,
+        include_probes=include_probes,
+    )
+    return [
+        conflict_db
+        for conflict_db in conflict_candidates
+        if _drop_verified_conflict_database(
+            admin_url,
+            db_name=conflict_db,
+            expected_run_id=run_id,
+            include_probes=include_probes,
+            raise_on_mismatch=False,
+        )
+    ]
+
+
 def _drop_temp_platform_database_with_details(
     admin_url: URL,
     *,
@@ -470,9 +495,15 @@ def _drop_temp_platform_database_with_details(
         if not exists:
             return False, []
         _verify_database_ownership(db_name=clean_db, comment=comment, expected_run_id=clean_run_id)
+        # R2-B2：先清理归属本轮 run_id 的预置冲突库，避免场景 2 中断时因登记失败租户与冲突库同名而阻断平台库清理
+        dropped_conflicts = _drop_run_conflict_databases(
+            admin_url,
+            run_id=clean_run_id,
+            include_probes=False,
+        )
         dropped_tenants = _drop_registered_tenant_databases_for_platform(admin_conn, admin_url, platform_db=clean_db)
         drop_database_force(admin_conn, clean_db)
-        return True, dropped_tenants
+        return True, [*dropped_conflicts, *dropped_tenants]
 
 
 def drop_temp_platform_database(
@@ -533,8 +564,9 @@ def create_conflict_tenant_database(
                 with admin_conn.cursor() as cur:
                     cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
                     created = True
-                set_database_comment(admin_conn, db_name, marker_comment)
+                # R2-B1：建库成功后立即在咨询锁内记录物理库 OID，即使后续写注释或建表失败也能按 OID 精确自清零残库
                 created_oid, _ = _lookup_database_oid_and_comment(admin_conn, db_name)
+                set_database_comment(admin_conn, db_name, marker_comment)
                 if deferred_signum is not None:
                     raise TerminationSignalError(deferred_signum)
 
@@ -572,9 +604,10 @@ def create_conflict_tenant_database(
                         cur_comment = lookup_database_comment(admin_conn, db_name)
                         if (
                             cur_oid is not None
-                            and (created_oid is None or cur_oid == created_oid)
-                            and cur_comment == marker_comment
-                            and not cur_comment.startswith(TENANT_IDENTITY_COMMENT_PREFIX)
+                            and created_oid is not None
+                            and cur_oid == created_oid
+                            and not (cur_comment or "").startswith(TENANT_IDENTITY_COMMENT_PREFIX)
+                            and (cur_comment is None or cur_comment == marker_comment)
                         ):
                             drop_database_force(admin_conn, db_name)
                     finally:
@@ -943,45 +976,32 @@ def cleanup_run_databases(
     run_id: str,
     prefix: str = DEFAULT_E2E_PREFIX,
 ) -> list[str]:
-    """按 run_id 及其 probe 命名空间兜底清理本轮已打归属标记的临时平台库、其登记租户库与冲突库。
+    """按 run_id 及其 probe 命名空间兜底清理本轮已打归属标记的冲突库、临时平台库及其登记租户库。
 
-    - 删除平台库前必须成功读取其登记租户并核验每个物理租户库标记；读取失败或标记不符立即中止并保留平台库；
-    - 删除候选冲突库时逐库获取 postgres 同名咨询锁并在当前物理库复核冲突库归属标记，绝不误删真实租户库或无标记库。
+    - 先逐库获取 postgres 同名咨询锁核验并删除本轮冲突库（绝不触碰携带 zghmvp-tenant: 的真实租户库）；
+    - 再读取并核验每个临时平台库登记的物理租户库标记后级联删除；读取失败或标记不符立即中止并保留平台库。
     """
     clean_run_id = validate_run_id(run_id)
+    dropped = _drop_run_conflict_databases(
+        admin_url,
+        run_id=clean_run_id,
+        include_probes=True,
+    )
     targets = _list_owned_e2e_database_markers(
         admin_url,
         prefix=prefix,
         run_id=clean_run_id,
         include_probes=True,
     )
-    dropped: list[str] = []
     for marker in targets:
-        platform_dropped, dropped_tenants = _drop_temp_platform_database_with_details(
+        platform_dropped, dropped_children = _drop_temp_platform_database_with_details(
             admin_url,
             db_name=marker.database,
             expected_run_id=marker.run_id,
         )
-        dropped.extend(dropped_tenants)
+        dropped.extend(dropped_children)
         if platform_dropped:
             dropped.append(marker.database)
-
-    conflict_candidates = _list_lingering_conflict_databases(
-        admin_url,
-        run_id=clean_run_id,
-        include_probes=True,
-    )
-    dropped.extend(
-        conflict_db
-        for conflict_db in conflict_candidates
-        if _drop_verified_conflict_database(
-            admin_url,
-            db_name=conflict_db,
-            expected_run_id=clean_run_id,
-            include_probes=True,
-            raise_on_mismatch=False,
-        )
-    )
     return dropped
 
 
@@ -1196,6 +1216,9 @@ def main(
         return 128 + exc.signum
     except E2EDbError as exc:
         err.write(f"错误：{exc}\n")
+        return 1
+    except psycopg.Error as exc:
+        err.write(f"错误：数据库操作失败（{type(exc).__name__}）\n")
         return 1
 
 

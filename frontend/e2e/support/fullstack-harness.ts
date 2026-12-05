@@ -22,6 +22,7 @@ const HEALTH_POLL_INTERVAL_MS = 150
 const PROCESS_STOP_TIMEOUT_MS = 5_000
 const PROCESS_POLL_INTERVAL_MS = 50
 const SIGKILL_WAIT_TIMEOUT_MS = 1_500
+const HELPER_CLOSE_GRACE_MS = 200
 
 export interface CreatePlatformAdminInput {
   username: string
@@ -64,6 +65,7 @@ export interface PlatformAccountInspection {
 export interface ProcessGroupControlOps {
   isAlive?: (pgid: number | null | undefined) => boolean
   sendSignal?: (pgid: number, signal: NodeJS.Signals) => void
+  graceTimeoutMs?: number
   sigkillWaitTimeoutMs?: number
 }
 
@@ -98,6 +100,8 @@ export interface FullstackEnv {
   inspectPlatformAccount: (username: string) => Promise<PlatformAccountInspection>
   installStep5FailureTrigger: (tenantCode: string) => Promise<void>
   removeStep5FailureTrigger: () => Promise<void>
+  /** 仅用于进程组清理韧性回归测试：经同一受追踪辅助进程组通道运行内联 Node 脚本。 */
+  runTrackedHelperScript: (nodeScript: string) => Promise<CommandOutput>
   stop: () => Promise<void>
 }
 
@@ -179,33 +183,59 @@ function allocateFreePort(host: string): Promise<number> {
 function runCommand(
   command: string,
   args: readonly string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; detached?: boolean; onSpawn?: (child: ChildProcess) => void },
+  options: {
+    cwd: string
+    env: NodeJS.ProcessEnv
+    detached?: boolean
+    onSpawn?: (child: ChildProcess, forceDetach: (reason: Error) => void) => void
+  },
 ): Promise<CommandOutput> {
   return new Promise((resolveOutput, rejectOutput) => {
+    let settled = false
     const child = spawn(command, args, {
       cwd: options.cwd,
       env: options.env,
       detached: options.detached ?? false,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
-    options.onSpawn?.(child)
+
+    const forceDetach = (reason: Error): void => {
+      child.stdout.destroy()
+      child.stderr.destroy()
+      child.unref()
+      if (!settled) {
+        settled = true
+        rejectOutput(reason)
+      }
+    }
+    options.onSpawn?.(child, forceDetach)
 
     const stdoutChunks: Buffer[] = []
     const stderrChunks: Buffer[] = []
 
+    child.stdout.on('error', () => {})
+    child.stderr.on('error', () => {})
     child.stdout.on('data', (chunk: Buffer) => {
       stdoutChunks.push(chunk)
     })
     child.stderr.on('data', (chunk: Buffer) => {
       stderrChunks.push(chunk)
     })
-    child.once('error', rejectOutput)
+    child.once('error', (err) => {
+      if (!settled) {
+        settled = true
+        rejectOutput(err)
+      }
+    })
     child.once('close', (code) => {
-      resolveOutput({
-        exitCode: code ?? 1,
-        stdout: Buffer.concat(stdoutChunks).toString('utf8'),
-        stderr: Buffer.concat(stderrChunks).toString('utf8'),
-      })
+      if (!settled) {
+        settled = true
+        resolveOutput({
+          exitCode: code ?? 1,
+          stdout: Buffer.concat(stdoutChunks).toString('utf8'),
+          stderr: Buffer.concat(stderrChunks).toString('utf8'),
+        })
+      }
     })
   })
 }
@@ -285,6 +315,7 @@ export async function stopProcessGroup(
 ): Promise<void> {
   const checkAlive = ops?.isAlive ?? isProcessGroupAlive
   const sendSig = ops?.sendSignal ?? signalProcessGroup
+  const effectiveGraceMs = ops?.graceTimeoutMs ?? graceTimeoutMs
   const killWaitMs = ops?.sigkillWaitTimeoutMs ?? SIGKILL_WAIT_TIMEOUT_MS
 
   if (pgid === null || pgid === undefined || pgid <= 0 || !checkAlive(pgid)) {
@@ -292,7 +323,7 @@ export async function stopProcessGroup(
   }
 
   sendSig(pgid, 'SIGTERM')
-  const graceDeadline = Date.now() + graceTimeoutMs
+  const graceDeadline = Date.now() + effectiveGraceMs
   while (Date.now() < graceDeadline) {
     if (!checkAlive(pgid)) {
       return
@@ -325,27 +356,36 @@ function isProcessGroupAliveSync(pgid: number | null | undefined): boolean {
   if (!isProcessGroupAlive(pgid)) {
     return false
   }
-  // 同步清理期间当前 Node 事件循环被阻塞、尚未调用 waitpid 回收直系子进程僵尸（Z 态）时，
-  // kill(-pgid, 0) 仍返回 0；通过 ps 核对进程组内是否仍存在任何非 Z 态存活进程。
-  const psRes = spawnSync('ps', ['-ax', '-o', 'pgid=,stat='], { encoding: 'utf8' })
+  // 同步清理期间当前 Node 事件循环被阻塞、尚未调用 waitpid 回收直系组长僵尸（Z 态）时，
+  // kill(-pgid, 0) 仍返回 0；通过 ps 核对进程组内是否仍有非 Z 态存活进程，仅确见僵尸且零存活成员时视为已退出。
+  const psRes = spawnSync('ps', ['-ax', '-o', 'pid=,pgid=,stat='], { encoding: 'utf8' })
   if (psRes.status !== 0) {
     return true
   }
+  let sawZombieInGroup = false
   for (const rawLine of psRes.stdout.split(/\r?\n/)) {
     const parts = rawLine.trim().split(/\s+/)
-    if (parts.length < 2) {
+    if (parts.length < 3) {
       continue
     }
-    const linePgid = Number.parseInt(parts[0] ?? '', 10)
-    const stat = parts[1] ?? ''
-    if (linePgid === pgid && !stat.startsWith('Z')) {
+    const linePgid = Number.parseInt(parts[1] ?? '', 10)
+    const stat = parts[2] ?? ''
+    if (linePgid !== pgid) {
+      continue
+    }
+    if (stat.startsWith('Z')) {
+      sawZombieInGroup = true
+    } else {
       return true
     }
   }
-  return false
+  if (sawZombieInGroup) {
+    return false
+  }
+  return isProcessGroupAlive(pgid)
 }
 
-/** 同步优雅终止整个进程组（供信号/退出紧急清理路径使用：先 SIGTERM 限时等待，超时再 SIGKILL 并校验返回 ESRCH）。 */
+/** 同步优雅终止整个进程组（供信号/退出紧急清理路径使用：无视组长 exitCode 始终对 -pgid 发信号并核验零非僵尸残留）。 */
 export function stopProcessGroupSync(
   pgid: number | null | undefined,
   graceTimeoutMs: number = PROCESS_STOP_TIMEOUT_MS,
@@ -353,6 +393,7 @@ export function stopProcessGroupSync(
 ): void {
   const checkAlive = ops?.isAlive ?? isProcessGroupAliveSync
   const sendSig = ops?.sendSignal ?? signalProcessGroup
+  const effectiveGraceMs = ops?.graceTimeoutMs ?? graceTimeoutMs
   const killWaitMs = ops?.sigkillWaitTimeoutMs ?? SIGKILL_WAIT_TIMEOUT_MS
 
   if (pgid === null || pgid === undefined || pgid <= 0 || !checkAlive(pgid)) {
@@ -360,7 +401,7 @@ export function stopProcessGroupSync(
   }
 
   sendSig(pgid, 'SIGTERM')
-  const graceDeadline = Date.now() + graceTimeoutMs
+  const graceDeadline = Date.now() + effectiveGraceMs
   while (Date.now() < graceDeadline) {
     if (!checkAlive(pgid)) {
       return
@@ -558,11 +599,17 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
   const processOps = options?.processOps
   const checkGroupAlive = processOps?.isAlive ?? isProcessGroupAlive
 
+  interface TrackedHelperEntry {
+    child: ChildProcess
+    promise: Promise<CommandOutput>
+    forceDetach: (reason: Error) => void
+  }
+
   let createDbPgid: number | null = null
   let backendPgid: number | null = null
   let workerPgid: number | null = null
   let frontendPgid: number | null = null
-  const activeHelperPgids = new Set<number>()
+  const activeHelpers = new Map<number, TrackedHelperEntry>()
   const activeHelperPromises = new Set<Promise<CommandOutput>>()
   let backendLogStream: WriteStream | null = null
   let workerLogStream: WriteStream | null = null
@@ -576,38 +623,79 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
     args: readonly string[],
     cmdOptions: { cwd: string; env: NodeJS.ProcessEnv },
   ): Promise<CommandOutput> => {
-    let helperPgid: number | null = null
+    const spawnCapture: {
+      pgid: number | null
+      child: ChildProcess | null
+      forceDetach: ((reason: Error) => void) | null
+    } = {
+      pgid: null,
+      child: null,
+      forceDetach: null,
+    }
     const promise = runCommand(command, args, {
       cwd: cmdOptions.cwd,
       env: cmdOptions.env,
       detached: true,
-      onSpawn: (child) => {
+      onSpawn: (child, forceDetach) => {
+        spawnCapture.child = child
+        spawnCapture.forceDetach = forceDetach
         if (child.pid !== undefined) {
-          helperPgid = child.pid
-          activeHelperPgids.add(child.pid)
+          spawnCapture.pgid = child.pid
         }
       },
     }).finally(() => {
       activeHelperPromises.delete(promise)
-      if (helperPgid !== null && !checkGroupAlive(helperPgid)) {
-        activeHelperPgids.delete(helperPgid)
+      if (spawnCapture.pgid !== null && !checkGroupAlive(spawnCapture.pgid)) {
+        activeHelpers.delete(spawnCapture.pgid)
       }
     })
     activeHelperPromises.add(promise)
+    if (spawnCapture.pgid !== null && spawnCapture.child !== null && spawnCapture.forceDetach !== null) {
+      activeHelpers.set(spawnCapture.pgid, {
+        child: spawnCapture.child,
+        promise,
+        forceDetach: spawnCapture.forceDetach,
+      })
+    }
     return promise
   }
 
   const stopTrackedHelpersAsync = async (errors: Error[]): Promise<void> => {
-    for (const helperPgid of [...activeHelperPgids]) {
+    for (const [helperPgid, entry] of [...activeHelpers.entries()]) {
       try {
         await stopProcessGroup(helperPgid, PROCESS_STOP_TIMEOUT_MS, processOps)
-        activeHelperPgids.delete(helperPgid)
+        activeHelpers.delete(helperPgid)
       } catch (error) {
-        errors.push(error instanceof Error ? error : new Error(String(error)))
+        const errObj = error instanceof Error ? error : new Error(String(error))
+        errors.push(errObj)
+        // R2-B4：进程组终止超时或失败时立即销毁 stdio 流、unref 并以失败错误结算，最多等待有界短暂宽限，绝不在未关闭管道上无限挂起
+        void entry.promise.catch(() => undefined)
+        const closeEventPromise = new Promise<void>((resolveClose) => {
+          if (entry.child.exitCode !== null || entry.child.signalCode !== null) {
+            resolveClose()
+            return
+          }
+          entry.child.once('close', () => {
+            resolveClose()
+          })
+        })
+        entry.child.stdin?.destroy()
+        entry.forceDetach(errObj)
+        await Promise.race([
+          closeEventPromise,
+          new Promise<void>((resolveGrace) => {
+            setTimeout(resolveGrace, HELPER_CLOSE_GRACE_MS)
+          }),
+        ])
       }
     }
     if (activeHelperPromises.size > 0) {
-      await Promise.allSettled([...activeHelperPromises])
+      await Promise.race([
+        Promise.allSettled([...activeHelperPromises]),
+        new Promise<void>((resolveGrace) => {
+          setTimeout(resolveGrace, HELPER_CLOSE_GRACE_MS)
+        }),
+      ])
     }
   }
 
@@ -677,11 +765,15 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
     }
     const checkSyncAlive = processOps?.isAlive ?? isProcessGroupAliveSync
     try {
-      // B1-3：先终止所有在途辅助子进程组（如 create-conflict-tenant-db），等待其走完信号延迟自清边界后再执行最终删库
-      for (const helperPgid of [...activeHelperPgids]) {
+      // B1-3 & R2-B4：先终止所有在途辅助子进程组并关闭管道句柄，等待其走完信号延迟自清边界后再执行最终删库
+      for (const [helperPgid, entry] of [...activeHelpers.entries()]) {
         tryStopSync(helperPgid, PROCESS_STOP_TIMEOUT_MS)
+        entry.child.stdin?.destroy()
+        entry.child.stdout?.destroy()
+        entry.child.stderr?.destroy()
+        entry.child.unref()
         if (!checkSyncAlive(helperPgid)) {
-          activeHelperPgids.delete(helperPgid)
+          activeHelpers.delete(helperPgid)
         }
       }
       // B2-a：先向建库子进程组发 SIGTERM 等待其走完 CREATE+COMMENT 安全清理边界，超时再升级 SIGKILL
@@ -809,7 +901,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         !checkGroupAlive(frontendPgid) &&
         !checkGroupAlive(workerPgid) &&
         !checkGroupAlive(backendPgid) &&
-        [...activeHelperPgids].every((pgid) => !checkGroupAlive(pgid)) &&
+        [...activeHelpers.keys()].every((pgid) => !checkGroupAlive(pgid)) &&
         databaseDropped
       ) {
         detachCleanupHooks()
@@ -1228,6 +1320,9 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
           const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
           throw new Error(`移除第 5 步测试触发器失败（exit=${String(result.exitCode)}）：${detail}`)
         }
+      },
+      async runTrackedHelperScript(nodeScript) {
+        return runHelperCommand(process.execPath, ['-e', nodeScript], { cwd: FRONTEND_DIR, env: dbEnv })
       },
       stop,
     }

@@ -2921,3 +2921,268 @@ def test_session_git_common_config_guard_skips_outside_repo_and_handles_subdir_c
     )
     with pytest.raises(AssertionError, match=r"core\.worktree"):
         _assert_git_common_config_intact(config_path, before_keys=before_keys, cwd=wt_subdir)
+
+
+def test_r2_b3_reset_restores_allow_connections_on_phase1_abort_and_fences_concurrent_step1_worker(
+    platform_admin_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R2-B3 回归：
+    1. reset 阶段 1 前设 datallowconn=false，若因缺失 ready 库中止则恢复 datallowconn=true；
+    2. 并发第 1 步外部会话在权威快照前被清退且新连接被拦截，绝不漏出孤儿租户库。
+    """
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-r2-b3-fence")
+    explicit_admin = _explicit_pg_url(platform_admin_url)
+
+    def _query_datallowconn(db_name: str) -> bool | None:
+        with psycopg.connect(_to_psycopg_dsn(explicit_admin), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute("SELECT datallowconn FROM pg_catalog.pg_database WHERE datname = %s", (db_name,))
+            row = cur.fetchone()
+            return bool(row[0]) if row is not None else None
+
+    # 场景 1：阶段 1 因缺失 ready 物理库中止时，阶段 1 期间确实已封闭连接，且报错退出前已恢复 ALLOW_CONNECTIONS=true
+    with _managed_temp_db_name(explicit_admin) as (db_name_1, db_url_1):
+        env_1 = _base_dev_env(explicit_admin, db_url_1)
+        assert (
+            dev_env.main(
+                ["setup"],
+                env=env_1,
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_dir,
+                worktree_git_dir=git_dir,
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+
+        async def _load_tenants_1() -> dict[str, tuple[str, str]]:
+            engine = create_platform_engine(db_url_1)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as session:
+                    rows = list((await session.execute(select(Tenant).order_by(Tenant.code.asc()))).scalars().all())
+                    return {row.code: (str(row.id), row.database_name) for row in rows}
+            finally:
+                await engine.dispose()
+
+        t_info_1 = asyncio.run(_load_tenants_1())
+        alpha_tid_1, alpha_db_1 = t_info_1["alpha"]
+        beta_tid_1, beta_db_1 = t_info_1["beta"]
+        owned_alpha_1 = {f"zghmvp-tenant:{alpha_tid_1}"}
+        owned_beta_1 = {f"zghmvp-tenant:{beta_tid_1}"}
+
+        try:
+            _drop_database_if_owned_comment(explicit_admin, beta_db_1, owned_beta_1)
+            observed_allow_during_phase1: list[bool | None] = []
+            orig_phase1 = dev_env._verify_all_databases_for_reset_phase1
+
+            def _spy_phase1_abort(
+                admin_conn: psycopg.Connection[tuple[object, ...]],
+                platform_url: URL,
+                *,
+                target_db: str,
+                marker: dev_env.WorktreeOwnerMarker,
+                platform_conn: psycopg.Connection[tuple[object, ...]] | None = None,
+            ) -> tuple[bool, tuple[dev_env.VerifiedTenantDatabase, ...]]:
+                observed_allow_during_phase1.append(_query_datallowconn(target_db))
+                return orig_phase1(
+                    admin_conn,
+                    platform_url,
+                    target_db=target_db,
+                    marker=marker,
+                    platform_conn=platform_conn,
+                )
+
+            with monkeypatch.context() as mp:
+                mp.setattr(dev_env, "_verify_all_databases_for_reset_phase1", _spy_phase1_abort)
+                err_abort = io.StringIO()
+                code_abort = dev_env.main(
+                    ["reset"],
+                    env=env_1,
+                    app_env_files=None,
+                    local_env_files=None,
+                    worktree_path=wt_dir,
+                    worktree_git_dir=git_dir,
+                    stdout=io.StringIO(),
+                    stderr=err_abort,
+                )
+                assert code_abort != 0
+                assert "缺失" in err_abort.getvalue()
+
+            assert observed_allow_during_phase1 == [False]
+            assert _query_datallowconn(db_name_1) is True
+            with (
+                psycopg.connect(_to_psycopg_dsn(db_url_1), autocommit=True) as verify_conn,
+                verify_conn.cursor() as cur,
+            ):
+                cur.execute("SELECT code FROM public.tenants ORDER BY code ASC")
+                assert cur.fetchall() == [("alpha",), ("beta",)]
+        finally:
+            _drop_database_if_owned_comment(explicit_admin, alpha_db_1, owned_alpha_1)
+            _drop_database_if_owned_comment(explicit_admin, beta_db_1, owned_beta_1)
+
+    # 场景 2：平台库存在正在执行第 1 步（provisioning / create_database=running）的并发 worker 会话，
+    # reset 必须在读取阶段 1 快照前终止外部会话并阻断新连接，零孤儿租户库泄漏且重建成功。
+    gamma_code = f"r2g_{uuid4().hex[:6]}"
+    gamma_db = tenant_database_name(gamma_code)
+    gamma_tid = uuid4()
+    owned_gamma = {f"zghmvp-tenant:{gamma_tid}"}
+
+    with _managed_temp_db_name(explicit_admin) as (db_name_2, db_url_2):
+        env_2 = _base_dev_env(explicit_admin, db_url_2)
+        assert (
+            dev_env.main(
+                ["setup"],
+                env=env_2,
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_dir,
+                worktree_git_dir=git_dir,
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+
+        alpha_comments_seen: set[str] = set()
+        beta_comments_seen: set[str] = set()
+        try:
+            with psycopg.connect(_to_psycopg_dsn(db_url_2), autocommit=True) as p_conn, p_conn.cursor() as cur:
+                cur.execute("SELECT id, code FROM public.tenants ORDER BY code ASC")
+                for raw_tid, raw_code in cur.fetchall():
+                    if str(raw_code) == "alpha":
+                        alpha_comments_seen.add(f"zghmvp-tenant:{raw_tid}")
+                    elif str(raw_code) == "beta":
+                        beta_comments_seen.add(f"zghmvp-tenant:{raw_tid}")
+
+                cur.execute("SELECT id FROM public.plans LIMIT 1")
+                plan_row = cur.fetchone()
+                assert plan_row is not None
+                cur.execute("SELECT id FROM public.platform_accounts WHERE username = 'admin'")
+                actor_row = cur.fetchone()
+                assert actor_row is not None
+
+                cur.execute(
+                    "INSERT INTO public.tenants ("
+                    "id, code, name, database_name, plan_id, lifecycle_status, migration_status, "
+                    "initiated_by_account_id"
+                    ") VALUES (%s, %s, %s, %s, %s, 'provisioning', 'pending', %s)",
+                    (gamma_tid, gamma_code, f"并发租户 {gamma_code}", gamma_db, plan_row[0], actor_row[0]),
+                )
+                cur.execute(
+                    "INSERT INTO public.tenant_provisioning_steps ("
+                    "tenant_id, step_number, step_key, status, attempts"
+                    ") VALUES (%s, 1, 'create_database', 'running', 1)",
+                    (gamma_tid,),
+                )
+
+            worker_connected = threading.Event()
+            phase1_entered = threading.Event()
+            worker_checked = threading.Event()
+            worker_outcomes: dict[str, bool] = {}
+
+            def _concurrent_step1_worker() -> None:
+                # 模拟 create_tenant_database 持有平台库 AUTOCOMMIT 连接准备执行建库与步骤推进
+                worker_conn = psycopg.connect(_to_psycopg_dsn(db_url_2), autocommit=True)
+                try:
+                    with worker_conn.cursor() as cur:
+                        cur.execute("SELECT 1")
+                    worker_connected.set()
+                    assert phase1_entered.wait(timeout=10.0)
+
+                    # 1. 已建立的平台库连接必须在阶段 1 读取前已被 reset 终止，无法继续建库或写表
+                    try:
+                        with worker_conn.cursor() as cur:
+                            cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(gamma_db)))
+                        worker_outcomes["existing_conn_terminated"] = False
+                    except psycopg.Error:
+                        worker_outcomes["existing_conn_terminated"] = True
+
+                    # 2. 尝试重新连接旧平台库同样必须因 ALLOW_CONNECTIONS=false 被拦截
+                    try:
+                        with (
+                            psycopg.connect(_to_psycopg_dsn(db_url_2), autocommit=True) as retry_conn,
+                            retry_conn.cursor() as cur,
+                        ):
+                            cur.execute("SELECT 1")
+                        worker_outcomes["new_conn_blocked"] = False
+                    except psycopg.Error:
+                        worker_outcomes["new_conn_blocked"] = True
+                finally:
+                    with suppress(psycopg.Error):
+                        worker_conn.close()
+                    worker_checked.set()
+
+            orig_phase1_2 = dev_env._verify_all_databases_for_reset_phase1
+            external_pids_in_phase1: list[int] = []
+
+            def _hook_phase1_barrier(
+                admin_conn: psycopg.Connection[tuple[object, ...]],
+                platform_url: URL,
+                *,
+                target_db: str,
+                marker: dev_env.WorktreeOwnerMarker,
+                platform_conn: psycopg.Connection[tuple[object, ...]] | None = None,
+            ) -> tuple[bool, tuple[dev_env.VerifiedTenantDatabase, ...]]:
+                assert platform_conn is not None
+                with admin_conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT COUNT(*) FROM pg_catalog.pg_stat_activity WHERE datname = %s AND pid <> %s",
+                        (target_db, platform_conn.info.backend_pid),
+                    )
+                    cnt = cur.fetchone()
+                    external_pids_in_phase1.append(int(str(cnt[0])) if cnt is not None else -1)
+                res = orig_phase1_2(
+                    admin_conn,
+                    platform_url,
+                    target_db=target_db,
+                    marker=marker,
+                    platform_conn=platform_conn,
+                )
+                phase1_entered.set()
+                assert worker_checked.wait(timeout=10.0)
+                return res
+
+            worker_thread = threading.Thread(target=_concurrent_step1_worker)
+            worker_thread.start()
+            assert worker_connected.wait(timeout=10.0)
+
+            with monkeypatch.context() as mp:
+                mp.setattr(dev_env, "_verify_all_databases_for_reset_phase1", _hook_phase1_barrier)
+                out_ok, err_ok = io.StringIO(), io.StringIO()
+                code_ok = dev_env.main(
+                    ["reset"],
+                    env=env_2,
+                    app_env_files=None,
+                    local_env_files=None,
+                    worktree_path=wt_dir,
+                    worktree_git_dir=git_dir,
+                    stdout=out_ok,
+                    stderr=err_ok,
+                )
+                assert code_ok == 0, err_ok.getvalue()
+
+            worker_thread.join(timeout=10.0)
+            assert not worker_thread.is_alive()
+
+            assert external_pids_in_phase1 == [0]
+            assert worker_outcomes == {"existing_conn_terminated": True, "new_conn_blocked": True}
+            assert _read_database_comment(explicit_admin, gamma_db) == (False, None)
+            assert _query_datallowconn(db_name_2) is True
+
+            with psycopg.connect(_to_psycopg_dsn(db_url_2), autocommit=True) as p_conn, p_conn.cursor() as cur:
+                cur.execute("SELECT id, code, lifecycle_status FROM public.tenants ORDER BY code ASC")
+                final_rows = cur.fetchall()
+                for raw_tid, raw_code, _st in final_rows:
+                    if str(raw_code) == "alpha":
+                        alpha_comments_seen.add(f"zghmvp-tenant:{raw_tid}")
+                    elif str(raw_code) == "beta":
+                        beta_comments_seen.add(f"zghmvp-tenant:{raw_tid}")
+                assert [(str(c), str(s)) for _i, c, s in final_rows] == [("alpha", "ready"), ("beta", "ready")]
+        finally:
+            _drop_database_if_owned_comment(explicit_admin, tenant_database_name("alpha"), alpha_comments_seen)
+            _drop_database_if_owned_comment(explicit_admin, tenant_database_name("beta"), beta_comments_seen)
+            _drop_database_if_owned_comment(explicit_admin, gamma_db, owned_gamma)

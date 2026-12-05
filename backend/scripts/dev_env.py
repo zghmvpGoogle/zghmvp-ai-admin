@@ -1198,16 +1198,101 @@ def _drop_verified_tenant_database(
     return True
 
 
-def _read_current_registered_tenant_ids(
+def _read_current_registered_tenants(
     platform_conn: psycopg.Connection[tuple[object, ...]],
-) -> tuple[UUID, ...]:
+) -> tuple[tuple[UUID, str, str], ...]:
     with platform_conn.cursor() as cur:
         cur.execute("SELECT to_regclass('public.tenants')")
         row = cur.fetchone()
         if row is None or row[0] is None:
             return ()
-        cur.execute("SELECT id FROM public.tenants ORDER BY id ASC")
-        return tuple(UUID(str(item[0])) for item in cur.fetchall())
+        cur.execute("SELECT id, code, database_name FROM public.tenants ORDER BY id ASC")
+        return tuple((UUID(str(raw_id)), str(raw_code), str(raw_db)) for raw_id, raw_code, raw_db in cur.fetchall())
+
+
+def _fence_and_terminate_platform_sessions(
+    admin_conn: psycopg.Connection[tuple[object, ...]],
+    platform_conn: psycopg.Connection[tuple[object, ...]],
+    *,
+    target_db: str,
+) -> None:
+    """封闭目标平台库新连接（ALLOW_CONNECTIONS false）并终止除当前核验连接外的全部外部会话。"""
+    plat_pid = platform_conn.info.backend_pid
+    admin_pid = admin_conn.info.backend_pid
+    with admin_conn.cursor() as cur:
+        cur.execute(sql.SQL("ALTER DATABASE {} WITH ALLOW_CONNECTIONS false").format(sql.Identifier(target_db)))
+
+    # 先通过同角色的 platform_conn 终止普通平台角色会话（兼容非超管分权部署），再由管理连接兜底终止其余会话
+    with suppress(psycopg.Error), platform_conn.cursor() as cur:
+        cur.execute(
+            "SELECT pg_catalog.pg_terminate_backend(pid) "
+            "FROM pg_catalog.pg_stat_activity "
+            "WHERE datname = %s AND pid <> %s AND pid <> %s",
+            (target_db, plat_pid, admin_pid),
+        )
+    platform_conn.rollback()
+
+    with suppress(psycopg.Error), admin_conn.cursor() as cur:
+        cur.execute(
+            "SELECT pg_catalog.pg_terminate_backend(pid) "
+            "FROM pg_catalog.pg_stat_activity "
+            "WHERE datname = %s AND pid <> %s AND pid <> %s",
+            (target_db, plat_pid, admin_pid),
+        )
+
+    deadline = time.monotonic() + 2.0
+    while True:
+        with admin_conn.cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) FROM pg_catalog.pg_stat_activity WHERE datname = %s AND pid <> %s AND pid <> %s",
+                (target_db, plat_pid, admin_pid),
+            )
+            cnt_row = cur.fetchone()
+            remaining = int(str(cnt_row[0])) if cnt_row is not None else 0
+        if remaining == 0:
+            return
+        if time.monotonic() >= deadline:
+            raise DevEnvError(
+                f"无法封闭平台库「{target_db}」的外部活跃连接（仍有 {remaining} 个会话未退出），"
+                "已中止重置，未删除任何平台库或租户库"
+            )
+        time.sleep(0.025)
+
+
+def _terminate_backends_on_databases(
+    admin_conn: psycopg.Connection[tuple[object, ...]],
+    admin_url: URL,
+    platform_url: URL,
+    *,
+    db_names: Sequence[str],
+    admin_role: str,
+    platform_role: str,
+) -> None:
+    if not db_names:
+        return
+    names_list = list(db_names)
+    admin_pid = admin_conn.info.backend_pid
+    with suppress(psycopg.Error), admin_conn.cursor() as cur:
+        cur.execute(
+            "SELECT pg_catalog.pg_terminate_backend(pid) "
+            "FROM pg_catalog.pg_stat_activity "
+            "WHERE datname = ANY(%s) AND pid <> %s",
+            (names_list, admin_pid),
+        )
+    if platform_role != admin_role:
+        maint_db = admin_url.database or _LOCK_DATABASE_NAME
+        platform_maint_url = platform_url.set(database=maint_db)
+        with (
+            suppress(psycopg.Error),
+            psycopg.connect(to_psycopg_dsn(platform_maint_url), autocommit=True) as owner_conn,
+            owner_conn.cursor() as cur,
+        ):
+            cur.execute(
+                "SELECT pg_catalog.pg_terminate_backend(pid) "
+                "FROM pg_catalog.pg_stat_activity "
+                "WHERE datname = ANY(%s) AND pid <> %s",
+                (names_list, owner_conn.info.backend_pid),
+            )
 
 
 def reset_owned_databases_two_phase(
@@ -1220,7 +1305,7 @@ def reset_owned_databases_two_phase(
     admin_role: str,
     platform_role: str,
 ) -> ResetDatabasesResult:
-    """两阶段安全重置：在咨询锁与平台库表锁保护下，阶段 1 全量只读核验，阶段 2 复核租户集合后先删租户库再删平台库。"""
+    """两阶段安全重置：先封闭平台库外部连接并清退外部会话，再执行阶段 1 全量只读核验与阶段 2 删库。"""
     validate_database_name(target_db)
     platform_exists, platform_comment = _lookup_database_and_comment(admin_conn, target_db)
     if not platform_exists:
@@ -1234,23 +1319,42 @@ def reset_owned_databases_two_phase(
     )
 
     dropped_tenants: list[str] = []
-    # 阶段 1 至阶段 2 租户删库期间全程持有平台库 tenants/tenant_provisioning_steps SHARE 锁与租户库咨询锁，
-    # 并在阶段 2 执行删库前再次核对已登记租户 ID 集合无任何变动。
-    with psycopg.connect(to_psycopg_dsn(platform_url), autocommit=False) as platform_conn:
-        expected_tenant_ids_phase1 = _read_current_registered_tenant_ids(platform_conn)
-        platform_exists_checked, verified_tenant_dbs = _verify_all_databases_for_reset_phase1(
-            admin_conn,
-            platform_url,
-            target_db=target_db,
-            marker=marker,
-            platform_conn=platform_conn,
-        )
-        if not platform_exists_checked:
-            return ResetDatabasesResult(platform_dropped=False, dropped_tenant_databases=())
+    connections_fenced = False
+    try:
+        with psycopg.connect(to_psycopg_dsn(platform_url), autocommit=False) as platform_conn:
+            _verify_psycopg_target_connection_ownership(
+                platform_conn,
+                expected_db=target_db,
+                expected_marker=marker,
+                action_label="重置前封闭平台库外部连接",
+            )
+            platform_conn.rollback()
 
-        tenant_pg_lock_keys = sorted(
-            {advisory_lock_key_for_database(item.database_name) for item in verified_tenant_dbs}
-        )
+            # R2-B3：在读取权威阶段 1 快照前封闭平台库新连接并终止其余会话，杜绝并发 worker 跨阶段漏建租户库
+            connections_fenced = True
+            _fence_and_terminate_platform_sessions(admin_conn, platform_conn, target_db=target_db)
+            platform_conn.rollback()
+
+            registered_snapshot_phase1 = _read_current_registered_tenants(platform_conn)
+            platform_exists_checked, verified_tenant_dbs = _verify_all_databases_for_reset_phase1(
+                admin_conn,
+                platform_url,
+                target_db=target_db,
+                marker=marker,
+                platform_conn=platform_conn,
+            )
+            if not platform_exists_checked:
+                connections_fenced = False
+                return ResetDatabasesResult(platform_dropped=False, dropped_tenant_databases=())
+
+            registered_snapshot_phase2 = _read_current_registered_tenants(platform_conn)
+            if registered_snapshot_phase2 != registered_snapshot_phase1:
+                raise DevEnvError("平台库已登记租户集合在重置核验期间发生变动，已中止重置，未删除任何数据库")
+
+            platform_conn.rollback()
+
+        candidate_db_names = [db_name for _tid, _code, db_name in registered_snapshot_phase1]
+        tenant_pg_lock_keys = sorted({advisory_lock_key_for_database(db_name) for db_name in candidate_db_names})
         lock_url = admin_url.set(database=_LOCK_DATABASE_NAME)
         acquired_keys: list[int] = []
         with psycopg.connect(to_psycopg_dsn(lock_url), autocommit=True) as tenant_lock_conn:
@@ -1261,39 +1365,78 @@ def reset_owned_databases_two_phase(
                             cur.execute("SELECT pg_advisory_lock(%s)", (key,))
                             acquired_keys.append(key)
 
-                current_tenant_ids_phase2 = _read_current_registered_tenant_ids(platform_conn)
-                if current_tenant_ids_phase2 != expected_tenant_ids_phase1:
-                    raise DevEnvError("平台库已登记租户集合在重置核验期间发生变动，已中止重置，未删除任何数据库")
+                _terminate_backends_on_databases(
+                    admin_conn,
+                    admin_url,
+                    platform_url,
+                    db_names=candidate_db_names,
+                    admin_role=admin_role,
+                    platform_role=platform_role,
+                )
 
-                dropped_tenants = [
-                    item.database_name
-                    for item in verified_tenant_dbs
-                    if _drop_verified_tenant_database(
-                        admin_conn,
-                        admin_url,
-                        platform_url,
-                        verified=item,
-                        admin_role=admin_role,
-                        platform_role=platform_role,
-                    )
-                ]
+                verified_by_db = {item.database_name: item for item in verified_tenant_dbs}
+                for reg_tid, reg_code, reg_db_name in registered_snapshot_phase1:
+                    verified_item = verified_by_db.get(reg_db_name)
+                    if verified_item is not None:
+                        if _drop_verified_tenant_database(
+                            admin_conn,
+                            admin_url,
+                            platform_url,
+                            verified=verified_item,
+                            admin_role=admin_role,
+                            platform_role=platform_role,
+                        ):
+                            dropped_tenants.append(reg_db_name)
+                        continue
+
+                    # 阶段 1 允许缺失的第 1 步前租户：再次核查是否出现带该租户标记的残留库
+                    extra_oid, extra_comment = _lookup_database_oid_and_comment(admin_conn, reg_db_name)
+                    expected_marker = tenant_identity_marker(reg_tid)
+                    if (
+                        extra_oid is not None
+                        and extra_comment == expected_marker
+                        and _drop_verified_tenant_database(
+                            admin_conn,
+                            admin_url,
+                            platform_url,
+                            verified=VerifiedTenantDatabase(
+                                tenant_id=reg_tid,
+                                tenant_code=reg_code,
+                                database_name=reg_db_name,
+                                expected_marker=expected_marker,
+                                expected_oid=extra_oid,
+                            ),
+                            admin_role=admin_role,
+                            platform_role=platform_role,
+                        )
+                    ):
+                        dropped_tenants.append(reg_db_name)
             finally:
                 if acquired_keys and not tenant_lock_conn.closed:
                     with suppress(psycopg.Error), tenant_lock_conn.cursor() as cur:
                         for key in reversed(acquired_keys):
                             cur.execute("SELECT pg_advisory_unlock(%s)", (key,))
 
-        platform_conn.rollback()
-
-    platform_dropped = drop_owned_platform_database(
-        admin_conn,
-        target_db=target_db,
-        marker=marker,
-    )
-    return ResetDatabasesResult(
-        platform_dropped=platform_dropped,
-        dropped_tenant_databases=tuple(dropped_tenants),
-    )
+        platform_dropped = drop_owned_platform_database(
+            admin_conn,
+            target_db=target_db,
+            marker=marker,
+        )
+        connections_fenced = False
+        return ResetDatabasesResult(
+            platform_dropped=platform_dropped,
+            dropped_tenant_databases=tuple(dropped_tenants),
+        )
+    except BaseException:
+        if connections_fenced:
+            with suppress(psycopg.Error):
+                still_exists, _ = _lookup_database_and_comment(admin_conn, target_db)
+                if still_exists:
+                    with admin_conn.cursor() as cur:
+                        cur.execute(
+                            sql.SQL("ALTER DATABASE {} WITH ALLOW_CONNECTIONS true").format(sql.Identifier(target_db))
+                        )
+        raise
 
 
 def migrate_platform_database(

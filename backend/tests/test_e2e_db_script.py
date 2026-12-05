@@ -973,3 +973,201 @@ def test_b2_cleanup_aborts_and_preserves_platform_db_on_registry_read_error_or_c
         for db in (t1_db, t2_db, platform_db):
             if db is not None:
                 _force_drop_test_db(platform_admin_url, db)
+
+
+def test_r2_b1_conflict_db_self_drops_when_initial_set_database_comment_fails(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R2-B1 回归：冲突库 CREATE DATABASE 成功后首次写入注释失败时，必须按 OID 自清新建库且绝不触碰已有外部库。"""
+    monkeypatch.setenv(e2e_db.TEST_PG_ADMIN_URL_ENV, platform_admin_url)
+
+    run_id = f"r2-b1-{uuid4().hex[:8]}"
+    conflict_code = f"e2e_r2b1_{uuid4().hex[:6]}"
+    conflict_db = f"tenant_{conflict_code}"
+    preexisting_code = f"e2e_r2pre_{uuid4().hex[:6]}"
+    preexisting_db = f"tenant_{preexisting_code}"
+    external_db = f"zghmvp_e2e_r2b1ext_{uuid4().hex[:8]}"
+
+    with psycopg.connect(_psycopg_dsn(platform_admin_url), autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(external_db)))
+        cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(preexisting_db)))
+    preexisting_url = make_url(platform_admin_url).set(database=preexisting_db).render_as_string(hide_password=False)
+    with psycopg.connect(_psycopg_dsn(preexisting_url), autocommit=True) as pre_conn, pre_conn.cursor() as cur:
+        cur.execute("CREATE TABLE _preexisting_intact (val TEXT NOT NULL)")
+        cur.execute("INSERT INTO _preexisting_intact VALUES ('external-survives')")
+
+    saw_created_before_comment_failure: list[tuple[bool, str | None]] = []
+
+    def _fail_initial_comment(
+        target: psycopg.Connection[tuple[object, ...]] | str,
+        db_name: str,
+        comment: str | None,
+    ) -> None:
+        _ = (target, comment)
+        saw_created_before_comment_failure.append(_db_exists_and_comment(platform_admin_url, db_name))
+        raise psycopg.OperationalError("simulated initial set_database_comment failure")
+
+    try:
+        with monkeypatch.context() as mp:
+            mp.setattr(e2e_db, "set_database_comment", _fail_initial_comment)
+            err_buf = io.StringIO()
+            code = e2e_db.main(
+                ["create-conflict-tenant-db", "--tenant-code", conflict_code, "--run-id", run_id],
+                stdout=io.StringIO(),
+                stderr=err_buf,
+            )
+            assert code != 0
+            assert "数据库操作失败" in err_buf.getvalue()
+
+            # 同名外部无标记库在建库前已存在（created=False）时，同样返回非 0 且绝不误删外部已有库
+            err_pre = io.StringIO()
+            code_pre = e2e_db.main(
+                ["create-conflict-tenant-db", "--tenant-code", preexisting_code, "--run-id", run_id],
+                stdout=io.StringIO(),
+                stderr=err_pre,
+            )
+            assert code_pre != 0
+
+        # 确认 CREATE DATABASE 的确已落地物理库，但异常自清路径已按新建 OID 干净删除，零无标记残库
+        assert saw_created_before_comment_failure == [(True, None)]
+        assert _db_exists_and_comment(platform_admin_url, conflict_db) == (False, None)
+        assert _db_exists_and_comment(platform_admin_url, external_db) == (True, None)
+        assert _db_exists_and_comment(platform_admin_url, preexisting_db) == (True, None)
+        with psycopg.connect(_psycopg_dsn(preexisting_url), autocommit=True) as pre_conn, pre_conn.cursor() as cur:
+            cur.execute("SELECT val FROM _preexisting_intact")
+            assert cur.fetchall() == [("external-survives",)]
+    finally:
+        for db in (conflict_db, preexisting_db, external_db):
+            _force_drop_test_db(platform_admin_url, db)
+
+
+def test_r2_b2_cleanup_and_drop_remove_conflict_db_before_verifying_failed_registered_tenant(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R2-B2 回归：登记有同名 failed 租户与冲突库（场景 2 中断）时，cleanup/drop 先清冲突库再净删平台库。"""
+    monkeypatch.setenv(e2e_db.TEST_PG_ADMIN_URL_ENV, platform_admin_url)
+    orig_drop_force = e2e_db.drop_database_force
+
+    for mode in ("cleanup", "drop"):
+        run_id = f"r2-b2-{mode}-{uuid4().hex[:6]}"
+        ready_id = uuid4()
+        failed_id = uuid4()
+        ready_code = f"e2e_r2ok_{uuid4().hex[:5]}"
+        conflict_code = f"e2e_r2cf_{uuid4().hex[:5]}"
+        ready_db = f"tenant_{ready_code}"
+        conflict_db = f"tenant_{conflict_code}"
+        platform_db: str | None = None
+
+        try:
+            out_create = io.StringIO()
+            assert (
+                e2e_db.main(
+                    ["create", "--prefix", "zghmvp_e2e_r2b2", "--run-id", run_id],
+                    stdout=out_create,
+                    stderr=io.StringIO(),
+                )
+                == 0
+            )
+            payload = json.loads(out_create.getvalue())
+            platform_db = payload["database"]
+            platform_db_url = payload["platform_database_url"]
+            assert isinstance(platform_db, str)
+
+            assert (
+                e2e_db.main(
+                    ["create-conflict-tenant-db", "--tenant-code", conflict_code, "--run-id", run_id],
+                    stdout=io.StringIO(),
+                    stderr=io.StringIO(),
+                )
+                == 0
+            )
+            assert _db_exists_and_comment(platform_admin_url, conflict_db) == (
+                True,
+                f"zghmvp-ai-admin:e2e-conflict-db:run={run_id}",
+            )
+
+            with psycopg.connect(_psycopg_dsn(platform_admin_url), autocommit=True) as a_conn:
+                with a_conn.cursor() as cur:
+                    cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(ready_db)))
+                set_database_comment(a_conn, ready_db, f"zghmvp-tenant:{ready_id}")
+
+            actor_id = uuid4()
+            plan_id = uuid4()
+            with psycopg.connect(_psycopg_dsn(platform_db_url), autocommit=True) as p_conn, p_conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO public.platform_accounts ("
+                    "id, username, display_name, email, password_hash, password_change_required, status"
+                    ") VALUES (%s, %s, %s, %s, %s, false, 'active')",
+                    (
+                        actor_id,
+                        f"r2b2_act_{uuid4().hex[:5]}",
+                        "R2-B2 测试人",
+                        f"r2b2_{uuid4().hex[:5]}@example.com",
+                        "$argon2id$x",
+                    ),
+                )
+                cur.execute(
+                    "INSERT INTO public.plans ("
+                    "id, code, name, status, max_users, storage_quota_gb, max_concurrent_tasks, "
+                    "ai_monthly_token_quota, ai_requests_per_user_per_minute, permission_codes"
+                    ") VALUES (%s, %s, %s, 'enabled', 200, 10, 5, 5000000, 10, '[]'::jsonb)",
+                    (plan_id, f"plan_{uuid4().hex[:5]}", "R2-B2 套餐"),
+                )
+                cur.execute(
+                    "INSERT INTO public.tenants ("
+                    "id, code, name, database_name, plan_id, lifecycle_status, migration_status, "
+                    "initiated_by_account_id"
+                    ") VALUES (%s, %s, %s, %s, %s, 'ready', 'completed', %s)",
+                    (ready_id, ready_code, f"租户 {ready_code}", ready_db, plan_id, actor_id),
+                )
+                # 精确复现场景 2：Tenant B 第 1 步因冲突库失败，留下同名 failed 行
+                cur.execute(
+                    "INSERT INTO public.tenants ("
+                    "id, code, name, database_name, plan_id, lifecycle_status, migration_status, "
+                    "initiated_by_account_id"
+                    ") VALUES (%s, %s, %s, %s, %s, 'failed', 'pending', %s)",
+                    (failed_id, conflict_code, f"冲突租户 {conflict_code}", conflict_db, plan_id, actor_id),
+                )
+
+            drop_order: list[str] = []
+
+            def _spy_drop_force(
+                conn: psycopg.Connection[tuple[object, ...]],
+                db_name: str,
+                *,
+                _order: list[str] = drop_order,
+            ) -> None:
+                _order.append(db_name)
+                orig_drop_force(conn, db_name)
+
+            with monkeypatch.context() as mp:
+                mp.setattr(e2e_db, "drop_database_force", _spy_drop_force)
+                err_cmd = io.StringIO()
+                cmd_args = (
+                    ["cleanup", "--run-id", run_id, "--prefix", "zghmvp_e2e_"]
+                    if mode == "cleanup"
+                    else ["drop", "--database", platform_db, "--run-id", run_id]
+                )
+                assert e2e_db.main(cmd_args, stdout=io.StringIO(), stderr=err_cmd) == 0, err_cmd.getvalue()
+
+            assert drop_order == [conflict_db, ready_db, platform_db]
+            assert _db_exists_and_comment(platform_admin_url, conflict_db) == (False, None)
+            assert _db_exists_and_comment(platform_admin_url, ready_db) == (False, None)
+            assert _db_exists_and_comment(platform_admin_url, platform_db) == (False, None)
+            platform_db = None
+
+            err_clean = io.StringIO()
+            assert (
+                e2e_db.main(
+                    ["assert-clean", "--prefix", "zghmvp_e2e_", "--run-id", run_id],
+                    stdout=io.StringIO(),
+                    stderr=err_clean,
+                )
+                == 0
+            ), err_clean.getvalue()
+        finally:
+            for db in (conflict_db, ready_db, platform_db):
+                if db is not None:
+                    _force_drop_test_db(platform_admin_url, db)

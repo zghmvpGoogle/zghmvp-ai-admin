@@ -487,6 +487,185 @@ test.describe.serial('B2 回归：fullstack-harness 进程组清理、SIGTERM �
       runE2EDbCleanup(baseRunId)
     }
   })
+
+  test('R2-B4 回归：孙进程持开 stdout 且忽略 SIGTERM 时，正常同步/异步清理彻底杀净，模拟不可杀残留时 5s 内有界报错绝不挂死', async () => {
+    const sandboxDir = mkdtempSync(resolve(tmpdir(), 'zghmvp-r2b4-helper-'))
+    try {
+      // 1. 同步清理路径：组长立即退出（含未回收僵尸态）、孙进程继承并持开 stdout/stderr 且忽略 SIGTERM 时，stopProcessGroupSync 杀净孙进程
+      const syncPidFile = resolve(sandboxDir, 'sync-pids.txt')
+      const syncLeader = spawn(
+        process.execPath,
+        [
+          '-e',
+          [
+            "const { spawn } = require('node:child_process');",
+            "const { writeFileSync } = require('node:fs');",
+            'const gc = spawn(',
+            '  process.execPath,',
+            "  ['-e', \"process.on('SIGTERM', () => {}); setInterval(() => {}, 10_000);\"],",
+            "  { stdio: ['ignore', 'inherit', 'inherit'] },",
+            ');',
+            `writeFileSync(${JSON.stringify(syncPidFile)}, String(process.pid) + ':' + String(gc.pid));`,
+            'process.exit(0);',
+          ].join(' '),
+        ],
+        {
+          detached: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      )
+      const syncPgid = syncLeader.pid
+      expect(syncPgid).toBeDefined()
+      if (syncPgid === undefined) {
+        throw new Error('未能获取同步清理测试组 PGID')
+      }
+      try {
+        await expect
+          .poll(() => (existsSync(syncPidFile) ? readFileSync(syncPidFile, 'utf8').trim() : ''), { timeout: 3_000 })
+          .toMatch(/^\d+:\d+$/)
+        const syncGrandchildPid = Number.parseInt(readFileSync(syncPidFile, 'utf8').trim().split(':')[1] ?? '', 10)
+        expect(syncGrandchildPid).toBeGreaterThan(0)
+        await expect.poll(() => syncLeader.exitCode, { timeout: 2_000 }).toBe(0)
+        expect(isProcessGroupAlive(syncPgid)).toBe(true)
+
+        stopProcessGroupSync(syncPgid, 120)
+        syncLeader.stdout.destroy()
+        syncLeader.stderr.destroy()
+        expect(isProcessGroupAlive(syncPgid)).toBe(false)
+        expect(() => {
+          process.kill(syncGrandchildPid, 0)
+        }).toThrow()
+      } finally {
+        syncLeader.stdout.destroy()
+        syncLeader.stderr.destroy()
+        await stopProcessGroup(syncPgid, 200)
+      }
+
+      // 2. 异步受追踪辅助进程正常清理：组长退出、孙进程持开 stdout 且忽略 SIGTERM -> env.stop() 升级 SIGKILL 杀净并通过
+      const baseRunId = resolveBaseRunId()
+      const okRunId = buildProbeRunId(baseRunId, 'r2b4ok')
+      const okPidFile = resolve(sandboxDir, 'async-ok-pids.txt')
+      const okEnv = await startFullstackEnv({
+        dbPrefix: 'zghmvp_e2e_probe',
+        runId: okRunId,
+        processOps: {
+          graceTimeoutMs: 120,
+          sigkillWaitTimeoutMs: 500,
+        },
+      })
+      let okHelperPgid: number | null = null
+      let okGrandchildPid: number | null = null
+      try {
+        const helperScriptOk = [
+          "const { spawn } = require('node:child_process');",
+          "const { writeFileSync } = require('node:fs');",
+          'const gc = spawn(',
+          '  process.execPath,',
+          "  ['-e', \"process.on('SIGTERM', () => {}); setInterval(() => {}, 10_000);\"],",
+          "  { stdio: ['ignore', 'inherit', 'inherit'] },",
+          ');',
+          `writeFileSync(${JSON.stringify(okPidFile)}, String(process.pid) + ':' + String(gc.pid));`,
+          'process.exit(0);',
+        ].join(' ')
+        const inflightOk = okEnv.runTrackedHelperScript(helperScriptOk).catch(() => undefined)
+
+        await expect
+          .poll(() => (existsSync(okPidFile) ? readFileSync(okPidFile, 'utf8').trim() : ''), { timeout: 3_000 })
+          .toMatch(/^\d+:\d+$/)
+        const okParts = readFileSync(okPidFile, 'utf8').trim().split(':')
+        okHelperPgid = Number.parseInt(okParts[0] ?? '', 10)
+        okGrandchildPid = Number.parseInt(okParts[1] ?? '', 10)
+        expect(okHelperPgid).toBeGreaterThan(0)
+        expect(okGrandchildPid).toBeGreaterThan(0)
+
+        await okEnv.stop()
+        await inflightOk
+
+        expect(isProcessGroupAlive(okHelperPgid)).toBe(false)
+        const verifiedOkGcPid = okGrandchildPid
+        expect(() => {
+          process.kill(verifiedOkGcPid, 0)
+        }).toThrow()
+        const okClean = runE2EDbAssertClean(okRunId)
+        expect(okClean.status, okClean.output).toBe(0)
+      } finally {
+        await stopProcessGroup(okHelperPgid, 300)
+        await stopProcessGroup(okEnv.frontendPid, 300)
+        await stopProcessGroup(okEnv.backendPid, 300)
+        runE2EDbCleanup(baseRunId)
+      }
+
+      // 3. 模拟不可杀残留且孙进程持续持开 stdout/stderr：env.stop() 必须在 < 5s 内有界失败返回，绝不因未关闭管道无限挂死
+      const survRunId = buildProbeRunId(baseRunId, 'r2b4sv')
+      const survPidFile = resolve(sandboxDir, 'async-surv-pids.txt')
+      let unkillableHelperPgid: number | null = null
+      const survEnv = await startFullstackEnv({
+        dbPrefix: 'zghmvp_e2e_probe',
+        runId: survRunId,
+        processOps: {
+          isAlive: (pgid) => isProcessGroupAlive(pgid),
+          sendSignal: (pgid, sig) => {
+            if (unkillableHelperPgid !== null && pgid === unkillableHelperPgid) {
+              return
+            }
+            try {
+              process.kill(-pgid, sig)
+            } catch {
+              // 忽略已退出进程组
+            }
+          },
+          graceTimeoutMs: 120,
+          sigkillWaitTimeoutMs: 120,
+        },
+      })
+      let realSurvHelperPgid: number | null = null
+      try {
+        const helperScriptSurv = [
+          "const { spawn } = require('node:child_process');",
+          "const { writeFileSync } = require('node:fs');",
+          'const gc = spawn(',
+          '  process.execPath,',
+          "  ['-e', \"process.on('SIGTERM', () => {}); setInterval(() => {}, 10_000);\"],",
+          "  { stdio: ['ignore', 'inherit', 'inherit'] },",
+          ');',
+          `writeFileSync(${JSON.stringify(survPidFile)}, String(process.pid) + ':' + String(gc.pid));`,
+          'process.exit(0);',
+        ].join(' ')
+        const inflightSurv = survEnv.runTrackedHelperScript(helperScriptSurv).catch((err: unknown) => err)
+
+        await expect
+          .poll(() => (existsSync(survPidFile) ? readFileSync(survPidFile, 'utf8').trim() : ''), { timeout: 3_000 })
+          .toMatch(/^\d+:\d+$/)
+        const survParts = readFileSync(survPidFile, 'utf8').trim().split(':')
+        realSurvHelperPgid = Number.parseInt(survParts[0] ?? '', 10)
+        expect(realSurvHelperPgid).toBeGreaterThan(0)
+        unkillableHelperPgid = realSurvHelperPgid
+
+        const startedAt = Date.now()
+        await expect(survEnv.stop()).rejects.toThrow(/停止 E2E 环境时发生错误[\s\S]*未返回 ESRCH/)
+        const elapsedMs = Date.now() - startedAt
+        expect(elapsedMs).toBeLessThan(5_000)
+
+        const detachedOutcome = await inflightSurv
+        expect(detachedOutcome).toBeInstanceOf(Error)
+        expect(isProcessGroupAlive(realSurvHelperPgid)).toBe(true)
+
+        const survClean = runE2EDbAssertClean(survRunId)
+        expect(survClean.status, survClean.output).toBe(0)
+      } finally {
+        unkillableHelperPgid = null
+        await stopProcessGroup(realSurvHelperPgid, 500)
+        await stopProcessGroup(survEnv.frontendPid, 300)
+        await stopProcessGroup(survEnv.backendPid, 300)
+        if (realSurvHelperPgid !== null) {
+          expect(isProcessGroupAlive(realSurvHelperPgid)).toBe(false)
+        }
+        runE2EDbCleanup(baseRunId)
+      }
+    } finally {
+      rmSync(sandboxDir, { recursive: true, force: true })
+    }
+  })
 })
 
 test.describe('B3 回归：启动即流式按行落盘、跨 chunk 完整行脱敏与提前退出诊断留存', () => {
