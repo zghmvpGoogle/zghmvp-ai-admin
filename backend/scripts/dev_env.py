@@ -56,8 +56,10 @@ from app.auth.permissions import (
     PermissionScope,
     list_permission_codes,
 )
+from app.core.config_store import ConfigStore, set_default_config_store
 from app.core.errors import AppError
 from app.core.logging import configure_logging
+from app.core.secret_box import SecretBox, generate_encryption_key
 from app.core.settings import (
     AppEnv,
     SettingsError,
@@ -2429,7 +2431,7 @@ def ensure_worktree_storage_dir(
     *,
     app_env_files: Sequence[Path] | object | None = None,
 ) -> Path:
-    """创建当前 worktree 的 `.dev-data/storage` 目录，并在本地 .env 缺项时补齐 FILE_STORAGE_ROOT。"""
+    """创建 `.dev-data/storage` 目录，并在本地 .env 缺项时补齐 FILE_STORAGE_ROOT 与 CONFIG_ENCRYPTION_KEY。"""
     storage_dir = (worktree_root / ".dev-data" / "storage").resolve()
     storage_dir.mkdir(parents=True, exist_ok=True)
     for candidate in _resolve_file_sequence(
@@ -2445,9 +2447,13 @@ def ensure_worktree_storage_dir(
         except OSError, ValueError:
             continue
         parsed = _parse_env_file(resolved_env)
-        if not parsed.get("FILE_STORAGE_ROOT", "").strip():
-            raw = resolved_env.read_text(encoding="utf-8")
-            lines = raw.splitlines()
+        missing_storage = not parsed.get("FILE_STORAGE_ROOT", "").strip()
+        missing_enc_key = not parsed.get("CONFIG_ENCRYPTION_KEY", "").strip()
+        if not missing_storage and not missing_enc_key:
+            continue
+        raw = resolved_env.read_text(encoding="utf-8")
+        lines = raw.splitlines()
+        if missing_storage:
             updated = False
             for idx, line in enumerate(lines):
                 stripped = line.strip()
@@ -2457,7 +2463,18 @@ def ensure_worktree_storage_dir(
                     break
             if not updated:
                 lines.append(f"FILE_STORAGE_ROOT={storage_dir}")
-            resolved_env.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        if missing_enc_key:
+            generated_key = generate_encryption_key()
+            updated_key = False
+            for idx, line in enumerate(lines):
+                stripped = line.strip()
+                if stripped.startswith(("CONFIG_ENCRYPTION_KEY=", "export CONFIG_ENCRYPTION_KEY=")):
+                    lines[idx] = f"CONFIG_ENCRYPTION_KEY={generated_key}"
+                    updated_key = True
+                    break
+            if not updated_key:
+                lines.append(f"CONFIG_ENCRYPTION_KEY={generated_key}")
+        resolved_env.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return storage_dir
 
 
@@ -2493,6 +2510,9 @@ def _run_setup_pipeline(
 
     migrate_platform_database(platform_url, target_db=config.target_database, marker=marker)
     stdout.write("已完成平台库迁移至 head。\n")
+
+    raw_enc_key = os.environ.get("CONFIG_ENCRYPTION_KEY", "").strip() or generate_encryption_key()
+    set_default_config_store(ConfigStore.create_defaults_store(secret_box=SecretBox(raw_enc_key)))
 
     seed_result = asyncio.run(
         seed_first_platform_admin(

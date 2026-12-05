@@ -43,7 +43,11 @@ from app.core.config_registry import (
     SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY,
     SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY,
     SESSION_IDLE_TIMEOUT_SECONDS_KEY,
+)
+from app.core.config_store import (
+    ensure_tenant_config_loaded,
     get_config_value,
+    get_tenant_config_value,
 )
 from app.core.errors import AppError, ErrorCode
 from app.core.request_id import get_client_ip
@@ -93,6 +97,7 @@ from app.modules.session.schemas import (
     SessionTenantInfo,
     SessionTokenResponse,
 )
+from app.modules.settings.service import resolve_watermark
 from app.tenancy import (
     TenantDisplayStatus,
     TenantUnavailableReason,
@@ -129,8 +134,8 @@ class RefreshOutcome:
     refresh_cookie_max_age: int
 
 
-def _get_positive_int_config(key: str) -> int:
-    value = get_config_value(key)
+def _get_positive_int_config(key: str, *, tenant_id: UUID | None = None) -> int:
+    value = get_tenant_config_value(key, tenant_id) if tenant_id is not None else get_config_value(key)
     if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
         raise TypeError(f"配置项 {key} 必须为正整数")
     return value
@@ -745,9 +750,36 @@ async def refresh_session_tokens(
                 },
             )
 
-    access_ttl = _get_positive_int_config(SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY)
-    idle_timeout = _get_positive_int_config(SESSION_IDLE_TIMEOUT_SECONDS_KEY)
-    absolute_timeout = _get_positive_int_config(SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY)
+    effective_tenant_for_config: UUID | None = None
+    if locked_session.session_type is SessionType.TENANT and locked_session.current_tenant_id is not None:
+        try:
+            await ensure_tenant_config_loaded(locked_session.current_tenant_id, platform_session=session)
+            effective_tenant_for_config = locked_session.current_tenant_id
+        except AppError as exc:
+            if exc.code is not ErrorCode.TENANT_MAINTENANCE:
+                raise
+            # 维护窗口期若该租户配置未加载，安全退回平台基线值，保证维护期刷新不被误拒
+
+    access_ttl = _get_positive_int_config(
+        SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY,
+        tenant_id=effective_tenant_for_config,
+    )
+    idle_timeout = _get_positive_int_config(
+        SESSION_IDLE_TIMEOUT_SECONDS_KEY,
+        tenant_id=effective_tenant_for_config,
+    )
+    absolute_timeout = _get_positive_int_config(
+        SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY,
+        tenant_id=effective_tenant_for_config,
+    )
+
+    if effective_tenant_for_config is not None:
+        tenant_abs_deadline = locked_session.created_at + timedelta(seconds=absolute_timeout)
+        if tenant_abs_deadline < locked_session.absolute_expires_at:
+            locked_session.absolute_expires_at = tenant_abs_deadline
+        if now >= locked_session.absolute_expires_at:
+            await session.rollback()
+            raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
 
     new_refresh = generate_refresh_token(locked_session.id)
     issued_access = create_access_token(
@@ -903,6 +935,7 @@ async def get_current_session_info(
                 plan_permissions=plan_permissions,
                 cache=policy_cache,
             )
+            await ensure_tenant_config_loaded(tenant.id, tenant_session=tenant_session)
 
         if employee.employee_no is None:
             raise RuntimeError(f"租户 {tenant.id} 成员员工 {employee.id} 缺少工号")
@@ -927,6 +960,19 @@ async def get_current_session_info(
             for item in filter_menus_for_session(SessionType.TENANT, permissions)
         ]
 
+    display_info = (
+        None
+        if auth_session.password_change_required
+        else resolve_watermark(
+            session_type=auth_session.session_type,
+            display_name=(employee_info.display_name if employee_info is not None else auth_session.display_name),
+            username=auth_session.username,
+            tenant_id=tenant_info.tenant_id if tenant_info is not None else None,
+            tenant_name=tenant_info.name if tenant_info is not None else None,
+            employee_no=employee_info.employee_no if employee_info is not None else None,
+        )
+    )
+
     return CurrentSessionResponse(
         session_type=auth_session.session_type,
         session_version=auth_session.session_version,
@@ -942,6 +988,7 @@ async def get_current_session_info(
         employee=employee_info,
         menus=menus,
         permissions=permissions,
+        display=display_info,
     )
 
 
@@ -1165,7 +1212,19 @@ async def change_current_password(
     )
     await session.commit()
 
-    access_ttl = _get_positive_int_config(SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY)
+    tenant_scope_id = (
+        locked_session.current_tenant_id
+        if locked_session.session_type is SessionType.TENANT and locked_session.current_tenant_id is not None
+        else None
+    )
+    if tenant_scope_id is not None:
+        try:
+            async with open_tenant_session(tenant_scope_id, platform_session=session, now=now) as tenant_session:
+                await ensure_tenant_config_loaded(tenant_scope_id, tenant_session=tenant_session)
+        except AppError:
+            tenant_scope_id = None
+
+    access_ttl = _get_positive_int_config(SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY, tenant_id=tenant_scope_id)
     issued_access = create_access_token(
         account_id=locked_account.id,
         session_id=locked_session.id,
@@ -1566,6 +1625,7 @@ async def enter_tenant_workspace(
                     )
                 )
             ).scalar_one_or_none()
+            await ensure_tenant_config_loaded(pre_tenant.id, tenant_session=tenant_session)
     except AppError as exc:
         if exc.code in {ErrorCode.TENANT_UNAVAILABLE, ErrorCode.TENANT_MAINTENANCE}:
             await _deny(
@@ -1708,6 +1768,19 @@ async def enter_tenant_workspace(
             reason=denied_reason,
         )
 
+    access_ttl = _get_positive_int_config(SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY, tenant_id=locked_tenant.id)
+    idle_timeout = _get_positive_int_config(SESSION_IDLE_TIMEOUT_SECONDS_KEY, tenant_id=locked_tenant.id)
+    absolute_timeout = _get_positive_int_config(SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY, tenant_id=locked_tenant.id)
+
+    tenant_abs_deadline = locked_session.created_at + timedelta(seconds=absolute_timeout)
+    effective_abs_deadline = min(locked_session.absolute_expires_at, tenant_abs_deadline)
+    if now >= effective_abs_deadline:
+        raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
+    locked_session.absolute_expires_at = effective_abs_deadline
+    locked_session.idle_expires_at = min(
+        now + timedelta(seconds=idle_timeout),
+        locked_session.absolute_expires_at,
+    )
     locked_session.session_type = SessionType.TENANT
     locked_session.current_tenant_id = locked_tenant.id
     locked_session.session_version += 1
@@ -1732,7 +1805,6 @@ async def enter_tenant_workspace(
     )
     await session.commit()
 
-    access_ttl = _get_positive_int_config(SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY)
     issued_access = create_access_token(
         account_id=locked_account.id,
         session_id=locked_session.id,

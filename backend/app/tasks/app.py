@@ -11,7 +11,8 @@ from procrastinate.job_context import JobContext
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
-from app.core.config_registry import WORKER_CONCURRENCY_KEY, get_config_value
+from app.core.config_registry import WORKER_CONCURRENCY_KEY
+from app.core.config_store import get_config_value
 from app.tasks.registry import (
     DEFAULT_QUEUE,
     DEFAULT_TASK_REGISTRY,

@@ -10,14 +10,16 @@ from argon2.exceptions import VerifyMismatchError
 from pydantic import JsonValue
 
 from app.core.config_registry import (
-    PASSWORD_FORBID_SAME_AS_CURRENT_KEY,
-    PASSWORD_FORBID_USERNAME_KEY,
     PASSWORD_MAX_LENGTH_KEY,
     PASSWORD_MIN_CHAR_CLASSES_KEY,
     PASSWORD_MIN_LENGTH_KEY,
-    get_config_value,
 )
+from app.core.config_store import get_config_value
 from app.core.errors import AppError, ErrorCode
+
+# 全站强制开启的密码安全不变量（非后台可调参数，见 #94 工程决定 4）
+PASSWORD_FORBID_USERNAME: Final[bool] = True
+PASSWORD_FORBID_SAME_AS_CURRENT: Final[bool] = True
 
 # 标准 Argon2id 参数（与 argon2-cffi 推荐基线一致）
 _DEFAULT_PASSWORD_HASHER: Final[PasswordHasher] = PasswordHasher(
@@ -115,8 +117,8 @@ def validate_password_policy(
     min_length = _get_int_config(PASSWORD_MIN_LENGTH_KEY)
     max_length = _get_int_config(PASSWORD_MAX_LENGTH_KEY)
     min_classes = _get_int_config(PASSWORD_MIN_CHAR_CLASSES_KEY)
-    forbid_username = _get_bool_config(PASSWORD_FORBID_USERNAME_KEY)
-    forbid_same_as_current = _get_bool_config(PASSWORD_FORBID_SAME_AS_CURRENT_KEY)
+    forbid_username = PASSWORD_FORBID_USERNAME
+    forbid_same_as_current = PASSWORD_FORBID_SAME_AS_CURRENT
 
     violations: list[JsonValue] = []
 

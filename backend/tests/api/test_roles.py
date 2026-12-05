@@ -31,6 +31,7 @@ from app.auth.permissions import (
     list_permission_codes,
 )
 from app.core.errors import ErrorCode
+from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, Settings
 from app.db.platform.plans import Plan
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
@@ -146,6 +147,7 @@ def test_golden_assignment_revoke_same_and_cross_process_and_deny_rule_lifecycle
         settings = Settings(
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(signing_key),
+            config_encryption_key=SecretStr(generate_encryption_key()),
             app_env=AppEnv.TEST,
             file_storage_root=TEST_STORAGE_ROOT,
         )
@@ -389,6 +391,7 @@ def test_roles_crud_catalogs_scope_and_field_updates_validations_guards_and_audi
         settings = Settings(
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
             app_env=AppEnv.TEST,
             file_storage_root=TEST_STORAGE_ROOT,
         )

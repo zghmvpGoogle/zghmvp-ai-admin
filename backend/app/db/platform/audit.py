@@ -71,6 +71,10 @@ class AuditAction(StrEnum):
     MEMBERSHIP_CREATED = "membership.created"
     MEMBERSHIP_CREATION_COMPENSATED = "membership.creation_compensated"
     MEMBERSHIP_STATUS_CHANGED = "membership.status_changed"
+    PLATFORM_SETTING_UPDATED = "platform_setting.updated"
+    PLATFORM_SETTING_SENSITIVE_VIEWED = "platform_setting.sensitive_viewed"
+    ACCOUNT_PROFILE_UPDATED = "account.profile_updated"
+    SESSION_SELF_REVOKED = "session.self_revoked"
 
 
 @dataclass(frozen=True)
@@ -189,6 +193,18 @@ _ACTION_POLICIES: Final[Mapping[AuditAction, _AuditActionPolicy]] = MappingProxy
             allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
         ),
         AuditAction.MEMBERSHIP_STATUS_CHANGED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLATFORM_SETTING_UPDATED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLATFORM_SETTING_SENSITIVE_VIEWED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.ACCOUNT_PROFILE_UPDATED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.SESSION_SELF_REVOKED: _AuditActionPolicy(
             allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
         ),
     }
@@ -400,6 +416,10 @@ AUDIT_DETAIL_WHITELIST: Final[Mapping[AuditAction, frozenset[str]]] = MappingPro
             {"tenant_id", "account_id", "membership_action", "compensation"}
         ),
         AuditAction.MEMBERSHIP_STATUS_CHANGED: frozenset({"tenant_id", "account_id", "from_status", "to_status"}),
+        AuditAction.PLATFORM_SETTING_UPDATED: frozenset({"config_version", "changes"}),
+        AuditAction.PLATFORM_SETTING_SENSITIVE_VIEWED: frozenset({"keys"}),
+        AuditAction.ACCOUNT_PROFILE_UPDATED: frozenset({"display_name_from", "display_name_to", "email_changed"}),
+        AuditAction.SESSION_SELF_REVOKED: frozenset({"scope", "revoked_count", "session_ids"}),
     }
 )
 

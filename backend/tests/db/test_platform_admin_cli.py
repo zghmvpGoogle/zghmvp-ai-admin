@@ -20,6 +20,7 @@ from sqlalchemy import func, select, text
 from app.auth.sessions import CLI_PASSWORD_RESET_REASON
 from app.cli import main as cli_main
 from app.core.errors import AppError, ErrorCode
+from app.core.secret_box import generate_encryption_key
 from app.core.security import hash_password, validate_password_policy, verify_password
 from app.core.settings import AppEnv, Settings
 from app.db.platform.accounts import (
@@ -46,6 +47,7 @@ def _make_settings(db_url: str) -> Settings:
     return Settings(
         platform_database_url=SecretStr(db_url),
         token_signing_key=SecretStr(secrets.token_hex(32)),
+        config_encryption_key=SecretStr(generate_encryption_key()),
         app_env=AppEnv.TEST,
         file_storage_root=TEST_STORAGE_ROOT,
     )
@@ -581,6 +583,7 @@ def test_cli_module_subprocess_entrypoint_prints_password_once_and_leaks_nothing
             **os.environ,
             "PLATFORM_DATABASE_URL": db_url,
             "TOKEN_SIGNING_KEY": secrets.token_hex(32),
+            "CONFIG_ENCRYPTION_KEY": generate_encryption_key(),
             "APP_ENV": "test",
         }
         proc = subprocess.run(

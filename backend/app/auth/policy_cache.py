@@ -20,8 +20,8 @@ from app.core.config_registry import (
     MIN_GRANTS_CACHE_MAX_ENTRIES,
     MIN_POLICY_CALIBRATION_INTERVAL_SECONDS,
     POLICY_CALIBRATION_INTERVAL_SECONDS_KEY,
-    get_config_value,
 )
+from app.core.config_store import get_config_value
 
 type _CacheKey = tuple[UUID, UUID, int]
 

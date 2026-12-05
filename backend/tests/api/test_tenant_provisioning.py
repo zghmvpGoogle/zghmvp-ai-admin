@@ -32,6 +32,7 @@ import app.modules.tenants.service as tenants_service
 from app.auth.guard import AuthenticatedSession, UtcClock
 from app.cli import main as cli_main
 from app.core.errors import AppError, ErrorCode
+from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, Settings
 from app.core.tokens import ACCESS_TOKEN_ALGORITHM
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin, PlatformAdminStatus
@@ -103,6 +104,7 @@ def _make_settings(platform_db_url: str) -> Settings:
     return Settings(
         platform_database_url=SecretStr(platform_db_url),
         token_signing_key=SecretStr(secrets.token_hex(32)),
+        config_encryption_key=SecretStr(generate_encryption_key()),
         app_env=AppEnv.TEST,
         file_storage_root=TEST_STORAGE_ROOT,
     )

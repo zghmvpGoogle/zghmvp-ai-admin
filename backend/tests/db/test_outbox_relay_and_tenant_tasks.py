@@ -28,6 +28,7 @@ from sqlalchemy.pool import NullPool
 
 from app.core.errors import ErrorCode
 from app.core.logging import JsonLogFormatter
+from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, Settings
 from app.db.platform.accounts import PlatformAccount
 from app.db.platform.plans import Plan
@@ -1015,6 +1016,7 @@ def test_worker_rejects_outdated_platform_schema_and_exits_nonzero_on_subsystem_
             **os.environ,
             "PLATFORM_DATABASE_URL": outdated_url,
             "TOKEN_SIGNING_KEY": secrets.token_hex(32),
+            "CONFIG_ENCRYPTION_KEY": generate_encryption_key(),
             "APP_ENV": "test",
         }
         proc = subprocess.run(
@@ -1039,6 +1041,7 @@ def test_worker_rejects_outdated_platform_schema_and_exits_nonzero_on_subsystem_
         settings = Settings(
             platform_database_url=SecretStr(plat_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
             app_env=AppEnv.TEST,
             file_storage_root=TEST_STORAGE_ROOT,
         )
@@ -1109,6 +1112,7 @@ def test_worker_rejects_outdated_platform_schema_and_exits_nonzero_on_subsystem_
         with monkeypatch.context() as patch_ctx:
             patch_ctx.setenv("PLATFORM_DATABASE_URL", plat_url)
             patch_ctx.setenv("TOKEN_SIGNING_KEY", secrets.token_hex(32))
+            patch_ctx.setenv("CONFIG_ENCRYPTION_KEY", generate_encryption_key())
             patch_ctx.setenv("APP_ENV", "test")
             patch_ctx.setattr(worker_module, "_run_procrastinate_worker", _early_exit_worker)
             patch_ctx.setattr(worker_module, "run_outbox_relay_loop", _waiting_relay)
@@ -1124,6 +1128,7 @@ def test_worker_rejects_outdated_platform_schema_and_exits_nonzero_on_subsystem_
         with monkeypatch.context() as patch_ctx:
             patch_ctx.setenv("PLATFORM_DATABASE_URL", f"postgresql+psycopg://postgres:{secret_pw}@127.0.0.1:1/postgres")
             patch_ctx.setenv("TOKEN_SIGNING_KEY", secrets.token_hex(32))
+            patch_ctx.setenv("CONFIG_ENCRYPTION_KEY", generate_encryption_key())
             patch_ctx.setenv("APP_ENV", "test")
             capsys.readouterr()
             exit_code = worker_module.main([])
@@ -1178,6 +1183,7 @@ def test_worker_runs_procrastinate_and_outbox_relay_concurrently_end_to_end(
             settings = Settings(
                 platform_database_url=SecretStr(plat_url),
                 token_signing_key=SecretStr(secrets.token_hex(32)),
+                config_encryption_key=SecretStr(generate_encryption_key()),
                 app_env=AppEnv.TEST,
                 file_storage_root=TEST_STORAGE_ROOT,
             )
@@ -1754,6 +1760,7 @@ def test_worker_fault_exit_bounds_inflight_job_drain_cancels_handler_and_exits_n
         settings = Settings(
             platform_database_url=SecretStr(plat_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
             app_env=AppEnv.TEST,
             file_storage_root=TEST_STORAGE_ROOT,
         )
@@ -1774,6 +1781,7 @@ def test_worker_fault_exit_bounds_inflight_job_drain_cancels_handler_and_exits_n
         with monkeypatch.context() as patch_ctx:
             patch_ctx.setenv("PLATFORM_DATABASE_URL", plat_url)
             patch_ctx.setenv("TOKEN_SIGNING_KEY", secrets.token_hex(32))
+            patch_ctx.setenv("CONFIG_ENCRYPTION_KEY", generate_encryption_key())
             patch_ctx.setenv("APP_ENV", "test")
             patch_ctx.setattr(worker_module, "run_outbox_relay_loop", _faulty_relay)
             patch_ctx.setattr(worker_module, "run_worker_async", _run_with_short_drain)
@@ -1902,6 +1910,7 @@ def test_worker_normal_sigterm_allows_inflight_no_retry_job_to_finish_beyond_fau
         with monkeypatch.context() as patch_ctx:
             patch_ctx.setenv("PLATFORM_DATABASE_URL", plat_url)
             patch_ctx.setenv("TOKEN_SIGNING_KEY", secrets.token_hex(32))
+            patch_ctx.setenv("CONFIG_ENCRYPTION_KEY", generate_encryption_key())
             patch_ctx.setenv("APP_ENV", "test")
             patch_ctx.setattr(worker_module, "run_worker_async", _run_with_real_signals)
             exit_code = worker_module.main([])
@@ -2069,6 +2078,7 @@ def test_worker_normal_sigterm_stops_claiming_new_jobs_while_relay_cleanup_is_pe
         with monkeypatch.context() as patch_ctx:
             patch_ctx.setenv("PLATFORM_DATABASE_URL", plat_url)
             patch_ctx.setenv("TOKEN_SIGNING_KEY", secrets.token_hex(32))
+            patch_ctx.setenv("CONFIG_ENCRYPTION_KEY", generate_encryption_key())
             patch_ctx.setenv("APP_ENV", "test")
             patch_ctx.setattr(worker_module, "run_outbox_relay_loop", _slow_cleanup_relay)
             patch_ctx.setattr(worker_module, "run_worker_async", _run_with_two_slots)

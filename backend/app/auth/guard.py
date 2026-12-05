@@ -31,6 +31,7 @@ from app.auth.tenant_admins import (
     lock_tenant_membership_guard,
     query_available_tenant_admins_under_locks,
 )
+from app.core.config_store import ensure_tenant_config_loaded
 from app.core.errors import AppError, ErrorCode
 from app.core.request_id import get_request_id
 from app.core.settings import Settings
@@ -601,6 +602,7 @@ async def enforce_route_policy(
                     plan_permissions=plan_permissions,
                     cache=policy_runtime.cache,
                 )
+                await ensure_tenant_config_loaded(tenant.id, tenant_session=tenant_session)
 
             if not grants.has_permission_anywhere(policy.permission):
                 raise AppError(ErrorCode.PERMISSION_DENIED, "无权执行此操作")
@@ -743,6 +745,7 @@ async def build_cli_tenant_context(
         cache=None,
         fresh=True,
     )
+    await ensure_tenant_config_loaded(tenant.id, tenant_session=tenant_session)
     return TenantContext(
         tenant_id=tenant.id,
         tenant_code=tenant.code,

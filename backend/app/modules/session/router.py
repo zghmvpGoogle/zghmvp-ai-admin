@@ -79,6 +79,7 @@ _ME_SUCCESS_EXAMPLE = CurrentSessionResponse(
     employee=None,
     menus=[],
     permissions=[],
+    display=None,
 )
 _AUTH_INVALID_EXAMPLE = ErrorResponse(
     code=ErrorCode.AUTH_INVALID_CREDENTIALS,

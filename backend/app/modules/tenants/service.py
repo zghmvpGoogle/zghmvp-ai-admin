@@ -52,7 +52,8 @@ from app.auth.permissions import (
 )
 from app.auth.policy_version import PolicyChangePublisher
 from app.auth.sessions import TENANT_DISABLED_REVOKED_REASON
-from app.core.config_registry import PAGE_SIZE_MAX_KEY, get_config_value
+from app.core.config_registry import PAGE_SIZE_MAX_KEY
+from app.core.config_store import get_config_value
 from app.core.errors import AppError, ErrorCode
 from app.core.security import generate_temporary_password, hash_password_async
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin

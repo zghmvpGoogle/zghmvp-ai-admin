@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
 
 from app.db.platform.auth_sessions import SessionType
+from app.modules.settings.schemas import SessionDisplayInfo
 
 
 class LoginNextStep(StrEnum):
@@ -151,6 +152,10 @@ class CurrentSessionResponse(BaseModel):
     employee: SessionEmployeeInfo | None = Field(default=None, description="当前租户员工资料（仅租户工作会话返回）")
     menus: list[SessionMenuItem] = Field(description="当前会话可见菜单列表")
     permissions: list[str] = Field(description="当前会话权限码列表")
+    display: SessionDisplayInfo | None = Field(
+        default=None,
+        description="当前工作区页面显示配置（含页面水印；待选租户会话为 null）",
+    )
 
 
 __all__ = [

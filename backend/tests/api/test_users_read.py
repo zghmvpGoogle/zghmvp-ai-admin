@@ -48,6 +48,7 @@ from app.auth.permissions import (
     USER_EMPLOYEE_UPDATE_STATUS,
 )
 from app.core.errors import ErrorCode
+from app.core.secret_box import generate_encryption_key
 from app.core.security import hash_password
 from app.core.settings import AppEnv, Settings
 from app.db.platform.accounts import PlatformAccount
@@ -96,6 +97,7 @@ def _make_settings(platform_db_url: str, signing_key: str | None = None) -> Sett
     return Settings(
         platform_database_url=SecretStr(platform_db_url),
         token_signing_key=SecretStr(signing_key or secrets.token_hex(32)),
+        config_encryption_key=SecretStr(generate_encryption_key()),
         app_env=AppEnv.TEST,
         file_storage_root=TEST_STORAGE_ROOT,
     )

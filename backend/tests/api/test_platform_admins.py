@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.guard import AuthenticatedSession
 from app.core.errors import AppError, ErrorCode
+from app.core.secret_box import generate_encryption_key
 from app.core.security import hash_password
 from app.core.settings import AppEnv, Settings
 from app.core.tokens import CSRF_HEADER_NAME, CSRF_HEADER_VALUE, REFRESH_COOKIE_NAME, decode_access_token
@@ -59,6 +60,7 @@ def _make_settings(db_url: str) -> Settings:
     return Settings(
         platform_database_url=SecretStr(db_url),
         token_signing_key=SecretStr(secrets.token_hex(32)),
+        config_encryption_key=SecretStr(generate_encryption_key()),
         app_env=AppEnv.TEST,
         file_storage_root=TEST_STORAGE_ROOT,
     )

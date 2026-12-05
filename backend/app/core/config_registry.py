@@ -1,71 +1,163 @@
-"""代码级配置声明登记表：统一声明系统参数元数据与默认值，读取未登记项直接报错。"""
+"""代码级配置声明登记表：统一声明系统参数元数据、默认值、取值范围、格式与跨项约束，不做 I/O。
 
+运行时生效值读取与写入一律经由 app.core.config_store，本模块仅负责静态声明与登记期 Fail-Fast 自检。
+"""
+
+import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Final, Literal
+
+from app.core.secret_box import MIN_SECRET_PLAINTEXT_LEN
 
 type ConfigValue = int | bool | str
 
-PAGE_SIZE_MAX_KEY = "pagination.page_size_max"
-PASSWORD_MIN_LENGTH_KEY = "security.password_min_length"
-PASSWORD_MAX_LENGTH_KEY = "security.password_max_length"
-PASSWORD_MIN_CHAR_CLASSES_KEY = "security.password_min_char_classes"
-PASSWORD_FORBID_USERNAME_KEY = "security.password_forbid_username"
-PASSWORD_FORBID_SAME_AS_CURRENT_KEY = "security.password_forbid_same_as_current"
-LOGIN_MAX_FAILURES_KEY = "security.login_max_failures"
-LOGIN_FAILURE_WINDOW_SECONDS_KEY = "security.login_failure_window_seconds"
-LOGIN_LOCKOUT_SECONDS_KEY = "security.login_lockout_seconds"
-SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY = "session.access_token_ttl_seconds"
-SESSION_IDLE_TIMEOUT_SECONDS_KEY = "session.idle_timeout_seconds"
-SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY = "session.absolute_timeout_seconds"
-TENANT_POOL_SIZE_KEY = "tenancy.tenant_pool_size"
-TENANT_POOL_MAX_OVERFLOW_KEY = "tenancy.tenant_pool_max_overflow"
-WORKER_CONCURRENCY_KEY = "tasks.worker_concurrency"
-OUTBOX_RELAY_INTERVAL_SECONDS_KEY = "tasks.outbox_relay_interval_seconds"
-OUTBOX_RELAY_BATCH_SIZE_KEY = "tasks.outbox_relay_batch_size"
-GRANTS_CACHE_MAX_ENTRIES_KEY = "auth.grants_cache_max_entries"
-POLICY_CALIBRATION_INTERVAL_SECONDS_KEY = "auth.policy_calibration_interval_seconds"
-USERS_TRANSFER_REVOKE_OLD_ROLES_KEY = "users.transfer_revoke_old_roles"
-EXPORT_SYNC_MAX_ROWS_KEY = "export.sync_max_rows"
-EXPORT_ASYNC_MAX_ROWS_KEY = "export.async_max_rows"
-EXPORT_FILE_RETENTION_DAYS_KEY = "export.file_retention_days"
+PAGE_SIZE_MAX_KEY: Final[str] = "pagination.page_size_max"
+PASSWORD_MIN_LENGTH_KEY: Final[str] = "security.password_min_length"
+PASSWORD_MAX_LENGTH_KEY: Final[str] = "security.password_max_length"
+PASSWORD_MIN_CHAR_CLASSES_KEY: Final[str] = "security.password_min_char_classes"
+LOGIN_MAX_FAILURES_KEY: Final[str] = "security.login_max_failures"
+LOGIN_FAILURE_WINDOW_SECONDS_KEY: Final[str] = "security.login_failure_window_seconds"
+LOGIN_LOCKOUT_SECONDS_KEY: Final[str] = "security.login_lockout_seconds"
+SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY: Final[str] = "session.access_token_ttl_seconds"
+SESSION_IDLE_TIMEOUT_SECONDS_KEY: Final[str] = "session.idle_timeout_seconds"
+SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY: Final[str] = "session.absolute_timeout_seconds"
+EXPORT_SYNC_MAX_ROWS_KEY: Final[str] = "export.sync_max_rows"
+EXPORT_ASYNC_MAX_ROWS_KEY: Final[str] = "export.async_max_rows"
+EXPORT_FILE_RETENTION_DAYS_KEY: Final[str] = "export.file_retention_days"
+USERS_TRANSFER_REVOKE_OLD_ROLES_KEY: Final[str] = "users.transfer_revoke_old_roles"
+WATERMARK_ENABLED_KEY: Final[str] = "watermark.enabled"
+WATERMARK_TEMPLATE_KEY: Final[str] = "watermark.template"
+MONITORING_SERVER_DSN_KEY: Final[str] = "monitoring.server_dsn"
+GRANTS_CACHE_MAX_ENTRIES_KEY: Final[str] = "auth.grants_cache_max_entries"
+POLICY_CALIBRATION_INTERVAL_SECONDS_KEY: Final[str] = "auth.policy_calibration_interval_seconds"
+CONFIG_CALIBRATION_INTERVAL_SECONDS_KEY: Final[str] = "config.calibration_interval_seconds"
+TENANT_POOL_SIZE_KEY: Final[str] = "tenancy.tenant_pool_size"
+TENANT_POOL_MAX_OVERFLOW_KEY: Final[str] = "tenancy.tenant_pool_max_overflow"
+WORKER_CONCURRENCY_KEY: Final[str] = "tasks.worker_concurrency"
+OUTBOX_RELAY_INTERVAL_SECONDS_KEY: Final[str] = "tasks.outbox_relay_interval_seconds"
+OUTBOX_RELAY_BATCH_SIZE_KEY: Final[str] = "tasks.outbox_relay_batch_size"
 
-DEFAULT_LOGIN_MAX_FAILURES = 5
-DEFAULT_LOGIN_FAILURE_WINDOW_SECONDS = 900
-DEFAULT_LOGIN_LOCKOUT_SECONDS = 900
-DEFAULT_TENANT_POOL_SIZE = 3
-DEFAULT_TENANT_POOL_MAX_OVERFLOW = 2
-DEFAULT_OUTBOX_RELAY_INTERVAL_SECONDS = 5
-MIN_OUTBOX_RELAY_INTERVAL_SECONDS = 1
-MAX_OUTBOX_RELAY_INTERVAL_SECONDS = 60
-DEFAULT_OUTBOX_RELAY_BATCH_SIZE = 100
-MIN_OUTBOX_RELAY_BATCH_SIZE = 10
-MAX_OUTBOX_RELAY_BATCH_SIZE = 1000
-DEFAULT_GRANTS_CACHE_MAX_ENTRIES = 5000
-MIN_GRANTS_CACHE_MAX_ENTRIES = 100
-MAX_GRANTS_CACHE_MAX_ENTRIES = 100000
-DEFAULT_POLICY_CALIBRATION_INTERVAL_SECONDS = 30
-MIN_POLICY_CALIBRATION_INTERVAL_SECONDS = 5
-MAX_POLICY_CALIBRATION_INTERVAL_SECONDS = 300
-DEFAULT_USERS_TRANSFER_REVOKE_OLD_ROLES = True
-DEFAULT_EXPORT_SYNC_MAX_ROWS = 2000
-MIN_EXPORT_SYNC_MAX_ROWS = 100
-MAX_EXPORT_SYNC_MAX_ROWS = 5000
-DEFAULT_EXPORT_ASYNC_MAX_ROWS = 100000
-MIN_EXPORT_ASYNC_MAX_ROWS = 5000
-MAX_EXPORT_ASYNC_MAX_ROWS = 200000
-DEFAULT_EXPORT_FILE_RETENTION_DAYS = 7
-MIN_EXPORT_FILE_RETENTION_DAYS = 1
-MAX_EXPORT_FILE_RETENTION_DAYS = 30
+DEFAULT_LOGIN_MAX_FAILURES: Final[int] = 5
+DEFAULT_LOGIN_FAILURE_WINDOW_SECONDS: Final[int] = 900
+DEFAULT_LOGIN_LOCKOUT_SECONDS: Final[int] = 900
+DEFAULT_TENANT_POOL_SIZE: Final[int] = 3
+DEFAULT_TENANT_POOL_MAX_OVERFLOW: Final[int] = 2
+DEFAULT_OUTBOX_RELAY_INTERVAL_SECONDS: Final[int] = 5
+MIN_OUTBOX_RELAY_INTERVAL_SECONDS: Final[int] = 1
+MAX_OUTBOX_RELAY_INTERVAL_SECONDS: Final[int] = 60
+DEFAULT_OUTBOX_RELAY_BATCH_SIZE: Final[int] = 100
+MIN_OUTBOX_RELAY_BATCH_SIZE: Final[int] = 10
+MAX_OUTBOX_RELAY_BATCH_SIZE: Final[int] = 1000
+DEFAULT_GRANTS_CACHE_MAX_ENTRIES: Final[int] = 5000
+MIN_GRANTS_CACHE_MAX_ENTRIES: Final[int] = 100
+MAX_GRANTS_CACHE_MAX_ENTRIES: Final[int] = 100000
+DEFAULT_POLICY_CALIBRATION_INTERVAL_SECONDS: Final[int] = 30
+MIN_POLICY_CALIBRATION_INTERVAL_SECONDS: Final[int] = 5
+MAX_POLICY_CALIBRATION_INTERVAL_SECONDS: Final[int] = 300
+DEFAULT_CONFIG_CALIBRATION_INTERVAL_SECONDS: Final[int] = 30
+MIN_CONFIG_CALIBRATION_INTERVAL_SECONDS: Final[int] = 5
+MAX_CONFIG_CALIBRATION_INTERVAL_SECONDS: Final[int] = 300
+DEFAULT_USERS_TRANSFER_REVOKE_OLD_ROLES: Final[bool] = True
+DEFAULT_EXPORT_SYNC_MAX_ROWS: Final[int] = 2000
+MIN_EXPORT_SYNC_MAX_ROWS: Final[int] = 100
+MAX_EXPORT_SYNC_MAX_ROWS: Final[int] = 5000
+DEFAULT_EXPORT_ASYNC_MAX_ROWS: Final[int] = 100000
+MIN_EXPORT_ASYNC_MAX_ROWS: Final[int] = 5000
+MAX_EXPORT_ASYNC_MAX_ROWS: Final[int] = 200000
+DEFAULT_EXPORT_FILE_RETENTION_DAYS: Final[int] = 7
+MIN_EXPORT_FILE_RETENTION_DAYS: Final[int] = 1
+MAX_EXPORT_FILE_RETENTION_DAYS: Final[int] = 30
+DEFAULT_WATERMARK_ENABLED: Final[bool] = True
+DEFAULT_WATERMARK_TEMPLATE: Final[str] = "{display_name} {username}"
+
+WATERMARK_ALLOWED_PLACEHOLDERS: Final[frozenset[str]] = frozenset(
+    {"display_name", "username", "employee_no", "tenant_name"}
+)
+WATERMARK_REQUIRED_IDENTITY_PLACEHOLDERS: Final[frozenset[str]] = frozenset({"display_name", "username"})
+_WATERMARK_PLACEHOLDER_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"\{([^{}]*)\}")
+MONITORING_SERVER_DSN_PATTERN: Final[str] = r"^https?://[^@\s]+@[^/\s]+/\d+$"
+
+
+class ConfigCategory(StrEnum):
+    """系统参数分类枚举（前端按 order 分组渲染白卡）。"""
+
+    SECURITY = "security"
+    SESSION = "session"
+    PAGINATION = "pagination"
+    EXPORT = "export"
+    USERS = "users"
+    DISPLAY = "display"
+    MONITORING = "monitoring"
+    SYSTEM = "system"
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigCategoryMeta:
+    """配置分类展示元数据。"""
+
+    key: ConfigCategory
+    title: str
+    order: int
+
+
+CONFIG_CATEGORIES: Final[tuple[ConfigCategoryMeta, ...]] = (
+    ConfigCategoryMeta(key=ConfigCategory.SECURITY, title="账号安全", order=10),
+    ConfigCategoryMeta(key=ConfigCategory.SESSION, title="会话", order=20),
+    ConfigCategoryMeta(key=ConfigCategory.PAGINATION, title="列表", order=30),
+    ConfigCategoryMeta(key=ConfigCategory.EXPORT, title="导出", order=40),
+    ConfigCategoryMeta(key=ConfigCategory.USERS, title="用户管理", order=50),
+    ConfigCategoryMeta(key=ConfigCategory.DISPLAY, title="页面显示", order=60),
+    ConfigCategoryMeta(key=ConfigCategory.MONITORING, title="错误监控", order=70),
+    ConfigCategoryMeta(key=ConfigCategory.SYSTEM, title="系统运行", order=80),
+)
+
+_SECURITY_STRICT_CATEGORIES: Final[frozenset[ConfigCategory]] = frozenset(
+    {ConfigCategory.SECURITY, ConfigCategory.SESSION, ConfigCategory.EXPORT}
+)
 
 
 class ConfigValueType(StrEnum):
+    """配置值类型：secret 为加密敏感字符串，取代独立 sensitive 布尔。"""
+
     INT = "int"
     BOOL = "bool"
     STR = "str"
+    SECRET = "secret"
+
+
+class ConfigUnit(StrEnum):
+    """前端展示单位枚举。"""
+
+    SECONDS = "seconds"
+    DAYS = "days"
+    ROWS = "rows"
+    TIMES = "times"
+    CHARS = "chars"
+    ENTRIES = "entries"
+
+
+UNIT_LABELS_ZH: Final[dict[ConfigUnit, str]] = {
+    ConfigUnit.SECONDS: "秒",
+    ConfigUnit.DAYS: "天",
+    ConfigUnit.ROWS: "行",
+    ConfigUnit.TIMES: "次",
+    ConfigUnit.CHARS: "字符",
+    ConfigUnit.ENTRIES: "条",
+}
+
+
+class ConfigEffect(StrEnum):
+    """配置修改后的生效方式提示。"""
+
+    IMMEDIATE = "immediate"
+    NEXT_POOL = "next_pool"
+    WORKER_RESTART = "worker_restart"
 
 
 class StricterDirection(StrEnum):
-    """安全类配置允许租户覆盖时的“更严”方向。"""
+    """允许租户覆盖时的单向收紧方向。"""
 
     NONE = "none"
     HIGHER = "higher"
@@ -78,45 +170,233 @@ class ConfigRegistryError(ValueError):
 
 
 class UnknownConfigError(ConfigRegistryError):
-    """读取未登记配置项时抛出的 Fail-Fast 错误。"""
+    """访问未登记配置项时抛出的 Fail-Fast 错误。"""
 
 
-@dataclass(frozen=True)
+def validate_watermark_template(value: str) -> str | None:
+    """校验水印文字模板占位符：仅允许 4 个白名单占位符，无孤立花括号，且至少含 display_name 或 username 之一。"""
+    if not value.strip():
+        return "水印文字模板不能为空白"
+    # 移除合法配对占位符后不应残留孤立 '{' 或 '}'
+    stripped_placeholders = _WATERMARK_PLACEHOLDER_TOKEN_RE.sub("", value)
+    if "{" in stripped_placeholders or "}" in stripped_placeholders:
+        return "水印文字模板存在未闭合或非法的花括号"
+    placeholders = _WATERMARK_PLACEHOLDER_TOKEN_RE.findall(value)
+    unknown = sorted({name for name in placeholders if name not in WATERMARK_ALLOWED_PLACEHOLDERS})
+    if unknown:
+        allowed_desc = "、".join(f"{{{name}}}" for name in sorted(WATERMARK_ALLOWED_PLACEHOLDERS))
+        return f"水印文字模板包含不支持的占位符（{', '.join(unknown)}），仅支持 {allowed_desc}"
+    if not WATERMARK_REQUIRED_IDENTITY_PLACEHOLDERS.intersection(placeholders):
+        return "水印文字模板至少需包含 {display_name} 或 {username} 之一"
+    return None
+
+
+@dataclass(frozen=True, slots=True)
 class ConfigDeclaration:
+    """单个系统参数的代码级声明元数据。"""
+
     name: str
+    title: str
     description: str
+    category: ConfigCategory
     value_type: ConfigValueType
-    default: ConfigValue
+    default: ConfigValue | None
     allow_tenant_override: bool
-    sensitive: bool
     stricter_direction: StricterDirection
+    effect: ConfigEffect
+    unit: ConfigUnit | None = None
+    minimum: int | None = None
+    maximum: int | None = None
+    pattern: str | None = None
+    pattern_hint: str | None = None
+    custom_validator: Callable[[str], str | None] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigCrossRule:
+    """登记表级跨项约束（按生效值校验：left_key <= right_key）。"""
+
+    left_key: str
+    right_key: str
+    operator: Literal["<="] = "<="
+    message: str = ""
+
+
+def _is_strict_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _matches_value_type(value_type: ConfigValueType, value: object) -> bool:
     if value_type is ConfigValueType.BOOL:
         return isinstance(value, bool)
     if value_type is ConfigValueType.INT:
-        return isinstance(value, int) and not isinstance(value, bool)
+        return _is_strict_int(value)
+    if value_type is ConfigValueType.STR:
+        return isinstance(value, str)
     return isinstance(value, str)
+
+
+def validate_declaration_value(declaration: ConfigDeclaration, value: object) -> tuple[str, str] | None:
+    """按配置声明校验单个非空值，返回 (field_code, chinese_message) 或 None（合法）。"""
+    if not _matches_value_type(declaration.value_type, value):
+        type_labels = {
+            ConfigValueType.INT: "整数",
+            ConfigValueType.BOOL: "布尔值",
+            ConfigValueType.STR: "字符串",
+            ConfigValueType.SECRET: "字符串",
+        }
+        return (
+            "config_type_mismatch",
+            f"配置项「{declaration.title}」要求{type_labels[declaration.value_type]}类型",
+        )
+
+    if declaration.value_type is ConfigValueType.INT:
+        assert isinstance(value, int)
+        assert not isinstance(value, bool)
+        assert declaration.minimum is not None
+        assert declaration.maximum is not None
+        if value < declaration.minimum or value > declaration.maximum:
+            unit_zh = UNIT_LABELS_ZH[declaration.unit] if declaration.unit is not None else ""
+            return (
+                "config_out_of_range",
+                f"配置项「{declaration.title}」取值必须在 {declaration.minimum} 至 {declaration.maximum}{unit_zh}之间",
+            )
+        return None
+
+    if declaration.value_type in (ConfigValueType.STR, ConfigValueType.SECRET):
+        assert isinstance(value, str)
+        if "\x00" in value:
+            return ("config_pattern_mismatch", f"配置项「{declaration.title}」不能包含非法空字符")
+        if declaration.minimum is not None and len(value) < declaration.minimum:
+            return (
+                "config_out_of_range",
+                f"配置项「{declaration.title}」长度不能少于 {declaration.minimum} 个字符",
+            )
+        if declaration.maximum is not None and len(value) > declaration.maximum:
+            return (
+                "config_out_of_range",
+                f"配置项「{declaration.title}」长度不能超过 {declaration.maximum} 个字符",
+            )
+        if declaration.pattern is not None and re.fullmatch(declaration.pattern, value) is None:
+            hint = declaration.pattern_hint or "格式不正确"
+            return ("config_pattern_mismatch", f"配置项「{declaration.title}」格式不符：{hint}")
+        if declaration.custom_validator is not None:
+            custom_err = declaration.custom_validator(value)
+            if custom_err is not None:
+                return ("config_pattern_mismatch", custom_err)
+        return None
+
+    return None
 
 
 class ConfigRegistry:
     def __init__(self) -> None:
         self._declarations: dict[str, ConfigDeclaration] = {}
+        self._cross_rules: list[ConfigCrossRule] = []
 
     def register(self, declaration: ConfigDeclaration) -> ConfigDeclaration:
-        if not declaration.name.strip():
-            raise ConfigRegistryError("配置项名称不能为空")
+        if not declaration.name.strip() or declaration.name != declaration.name.strip():
+            raise ConfigRegistryError("配置项名称不能为空或包含首尾空白")
+        if not declaration.title.strip() or len(declaration.title.strip()) > 20:
+            raise ConfigRegistryError(f"配置项 {declaration.name} 必须提供 1–20 字中文短标题")
         if not declaration.description.strip():
             raise ConfigRegistryError(f"配置项 {declaration.name} 必须提供中文说明")
         if declaration.name in self._declarations:
             raise ConfigRegistryError(f"配置项已登记：{declaration.name}")
-        if not _matches_value_type(declaration.value_type, declaration.default):
+
+        # 登记期安全不变量自检（#94 配置声明元数据）
+        if declaration.allow_tenant_override:
+            if (
+                declaration.category in _SECURITY_STRICT_CATEGORIES
+                and declaration.stricter_direction is StricterDirection.NONE
+            ):
+                raise ConfigRegistryError(
+                    f"安全类配置项 {declaration.name}（分类 {declaration.category.value}）"
+                    "允许租户覆盖时必须声明非 none 的单向收紧方向"
+                )
+            if declaration.value_type is ConfigValueType.BOOL and declaration.stricter_direction not in (
+                StricterDirection.NONE,
+                StricterDirection.HIGHER,
+            ):
+                raise ConfigRegistryError(f"布尔配置项 {declaration.name} 仅支持 stricter_direction 为 none 或 higher")
+        elif declaration.stricter_direction is not StricterDirection.NONE:
             raise ConfigRegistryError(
-                f"配置项 {declaration.name} 默认值类型不匹配：声明为 {declaration.value_type.value}"
+                f"仅平台级配置项 {declaration.name} 不允许租户覆盖，stricter_direction 必须为 none"
             )
+
+        if declaration.value_type is ConfigValueType.SECRET:
+            if declaration.default is not None:
+                raise ConfigRegistryError(f"敏感配置项 {declaration.name} 的默认值必须为 None（未配置）")
+            if (
+                declaration.minimum is None
+                or declaration.maximum is None
+                or not _is_strict_int(declaration.minimum)
+                or not _is_strict_int(declaration.maximum)
+                or declaration.minimum < MIN_SECRET_PLAINTEXT_LEN
+                or declaration.maximum < declaration.minimum
+            ):
+                raise ConfigRegistryError(
+                    f"敏感配置项 {declaration.name} 必须声明合法长度范围且最小长度不得低于 {MIN_SECRET_PLAINTEXT_LEN}"
+                )
+        elif declaration.value_type is ConfigValueType.INT:
+            if (
+                declaration.minimum is None
+                or declaration.maximum is None
+                or not _is_strict_int(declaration.minimum)
+                or not _is_strict_int(declaration.maximum)
+                or declaration.minimum > declaration.maximum
+            ):
+                raise ConfigRegistryError(f"整数配置项 {declaration.name} 必须声明合法的 minimum/maximum 范围")
+            if not _matches_value_type(ConfigValueType.INT, declaration.default):
+                raise ConfigRegistryError(f"配置项 {declaration.name} 默认值类型不匹配：声明为 int")
+        elif declaration.value_type is ConfigValueType.BOOL:
+            if not isinstance(declaration.default, bool):
+                raise ConfigRegistryError(f"配置项 {declaration.name} 默认值类型不匹配：声明为 bool")
+            if declaration.minimum is not None or declaration.maximum is not None or declaration.pattern is not None:
+                raise ConfigRegistryError(f"布尔配置项 {declaration.name} 不得声明范围或正则约束")
+        elif declaration.value_type is ConfigValueType.STR:
+            if not isinstance(declaration.default, str):
+                raise ConfigRegistryError(f"配置项 {declaration.name} 默认值类型不匹配：声明为 str")
+            if declaration.minimum is not None and (not _is_strict_int(declaration.minimum) or declaration.minimum < 0):
+                raise ConfigRegistryError(f"字符串配置项 {declaration.name} 的 minimum 必须为非负整数")
+            if declaration.maximum is not None and (not _is_strict_int(declaration.maximum) or declaration.maximum < 1):
+                raise ConfigRegistryError(f"字符串配置项 {declaration.name} 的 maximum 必须为正整数")
+            if (
+                declaration.minimum is not None
+                and declaration.maximum is not None
+                and declaration.minimum > declaration.maximum
+            ):
+                raise ConfigRegistryError(f"字符串配置项 {declaration.name} 的 minimum 不能大于 maximum")
+
+        if declaration.pattern is not None:
+            try:
+                re.compile(declaration.pattern)
+            except re.error as exc:
+                raise ConfigRegistryError(f"配置项 {declaration.name} 正则格式无效：{exc}") from None
+            if not (declaration.pattern_hint and declaration.pattern_hint.strip()):
+                raise ConfigRegistryError(f"配置项 {declaration.name} 声明正则约束时必须提供中文 pattern_hint")
+
+        if declaration.default is not None:
+            default_err = validate_declaration_value(declaration, declaration.default)
+            if default_err is not None:
+                raise ConfigRegistryError(f"配置项 {declaration.name} 默认值不满足自身声明约束：{default_err[1]}")
+
         self._declarations[declaration.name] = declaration
         return declaration
+
+    def register_cross_rule(self, rule: ConfigCrossRule) -> ConfigCrossRule:
+        left = self.get_declaration(rule.left_key)
+        right = self.get_declaration(rule.right_key)
+        if left.value_type is not ConfigValueType.INT or right.value_type is not ConfigValueType.INT:
+            raise ConfigRegistryError(f"跨项约束 {rule.left_key} {rule.operator} {rule.right_key} 仅支持整数配置项")
+        assert isinstance(left.default, int)
+        assert isinstance(right.default, int)
+        if left.default > right.default:
+            raise ConfigRegistryError(
+                f"跨项约束默认值自检失败：{rule.left_key}({left.default}) > {rule.right_key}({right.default})"
+            )
+        self._cross_rules.append(rule)
+        return rule
 
     def get_declaration(self, name: str) -> ConfigDeclaration:
         declaration = self._declarations.get(name)
@@ -124,232 +404,391 @@ class ConfigRegistry:
             raise UnknownConfigError(f"未登记的配置项：{name}")
         return declaration
 
-    def get_value(self, name: str) -> ConfigValue:
-        return self.get_declaration(name).default
+    def find_declaration(self, name: str) -> ConfigDeclaration | None:
+        return self._declarations.get(name)
 
     def list_declarations(self) -> tuple[ConfigDeclaration, ...]:
         return tuple(self._declarations.values())
 
+    def list_cross_rules(self) -> tuple[ConfigCrossRule, ...]:
+        return tuple(self._cross_rules)
+
 
 CONFIG_REGISTRY = ConfigRegistry()
 
-# 系统参数默认声明（分页上限 + Q7 密码策略/登录锁定/会话超时 + 租户连接池 + 平台队列并发；其余参数随所属工单逐步登记）
+# S4 完成后的 25 项完整系统参数声明（与 #94 清单逐项对齐）
 for _default_declaration in (
     ConfigDeclaration(
         name=PAGE_SIZE_MAX_KEY,
+        title="列表每页上限",
         description="列表分页每页条数全站上限（默认每页 20 条，超出上限按上限截断）",
+        category=ConfigCategory.PAGINATION,
         value_type=ConfigValueType.INT,
         default=100,
         allow_tenant_override=False,
-        sensitive=False,
         stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.ENTRIES,
+        minimum=20,
+        maximum=500,
     ),
     ConfigDeclaration(
         name=PASSWORD_MIN_LENGTH_KEY,
-        description="密码最小长度（字符数，租户覆盖只可调大不可调小）",
+        title="密码最小长度",
+        description="平台账号密码最小长度（字符数，跨租户共享账号，仅平台级配置）",
+        category=ConfigCategory.SECURITY,
         value_type=ConfigValueType.INT,
         default=10,
-        allow_tenant_override=True,
-        sensitive=False,
-        stricter_direction=StricterDirection.HIGHER,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.CHARS,
+        minimum=8,
+        maximum=64,
     ),
     ConfigDeclaration(
         name=PASSWORD_MAX_LENGTH_KEY,
-        description="密码最大长度（字符数，全站统一上限，不允许租户覆盖）",
+        title="密码最大长度",
+        description="平台账号密码最大长度（字符数，全站统一上限，仅平台级配置）",
+        category=ConfigCategory.SECURITY,
         value_type=ConfigValueType.INT,
         default=128,
         allow_tenant_override=False,
-        sensitive=False,
         stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.CHARS,
+        minimum=64,
+        maximum=256,
     ),
     ConfigDeclaration(
         name=PASSWORD_MIN_CHAR_CLASSES_KEY,
-        description="密码至少包含的字符类别数（大写字母、小写字母、数字、符号四类，租户覆盖只可调严）",
+        title="密码最少字符类别",
+        description="密码至少包含的字符类别数（大写字母、小写字母、数字、符号四类，仅平台级配置）",
+        category=ConfigCategory.SECURITY,
         value_type=ConfigValueType.INT,
         default=3,
-        allow_tenant_override=True,
-        sensitive=False,
-        stricter_direction=StricterDirection.HIGHER,
-    ),
-    ConfigDeclaration(
-        name=PASSWORD_FORBID_USERNAME_KEY,
-        description="是否禁止密码包含用户名（不区分大小写，全站强制开启）",
-        value_type=ConfigValueType.BOOL,
-        default=True,
         allow_tenant_override=False,
-        sensitive=False,
         stricter_direction=StricterDirection.NONE,
-    ),
-    ConfigDeclaration(
-        name=PASSWORD_FORBID_SAME_AS_CURRENT_KEY,
-        description="是否禁止新密码与当前密码相同（全站强制开启）",
-        value_type=ConfigValueType.BOOL,
-        default=True,
-        allow_tenant_override=False,
-        sensitive=False,
-        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        minimum=2,
+        maximum=4,
     ),
     ConfigDeclaration(
         name=LOGIN_MAX_FAILURES_KEY,
-        description="登录连续失败锁定阈值（次，默认 5 次，租户覆盖只可调小不可调大）",
+        title="登录连续失败锁定阈值",
+        description="同一登录标识在统计窗口内连续失败达到该次数后触发临时锁定（仅平台级配置）",
+        category=ConfigCategory.SECURITY,
         value_type=ConfigValueType.INT,
         default=DEFAULT_LOGIN_MAX_FAILURES,
-        allow_tenant_override=True,
-        sensitive=False,
-        stricter_direction=StricterDirection.LOWER,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.TIMES,
+        minimum=3,
+        maximum=10,
     ),
     ConfigDeclaration(
         name=LOGIN_FAILURE_WINDOW_SECONDS_KEY,
-        description="登录连续失败统计窗口（秒，默认 15 分钟，超窗重置计数，租户覆盖只可调长不可调短）",
+        title="失败统计窗口",
+        description="登录连续失败统计时间窗口（秒，超出窗口后重置失败计数，仅平台级配置）",
+        category=ConfigCategory.SECURITY,
         value_type=ConfigValueType.INT,
         default=DEFAULT_LOGIN_FAILURE_WINDOW_SECONDS,
-        allow_tenant_override=True,
-        sensitive=False,
-        stricter_direction=StricterDirection.HIGHER,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=300,
+        maximum=3600,
     ),
     ConfigDeclaration(
         name=LOGIN_LOCKOUT_SECONDS_KEY,
-        description="登录连续失败锁定时长（秒，默认 15 分钟，租户覆盖只可调长不可调短）",
+        title="锁定时长",
+        description="登录连续失败达到阈值后的临时锁定时长（秒，仅平台级配置）",
+        category=ConfigCategory.SECURITY,
         value_type=ConfigValueType.INT,
         default=DEFAULT_LOGIN_LOCKOUT_SECONDS,
-        allow_tenant_override=True,
-        sensitive=False,
-        stricter_direction=StricterDirection.HIGHER,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=300,
+        maximum=86400,
     ),
     ConfigDeclaration(
         name=SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY,
-        description="访问令牌有效期（秒，默认 15 分钟，租户覆盖只可调短不可调长）",
+        title="访问令牌有效期",
+        description="短有效期 JWT 访问令牌签发时长（秒，租户覆盖仅可调短不可调长）",
+        category=ConfigCategory.SESSION,
         value_type=ConfigValueType.INT,
         default=900,
         allow_tenant_override=True,
-        sensitive=False,
         stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=300,
+        maximum=1800,
     ),
     ConfigDeclaration(
         name=SESSION_IDLE_TIMEOUT_SECONDS_KEY,
-        description="会话空闲超时时间（秒，默认 8 小时，租户覆盖只可调短不可调长）",
+        title="会话空闲超时",
+        description="服务端会话无刷新活动后的空闲失效时间（秒，租户覆盖仅可调短不可调长）",
+        category=ConfigCategory.SESSION,
         value_type=ConfigValueType.INT,
         default=28800,
         allow_tenant_override=True,
-        sensitive=False,
         stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=900,
+        maximum=86400,
     ),
     ConfigDeclaration(
         name=SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY,
-        description="会话绝对超时时间（秒，默认 7 天，租户覆盖只可调短不可调长）",
+        title="会话绝对超时",
+        description="服务端会话最长存续时间（秒，到期强制重新登录，租户覆盖仅可调短不可调长）",
+        category=ConfigCategory.SESSION,
         value_type=ConfigValueType.INT,
         default=604800,
         allow_tenant_override=True,
-        sensitive=False,
         stricter_direction=StricterDirection.LOWER,
-    ),
-    ConfigDeclaration(
-        name=TENANT_POOL_SIZE_KEY,
-        description="单个租户库每进程连接池常驻连接数（平台级，不允许租户覆盖）",
-        value_type=ConfigValueType.INT,
-        default=DEFAULT_TENANT_POOL_SIZE,
-        allow_tenant_override=False,
-        sensitive=False,
-        stricter_direction=StricterDirection.NONE,
-    ),
-    ConfigDeclaration(
-        name=TENANT_POOL_MAX_OVERFLOW_KEY,
-        description="单个租户库每进程连接池最大溢出连接数（平台级，不允许租户覆盖）",
-        value_type=ConfigValueType.INT,
-        default=DEFAULT_TENANT_POOL_MAX_OVERFLOW,
-        allow_tenant_override=False,
-        sensitive=False,
-        stricter_direction=StricterDirection.NONE,
-    ),
-    ConfigDeclaration(
-        name=WORKER_CONCURRENCY_KEY,
-        description="平台任务队列 worker 默认并发任务数",
-        value_type=ConfigValueType.INT,
-        default=4,
-        allow_tenant_override=False,
-        sensitive=False,
-        stricter_direction=StricterDirection.NONE,
-    ),
-    ConfigDeclaration(
-        name=OUTBOX_RELAY_INTERVAL_SECONDS_KEY,
-        description="租户发件箱转交循环轮询间隔（秒，允许范围 1–60，平台级，不允许租户覆盖）",
-        value_type=ConfigValueType.INT,
-        default=DEFAULT_OUTBOX_RELAY_INTERVAL_SECONDS,
-        allow_tenant_override=False,
-        sensitive=False,
-        stricter_direction=StricterDirection.NONE,
-    ),
-    ConfigDeclaration(
-        name=OUTBOX_RELAY_BATCH_SIZE_KEY,
-        description="租户发件箱转交单批扫描条数（允许范围 10–1000，平台级，不允许租户覆盖）",
-        value_type=ConfigValueType.INT,
-        default=DEFAULT_OUTBOX_RELAY_BATCH_SIZE,
-        allow_tenant_override=False,
-        sensitive=False,
-        stricter_direction=StricterDirection.NONE,
-    ),
-    ConfigDeclaration(
-        name=GRANTS_CACHE_MAX_ENTRIES_KEY,
-        description=(
-            "有效授权进程内缓存条目上限（按租户、员工与策略版本计，超出按最近最少使用淘汰；"
-            "允许范围 100–100000，平台级，不允许租户覆盖）"
-        ),
-        value_type=ConfigValueType.INT,
-        default=DEFAULT_GRANTS_CACHE_MAX_ENTRIES,
-        allow_tenant_override=False,
-        sensitive=False,
-        stricter_direction=StricterDirection.NONE,
-    ),
-    ConfigDeclaration(
-        name=POLICY_CALIBRATION_INTERVAL_SECONDS_KEY,
-        description=(
-            "授权策略版本周期校准间隔（秒，兜住租户库已提交但变更通知未发出的情况；"
-            "允许范围 5–300，平台级，不允许租户覆盖）"
-        ),
-        value_type=ConfigValueType.INT,
-        default=DEFAULT_POLICY_CALIBRATION_INTERVAL_SECONDS,
-        allow_tenant_override=False,
-        sensitive=False,
-        stricter_direction=StricterDirection.NONE,
-    ),
-    ConfigDeclaration(
-        name=USERS_TRANSFER_REVOKE_OLD_ROLES_KEY,
-        description="员工调岗时是否默认回收原主部门域上的角色分配",
-        value_type=ConfigValueType.BOOL,
-        default=DEFAULT_USERS_TRANSFER_REVOKE_OLD_ROLES,
-        allow_tenant_override=True,
-        sensitive=False,
-        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=3600,
+        maximum=2592000,
     ),
     ConfigDeclaration(
         name=EXPORT_SYNC_MAX_ROWS_KEY,
-        description="正式导出同步生成最大行数上限（允许范围 100–5000，租户覆盖只可调小不可调大）",
+        title="同步导出行数上限",
+        description="正式导出同步直接生成文件的最大行数分界（超出转异步任务，租户覆盖仅可调小）",
+        category=ConfigCategory.EXPORT,
         value_type=ConfigValueType.INT,
         default=DEFAULT_EXPORT_SYNC_MAX_ROWS,
         allow_tenant_override=True,
-        sensitive=False,
         stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.ROWS,
+        minimum=MIN_EXPORT_SYNC_MAX_ROWS,
+        maximum=MAX_EXPORT_SYNC_MAX_ROWS,
     ),
     ConfigDeclaration(
         name=EXPORT_ASYNC_MAX_ROWS_KEY,
-        description="正式导出异步生成最大行数硬上限（允许范围 5000–200000，租户覆盖只可调小不可调大）",
+        title="异步导出硬上限",
+        description="正式导出异步任务允许导出的最大行数硬上限（租户覆盖仅可调小）",
+        category=ConfigCategory.EXPORT,
         value_type=ConfigValueType.INT,
         default=DEFAULT_EXPORT_ASYNC_MAX_ROWS,
         allow_tenant_override=True,
-        sensitive=False,
         stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.ROWS,
+        minimum=MIN_EXPORT_ASYNC_MAX_ROWS,
+        maximum=MAX_EXPORT_ASYNC_MAX_ROWS,
     ),
     ConfigDeclaration(
         name=EXPORT_FILE_RETENTION_DAYS_KEY,
-        description="正式导出文件留存天数（允许范围 1–30 天，租户覆盖只可调短不可调长）",
+        title="导出文件保留天数",
+        description="正式导出生成文件的留存天数（到期不可下载，租户覆盖仅可调短）",
+        category=ConfigCategory.EXPORT,
         value_type=ConfigValueType.INT,
         default=DEFAULT_EXPORT_FILE_RETENTION_DAYS,
         allow_tenant_override=True,
-        sensitive=False,
         stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.DAYS,
+        minimum=MIN_EXPORT_FILE_RETENTION_DAYS,
+        maximum=MAX_EXPORT_FILE_RETENTION_DAYS,
+    ),
+    ConfigDeclaration(
+        name=USERS_TRANSFER_REVOKE_OLD_ROLES_KEY,
+        title="调岗默认回收原部门角色",
+        description="员工调换主部门时是否默认回收原主部门域上的角色分配（租户可按需覆盖）",
+        category=ConfigCategory.USERS,
+        value_type=ConfigValueType.BOOL,
+        default=DEFAULT_USERS_TRANSFER_REVOKE_OLD_ROLES,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+    ),
+    ConfigDeclaration(
+        name=WATERMARK_ENABLED_KEY,
+        title="页面水印",
+        description="是否在后台全部页面渲染半透明斜向安全水印（平台开启时租户不可关闭）",
+        category=ConfigCategory.DISPLAY,
+        value_type=ConfigValueType.BOOL,
+        default=DEFAULT_WATERMARK_ENABLED,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.HIGHER,
+        effect=ConfigEffect.IMMEDIATE,
+    ),
+    ConfigDeclaration(
+        name=WATERMARK_TEMPLATE_KEY,
+        title="水印文字模板",
+        description="页面水印文字模板，前端追加当前日期时间（仅允许白名单占位符，租户可覆盖）",
+        category=ConfigCategory.DISPLAY,
+        value_type=ConfigValueType.STR,
+        default=DEFAULT_WATERMARK_TEMPLATE,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        minimum=4,
+        maximum=64,
+        pattern_hint=(
+            "支持占位符 {display_name}、{username}、{employee_no}、{tenant_name}，"
+            "且至少包含 {display_name} 或 {username} 之一"
+        ),
+        custom_validator=validate_watermark_template,
+    ),
+    ConfigDeclaration(
+        name=MONITORING_SERVER_DSN_KEY,
+        title="后端错误监控上报地址",
+        description="后端错误监控服务（Sentry / GlitchTip）DSN 地址，加密存储且接口仅显示末四位",
+        category=ConfigCategory.MONITORING,
+        value_type=ConfigValueType.SECRET,
+        default=None,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        minimum=MIN_SECRET_PLAINTEXT_LEN,
+        maximum=512,
+        pattern=MONITORING_SERVER_DSN_PATTERN,
+        pattern_hint="须符合 http(s)://<密钥>@<主机>/<项目编号> 格式",
+    ),
+    ConfigDeclaration(
+        name=GRANTS_CACHE_MAX_ENTRIES_KEY,
+        title="授权缓存条数上限",
+        description="有效授权进程内 LRU 缓存条目上限（仅平台级配置）",
+        category=ConfigCategory.SYSTEM,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_GRANTS_CACHE_MAX_ENTRIES,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.ENTRIES,
+        minimum=MIN_GRANTS_CACHE_MAX_ENTRIES,
+        maximum=MAX_GRANTS_CACHE_MAX_ENTRIES,
+    ),
+    ConfigDeclaration(
+        name=POLICY_CALIBRATION_INTERVAL_SECONDS_KEY,
+        title="授权策略校准间隔",
+        description="授权策略版本周期校准间隔（秒，仅平台级配置）",
+        category=ConfigCategory.SYSTEM,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_POLICY_CALIBRATION_INTERVAL_SECONDS,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=MIN_POLICY_CALIBRATION_INTERVAL_SECONDS,
+        maximum=MAX_POLICY_CALIBRATION_INTERVAL_SECONDS,
+    ),
+    ConfigDeclaration(
+        name=CONFIG_CALIBRATION_INTERVAL_SECONDS_KEY,
+        title="配置校准间隔",
+        description="系统参数配置版本周期校准间隔（秒，兜住租户库已提交但通知未发出的情况，仅平台级配置）",
+        category=ConfigCategory.SYSTEM,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_CONFIG_CALIBRATION_INTERVAL_SECONDS,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=MIN_CONFIG_CALIBRATION_INTERVAL_SECONDS,
+        maximum=MAX_CONFIG_CALIBRATION_INTERVAL_SECONDS,
+    ),
+    ConfigDeclaration(
+        name=TENANT_POOL_SIZE_KEY,
+        title="租户库连接池常驻连接",
+        description="单个租户库每进程连接池常驻连接数（新建租户连接池时生效，仅平台级配置）",
+        category=ConfigCategory.SYSTEM,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_TENANT_POOL_SIZE,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.NEXT_POOL,
+        minimum=1,
+        maximum=10,
+    ),
+    ConfigDeclaration(
+        name=TENANT_POOL_MAX_OVERFLOW_KEY,
+        title="租户库连接池溢出连接",
+        description="单个租户库每进程连接池最大溢出连接数（新建租户连接池时生效，仅平台级配置）",
+        category=ConfigCategory.SYSTEM,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_TENANT_POOL_MAX_OVERFLOW,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.NEXT_POOL,
+        minimum=0,
+        maximum=10,
+    ),
+    ConfigDeclaration(
+        name=WORKER_CONCURRENCY_KEY,
+        title="任务进程并发数",
+        description="平台任务队列 worker 并发任务数（任务进程重启后生效，仅平台级配置）",
+        category=ConfigCategory.SYSTEM,
+        value_type=ConfigValueType.INT,
+        default=4,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.WORKER_RESTART,
+        minimum=1,
+        maximum=32,
+    ),
+    ConfigDeclaration(
+        name=OUTBOX_RELAY_INTERVAL_SECONDS_KEY,
+        title="发件箱转交间隔",
+        description="租户发件箱转交循环轮询间隔（秒，仅平台级配置）",
+        category=ConfigCategory.SYSTEM,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_OUTBOX_RELAY_INTERVAL_SECONDS,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=MIN_OUTBOX_RELAY_INTERVAL_SECONDS,
+        maximum=MAX_OUTBOX_RELAY_INTERVAL_SECONDS,
+    ),
+    ConfigDeclaration(
+        name=OUTBOX_RELAY_BATCH_SIZE_KEY,
+        title="发件箱转交单批条数",
+        description="租户发件箱转交单批扫描条数（仅平台级配置）",
+        category=ConfigCategory.SYSTEM,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_OUTBOX_RELAY_BATCH_SIZE,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.ENTRIES,
+        minimum=MIN_OUTBOX_RELAY_BATCH_SIZE,
+        maximum=MAX_OUTBOX_RELAY_BATCH_SIZE,
     ),
 ):
     CONFIG_REGISTRY.register(_default_declaration)
+
+for _cross_rule in (
+    ConfigCrossRule(
+        left_key=PASSWORD_MIN_LENGTH_KEY,
+        right_key=PASSWORD_MAX_LENGTH_KEY,
+        message="密码最小长度不能大于密码最大长度",
+    ),
+    ConfigCrossRule(
+        left_key=SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY,
+        right_key=SESSION_IDLE_TIMEOUT_SECONDS_KEY,
+        message="访问令牌有效期不能大于会话空闲超时",
+    ),
+    ConfigCrossRule(
+        left_key=SESSION_IDLE_TIMEOUT_SECONDS_KEY,
+        right_key=SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY,
+        message="会话空闲超时不能大于会话绝对超时",
+    ),
+    ConfigCrossRule(
+        left_key=EXPORT_SYNC_MAX_ROWS_KEY,
+        right_key=EXPORT_ASYNC_MAX_ROWS_KEY,
+        message="同步导出行数上限不能大于异步导出硬上限",
+    ),
+):
+    CONFIG_REGISTRY.register_cross_rule(_cross_rule)
 
 
 def register_config(declaration: ConfigDeclaration) -> ConfigDeclaration:
@@ -360,9 +799,17 @@ def get_config_declaration(name: str) -> ConfigDeclaration:
     return CONFIG_REGISTRY.get_declaration(name)
 
 
-def get_config_value(name: str) -> ConfigValue:
-    return CONFIG_REGISTRY.get_value(name)
+def find_config_declaration(name: str) -> ConfigDeclaration | None:
+    return CONFIG_REGISTRY.find_declaration(name)
 
 
 def list_config_declarations() -> tuple[ConfigDeclaration, ...]:
     return CONFIG_REGISTRY.list_declarations()
+
+
+def list_config_categories() -> tuple[ConfigCategoryMeta, ...]:
+    return CONFIG_CATEGORIES
+
+
+def list_config_cross_rules() -> tuple[ConfigCrossRule, ...]:
+    return CONFIG_REGISTRY.list_cross_rules()

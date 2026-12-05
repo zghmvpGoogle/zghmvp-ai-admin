@@ -29,6 +29,7 @@ from app.auth.permissions import (
 from app.auth.routes import RouteCategory, route_policy
 from app.core.deps import PlatformSessionDep, TenantReadSession, TenantWriteSession
 from app.core.errors import ErrorCode
+from app.core.secret_box import generate_encryption_key
 from app.core.security import hash_password
 from app.core.settings import AppEnv, Settings
 from app.db.platform.accounts import PlatformAccount, PlatformAdmin, PlatformAdminStatus
@@ -218,6 +219,7 @@ def test_inv3_inv6_and_refresh_tenant_grants_end_to_end(platform_admin_url: str)
         settings = Settings(
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
             app_env=AppEnv.TEST,
             file_storage_root=TEST_STORAGE_ROOT,
         )

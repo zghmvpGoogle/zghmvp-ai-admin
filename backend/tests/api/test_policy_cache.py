@@ -43,6 +43,7 @@ from app.auth.policy_version import (
 from app.auth.routes import RouteCategory, route_policy
 from app.core.deps import TenantWriteSession
 from app.core.errors import ErrorCode
+from app.core.secret_box import generate_encryption_key
 from app.core.security import hash_password
 from app.core.settings import AppEnv, Settings
 from app.db.platform.accounts import PlatformAccount, PlatformAdmin, PlatformAdminStatus
@@ -374,6 +375,7 @@ def test_inv13_live_plan_ceiling_with_warm_cache(platform_admin_url: str) -> Non
                 app_env=AppEnv.TEST,
                 platform_database_url=SecretStr(env.platform_db_url),
                 token_signing_key=SecretStr(env.signing_key),
+                config_encryption_key=SecretStr(generate_encryption_key()),
                 file_storage_root=TEST_STORAGE_ROOT,
             )
             app = create_app(settings=settings, env_file=None)
@@ -453,6 +455,7 @@ def test_inv14_two_instance_coherence_disconnect_bypass_calibration_and_invalid_
                 app_env=AppEnv.TEST,
                 platform_database_url=SecretStr(env.platform_db_url),
                 token_signing_key=SecretStr(env.signing_key),
+                config_encryption_key=SecretStr(generate_encryption_key()),
                 file_storage_root=TEST_STORAGE_ROOT,
             )
             app_a = _build_probe_app(settings)
@@ -858,6 +861,7 @@ def test_worker_run_worker_async_enters_policy_runtime_running(
             app_env=AppEnv.TEST,
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(secrets.token_urlsafe(48)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
             file_storage_root=TEST_STORAGE_ROOT,
         )
 
@@ -948,6 +952,7 @@ def test_b2_and_b3_session_exit_failure_disjointness_and_slow_sibling_staleness_
                 app_env=AppEnv.TEST,
                 platform_database_url=SecretStr(p_url),
                 token_signing_key=SecretStr(env_a.signing_key),
+                config_encryption_key=SecretStr(generate_encryption_key()),
                 file_storage_root=TEST_STORAGE_ROOT,
             )
 
@@ -1148,6 +1153,7 @@ def test_r2_b3_non_advancing_notify_does_not_extend_staleness_ttl(
                 app_env=AppEnv.TEST,
                 platform_database_url=SecretStr(p_url),
                 token_signing_key=SecretStr(env_a.signing_key),
+                config_encryption_key=SecretStr(generate_encryption_key()),
                 file_storage_root=TEST_STORAGE_ROOT,
             )
             app = _build_probe_app(settings)

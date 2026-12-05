@@ -12,7 +12,8 @@ from uuid import UUID
 import jwt
 from fastapi import Response
 
-from app.core.config_registry import SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY, get_config_value
+from app.core.config_registry import SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY
+from app.core.config_store import get_config_value
 from app.core.errors import AppError, ErrorCode
 
 ACCESS_TOKEN_ALGORITHM: Final[str] = "HS256"

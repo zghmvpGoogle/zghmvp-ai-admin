@@ -68,8 +68,8 @@ from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.config_registry import (
     PAGE_SIZE_MAX_KEY,
     USERS_TRANSFER_REVOKE_OLD_ROLES_KEY,
-    get_config_value,
 )
+from app.core.config_store import get_config_value, get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
 from app.core.security import generate_temporary_password, hash_password_async
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
@@ -1971,7 +1971,7 @@ async def preview_employee_transfer(
             ),
             key=lambda item: (item.role.name, item.department.name, item.assignment_id),
         )
-        revoke_default = get_config_value(USERS_TRANSFER_REVOKE_OLD_ROLES_KEY)
+        revoke_default = get_tenant_config_value(USERS_TRANSFER_REVOKE_OLD_ROLES_KEY, fresh_ctx.tenant_id)
         if not isinstance(revoke_default, bool):
             raise TypeError(f"配置项 {USERS_TRANSFER_REVOKE_OLD_ROLES_KEY} 必须为布尔值")
 

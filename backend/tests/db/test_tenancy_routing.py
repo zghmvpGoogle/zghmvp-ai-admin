@@ -36,6 +36,7 @@ from app.auth.permission_engine import (
 from app.core.deps import TenantReadSession, TenantWriteSession, get_platform_session
 from app.core.errors import AppError, ErrorCode, ErrorResponse
 from app.core.logging import JsonLogFormatter
+from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, Settings
 from app.db.platform.accounts import PlatformAccount
 from app.db.platform.plans import Plan
@@ -801,6 +802,7 @@ def test_fastapi_probe_route_returns_unified_error_bodies_and_derives_url_from_p
                 mismatch_probe.state.settings = Settings(
                     platform_database_url=SecretStr("postgresql+psycopg://wrong:wrong@127.0.0.1:1/wrong_platform"),
                     token_signing_key=test_settings.token_signing_key,
+                    config_encryption_key=SecretStr(generate_encryption_key()),
                     app_env=AppEnv.TEST,
                     file_storage_root=TEST_STORAGE_ROOT,
                 )
@@ -894,6 +896,7 @@ def test_app_startup_rejects_outdated_or_uninitialized_platform_schema_with_chin
         outdated_settings = Settings(
             platform_database_url=SecretStr(outdated_db_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
             app_env=AppEnv.TEST,
             file_storage_root=TEST_STORAGE_ROOT,
         )
@@ -940,6 +943,7 @@ def test_app_startup_rejects_outdated_or_uninitialized_platform_schema_with_chin
         empty_settings = Settings(
             platform_database_url=SecretStr(empty_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
             app_env=AppEnv.TEST,
             file_storage_root=TEST_STORAGE_ROOT,
         )
