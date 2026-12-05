@@ -75,6 +75,14 @@ from app.tenancy import (
     tenant_identity_marker,
     validate_tenant_database_name,
 )
+from scripts._git_env import sanitized_git_env
+from scripts._pg_admin import (
+    drop_database_force,
+    set_database_comment,
+)
+from scripts._pg_admin import (
+    lookup_database_and_comment as _lookup_database_and_comment,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -515,6 +523,7 @@ def _run_git_rev_parse(cwd: Path, *args: str) -> str:
     result = subprocess.run(
         ["git", "rev-parse", *args],
         cwd=cwd,
+        env=sanitized_git_env(),
         capture_output=True,
         text=True,
         check=False,
@@ -626,24 +635,6 @@ def advisory_lock_key_for_database(db_name: str) -> int:
 
 def _to_psycopg_dsn(url: URL) -> str:
     return url.set(drivername="postgresql").render_as_string(hide_password=False)
-
-
-def _lookup_database_and_comment(
-    conn: psycopg.Connection[tuple[object, ...]],
-    db_name: str,
-) -> tuple[bool, str | None]:
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT pg_catalog.shobj_description(d.oid, 'pg_database') "
-            "FROM pg_catalog.pg_database AS d "
-            "WHERE d.datname = %s",
-            (db_name,),
-        )
-        row = cur.fetchone()
-    if row is None:
-        return False, None
-    comment = row[0]
-    return True, comment if isinstance(comment, str) else None
 
 
 def _verify_marker_matches_current(
@@ -869,12 +860,7 @@ def ensure_platform_database(
 
     with admin_conn.cursor() as cur:
         cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(target_db)))
-        cur.execute(
-            sql.SQL("COMMENT ON DATABASE {} IS {}").format(
-                sql.Identifier(target_db),
-                sql.Literal(marker.to_comment()),
-            )
-        )
+    set_database_comment(admin_conn, target_db, marker.to_comment())
     _grant_platform_role_privileges(
         admin_conn,
         admin_url,
@@ -897,12 +883,12 @@ def _drop_single_database_with_retry(
 
     返回 True 表示已删除；返回 False 仅当 raise_on_owner_privilege_error=False 且当前连接角色无库 owner 删库权限时。
     """
-    with conn.cursor() as cur:
-        try:
-            cur.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(db_name)))
-            return True
-        except psycopg.errors.InsufficientPrivilege:
-            deadline = time.monotonic() + 2.0
+    try:
+        drop_database_force(conn, db_name)
+        return True
+    except psycopg.errors.InsufficientPrivilege:
+        deadline = time.monotonic() + 2.0
+        with conn.cursor() as cur:
             while True:
                 try:
                     cur.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(db_name)))

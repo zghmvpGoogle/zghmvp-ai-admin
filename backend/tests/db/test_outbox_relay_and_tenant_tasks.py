@@ -65,6 +65,8 @@ from app.tenancy import (
     tenant_identity_marker,
 )
 from tests.conftest import ALEMBIC_INI, BACKEND_DIR, temporary_platform_database
+from tests.support.pg import set_database_comment as _set_database_comment
+from tests.support.pg import temporary_tenant_database
 
 _PREVIOUS_PLATFORM_REVISION = "b576e8202ba1"
 
@@ -87,19 +89,6 @@ def _random_tenant_code(prefix: str) -> str:
     return f"{prefix}_{uuid4().hex[:8]}"
 
 
-def _set_database_comment(raw_admin_url: str, db_name: str, comment: str | None) -> None:
-    admin_engine = create_engine(make_url(raw_admin_url), isolation_level="AUTOCOMMIT", poolclass=NullPool)
-    try:
-        with admin_engine.connect() as conn:
-            if comment is None:
-                conn.execute(text(f'COMMENT ON DATABASE "{db_name}" IS NULL'))
-            else:
-                escaped = comment.replace("'", "''")
-                conn.execute(text(f"COMMENT ON DATABASE \"{db_name}\" IS '{escaped}'"))
-    finally:
-        admin_engine.dispose()
-
-
 @contextmanager
 def _managed_tenant_database(
     raw_admin_url: str,
@@ -108,33 +97,13 @@ def _managed_tenant_database(
     comment: str | None = None,
 ) -> Generator[str]:
     """创建带身份标记并迁移至 head 的临时租户库，退出时强制删除，保证零残留。"""
-    admin_url = make_url(raw_admin_url)
-    db_name = tenant_database_name(tenant_code)
-    admin_engine = create_engine(admin_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
-    created = False
-    try:
-        with admin_engine.connect() as admin_conn:
-            admin_conn.execute(text(f'CREATE DATABASE "{db_name}"'))
-            created = True
-            if comment is not None:
-                escaped = comment.replace("'", "''")
-                admin_conn.execute(text(f"COMMENT ON DATABASE \"{db_name}\" IS '{escaped}'"))
-
-        target_engine = create_engine(admin_url.set(database=db_name), poolclass=NullPool)
-        try:
-            with target_engine.connect() as target_conn:
-                cfg = Config(str(ALEMBIC_INI), ini_section="tenant")
-                cfg.attributes["connection"] = target_conn
-                command.upgrade(cfg, "head")
-        finally:
-            target_engine.dispose()
-
+    with temporary_tenant_database(
+        raw_admin_url,
+        db_name=tenant_database_name(tenant_code),
+        comment=comment,
+        migrate=True,
+    ) as db_name:
         yield db_name
-    finally:
-        if created:
-            with admin_engine.connect() as admin_conn:
-                admin_conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)'))
-        admin_engine.dispose()
 
 
 def _assert_databases_removed(raw_admin_url: str, db_names: tuple[str, ...]) -> None:
