@@ -17,9 +17,16 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import URL
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.pool import NullPool
 
+from app.auth.catalog_sync import sync_permission_catalog
 from app.db.platform import accounts as _platform_accounts  # noqa: F401  # 确保 Tenant 外键目标表已注册
 from app.db.platform import plans as _platform_plans  # noqa: F401  # 确保 Tenant 外键目标表已注册
 from app.db.platform.audit import (
@@ -256,6 +263,27 @@ async def _safe_dispose_tenant_engine(
             "释放租户缓存连接池失败",
             extra={"tenant_id": str(tenant_id), "error_type": type(exc).__name__},
         )
+
+
+async def _sync_permission_catalog_after_migration(
+    *,
+    tenant_id: UUID,
+    session_factory: async_sessionmaker[AsyncSession],
+    engine_pool: TenantEnginePool | None,
+) -> None:
+    """非开通期逐库迁移 DDL 成功后同步权限目录与内置 tenant_admin 角色。"""
+    async with (
+        session_factory() as p_sess,
+        open_tenant_provisioning_session(
+            tenant_id,
+            platform_session=p_sess,
+            engine_pool=engine_pool,
+        ) as tenant_session,
+    ):
+        if p_sess.in_transaction():
+            await p_sess.rollback()
+        await sync_permission_catalog(tenant_session, now=datetime.now(UTC))
+        await tenant_session.commit()
 
 
 async def _release_lock_connection(
@@ -589,6 +617,7 @@ async def _migrate_tenant_impl(
             ddl_future: asyncio.Future[str] | None = None
             migrated_revision: str | None = None
             ddl_failure_error: str | None = None
+            catalog_sync_started = False
             try:
                 # 1. 行锁读取租户记录并独立提交 migration_status = 'migrating'；
                 #    取消保护覆盖 commit 与 session 异步退出边界，一旦 commit 成功立即记录 MIGRATING_COMMITTED
@@ -649,6 +678,18 @@ async def _migrate_tenant_impl(
                     cancel_flag,
                 )
                 migrated_revision = await asyncio.shield(ddl_future)
+
+                # 2b. 非开通期迁移成功后同步权限目录并补齐 tenant_admin（失败按迁移失败处理，不推进 schema_revision）
+                if not allow_provisioning:
+                    catalog_sync_started = True
+                    await _await_uninterruptible(
+                        _sync_permission_catalog_after_migration(
+                            tenant_id=tenant_id,
+                            session_factory=session_factory,
+                            engine_pool=engine_pool,
+                        ),
+                        cancel_sink=deferred_cancels,
+                    )
             except asyncio.CancelledError as cancel_exc:
                 if not deferred_cancels:
                     deferred_cancels.append(cancel_exc)
@@ -677,13 +718,55 @@ async def _migrate_tenant_impl(
                     if ddl_future is not None and not ddl_future.cancelled():
                         ddl_exc = ddl_future.exception()
                         if ddl_exc is None:
-                            await _await_uninterruptible(
-                                _persist_success(
-                                    migrated_revision=ddl_future.result(),
-                                    previous_revision=previous_revision,
-                                ),
-                                cancel_sink=deferred_cancels,
-                            )
+                            sync_cancel_failure_error: str | None = None
+                            if not allow_provisioning:
+                                try:
+                                    await _await_uninterruptible(
+                                        _sync_permission_catalog_after_migration(
+                                            tenant_id=tenant_id,
+                                            session_factory=session_factory,
+                                            engine_pool=engine_pool,
+                                        ),
+                                        cancel_sink=deferred_cancels,
+                                    )
+                                except Exception as sync_exc:
+                                    if is_platform_unavailable_error(sync_exc):
+                                        raise
+                                    sync_cancel_failure_error = format_safe_database_error(
+                                        sync_exc,
+                                        prefix="租户权限目录同步失败",
+                                    )
+                                    logger.error(
+                                        "租户权限目录同步失败",
+                                        extra={
+                                            "tenant_id": str(tenant_id),
+                                            "tenant_code": tenant_code,
+                                            "database_name": database_name,
+                                            "error_type": type(sync_exc).__name__,
+                                            "sqlstate": extract_pg_sqlstate(sync_exc),
+                                        },
+                                    )
+                                finally:
+                                    await _await_uninterruptible(
+                                        _safe_dispose_tenant_engine(tenant_id, engine_pool=engine_pool),
+                                        cancel_sink=deferred_cancels,
+                                    )
+                            if sync_cancel_failure_error is not None:
+                                await _await_uninterruptible(
+                                    _persist_failure(
+                                        safe_error=sync_cancel_failure_error,
+                                        previous_revision=previous_revision,
+                                    ),
+                                    cancel_sink=deferred_cancels,
+                                )
+                            else:
+                                await _await_uninterruptible(
+                                    _persist_success(
+                                        migrated_revision=ddl_future.result(),
+                                        previous_revision=previous_revision,
+                                    ),
+                                    cancel_sink=deferred_cancels,
+                                )
                         elif isinstance(ddl_exc, _MigrationCancelledBeforeDdlError):
                             await _await_uninterruptible(
                                 _persist_failure(
@@ -724,9 +807,10 @@ async def _migrate_tenant_impl(
                 # 均直接向上抛出，绝不伪装成单租户迁移失败或写入虚假 tenant.migration_failed 审计
                 if commit_stage is _MigrationCommitStage.NONE or is_platform_unavailable_error(exc):
                     raise
-                ddl_failure_error = format_safe_database_error(exc, prefix="租户库迁移失败")
+                failure_prefix = "租户权限目录同步失败" if catalog_sync_started else "租户库迁移失败"
+                ddl_failure_error = format_safe_database_error(exc, prefix=failure_prefix)
                 logger.error(
-                    "租户库迁移失败",
+                    failure_prefix,
                     extra={
                         "tenant_id": str(tenant_id),
                         "tenant_code": tenant_code,

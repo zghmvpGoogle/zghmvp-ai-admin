@@ -2,7 +2,9 @@ from pathlib import Path
 
 import app.tasks.dispatch as dispatch_facade
 from tests.architecture.import_rules import (
+    DEPARTMENT_CLOSURE_ALLOWLIST,
     DISPATCH_FACADE_PUBLIC_API,
+    collect_department_closure_violations,
     collect_dispatch_facade_violations,
     collect_forbidden_table_string_violations,
     collect_imports,
@@ -15,6 +17,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 def test_app_imports_follow_layering() -> None:
     assert import_violations(collect_imports(BACKEND_DIR / "app", "app")) == []
     assert collect_dispatch_facade_violations(BACKEND_DIR / "app", "app") == []
+    assert collect_department_closure_violations(BACKEND_DIR / "app", "app") == []
 
 
 def test_scripts_imports_follow_layering() -> None:
@@ -453,3 +456,65 @@ def test_table_name_literal_guard_catches_controlled_tenant_tables_outside_allow
     assert not any("app.db.tenant.rbac" in item for item in violations)
     assert not any("app.db.tenant.exports" in item for item in violations)
     assert not any("app.modules.exports.service" in item for item in violations)
+
+
+def test_r8_department_closure_guard_catches_all_bypass_forms_and_respects_allowlist(tmp_path: Path) -> None:
+    assert "app.modules.tenants.service" in DEPARTMENT_CLOSURE_ALLOWLIST
+    assert collect_department_closure_violations(BACKEND_DIR / "app", "app") == []
+
+    app_root = _write_tree(
+        tmp_path,
+        {
+            "__init__.py": "",
+            "auth/__init__.py": "",
+            "auth/policy_loader.py": (
+                "from app.db.tenant.departments import DepartmentClosure as DepartmentClosureRow\n"
+                'SQL = "SELECT * FROM department_closure"\n'
+            ),
+            "modules/__init__.py": "",
+            "modules/tenants/__init__.py": "",
+            "modules/tenants/service.py": "from app.db.tenant.departments import Department, DepartmentClosure\n",
+            "modules/session/__init__.py": "",
+            "modules/session/service.py": "from app.db.tenant.departments import Department\n",
+            "modules/case_a/__init__.py": "",
+            "modules/case_a/service.py": "from app.db.tenant.departments import DepartmentClosure as ClosureRow\n",
+            "modules/case_a_star/__init__.py": "",
+            "modules/case_a_star/service.py": "from app.db.tenant.departments import *\n",
+            "modules/case_b_from/__init__.py": "",
+            "modules/case_b_from/service.py": "from app.db.tenant import departments\n",
+            "modules/case_b_import/__init__.py": "",
+            "modules/case_b_import/service.py": "import app.db.tenant.departments as dept_mod\n",
+            "modules/case_c_name/__init__.py": "",
+            "modules/case_c_name/service.py": (
+                "from app.auth.permission_engine import DepartmentClosure\nx = DepartmentClosure\n"
+            ),
+            "modules/case_c_attr/__init__.py": "",
+            "modules/case_c_attr/service.py": "def f(m):\n    return m.DepartmentClosure\n",
+            "modules/case_d_str/__init__.py": "",
+            "modules/case_d_str/service.py": 'RAW = "SELECT descendant_id FROM DEPARTMENT_CLOSURE"\n',
+            "modules/case_d_bytes/__init__.py": "",
+            "modules/case_d_bytes/service.py": 'RAW_B = b"join department_closure on ..."\n',
+        },
+    )
+    violations = collect_department_closure_violations(app_root, "app")
+
+    for bad_mod in (
+        "app.modules.case_a.service",
+        "app.modules.case_a_star.service",
+        "app.modules.case_b_from.service",
+        "app.modules.case_b_import.service",
+        "app.modules.case_c_name.service",
+        "app.modules.case_c_attr.service",
+        "app.modules.case_d_str.service",
+        "app.modules.case_d_bytes.service",
+    ):
+        assert any(
+            item.startswith(f"[R8] {bad_mod}:")
+            and "业务模块禁止直接引用部门闭包做数据范围过滤，只能使用 app.auth 的 scope_filter / scope_filter_all"
+            in item
+            for item in violations
+        ), f"R8 守卫漏检 {bad_mod}：{violations}"
+
+    assert not any("app.auth.policy_loader" in item for item in violations)
+    assert not any("app.modules.tenants.service" in item for item in violations)
+    assert not any("app.modules.session.service" in item for item in violations)

@@ -12,9 +12,10 @@ from uuid import UUID
 from fastapi import Depends, Request
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.auth.authorization import TenantContext, load_tenant_grants
 from app.auth.permissions import (
     authorize_platform_permission,
     is_available_platform_admin,
@@ -68,21 +69,6 @@ class AuthenticatedSession:
     email: str
     password_change_required: bool
     tenant_id: UUID | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class TenantContext:
-    """经第 1–9 步核对完成的当前租户工作上下文（供租户类路由与服务层使用）。"""
-
-    tenant_id: UUID
-    tenant_code: str
-    tenant_name: str
-    account_id: UUID
-    employee_id: UUID
-    session_id: UUID
-    session_version: int
-    plan_permissions: frozenset[str]
-    request_id: str | None
 
 
 def _extract_bearer_token(request: Request) -> str:
@@ -367,8 +353,12 @@ async def enforce_route_policy(
                     detail={"permission": policy.permission},
                 )
 
-            # 第 9 步：打开当前租户库会话核对员工资料存在（共享同一请求时钟 now）
-            async with open_tenant_session(tenant.id, platform_session=db_session, now=now) as tenant_session:
+            # 第 9–10 步：打开当前租户库只读一致性快照会话核对员工资料存在，并经统一判定入口核对路由权限码
+            async with (
+                open_tenant_session(tenant.id, platform_session=db_session, now=now) as tenant_session,
+                tenant_session.begin(),
+            ):
+                await tenant_session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
                 employee = (
                     await tenant_session.execute(
                         select(Employee).where(
@@ -377,12 +367,22 @@ async def enforce_route_policy(
                         )
                     )
                 ).scalar_one_or_none()
-            if employee is None:
-                raise AppError(
-                    ErrorCode.TENANT_UNAVAILABLE,
-                    "当前账号在该租户中缺少员工资料",
-                    detail={"reason": TenantUnavailableReason.PROFILE_MISSING.value},
+                if employee is None:
+                    raise AppError(
+                        ErrorCode.TENANT_UNAVAILABLE,
+                        "当前账号在该租户中缺少员工资料",
+                        detail={"reason": TenantUnavailableReason.PROFILE_MISSING.value},
+                    )
+                grants = await load_tenant_grants(
+                    tenant_session,
+                    tenant_id=tenant.id,
+                    employee_id=employee.id,
+                    plan_permissions=plan_permissions,
+                    cache=None,
                 )
+
+            if not grants.has_permission_anywhere(policy.permission):
+                raise AppError(ErrorCode.PERMISSION_DENIED, "无权执行此操作")
 
             tenant_context = TenantContext(
                 tenant_id=tenant.id,
@@ -394,6 +394,7 @@ async def enforce_route_policy(
                 session_version=server_session.session_version,
                 plan_permissions=plan_permissions,
                 request_id=get_request_id(),
+                grants=grants,
             )
 
     authenticated = AuthenticatedSession(

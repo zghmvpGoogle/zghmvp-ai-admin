@@ -330,9 +330,7 @@ describe('PlansPage 功能套餐管理页', () => {
         listCalls += 1
         return HttpResponse.json(responseExamples.listPlans['200'], { status: 200 })
       }),
-      http.get('*/api/v1/platform/plans/permission-options', () =>
-        HttpResponse.json(responseExamples.listPlanPermissionOptions['200'], { status: 200 }),
-      ),
+      http.get('*/api/v1/platform/plans/permission-options', () => HttpResponse.json([], { status: 200 })),
       http.post('*/api/v1/platform/plans', async ({ request }) => {
         createCalls += 1
         const body = (await request.json()) as CreatePlanRequest

@@ -256,6 +256,8 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
     expect(ErrorCode.NOT_FOUND).toBe('NOT_FOUND')
     expect(ErrorCode.METHOD_NOT_ALLOWED).toBe('METHOD_NOT_ALLOWED')
     expect(ErrorCode.LAST_PLATFORM_ADMIN).toBe('LAST_PLATFORM_ADMIN')
+    expect(ErrorCode.OBJECT_IN_USE).toBe('OBJECT_IN_USE')
+    expect(ErrorCode.LAST_TENANT_ADMIN).toBe('LAST_TENANT_ADMIN')
     expect(ErrorCode.TENANT_STATE_CONFLICT).toBe('TENANT_STATE_CONFLICT')
     expect(ErrorCode.RATE_LIMITED).toBe('RATE_LIMITED')
     expect(ErrorCode.INTERNAL_ERROR).toBe('INTERNAL_ERROR')
@@ -505,11 +507,18 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
     expect(ListPlansQueryParams.safeParse({}).success).toBe(true)
     expect(ListPlansQueryParams.safeParse({ status: null }).success).toBe(false)
 
-    // 3) 默认 MSW 处理器：listPlanPermissionOptions 返回真实空目录 []，createPlan 返回 201 且 tenant_count=0
+    // 3) 默认 MSW 处理器：listPlanPermissionOptions 返回已登记的 3 组 14 项租户权限码，createPlan 返回 201 且 tenant_count=0
     const permOptions = await listPlanPermissionOptions()
     expect(permOptions.status).toBe(200)
-    expect(permOptions.data).toEqual([])
-    expect(responseExamples.listPlanPermissionOptions['200']).toEqual([])
+    expect(permOptions.data).toEqual(responseExamples.listPlanPermissionOptions['200'])
+    expect(responseExamples.listPlanPermissionOptions['200'].map((group) => group.module)).toEqual([
+      'org',
+      'roles',
+      'users',
+    ])
+    expect(
+      responseExamples.listPlanPermissionOptions['200'].reduce((sum, group) => sum + group.permissions.length, 0),
+    ).toBe(14)
 
     const created = await createPlan({ code: 'basic', name: '基础套餐' })
     expect(created.status).toBe(201)

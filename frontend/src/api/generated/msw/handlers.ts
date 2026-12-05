@@ -581,7 +581,82 @@ export const responseExamples = {
     }
   },
   "listPlanPermissionOptions": {
-    "200": [],
+    "200": [
+      {
+        "module": "org",
+        "module_title": "部门管理",
+        "permissions": [
+          {
+            "code": "org:department:create",
+            "title": "新增部门"
+          },
+          {
+            "code": "org:department:delete",
+            "title": "删除部门"
+          },
+          {
+            "code": "org:department:read",
+            "title": "查看部门"
+          },
+          {
+            "code": "org:department:update",
+            "title": "编辑与移动部门"
+          }
+        ]
+      },
+      {
+        "module": "roles",
+        "module_title": "角色权限",
+        "permissions": [
+          {
+            "code": "role:assignment:update",
+            "title": "分配 / 撤销角色"
+          },
+          {
+            "code": "role:role:create",
+            "title": "新增角色"
+          },
+          {
+            "code": "role:role:delete",
+            "title": "删除角色"
+          },
+          {
+            "code": "role:role:read",
+            "title": "查看角色"
+          },
+          {
+            "code": "role:role:update",
+            "title": "编辑角色"
+          }
+        ]
+      },
+      {
+        "module": "users",
+        "module_title": "用户管理",
+        "permissions": [
+          {
+            "code": "user:employee:create",
+            "title": "新增员工"
+          },
+          {
+            "code": "user:employee:edit",
+            "title": "编辑与调岗员工"
+          },
+          {
+            "code": "user:employee:export",
+            "title": "导出员工"
+          },
+          {
+            "code": "user:employee:read",
+            "title": "查看员工"
+          },
+          {
+            "code": "user:employee:update_status",
+            "title": "停用 / 启用成员"
+          }
+        ]
+      }
+    ],
     "401": {
       "code": "AUTH_REQUIRED",
       "message": "请先登录",

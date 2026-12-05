@@ -26,7 +26,15 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from sqlalchemy.pool import NullPool
 
+from app.auth.authorization import TenantGrants
 from app.auth.guard import TenantContext, get_tenant_context
+from app.auth.permission_engine import (
+    AuthorizationInput,
+    evaluate_effective_grants,
+)
+from app.auth.permission_engine import (
+    DepartmentClosure as EngineDepartmentClosure,
+)
 from app.cli import main as cli_main
 from app.core.deps import TenantReadSession
 from app.core.errors import AppError, ErrorCode
@@ -357,16 +365,28 @@ def test_hard_acceptance_dual_tenant_fault_isolation_and_single_tenant_resume(
             app = create_app(settings=settings)
 
             def _tenant_context_from_header(x_test_tenant_id: str = Header()) -> TenantContext:
+                probe_emp_id = uuid4()
+                empty_raw = evaluate_effective_grants(
+                    AuthorizationInput(
+                        employee_id=probe_emp_id,
+                        departments=EngineDepartmentClosure.from_pairs((), ()),
+                        roles=(),
+                        assignments=(),
+                        deny_rules=(),
+                        plan_permissions=frozenset(),
+                    )
+                )
                 return TenantContext(
                     tenant_id=UUID(x_test_tenant_id),
                     tenant_code="probe",
                     tenant_name="Probe",
                     account_id=uuid4(),
-                    employee_id=uuid4(),
+                    employee_id=probe_emp_id,
                     session_id=uuid4(),
                     session_version=1,
                     plan_permissions=frozenset(),
                     request_id="probe",
+                    grants=TenantGrants(raw=empty_raw, plan_permissions=frozenset(), policy_version=1),
                 )
 
             app.dependency_overrides[get_tenant_context] = _tenant_context_from_header

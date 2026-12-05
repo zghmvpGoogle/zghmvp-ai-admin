@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
+from app.auth.catalog_sync import assign_initial_tenant_admin, sync_permission_catalog
 from app.auth.guard import (
     AuthenticatedSession,
     UtcClock,
@@ -1734,6 +1735,7 @@ async def _run_step_initialize_tenant(
                 )
             )
             await tenant_session.execute(closure_stmt)
+            await sync_permission_catalog(tenant_session, now=now)
             await tenant_session.commit()
     except BaseException as exc:
         unwinding_exc = exc
@@ -1952,6 +1954,20 @@ async def _run_step_membership(
                 .on_conflict_do_nothing(index_elements=[Employee.account_id])
             )
             await tenant_session.execute(emp_stmt)
+            admin_emp = (
+                await tenant_session.execute(select(Employee).where(Employee.account_id == admin_account_id))
+            ).scalar_one_or_none()
+            if admin_emp is None:
+                raise _ProvisioningStepError("创建初始管理员员工资料失败")
+            try:
+                await assign_initial_tenant_admin(
+                    tenant_session,
+                    employee_id=admin_emp.id,
+                    root_department_id=root_dept.id,
+                    created_at=now,
+                )
+            except RuntimeError as exc:
+                raise _ProvisioningStepError(str(exc)) from exc
             await tenant_session.commit()
     except BaseException as exc:
         unwinding_exc = exc

@@ -486,15 +486,53 @@ def test_list_get_and_permission_options_with_real_tenant_count_and_pagination(
     """列表按编码升序、status 筛选、分页与 page_size 截断、真实 tenant_count 聚合、permission-options 路由不被吞。"""
     admin, token = _login_and_enter_platform(https_client, platform_db_url, "plan_list")
 
-    # 1) /permission-options 不被 /{plan_id} 吞掉，S2 默认返回空列表
-    resp_opts_empty = https_client.get("/api/v1/platform/plans/permission-options", headers=_auth_headers(token))
-    assert resp_opts_empty.status_code == 200
-    assert resp_opts_empty.json() == []
+    # 1) /permission-options 不被 /{plan_id} 吞掉，默认返回已登记的 3 个租户模块分组（14 项租户权限码）
+    resp_opts_default = https_client.get("/api/v1/platform/plans/permission-options", headers=_auth_headers(token))
+    assert resp_opts_default.status_code == 200
+    assert resp_opts_default.json() == [
+        {
+            "module": "org",
+            "module_title": "部门管理",
+            "permissions": [
+                {"code": "org:department:create", "title": "新增部门"},
+                {"code": "org:department:delete", "title": "删除部门"},
+                {"code": "org:department:read", "title": "查看部门"},
+                {"code": "org:department:update", "title": "编辑与移动部门"},
+            ],
+        },
+        {
+            "module": "roles",
+            "module_title": "角色权限",
+            "permissions": [
+                {"code": "role:assignment:update", "title": "分配 / 撤销角色"},
+                {"code": "role:role:create", "title": "新增角色"},
+                {"code": "role:role:delete", "title": "删除角色"},
+                {"code": "role:role:read", "title": "查看角色"},
+                {"code": "role:role:update", "title": "编辑角色"},
+            ],
+        },
+        {
+            "module": "users",
+            "module_title": "用户管理",
+            "permissions": [
+                {"code": "user:employee:create", "title": "新增员工"},
+                {"code": "user:employee:edit", "title": "编辑与调岗员工"},
+                {"code": "user:employee:export", "title": "导出员工"},
+                {"code": "user:employee:read", "title": "查看员工"},
+                {"code": "user:employee:update_status", "title": "停用 / 启用成员"},
+            ],
+        },
+    ]
 
-    # 注入租户权限码后按模块分组且排序正确，不包含平台权限码
+    # 注入自定义租户权限码后按模块分组且排序正确，不包含平台权限码
+    platform_only_catalog = {
+        code: desc
+        for code, desc in auth_permissions.PERMISSION_CATALOG.items()
+        if desc.scope is PermissionScope.PLATFORM
+    }
     patched_catalog = MappingProxyType(
         {
-            **auth_permissions.PERMISSION_CATALOG,
+            **platform_only_catalog,
             "tenant:org:write": PermissionDescriptor(
                 code="tenant:org:write",
                 scope=PermissionScope.TENANT,
@@ -1076,12 +1114,13 @@ def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
     assert status_param["required"] is False
     assert status_param["schema"] == {"$ref": "#/components/schemas/PlanStatus"}
 
-    # OpenAPI 样例核对：listPlanPermissionOptions 与当前真实 TENANT 权限目录一致（[]），createPlan(201) tenant_count=0
+    # OpenAPI 样例核对：listPlanPermissionOptions 与真实 TENANT 目录（3 组 14 项）一致，createPlan(201) tenant_count=0
     perm_opts_example = openapi["paths"]["/api/v1/platform/plans/permission-options"]["get"]["responses"]["200"][
         "content"
     ]["application/json"]["example"]
     assert perm_opts_example == [group.model_dump(mode="json") for group in service_list_plan_permission_options()]
-    assert perm_opts_example == []
+    assert [group["module"] for group in perm_opts_example] == ["org", "roles", "users"]
+    assert sum(len(group["permissions"]) for group in perm_opts_example) == 14
 
     create_example = openapi["paths"]["/api/v1/platform/plans"]["post"]["responses"]["201"]["content"][
         "application/json"

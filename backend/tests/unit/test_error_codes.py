@@ -1,0 +1,40 @@
+"""稳定错误码单元测试（INV-11）：校验 OBJECT_IN_USE 与 LAST_TENANT_ADMIN 映射、OpenAPI 枚举与方案表格一致性。"""
+
+import json
+from pathlib import Path
+
+from app.core.errors import ERROR_CODE_STATUS, AppError, ErrorCode
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+REPO_ROOT = BACKEND_DIR.parent
+
+
+def test_object_in_use_and_last_tenant_admin_map_to_409_and_sync_with_openapi_and_docs() -> None:
+    assert ErrorCode.OBJECT_IN_USE == "OBJECT_IN_USE"
+    assert ErrorCode.LAST_TENANT_ADMIN == "LAST_TENANT_ADMIN"
+    assert ERROR_CODE_STATUS[ErrorCode.OBJECT_IN_USE] == 409
+    assert ERROR_CODE_STATUS[ErrorCode.LAST_TENANT_ADMIN] == 409
+
+    err_in_use = AppError(ErrorCode.OBJECT_IN_USE, "对象仍被引用，不能删除", detail={"references": {"employees": 2}})
+    assert err_in_use.status_code == 409
+
+    err_last_admin = AppError(
+        ErrorCode.LAST_TENANT_ADMIN,
+        "操作会导致本租户没有可用租户管理员，请至少保留一名可用租户管理员",
+    )
+    assert err_last_admin.status_code == 409
+
+    openapi_doc = json.loads((BACKEND_DIR / "openapi.json").read_text(encoding="utf-8"))
+    error_code_enum = openapi_doc["components"]["schemas"]["ErrorCode"]["enum"]
+    assert "OBJECT_IN_USE" in error_code_enum
+    assert "LAST_TENANT_ADMIN" in error_code_enum
+
+    arch_doc = (REPO_ROOT / "docs" / "architecture" / "数据分析后台后端技术架构方案.md").read_text(encoding="utf-8")
+    assert (
+        "| `OBJECT_IN_USE` | 409 | 对象仍被引用，不能删除（`detail.references` 给出各类引用数量） | 提示引用情况 |"
+        in arch_doc
+    )
+    assert (
+        "| `LAST_TENANT_ADMIN` | 409 | 操作会导致本租户可用租户管理员变为 0 | 提示保持至少一名可用租户管理员 |"
+        in arch_doc
+    )

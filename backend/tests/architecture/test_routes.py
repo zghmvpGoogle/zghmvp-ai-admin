@@ -520,17 +520,6 @@ def test_unified_openapi_preserves_explicit_null_fields_in_response_examples() -
     assert example == {"code": "alpha", "schema_revision": None, "expires_at": None}
 
 
-def test_app_has_no_formal_tenant_business_routes_before_s3a_t4() -> None:
-    """S3A-T4 统一判定入口落地前，主应用不得挂载正式租户类业务路由。"""
-    tenant_routes = [
-        route
-        for ctx in iter_route_contexts(app.routes)
-        if isinstance((route := ctx.route), APIRoute)
-        and parse_route_policy(route.openapi_extra).category is RouteCategory.TENANT
-    ]
-    assert tenant_routes == []
-
-
 def test_route_guard_r1h_requires_tenant_context_dependency_on_tenant_routes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
