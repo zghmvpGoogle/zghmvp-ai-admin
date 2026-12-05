@@ -29,6 +29,7 @@ export function createAppRouter(options?: CreateAppRouterOptions) {
   manager.setNavigator((path) => {
     void router.navigate({ href: path, replace: true })
   })
+  manager.setGetCurrentPathname(() => router.state.location.pathname)
   manager.setOnSessionSynced(() => {
     void router.invalidate()
   })

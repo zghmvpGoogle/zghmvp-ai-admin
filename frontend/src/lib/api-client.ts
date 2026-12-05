@@ -75,8 +75,43 @@ export class StaleSessionResponseError extends Error {
   }
 }
 
+export class UntrustedApiOriginError extends Error {
+  readonly targetUrl: string
+  readonly expectedOrigin: string
+
+  constructor(targetUrl: string, expectedOrigin: string) {
+    super(`禁止向非同源可信接口地址发送请求（目标：${targetUrl}，允许源：${expectedOrigin}）`)
+    this.name = 'UntrustedApiOriginError'
+    this.targetUrl = targetUrl
+    this.expectedOrigin = expectedOrigin
+  }
+}
+
 export function isStaleSessionResponseError(error: unknown): error is StaleSessionResponseError {
   return error instanceof StaleSessionResponseError
+}
+
+export function resolveTrustedApiUrl(rawUrl: string, trustedOrigin: string = window.location.origin): URL {
+  const trimmed = rawUrl.trim()
+  const normalizedTrustedOrigin = new URL(trustedOrigin).origin
+
+  // 显式拒绝空地址与协议相对 URL（//...），防止跨源泄露访问令牌与 Cookie
+  if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('\\\\')) {
+    throw new UntrustedApiOriginError(rawUrl, normalizedTrustedOrigin)
+  }
+
+  let resolved: URL
+  try {
+    resolved = new URL(trimmed, normalizedTrustedOrigin)
+  } catch {
+    throw new UntrustedApiOriginError(rawUrl, normalizedTrustedOrigin)
+  }
+
+  if (resolved.origin !== normalizedTrustedOrigin || resolved.username || resolved.password) {
+    throw new UntrustedApiOriginError(rawUrl, normalizedTrustedOrigin)
+  }
+
+  return resolved
 }
 
 export interface ApiFetchInit extends RequestInit {
@@ -84,6 +119,8 @@ export interface ApiFetchInit extends RequestInit {
   skipAuth?: boolean
   /** 跳过统一错误码副作用（仅供内部刷新/退出流程使用，防止递归） */
   skipErrorHandling?: boolean
+  /** 仅跳过 AUTH_SESSION_STALE 自动恢复（供 STALE 有界恢复循环内部拉取 /me 使用，避免自等待死锁） */
+  skipStaleErrorHandling?: boolean
   /** 跳过会话版本号追踪与会话级 AbortSignal 绑定（如登录、刷新等公开入口） */
   skipSessionVersionCheck?: boolean
 }
@@ -92,17 +129,20 @@ export interface ApiClientRuntime {
   getAccessToken: () => string | null
   getSessionVersion: () => number
   getSessionAbortSignal: () => AbortSignal
-  refreshAccessToken: (options?: { failedToken?: string | null }) => Promise<RefreshSessionResponse>
-  onSessionRevoked: (error: ApiError) => Promise<void> | void
-  onAuthRequired: (error?: ApiError) => Promise<void> | void
+  refreshAccessToken: (options?: {
+    failedToken?: string | null
+    originEpoch?: number
+  }) => Promise<RefreshSessionResponse>
+  onSessionRevoked: (error: ApiError, originEpoch: number | null) => Promise<void> | void
+  onAuthRequired: (error?: ApiError, originEpoch?: number | null) => Promise<void> | void
   onSessionStale: (context: {
     error: ApiError
     failedToken: string | null
     requestSessionVersion: number | null
   }) => Promise<void> | void
-  onPasswordChangeRequired: (error: ApiError) => Promise<void> | void
-  onTenantSelectionRequired: (error: ApiError) => Promise<void> | void
-  onPermissionDenied: (error: ApiError) => Promise<void> | void
+  onPasswordChangeRequired: (error: ApiError, originEpoch: number | null) => Promise<void> | void
+  onTenantSelectionRequired: (error: ApiError, originEpoch: number | null) => Promise<void> | void
+  onPermissionDenied: (error: ApiError, originEpoch: number | null) => Promise<void> | void
 }
 
 let defaultApiRuntime: ApiClientRuntime | null = null
@@ -179,6 +219,7 @@ function combineAbortSignals(
 export interface CreateApiFetchOptions {
   getRuntime?: () => ApiClientRuntime | null
   fetchImpl?: typeof fetch
+  allowedOrigin?: string
 }
 
 export type ApiFetchFn = <T>(url: string, init?: ApiFetchInit) => Promise<T>
@@ -187,10 +228,13 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
   const resolveRuntime = options?.getRuntime ?? (() => null)
 
   return async <T>(url: string, init?: ApiFetchInit): Promise<T> => {
+    const trustedOrigin = options?.allowedOrigin ?? window.location.origin
+    // 在附加任何认证头或发起 fetch 前强校验同源可信目标
+    const requestUrl = resolveTrustedApiUrl(url, trustedOrigin)
+
     const fetchFn = options?.fetchImpl ?? globalThis.fetch
-    const { skipAuth, skipErrorHandling, skipSessionVersionCheck, ...baseInit } = init ?? {}
+    const { skipAuth, skipErrorHandling, skipStaleErrorHandling, skipSessionVersionCheck, ...baseInit } = init ?? {}
     const method = (baseInit.method ?? 'GET').toUpperCase()
-    const requestUrl = new URL(url, window.location.origin)
     const isPublicNoAuth = PUBLIC_NO_AUTH_PATHS.has(requestUrl.pathname)
     const shouldCheckSessionVersion = !skipSessionVersionCheck && !isPublicNoAuth
     const runtime = resolveRuntime()
@@ -313,14 +357,15 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
           if (!hasRetried && !isPublicNoAuth) {
             let refreshed: RefreshSessionResponse
             try {
-              refreshed = await runtime.refreshAccessToken({ failedToken: sentToken })
+              refreshed = await runtime.refreshAccessToken({
+                failedToken: sentToken,
+                originEpoch: requestSessionVersion ?? undefined,
+              })
             } catch (refreshError) {
-              if (!(
-                refreshError instanceof ApiError &&
-                (refreshError.code === ErrorCode.AUTH_SESSION_REVOKED || refreshError.code === ErrorCode.AUTH_REQUIRED)
-              )) {
-                await runtime.onAuthRequired(apiError)
+              if (requestSessionVersion !== null && runtime.getSessionVersion() !== requestSessionVersion) {
+                throw new StaleSessionResponseError(requestSessionVersion, runtime.getSessionVersion())
               }
+              // 仅 AUTH_REQUIRED / AUTH_SESSION_REVOKED 已在刷新失败分支清空会话；429/5xx/网络/契约错误原样抛出，绝不误踢回登录页
               throw refreshError
             }
 
@@ -331,30 +376,32 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
             return executeAttempt(refreshed.access_token, true)
           }
 
-          await runtime.onAuthRequired(apiError)
+          await runtime.onAuthRequired(apiError, requestSessionVersion)
           throw apiError
         }
         case ErrorCode.AUTH_SESSION_REVOKED:
-          await runtime.onSessionRevoked(apiError)
+          await runtime.onSessionRevoked(apiError, requestSessionVersion)
           throw apiError
         case ErrorCode.AUTH_REQUIRED:
-          await runtime.onAuthRequired(apiError)
+          await runtime.onAuthRequired(apiError, requestSessionVersion)
           throw apiError
         case ErrorCode.AUTH_SESSION_STALE:
-          await runtime.onSessionStale({
-            error: apiError,
-            failedToken: sentToken,
-            requestSessionVersion,
-          })
+          if (!skipStaleErrorHandling) {
+            await runtime.onSessionStale({
+              error: apiError,
+              failedToken: sentToken,
+              requestSessionVersion,
+            })
+          }
           throw apiError
         case ErrorCode.PASSWORD_CHANGE_REQUIRED:
-          await runtime.onPasswordChangeRequired(apiError)
+          await runtime.onPasswordChangeRequired(apiError, requestSessionVersion)
           throw apiError
         case ErrorCode.TENANT_SELECTION_REQUIRED:
-          await runtime.onTenantSelectionRequired(apiError)
+          await runtime.onTenantSelectionRequired(apiError, requestSessionVersion)
           throw apiError
         case ErrorCode.PERMISSION_DENIED:
-          await runtime.onPermissionDenied(apiError)
+          await runtime.onPermissionDenied(apiError, requestSessionVersion)
           throw apiError
         default:
           // 业务类稳定错误码（VALIDATION_FAILED、RATE_LIMITED、LAST_PLATFORM_ADMIN、NOT_FOUND 等）原样透传

@@ -1,0 +1,1540 @@
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
+import { act, render, screen } from '@testing-library/react'
+import { z } from 'zod'
+
+import { ErrorCode, SessionType, type CurrentSessionResponse } from '@/api/generated/model'
+import { operationContracts, type OperationContract } from '@/api/generated/response-schemas'
+import { createAppRouter } from '@/app/router'
+import { ApiError, ContractError, StaleSessionResponseError, UntrustedApiOriginError } from '@/lib/api-client'
+import { BrowserCapability, BrowserCapabilityError } from '@/lib/browser-capabilities'
+import { createAppQueryClient } from '@/lib/query-client'
+import {
+  createInMemoryLockProvider,
+  type SessionBroadcastChannel,
+  type SessionBroadcastMessage,
+  type SessionLockHandle,
+  type SessionLockProvider,
+  type SessionLockRequestOptions,
+} from '@/lib/session-coordinator'
+import { createSessionManager } from '@/lib/session-manager'
+import { createSessionStore } from '@/stores/session-store'
+
+const protectedResourceContract: OperationContract = {
+  operationId: 'listHardeningResource',
+  method: 'GET',
+  pathTemplate: '/api/v1/platform/admins',
+  pattern: /^\/api\/v1\/platform\/admins$/,
+  statuses: {
+    200: z.object({ items: z.array(z.string()) }),
+  },
+}
+
+const testContracts: readonly OperationContract[] = [...operationContracts, protectedResourceContract]
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+function makeSession(overrides?: Partial<CurrentSessionResponse>): CurrentSessionResponse {
+  return {
+    session_type: SessionType.platform,
+    session_version: 2,
+    password_change_required: false,
+    can_enter_platform: true,
+    account: {
+      account_id: '00000000-0000-4000-8000-000000000001',
+      username: 'admin',
+      display_name: '平台管理员',
+      email: 'admin@example.com',
+    },
+    menus: [{ key: 'platform_admins', title: '平台管理员', path: '/platform/admins' }],
+    permissions: ['platform:admin:read', 'platform:admin:manage'],
+    ...overrides,
+  }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+/**
+ * 可控异步广播总线：支持显式暂存广播消息并在锁交接后再投递，用于复现真实跨标签页调度乱序。
+ */
+class ControlledAsyncBroadcastBus {
+  private readonly peers = new Map<symbol, (message: SessionBroadcastMessage) => void>()
+  private readonly pendingDeliveries: Array<{ target: symbol; message: SessionBroadcastMessage }> = []
+  readonly sentHistory: SessionBroadcastMessage[] = []
+  holdMessages = false
+
+  createChannel(): SessionBroadcastChannel {
+    const id = Symbol('peer')
+    const listeners = new Set<(message: SessionBroadcastMessage) => void>()
+
+    this.peers.set(id, (message) => {
+      for (const listener of listeners) {
+        listener(message)
+      }
+    })
+
+    return {
+      postMessage: (message) => {
+        this.sentHistory.push(message)
+        for (const [peerId, deliver] of this.peers.entries()) {
+          if (peerId === id) continue
+          if (this.holdMessages) {
+            this.pendingDeliveries.push({ target: peerId, message })
+          } else {
+            deliver(message)
+          }
+        }
+      },
+      subscribe: (listener) => {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+      close: () => {
+        listeners.clear()
+        this.peers.delete(id)
+      },
+    }
+  }
+
+  flush(): void {
+    while (this.pendingDeliveries.length > 0) {
+      const next = this.pendingDeliveries.shift()
+      if (!next) break
+      this.peers.get(next.target)?.(next.message)
+    }
+  }
+
+  deliverDirectly(message: SessionBroadcastMessage): void {
+    for (const deliver of this.peers.values()) {
+      deliver(message)
+    }
+  }
+}
+
+function createObservableLockProvider(onAcquire?: (name: string, acquireCount: number) => void): SessionLockProvider {
+  const base = createInMemoryLockProvider()
+  let acquireCount = 0
+
+  async function requestImpl<T>(
+    name: string,
+    optionsOrCallback: SessionLockRequestOptions | ((lock: SessionLockHandle | null) => Promise<T>),
+    maybeCallback?: (lock: SessionLockHandle | null) => Promise<T>,
+  ): Promise<T> {
+    if (typeof optionsOrCallback === 'function') {
+      return base.request(name, async (lock) => {
+        if (lock !== null) {
+          acquireCount += 1
+          onAcquire?.(name, acquireCount)
+        }
+        return optionsOrCallback(lock)
+      })
+    }
+    if (!maybeCallback) {
+      throw new Error('缺少锁回调')
+    }
+    return base.request(name, optionsOrCallback, async (lock) => {
+      if (lock !== null) {
+        acquireCount += 1
+        onAcquire?.(name, acquireCount)
+      }
+      return maybeCallback(lock)
+    })
+  }
+
+  return { request: requestImpl }
+}
+
+describe('发现 #1：logoutSession 协调刷新与服务端撤销保障', () => {
+  test('a) 退出首次返回 AUTH_TOKEN_EXPIRED → 单次刷新后重试退出 204，随后清空、广播并跳 /login', async () => {
+    const bus = new ControlledAsyncBroadcastBus()
+    let refreshCalls = 0
+    let logoutCalls = 0
+    const seenLogoutTokens: Array<string | null> = []
+
+    const fetchMock: typeof fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+      const headers = new Headers(init?.headers)
+      if (url.pathname === '/api/v1/session/logout') {
+        logoutCalls += 1
+        seenLogoutTokens.push(headers.get('Authorization'))
+        if (logoutCalls === 1) {
+          return Promise.resolve(
+            jsonResponse({ code: ErrorCode.AUTH_TOKEN_EXPIRED, message: '访问令牌已过期', detail: null }, 401),
+          )
+        }
+        return Promise.resolve(new Response(null, { status: 204 }))
+      }
+      if (url.pathname === '/api/v1/session/refresh') {
+        refreshCalls += 1
+        return Promise.resolve(jsonResponse({ access_token: 'fresh-logout-token', expires_in: 900 }, 200))
+      }
+      throw new Error(`Unexpected: ${url.pathname}`)
+    }
+
+    const navigated: string[] = []
+    const store = createSessionStore()
+    store.getState().setAccessToken('expired-token', 900)
+    store.getState().setSession(makeSession())
+
+    const manager = createSessionManager({
+      tabId: 'logout-expired',
+      store,
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: bus.createChannel(),
+      navigate: (path) => navigated.push(path),
+    })
+
+    try {
+      await manager.logoutSession()
+      expect(refreshCalls).toBe(1)
+      expect(logoutCalls).toBe(2)
+      expect(seenLogoutTokens).toEqual(['Bearer expired-token', 'Bearer fresh-logout-token'])
+      expect(store.getState().accessToken).toBeNull()
+      expect(store.getState().session).toBeNull()
+      expect(navigated).toEqual(['/login'])
+      expect(bus.sentHistory.some((m) => m.type === 'session_logged_out')).toBe(true)
+    } finally {
+      manager.dispose()
+    }
+  })
+
+  test('b) 退出返回 AUTH_SESSION_STALE → 刷新后重试退出 204', async () => {
+    let refreshCalls = 0
+    let logoutCalls = 0
+    const fetchMock: typeof fetch = (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+      if (url.pathname === '/api/v1/session/logout') {
+        logoutCalls += 1
+        if (logoutCalls === 1) {
+          return Promise.resolve(
+            jsonResponse({ code: ErrorCode.AUTH_SESSION_STALE, message: '会话版本已变更', detail: null }, 401),
+          )
+        }
+        return Promise.resolve(new Response(null, { status: 204 }))
+      }
+      if (url.pathname === '/api/v1/session/refresh') {
+        refreshCalls += 1
+        return Promise.resolve(jsonResponse({ access_token: 'sv-synced-token', expires_in: 900 }, 200))
+      }
+      throw new Error(`Unexpected: ${url.pathname}`)
+    }
+
+    const navigated: string[] = []
+    const store = createSessionStore()
+    store.getState().setAccessToken('stale-token', 900)
+
+    const manager = createSessionManager({
+      tabId: 'logout-stale',
+      store,
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: new ControlledAsyncBroadcastBus().createChannel(),
+      navigate: (path) => navigated.push(path),
+    })
+
+    try {
+      await manager.logoutSession()
+      expect(refreshCalls).toBe(1)
+      expect(logoutCalls).toBe(2)
+      expect(store.getState().accessToken).toBeNull()
+      expect(navigated).toEqual(['/login'])
+    } finally {
+      manager.dispose()
+    }
+  })
+
+  test('c) 内存无令牌但有有效 Cookie → 先经单飞刷新取令牌再调退出 204', async () => {
+    let refreshCalls = 0
+    let logoutCalls = 0
+    const fetchMock: typeof fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+      if (url.pathname === '/api/v1/session/refresh') {
+        refreshCalls += 1
+        return Promise.resolve(jsonResponse({ access_token: 'cookie-restored-token', expires_in: 900 }, 200))
+      }
+      if (url.pathname === '/api/v1/session/logout') {
+        logoutCalls += 1
+        expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer cookie-restored-token')
+        return Promise.resolve(new Response(null, { status: 204 }))
+      }
+      throw new Error(`Unexpected: ${url.pathname}`)
+    }
+
+    const navigated: string[] = []
+    const store = createSessionStore()
+    const manager = createSessionManager({
+      tabId: 'logout-no-token',
+      store,
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: new ControlledAsyncBroadcastBus().createChannel(),
+      navigate: (path) => navigated.push(path),
+    })
+
+    try {
+      await manager.logoutSession()
+      expect(refreshCalls).toBe(1)
+      expect(logoutCalls).toBe(1)
+      expect(navigated).toEqual(['/login'])
+    } finally {
+      manager.dispose()
+    }
+  })
+
+  test('d) 并发 Cookie 轮换导致首次退出返回 AUTH_REQUIRED → 协调刷新后重试退出 204 完成服务端撤销', async () => {
+    let refreshCalls = 0
+    let logoutCalls = 0
+    const fetchMock: typeof fetch = (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+      if (url.pathname === '/api/v1/session/logout') {
+        logoutCalls += 1
+        if (logoutCalls === 1) {
+          return Promise.resolve(
+            jsonResponse({ code: ErrorCode.AUTH_REQUIRED, message: '缺少或无效的刷新令牌', detail: null }, 401),
+          )
+        }
+        return Promise.resolve(new Response(null, { status: 204 }))
+      }
+      if (url.pathname === '/api/v1/session/refresh') {
+        refreshCalls += 1
+        return Promise.resolve(jsonResponse({ access_token: 'rotated-cookie-token', expires_in: 900 }, 200))
+      }
+      throw new Error(`Unexpected: ${url.pathname}`)
+    }
+
+    const navigated: string[] = []
+    const store = createSessionStore()
+    store.getState().setAccessToken('old-token', 900)
+
+    const manager = createSessionManager({
+      tabId: 'logout-cookie-race',
+      store,
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: new ControlledAsyncBroadcastBus().createChannel(),
+      navigate: (path) => navigated.push(path),
+    })
+
+    try {
+      await manager.logoutSession()
+      expect(refreshCalls).toBe(1)
+      expect(logoutCalls).toBe(2)
+      expect(navigated).toEqual(['/login'])
+    } finally {
+      manager.dispose()
+    }
+  })
+
+  test('e) 退出前刷新返回 AUTH_SESSION_REVOKED → 视为已退出并清理跳转', async () => {
+    const bus = new ControlledAsyncBroadcastBus()
+    let logoutCalls = 0
+    const fetchMock: typeof fetch = (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+      if (url.pathname === '/api/v1/session/refresh') {
+        return Promise.resolve(
+          jsonResponse({ code: ErrorCode.AUTH_SESSION_REVOKED, message: '会话已被强制撤销', detail: null }, 401),
+        )
+      }
+      if (url.pathname === '/api/v1/session/logout') {
+        logoutCalls += 1
+        return Promise.resolve(new Response(null, { status: 204 }))
+      }
+      throw new Error(`Unexpected: ${url.pathname}`)
+    }
+
+    const navigated: string[] = []
+    const store = createSessionStore()
+    const manager = createSessionManager({
+      tabId: 'logout-pre-revoked',
+      store,
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: bus.createChannel(),
+      navigate: (path) => navigated.push(path),
+    })
+
+    try {
+      await manager.logoutSession()
+      expect(logoutCalls).toBe(0)
+      expect(store.getState().revokedReasonMessage).toBe('会话已被强制撤销')
+      expect(navigated).toEqual(['/login'])
+      expect(bus.sentHistory.some((m) => m.type === 'session_logged_out')).toBe(true)
+    } finally {
+      manager.dispose()
+    }
+  })
+
+  test('f) 退出返回 500 或网络错误 → 抛错、不广播 session_logged_out、不跳 /login、不静默清空本地状态', async () => {
+    const bus = new ControlledAsyncBroadcastBus()
+    let mode: '500' | 'network' = '500'
+    const fetchMock: typeof fetch = () => {
+      if (mode === '500') {
+        return Promise.resolve(
+          jsonResponse({ code: ErrorCode.INTERNAL_ERROR, message: '服务端内部错误', detail: null }, 500),
+        )
+      }
+      return Promise.reject(new TypeError('Failed to fetch'))
+    }
+
+    const navigated: string[] = []
+    const store = createSessionStore()
+    store.getState().setAccessToken('still-active-token', 900)
+    store.getState().setSession(makeSession())
+
+    const manager = createSessionManager({
+      tabId: 'logout-fail',
+      store,
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: bus.createChannel(),
+      navigate: (path) => navigated.push(path),
+    })
+
+    try {
+      await expect(manager.logoutSession()).rejects.toSatisfy(
+        (err: unknown) => err instanceof ApiError && err.code === ErrorCode.INTERNAL_ERROR,
+      )
+      expect(store.getState().accessToken).toBe('still-active-token')
+      expect(store.getState().session).not.toBeNull()
+      expect(navigated).toEqual([])
+      expect(bus.sentHistory.filter((m) => m.type === 'session_logged_out')).toEqual([])
+
+      mode = 'network'
+      await expect(manager.logoutSession()).rejects.toBeInstanceOf(TypeError)
+      expect(store.getState().accessToken).toBe('still-active-token')
+      expect(navigated).toEqual([])
+      expect(bus.sentHistory.filter((m) => m.type === 'session_logged_out')).toEqual([])
+    } finally {
+      manager.dispose()
+    }
+  })
+})
+
+describe('发现 #2：跨标签页异步投递乱序（先获锁再投递广播）与共享成功/失败结果', () => {
+  test.each([
+    { label: '成功刷新', outcome: 'success' as const },
+    { label: '会话撤销（AUTH_SESSION_REVOKED）', outcome: 'revoked' as const },
+    { label: '限流（429 RATE_LIMITED）', outcome: 'rate_limited' as const },
+    { label: '网络失败（TypeError）', outcome: 'network' as const },
+  ])(
+    '双标签页同时刷新（先获锁再投递广播）：$label 只发 1 次刷新、结果一致且后续可重试、Web Storage 零写入',
+    async ({ outcome }) => {
+      const bus = new ControlledAsyncBroadcastBus()
+      bus.holdMessages = true
+
+      const tabBAcquiredLock = deferred<undefined>()
+      const sharedLock = createObservableLockProvider((_name, count) => {
+        if (count === 2) {
+          tabBAcquiredLock.resolve(undefined)
+        }
+      })
+
+      let refreshCalls = 0
+      const refreshGate = deferred<Response>()
+      const storageSetSpy = vi.spyOn(Storage.prototype, 'setItem')
+
+      const fetchMock: typeof fetch = async (input) => {
+        const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+        if (url.pathname === '/api/v1/session/refresh') {
+          refreshCalls += 1
+          if (refreshCalls === 1) {
+            return refreshGate.promise
+          }
+          return jsonResponse({ access_token: 'retried-independent-token', expires_in: 900 }, 200)
+        }
+        throw new Error(`Unexpected: ${url.pathname}`)
+      }
+
+      const storeA = createSessionStore()
+      const storeB = createSessionStore()
+      const navA: string[] = []
+      const navB: string[] = []
+      if (outcome !== 'success') {
+        storeA.getState().setAccessToken('expired-shared', 900)
+        storeB.getState().setAccessToken('expired-shared', 900)
+      }
+
+      const tabA = createSessionManager({
+        tabId: `async-a-${outcome}`,
+        store: storeA,
+        queryClient: createAppQueryClient(),
+        contracts: testContracts,
+        fetchImpl: fetchMock,
+        lockProvider: sharedLock,
+        broadcastChannel: bus.createChannel(),
+        navigate: (path) => navA.push(path),
+        peerHandoverTimeoutMs: 2000,
+      })
+
+      const tabB = createSessionManager({
+        tabId: `async-b-${outcome}`,
+        store: storeB,
+        queryClient: createAppQueryClient(),
+        contracts: testContracts,
+        fetchImpl: fetchMock,
+        lockProvider: sharedLock,
+        broadcastChannel: bus.createChannel(),
+        navigate: (path) => navB.push(path),
+        peerHandoverTimeoutMs: 2000,
+      })
+
+      try {
+        const failedToken = outcome === 'success' ? null : 'expired-shared'
+        const pA = tabA.refreshAccessToken({ failedToken })
+        const pB = tabB.refreshAccessToken({ failedToken })
+
+        await vi.waitFor(() => {
+          expect(refreshCalls).toBe(1)
+        })
+
+        if (outcome === 'success') {
+          refreshGate.resolve(jsonResponse({ access_token: 'wave-shared-token', expires_in: 900 }, 200))
+        } else if (outcome === 'revoked') {
+          refreshGate.resolve(
+            jsonResponse({ code: ErrorCode.AUTH_SESSION_REVOKED, message: '旧刷新令牌重放已撤销', detail: null }, 401),
+          )
+        } else if (outcome === 'rate_limited') {
+          refreshGate.resolve(
+            jsonResponse(
+              { code: ErrorCode.RATE_LIMITED, message: '请求过于频繁', detail: { retry_after_seconds: 60 } },
+              429,
+            ),
+          )
+        } else {
+          refreshGate.reject(new TypeError('Failed to fetch'))
+        }
+
+        // 刻意等到标签页 B 先拿到 Web Lock，此时广播消息仍被暂存未送达！
+        await tabBAcquiredLock.promise
+        expect(refreshCalls).toBe(1)
+
+        // 现在才投递延迟广播消息
+        bus.flush()
+
+        if (outcome === 'success') {
+          const [rA, rB] = await Promise.all([pA, pB])
+          expect(rA.access_token).toBe('wave-shared-token')
+          expect(rB.access_token).toBe('wave-shared-token')
+          expect(storeA.getState().accessToken).toBe('wave-shared-token')
+          expect(storeB.getState().accessToken).toBe('wave-shared-token')
+        } else if (outcome === 'revoked') {
+          await expect(pA).rejects.toSatisfy(
+            (err: unknown) => err instanceof ApiError && err.code === ErrorCode.AUTH_SESSION_REVOKED,
+          )
+          await expect(pB).rejects.toSatisfy(
+            (err: unknown) => err instanceof ApiError && err.code === ErrorCode.AUTH_SESSION_REVOKED,
+          )
+          expect(navA).toEqual(['/login'])
+          expect(navB).toEqual(['/login'])
+        } else if (outcome === 'rate_limited') {
+          await expect(pA).rejects.toSatisfy(
+            (err: unknown) => err instanceof ApiError && err.code === ErrorCode.RATE_LIMITED && err.status === 429,
+          )
+          await expect(pB).rejects.toSatisfy(
+            (err: unknown) => err instanceof ApiError && err.code === ErrorCode.RATE_LIMITED && err.status === 429,
+          )
+          // 瞬时限流不踢回登录页，且本波结束后新的独立调用可以正常重试
+          expect(navA).toEqual([])
+          expect(navB).toEqual([])
+          bus.holdMessages = false
+          const retried = await tabB.refreshAccessToken({ failedToken: 'expired-shared' })
+          expect(retried.access_token).toBe('retried-independent-token')
+          expect(refreshCalls).toBe(2)
+        } else {
+          await expect(pA).rejects.toBeInstanceOf(TypeError)
+          await expect(pB).rejects.toBeInstanceOf(TypeError)
+          expect(navA).toEqual([])
+          expect(navB).toEqual([])
+          bus.holdMessages = false
+          const retried = await tabB.refreshAccessToken({ failedToken: 'expired-shared' })
+          expect(retried.access_token).toBe('retried-independent-token')
+          expect(refreshCalls).toBe(2)
+        }
+
+        expect(refreshCalls).toBe(outcome === 'rate_limited' || outcome === 'network' ? 2 : 1)
+        expect(storageSetSpy).not.toHaveBeenCalled()
+      } finally {
+        storageSetSpy.mockRestore()
+        tabA.dispose()
+        tabB.dispose()
+      }
+    },
+  )
+
+  test('双标签页业务请求同时遇到 AUTH_TOKEN_EXPIRED 且先获锁再投递广播：仅发 1 次刷新，双方均成功重试业务请求', async () => {
+    const bus = new ControlledAsyncBroadcastBus()
+    bus.holdMessages = true
+
+    const tabBAcquiredLock = deferred<undefined>()
+    const sharedLock = createObservableLockProvider((_name, count) => {
+      if (count === 2) {
+        tabBAcquiredLock.resolve(undefined)
+      }
+    })
+
+    let refreshCalls = 0
+    const refreshGate = deferred<Response>()
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+      const auth = new Headers(init?.headers).get('Authorization')
+      if (url.pathname === '/api/v1/session/refresh') {
+        refreshCalls += 1
+        return refreshGate.promise
+      }
+      if (url.pathname === '/api/v1/platform/admins') {
+        if (auth === 'Bearer expired-biz-token') {
+          return jsonResponse({ code: ErrorCode.AUTH_TOKEN_EXPIRED, message: '访问令牌已过期', detail: null }, 401)
+        }
+        if (auth === 'Bearer renewed-biz-token') {
+          return jsonResponse({ items: [url.searchParams.get('tab') ?? 'ok'] }, 200)
+        }
+      }
+      throw new Error(`Unexpected: ${url.pathname} (${String(auth)})`)
+    }
+
+    const storeA = createSessionStore()
+    const storeB = createSessionStore()
+    storeA.getState().setAccessToken('expired-biz-token', 900)
+    storeB.getState().setAccessToken('expired-biz-token', 900)
+
+    const tabA = createSessionManager({
+      tabId: 'biz-async-a',
+      store: storeA,
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: sharedLock,
+      broadcastChannel: bus.createChannel(),
+    })
+    const tabB = createSessionManager({
+      tabId: 'biz-async-b',
+      store: storeB,
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: sharedLock,
+      broadcastChannel: bus.createChannel(),
+    })
+
+    try {
+      const reqA = tabA.apiFetch<{ data: { items: string[] } }>('/api/v1/platform/admins?tab=A')
+      const reqB = tabB.apiFetch<{ data: { items: string[] } }>('/api/v1/platform/admins?tab=B')
+
+      await vi.waitFor(() => {
+        expect(refreshCalls).toBe(1)
+      })
+      refreshGate.resolve(jsonResponse({ access_token: 'renewed-biz-token', expires_in: 900 }, 200))
+
+      await tabBAcquiredLock.promise
+      expect(refreshCalls).toBe(1)
+      bus.flush()
+
+      const [resA, resB] = await Promise.all([reqA, reqB])
+      expect(refreshCalls).toBe(1)
+      expect(resA.data.items).toEqual(['A'])
+      expect(resB.data.items).toEqual(['B'])
+    } finally {
+      tabA.dispose()
+      tabB.dispose()
+    }
+  })
+})
+
+describe('发现 #3：全链路逻辑代次（sessionEpoch）隔离', () => {
+  test('挂起旧刷新后切换新会话：旧刷新返回成功/撤销/网络失败均不污染新会话，新代次刷新不加入旧单飞', async () => {
+    for (const outcome of ['success', 'revoked', 'network'] as const) {
+      const oldRefreshGate = deferred<Response>()
+      const bus = new ControlledAsyncBroadcastBus()
+      let refreshCount = 0
+      const newSession = makeSession({ session_version: 9 })
+
+      const fetchMock: typeof fetch = async (input) => {
+        const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+        if (url.pathname === '/api/v1/session/refresh') {
+          refreshCount += 1
+          if (refreshCount === 1) {
+            return oldRefreshGate.promise
+          }
+          return jsonResponse({ access_token: 'epoch2-fresh-token', expires_in: 900 }, 200)
+        }
+        if (url.pathname === '/api/v1/session/me') {
+          return jsonResponse(newSession, 200)
+        }
+        throw new Error(`Unexpected: ${url.pathname}`)
+      }
+
+      const navigated: string[] = []
+      const store = createSessionStore()
+      const queryClient = createAppQueryClient()
+      store.getState().setAccessToken('epoch0-token', 900)
+
+      const manager = createSessionManager({
+        tabId: `epoch-refresh-${outcome}`,
+        store,
+        queryClient,
+        contracts: testContracts,
+        fetchImpl: fetchMock,
+        lockProvider: createInMemoryLockProvider(),
+        broadcastChannel: bus.createChannel(),
+        navigate: (path) => navigated.push(path),
+      })
+
+      try {
+        const oldRefreshPromise = manager.refreshAccessToken({ failedToken: 'epoch0-token' })
+        await vi.waitFor(() => {
+          expect(refreshCount).toBe(1)
+        })
+
+        // 切换到新会话（epoch 0 -> 1）
+        await manager.switchSession({ accessToken: 'epoch1-new-token', expiresIn: 900 })
+        queryClient.setQueryData(['new-epoch-data'], { fresh: true })
+
+        // 新代次发起的刷新绝不能复用旧代次的单飞 Promise
+        const newRefreshPromise = manager.refreshAccessToken({ failedToken: 'epoch1-new-token' })
+
+        // 放行旧刷新
+        if (outcome === 'success') {
+          oldRefreshGate.resolve(jsonResponse({ access_token: 'stale-old-refresh-token', expires_in: 900 }, 200))
+        } else if (outcome === 'revoked') {
+          oldRefreshGate.resolve(
+            jsonResponse({ code: ErrorCode.AUTH_SESSION_REVOKED, message: '旧会话已撤销', detail: null }, 401),
+          )
+        } else {
+          oldRefreshGate.reject(new TypeError('old network fail'))
+        }
+
+        await expect(oldRefreshPromise).rejects.toBeInstanceOf(StaleSessionResponseError)
+        const newRefreshed = await newRefreshPromise
+        expect(newRefreshed.access_token).toBe('epoch2-fresh-token')
+        expect(store.getState().accessToken).toBe('epoch2-fresh-token')
+        expect(store.getState().session).toEqual(newSession)
+        expect(queryClient.getQueryData(['new-epoch-data'])).toEqual({ fresh: true })
+        expect(navigated).toEqual([])
+        expect(bus.sentHistory.filter((m) => m.type === 'session_logged_out')).toEqual([])
+      } finally {
+        manager.dispose()
+      }
+    }
+  })
+
+  test('慢 logout 挂起期间切换到新会话：慢 logout 返回后绝不清空或踢出新会话', async () => {
+    const slowLogoutGate = deferred<Response>()
+    const bus = new ControlledAsyncBroadcastBus()
+    const newSession = makeSession({ session_version: 5 })
+
+    const fetchMock: typeof fetch = async (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+      if (url.pathname === '/api/v1/session/logout') {
+        return slowLogoutGate.promise
+      }
+      if (url.pathname === '/api/v1/session/me') {
+        return jsonResponse(newSession, 200)
+      }
+      throw new Error(`Unexpected: ${url.pathname}`)
+    }
+
+    const navigated: string[] = []
+    const store = createSessionStore()
+    store.getState().setAccessToken('old-logout-token', 900)
+
+    const manager = createSessionManager({
+      tabId: 'slow-logout-epoch',
+      store,
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: bus.createChannel(),
+      navigate: (path) => navigated.push(path),
+    })
+
+    try {
+      const slowLogoutPromise = manager.logoutSession()
+      await Promise.resolve()
+
+      await manager.switchSession({ accessToken: 'brand-new-session-token', expiresIn: 900 })
+      slowLogoutGate.resolve(new Response(null, { status: 204 }))
+
+      await expect(slowLogoutPromise).rejects.toBeInstanceOf(StaleSessionResponseError)
+      expect(store.getState().accessToken).toBe('brand-new-session-token')
+      expect(store.getState().session).toEqual(newSession)
+      expect(navigated).toEqual([])
+      expect(bus.sentHistory.filter((m) => m.type === 'session_logged_out')).toEqual([])
+    } finally {
+      manager.dispose()
+    }
+  })
+
+  test('乱序延后投递的旧代次广播（refresh_result / session_logged_out / session_switched）全部被忽略', async () => {
+    const bus = new ControlledAsyncBroadcastBus()
+    const newSession = makeSession({ session_version: 10 })
+
+    const fetchMock: typeof fetch = (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+      if (url.pathname === '/api/v1/session/me') {
+        return Promise.resolve(jsonResponse(newSession, 200))
+      }
+      throw new Error(`Unexpected: ${url.pathname}`)
+    }
+
+    const navigated: string[] = []
+    const store = createSessionStore()
+    const manager = createSessionManager({
+      tabId: 'current-tab',
+      store,
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: bus.createChannel(),
+      navigate: (path) => navigated.push(path),
+    })
+
+    try {
+      // 连续推进到 epoch = 2
+      await manager.switchSession({ accessToken: 'token-epoch-1', expiresIn: 900 })
+      await manager.switchSession({ accessToken: 'token-epoch-2', expiresIn: 900 })
+      expect(store.getState().sessionVersion).toBe(2)
+
+      // 投递旧代次（epoch 1）的各类广播
+      bus.deliverDirectly({
+        type: 'refresh_result',
+        senderId: 'other-tab',
+        sentAt: Date.now(),
+        originEpoch: 1,
+        previousToken: null,
+        outcome: { ok: true, accessToken: 'poison-old-token', expiresIn: 900 },
+      })
+      bus.deliverDirectly({
+        type: 'refresh_result',
+        senderId: 'other-tab',
+        sentAt: Date.now(),
+        originEpoch: 1,
+        previousToken: null,
+        outcome: {
+          ok: false,
+          failure: {
+            kind: 'api_error',
+            status: 401,
+            code: ErrorCode.AUTH_SESSION_REVOKED,
+            message: '旧代次撤销',
+            detail: null,
+          },
+        },
+      })
+      bus.deliverDirectly({
+        type: 'session_logged_out',
+        senderId: 'other-tab',
+        sentAt: Date.now(),
+        sessionEpoch: 1,
+        reasonMessage: '旧代次退出',
+      })
+      bus.deliverDirectly({
+        type: 'session_switched',
+        senderId: 'other-tab',
+        sentAt: Date.now(),
+        sessionEpoch: 1,
+        accessToken: 'old-switch-token',
+        expiresIn: 900,
+      })
+
+      await Promise.resolve()
+      expect(store.getState().sessionVersion).toBe(2)
+      expect(store.getState().accessToken).toBe('token-epoch-2')
+      expect(store.getState().session).toEqual(newSession)
+      expect(store.getState().revokedReasonMessage).toBeNull()
+      expect(navigated).toEqual([])
+    } finally {
+      manager.dispose()
+    }
+  })
+})
+
+describe('发现 #4：switchSession 同步隔离、即刻广播与 /me 失败可见可重试', () => {
+  test('cancelQueries 暂停期间发起请求绝不携带旧令牌以新代次发出', async () => {
+    const cancelGate = deferred<undefined>()
+    let seenAuthDuringCancel: string | null = null
+    const newSession = makeSession({ session_version: 3 })
+
+    const fetchMock: typeof fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+      const auth = new Headers(init?.headers).get('Authorization')
+      if (url.pathname === '/api/v1/platform/admins') {
+        seenAuthDuringCancel = auth
+        return Promise.resolve(jsonResponse({ items: ['ok'] }, 200))
+      }
+      if (url.pathname === '/api/v1/session/me') {
+        return Promise.resolve(jsonResponse(newSession, 200))
+      }
+      throw new Error(`Unexpected: ${url.pathname}`)
+    }
+
+    const store = createSessionStore()
+    const queryClient = createAppQueryClient()
+    vi.spyOn(queryClient, 'cancelQueries').mockImplementation(() => cancelGate.promise)
+
+    store.getState().setAccessToken('old-secret-token', 900)
+    store.getState().setSession(makeSession({ session_version: 1 }))
+
+    const manager = createSessionManager({
+      tabId: 'atomic-switch',
+      store,
+      queryClient,
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: new ControlledAsyncBroadcastBus().createChannel(),
+    })
+
+    try {
+      const switching = manager.switchSession({ accessToken: 'new-isolated-token', expiresIn: 900 })
+      // 此时 cancelQueries 仍挂起，但新代次与新令牌必须已经原子生效、旧 session 已清空
+      expect(store.getState().accessToken).toBe('new-isolated-token')
+      expect(store.getState().session).toBeNull()
+
+      await manager.apiFetch('/api/v1/platform/admins')
+      expect(seenAuthDuringCancel).toBe('Bearer new-isolated-token')
+
+      cancelGate.resolve(undefined)
+      await switching
+    } finally {
+      manager.dispose()
+    }
+  })
+
+  test('本页 /me 延迟或 500：对端仍即刻隔离旧缓存与旧会话，两页均保持 initialized=false 且网络恢复后重试成功', async () => {
+    const bus = new ControlledAsyncBroadcastBus()
+    let failMe = true
+    const newSession = makeSession({ session_version: 4 })
+
+    const fetchMock: typeof fetch = (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+      if (url.pathname === '/api/v1/session/me') {
+        if (failMe) {
+          return Promise.resolve(
+            jsonResponse({ code: ErrorCode.INTERNAL_ERROR, message: '服务暂不可用', detail: null }, 500),
+          )
+        }
+        return Promise.resolve(jsonResponse(newSession, 200))
+      }
+      throw new Error(`Unexpected: ${url.pathname}`)
+    }
+
+    const storeA = createSessionStore()
+    const storeB = createSessionStore()
+    const qcB = createAppQueryClient()
+    storeA.getState().setAccessToken('old-token', 900)
+    storeA.getState().setSession(makeSession({ session_version: 1 }))
+    storeB.getState().setAccessToken('old-token', 900)
+    storeB.getState().setSession(makeSession({ session_version: 1 }))
+    storeB.getState().setInitialized(true)
+    qcB.setQueryData(['tabB-old-data'], { stale: true })
+
+    const tabA = createSessionManager({
+      tabId: 'switch-fail-a',
+      store: storeA,
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: bus.createChannel(),
+    })
+
+    const tabB = createSessionManager({
+      tabId: 'switch-fail-b',
+      store: storeB,
+      queryClient: qcB,
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: bus.createChannel(),
+    })
+
+    try {
+      await expect(tabA.switchSession({ accessToken: 'new-token-sv4', expiresIn: 900 })).rejects.toSatisfy(
+        (err: unknown) => err instanceof ApiError && err.code === ErrorCode.INTERNAL_ERROR,
+      )
+
+      await vi.waitFor(() => {
+        expect(qcB.getQueryData(['tabB-old-data'])).toBeUndefined()
+      })
+
+      expect(storeA.getState().initialized).toBe(false)
+      expect(storeA.getState().lastSyncError).not.toBeNull()
+      expect(storeB.getState().accessToken).toBe('new-token-sv4')
+      expect(storeB.getState().session).toBeNull()
+      expect(storeB.getState().initialized).toBe(false)
+      expect(storeB.getState().lastSyncError).not.toBeNull()
+
+      // 网络恢复后两页均可重新初始化并拉取成功
+      failMe = false
+      const [recoveredA, recoveredB] = await Promise.all([tabA.initializeSession(), tabB.initializeSession()])
+      expect(recoveredA).toEqual(newSession)
+      expect(recoveredB).toEqual(newSession)
+      expect(storeA.getState().initialized).toBe(true)
+      expect(storeB.getState().initialized).toBe(true)
+    } finally {
+      tabA.dispose()
+      tabB.dispose()
+    }
+  })
+
+  test('并发交错切换与登出：最终仅提交最新代次（登出胜出，迟到切换 /me 被丢弃）', async () => {
+    const meGate = deferred<Response>()
+    const fetchMock: typeof fetch = async (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+      if (url.pathname === '/api/v1/session/me') {
+        return meGate.promise
+      }
+      throw new Error(`Unexpected: ${url.pathname}`)
+    }
+
+    const navigated: string[] = []
+    const store = createSessionStore()
+    const manager = createSessionManager({
+      tabId: 'interleave-switch-logout',
+      store,
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: new ControlledAsyncBroadcastBus().createChannel(),
+      navigate: (path) => navigated.push(path),
+    })
+
+    try {
+      const switchPromise = manager.switchSession({ accessToken: 'interleaved-token', expiresIn: 900 })
+      await Promise.resolve()
+
+      // 切换拉取 /me 尚未完成时发生登出（推进至更高代次）
+      await manager.clearAndResetSession({ revokedReasonMessage: null, redirectToLogin: true, broadcast: true })
+      const epochAfterLogout = store.getState().sessionVersion
+
+      // 迟到 /me 返回
+      meGate.resolve(jsonResponse(makeSession(), 200))
+      await expect(switchPromise).rejects.toBeInstanceOf(StaleSessionResponseError)
+
+      expect(store.getState().sessionVersion).toBe(epochAfterLogout)
+      expect(store.getState().accessToken).toBeNull()
+      expect(store.getState().session).toBeNull()
+      expect(navigated).toEqual(['/login'])
+    } finally {
+      manager.dispose()
+    }
+  })
+})
+
+describe('发现 #5：根路由统一单飞初始化与瞬时故障 Fail-Fast', () => {
+  test('冷开 /：有 Cookie 时恢复会话；无 Cookie 时正常匿名且不跳转；500/网络异常保持 initialized=false 且可重试', async () => {
+    const platformSession = makeSession()
+    let mode: 'authenticated' | 'anonymous' | '500' = 'authenticated'
+    let refreshCalls = 0
+
+    const fetchMock: typeof fetch = (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+      if (url.pathname === '/api/v1/session/refresh') {
+        refreshCalls += 1
+        if (mode === 'authenticated') {
+          return Promise.resolve(jsonResponse({ access_token: 'root-restored-token', expires_in: 900 }, 200))
+        }
+        if (mode === 'anonymous') {
+          return Promise.resolve(
+            jsonResponse({ code: ErrorCode.AUTH_REQUIRED, message: '请先登录', detail: null }, 401),
+          )
+        }
+        return Promise.resolve(
+          jsonResponse({ code: ErrorCode.INTERNAL_ERROR, message: '数据库故障', detail: null }, 500),
+        )
+      }
+      if (url.pathname === '/api/v1/session/me') {
+        return Promise.resolve(jsonResponse(platformSession, 200))
+      }
+      throw new Error(`Unexpected: ${url.pathname}`)
+    }
+
+    // 1) 有 Cookie 冷开 /
+    const managerAuth = createSessionManager({
+      tabId: 'root-auth',
+      store: createSessionStore(),
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: new ControlledAsyncBroadcastBus().createChannel(),
+    })
+    const routerAuth = createAppRouter({
+      queryClient: managerAuth.queryClient,
+      sessionManager: managerAuth,
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+    })
+
+    try {
+      render(<RouterProvider router={routerAuth} />)
+      expect(await screen.findByText('数据分析后台')).toBeInTheDocument()
+      expect(managerAuth.store.getState().initialized).toBe(true)
+      expect(managerAuth.store.getState().session).toEqual(platformSession)
+      expect(routerAuth.state.location.pathname).toBe('/')
+    } finally {
+      managerAuth.dispose()
+    }
+
+    // 2) 无 Cookie 冷开 /
+    mode = 'anonymous'
+    const managerAnon = createSessionManager({
+      tabId: 'root-anon',
+      store: createSessionStore(),
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: new ControlledAsyncBroadcastBus().createChannel(),
+    })
+    const routerAnon = createAppRouter({
+      queryClient: managerAnon.queryClient,
+      sessionManager: managerAnon,
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+    })
+
+    try {
+      await routerAnon.load()
+      expect(managerAnon.store.getState().initialized).toBe(true)
+      expect(managerAnon.store.getState().session).toBeNull()
+      expect(routerAnon.state.location.pathname).toBe('/')
+    } finally {
+      managerAnon.dispose()
+    }
+
+    // 3) 首次 500 失败不缓存为匿名态，恢复后重试成功
+    mode = '500'
+    const managerRetry = createSessionManager({
+      tabId: 'root-retry',
+      store: createSessionStore(),
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: new ControlledAsyncBroadcastBus().createChannel(),
+    })
+
+    try {
+      await expect(managerRetry.initializeSession()).rejects.toSatisfy(
+        (err: unknown) => err instanceof ApiError && err.code === ErrorCode.INTERNAL_ERROR,
+      )
+      expect(managerRetry.store.getState().initialized).toBe(false)
+
+      mode = 'authenticated'
+      const recovered = await managerRetry.initializeSession()
+      expect(recovered).toEqual(platformSession)
+      expect(managerRetry.store.getState().initialized).toBe(true)
+    } finally {
+      managerRetry.dispose()
+    }
+
+    // 4) 冷开 /platform：根路由与 _platform 守卫并发全程只发 1 次 refresh
+    refreshCalls = 0
+    mode = 'authenticated'
+    const managerPlatform = createSessionManager({
+      tabId: 'root-platform-single-flight',
+      store: createSessionStore(),
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: new ControlledAsyncBroadcastBus().createChannel(),
+    })
+    const routerPlatform = createAppRouter({
+      queryClient: managerPlatform.queryClient,
+      sessionManager: managerPlatform,
+      history: createMemoryHistory({ initialEntries: ['/platform'] }),
+    })
+
+    try {
+      await routerPlatform.load()
+      expect(refreshCalls).toBe(1)
+      expect(routerPlatform.state.location.pathname).toBe('/platform')
+    } finally {
+      managerPlatform.dispose()
+    }
+  })
+})
+
+describe('发现 #6：缺失浏览器能力禁止静默降级（零刷新请求）', () => {
+  test('缺失 navigator.locks / BroadcastChannel / crypto.randomUUID 时直接抛出 BrowserCapabilityError 且发出 0 次 refresh', async () => {
+    let refreshCalls = 0
+    const fetchMock: typeof fetch = () => {
+      refreshCalls += 1
+      return Promise.resolve(jsonResponse({ access_token: 'should-never-happen', expires_in: 900 }, 200))
+    }
+
+    const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks')
+    const originalBC = Object.getOwnPropertyDescriptor(globalThis, 'BroadcastChannel')
+    const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
+
+    const restoreGlobals = () => {
+      if (originalLocks) {
+        Object.defineProperty(navigator, 'locks', originalLocks)
+      } else {
+        Reflect.deleteProperty(navigator, 'locks')
+      }
+      if (originalBC) {
+        Object.defineProperty(globalThis, 'BroadcastChannel', originalBC)
+      } else {
+        Reflect.deleteProperty(globalThis, 'BroadcastChannel')
+      }
+      if (originalCrypto) {
+        Object.defineProperty(globalThis, 'crypto', originalCrypto)
+      }
+    }
+
+    try {
+      // 1) 缺 Web Locks
+      Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true })
+      Object.defineProperty(globalThis, 'BroadcastChannel', { value: vi.fn(), configurable: true })
+      Object.defineProperty(globalThis, 'crypto', { value: { randomUUID: () => 'uuid-1' }, configurable: true })
+
+      const m1 = createSessionManager({
+        store: createSessionStore(),
+        queryClient: createAppQueryClient(),
+        fetchImpl: fetchMock,
+      })
+      await expect(m1.initializeSession()).rejects.toSatisfy(
+        (err: unknown) => err instanceof BrowserCapabilityError && err.missing.includes(BrowserCapability.webLocks),
+      )
+      await expect(m1.refreshAccessToken()).rejects.toBeInstanceOf(BrowserCapabilityError)
+      m1.dispose()
+
+      // 2) 缺 BroadcastChannel
+      Object.defineProperty(navigator, 'locks', { value: { request: vi.fn() }, configurable: true })
+      Object.defineProperty(globalThis, 'BroadcastChannel', { value: undefined, configurable: true })
+
+      const m2 = createSessionManager({
+        store: createSessionStore(),
+        queryClient: createAppQueryClient(),
+        fetchImpl: fetchMock,
+      })
+      await expect(m2.initializeSession()).rejects.toSatisfy(
+        (err: unknown) =>
+          err instanceof BrowserCapabilityError && err.missing.includes(BrowserCapability.broadcastChannel),
+      )
+      m2.dispose()
+
+      // 3) 缺 crypto.randomUUID
+      Object.defineProperty(globalThis, 'BroadcastChannel', { value: vi.fn(), configurable: true })
+      Object.defineProperty(globalThis, 'crypto', { value: {}, configurable: true })
+
+      const m3 = createSessionManager({
+        store: createSessionStore(),
+        queryClient: createAppQueryClient(),
+        fetchImpl: fetchMock,
+      })
+      await expect(m3.refreshAccessToken()).rejects.toSatisfy(
+        (err: unknown) => err instanceof BrowserCapabilityError && err.missing.includes(BrowserCapability.crypto),
+      )
+      m3.dispose()
+
+      expect(refreshCalls).toBe(0)
+    } finally {
+      restoreGlobals()
+    }
+  })
+})
+
+describe('发现 #7：AUTH_TOKEN_EXPIRED 刷新遇到瞬时故障不得误踢回登录页', () => {
+  test.each([
+    { label: '429 RATE_LIMITED', kind: 'rate_limited' as const },
+    { label: '500 INTERNAL_ERROR', kind: '500' as const },
+    { label: '网络异常 TypeError', kind: 'network' as const },
+    { label: '契约异常 ContractError', kind: 'contract' as const },
+  ])('刷新遇到 $label：原样抛错，保持 store、Query 缓存与当前路由不变且不广播登出', async ({ kind }) => {
+    const bus = new ControlledAsyncBroadcastBus()
+    const fetchMock: typeof fetch = (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+      if (url.pathname === '/api/v1/platform/admins') {
+        return Promise.resolve(
+          jsonResponse({ code: ErrorCode.AUTH_TOKEN_EXPIRED, message: '访问令牌已过期', detail: null }, 401),
+        )
+      }
+      if (url.pathname === '/api/v1/session/refresh') {
+        if (kind === 'rate_limited') {
+          return Promise.resolve(
+            jsonResponse(
+              { code: ErrorCode.RATE_LIMITED, message: '刷新过于频繁', detail: { retry_after_seconds: 30 } },
+              429,
+            ),
+          )
+        }
+        if (kind === '500') {
+          return Promise.resolve(
+            jsonResponse({ code: ErrorCode.INTERNAL_ERROR, message: '服务暂不可用', detail: null }, 500),
+          )
+        }
+        if (kind === 'network') {
+          return Promise.reject(new TypeError('Failed to fetch'))
+        }
+        return Promise.resolve(new Response('not-json', { status: 200 }))
+      }
+      throw new Error(`Unexpected: ${url.pathname}`)
+    }
+
+    const navigated: string[] = []
+    const store = createSessionStore()
+    const queryClient = createAppQueryClient()
+    const existingSession = makeSession()
+    store.getState().setAccessToken('expired-token', 900)
+    store.getState().setSession(existingSession)
+    queryClient.setQueryData(['keep-me'], { intact: true })
+
+    const manager = createSessionManager({
+      tabId: `transient-${kind}`,
+      store,
+      queryClient,
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: bus.createChannel(),
+      navigate: (path) => navigated.push(path),
+    })
+
+    try {
+      const call = manager.apiFetch('/api/v1/platform/admins')
+      if (kind === 'rate_limited') {
+        await expect(call).rejects.toSatisfy(
+          (err: unknown) => err instanceof ApiError && err.code === ErrorCode.RATE_LIMITED,
+        )
+      } else if (kind === '500') {
+        await expect(call).rejects.toSatisfy(
+          (err: unknown) => err instanceof ApiError && err.code === ErrorCode.INTERNAL_ERROR,
+        )
+      } else if (kind === 'network') {
+        await expect(call).rejects.toBeInstanceOf(TypeError)
+      } else {
+        await expect(call).rejects.toBeInstanceOf(ContractError)
+      }
+
+      expect(store.getState().accessToken).toBe('expired-token')
+      expect(store.getState().session).toEqual(existingSession)
+      expect(queryClient.getQueryData(['keep-me'])).toEqual({ intact: true })
+      expect(navigated).toEqual([])
+      expect(bus.sentHistory.filter((m) => m.type === 'session_logged_out')).toEqual([])
+    } finally {
+      manager.dispose()
+    }
+  })
+})
+
+describe('发现 #8：AUTH_SESSION_STALE 嵌套触发防死锁并按最新会话落点', () => {
+  test('业务请求 STALE → 刷新 → /me 再次 STALE → 二次刷新 → /me 返回最新 platform 会话，有限结算不死锁', async () => {
+    let refreshCalls = 0
+    let meCalls = 0
+    const latestPlatformSession = makeSession({ session_type: SessionType.platform, session_version: 8 })
+
+    const fetchMock: typeof fetch = (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+      if (url.pathname === '/api/v1/platform/admins') {
+        return Promise.resolve(
+          jsonResponse({ code: ErrorCode.AUTH_SESSION_STALE, message: '会话版本已更新', detail: null }, 401),
+        )
+      }
+      if (url.pathname === '/api/v1/session/refresh') {
+        refreshCalls += 1
+        return Promise.resolve(
+          jsonResponse({ access_token: `refreshed-sv-${String(refreshCalls)}`, expires_in: 900 }, 200),
+        )
+      }
+      if (url.pathname === '/api/v1/session/me') {
+        meCalls += 1
+        if (meCalls === 1) {
+          return Promise.resolve(
+            jsonResponse({ code: ErrorCode.AUTH_SESSION_STALE, message: '期间再次发生切换', detail: null }, 401),
+          )
+        }
+        return Promise.resolve(jsonResponse(latestPlatformSession, 200))
+      }
+      throw new Error(`Unexpected: ${url.pathname}`)
+    }
+
+    const navigated: string[] = []
+    const store = createSessionStore()
+    store.getState().setAccessToken('old-sv1', 900)
+
+    const manager = createSessionManager({
+      tabId: 'nested-stale',
+      store,
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: new ControlledAsyncBroadcastBus().createChannel(),
+      getCurrentPathname: () => '/',
+      navigate: (path) => navigated.push(path),
+    })
+
+    try {
+      await expect(manager.apiFetch('/api/v1/platform/admins')).rejects.toSatisfy(
+        (err: unknown) => err instanceof ApiError && err.code === ErrorCode.AUTH_SESSION_STALE,
+      )
+      expect(refreshCalls).toBe(2)
+      expect(meCalls).toBe(2)
+      expect(store.getState().accessToken).toBe('refreshed-sv-2')
+      expect(store.getState().session).toEqual(latestPlatformSession)
+      expect(navigated).toEqual(['/platform/admins'])
+
+      // 确认后续 STALE 恢复仍可正常运行（inFlightStaleRecovery 已释放）
+      await expect(manager.apiFetch('/api/v1/platform/admins')).rejects.toSatisfy(
+        (err: unknown) => err instanceof ApiError && err.code === ErrorCode.AUTH_SESSION_STALE,
+      )
+      expect(refreshCalls).toBe(3)
+    } finally {
+      manager.dispose()
+    }
+  })
+})
+
+describe('发现 #9：生产根装配可见 PERMISSION_DENIED 提示与 /me 失败可观察', () => {
+  test('默认生产根装配下触发 PERMISSION_DENIED 渲染可见中文提示并重拉 /me；/me 网络失败时保留原错误且暴露同步失败', async () => {
+    let meCalls = 0
+    let failMeOnSync = false
+    const initialSession = makeSession({ permissions: ['platform:admin:read', 'platform:admin:manage'] })
+    const calibratedSession = makeSession({ permissions: ['platform:admin:read'] })
+
+    const fetchMock: typeof fetch = (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+      if (url.pathname === '/api/v1/session/refresh') {
+        return Promise.resolve(jsonResponse({ access_token: 'prod-wired-token', expires_in: 900 }, 200))
+      }
+      if (url.pathname === '/api/v1/session/me') {
+        meCalls += 1
+        if (meCalls === 1) {
+          return Promise.resolve(jsonResponse(initialSession, 200))
+        }
+        if (failMeOnSync) {
+          return Promise.reject(new TypeError('network down during me sync'))
+        }
+        return Promise.resolve(jsonResponse(calibratedSession, 200))
+      }
+      if (url.pathname === '/api/v1/platform/admins') {
+        return Promise.resolve(
+          jsonResponse({ code: ErrorCode.PERMISSION_DENIED, message: '您没有操作该功能的权限', detail: null }, 403),
+        )
+      }
+      throw new Error(`Unexpected: ${url.pathname}`)
+    }
+
+    // 刻意不传入任何自定义 notify，直接验证生产默认装配的可见提示条！
+    const manager = createSessionManager({
+      tabId: 'prod-notifier',
+      store: createSessionStore(),
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: new ControlledAsyncBroadcastBus().createChannel(),
+    })
+
+    const router = createAppRouter({
+      queryClient: manager.queryClient,
+      sessionManager: manager,
+      history: createMemoryHistory({ initialEntries: ['/platform'] }),
+    })
+
+    try {
+      render(<RouterProvider router={router} />)
+      expect(await screen.findByText('平台管理工作区')).toBeInTheDocument()
+      expect(meCalls).toBe(1)
+
+      await act(async () => {
+        await expect(manager.apiFetch('/api/v1/platform/admins')).rejects.toSatisfy(
+          (err: unknown) => err instanceof ApiError && err.code === ErrorCode.PERMISSION_DENIED,
+        )
+      })
+
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent('您没有操作该功能的权限')
+      expect(meCalls).toBe(2)
+      expect(manager.store.getState().session?.permissions).toEqual(['platform:admin:read'])
+      expect(manager.store.getState().lastSyncError).toBeNull()
+
+      // 再次触发 PERMISSION_DENIED，但此时 /me 返回网络错误：原 PERMISSION_DENIED 保留且同步失败可观察
+      failMeOnSync = true
+      await act(async () => {
+        await expect(manager.apiFetch('/api/v1/platform/admins')).rejects.toSatisfy(
+          (err: unknown) => err instanceof ApiError && err.code === ErrorCode.PERMISSION_DENIED,
+        )
+      })
+      expect(manager.store.getState().lastSyncError).toContain('network down during me sync')
+      expect(manager.store.getState().initialized).toBe(false)
+    } finally {
+      manager.dispose()
+    }
+  })
+})
+
+describe('发现 #10：apiFetch 仅允许同源可信接口地址，拒绝跨源与协议相对 URL', () => {
+  test('跨源绝对 URL 与协议相对 URL 直接抛 UntrustedApiOriginError 且 fetch 调用 0 次，同源地址正常放行', async () => {
+    let fetchCalls = 0
+    const fetchMock: typeof fetch = () => {
+      fetchCalls += 1
+      return Promise.resolve(jsonResponse(makeSession(), 200))
+    }
+
+    const store = createSessionStore()
+    store.getState().setAccessToken('secret-bearer-token', 900)
+
+    const manager = createSessionManager({
+      tabId: 'origin-guard',
+      store,
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: new ControlledAsyncBroadcastBus().createChannel(),
+    })
+
+    try {
+      await expect(manager.apiFetch('https://evil.example/api/v1/session/me')).rejects.toBeInstanceOf(
+        UntrustedApiOriginError,
+      )
+      await expect(manager.apiFetch('//evil.example/api/v1/session/me')).rejects.toBeInstanceOf(UntrustedApiOriginError)
+      await expect(manager.apiFetch(`//${window.location.host}/api/v1/session/me`)).rejects.toBeInstanceOf(
+        UntrustedApiOriginError,
+      )
+      expect(fetchCalls).toBe(0)
+
+      // 正常相对路径与同源绝对 URL 照常放行
+      const r1 = await manager.apiFetch<{ status: number }>('/api/v1/session/me')
+      expect(r1.status).toBe(200)
+      const r2 = await manager.apiFetch<{ status: number }>(`${window.location.origin}/api/v1/session/me`)
+      expect(r2.status).toBe(200)
+      expect(fetchCalls).toBe(2)
+    } finally {
+      manager.dispose()
+    }
+  })
+})

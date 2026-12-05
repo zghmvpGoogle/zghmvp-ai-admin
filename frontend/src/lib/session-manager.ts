@@ -10,6 +10,7 @@ import {
 import { operationContracts, type OperationContract } from '@/api/generated/response-schemas'
 import {
   ApiError,
+  ContractError,
   createApiFetch,
   isStaleSessionResponseError,
   setDefaultApiRuntime,
@@ -21,10 +22,16 @@ import { appQueryClient } from '@/lib/query-client'
 import {
   createSessionCoordinator,
   type RefreshTokenOptions,
+  type SerializedRefreshFailure,
   type SessionBroadcastChannel,
   type SessionLockProvider,
 } from '@/lib/session-coordinator'
-import { createSessionStore, sessionStore, type SessionStore } from '@/stores/session-store'
+import {
+  createSessionStore,
+  sessionStore,
+  type SessionNotificationInput,
+  type SessionStore,
+} from '@/stores/session-store'
 
 export const SESSION_ROUTES = {
   login: '/login',
@@ -34,16 +41,13 @@ export const SESSION_ROUTES = {
 } as const
 
 const DEFAULT_REVOKED_MESSAGE = '当前会话已失效，请重新登录'
+const MAX_STALE_RECOVERY_ATTEMPTS = 2
 
-export interface SessionNotification {
-  level: 'error' | 'warning' | 'info'
-  code: ErrorCode
-  message: string
-}
-
+export type SessionNotification = SessionNotificationInput
 export type SessionNavigator = (path: string) => void
 export type SessionNotifier = (notification: SessionNotification) => void
 export type SessionSyncedHandler = (session: CurrentSessionResponse | null) => void
+export type SessionSyncErrorHandler = (error: unknown) => void
 
 export interface SwitchSessionOptions {
   accessToken: string
@@ -63,13 +67,17 @@ export interface CreateSessionManagerOptions {
   queryClient?: QueryClient
   contracts?: readonly OperationContract[]
   fetchImpl?: typeof fetch
+  allowedOrigin?: string
   lockProvider?: SessionLockProvider
   broadcastChannel?: SessionBroadcastChannel
+  peerHandoverTimeoutMs?: number
   tabId?: string
   now?: () => number
+  getCurrentPathname?: () => string
   navigate?: SessionNavigator
   notify?: SessionNotifier
   onSessionSynced?: SessionSyncedHandler
+  onSyncError?: SessionSyncErrorHandler
 }
 
 export interface SessionManager {
@@ -87,6 +95,8 @@ export interface SessionManager {
   setNavigator: (navigator: SessionNavigator | null) => void
   setNotifier: (notifier: SessionNotifier | null) => void
   setOnSessionSynced: (handler: SessionSyncedHandler | null) => void
+  setOnSyncError: (handler: SessionSyncErrorHandler | null) => void
+  setGetCurrentPathname: (getter: (() => string) | null) => void
   dispose: () => void
 }
 
@@ -100,6 +110,56 @@ function resolveDefaultRouteForSession(session: CurrentSessionResponse): string 
   return SESSION_ROUTES.landing
 }
 
+function serializeRefreshError(error: unknown): SerializedRefreshFailure {
+  if (error instanceof ApiError) {
+    return {
+      kind: 'api_error',
+      status: error.status,
+      code: error.code,
+      message: error.response.message,
+      detail: error.response.detail ?? null,
+    }
+  }
+  if (error instanceof ContractError) {
+    return {
+      kind: 'contract_error',
+      status: error.status,
+      rawBody: error.rawBody,
+      message: error.message,
+    }
+  }
+  if (error instanceof Error) {
+    return {
+      kind: 'network_error',
+      name: error.name,
+      message: error.message,
+    }
+  }
+  return {
+    kind: 'network_error',
+    name: 'Error',
+    message: String(error),
+  }
+}
+
+function deserializeRefreshError(failure: SerializedRefreshFailure): Error {
+  switch (failure.kind) {
+    case 'api_error':
+      return new ApiError(failure.status, {
+        code: failure.code,
+        message: failure.message,
+        detail: failure.detail,
+      })
+    case 'contract_error':
+      return new ContractError(failure.status, failure.rawBody, failure.message)
+    case 'network_error': {
+      const error = failure.name === 'TypeError' ? new TypeError(failure.message) : new Error(failure.message)
+      error.name = failure.name
+      return error
+    }
+  }
+}
+
 export function createSessionManager(options?: CreateSessionManagerOptions): SessionManager {
   const store = options?.store ?? createSessionStore()
   const queryClient = options?.queryClient ?? appQueryClient
@@ -109,10 +169,12 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
   let navigatorFn: SessionNavigator | null = options?.navigate ?? null
   let notifierFn: SessionNotifier | null = options?.notify ?? null
   let onSessionSyncedFn: SessionSyncedHandler | null = options?.onSessionSynced ?? null
+  let onSyncErrorFn: SessionSyncErrorHandler | null = options?.onSyncError ?? null
+  let getPathnameFn: (() => string) | null = options?.getCurrentPathname ?? null
 
   let sessionAbortController = new AbortController()
-  let inFlightInit: Promise<CurrentSessionResponse | null> | null = null
-  let inFlightStaleRecovery: Promise<void> | null = null
+  let inFlightInit: { epoch: number; promise: Promise<CurrentSessionResponse | null> } | null = null
+  let inFlightStaleRecovery: { epoch: number; promise: Promise<void> } | null = null
 
   function rotateAbortController(): void {
     sessionAbortController.abort()
@@ -123,51 +185,84 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     navigatorFn?.(path)
   }
 
+  function getCurrentPathname(): string {
+    if (getPathnameFn !== null) {
+      return getPathnameFn()
+    }
+    if (typeof window !== 'undefined') {
+      return window.location.pathname
+    }
+    return '/'
+  }
+
+  function emitNotification(notification: SessionNotification): void {
+    store.getState().pushNotification(notification)
+    notifierFn?.(notification)
+  }
+
   let runtimeRef: ApiClientRuntime | null = null
   const scopedApiFetch = createApiFetch(contracts, {
     getRuntime: () => runtimeRef,
     fetchImpl: options?.fetchImpl,
+    allowedOrigin: options?.allowedOrigin,
   })
 
-  async function fetchCurrentSessionInternal(): Promise<{
+  async function fetchCurrentSessionInternal(fetchOptions?: { skipStaleErrorHandling?: boolean }): Promise<{
     data: CurrentSessionResponse
     status: 200
     headers: Headers
   }> {
     return scopedApiFetch<{ data: CurrentSessionResponse; status: 200; headers: Headers }>(getGetCurrentSessionUrl(), {
       method: 'GET',
+      skipStaleErrorHandling: fetchOptions?.skipStaleErrorHandling,
     })
   }
 
-  async function syncCurrentSession(): Promise<CurrentSessionResponse> {
+  async function syncCurrentSession(syncOptions?: {
+    skipStaleErrorHandling?: boolean
+  }): Promise<CurrentSessionResponse> {
     const versionBeforeFetch = store.getState().sessionVersion
-    const response = await fetchCurrentSessionInternal()
+    const response = await fetchCurrentSessionInternal(syncOptions)
     if (store.getState().sessionVersion !== versionBeforeFetch) {
       throw new StaleSessionResponseError(versionBeforeFetch, store.getState().sessionVersion)
     }
     store.getState().setSession(response.data)
+    store.getState().setLastSyncError(null)
     queryClient.setQueryData(getGetCurrentSessionQueryKey(), response)
     return response.data
   }
 
-  async function clearAndResetSession(clearOptions?: ClearAndResetSessionOptions): Promise<void> {
+  async function clearAndResetSessionInternal(
+    clearOptions?: ClearAndResetSessionOptions & { targetVersion?: number },
+  ): Promise<void> {
     const revokedReasonMessage = clearOptions?.revokedReasonMessage ?? null
     const shouldBroadcast = Boolean(clearOptions?.broadcast)
     const shouldRedirect = clearOptions?.redirectToLogin ?? true
 
+    // 1. 同一同步步内立即中止旧请求、清空内存凭据并推进逻辑会话代次
     rotateAbortController()
-    store.getState().clearSession({
+    const nextEpoch = store.getState().clearSession({
       revokedReasonMessage,
       bumpVersion: true,
+      targetVersion: clearOptions?.targetVersion,
+      initialized: true,
     })
-    store.getState().setInitialized(true)
+    coordinator.notifyEpochChanged(nextEpoch)
 
-    await queryClient.cancelQueries()
-    queryClient.clear()
-
+    // 2. 立即广播登出，避免等待本页 cancelQueries 期间其他标签页继续持有旧会话
     if (shouldBroadcast) {
-      coordinator.broadcastSessionLoggedOut(revokedReasonMessage)
+      coordinator.broadcastSessionLoggedOut({
+        sessionEpoch: nextEpoch,
+        reasonMessage: revokedReasonMessage,
+      })
     }
+
+    // 3. 取消并清空 TanStack Query 缓存（先核对代次，防并发新会话被误清）
+    await queryClient.cancelQueries()
+    if (store.getState().sessionVersion !== nextEpoch) {
+      return
+    }
+    queryClient.clear()
 
     onSessionSyncedFn?.(null)
 
@@ -176,49 +271,88 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     }
   }
 
-  async function switchSession(switchOptions: SwitchSessionOptions): Promise<CurrentSessionResponse> {
-    const { accessToken, expiresIn, targetRoute, broadcast = true } = switchOptions
+  async function clearAndResetSession(clearOptions?: ClearAndResetSessionOptions): Promise<void> {
+    await clearAndResetSessionInternal(clearOptions)
+  }
 
-    // 1. 递增会话代次并取消所有进行中的旧会话请求
+  async function switchSessionInternal(
+    switchOptions: SwitchSessionOptions & { targetVersion?: number; skipStaleErrorHandling?: boolean },
+  ): Promise<CurrentSessionResponse> {
+    const {
+      accessToken,
+      expiresIn,
+      targetRoute,
+      broadcast = true,
+      targetVersion,
+      skipStaleErrorHandling,
+    } = switchOptions
+
+    // 1. 同一同步步内完成旧请求中止、旧身份隔离、新代次暴露与新访问令牌写入，杜绝“新代次配旧令牌”窗口
     rotateAbortController()
-    const nextVersion = store.getState().bumpSessionVersion()
+    const nextEpoch = store.getState().beginSessionTransition({
+      accessToken,
+      expiresInSeconds: expiresIn,
+      nowMs: now(),
+      targetVersion,
+    })
+    coordinator.notifyEpochChanged(nextEpoch)
 
-    // 2. 取消并清空 TanStack Query 缓存
-    await queryClient.cancelQueries()
-    queryClient.clear()
-
-    // 3. 重置会话级状态并写入新访问令牌（仅内存）
-    coordinator.clearFailureMarker()
-    store.getState().setRevokedReasonMessage(null)
-    store.getState().setSession(null)
-    store.getState().setAccessToken(accessToken, expiresIn, now())
-
-    // 4. 在新会话代次下拉取最新当前会话
-    const response = await fetchCurrentSessionInternal()
-    if (store.getState().sessionVersion !== nextVersion) {
-      throw new StaleSessionResponseError(nextVersion, store.getState().sessionVersion)
-    }
-
-    store.getState().setSession(response.data)
-    store.getState().setInitialized(true)
-    queryClient.setQueryData(getGetCurrentSessionQueryKey(), response)
-
-    // 5. 广播其他标签页执行同步切换
+    // 2. 服务端切换已确认：不等本页 /me 完成即刻广播其他标签页同步隔离旧缓存与旧会话
     if (broadcast) {
       coordinator.broadcastSessionSwitched({
+        sessionEpoch: nextEpoch,
         accessToken,
         expiresIn,
         targetRoute,
       })
     }
 
-    onSessionSyncedFn?.(response.data)
-
-    if (targetRoute !== undefined) {
-      navigateTo(targetRoute)
+    // 3. 取消并清空 TanStack Query 缓存
+    await queryClient.cancelQueries()
+    if (store.getState().sessionVersion !== nextEpoch) {
+      throw new StaleSessionResponseError(nextEpoch, store.getState().sessionVersion)
     }
+    queryClient.clear()
 
-    return response.data
+    // 4. 在新会话代次下拉取最新当前会话；失败时保持 initialized=false 并暴露错误以便重试
+    try {
+      const response = await fetchCurrentSessionInternal({ skipStaleErrorHandling })
+      if (store.getState().sessionVersion !== nextEpoch) {
+        throw new StaleSessionResponseError(nextEpoch, store.getState().sessionVersion)
+      }
+
+      store.getState().setSession(response.data)
+      store.getState().setInitialized(true)
+      store.getState().setLastSyncError(null)
+      queryClient.setQueryData(getGetCurrentSessionQueryKey(), response)
+
+      onSessionSyncedFn?.(response.data)
+
+      if (targetRoute !== undefined) {
+        navigateTo(targetRoute)
+      }
+
+      return response.data
+    } catch (error) {
+      if (isStaleSessionResponseError(error) || store.getState().sessionVersion !== nextEpoch) {
+        throw isStaleSessionResponseError(error)
+          ? error
+          : new StaleSessionResponseError(nextEpoch, store.getState().sessionVersion)
+      }
+      store.getState().setInitialized(false)
+      const isExpectedStaleRetry =
+        Boolean(skipStaleErrorHandling) && error instanceof ApiError && error.code === ErrorCode.AUTH_SESSION_STALE
+      if (!isExpectedStaleRetry) {
+        store.getState().setLastSyncError(error instanceof Error ? error.message : String(error))
+        onSyncErrorFn?.(error)
+        onSessionSyncedFn?.(null)
+      }
+      throw error
+    }
+  }
+
+  async function switchSession(switchOptions: SwitchSessionOptions): Promise<CurrentSessionResponse> {
+    return switchSessionInternal(switchOptions)
   }
 
   const coordinator = createSessionCoordinator({
@@ -226,6 +360,8 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     now,
     lockProvider: options?.lockProvider,
     broadcastChannel: options?.broadcastChannel,
+    peerHandoverTimeoutMs: options?.peerHandoverTimeoutMs,
+    getSessionEpoch: () => store.getState().sessionVersion,
     getTokenSnapshot: () => {
       const state = store.getState()
       return {
@@ -245,29 +381,42 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       )
       return result.data
     },
-    extractRefreshError: (error) => {
-      if (error instanceof ApiError) {
-        return { code: error.code, message: error.response.message }
+    serializeRefreshError,
+    deserializeRefreshError,
+    createStaleEpochError: (originEpoch, currentEpoch) => new StaleSessionResponseError(originEpoch, currentEpoch),
+    onTokenRefreshed: ({ accessToken, expiresIn, sentAt, originEpoch }) => {
+      if (store.getState().sessionVersion !== originEpoch) {
+        return
       }
-      return null
-    },
-    createBroadcastFailureError: (code, message) => new ApiError(401, { code, message, detail: null }),
-    onTokenRefreshed: ({ accessToken, expiresIn, sentAt }) => {
       store.getState().setAccessToken(accessToken, expiresIn, sentAt)
     },
-    onRefreshFailure: async (error, { silentOnAuthRequired }) => {
+    onRefreshFailure: async (error, { silentOnAuthRequired, originEpoch, skipFailureSideEffects }) => {
+      if (skipFailureSideEffects || store.getState().sessionVersion !== originEpoch) {
+        return
+      }
+
       if (error instanceof ApiError && error.code === ErrorCode.AUTH_SESSION_REVOKED) {
-        await clearAndResetSession({
+        const hadActiveSession = store.getState().accessToken !== null || store.getState().session !== null
+        if (silentOnAuthRequired && !hadActiveSession) {
+          store.getState().clearSession({
+            revokedReasonMessage: error.response.message || DEFAULT_REVOKED_MESSAGE,
+            bumpVersion: false,
+            initialized: true,
+          })
+          return
+        }
+        await clearAndResetSessionInternal({
           revokedReasonMessage: error.response.message || DEFAULT_REVOKED_MESSAGE,
           redirectToLogin: true,
           broadcast: false,
         })
         return
       }
+
       if (error instanceof ApiError && error.code === ErrorCode.AUTH_REQUIRED) {
         const hadActiveSession = store.getState().accessToken !== null || store.getState().session !== null
         if (!silentOnAuthRequired || hadActiveSession) {
-          await clearAndResetSession({
+          await clearAndResetSessionInternal({
             revokedReasonMessage: null,
             redirectToLogin: true,
             broadcast: false,
@@ -278,42 +427,72 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       }
     },
     onRemoteSessionSwitched: async (message) => {
+      if (message.sessionEpoch <= store.getState().sessionVersion) {
+        return
+      }
       try {
-        const latestSession = await switchSession({
+        const latestSession = await switchSessionInternal({
           accessToken: message.accessToken,
           expiresIn: message.expiresIn,
           targetRoute: message.targetRoute,
           broadcast: false,
+          targetVersion: message.sessionEpoch,
         })
-        if (message.targetRoute === undefined) {
+        if (message.targetRoute === undefined && store.getState().sessionVersion === message.sessionEpoch) {
           navigateTo(resolveDefaultRouteForSession(latestSession))
         }
       } catch (error) {
         if (isStaleSessionResponseError(error)) {
           return
         }
+        // 非鉴权终态故障（如网络错误/500）：switchSessionInternal 已置 initialized=false、记录 lastSyncError 并触发路由失效，此处补发可见提示
+        if (!(
+          error instanceof ApiError &&
+          (error.code === ErrorCode.AUTH_REQUIRED || error.code === ErrorCode.AUTH_SESSION_REVOKED)
+        )) {
+          emitNotification({
+            level: 'error',
+            code: error instanceof ApiError ? error.code : ErrorCode.INTERNAL_ERROR,
+            message: '会话切换同步失败，请刷新或重试',
+          })
+        }
       }
     },
     onRemoteSessionLoggedOut: async (message) => {
-      await clearAndResetSession({
+      if (message.sessionEpoch <= store.getState().sessionVersion) {
+        return
+      }
+      await clearAndResetSessionInternal({
         revokedReasonMessage: message.reasonMessage,
         redirectToLogin: true,
         broadcast: false,
+        targetVersion: message.sessionEpoch,
       })
     },
-    onRemoteRefreshFailed: async (message) => {
-      if (message.code === ErrorCode.AUTH_SESSION_REVOKED) {
-        await clearAndResetSession({
-          revokedReasonMessage: message.message || DEFAULT_REVOKED_MESSAGE,
-          redirectToLogin: true,
-          broadcast: false,
-        })
+    onRemoteRefreshFailure: async (failure, originEpoch) => {
+      if (originEpoch !== store.getState().sessionVersion || failure.kind !== 'api_error') {
         return
       }
-      if (message.code === ErrorCode.AUTH_REQUIRED) {
-        const hadActiveSession = store.getState().accessToken !== null || store.getState().session !== null
+      const hadActiveSession = store.getState().accessToken !== null || store.getState().session !== null
+      if (failure.code === ErrorCode.AUTH_SESSION_REVOKED) {
         if (hadActiveSession) {
-          await clearAndResetSession({
+          await clearAndResetSessionInternal({
+            revokedReasonMessage: failure.message || DEFAULT_REVOKED_MESSAGE,
+            redirectToLogin: true,
+            broadcast: false,
+          })
+        } else {
+          store.getState().clearSession({
+            revokedReasonMessage: failure.message || DEFAULT_REVOKED_MESSAGE,
+            bumpVersion: false,
+            initialized: true,
+          })
+        }
+        return
+      }
+      if (failure.code === ErrorCode.AUTH_REQUIRED) {
+        if (hadActiveSession) {
+          await clearAndResetSessionInternal({
             revokedReasonMessage: null,
             redirectToLogin: true,
             broadcast: false,
@@ -332,34 +511,74 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     return coordinator.refresh(refreshOptions)
   }
 
+  function routeAfterStaleRecovery(latestSession: CurrentSessionResponse): void {
+    if (latestSession.password_change_required) {
+      navigateTo(SESSION_ROUTES.changePassword)
+      return
+    }
+    if (latestSession.session_type === SessionType.pending_tenant) {
+      navigateTo(SESSION_ROUTES.landing)
+      return
+    }
+    const currentPath = getCurrentPathname()
+    if (!currentPath.startsWith('/platform')) {
+      navigateTo(SESSION_ROUTES.platformDefault)
+    }
+  }
+
   async function handleSessionStale(context: {
     error: ApiError
     failedToken: string | null
     requestSessionVersion: number | null
   }): Promise<void> {
-    if (context.requestSessionVersion !== null && store.getState().sessionVersion !== context.requestSessionVersion) {
+    const startEpoch = store.getState().sessionVersion
+    if (context.requestSessionVersion !== null && startEpoch !== context.requestSessionVersion) {
       return
     }
-    if (inFlightStaleRecovery !== null) {
-      await inFlightStaleRecovery
+    if (inFlightStaleRecovery !== null && inFlightStaleRecovery.epoch === startEpoch) {
+      await inFlightStaleRecovery.promise
       return
     }
 
     const recovery = (async () => {
-      const refreshed = await refreshAccessToken({ failedToken: context.failedToken })
-      const latestSession = await switchSession({
-        accessToken: refreshed.access_token,
-        expiresIn: refreshed.expires_in,
-        broadcast: true,
-      })
-      if (latestSession.password_change_required) {
-        navigateTo(SESSION_ROUTES.changePassword)
-      } else if (latestSession.session_type === SessionType.pending_tenant) {
-        navigateTo(SESSION_ROUTES.landing)
+      let currentFailedToken = context.failedToken
+      let expectedEpoch = startEpoch
+
+      for (let attempt = 0; attempt < MAX_STALE_RECOVERY_ATTEMPTS; attempt += 1) {
+        const refreshed = await refreshAccessToken({
+          failedToken: currentFailedToken,
+          originEpoch: expectedEpoch,
+        })
+        if (store.getState().sessionVersion !== expectedEpoch) {
+          return
+        }
+
+        try {
+          const latestSession = await switchSessionInternal({
+            accessToken: refreshed.access_token,
+            expiresIn: refreshed.expires_in,
+            broadcast: true,
+            skipStaleErrorHandling: true,
+          })
+          routeAfterStaleRecovery(latestSession)
+          return
+        } catch (error) {
+          if (
+            error instanceof ApiError &&
+            error.code === ErrorCode.AUTH_SESSION_STALE &&
+            attempt + 1 < MAX_STALE_RECOVERY_ATTEMPTS
+          ) {
+            currentFailedToken = refreshed.access_token
+            expectedEpoch = store.getState().sessionVersion
+            continue
+          }
+          throw error
+        }
       }
     })()
 
-    inFlightStaleRecovery = recovery
+    const entry = { epoch: startEpoch, promise: recovery }
+    inFlightStaleRecovery = entry
     try {
       await recovery
     } catch (error) {
@@ -374,7 +593,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       }
       throw error
     } finally {
-      if (inFlightStaleRecovery === recovery) {
+      if (inFlightStaleRecovery === entry) {
         inFlightStaleRecovery = null
       }
     }
@@ -385,29 +604,44 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     getSessionVersion: () => store.getState().sessionVersion,
     getSessionAbortSignal: () => sessionAbortController.signal,
     refreshAccessToken: (refreshOptions) => refreshAccessToken(refreshOptions),
-    onSessionRevoked: async (error) => {
-      await clearAndResetSession({
+    onSessionRevoked: async (error, originEpoch) => {
+      if (originEpoch !== null && store.getState().sessionVersion !== originEpoch) {
+        return
+      }
+      await clearAndResetSessionInternal({
         revokedReasonMessage: error.response.message || DEFAULT_REVOKED_MESSAGE,
         redirectToLogin: true,
         broadcast: true,
       })
     },
-    onAuthRequired: async () => {
-      await clearAndResetSession({
+    onAuthRequired: async (_error, originEpoch) => {
+      if (originEpoch !== null && store.getState().sessionVersion !== originEpoch) {
+        return
+      }
+      await clearAndResetSessionInternal({
         revokedReasonMessage: null,
         redirectToLogin: true,
         broadcast: false,
       })
     },
     onSessionStale: (context) => handleSessionStale(context),
-    onPasswordChangeRequired: () => {
+    onPasswordChangeRequired: (_error, originEpoch) => {
+      if (originEpoch !== null && store.getState().sessionVersion !== originEpoch) {
+        return
+      }
       navigateTo(SESSION_ROUTES.changePassword)
     },
-    onTenantSelectionRequired: () => {
+    onTenantSelectionRequired: (_error, originEpoch) => {
+      if (originEpoch !== null && store.getState().sessionVersion !== originEpoch) {
+        return
+      }
       navigateTo(SESSION_ROUTES.landing)
     },
-    onPermissionDenied: async (error) => {
-      notifierFn?.({
+    onPermissionDenied: async (error, originEpoch) => {
+      if (originEpoch !== null && store.getState().sessionVersion !== originEpoch) {
+        return
+      }
+      emitNotification({
         level: 'error',
         code: ErrorCode.PERMISSION_DENIED,
         message: error.response.message,
@@ -416,8 +650,18 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
         try {
           const latestSession = await syncCurrentSession()
           onSessionSyncedFn?.(latestSession)
-        } catch {
-          // 若重拉会话时本身触发了会话失效或切换，已由对应错误分支处理，不覆盖原始 PERMISSION_DENIED 错误
+        } catch (syncError) {
+          if (isStaleSessionResponseError(syncError)) {
+            return
+          }
+          const isHandledSessionTermination =
+            syncError instanceof ApiError &&
+            (syncError.code === ErrorCode.AUTH_REQUIRED || syncError.code === ErrorCode.AUTH_SESSION_REVOKED)
+          if (!isHandledSessionTermination) {
+            store.getState().setLastSyncError(syncError instanceof Error ? syncError.message : String(syncError))
+            store.getState().setInitialized(false)
+            onSyncErrorFn?.(syncError)
+          }
         }
       }
     },
@@ -426,80 +670,198 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
   runtimeRef = apiRuntime
 
   async function initializeSession(): Promise<CurrentSessionResponse | null> {
+    // 强校验浏览器必需能力：缺失时在发出任何 /session/refresh 之前立即抛错
+    coordinator.ensureConnected()
+
     if (store.getState().initialized) {
       return store.getState().session
     }
-    if (inFlightInit !== null) {
-      return inFlightInit
+
+    const startEpoch = store.getState().sessionVersion
+    if (inFlightInit !== null && inFlightInit.epoch === startEpoch) {
+      return inFlightInit.promise
     }
 
     const execution = (async (): Promise<CurrentSessionResponse | null> => {
       try {
         if (store.getState().accessToken === null) {
-          await refreshAccessToken({ failedToken: null, silentOnAuthRequired: true })
+          await refreshAccessToken({
+            failedToken: null,
+            silentOnAuthRequired: true,
+            originEpoch: startEpoch,
+          })
+        }
+
+        if (store.getState().sessionVersion !== startEpoch) {
+          return store.getState().session
         }
 
         if (store.getState().session !== null) {
           store.getState().setInitialized(true)
+          store.getState().setLastSyncError(null)
           return store.getState().session
         }
 
         const current = await syncCurrentSession()
-        store.getState().setInitialized(true)
-        return current
-      } catch (error) {
-        if (isStaleSessionResponseError(error)) {
+        if (store.getState().sessionVersion !== startEpoch) {
           return store.getState().session
         }
         store.getState().setInitialized(true)
-        return null
+        store.getState().setLastSyncError(null)
+        return current
+      } catch (error) {
+        if (isStaleSessionResponseError(error) || store.getState().sessionVersion !== startEpoch) {
+          return store.getState().session
+        }
+        if (
+          error instanceof ApiError &&
+          (error.code === ErrorCode.AUTH_REQUIRED || error.code === ErrorCode.AUTH_SESSION_REVOKED)
+        ) {
+          store.getState().setInitialized(true)
+          store.getState().setLastSyncError(null)
+          return null
+        }
+
+        // 网络/5xx/429/契约错误绝不缓存为匿名态：保持 initialized=false 并 Fail-Fast 抛错以便重试
+        store.getState().setInitialized(false)
+        store.getState().setLastSyncError(error instanceof Error ? error.message : String(error))
+        onSyncErrorFn?.(error)
+        throw error
       }
     })()
 
-    inFlightInit = execution
+    const entry = { epoch: startEpoch, promise: execution }
+    inFlightInit = entry
     try {
       return await execution
     } finally {
-      if (inFlightInit === execution) {
+      if (inFlightInit === entry) {
         inFlightInit = null
       }
     }
   }
 
   async function logoutSession(): Promise<void> {
-    let unexpectedError: Error | null = null
-    if (store.getState().accessToken !== null) {
-      try {
-        await scopedApiFetch(getLogoutUrl(), {
-          method: 'POST',
-          skipErrorHandling: true,
-          skipSessionVersionCheck: true,
-        })
-      } catch (error) {
-        const isExpectedAuthState =
-          error instanceof ApiError &&
-          (error.code === ErrorCode.AUTH_REQUIRED ||
-            error.code === ErrorCode.AUTH_SESSION_REVOKED ||
-            error.code === ErrorCode.AUTH_TOKEN_EXPIRED)
-        if (!isExpectedAuthState) {
-          unexpectedError = error instanceof Error ? error : new Error(String(error))
-        }
+    coordinator.ensureConnected()
+
+    const logoutEpoch = store.getState().sessionVersion
+    const assertLogoutEpoch = () => {
+      const currentEpoch = store.getState().sessionVersion
+      if (currentEpoch !== logoutEpoch) {
+        throw new StaleSessionResponseError(logoutEpoch, currentEpoch)
       }
     }
 
-    await clearAndResetSession({
-      revokedReasonMessage: null,
-      redirectToLogin: true,
-      broadcast: true,
-    })
+    const completeLoggedOut = async (revokedReasonMessage: string | null) => {
+      assertLogoutEpoch()
+      await clearAndResetSessionInternal({
+        revokedReasonMessage,
+        redirectToLogin: true,
+        broadcast: true,
+      })
+    }
 
-    if (unexpectedError !== null) {
-      throw unexpectedError
+    const refreshForLogout = async (
+      failedToken: string | null,
+    ): Promise<{ status: 'refreshed'; token: string } | { status: 'already_logged_out'; reason: string | null }> => {
+      try {
+        const refreshed = await coordinator.refresh({
+          failedToken,
+          originEpoch: logoutEpoch,
+          skipFailureSideEffects: true,
+        })
+        assertLogoutEpoch()
+        return { status: 'refreshed', token: refreshed.access_token }
+      } catch (error) {
+        if (isStaleSessionResponseError(error) || store.getState().sessionVersion !== logoutEpoch) {
+          throw isStaleSessionResponseError(error)
+            ? error
+            : new StaleSessionResponseError(logoutEpoch, store.getState().sessionVersion)
+        }
+        if (error instanceof ApiError && error.code === ErrorCode.AUTH_SESSION_REVOKED) {
+          return {
+            status: 'already_logged_out',
+            reason: error.response.message || DEFAULT_REVOKED_MESSAGE,
+          }
+        }
+        if (error instanceof ApiError && error.code === ErrorCode.AUTH_REQUIRED) {
+          return { status: 'already_logged_out', reason: null }
+        }
+        // 网络/5xx/429/契约错误严禁伪装成退出成功
+        throw error
+      }
+    }
+
+    let token = store.getState().accessToken
+    let hasRefreshed = false
+
+    if (token === null) {
+      const preRefresh = await refreshForLogout(null)
+      if (preRefresh.status === 'already_logged_out') {
+        await completeLoggedOut(preRefresh.reason)
+        return
+      }
+      token = preRefresh.token
+      hasRefreshed = true
+    }
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      assertLogoutEpoch()
+      try {
+        await scopedApiFetch(getLogoutUrl(), {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          skipErrorHandling: true,
+          skipSessionVersionCheck: false,
+        })
+        await completeLoggedOut(null)
+        return
+      } catch (error) {
+        if (isStaleSessionResponseError(error) || store.getState().sessionVersion !== logoutEpoch) {
+          throw isStaleSessionResponseError(error)
+            ? error
+            : new StaleSessionResponseError(logoutEpoch, store.getState().sessionVersion)
+        }
+
+        if (error instanceof ApiError) {
+          if (error.code === ErrorCode.AUTH_SESSION_REVOKED) {
+            await completeLoggedOut(error.response.message || DEFAULT_REVOKED_MESSAGE)
+            return
+          }
+
+          if (error.code === ErrorCode.AUTH_REQUIRED && hasRefreshed) {
+            await completeLoggedOut(null)
+            return
+          }
+
+          const shouldRefreshAndRetry =
+            !hasRefreshed &&
+            (error.code === ErrorCode.AUTH_TOKEN_EXPIRED ||
+              error.code === ErrorCode.AUTH_SESSION_STALE ||
+              error.code === ErrorCode.AUTH_REQUIRED)
+
+          if (shouldRefreshAndRetry) {
+            const refreshedOutcome = await refreshForLogout(token)
+            if (refreshedOutcome.status === 'already_logged_out') {
+              await completeLoggedOut(refreshedOutcome.reason)
+              return
+            }
+            token = refreshedOutcome.token
+            hasRefreshed = true
+            continue
+          }
+        }
+
+        // 网络错误、5xx、429、契约错误或二次仍过期均严禁清空/广播/跳登录页，直接向调用方抛错
+        throw error
+      }
     }
   }
 
   return {
-    tabId: coordinator.tabId,
+    get tabId(): string {
+      return coordinator.tabId
+    },
     store,
     queryClient,
     apiFetch: scopedApiFetch,
@@ -518,6 +880,12 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     },
     setOnSessionSynced(handler) {
       onSessionSyncedFn = handler
+    },
+    setOnSyncError(handler) {
+      onSyncErrorFn = handler
+    },
+    setGetCurrentPathname(getter) {
+      getPathnameFn = getter
     },
     dispose() {
       sessionAbortController.abort()

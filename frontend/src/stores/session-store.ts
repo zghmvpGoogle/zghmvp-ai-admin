@@ -1,7 +1,17 @@
 import { useStore } from 'zustand'
 import { createStore, type StoreApi } from 'zustand/vanilla'
 
-import type { CurrentSessionResponse } from '@/api/generated/model'
+import type { CurrentSessionResponse, ErrorCode } from '@/api/generated/model'
+
+export interface SessionNotificationInput {
+  level: 'error' | 'warning' | 'info'
+  code: ErrorCode
+  message: string
+}
+
+export interface SessionNotificationRecord extends SessionNotificationInput {
+  id: number
+}
 
 export interface SessionState {
   /** 仅存内存的短期访问令牌，严禁写入 localStorage / sessionStorage */
@@ -12,30 +22,47 @@ export interface SessionState {
   tokenUpdatedAt: number | null
   /** 当前已加载的服务端会话信息 */
   session: CurrentSessionResponse | null
-  /** 本地单调递增的会话切换代次：每次登录/改密/进平台/退出/失活时递增，用于丢弃迟到响应 */
+  /** 单调递增的逻辑会话代次（Lamport 时钟）：每次切换/登出时递增，用于全链路代次隔离与迟到响应丢弃 */
   sessionVersion: number
-  /** 启动期会话初始化是否已完成 */
+  /** 启动期或当前代次会话初始化是否已完成 */
   initialized: boolean
   /** 当前是否正在执行访问令牌刷新 */
   isRefreshing: boolean
   /** 会话被撤销后的中文原因提示，供登录页展示并在消费后清除 */
   revokedReasonMessage: string | null
+  /** 最近一次全局会话提示（如 PERMISSION_DENIED），供根布局可见展示 */
+  notification: SessionNotificationRecord | null
+  /** 最近一次会话同步（如 /session/me 或启动初始化）失败的可观察错误信息 */
+  lastSyncError: string | null
+}
+
+export interface BeginSessionTransitionOptions {
+  accessToken: string
+  expiresInSeconds: number
+  nowMs?: number
+  targetVersion?: number
 }
 
 export interface ClearSessionOptions {
   revokedReasonMessage?: string | null
   bumpVersion?: boolean
+  targetVersion?: number
+  initialized?: boolean
 }
 
 export interface SessionActions {
   setAccessToken: (accessToken: string, expiresInSeconds: number, nowMs?: number) => void
   setSession: (session: CurrentSessionResponse | null) => void
-  bumpSessionVersion: () => number
+  bumpSessionVersion: (targetVersion?: number) => number
+  beginSessionTransition: (options: BeginSessionTransitionOptions) => number
   clearSession: (options?: ClearSessionOptions) => number
   setInitialized: (initialized: boolean) => void
   setRefreshing: (isRefreshing: boolean) => void
   setRevokedReasonMessage: (message: string | null) => void
   consumeRevokedReasonMessage: () => string | null
+  pushNotification: (notification: SessionNotificationInput) => SessionNotificationRecord
+  dismissNotification: (id?: number) => void
+  setLastSyncError: (message: string | null) => void
   reset: () => void
 }
 
@@ -51,9 +78,13 @@ const INITIAL_SESSION_STATE: SessionState = {
   initialized: false,
   isRefreshing: false,
   revokedReasonMessage: null,
+  notification: null,
+  lastSyncError: null,
 }
 
 export function createSessionStore(): SessionStore {
+  let nextNotificationId = 1
+
   return createStore<SessionStoreState>()((set, get) => ({
     ...INITIAL_SESSION_STATE,
 
@@ -69,17 +100,41 @@ export function createSessionStore(): SessionStore {
       set({ session })
     },
 
-    bumpSessionVersion() {
-      const nextVersion = get().sessionVersion + 1
+    bumpSessionVersion(targetVersion) {
+      const current = get().sessionVersion
+      const nextVersion = targetVersion !== undefined ? Math.max(current + 1, targetVersion) : current + 1
       set({ sessionVersion: nextVersion })
       return nextVersion
     },
 
+    beginSessionTransition({ accessToken, expiresInSeconds, nowMs = Date.now(), targetVersion }) {
+      const current = get().sessionVersion
+      const nextVersion = targetVersion !== undefined ? Math.max(current + 1, targetVersion) : current + 1
+      set({
+        sessionVersion: nextVersion,
+        accessToken,
+        tokenExpiresAt: nowMs + Math.max(0, expiresInSeconds) * 1000,
+        tokenUpdatedAt: nowMs,
+        session: null,
+        initialized: false,
+        revokedReasonMessage: null,
+        lastSyncError: null,
+      })
+      return nextVersion
+    },
+
     clearSession(options) {
+      const current = get().sessionVersion
       const shouldBump = options?.bumpVersion ?? true
-      const nextVersion = shouldBump ? get().sessionVersion + 1 : get().sessionVersion
+      const nextVersion =
+        options?.targetVersion !== undefined
+          ? Math.max(current + 1, options.targetVersion)
+          : shouldBump
+            ? current + 1
+            : current
       const revokedReasonMessage =
         options && 'revokedReasonMessage' in options ? (options.revokedReasonMessage ?? null) : null
+      const initialized = options?.initialized ?? get().initialized
 
       set({
         accessToken: null,
@@ -87,7 +142,9 @@ export function createSessionStore(): SessionStore {
         tokenUpdatedAt: null,
         session: null,
         sessionVersion: nextVersion,
+        initialized,
         revokedReasonMessage,
+        lastSyncError: null,
       })
 
       return nextVersion
@@ -113,7 +170,30 @@ export function createSessionStore(): SessionStore {
       return current
     },
 
+    pushNotification(input) {
+      const record: SessionNotificationRecord = {
+        ...input,
+        id: nextNotificationId,
+      }
+      nextNotificationId += 1
+      set({ notification: record })
+      return record
+    },
+
+    dismissNotification(id) {
+      const current = get().notification
+      if (current === null) return
+      if (id === undefined || current.id === id) {
+        set({ notification: null })
+      }
+    },
+
+    setLastSyncError(message) {
+      set({ lastSyncError: message })
+    },
+
     reset() {
+      nextNotificationId = 1
       set({ ...INITIAL_SESSION_STATE })
     },
   }))

@@ -244,7 +244,7 @@ describe('checkBrowserCapabilities 浏览器能力检测', () => {
       BroadcastChannel: vi.fn(),
       fetch: vi.fn(),
       AbortController,
-      crypto: {},
+      crypto: { randomUUID: vi.fn() },
     })
     expect(noLocks).toEqual({ supported: false, missing: [BrowserCapability.webLocks] })
 
@@ -253,9 +253,18 @@ describe('checkBrowserCapabilities 浏览器能力检测', () => {
       BroadcastChannel: undefined,
       fetch: vi.fn(),
       AbortController,
-      crypto: {},
+      crypto: { randomUUID: vi.fn() },
     })
     expect(noChannel).toEqual({ supported: false, missing: [BrowserCapability.broadcastChannel] })
+
+    const noRandomUuid = checkBrowserCapabilities({
+      navigator: { locks: { request: vi.fn() } },
+      BroadcastChannel: vi.fn(),
+      fetch: vi.fn(),
+      AbortController,
+      crypto: {},
+    })
+    expect(noRandomUuid).toEqual({ supported: false, missing: [BrowserCapability.crypto] })
 
     const none = checkBrowserCapabilities({})
     expect(none.supported).toBe(false)

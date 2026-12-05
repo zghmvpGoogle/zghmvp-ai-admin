@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { createRootRouteWithContext, Outlet } from '@tanstack/react-router'
 
+import { SessionNotificationHost } from '@/components/common'
 import type { SessionManager } from '@/lib/session-manager'
 
 export interface AppRouterContext {
@@ -8,6 +9,19 @@ export interface AppRouterContext {
   sessionManager: SessionManager
 }
 
+function RootLayout() {
+  const { sessionManager } = Route.useRouteContext()
+  return (
+    <>
+      <Outlet />
+      <SessionNotificationHost store={sessionManager.store} />
+    </>
+  )
+}
+
 export const Route = createRootRouteWithContext<AppRouterContext>()({
-  component: Outlet,
+  beforeLoad: async ({ context }) => {
+    await context.sessionManager.initializeSession()
+  },
+  component: RootLayout,
 })
