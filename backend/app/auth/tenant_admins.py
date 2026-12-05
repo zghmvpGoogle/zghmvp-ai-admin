@@ -64,6 +64,30 @@ class AvailableTenantAdmins:
         return len(self.account_ids)
 
 
+async def lock_tenant_membership_guard(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+) -> None:
+    """核验平台库可写 READ COMMITTED 事务前置条件，设置 5s 锁超时并获取租户成员互斥咨询锁 K_tenant。"""
+    if not isinstance(tenant_id, UUID):
+        raise TypeError("tenant_id 必须是 UUID")
+
+    p_state = (
+        await platform_session.execute(
+            text("SELECT current_setting('transaction_isolation'), current_setting('transaction_read_only')")
+        )
+    ).one()
+    if str(p_state[0]).strip().lower() != "read committed":
+        raise RuntimeError("租户成员守卫要求平台库事务为 READ COMMITTED")
+    if str(p_state[1]).strip().lower() == "on":
+        raise RuntimeError("租户成员守卫要求平台库事务为可写事务")
+
+    await platform_session.execute(text(f"SET LOCAL lock_timeout = '{TENANT_ADMIN_GUARD_LOCK_TIMEOUT}'"))
+    lock_key = tenant_admin_guard_lock_key(tenant_id)
+    await platform_session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
+
+
 async def count_available_tenant_admins(
     platform_session: AsyncSession,
     tenant_session: AsyncSession,
@@ -76,19 +100,7 @@ async def count_available_tenant_admins(
     if tenant_session.in_transaction():
         raise RuntimeError("可用租户管理员计数必须在租户库事务起点调用：禁止先持有租户库锁再取平台库咨询锁")
 
-    p_state = (
-        await platform_session.execute(
-            text("SELECT current_setting('transaction_isolation'), current_setting('transaction_read_only')")
-        )
-    ).one()
-    if str(p_state[0]).strip().lower() != "read committed":
-        raise RuntimeError("可用租户管理员计数要求平台库事务为 READ COMMITTED")
-    if str(p_state[1]).strip().lower() == "on":
-        raise RuntimeError("可用租户管理员计数要求平台库事务为可写事务")
-
-    await platform_session.execute(text(f"SET LOCAL lock_timeout = '{TENANT_ADMIN_GUARD_LOCK_TIMEOUT}'"))
-    lock_key = tenant_admin_guard_lock_key(tenant_id)
-    await platform_session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
+    await lock_tenant_membership_guard(platform_session, tenant_id=tenant_id)
 
     t_state = (
         await tenant_session.execute(
@@ -178,5 +190,6 @@ __all__ = [
     "AvailableTenantAdmins",
     "count_available_tenant_admins",
     "ensure_tenant_admin_remains",
+    "lock_tenant_membership_guard",
     "tenant_admin_guard_lock_key",
 ]

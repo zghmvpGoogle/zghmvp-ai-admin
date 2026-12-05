@@ -460,6 +460,9 @@ def test_table_name_literal_guard_catches_controlled_tenant_tables_outside_allow
 
 def test_r8_department_closure_guard_catches_all_bypass_forms_and_respects_allowlist(tmp_path: Path) -> None:
     assert "app.modules.tenants.service" in DEPARTMENT_CLOSURE_ALLOWLIST
+    assert "app.modules.org.service" in DEPARTMENT_CLOSURE_ALLOWLIST
+    assert "app.modules.org.router" not in DEPARTMENT_CLOSURE_ALLOWLIST
+    assert "app.modules.org.schemas" not in DEPARTMENT_CLOSURE_ALLOWLIST
     assert collect_department_closure_violations(BACKEND_DIR / "app", "app") == []
 
     app_root = _write_tree(

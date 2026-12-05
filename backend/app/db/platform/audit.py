@@ -68,6 +68,9 @@ class AuditAction(StrEnum):
     PLAN_CREATED = "plan.created"
     PLAN_UPDATED = "plan.updated"
     PLAN_STATUS_CHANGED = "plan.status_changed"
+    MEMBERSHIP_CREATED = "membership.created"
+    MEMBERSHIP_CREATION_COMPENSATED = "membership.creation_compensated"
+    MEMBERSHIP_STATUS_CHANGED = "membership.status_changed"
 
 
 @dataclass(frozen=True)
@@ -177,6 +180,15 @@ _ACTION_POLICIES: Final[Mapping[AuditAction, _AuditActionPolicy]] = MappingProxy
             allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
         ),
         AuditAction.PLAN_STATUS_CHANGED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.MEMBERSHIP_CREATED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.MEMBERSHIP_CREATION_COMPENSATED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.MEMBERSHIP_STATUS_CHANGED: _AuditActionPolicy(
             allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
         ),
     }
@@ -383,6 +395,11 @@ AUDIT_DETAIL_WHITELIST: Final[Mapping[AuditAction, frozenset[str]]] = MappingPro
             }
         ),
         AuditAction.PLAN_STATUS_CHANGED: frozenset({"code", "from_status", "to_status"}),
+        AuditAction.MEMBERSHIP_CREATED: frozenset({"tenant_id", "account_id", "account_created", "membership_action"}),
+        AuditAction.MEMBERSHIP_CREATION_COMPENSATED: frozenset(
+            {"tenant_id", "account_id", "membership_action", "compensation"}
+        ),
+        AuditAction.MEMBERSHIP_STATUS_CHANGED: frozenset({"tenant_id", "account_id", "from_status", "to_status"}),
     }
 )
 

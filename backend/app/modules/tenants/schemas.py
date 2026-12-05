@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from types import MappingProxyType
 from typing import Annotated, Final, Literal
@@ -9,7 +10,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.db.platform.tenants import ProvisioningStepKey, ProvisioningStepStatus
+from app.db.platform.tenants import ProvisioningStepKey, ProvisioningStepStatus, TenantMembershipStatus
 from app.tasks.dispatch import TaskPayload
 from app.tenancy import TenantDisplayStatus, validate_tenant_code
 
@@ -278,6 +279,16 @@ class CreateTenantResponse(BaseModel):
     )
 
 
+@dataclass(frozen=True, slots=True)
+class MemberAccountView:
+    """租户成员关联的平台账号与成员状态只读视图（供 users 模块跨库补齐）。"""
+
+    username: str
+    email: str
+    last_login_at: datetime | None
+    membership_status: TenantMembershipStatus
+
+
 __all__ = [
     "PROVISIONING_STEPS",
     "PROVISIONING_STEP_TITLES",
@@ -288,6 +299,7 @@ __all__ = [
     "CreateTenantResponse",
     "ExistingInitialAdminInput",
     "InitialAdminInput",
+    "MemberAccountView",
     "NewInitialAdminInput",
     "ProvisioningStepKey",
     "ProvisioningStepStatus",

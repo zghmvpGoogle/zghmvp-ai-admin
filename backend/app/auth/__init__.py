@@ -6,6 +6,7 @@
 from app.auth.authorization import (
     TenantContext,
     TenantGrants,
+    allowed_domains,
     apply_field_policy,
     authorize_record,
     field_level,
@@ -41,6 +42,7 @@ from app.auth.tenant_admins import (
     AvailableTenantAdmins,
     count_available_tenant_admins,
     ensure_tenant_admin_remains,
+    lock_tenant_membership_guard,
     tenant_admin_guard_lock_key,
 )
 from app.auth.tenant_audit import (
@@ -67,6 +69,7 @@ __all__ = [
     "TenantAuditDetailValidationError",
     "TenantContext",
     "TenantGrants",
+    "allowed_domains",
     "apply_field_policy",
     "assign_initial_tenant_admin",
     "authorize_record",
@@ -79,6 +82,7 @@ __all__ = [
     "has_permission_anywhere",
     "load_tenant_grants",
     "lock_policy_version",
+    "lock_tenant_membership_guard",
     "refresh_tenant_grants",
     "scope_filter",
     "scope_filter_all",

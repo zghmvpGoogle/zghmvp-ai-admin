@@ -105,6 +105,12 @@ class TenantGrants:
         """从候选权限码集合中筛出当前主体在至少一个域有效持有且在套餐内的权限码（按字典序稳定返回）。"""
         return tuple(sorted({code for code in candidates if self.has_permission_anywhere(code)}))
 
+    def allowed_domains(self, code: str) -> frozenset[EntityId]:
+        """返回经当前套餐封顶后对非本人记录也持有该权限码的全部部门域集合（逐域独立，绝不跨域合并）。"""
+        if code not in self.plan_permissions:
+            return frozenset()
+        return self.raw.allowed_domains(code)
+
 
 @dataclass(frozen=True, slots=True)
 class TenantContext:
@@ -226,6 +232,11 @@ def has_permission_anywhere(ctx: TenantContext, code: str) -> bool:
     return ctx.grants.has_permission_anywhere(code)
 
 
+def allowed_domains(ctx: TenantContext, code: str) -> frozenset[EntityId]:
+    """统一按域可读/可操作部门域集合入口（受当前租户功能套餐上限封顶）。"""
+    return ctx.grants.allowed_domains(code)
+
+
 def authorize_record(
     ctx: TenantContext,
     code: str,
@@ -290,6 +301,7 @@ def apply_field_policy(
 __all__ = [
     "TenantContext",
     "TenantGrants",
+    "allowed_domains",
     "apply_field_policy",
     "authorize_record",
     "field_level",

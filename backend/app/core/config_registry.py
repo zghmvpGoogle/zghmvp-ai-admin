@@ -24,6 +24,7 @@ OUTBOX_RELAY_INTERVAL_SECONDS_KEY = "tasks.outbox_relay_interval_seconds"
 OUTBOX_RELAY_BATCH_SIZE_KEY = "tasks.outbox_relay_batch_size"
 GRANTS_CACHE_MAX_ENTRIES_KEY = "auth.grants_cache_max_entries"
 POLICY_CALIBRATION_INTERVAL_SECONDS_KEY = "auth.policy_calibration_interval_seconds"
+USERS_TRANSFER_REVOKE_OLD_ROLES_KEY = "users.transfer_revoke_old_roles"
 
 DEFAULT_LOGIN_MAX_FAILURES = 5
 DEFAULT_LOGIN_FAILURE_WINDOW_SECONDS = 900
@@ -42,6 +43,7 @@ MAX_GRANTS_CACHE_MAX_ENTRIES = 100000
 DEFAULT_POLICY_CALIBRATION_INTERVAL_SECONDS = 30
 MIN_POLICY_CALIBRATION_INTERVAL_SECONDS = 5
 MAX_POLICY_CALIBRATION_INTERVAL_SECONDS = 300
+DEFAULT_USERS_TRANSFER_REVOKE_OLD_ROLES = True
 
 
 class ConfigValueType(StrEnum):
@@ -295,6 +297,15 @@ for _default_declaration in (
         value_type=ConfigValueType.INT,
         default=DEFAULT_POLICY_CALIBRATION_INTERVAL_SECONDS,
         allow_tenant_override=False,
+        sensitive=False,
+        stricter_direction=StricterDirection.NONE,
+    ),
+    ConfigDeclaration(
+        name=USERS_TRANSFER_REVOKE_OLD_ROLES_KEY,
+        description="员工调岗时是否默认回收原主部门域上的角色分配",
+        value_type=ConfigValueType.BOOL,
+        default=DEFAULT_USERS_TRANSFER_REVOKE_OLD_ROLES,
+        allow_tenant_override=True,
         sensitive=False,
         stricter_direction=StricterDirection.NONE,
     ),
