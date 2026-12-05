@@ -5,7 +5,8 @@ from __future__ import annotations
 import operator
 import random
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from dataclasses import fields as dataclass_fields
 from enum import StrEnum
 from types import MappingProxyType
@@ -18,6 +19,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.sql.elements import BinaryExpression, BooleanClauseList, False_
 
+from app.auth import permission_engine as permission_engine_mod
 from app.auth.field_policy import (
     FIELD_CATALOG,
     FIELD_EMPLOYEE_PHONE,
@@ -697,18 +699,143 @@ def test_sqlalchemy_scope_filter_self_unknown_domain_and_orm_columns() -> None:
         _eval("alice", _alpha_departments(), _golden_roles(), (RoleAssignment("bob", "staff", "sales_1"),))
 
 
-def test_large_tenant_performance_linear_under_budget() -> None:
-    """回归（项 3）：10/50/100 部门 × 14 权限码在全局角色与全异签名下均快速线性完成（远低于 0.5s）。"""
-    perms_14 = frozenset(f"mod:res:act_{i}" for i in range(14))
+@dataclass
+class _ComplexityCounters:
+    """逐域权限引擎切片调用、Casbin enforce 次数与策略加载行数确定性探针。"""
 
-    for dept_count in (10, 50, 100):
+    slice_calls: int = 0
+    enforce_calls: int = 0
+    total_p_rules: int = 0
+    total_g_rules: int = 0
+
+    @property
+    def total_policy_rows(self) -> int:
+        return self.total_p_rules + self.total_g_rules
+
+    def reset(self) -> None:
+        self.slice_calls = 0
+        self.enforce_calls = 0
+        self.total_p_rules = 0
+        self.total_g_rules = 0
+
+
+def _install_complexity_probes(monkeypatch: pytest.MonkeyPatch) -> _ComplexityCounters:
+    counters = _ComplexityCounters()
+    orig_slice = permission_engine_mod._enforce_domain_slice
+    orig_adapter_init = _ReadOnlyPolicyAdapter.__init__
+    orig_enforce = permission_engine_mod.casbin.Enforcer.enforce
+
+    def _probed_slice(
+        *,
+        emp_sub: str,
+        dom_token: str,
+        role_ids: frozenset[EntityId],
+        resolved_role_perms: Mapping[EntityId, frozenset[str]],
+        denied_perms: frozenset[str],
+        plan_perms: frozenset[str],
+    ) -> frozenset[str]:
+        counters.slice_calls += 1
+        return orig_slice(
+            emp_sub=emp_sub,
+            dom_token=dom_token,
+            role_ids=role_ids,
+            resolved_role_perms=resolved_role_perms,
+            denied_perms=denied_perms,
+            plan_perms=plan_perms,
+        )
+
+    def _probed_adapter_init(
+        self: _ReadOnlyPolicyAdapter,
+        p_rules: Sequence[tuple[str, str, str, str]],
+        g_rules: Sequence[tuple[str, str, str]],
+    ) -> None:
+        counters.total_p_rules += len(p_rules)
+        counters.total_g_rules += len(g_rules)
+        orig_adapter_init(self, p_rules, g_rules)
+
+    def _probed_enforce(self: permission_engine_mod.casbin.Enforcer, *rvals: str) -> bool:
+        counters.enforce_calls += 1
+        return bool(orig_enforce(self, *rvals))
+
+    monkeypatch.setattr(permission_engine_mod, "_enforce_domain_slice", _probed_slice)
+    monkeypatch.setattr(_ReadOnlyPolicyAdapter, "__init__", _probed_adapter_init)
+    monkeypatch.setattr(permission_engine_mod.casbin.Enforcer, "enforce", _probed_enforce)
+    return counters
+
+
+def _ancestors_plus_self_sum(closure: DepartmentClosure) -> int:
+    return sum(
+        sum(1 for anc in closure.department_ids if dept_id in closure.subtree(anc))
+        for dept_id in closure.department_ids
+    )
+
+
+def _assert_linear_p_rules_bound(
+    *,
+    total_p_rules: int,
+    closure: DepartmentClosure,
+    perms_per_role: int = 14,
+) -> None:
+    n_depts = len(closure.department_ids)
+    upper_bound = perms_per_role * _ancestors_plus_self_sum(closure) + 2 * n_depts
+    assert 1 <= total_p_rules <= upper_bound, (
+        f"逐域切片加载 p_rules 总行数超出线性复杂度区间：actual={total_p_rules}, bound=[1, {upper_bound}] (N={n_depts})"
+    )
+
+
+def _assert_linear_g_rules_bound(
+    *,
+    total_g_rules: int,
+    closure: DepartmentClosure,
+) -> None:
+    n_depts = len(closure.department_ids)
+    upper_bound = _ancestors_plus_self_sum(closure) + n_depts
+    assert 1 <= total_g_rules <= upper_bound, (
+        f"逐域切片加载 g_rules 总行数超出线性复杂度区间：actual={total_g_rules}, bound=[1, {upper_bound}] (N={n_depts})"
+    )
+
+
+def test_large_tenant_performance_linear_under_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """回归（项 3）：以确定性切片/策略行复杂度不变量替代脆弱墙钟阈值，保留全部功能判定断言。"""
+    perms_14 = frozenset(f"mod:res:act_{i}" for i in range(14))
+    counters = _install_complexity_probes(monkeypatch)
+    admin_role = RoleDefinition("admin", "admin", perms_14, data_scope_type=DataScopeType.ALL)
+
+    # 场景 A 固定深度星型树（N ∈ {20, 100, 400}）：共享签名缓存命中，slice_calls 恒为 O(1) <= 3
+    for star_n in (20, 100, 400):
+        star_parent_map: dict[str, str | None] = {"d0": None}
+        for i in range(1, star_n):
+            star_parent_map[f"d{i}"] = "d0"
+        star_closure = DepartmentClosure.from_parent_map(star_parent_map)
+
+        counters.reset()
+        t_star = time.perf_counter()
+        grants_star = _eval(
+            "u",
+            star_closure,
+            (admin_role,),
+            (RoleAssignment("u", "admin", "d0"),),
+            deny_rules=(
+                EmployeeDenyRule("u", DenyRuleType.PERMISSION, department_id="d1", permission_code="mod:res:act_0"),
+            ),
+            plan_permissions=perms_14,
+        )
+        elapsed_star = time.perf_counter() - t_star
+        assert elapsed_star < 10.0, f"{star_n} 部门星型树场景 A 疑似挂起：{elapsed_star:.3f}s"
+        assert grants_star.authorize_record("mod:res:act_0", domain_id="d1", owner_employee_id="x") is False
+        assert grants_star.authorize_record("mod:res:act_0", domain_id="d0", owner_employee_id="x") is True
+        assert grants_star.authorize_record("mod:res:act_1", domain_id="d1", owner_employee_id="x") is True
+        assert 1 <= counters.slice_calls <= 3, f"{star_n} 部门共享签名未命中缓存：slice_calls={counters.slice_calls}"
+        assert 1 <= counters.total_policy_rows <= 2 * star_n + 64
+
+    for dept_count in (10, 20, 50, 100):
         parent_map: dict[str, str | None] = {"d0": None}
         for i in range(1, dept_count):
             parent_map[f"d{i}"] = f"d{(i - 1) // 3}"
         closure = DepartmentClosure.from_parent_map(parent_map)
 
         # 场景 A：ALL 角色 + 子树拒绝
-        admin_role = RoleDefinition("admin", "admin", perms_14, data_scope_type=DataScopeType.ALL)
+        counters.reset()
         t0 = time.perf_counter()
         grants_a = _eval(
             "u",
@@ -721,7 +848,9 @@ def test_large_tenant_performance_linear_under_budget() -> None:
             plan_permissions=perms_14,
         )
         elapsed_a = time.perf_counter() - t0
-        assert elapsed_a < 0.5, f"{dept_count} 部门场景 A 耗时过长：{elapsed_a:.3f}s"
+        assert elapsed_a < 10.0, f"{dept_count} 部门场景 A 疑似挂起：{elapsed_a:.3f}s"
+        assert 1 <= counters.slice_calls <= 3
+        assert 1 <= counters.total_policy_rows <= 2 * dept_count + 64
         assert grants_a.authorize_record("mod:res:act_0", domain_id="d1", owner_employee_id="x") is False
         assert grants_a.authorize_record("mod:res:act_0", domain_id="d0", owner_employee_id="x") is True
         assert grants_a.authorize_record("mod:res:act_1", domain_id="d1", owner_employee_id="x") is True
@@ -738,10 +867,15 @@ def test_large_tenant_performance_linear_under_budget() -> None:
             )
             for i in range(dept_count)
         )
+        counters.reset()
         t1 = time.perf_counter()
         grants_b = _eval("u", closure, distinct_roles, distinct_assigns, distinct_denies, plan_permissions=perms_14)
         elapsed_b = time.perf_counter() - t1
-        assert elapsed_b < 0.5, f"{dept_count} 部门全异签名耗时过长：{elapsed_b:.3f}s"
+        assert elapsed_b < 10.0, f"{dept_count} 部门全异签名疑似挂起：{elapsed_b:.3f}s"
+        assert counters.slice_calls == dept_count + 1
+        assert 1 <= counters.enforce_calls <= 14 * (dept_count + 1)
+        _assert_linear_p_rules_bound(total_p_rules=counters.total_p_rules, closure=closure, perms_per_role=14)
+        _assert_linear_g_rules_bound(total_g_rules=counters.total_g_rules, closure=closure)
         for i in range(dept_count):
             dom = f"d{i}"
             # 自身与全部祖先上拒绝的权限码在该域均被拒，其余权限码允许
@@ -750,6 +884,66 @@ def test_large_tenant_performance_linear_under_budget() -> None:
                 assert grants_b.authorize_record(perm, domain_id=dom, owner_employee_id="x") is (
                     perm not in denied_here
                 )
+
+
+def test_linear_complexity_formula_rejects_unfiltered_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    """负向自检（INV-6 & R1-B4）：若切片未过滤而加载全租户 N=100 的 p_rules 或 g_rules，对应线性上界断言必失败。"""
+    dept_count = 100
+    perms_14 = frozenset(f"mod:res:act_{i}" for i in range(14))
+    parent_map: dict[str, str | None] = {"d0": None}
+    for i in range(1, dept_count):
+        parent_map[f"d{i}"] = f"d{(i - 1) // 3}"
+    closure = DepartmentClosure.from_parent_map(parent_map)
+
+    distinct_roles = tuple(
+        RoleDefinition(f"r{i}", f"r{i}", perms_14, data_scope_type=DataScopeType.DEPARTMENT) for i in range(dept_count)
+    )
+    distinct_assigns = tuple(RoleAssignment("u", f"r{i}", f"d{i}") for i in range(dept_count))
+    distinct_denies = tuple(
+        EmployeeDenyRule("u", DenyRuleType.PERMISSION, department_id=f"d{i}", permission_code=f"mod:res:act_{i % 14}")
+        for i in range(dept_count)
+    )
+
+    unfiltered_global_p_rules = tuple(
+        (f"role:r{i}", f"dom:d{i}", perm, "allow") for i in range(dept_count) for perm in sorted(perms_14)
+    )
+    unfiltered_global_g_rules = tuple(("emp:u", f"role:r{i}", f"dom:d{i}") for i in range(dept_count))
+
+    counters = _install_complexity_probes(monkeypatch)
+    probed_adapter_init = _ReadOnlyPolicyAdapter.__init__
+
+    # 1. 仅注入未过滤全租户 p_rules -> p_rules 线性上界确定性失败
+    def _unfiltered_p_scan_adapter_init(
+        self: _ReadOnlyPolicyAdapter,
+        p_rules: Sequence[tuple[str, str, str, str]],
+        g_rules: Sequence[tuple[str, str, str]],
+    ) -> None:
+        bloated_p_rules = tuple({*p_rules, *unfiltered_global_p_rules})
+        probed_adapter_init(self, bloated_p_rules, g_rules)
+
+    monkeypatch.setattr(_ReadOnlyPolicyAdapter, "__init__", _unfiltered_p_scan_adapter_init)
+    _eval("u", closure, distinct_roles, distinct_assigns, distinct_denies, plan_permissions=perms_14)
+    assert counters.slice_calls == dept_count + 1
+    with pytest.raises(AssertionError, match="p_rules 总行数超出线性复杂度区间"):
+        _assert_linear_p_rules_bound(total_p_rules=counters.total_p_rules, closure=closure, perms_per_role=14)
+
+    # 2. 仅注入未过滤全租户 g_rules -> g_rules 线性上界确定性失败
+    counters.reset()
+
+    def _unfiltered_g_scan_adapter_init(
+        self: _ReadOnlyPolicyAdapter,
+        p_rules: Sequence[tuple[str, str, str, str]],
+        g_rules: Sequence[tuple[str, str, str]],
+    ) -> None:
+        bloated_g_rules = tuple({*g_rules, *unfiltered_global_g_rules})
+        probed_adapter_init(self, p_rules, bloated_g_rules)
+
+    monkeypatch.setattr(_ReadOnlyPolicyAdapter, "__init__", _unfiltered_g_scan_adapter_init)
+    _eval("u", closure, distinct_roles, distinct_assigns, distinct_denies, plan_permissions=perms_14)
+    assert counters.slice_calls == dept_count + 1
+    _assert_linear_p_rules_bound(total_p_rules=counters.total_p_rules, closure=closure, perms_per_role=14)
+    with pytest.raises(AssertionError, match="g_rules 总行数超出线性复杂度区间"):
+        _assert_linear_g_rules_bound(total_g_rules=counters.total_g_rules, closure=closure)
 
 
 def test_property_random_trees_invariants_and_filter_equivalence() -> None:

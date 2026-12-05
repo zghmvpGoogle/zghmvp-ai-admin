@@ -58,6 +58,7 @@ from app.tenancy import (
 )
 from app.tenancy.database import format_safe_database_error
 from tests.conftest import BACKEND_DIR, temporary_platform_database
+from tests.support.pg import async_wait_for_lock_waiters, drop_database_force, wait_for_lock_waiters
 
 _REAL_TENANT_MIGRATIONS_DIR = BACKEND_DIR / "migrations" / "tenant"
 _EXTRA_REVISION_ID = "9900aabbcc01"
@@ -113,12 +114,7 @@ def _assert_databases_absent(admin_url: str, db_names: list[str]) -> None:
 
 
 def _force_drop_database_if_exists(admin_url: str, db_name: str) -> None:
-    engine = create_engine(admin_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
-    try:
-        with engine.connect() as conn:
-            conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)'))
-    finally:
-        engine.dispose()
+    drop_database_force(admin_url, db_name)
 
 
 def _build_test_alembic_config_with_extra_revision(
@@ -1798,31 +1794,6 @@ def test_regression_4_row_lock_prevents_overwriting_concurrent_disable(
     )
 
     with temporary_platform_database(platform_admin_url) as (platform_db_name, platform_db_url):
-
-        def _has_row_lock_waiter() -> bool:
-            eng = create_engine(platform_admin_url, poolclass=NullPool)
-            try:
-                with eng.connect() as conn:
-                    cnt = conn.execute(
-                        text(
-                            "SELECT COUNT(*) FROM pg_stat_activity "
-                            "WHERE datname = :db AND wait_event_type = 'Lock' "
-                            "AND state = 'active' AND query ILIKE '%tenants%FOR UPDATE%'"
-                        ),
-                        {"db": platform_db_name},
-                    ).scalar_one()
-                    return int(cnt) > 0
-            finally:
-                eng.dispose()
-
-        async def _wait_for_row_lock_waiter() -> None:
-            deadline = asyncio.get_running_loop().time() + 10.0
-            while asyncio.get_running_loop().time() < deadline:
-                if await asyncio.to_thread(_has_row_lock_waiter):
-                    return
-                await asyncio.sleep(0.05)
-            raise AssertionError("超时未观测到迁移最终写回在 SELECT ... FOR UPDATE 处等待租户行锁")
-
         try:
 
             async def _scenario() -> None:
@@ -1860,6 +1831,7 @@ def test_regression_4_row_lock_prevents_overwriting_concurrent_disable(
                     assert await asyncio.to_thread(entered_1.wait, 15.0)
 
                     async with factory() as disable_sess:
+                        blocker_pid_1 = int((await disable_sess.execute(text("SELECT pg_backend_pid()"))).scalar_one())
                         locked = (
                             await disable_sess.execute(select(Tenant).where(Tenant.id == id_suc).with_for_update())
                         ).scalar_one()
@@ -1868,7 +1840,11 @@ def test_regression_4_row_lock_prevents_overwriting_concurrent_disable(
 
                         # 未提交停用事务前即放行 DDL，确认迁移最终写回真实阻塞在行锁上
                         release_1.set()
-                        await _wait_for_row_lock_waiter()
+                        await async_wait_for_lock_waiters(
+                            platform_admin_url,
+                            blocker_pid=blocker_pid_1,
+                            db_name=platform_db_name,
+                        )
                         assert not task_suc.done()
 
                         await disable_sess.commit()
@@ -1916,6 +1892,7 @@ def test_regression_4_row_lock_prevents_overwriting_concurrent_disable(
                     assert await asyncio.to_thread(entered_2.wait, 15.0)
 
                     async with factory() as disable_sess:
+                        blocker_pid_2 = int((await disable_sess.execute(text("SELECT pg_backend_pid()"))).scalar_one())
                         locked = (
                             await disable_sess.execute(select(Tenant).where(Tenant.id == id_fai).with_for_update())
                         ).scalar_one()
@@ -1923,7 +1900,11 @@ def test_regression_4_row_lock_prevents_overwriting_concurrent_disable(
                         await disable_sess.flush()
 
                         release_2.set()
-                        await _wait_for_row_lock_waiter()
+                        await async_wait_for_lock_waiters(
+                            platform_admin_url,
+                            blocker_pid=blocker_pid_2,
+                            db_name=platform_db_name,
+                        )
                         assert not task_fai.done()
 
                         await disable_sess.commit()
@@ -2292,30 +2273,6 @@ def test_regression_7_batch_migration_isolates_single_tenant_lock_timeout(
     _assert_databases_absent(platform_admin_url, [db_1, db_2])
 
 
-def _wait_for_row_lock_waiter_sync(admin_url: str, platform_db_name: str, *, timeout_seconds: float = 10.0) -> None:
-    import time as _time
-
-    deadline = _time.monotonic() + timeout_seconds
-    eng = create_engine(admin_url, poolclass=NullPool)
-    try:
-        while _time.monotonic() < deadline:
-            with eng.connect() as conn:
-                cnt = conn.execute(
-                    text(
-                        "SELECT COUNT(*) FROM pg_stat_activity "
-                        "WHERE datname = :db AND wait_event_type = 'Lock' "
-                        "AND state = 'active' AND query ILIKE '%tenants%FOR UPDATE%'"
-                    ),
-                    {"db": platform_db_name},
-                ).scalar_one()
-                if int(cnt) > 0:
-                    return
-            _time.sleep(0.05)
-    finally:
-        eng.dispose()
-    raise AssertionError("超时未观测到迁移写回在 SELECT ... FOR UPDATE 处等待租户行锁")
-
-
 def test_regression_r2_1_schema_like_pgxtoast_and_pgxtemp_not_excluded(
     platform_admin_url: str,
 ) -> None:
@@ -2505,9 +2462,12 @@ def test_regression_r2_2_cancel_during_writeback_wait_and_release_stage(
                     row_lock_calls: dict[UUID, int] = {}
                     holder_ready = asyncio.Event()
                     holder_release = asyncio.Event()
+                    holder_pid: int | None = None
 
                     async def _hold_row_for(tid: UUID) -> None:
+                        nonlocal holder_pid
                         async with factory() as hold_sess:
+                            holder_pid = int((await hold_sess.execute(text("SELECT pg_backend_pid()"))).scalar_one())
                             await hold_sess.execute(select(Tenant.id).where(Tenant.id == tid).with_for_update())
                             holder_ready.set()
                             await holder_release.wait()
@@ -2551,7 +2511,14 @@ def test_regression_r2_2_cancel_during_writeback_wait_and_release_stage(
                     task_suc = asyncio.create_task(
                         migrate_tenant(id_suc, platform_engine=platform_engine, alembic_config=cfg_suc)
                     )
-                    await asyncio.to_thread(_wait_for_row_lock_waiter_sync, platform_admin_url, platform_db_name)
+                    await asyncio.wait_for(holder_ready.wait(), timeout=10.0)
+                    assert holder_pid is not None
+                    await asyncio.to_thread(
+                        wait_for_lock_waiters,
+                        platform_admin_url,
+                        blocker_pid=holder_pid,
+                        db_name=platform_db_name,
+                    )
 
                     # 迁移已结束 DDL 正在等待最终成功写回的行锁：此时取消调用者
                     task_suc.cancel()
@@ -2589,7 +2556,14 @@ def test_regression_r2_2_cancel_during_writeback_wait_and_release_stage(
                     task_fai = asyncio.create_task(
                         migrate_tenant(id_fai, platform_engine=platform_engine, alembic_config=cfg_fai)
                     )
-                    await asyncio.to_thread(_wait_for_row_lock_waiter_sync, platform_admin_url, platform_db_name)
+                    await asyncio.wait_for(holder_ready.wait(), timeout=10.0)
+                    assert holder_pid is not None
+                    await asyncio.to_thread(
+                        wait_for_lock_waiters,
+                        platform_admin_url,
+                        blocker_pid=holder_pid,
+                        db_name=platform_db_name,
+                    )
 
                     task_fai.cancel()
                     await asyncio.sleep(0.1)
@@ -3131,6 +3105,7 @@ def test_regression_r3_1_cancel_after_migrating_commit_before_session_exit_and_b
                 holder_eng = create_engine(plat_url_2, poolclass=NullPool)
                 holder_conn = holder_eng.connect()
                 holder_txn = holder_conn.begin()
+                holder_blocker_pid = int(holder_conn.execute(text("SELECT pg_backend_pid()")).scalar_one())
                 holder_acquired = False
 
                 async def _lock_row_before_final_writeback(
@@ -3154,7 +3129,12 @@ def test_regression_r3_1_cancel_after_migrating_commit_before_session_exit_and_b
                         migrate_all_tenants(platform_engine=run_eng, alembic_config=extra_cfg)
                     )
                     # 等待首租户 DDL 结束并阻塞在最终写回的 SELECT ... FOR UPDATE 上
-                    await asyncio.to_thread(_wait_for_row_lock_waiter_sync, platform_admin_url, plat_db_2)
+                    await asyncio.to_thread(
+                        wait_for_lock_waiters,
+                        platform_admin_url,
+                        blocker_pid=holder_blocker_pid,
+                        db_name=plat_db_2,
+                    )
                     # 在 lock_timeout 到期前发送外部取消，且保持行锁不放让 lock_timeout 叠加触发
                     batch_task.cancel()
 

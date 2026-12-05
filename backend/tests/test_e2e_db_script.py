@@ -18,31 +18,21 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
 from scripts import e2e_db
+from tests.support.pg import (
+    drop_database_force as _force_drop_test_db,
+)
+from tests.support.pg import (
+    lookup_database_and_comment as _db_exists_and_comment,
+)
+from tests.support.pg import (
+    set_database_comment,
+)
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 
 def _psycopg_dsn(raw_sqlalchemy_url: str) -> str:
     return make_url(raw_sqlalchemy_url).set(drivername="postgresql").render_as_string(hide_password=False)
-
-
-def _force_drop_test_db(admin_url: str, db_name: str) -> None:
-    with psycopg.connect(_psycopg_dsn(admin_url), autocommit=True) as conn, conn.cursor() as cur:
-        cur.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(db_name)))
-
-
-def _db_exists_and_comment(admin_url: str, db_name: str) -> tuple[bool, str | None]:
-    with psycopg.connect(_psycopg_dsn(admin_url), autocommit=True) as conn, conn.cursor() as cur:
-        cur.execute(
-            "SELECT pg_catalog.shobj_description(d.oid, 'pg_database') "
-            "FROM pg_catalog.pg_database AS d "
-            "WHERE d.datname = %s",
-            (db_name,),
-        )
-        row = cur.fetchone()
-    if row is None:
-        return False, None
-    return True, row[0] if isinstance(row[0], str) else None
 
 
 def test_e2e_db_rejects_invalid_database_names_prefixes_and_run_ids() -> None:
@@ -86,15 +76,11 @@ def test_b1_refuses_to_drop_unmarked_or_wrong_marker_or_missing_or_mismatched_ru
 
     try:
         # 1. 由同角色预先创建命名匹配但无归属标记 / 错误标记的外部数据库及表数据
-        with psycopg.connect(_psycopg_dsn(platform_admin_url), autocommit=True) as conn, conn.cursor() as cur:
-            cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(unmarked_db)))
-            cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(wrong_marker_db)))
-            cur.execute(
-                sql.SQL("COMMENT ON DATABASE {} IS {}").format(
-                    sql.Identifier(wrong_marker_db),
-                    sql.Literal("other-tool:not-ours"),
-                )
-            )
+        with psycopg.connect(_psycopg_dsn(platform_admin_url), autocommit=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(unmarked_db)))
+                cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(wrong_marker_db)))
+            set_database_comment(conn, wrong_marker_db, "other-tool:not-ours")
 
         foreign_url = make_url(platform_admin_url).set(database=unmarked_db).render_as_string(hide_password=False)
         with psycopg.connect(_psycopg_dsn(foreign_url), autocommit=True) as foreign_conn, foreign_conn.cursor() as cur:
