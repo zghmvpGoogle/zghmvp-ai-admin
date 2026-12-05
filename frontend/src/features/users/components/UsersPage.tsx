@@ -737,6 +737,7 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
         }}
         title="导出员工数据"
         defaultFileName="员工列表.xlsx"
+        sseClient={sessionManager.sseClient}
         createExport={async (scope) => {
           const res = await createExportMutation.mutateAsync({
             data: {

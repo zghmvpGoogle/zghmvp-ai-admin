@@ -851,6 +851,7 @@ export function TenantsPage({
         actionFeedback={drawerFeedback}
         isRetrying={retryProvisioningMutation.isPending}
         isAbandoning={abandonProvisioningMutation.isPending}
+        sseClient={sessionManager.sseClient}
         getRequestGeneration={getProvisioningGeneration}
         isTaskSuperseded={isProvisioningTaskSuperseded}
         onClose={handleCloseProvisioningDrawer}

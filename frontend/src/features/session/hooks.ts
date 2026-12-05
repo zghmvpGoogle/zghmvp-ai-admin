@@ -25,8 +25,6 @@ import {
 } from '@/api/generated/react-query/session/session'
 import type { SessionManager } from '@/lib/session-manager'
 
-const SESSION_REFRESH_INTERVAL_MS = 60_000
-
 export function useLoginMutation(manager: SessionManager) {
   return useMutation({
     mutationKey: getLoginMutationKey(),
@@ -100,8 +98,8 @@ export function useLogoutMutation(manager: SessionManager) {
 }
 
 /**
- * 在会话底座统一开启当前会话定时与聚焦刷新：
- * 页面可见时每 60 秒轮询一次，窗口重新获得焦点或标签页恢复可见时立即刷新（供水印与权限状态及时同步）。
+ * 在会话底座统一监听窗口重新聚焦与标签页恢复可见，立即同步当前会话（水印与权限状态）；
+ * 原 S4 的 60 秒周期轮询已一步到位替换为 SSE（config.changed / permissions.changed / ready 补拉）。
  */
 export function useSessionAutoRefresh(manager: SessionManager) {
   const session = useStore(manager.store, (state) => state.session)
@@ -132,7 +130,6 @@ export function useSessionAutoRefresh(manager: SessionManager) {
         })
     }
 
-    const intervalId = window.setInterval(triggerRefresh, SESSION_REFRESH_INTERVAL_MS)
     const handleFocus = () => {
       triggerRefresh()
     }
@@ -146,7 +143,6 @@ export function useSessionAutoRefresh(manager: SessionManager) {
     document.addEventListener('visibilitychange', handleVisibilityChange)
 
     return () => {
-      window.clearInterval(intervalId)
       window.removeEventListener('focus', handleFocus)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }

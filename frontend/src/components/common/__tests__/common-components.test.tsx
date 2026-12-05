@@ -1,9 +1,17 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 
-import { ErrorCode, ExportJobStatus, ExportScope, type ExportJobResponse } from '@/api/generated/model'
+import {
+  ErrorCode,
+  ExportJobStatus,
+  ExportScope,
+  TaskStatus,
+  type ExportJobResponse,
+  type SseEvent,
+  type SseReadyEvent,
+} from '@/api/generated/model'
 import {
   applyServerValidationErrors,
   ExportDialog,
@@ -16,6 +24,7 @@ import {
   type ProTableColumn,
 } from '@/components/common'
 import { ApiError } from '@/lib/api-client'
+import type { SseClient, SseEventByType, SseEventType } from '@/lib/sse'
 
 interface SampleRow {
   id: string
@@ -253,9 +262,51 @@ describe('ProTable / QueryFilter / FormField / ExportDialog 通用组件底座',
     expect(screen.getByText('兼职部门不能与主部门重复')).toBeInTheDocument()
   })
 
-  test('ExportDialog 完整覆盖 7 种结果分支并在关闭弹窗后立即停止异步轮询', async () => {
+  test('ExportDialog 完整覆盖结果分支，并由 SSE 驱动进度与重连补拉（零周期轮询）', async () => {
     const user = userEvent.setup()
     const downloadedFiles: string[] = []
+
+    function createManualSseClient(): SseClient & {
+      emit: (event: SseEvent) => void
+      emitResync: (event: SseReadyEvent) => void
+    } {
+      const eventHandlers = new Map<SseEventType, Set<(event: never) => void>>()
+      const resyncHandlers = new Set<(event: SseReadyEvent) => void>()
+      return {
+        start() {},
+        stop() {},
+        reconnect() {},
+        getState: () => 'open',
+        subscribe<T extends SseEventType>(type: T, handler: (event: SseEventByType<T>) => void) {
+          const bucket = eventHandlers.get(type) ?? new Set<(event: never) => void>()
+          const wrapped = handler as unknown as (event: never) => void
+          bucket.add(wrapped)
+          eventHandlers.set(type, bucket)
+          return () => {
+            bucket.delete(wrapped)
+          }
+        },
+        subscribeResync(handler) {
+          resyncHandlers.add(handler)
+          return () => {
+            resyncHandlers.delete(handler)
+          }
+        },
+        emit(event) {
+          const bucket = eventHandlers.get(event.type)
+          if (bucket) {
+            for (const handler of [...bucket]) {
+              ;(handler as (ev: SseEvent) => void)(event)
+            }
+          }
+        },
+        emitResync(event) {
+          for (const handler of [...resyncHandlers]) {
+            handler(event)
+          }
+        },
+      }
+    }
 
     // 分支 1：同步 ready 直接下载
     const { unmount: unmountSync } = render(
@@ -277,23 +328,21 @@ describe('ProTable / QueryFilter / FormField / ExportDialog 通用组件底座',
     expect(downloadedFiles).toEqual(['同步导出.xlsx'])
     unmountSync()
 
-    // 分支 2：异步轮询 + EXPORT_NOT_READY 继续等待 -> ready 下载
-    let pollCalls = 0
+    // 分支 2：异步导出无周期轮询，仅在 SSE task.updated / resync 时推进并下载
+    const sse = createManualSseClient()
+    let getCalls = 0
     const { unmount: unmountAsync } = render(
       <ExportDialog
         isOpen={true}
         onClose={() => {}}
-        pollIntervalMs={25}
+        sseClient={sse}
         createExport={() => Promise.resolve(makeExportJob({ status: ExportJobStatus.queued }))}
         getExport={() => {
-          pollCalls += 1
-          if (pollCalls === 1) {
+          getCalls += 1
+          if (getCalls === 1) {
             return Promise.reject(
               new ApiError(409, { code: ErrorCode.EXPORT_NOT_READY, message: 'not ready', detail: null }),
             )
-          }
-          if (pollCalls === 2) {
-            return Promise.resolve(makeExportJob({ status: ExportJobStatus.running, row_count: 2500 }))
           }
           return Promise.resolve(
             makeExportJob({ status: ExportJobStatus.ready, file_name: '异步导出.xlsx', row_count: 2500 }),
@@ -306,9 +355,67 @@ describe('ProTable / QueryFilter / FormField / ExportDialog 通用组件底座',
       />,
     )
     await user.click(await screen.findByRole('button', { name: '确认导出' }))
+    expect(await screen.findByText('正在后台生成导出文件，进度将实时推送…')).toBeInTheDocument()
+    expect(getCalls).toBe(0)
+
+    act(() => {
+      sse.emit({
+        type: 'task.updated',
+        tenant_id: '00000000-0000-4000-8000-000000000010',
+        session_version: 2,
+        emitted_at: '2026-12-05T08:00:01Z',
+        data: {
+          task_id: '00000000-0000-4000-8000-000000000901',
+          kind: 'exports.generate',
+          status: TaskStatus.running,
+          state_version: 2,
+          progress_percent: 60,
+          subject_type: 'export_job',
+          subject_id: '00000000-0000-4000-8000-000000000901',
+        },
+      })
+    })
+    expect(await screen.findByText('60%')).toBeInTheDocument()
+    expect(getCalls).toBe(0)
+
+    act(() => {
+      sse.emitResync({
+        type: 'ready',
+        tenant_id: '00000000-0000-4000-8000-000000000010',
+        session_version: 2,
+        emitted_at: '2026-12-05T08:00:02Z',
+        data: {
+          connection_id: 'conn-1',
+          heartbeat_seconds: 15,
+          access_token_expires_at: '2026-12-05T08:15:00Z',
+          policy_version: 1,
+          config_versions: { platform: 1, tenant: 1 },
+        },
+      })
+    })
+    expect(await screen.findByText('导出文件尚未生成完成，正在继续等待…')).toBeInTheDocument()
+    expect(getCalls).toBe(1)
+
+    act(() => {
+      sse.emit({
+        type: 'task.updated',
+        tenant_id: '00000000-0000-4000-8000-000000000010',
+        session_version: 2,
+        emitted_at: '2026-12-05T08:00:03Z',
+        data: {
+          task_id: '00000000-0000-4000-8000-000000000901',
+          kind: 'exports.generate',
+          status: TaskStatus.succeeded,
+          state_version: 3,
+          progress_percent: 100,
+          subject_type: 'export_job',
+          subject_id: '00000000-0000-4000-8000-000000000901',
+        },
+      })
+    })
     expect(await screen.findByText('导出成功，已开始下载')).toBeInTheDocument()
     expect(downloadedFiles).toContain('异步导出.xlsx')
-    expect(pollCalls).toBe(3)
+    expect(getCalls).toBe(2)
     unmountAsync()
 
     // 分支 3：empty -> “无可导出数据”
@@ -370,8 +477,9 @@ describe('ProTable / QueryFilter / FormField / ExportDialog 通用组件底座',
     expect(await screen.findByText('权限已变化，请重新生成')).toBeInTheDocument()
     unmountStale()
 
-    // 关闭弹窗后轮询立即停止
-    let closePollCount = 0
+    // 关闭弹窗后收到 SSE 事件不再触发 getExport
+    const closeSse = createManualSseClient()
+    let closeGetCount = 0
     function CloseStopHarness() {
       const [open, setOpen] = useState(true)
       return (
@@ -380,10 +488,10 @@ describe('ProTable / QueryFilter / FormField / ExportDialog 通用组件底座',
           onClose={() => {
             setOpen(false)
           }}
-          pollIntervalMs={20}
+          sseClient={closeSse}
           createExport={() => Promise.resolve(makeExportJob({ status: ExportJobStatus.running }))}
           getExport={() => {
-            closePollCount += 1
+            closeGetCount += 1
             return Promise.resolve(makeExportJob({ status: ExportJobStatus.running }))
           }}
           downloadExport={() => Promise.resolve({ blob: new Blob([]) })}
@@ -393,12 +501,25 @@ describe('ProTable / QueryFilter / FormField / ExportDialog 通用组件底座',
 
     render(<CloseStopHarness />)
     await user.click(await screen.findByRole('button', { name: '确认导出' }))
-    await waitFor(() => {
-      expect(closePollCount).toBeGreaterThanOrEqual(1)
-    })
+    await screen.findByText('正在后台生成导出文件，进度将实时推送…')
     await user.click(screen.getByRole('button', { name: '取消' }))
-    const countAtClose = closePollCount
-    await new Promise((resolve) => setTimeout(resolve, 70))
-    expect(closePollCount).toBe(countAtClose)
+    act(() => {
+      closeSse.emit({
+        type: 'task.updated',
+        tenant_id: '00000000-0000-4000-8000-000000000010',
+        session_version: 2,
+        emitted_at: '2026-12-05T08:00:05Z',
+        data: {
+          task_id: '00000000-0000-4000-8000-000000000901',
+          kind: 'exports.generate',
+          status: TaskStatus.succeeded,
+          state_version: 4,
+          progress_percent: 100,
+          subject_type: 'export_job',
+          subject_id: '00000000-0000-4000-8000-000000000901',
+        },
+      })
+    })
+    expect(closeGetCount).toBe(0)
   })
 })

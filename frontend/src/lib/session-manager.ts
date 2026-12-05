@@ -37,6 +37,7 @@ import {
   type SessionBroadcastChannel,
   type SessionLockProvider,
 } from '@/lib/session-coordinator'
+import { createSseClient, setDefaultSseClient, type SseBackoffOptions, type SseClient } from '@/lib/sse'
 import {
   createSessionStore,
   sessionStore,
@@ -110,6 +111,8 @@ export interface CreateSessionManagerOptions {
   queryClient?: QueryClient
   contracts?: readonly OperationContract[]
   fetchImpl?: typeof fetch
+  sseFetchImpl?: typeof fetch
+  sseBackoff?: SseBackoffOptions
   allowedOrigin?: string
   lockProvider?: SessionLockProvider
   broadcastChannel?: SessionBroadcastChannel
@@ -129,6 +132,7 @@ export interface SessionManager {
   readonly queryClient: QueryClient
   readonly apiFetch: ApiFetchFn
   readonly apiRuntime: ApiClientRuntime
+  readonly sseClient: SseClient
   initializeSession: () => Promise<CurrentSessionResponse | null>
   refreshAccessToken: (options?: RefreshTokenOptions) => Promise<RefreshedAccessToken>
   syncCurrentSession: () => Promise<CurrentSessionResponse>
@@ -163,6 +167,14 @@ function getKnownServerWorkspace(state: SessionStoreState): TokenSessionMeta | n
     }
   }
   return null
+}
+
+function isSseEligibleSession(session: CurrentSessionResponse | null): boolean {
+  return (
+    session !== null &&
+    !session.password_change_required &&
+    (session.session_type === SessionType.platform || session.session_type === SessionType.tenant)
+  )
 }
 
 export function resolveDefaultRouteForSession(session: CurrentSessionResponse): string {
@@ -244,7 +256,9 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
   let inFlightInit: { epoch: number; promise: Promise<CurrentSessionResponse | null> } | null = null
   let inFlightStaleRecovery: { epoch: number; promise: Promise<void> } | null = null
   let inFlightRefreshSwitch: { localVersion: number; promise: Promise<CurrentSessionResponse> } | null = null
+  let inFlightSseSessionSync: Promise<void> | null = null
   let lastRefreshSwitchLocalVersion: number | null = null
+  let lastReadyLocalVersion: number | null = null
   let autoRefreshPauseCount = 0
 
   function rotateAbortController(): void {
@@ -311,7 +325,9 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     const shouldRedirect = clearOptions?.redirectToLogin ?? true
     const fromRemote = Boolean(clearOptions?.fromRemote)
 
-    // 1. 同一同步步内：中止旧请求、取消并清空旧工作区缓存后，才清空内存凭据并推进本页会话代次
+    // 1. 同一同步步内：中止旧请求、关闭旧 SSE 流、取消并清空旧工作区缓存后，才清空内存凭据并推进本页会话代次
+    sseClient.stop()
+    lastReadyLocalVersion = null
     rotateAbortController()
     const cancelledOldQueries = queryClient.cancelQueries()
     queryClient.clear()
@@ -366,7 +382,9 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       tokenMeta,
     } = switchOptions
 
-    // 1. 同一同步步内：中止旧请求、取消并清空旧工作区缓存后，才暴露新代次与新令牌；订阅者观测到新令牌时旧租户缓存必已不存在
+    // 1. 同一同步步内：中止旧请求、关闭旧 SSE 流、取消并清空旧工作区缓存后，才暴露新代次与新令牌；订阅者观测到新令牌时旧租户缓存必已不存在
+    sseClient.stop()
+    lastReadyLocalVersion = null
     rotateAbortController()
     const cancelledOldQueries = queryClient.cancelQueries()
     queryClient.clear()
@@ -409,6 +427,10 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       store.getState().setInitialized(true)
       store.getState().setLastSyncError(null)
       queryClient.setQueryData(getGetCurrentSessionQueryKey(), response)
+
+      if (isSseEligibleSession(response.data)) {
+        sseClient.start()
+      }
 
       onSessionSyncedFn?.(response.data)
 
@@ -925,6 +947,135 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
 
   runtimeRef = apiRuntime
 
+  async function resyncCurrentSessionFromSse(): Promise<void> {
+    if (inFlightSseSessionSync !== null) {
+      await inFlightSseSessionSync
+      return
+    }
+    if (store.getState().accessToken === null || autoRefreshPauseCount > 0) {
+      return
+    }
+    const task = (async () => {
+      try {
+        const latestSession = await syncCurrentSession()
+        onSessionSyncedFn?.(latestSession)
+      } catch {
+        // 瞬态失败或过时会话响应在 sse/api-client 层处理，不向事件分发器抛未捕获异常
+      }
+    })()
+    inFlightSseSessionSync = task
+    try {
+      await task
+    } finally {
+      if (inFlightSseSessionSync === task) {
+        inFlightSseSessionSync = null
+      }
+    }
+  }
+
+  const sseClient = createSseClient({
+    fetchImpl: options?.sseFetchImpl ?? options?.fetchImpl,
+    allowedOrigin: options?.allowedOrigin,
+    ...options?.sseBackoff,
+    getAccessToken: () => store.getState().accessToken,
+    refreshAccessToken: (refreshOptions) => refreshAccessToken(refreshOptions),
+    getSessionStamp: () => {
+      const state = store.getState()
+      const workspace = getKnownServerWorkspace(state)
+      return {
+        sessionType: workspace?.sessionType ?? null,
+        sessionVersion: workspace?.sessionVersion ?? null,
+        tenantId: workspace?.tenantId ?? null,
+        localVersion: state.sessionVersion,
+      }
+    },
+    onSessionClosed: async (event, originLocalVersion) => {
+      if (store.getState().sessionVersion !== originLocalVersion) {
+        return
+      }
+      if (event.data.reason === 'revoked') {
+        await apiRuntime.onSessionRevoked(
+          new ApiError(401, {
+            code: ErrorCode.AUTH_SESSION_REVOKED,
+            message: DEFAULT_REVOKED_MESSAGE,
+            detail: null,
+          }),
+          originLocalVersion,
+        )
+        return
+      }
+      if (event.data.reason === 'stale') {
+        await apiRuntime.onSessionStale({
+          error: new ApiError(401, {
+            code: ErrorCode.AUTH_SESSION_STALE,
+            message: '会话状态已变更，正在同步最新工作区',
+            detail: null,
+          }),
+          failedToken: store.getState().accessToken,
+          requestSessionVersion: originLocalVersion,
+        })
+        return
+      }
+      await apiRuntime.onTenantUnavailable?.(
+        new ApiError(403, {
+          code: ErrorCode.TENANT_UNAVAILABLE,
+          message: '当前工作区暂不可用，请重新选择工作区',
+          detail: null,
+        }),
+        originLocalVersion,
+      )
+    },
+    onConnectError: async (error, originLocalVersion) => {
+      if (store.getState().sessionVersion !== originLocalVersion) {
+        return
+      }
+      switch (error.code) {
+        case ErrorCode.AUTH_SESSION_REVOKED:
+          await apiRuntime.onSessionRevoked(error, originLocalVersion)
+          break
+        case ErrorCode.AUTH_REQUIRED:
+          await apiRuntime.onAuthRequired(error, originLocalVersion)
+          break
+        case ErrorCode.AUTH_SESSION_STALE:
+          await apiRuntime.onSessionStale({
+            error,
+            failedToken: store.getState().accessToken,
+            requestSessionVersion: originLocalVersion,
+          })
+          break
+        case ErrorCode.PASSWORD_CHANGE_REQUIRED:
+          await apiRuntime.onPasswordChangeRequired(error, originLocalVersion)
+          break
+        case ErrorCode.TENANT_SELECTION_REQUIRED:
+          await apiRuntime.onTenantSelectionRequired(error, originLocalVersion)
+          break
+        case ErrorCode.TENANT_UNAVAILABLE:
+          await apiRuntime.onTenantUnavailable?.(error, originLocalVersion)
+          break
+        case ErrorCode.TENANT_MAINTENANCE:
+          await apiRuntime.onTenantMaintenance?.(error, originLocalVersion)
+          break
+        default:
+          break
+      }
+    },
+  })
+
+  sseClient.subscribe('permissions.changed', () => {
+    void resyncCurrentSessionFromSse()
+  })
+  sseClient.subscribe('config.changed', () => {
+    void resyncCurrentSessionFromSse()
+  })
+  sseClient.subscribeResync(() => {
+    const currentLocalVersion = store.getState().sessionVersion
+    if (lastReadyLocalVersion === currentLocalVersion) {
+      void resyncCurrentSessionFromSse()
+    } else {
+      lastReadyLocalVersion = currentLocalVersion
+    }
+  })
+
   async function initializeSession(): Promise<CurrentSessionResponse | null> {
     // 强校验浏览器必需能力：缺失时在发出任何 /session/refresh 之前立即抛错
     coordinator.ensureConnected()
@@ -955,7 +1106,11 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
         if (store.getState().session !== null) {
           store.getState().setInitialized(true)
           store.getState().setLastSyncError(null)
-          return store.getState().session
+          const existing = store.getState().session
+          if (isSseEligibleSession(existing)) {
+            sseClient.start()
+          }
+          return existing
         }
 
         const current = await syncCurrentSession()
@@ -964,6 +1119,9 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
         }
         store.getState().setInitialized(true)
         store.getState().setLastSyncError(null)
+        if (isSseEligibleSession(current)) {
+          sseClient.start()
+        }
         return current
       } catch (error) {
         if (isStaleSessionResponseError(error) || store.getState().sessionVersion !== startEpoch) {
@@ -1130,6 +1288,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     queryClient,
     apiFetch: scopedApiFetch,
     apiRuntime,
+    sseClient,
     initializeSession,
     refreshAccessToken,
     syncCurrentSession,
@@ -1167,6 +1326,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       return autoRefreshPauseCount > 0
     },
     dispose() {
+      sseClient.stop()
       sessionAbortController.abort()
       coordinator.dispose()
     },
@@ -1179,3 +1339,4 @@ export const sessionManager = createSessionManager({
 })
 
 setDefaultApiRuntime(sessionManager.apiRuntime)
+setDefaultSseClient(sessionManager.sseClient)
