@@ -1052,7 +1052,7 @@ describe('发现 #4：switchSession 同步隔离、即刻广播与 /me 失败可
 })
 
 describe('发现 #5：根路由统一单飞初始化与瞬时故障 Fail-Fast', () => {
-  test('冷开 /：有 Cookie 时恢复会话；无 Cookie 时正常匿名且不跳转；500/网络异常保持 initialized=false 且可重试', async () => {
+  test('冷开 / 与 /login：有 Cookie 时恢复会话并按守卫落点；无 Cookie 时正常匿名（/ 重定向 /login，/login 停留）；500/网络异常保持 initialized=false 且可重试', async () => {
     const platformSession = makeSession()
     let mode: 'authenticated' | 'anonymous' | '500' = 'authenticated'
     let refreshCalls = 0
@@ -1079,7 +1079,7 @@ describe('发现 #5：根路由统一单飞初始化与瞬时故障 Fail-Fast', 
       throw new Error(`Unexpected: ${url.pathname}`)
     }
 
-    // 1) 有 Cookie 冷开 /
+    // 1) 有 Cookie 冷开 /（已是 platform 会话 → 恢复会话并重定向 /platform/admins）
     const managerAuth = createSessionManager({
       tabId: 'root-auth',
       store: createSessionStore(),
@@ -1100,12 +1100,12 @@ describe('发现 #5：根路由统一单飞初始化与瞬时故障 Fail-Fast', 
       expect(await screen.findByText('数据分析后台')).toBeInTheDocument()
       expect(managerAuth.store.getState().initialized).toBe(true)
       expect(managerAuth.store.getState().session).toEqual(platformSession)
-      expect(routerAuth.state.location.pathname).toBe('/')
+      expect(routerAuth.state.location.pathname).toBe('/platform/admins')
     } finally {
       managerAuth.dispose()
     }
 
-    // 2) 无 Cookie 冷开 /
+    // 2) 无 Cookie 冷开 / 与 /login（/ 重定向 /login，/login 正常匿名停留）
     mode = 'anonymous'
     const managerAnon = createSessionManager({
       tabId: 'root-anon',
@@ -1126,9 +1126,33 @@ describe('发现 #5：根路由统一单飞初始化与瞬时故障 Fail-Fast', 
       await routerAnon.load()
       expect(managerAnon.store.getState().initialized).toBe(true)
       expect(managerAnon.store.getState().session).toBeNull()
-      expect(routerAnon.state.location.pathname).toBe('/')
+      expect(routerAnon.state.location.pathname).toBe('/login')
     } finally {
       managerAnon.dispose()
+    }
+
+    const managerAnonLogin = createSessionManager({
+      tabId: 'root-anon-login',
+      store: createSessionStore(),
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: new ControlledAsyncBroadcastBus().createChannel(),
+    })
+    const routerAnonLogin = createAppRouter({
+      queryClient: managerAnonLogin.queryClient,
+      sessionManager: managerAnonLogin,
+      history: createMemoryHistory({ initialEntries: ['/login'] }),
+    })
+
+    try {
+      await routerAnonLogin.load()
+      expect(managerAnonLogin.store.getState().initialized).toBe(true)
+      expect(managerAnonLogin.store.getState().session).toBeNull()
+      expect(routerAnonLogin.state.location.pathname).toBe('/login')
+    } finally {
+      managerAnonLogin.dispose()
     }
 
     // 3) 首次 500 失败不缓存为匿名态，恢复后重试成功

@@ -169,6 +169,7 @@ describe('_platform 路由守卫骨架', () => {
       makeSession({
         session_type: SessionType.pending_tenant,
         password_change_required: false,
+        can_enter_platform: false,
       }),
     )
     try {

@@ -1,5 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
 
+import { guardLandingRoute, WorkspaceLandingPage } from '@/features/session'
+
+function LandingRoutePage() {
+  const { session, sessionManager } = Route.useRouteContext()
+  return <WorkspaceLandingPage session={session} sessionManager={sessionManager} />
+}
+
 export const Route = createFileRoute('/_public/')({
-  component: () => <main className="min-h-screen bg-background p-6 text-foreground">数据分析后台</main>,
+  beforeLoad: async ({ context }) => guardLandingRoute(context.sessionManager),
+  component: LandingRoutePage,
 })

@@ -12,6 +12,8 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as PlatformRouteRouteImport } from './routes/_platform/route'
 import { Route as PublicRouteRouteImport } from './routes/_public/route'
 import { Route as PublicIndexRouteImport } from './routes/_public/index'
+import { Route as PublicChangePasswordRouteImport } from './routes/_public/change-password'
+import { Route as PublicLoginRouteImport } from './routes/_public/login'
 import { Route as PlatformPlatformIndexRouteImport } from './routes/_platform/platform/index'
 import { Route as PlatformPlatformAdminsRouteImport } from './routes/_platform/platform/admins'
 
@@ -28,6 +30,16 @@ const PublicIndexRoute = PublicIndexRouteImport.update({
   path: '/',
   getParentRoute: () => PublicRouteRoute,
 } as any)
+const PublicChangePasswordRoute = PublicChangePasswordRouteImport.update({
+  id: '/change-password',
+  path: '/change-password',
+  getParentRoute: () => PublicRouteRoute,
+} as any)
+const PublicLoginRoute = PublicLoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => PublicRouteRoute,
+} as any)
 const PlatformPlatformIndexRoute = PlatformPlatformIndexRouteImport.update({
   id: '/platform/',
   path: '/platform/',
@@ -41,11 +53,15 @@ const PlatformPlatformAdminsRoute = PlatformPlatformAdminsRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof PublicIndexRoute
+  '/change-password': typeof PublicChangePasswordRoute
+  '/login': typeof PublicLoginRoute
   '/platform/admins': typeof PlatformPlatformAdminsRoute
   '/platform/': typeof PlatformPlatformIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof PublicIndexRoute
+  '/change-password': typeof PublicChangePasswordRoute
+  '/login': typeof PublicLoginRoute
   '/platform/admins': typeof PlatformPlatformAdminsRoute
   '/platform': typeof PlatformPlatformIndexRoute
 }
@@ -53,19 +69,24 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_platform': typeof PlatformRouteRouteWithChildren
   '/_public': typeof PublicRouteRouteWithChildren
+  '/_public/change-password': typeof PublicChangePasswordRoute
+  '/_public/login': typeof PublicLoginRoute
   '/_public/': typeof PublicIndexRoute
   '/_platform/platform/admins': typeof PlatformPlatformAdminsRoute
   '/_platform/platform/': typeof PlatformPlatformIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/platform/admins' | '/platform/'
+  fullPaths:
+    '/' | '/change-password' | '/login' | '/platform/admins' | '/platform/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/platform/admins' | '/platform'
+  to: '/' | '/change-password' | '/login' | '/platform/admins' | '/platform'
   id:
     | '__root__'
     | '/_platform'
     | '/_public'
+    | '/_public/change-password'
+    | '/_public/login'
     | '/_public/'
     | '/_platform/platform/admins'
     | '/_platform/platform/'
@@ -97,6 +118,20 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof PublicIndexRouteImport
+      parentRoute: typeof PublicRouteRoute
+    }
+    '/_public/change-password': {
+      id: '/_public/change-password'
+      path: '/change-password'
+      fullPath: '/change-password'
+      preLoaderRoute: typeof PublicChangePasswordRouteImport
+      parentRoute: typeof PublicRouteRoute
+    }
+    '/_public/login': {
+      id: '/_public/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof PublicLoginRouteImport
       parentRoute: typeof PublicRouteRoute
     }
     '/_platform/platform/': {
@@ -131,10 +166,14 @@ const PlatformRouteRouteWithChildren = PlatformRouteRoute._addFileChildren(
 )
 
 interface PublicRouteRouteChildren {
+  PublicChangePasswordRoute: typeof PublicChangePasswordRoute
+  PublicLoginRoute: typeof PublicLoginRoute
   PublicIndexRoute: typeof PublicIndexRoute
 }
 
 const PublicRouteRouteChildren: PublicRouteRouteChildren = {
+  PublicChangePasswordRoute: PublicChangePasswordRoute,
+  PublicLoginRoute: PublicLoginRoute,
   PublicIndexRoute: PublicIndexRoute,
 }
 
