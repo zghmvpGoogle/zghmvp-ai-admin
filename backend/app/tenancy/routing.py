@@ -19,8 +19,8 @@ from app.core.config_registry import (
     DEFAULT_TENANT_POOL_SIZE,
     TENANT_POOL_MAX_OVERFLOW_KEY,
     TENANT_POOL_SIZE_KEY,
-    get_config_value,
 )
+from app.core.config_store import get_config_value
 from app.core.errors import AppError, ErrorCode
 from app.db.platform.tenants import Tenant
 from app.tenancy.naming import (
@@ -251,8 +251,14 @@ class TenantEnginePool:
             if entry is not None:
                 await self._evict_entry_locked(state, tenant_id, entry)
 
-            pool_size = int(get_config_value(TENANT_POOL_SIZE_KEY))
-            max_overflow = int(get_config_value(TENANT_POOL_MAX_OVERFLOW_KEY))
+            raw_pool_size = get_config_value(TENANT_POOL_SIZE_KEY)
+            raw_max_overflow = get_config_value(TENANT_POOL_MAX_OVERFLOW_KEY)
+            if not isinstance(raw_pool_size, int) or isinstance(raw_pool_size, bool):
+                raise TypeError(f"配置项 {TENANT_POOL_SIZE_KEY} 必须为整数")
+            if not isinstance(raw_max_overflow, int) or isinstance(raw_max_overflow, bool):
+                raise TypeError(f"配置项 {TENANT_POOL_MAX_OVERFLOW_KEY} 必须为整数")
+            pool_size = raw_pool_size
+            max_overflow = raw_max_overflow
             engine = self._engine_factory(target_url, pool_size, max_overflow)
             session_factory = async_sessionmaker(engine, expire_on_commit=False, close_resets_only=False)
             new_entry = _TenantEngineEntry(

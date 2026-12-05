@@ -26,6 +26,12 @@ _SAFE_EXTRA_FIELDS: tuple[str, ...] = (
     "status",
     "attempts",
     "failure_reason",
+    "config_key",
+    "config_scope",
+    "config_version",
+    "channel",
+    "instance_id",
+    "error_type",
 )
 
 

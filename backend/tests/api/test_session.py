@@ -30,6 +30,8 @@ from app.auth.permissions import (
     PLATFORM_PLAN_READ,
     PLATFORM_PLAN_UPDATE,
     PLATFORM_PLAN_UPDATE_STATUS,
+    PLATFORM_SETTING_READ,
+    PLATFORM_SETTING_UPDATE,
     PLATFORM_TENANT_ABANDON,
     PLATFORM_TENANT_CREATE,
     PLATFORM_TENANT_READ,
@@ -396,6 +398,7 @@ def test_get_current_session_returns_full_fields_and_reflects_platform_admin_sta
         "employee": None,
         "menus": [],
         "permissions": [],
+        "display": None,
     }
 
     # 禁用平台管理员身份后（账号本身仍正常），can_enter_platform 实时变为 False
@@ -1328,6 +1331,7 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
             "employee": None,
             "menus": [],
             "permissions": [],
+            "display": None,
         }
 
         # 校验数据库：password_changed_at 已记录，会话 B 撤销原因为 password_changed
@@ -1417,6 +1421,11 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
                     "title": "租户管理",
                     "path": "/platform/tenants",
                 },
+                {
+                    "key": "platform.settings",
+                    "title": "系统参数",
+                    "path": "/platform/settings",
+                },
             ],
             "permissions": sorted(
                 [
@@ -1428,6 +1437,8 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
                     PLATFORM_PLAN_CREATE,
                     PLATFORM_PLAN_UPDATE,
                     PLATFORM_PLAN_UPDATE_STATUS,
+                    PLATFORM_SETTING_READ,
+                    PLATFORM_SETTING_UPDATE,
                     PLATFORM_TENANT_READ,
                     PLATFORM_TENANT_CREATE,
                     PLATFORM_TENANT_RETRY_PROVISIONING,
@@ -1437,6 +1448,12 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
                     PLATFORM_TENANT_UPDATE_EXPIRY,
                 ]
             ),
+            "display": {
+                "watermark": {
+                    "enabled": True,
+                    "text": f"{created.display_name} {created.username}",
+                }
+            },
         }
 
     # 7) 审计表全量断言：两条动作齐全、字段合规，且全表不含任何密码或令牌明文
@@ -2755,7 +2772,7 @@ def test_refresh_session_rotates_token_preserves_last_login_and_tracks_platform_
         assert me_platform.status_code == 200
         assert me_platform.json()["session_type"] == "platform"
         assert me_platform.json()["session_version"] == 3
-        assert len(me_platform.json()["permissions"]) == 15
+        assert len(me_platform.json()["permissions"]) == 17
 
         db_sess_2, db_acc_2 = _run_db(platform_db_url, _inspect_db)
         assert db_sess_2 is not None

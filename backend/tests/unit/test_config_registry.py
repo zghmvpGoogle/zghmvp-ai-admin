@@ -10,7 +10,8 @@ from app.auth.policy_cache import (
     get_policy_calibration_interval_seconds,
 )
 from app.core.config_registry import (
-    CONFIG_REGISTRY,
+    CONFIG_CALIBRATION_INTERVAL_SECONDS_KEY,
+    DEFAULT_CONFIG_CALIBRATION_INTERVAL_SECONDS,
     DEFAULT_EXPORT_ASYNC_MAX_ROWS,
     DEFAULT_EXPORT_FILE_RETENTION_DAYS,
     DEFAULT_EXPORT_SYNC_MAX_ROWS,
@@ -24,6 +25,8 @@ from app.core.config_registry import (
     DEFAULT_TENANT_POOL_MAX_OVERFLOW,
     DEFAULT_TENANT_POOL_SIZE,
     DEFAULT_USERS_TRANSFER_REVOKE_OLD_ROLES,
+    DEFAULT_WATERMARK_ENABLED,
+    DEFAULT_WATERMARK_TEMPLATE,
     EXPORT_ASYNC_MAX_ROWS_KEY,
     EXPORT_FILE_RETENTION_DAYS_KEY,
     EXPORT_SYNC_MAX_ROWS_KEY,
@@ -45,11 +48,10 @@ from app.core.config_registry import (
     MIN_OUTBOX_RELAY_BATCH_SIZE,
     MIN_OUTBOX_RELAY_INTERVAL_SECONDS,
     MIN_POLICY_CALIBRATION_INTERVAL_SECONDS,
+    MONITORING_SERVER_DSN_KEY,
     OUTBOX_RELAY_BATCH_SIZE_KEY,
     OUTBOX_RELAY_INTERVAL_SECONDS_KEY,
     PAGE_SIZE_MAX_KEY,
-    PASSWORD_FORBID_SAME_AS_CURRENT_KEY,
-    PASSWORD_FORBID_USERNAME_KEY,
     PASSWORD_MAX_LENGTH_KEY,
     PASSWORD_MIN_CHAR_CLASSES_KEY,
     PASSWORD_MIN_LENGTH_KEY,
@@ -60,263 +62,150 @@ from app.core.config_registry import (
     TENANT_POOL_MAX_OVERFLOW_KEY,
     TENANT_POOL_SIZE_KEY,
     USERS_TRANSFER_REVOKE_OLD_ROLES_KEY,
+    WATERMARK_ENABLED_KEY,
+    WATERMARK_TEMPLATE_KEY,
     WORKER_CONCURRENCY_KEY,
+    ConfigCategory,
     ConfigDeclaration,
+    ConfigEffect,
     ConfigRegistry,
     ConfigRegistryError,
     ConfigValueType,
     StricterDirection,
     UnknownConfigError,
     get_config_declaration,
-    get_config_value,
+    list_config_categories,
+    list_config_cross_rules,
     list_config_declarations,
+    validate_watermark_template,
 )
+from app.core.config_store import get_config_value
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+def test_s4_complete_25_declarations_and_categories_and_cross_rules() -> None:
+    declarations = list_config_declarations()
+    assert len(declarations) == 25
+    assert len(list_config_categories()) == 8
+    assert len(list_config_cross_rules()) == 4
+
+    # 全站强制开启的两项密码不变量已移出配置声明（#94 工程决定 4）
+    names = {item.name for item in declarations}
+    assert "security.password_forbid_username" not in names
+    assert "security.password_forbid_same_as_current" not in names
 
 
 def test_page_size_max_is_registered_as_site_wide_limit() -> None:
     decl = get_config_declaration(PAGE_SIZE_MAX_KEY)
     assert decl.name == "pagination.page_size_max"
-    assert decl.description
+    assert decl.title == "列表每页上限"
+    assert decl.category is ConfigCategory.PAGINATION
     assert decl.value_type is ConfigValueType.INT
     assert decl.default == 100
+    assert (decl.minimum, decl.maximum) == (20, 500)
     assert decl.allow_tenant_override is False
-    assert decl.sensitive is False
     assert decl.stricter_direction is StricterDirection.NONE
+    assert decl.effect is ConfigEffect.IMMEDIATE
     assert get_config_value(PAGE_SIZE_MAX_KEY) == 100
-    assert decl in list_config_declarations()
-    assert CONFIG_REGISTRY.get_value(PAGE_SIZE_MAX_KEY) == 100
 
 
-def test_password_policy_configs_are_registered_with_q7_defaults_and_stricter_directions() -> None:
+def test_password_and_login_configs_are_platform_only() -> None:
     expected = {
-        PASSWORD_MIN_LENGTH_KEY: (ConfigValueType.INT, 10, True, False, StricterDirection.HIGHER),
-        PASSWORD_MAX_LENGTH_KEY: (ConfigValueType.INT, 128, False, False, StricterDirection.NONE),
-        PASSWORD_MIN_CHAR_CLASSES_KEY: (ConfigValueType.INT, 3, True, False, StricterDirection.HIGHER),
-        PASSWORD_FORBID_USERNAME_KEY: (ConfigValueType.BOOL, True, False, False, StricterDirection.NONE),
-        PASSWORD_FORBID_SAME_AS_CURRENT_KEY: (ConfigValueType.BOOL, True, False, False, StricterDirection.NONE),
+        PASSWORD_MIN_LENGTH_KEY: (10, 8, 64),
+        PASSWORD_MAX_LENGTH_KEY: (128, 64, 256),
+        PASSWORD_MIN_CHAR_CLASSES_KEY: (3, 2, 4),
+        LOGIN_MAX_FAILURES_KEY: (DEFAULT_LOGIN_MAX_FAILURES, 3, 10),
+        LOGIN_FAILURE_WINDOW_SECONDS_KEY: (DEFAULT_LOGIN_FAILURE_WINDOW_SECONDS, 300, 3600),
+        LOGIN_LOCKOUT_SECONDS_KEY: (DEFAULT_LOGIN_LOCKOUT_SECONDS, 300, 86400),
     }
-    registered_names = {item.name for item in list_config_declarations()}
-    for key, (val_type, default, allow_override, sensitive, direction) in expected.items():
+    for key, (default_val, min_val, max_val) in expected.items():
         decl = get_config_declaration(key)
-        assert decl.description
-        assert decl.value_type is val_type
-        assert decl.default == default
-        assert decl.allow_tenant_override is allow_override
-        assert decl.sensitive is sensitive
-        assert decl.stricter_direction is direction
-        assert get_config_value(key) == default
-        assert key in registered_names
-
-
-def test_login_lockout_configs_are_registered_with_q7_defaults_and_stricter_directions() -> None:
-    expected = {
-        LOGIN_MAX_FAILURES_KEY: (
-            "security.login_max_failures",
-            DEFAULT_LOGIN_MAX_FAILURES,
-            5,
-            StricterDirection.LOWER,
-        ),
-        LOGIN_FAILURE_WINDOW_SECONDS_KEY: (
-            "security.login_failure_window_seconds",
-            DEFAULT_LOGIN_FAILURE_WINDOW_SECONDS,
-            900,
-            StricterDirection.HIGHER,
-        ),
-        LOGIN_LOCKOUT_SECONDS_KEY: (
-            "security.login_lockout_seconds",
-            DEFAULT_LOGIN_LOCKOUT_SECONDS,
-            900,
-            StricterDirection.HIGHER,
-        ),
-    }
-    registered_names = {item.name for item in list_config_declarations()}
-    for key, (expected_name, default_const, expected_val, expected_direction) in expected.items():
-        assert key == expected_name
-        decl = get_config_declaration(key)
-        assert decl.description
+        assert decl.category is ConfigCategory.SECURITY
         assert decl.value_type is ConfigValueType.INT
-        assert decl.default == default_const == expected_val
-        assert decl.allow_tenant_override is True
-        assert decl.sensitive is False
-        assert decl.stricter_direction is expected_direction
-        assert get_config_value(key) == expected_val
-        assert key in registered_names
+        assert decl.default == default_val
+        assert (decl.minimum, decl.maximum) == (min_val, max_val)
+        assert decl.allow_tenant_override is False
+        assert decl.stricter_direction is StricterDirection.NONE
+        assert get_config_value(key) == default_val
 
 
-def test_session_timeout_configs_are_registered_with_q7_defaults_and_lower_stricter_direction() -> None:
-    expected = {
-        SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY: ("session.access_token_ttl_seconds", 900),
-        SESSION_IDLE_TIMEOUT_SECONDS_KEY: ("session.idle_timeout_seconds", 28800),
-        SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY: ("session.absolute_timeout_seconds", 604800),
-    }
-    registered_names = {item.name for item in list_config_declarations()}
-    for key, (expected_name, expected_default) in expected.items():
-        assert key == expected_name
+def test_session_and_export_and_display_and_monitoring_configs() -> None:
+    for key, expected_default in (
+        (SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY, 900),
+        (SESSION_IDLE_TIMEOUT_SECONDS_KEY, 28800),
+        (SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY, 604800),
+        (EXPORT_SYNC_MAX_ROWS_KEY, DEFAULT_EXPORT_SYNC_MAX_ROWS),
+        (EXPORT_ASYNC_MAX_ROWS_KEY, DEFAULT_EXPORT_ASYNC_MAX_ROWS),
+        (EXPORT_FILE_RETENTION_DAYS_KEY, DEFAULT_EXPORT_FILE_RETENTION_DAYS),
+    ):
         decl = get_config_declaration(key)
-        assert decl.description
         assert decl.value_type is ConfigValueType.INT
         assert decl.default == expected_default
         assert decl.allow_tenant_override is True
-        assert decl.sensitive is False
         assert decl.stricter_direction is StricterDirection.LOWER
         assert get_config_value(key) == expected_default
-        assert key in registered_names
+
+    assert (MIN_EXPORT_SYNC_MAX_ROWS, MAX_EXPORT_SYNC_MAX_ROWS) == (100, 5000)
+    assert (MIN_EXPORT_ASYNC_MAX_ROWS, MAX_EXPORT_ASYNC_MAX_ROWS) == (5000, 200000)
+    assert (MIN_EXPORT_FILE_RETENTION_DAYS, MAX_EXPORT_FILE_RETENTION_DAYS) == (1, 30)
+
+    transfer_decl = get_config_declaration(USERS_TRANSFER_REVOKE_OLD_ROLES_KEY)
+    assert transfer_decl.value_type is ConfigValueType.BOOL
+    assert transfer_decl.default is DEFAULT_USERS_TRANSFER_REVOKE_OLD_ROLES is True
+    assert transfer_decl.allow_tenant_override is True
+    assert transfer_decl.stricter_direction is StricterDirection.NONE
+
+    wm_enabled = get_config_declaration(WATERMARK_ENABLED_KEY)
+    assert wm_enabled.value_type is ConfigValueType.BOOL
+    assert wm_enabled.default is DEFAULT_WATERMARK_ENABLED is True
+    assert wm_enabled.allow_tenant_override is True
+    assert wm_enabled.stricter_direction is StricterDirection.HIGHER
+
+    wm_tpl = get_config_declaration(WATERMARK_TEMPLATE_KEY)
+    assert wm_tpl.value_type is ConfigValueType.STR
+    assert wm_tpl.default == DEFAULT_WATERMARK_TEMPLATE == "{display_name} {username}"
+    assert wm_tpl.allow_tenant_override is True
+    assert wm_tpl.stricter_direction is StricterDirection.NONE
+
+    dsn_decl = get_config_declaration(MONITORING_SERVER_DSN_KEY)
+    assert dsn_decl.value_type is ConfigValueType.SECRET
+    assert dsn_decl.default is None
+    assert dsn_decl.allow_tenant_override is False
+    assert get_config_value(MONITORING_SERVER_DSN_KEY) is None
+
+    cal_decl = get_config_declaration(CONFIG_CALIBRATION_INTERVAL_SECONDS_KEY)
+    assert cal_decl.default == DEFAULT_CONFIG_CALIBRATION_INTERVAL_SECONDS == 30
+    assert (cal_decl.minimum, cal_decl.maximum) == (5, 300)
 
 
-def test_tenancy_pool_configs_registered_directly_without_importing_tenancy() -> None:
-    expected = {
-        TENANT_POOL_SIZE_KEY: (ConfigValueType.INT, DEFAULT_TENANT_POOL_SIZE, 3),
-        TENANT_POOL_MAX_OVERFLOW_KEY: (ConfigValueType.INT, DEFAULT_TENANT_POOL_MAX_OVERFLOW, 2),
-    }
-    registered_names = {item.name for item in list_config_declarations()}
-    for key, (val_type, default_const, expected_val) in expected.items():
-        decl = get_config_declaration(key)
-        assert decl.description
-        assert decl.value_type is val_type
-        assert decl.default == default_const == expected_val
-        assert decl.allow_tenant_override is False
-        assert decl.sensitive is False
-        assert decl.stricter_direction is StricterDirection.NONE
-        assert get_config_value(key) == expected_val
-        assert key in registered_names
-
-    # 在全新进程中仅导入 config_registry（不导入 app.tenancy），即可直接读取这两项配置声明
-    probe = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            (
-                "import sys; "
-                "from app.core.config_registry import get_config_value, "
-                "TENANT_POOL_SIZE_KEY, TENANT_POOL_MAX_OVERFLOW_KEY; "
-                "assert 'app.tenancy' not in sys.modules; "
-                "assert get_config_value(TENANT_POOL_SIZE_KEY) == 3; "
-                "assert get_config_value(TENANT_POOL_MAX_OVERFLOW_KEY) == 2"
-            ),
-        ],
-        cwd=BACKEND_DIR,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert probe.returncode == 0, probe.stderr
-
-
-def test_worker_concurrency_is_registered_as_site_wide_default() -> None:
-    decl = get_config_declaration(WORKER_CONCURRENCY_KEY)
-    assert decl.name == "tasks.worker_concurrency"
-    assert decl.description
-    assert decl.value_type is ConfigValueType.INT
-    assert decl.default == 4
-    assert decl.allow_tenant_override is False
-    assert decl.sensitive is False
-    assert decl.stricter_direction is StricterDirection.NONE
-    assert get_config_value(WORKER_CONCURRENCY_KEY) == 4
-    assert decl in list_config_declarations()
-
-
-def test_outbox_relay_configs_registered_directly_without_importing_tasks() -> None:
+def test_tenancy_and_tasks_and_auth_configs_isolated_imports(monkeypatch: pytest.MonkeyPatch) -> None:
     assert (MIN_OUTBOX_RELAY_INTERVAL_SECONDS, MAX_OUTBOX_RELAY_INTERVAL_SECONDS) == (1, 60)
     assert (MIN_OUTBOX_RELAY_BATCH_SIZE, MAX_OUTBOX_RELAY_BATCH_SIZE) == (10, 1000)
-
-    expected = {
-        OUTBOX_RELAY_INTERVAL_SECONDS_KEY: (
-            "tasks.outbox_relay_interval_seconds",
-            DEFAULT_OUTBOX_RELAY_INTERVAL_SECONDS,
-            5,
-        ),
-        OUTBOX_RELAY_BATCH_SIZE_KEY: (
-            "tasks.outbox_relay_batch_size",
-            DEFAULT_OUTBOX_RELAY_BATCH_SIZE,
-            100,
-        ),
-    }
-    registered_names = {item.name for item in list_config_declarations()}
-    for key, (expected_name, default_const, expected_val) in expected.items():
-        assert key == expected_name
-        decl = get_config_declaration(key)
-        assert decl.description
-        assert decl.value_type is ConfigValueType.INT
-        assert decl.default == default_const == expected_val
-        assert decl.allow_tenant_override is False
-        assert decl.sensitive is False
-        assert decl.stricter_direction is StricterDirection.NONE
-        assert get_config_value(key) == expected_val
-        assert key in registered_names
-
-    # 全新进程仅导入 config_registry（不导入 app.tasks），即可直接读取两项发件箱转交配置声明
-    probe = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            (
-                "import sys; "
-                "from app.core.config_registry import get_config_value, "
-                "OUTBOX_RELAY_INTERVAL_SECONDS_KEY, OUTBOX_RELAY_BATCH_SIZE_KEY; "
-                "assert 'app.tasks' not in sys.modules; "
-                "assert get_config_value(OUTBOX_RELAY_INTERVAL_SECONDS_KEY) == 5; "
-                "assert get_config_value(OUTBOX_RELAY_BATCH_SIZE_KEY) == 100"
-            ),
-        ],
-        cwd=BACKEND_DIR,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert probe.returncode == 0, probe.stderr
-
-
-def test_auth_policy_cache_and_calibration_configs_and_range_getters(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
     assert (MIN_GRANTS_CACHE_MAX_ENTRIES, MAX_GRANTS_CACHE_MAX_ENTRIES) == (100, 100000)
     assert (MIN_POLICY_CALIBRATION_INTERVAL_SECONDS, MAX_POLICY_CALIBRATION_INTERVAL_SECONDS) == (5, 300)
 
-    expected = {
-        GRANTS_CACHE_MAX_ENTRIES_KEY: (
-            "auth.grants_cache_max_entries",
-            DEFAULT_GRANTS_CACHE_MAX_ENTRIES,
-            5000,
-            (
-                "有效授权进程内缓存条目上限（按租户、员工与策略版本计，超出按最近最少使用淘汰；"
-                "允许范围 100–100000，平台级，不允许租户覆盖）"
-            ),
-        ),
-        POLICY_CALIBRATION_INTERVAL_SECONDS_KEY: (
-            "auth.policy_calibration_interval_seconds",
-            DEFAULT_POLICY_CALIBRATION_INTERVAL_SECONDS,
-            30,
-            (
-                "授权策略版本周期校准间隔（秒，兜住租户库已提交但变更通知未发出的情况；"
-                "允许范围 5–300，平台级，不允许租户覆盖）"
-            ),
-        ),
-    }
-    registered_names = {item.name for item in list_config_declarations()}
-    for key, (expected_name, default_const, expected_val, expected_desc) in expected.items():
-        assert key == expected_name
-        decl = get_config_declaration(key)
-        assert decl.description == expected_desc
-        assert decl.value_type is ConfigValueType.INT
-        assert decl.default == default_const == expected_val
-        assert decl.allow_tenant_override is False
-        assert decl.sensitive is False
-        assert decl.stricter_direction is StricterDirection.NONE
-        assert get_config_value(key) == expected_val
-        assert key in registered_names
+    assert get_config_declaration(TENANT_POOL_SIZE_KEY).effect is ConfigEffect.NEXT_POOL
+    assert get_config_declaration(TENANT_POOL_MAX_OVERFLOW_KEY).effect is ConfigEffect.NEXT_POOL
+    assert get_config_declaration(WORKER_CONCURRENCY_KEY).effect is ConfigEffect.WORKER_RESTART
+    assert get_config_value(TENANT_POOL_SIZE_KEY) == DEFAULT_TENANT_POOL_SIZE == 3
+    assert get_config_value(TENANT_POOL_MAX_OVERFLOW_KEY) == DEFAULT_TENANT_POOL_MAX_OVERFLOW == 2
+    assert get_config_value(WORKER_CONCURRENCY_KEY) == 4
+    assert get_config_value(OUTBOX_RELAY_INTERVAL_SECONDS_KEY) == DEFAULT_OUTBOX_RELAY_INTERVAL_SECONDS == 5
+    assert get_config_value(OUTBOX_RELAY_BATCH_SIZE_KEY) == DEFAULT_OUTBOX_RELAY_BATCH_SIZE == 100
+    assert get_config_value(GRANTS_CACHE_MAX_ENTRIES_KEY) == DEFAULT_GRANTS_CACHE_MAX_ENTRIES == 5000
+    assert (
+        get_config_value(POLICY_CALIBRATION_INTERVAL_SECONDS_KEY) == DEFAULT_POLICY_CALIBRATION_INTERVAL_SECONDS == 30
+    )
 
     assert get_grants_cache_max_entries() == 5000
     assert get_policy_calibration_interval_seconds() == 30
 
-    # 边界合法值放行，越界、布尔值与字符串直接抛出 ValueError
     import app.auth.policy_cache as auth_policy_cache
 
     for valid_max in (100, 5000, 100000):
         monkeypatch.setattr(auth_policy_cache, "get_config_value", lambda _k, v=valid_max: v)
         assert get_grants_cache_max_entries() == valid_max
-
     for invalid_max in (99, 100001, 0, -1, True, False, "5000"):
         monkeypatch.setattr(auth_policy_cache, "get_config_value", lambda _k, v=invalid_max: v)
         with pytest.raises(ValueError, match="配置项 auth\\.grants_cache_max_entries 必须为 100–100000 之间的整数"):
@@ -325,7 +214,6 @@ def test_auth_policy_cache_and_calibration_configs_and_range_getters(
     for valid_interval in (5, 30, 300):
         monkeypatch.setattr(auth_policy_cache, "get_config_value", lambda _k, v=valid_interval: v)
         assert get_policy_calibration_interval_seconds() == valid_interval
-
     for invalid_interval in (4, 301, 0, -5, True, False, "30"):
         monkeypatch.setattr(auth_policy_cache, "get_config_value", lambda _k, v=invalid_interval: v)
         with pytest.raises(
@@ -334,18 +222,21 @@ def test_auth_policy_cache_and_calibration_configs_and_range_getters(
         ):
             get_policy_calibration_interval_seconds()
 
-    # 全新进程仅导入 config_registry（不导入 app.auth），即可直接读取两项授权缓存配置声明
+    # 独立进程仅导入 config_registry，不触发业务或底座 I/O 模块导入
     probe = subprocess.run(
         [
             sys.executable,
             "-c",
             (
                 "import sys; "
-                "from app.core.config_registry import get_config_value, "
-                "GRANTS_CACHE_MAX_ENTRIES_KEY, POLICY_CALIBRATION_INTERVAL_SECONDS_KEY; "
+                "from app.core.config_registry import get_config_declaration, "
+                "TENANT_POOL_SIZE_KEY, OUTBOX_RELAY_INTERVAL_SECONDS_KEY, GRANTS_CACHE_MAX_ENTRIES_KEY; "
+                "assert 'app.tenancy' not in sys.modules; "
+                "assert 'app.tasks' not in sys.modules; "
                 "assert 'app.auth' not in sys.modules; "
-                "assert get_config_value(GRANTS_CACHE_MAX_ENTRIES_KEY) == 5000; "
-                "assert get_config_value(POLICY_CALIBRATION_INTERVAL_SECONDS_KEY) == 30"
+                "assert get_config_declaration(TENANT_POOL_SIZE_KEY).default == 3; "
+                "assert get_config_declaration(OUTBOX_RELAY_INTERVAL_SECONDS_KEY).default == 5; "
+                "assert get_config_declaration(GRANTS_CACHE_MAX_ENTRIES_KEY).default == 5000"
             ),
         ],
         cwd=BACKEND_DIR,
@@ -356,43 +247,12 @@ def test_auth_policy_cache_and_calibration_configs_and_range_getters(
     assert probe.returncode == 0, probe.stderr
 
 
-def test_users_transfer_revoke_old_roles_config_is_registered_with_tenant_override() -> None:
-    assert USERS_TRANSFER_REVOKE_OLD_ROLES_KEY == "users.transfer_revoke_old_roles"
-    assert DEFAULT_USERS_TRANSFER_REVOKE_OLD_ROLES is True
-    decl = get_config_declaration(USERS_TRANSFER_REVOKE_OLD_ROLES_KEY)
-    assert decl.name == "users.transfer_revoke_old_roles"
-    assert decl.description == "员工调岗时是否默认回收原主部门域上的角色分配"
-    assert decl.value_type is ConfigValueType.BOOL
-    assert decl.default is True
-    assert decl.allow_tenant_override is True
-    assert decl.sensitive is False
-    assert decl.stricter_direction is StricterDirection.NONE
-    assert get_config_value(USERS_TRANSFER_REVOKE_OLD_ROLES_KEY) is True
-    assert decl in list_config_declarations()
-
-
-def test_export_configs_are_registered_with_defaults_ranges_and_lower_stricter_direction() -> None:
-    assert (MIN_EXPORT_SYNC_MAX_ROWS, MAX_EXPORT_SYNC_MAX_ROWS) == (100, 5000)
-    assert (MIN_EXPORT_ASYNC_MAX_ROWS, MAX_EXPORT_ASYNC_MAX_ROWS) == (5000, 200000)
-    assert (MIN_EXPORT_FILE_RETENTION_DAYS, MAX_EXPORT_FILE_RETENTION_DAYS) == (1, 30)
-
-    expected = {
-        EXPORT_SYNC_MAX_ROWS_KEY: ("export.sync_max_rows", DEFAULT_EXPORT_SYNC_MAX_ROWS, 2000),
-        EXPORT_ASYNC_MAX_ROWS_KEY: ("export.async_max_rows", DEFAULT_EXPORT_ASYNC_MAX_ROWS, 100000),
-        EXPORT_FILE_RETENTION_DAYS_KEY: ("export.file_retention_days", DEFAULT_EXPORT_FILE_RETENTION_DAYS, 7),
-    }
-    registered_names = {item.name for item in list_config_declarations()}
-    for key, (expected_name, default_const, expected_val) in expected.items():
-        assert key == expected_name
-        decl = get_config_declaration(key)
-        assert decl.description
-        assert decl.value_type is ConfigValueType.INT
-        assert decl.default == default_const == expected_val
-        assert decl.allow_tenant_override is True
-        assert decl.sensitive is False
-        assert decl.stricter_direction is StricterDirection.LOWER
-        assert get_config_value(key) == expected_val
-        assert key in registered_names
+def test_watermark_template_validator() -> None:
+    assert validate_watermark_template("{display_name} {username}") is None
+    assert validate_watermark_template("{username}-{employee_no}@{tenant_name}") is None
+    assert validate_watermark_template("{employee_no} {tenant_name}") is not None  # 缺 display_name / username
+    assert validate_watermark_template("{display_name} {evil_var}") is not None  # 未允许占位符
+    assert validate_watermark_template("{display_name} {unclosed") is not None  # 孤立花括号
 
 
 def test_reading_unregistered_config_raises_fail_fast() -> None:
@@ -402,41 +262,106 @@ def test_reading_unregistered_config_raises_fail_fast() -> None:
         get_config_value("nonexistent.setting")
 
 
-def test_registry_allows_only_immutable_scalars_and_rejects_invalid_entries() -> None:
-    assert set(ConfigValueType) == {ConfigValueType.INT, ConfigValueType.BOOL, ConfigValueType.STR}
+def test_registry_self_checks_enforce_s4_invariants() -> None:
+    assert set(ConfigValueType) == {
+        ConfigValueType.INT,
+        ConfigValueType.BOOL,
+        ConfigValueType.STR,
+        ConfigValueType.SECRET,
+    }
 
     registry = ConfigRegistry()
     sample = ConfigDeclaration(
-        name="security.max_attempts",
-        description="连续登录失败锁定阈值",
+        name="session.sample_timeout",
+        title="样例超时",
+        description="样例超时说明",
+        category=ConfigCategory.SESSION,
         value_type=ConfigValueType.INT,
-        default=5,
+        default=600,
         allow_tenant_override=True,
-        sensitive=False,
         stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        minimum=60,
+        maximum=3600,
     )
     registered = registry.register(sample)
 
     with pytest.raises(ConfigRegistryError, match="已登记"):
         registry.register(sample)
 
-    # bool 是 int 的子类，登记表必须拒绝把 bool 当成 INT 默认值
-    with pytest.raises(ConfigRegistryError, match="类型不匹配"):
+    # 安全类允许租户覆盖但方向为 none -> 拒绝
+    with pytest.raises(ConfigRegistryError, match="非 none 的单向收紧方向"):
         registry.register(
             ConfigDeclaration(
-                name="bad.bool_as_int",
-                description="非法布尔值",
+                name="security.bad_override",
+                title="非法安全项",
+                description="安全类不得允许无方向覆盖",
+                category=ConfigCategory.SECURITY,
                 value_type=ConfigValueType.INT,
-                default=True,
-                allow_tenant_override=False,
-                sensitive=False,
+                default=5,
+                allow_tenant_override=True,
                 stricter_direction=StricterDirection.NONE,
+                effect=ConfigEffect.IMMEDIATE,
+                minimum=1,
+                maximum=10,
             )
         )
 
-    # 已登记对象为 frozen dataclass 且默认值仅不可变标量，任何外部访问入口均不可改写默认值
+    # secret 默认值必须为 None
+    with pytest.raises(ConfigRegistryError, match="默认值必须为 None"):
+        registry.register(
+            ConfigDeclaration(
+                name="monitoring.bad_secret",
+                title="非法敏感项",
+                description="敏感项不得有默认值",
+                category=ConfigCategory.MONITORING,
+                value_type=ConfigValueType.SECRET,
+                default="https://a@b/1",
+                allow_tenant_override=False,
+                stricter_direction=StricterDirection.NONE,
+                effect=ConfigEffect.IMMEDIATE,
+                minimum=12,
+                maximum=256,
+            )
+        )
+
+    # bool 不能当 int 默认值
+    with pytest.raises(ConfigRegistryError, match="类型不匹配"):
+        registry.register(
+            ConfigDeclaration(
+                name="system.bad_bool_as_int",
+                title="非法布尔值",
+                description="非法布尔值",
+                category=ConfigCategory.SYSTEM,
+                value_type=ConfigValueType.INT,
+                default=True,
+                allow_tenant_override=False,
+                stricter_direction=StricterDirection.NONE,
+                effect=ConfigEffect.IMMEDIATE,
+                minimum=0,
+                maximum=10,
+            )
+        )
+
+    # 默认值越界 -> 拒绝
+    with pytest.raises(ConfigRegistryError, match="不满足自身声明约束"):
+        registry.register(
+            ConfigDeclaration(
+                name="system.out_of_bounds_default",
+                title="越界默认值",
+                description="越界默认值",
+                category=ConfigCategory.SYSTEM,
+                value_type=ConfigValueType.INT,
+                default=999,
+                allow_tenant_override=False,
+                stricter_direction=StricterDirection.NONE,
+                effect=ConfigEffect.IMMEDIATE,
+                minimum=1,
+                maximum=100,
+            )
+        )
+
     attr_name = "default"
-    for exposed in (registered, registry.get_declaration("security.max_attempts"), registry.list_declarations()[0]):
+    for exposed in (registered, registry.get_declaration("session.sample_timeout"), registry.list_declarations()[0]):
         with pytest.raises(FrozenInstanceError):
             setattr(exposed, attr_name, 999)
-    assert registry.get_value("security.max_attempts") == 5

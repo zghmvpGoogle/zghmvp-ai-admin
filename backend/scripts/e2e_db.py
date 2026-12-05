@@ -883,6 +883,8 @@ async def _seed_slice3a_golden_async(
 ) -> dict[str, object]:
     """在已核验归属的 E2E 临时平台库上经服务层开通双租户并写入 S3A 黄金样表与全路由扫描辅助账号。"""
     from app.auth.permissions import USER_EMPLOYEE_EXPORT
+    from app.core.config_store import ConfigStore, set_default_config_store
+    from app.core.secret_box import SecretBox, generate_encryption_key
     from app.db.tenant.rbac import TenantDenyRuleType
     from app.modules.org.schemas import CreateDepartmentRequest
     from app.modules.org.service import create_department
@@ -893,8 +895,15 @@ async def _seed_slice3a_golden_async(
     factory = create_platform_session_factory(engine)
     local_pool = TenantEnginePool()
     initial_passwords: dict[str, str] = {}
+    e2e_config_store = ConfigStore(
+        platform_engine=engine,
+        secret_box=SecretBox(os.environ.get("CONFIG_ENCRYPTION_KEY", "").strip() or generate_encryption_key()),
+        engine_pool=local_pool,
+    )
 
     try:
+        await e2e_config_store.load_platform_snapshot()
+        set_default_config_store(e2e_config_store)
         async with factory() as p_sess:
             admin = await create_platform_admin(
                 p_sess,
@@ -1771,6 +1780,9 @@ def main(
             out.write(json.dumps(seeded, ensure_ascii=False) + "\n")
             return 0
         if args.command == "seed-slice3a-bulk-employees":
+            from app.core.config_store import ConfigStore, set_default_config_store
+
+            set_default_config_store(ConfigStore.create_defaults_store())
             bulk = seed_slice3a_bulk_employees(
                 admin_url,
                 platform_db=args.database,

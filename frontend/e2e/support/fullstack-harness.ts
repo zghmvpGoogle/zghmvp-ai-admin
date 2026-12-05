@@ -136,7 +136,7 @@ interface CreateDbPayload {
 function redactSensitiveText(input: string): string {
   return input
     .replaceAll(/(postgresql(?:\+psycopg)?:\/\/[^:/@\s]+:)[^@\s]+@/g, '$1***@')
-    .replaceAll(/(TOKEN_SIGNING_KEY|PASSWORD)\s*[=:]\s*[^\s]+/gi, '$1=***')
+    .replaceAll(/(TOKEN_SIGNING_KEY|CONFIG_ENCRYPTION_KEY|PASSWORD)\s*[=:]\s*[^\s]+/gi, '$1=***')
     .replaceAll(/((?:初始密码|临时密码)[^：:\r\n]*[：:])\s*[^\s]+/g, '$1 ***')
 }
 
@@ -983,11 +983,13 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
     }
     const platformDatabaseUrl = createdPayload.platform_database_url
     const tokenSigningKey = randomBytes(32).toString('hex')
+    const configEncryptionKey = randomBytes(32).toString('base64url')
 
     const backendEnv: NodeJS.ProcessEnv = {
       ...process.env,
       PLATFORM_DATABASE_URL: platformDatabaseUrl,
       TOKEN_SIGNING_KEY: tokenSigningKey,
+      CONFIG_ENCRYPTION_KEY: configEncryptionKey,
       APP_ENV: 'test',
       FILE_STORAGE_ROOT: storageDir,
     }

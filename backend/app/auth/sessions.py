@@ -19,6 +19,8 @@ REFRESH_TOKEN_REUSED_REASON: Final[str] = "refresh_token_reused"
 REPLACED_BY_LOGIN_REASON: Final[str] = "replaced_by_login"
 TENANT_DISABLED_REVOKED_REASON: Final[str] = "tenant_disabled"
 MEMBERSHIP_DISABLED_REVOKED_REASON: Final[str] = "membership_disabled"
+SELF_REVOKED_REASON: Final[str] = "self_revoked"
+SELF_REVOKED_OTHERS_REASON: Final[str] = "self_revoked_others"
 _MAX_REVOKED_REASON_LENGTH: Final[int] = 128
 
 

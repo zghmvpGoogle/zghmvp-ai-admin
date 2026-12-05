@@ -18,7 +18,8 @@ from app.auth.permissions import (
     find_permission_descriptor,
     list_grouped_permission_options,
 )
-from app.core.config_registry import PAGE_SIZE_MAX_KEY, get_config_value
+from app.core.config_registry import PAGE_SIZE_MAX_KEY
+from app.core.config_store import get_config_value
 from app.core.errors import AppError, ErrorCode
 from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, record_platform_audit
 from app.db.platform.plans import Plan, PlanStatus

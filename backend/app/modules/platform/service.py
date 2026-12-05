@@ -29,13 +29,15 @@ from app.auth.permissions import (
     is_available_platform_admin,
 )
 from app.auth.sessions import CLI_PASSWORD_RESET_REASON, revoke_account_sessions
-from app.core.config_registry import (
-    PAGE_SIZE_MAX_KEY,
-    PASSWORD_FORBID_SAME_AS_CURRENT_KEY,
-    get_config_value,
-)
+from app.core.config_registry import PAGE_SIZE_MAX_KEY
+from app.core.config_store import get_config_value
 from app.core.errors import AppError, ErrorCode
-from app.core.security import generate_temporary_password, hash_password_async, verify_password_async
+from app.core.security import (
+    PASSWORD_FORBID_SAME_AS_CURRENT,
+    generate_temporary_password,
+    hash_password_async,
+    verify_password_async,
+)
 from app.db.platform.accounts import (
     PlatformAccount,
     PlatformAccountStatus,
@@ -439,7 +441,7 @@ async def reset_platform_admin_password_cli(
     if admin is None:
         raise AppError(ErrorCode.NOT_FOUND, f"账号「{account.username}」不具备平台管理员身份")
 
-    forbid_same = bool(get_config_value(PASSWORD_FORBID_SAME_AS_CURRENT_KEY))
+    forbid_same = PASSWORD_FORBID_SAME_AS_CURRENT
     temporary_password: str | None = None
     for _ in range(_MAX_TEMP_PASSWORD_RETRIES):
         candidate = generate_temporary_password(username=account.username)
@@ -512,7 +514,7 @@ def _to_admin_list_item(account: PlatformAccount, admin: PlatformAdmin) -> Platf
 
 async def _generate_distinct_temporary_password(username: str, current_password_hash: str) -> str:
     """在线程池中校验并生成满足规则且与当前密码不同的一次性临时密码。"""
-    forbid_same = bool(get_config_value(PASSWORD_FORBID_SAME_AS_CURRENT_KEY))
+    forbid_same = PASSWORD_FORBID_SAME_AS_CURRENT
     for _ in range(_MAX_TEMP_PASSWORD_RETRIES):
         candidate = generate_temporary_password(username=username)
         if forbid_same and await verify_password_async(candidate, current_password_hash):
@@ -782,7 +784,7 @@ async def reset_platform_admin_password(
     if locked_target_account is None or locked_target_admin is None:
         raise AppError(ErrorCode.NOT_FOUND, "未找到指定的平台管理员")
 
-    forbid_same = bool(get_config_value(PASSWORD_FORBID_SAME_AS_CURRENT_KEY))
+    forbid_same = PASSWORD_FORBID_SAME_AS_CURRENT
     if (
         temporary_password is None
         or new_password_hash is None

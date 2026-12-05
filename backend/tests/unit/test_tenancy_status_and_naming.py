@@ -15,9 +15,10 @@ from app.core.config_registry import (
     ConfigValueType,
     StricterDirection,
     get_config_declaration,
-    get_config_value,
 )
+from app.core.config_store import get_config_value
 from app.core.errors import ErrorCode
+from app.core.secret_box import generate_encryption_key
 from app.core.settings import Settings, SettingsError, load_settings
 from app.db.platform.tenants import TenantLifecycleStatus
 from app.tenancy import (
@@ -172,6 +173,7 @@ def test_url_boundaries_reject_query_string_passwords_without_echoing_canary(
             env={
                 "PLATFORM_DATABASE_URL": raw_url,
                 "TOKEN_SIGNING_KEY": "k" * 32,
+                "CONFIG_ENCRYPTION_KEY": generate_encryption_key(),
                 "APP_ENV": "test",
                 "FILE_STORAGE_ROOT": str(Path(__file__).resolve().parent),
             },
@@ -198,7 +200,6 @@ def test_tenancy_pool_config_declarations_registered_as_site_wide() -> None:
     assert size_decl.value_type is ConfigValueType.INT
     assert size_decl.default == DEFAULT_TENANT_POOL_SIZE == 3
     assert size_decl.allow_tenant_override is False
-    assert size_decl.sensitive is False
     assert size_decl.stricter_direction is StricterDirection.NONE
     assert get_config_value(TENANT_POOL_SIZE_KEY) == 3
 
@@ -206,7 +207,6 @@ def test_tenancy_pool_config_declarations_registered_as_site_wide() -> None:
     assert overflow_decl.value_type is ConfigValueType.INT
     assert overflow_decl.default == DEFAULT_TENANT_POOL_MAX_OVERFLOW == 2
     assert overflow_decl.allow_tenant_override is False
-    assert overflow_decl.sensitive is False
     assert overflow_decl.stricter_direction is StricterDirection.NONE
     assert get_config_value(TENANT_POOL_MAX_OVERFLOW_KEY) == 2
 

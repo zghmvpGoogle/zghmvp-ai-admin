@@ -52,7 +52,8 @@ from app.auth.permissions import (
 )
 from app.auth.policy_version import PolicyChangePublisher
 from app.auth.sessions import TENANT_DISABLED_REVOKED_REASON
-from app.core.config_registry import PAGE_SIZE_MAX_KEY, get_config_value
+from app.core.config_registry import PAGE_SIZE_MAX_KEY
+from app.core.config_store import get_config_value
 from app.core.errors import AppError, ErrorCode
 from app.core.security import generate_temporary_password, hash_password_async
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin
@@ -124,6 +125,7 @@ from app.tenancy import (
     tenant_database_name,
     validate_tenant_code,
 )
+from app.tenancy.builtin_dictionaries import sync_builtin_dictionaries
 from app.tenancy.database import SafeTenancyError, format_safe_database_error
 
 logger = logging.getLogger(__name__)
@@ -1745,6 +1747,7 @@ async def _run_step_initialize_tenant(
                 publisher=publisher,
                 tenant_id=tenant_id,
             )
+            await sync_builtin_dictionaries(tenant_session, now=now)
             await tenant_session.commit()
     except BaseException as exc:
         unwinding_exc = exc

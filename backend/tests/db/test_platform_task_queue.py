@@ -19,6 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.core.secret_box import generate_encryption_key
 from app.db.platform.plans import Plan
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.platform.task_dispatches import TaskDispatch
@@ -637,7 +638,9 @@ import os
 from typing import Literal
 from uuid import uuid4
 from sqlalchemy import text
+from app.core.config_store import ConfigStore, set_default_config_store
 from app.core.logging import configure_logging
+from app.core.secret_box import generate_encryption_key
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.tasks.app import create_procrastinate_app, suppress_procrastinate_logging
 from app.tasks.dispatch import TaskPayload, defer_platform_task
@@ -648,6 +651,7 @@ class SecretPayloadV1(TaskPayload):
     secret: str
 
 async def main() -> None:
+    set_default_config_store(ConfigStore.create_defaults_store())
     configure_logging()
     suppress_procrastinate_logging()
     db_url = os.environ["TEST_LOG_DB_URL"]
@@ -822,6 +826,7 @@ def test_healthcheck_reports_unhealthy_without_heartbeat_and_healthy_when_worker
             **os.environ,
             "PLATFORM_DATABASE_URL": db_url,
             "TOKEN_SIGNING_KEY": secrets.token_hex(32),
+            "CONFIG_ENCRYPTION_KEY": generate_encryption_key(),
             "APP_ENV": "test",
         }
 
@@ -916,6 +921,7 @@ def test_healthcheck_reports_missing_schema_missing_functions_and_unreachable_db
             **os.environ,
             "PLATFORM_DATABASE_URL": broken_fn_db_url,
             "TOKEN_SIGNING_KEY": secrets.token_hex(32),
+            "CONFIG_ENCRYPTION_KEY": generate_encryption_key(),
             "APP_ENV": "test",
         }
         cli_missing_fn = subprocess.run(

@@ -89,6 +89,15 @@ class TenantAuditAction(StrEnum):
     EXPORT_FAILED = "export.failed"
     EXPORT_DOWNLOADED = "export.downloaded"
     EXPORT_DOWNLOAD_DENIED = "export.download_denied"
+    TENANT_SETTING_UPDATED = "tenant_setting.updated"
+    DICTIONARY_TYPE_CREATED = "dictionary_type.created"
+    DICTIONARY_TYPE_UPDATED = "dictionary_type.updated"
+    DICTIONARY_TYPE_STATUS_CHANGED = "dictionary_type.status_changed"
+    DICTIONARY_TYPE_DELETED = "dictionary_type.deleted"
+    DICTIONARY_ITEM_CREATED = "dictionary_item.created"
+    DICTIONARY_ITEM_UPDATED = "dictionary_item.updated"
+    DICTIONARY_ITEM_DELETED = "dictionary_item.deleted"
+    DICTIONARY_ITEM_REORDERED = "dictionary_item.reordered"
 
 
 class TenantAuditDetailValidationError(ValueError):
@@ -422,6 +431,114 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "source_key": str,
                     "scope": str,
                     "reason": str,
+                }
+            ),
+        ),
+        TenantAuditAction.TENANT_SETTING_UPDATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "config_version": int,
+                    "changes": str,
+                }
+            ),
+        ),
+        TenantAuditAction.DICTIONARY_TYPE_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "name": str,
+                    "sort_order": int,
+                }
+            ),
+        ),
+        TenantAuditAction.DICTIONARY_TYPE_UPDATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "name_from": str,
+                    "name_to": str,
+                    "description_from": (str, type(None)),
+                    "description_to": (str, type(None)),
+                    "sort_order_from": int,
+                    "sort_order_to": int,
+                }
+            ),
+        ),
+        TenantAuditAction.DICTIONARY_TYPE_STATUS_CHANGED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "from_status": str,
+                    "to_status": str,
+                }
+            ),
+        ),
+        TenantAuditAction.DICTIONARY_TYPE_DELETED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "name": str,
+                }
+            ),
+        ),
+        TenantAuditAction.DICTIONARY_ITEM_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "type_code": str,
+                    "value": str,
+                    "label": str,
+                    "color": str,
+                    "status": str,
+                }
+            ),
+        ),
+        TenantAuditAction.DICTIONARY_ITEM_UPDATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "type_code": str,
+                    "value": str,
+                    "label_from": str,
+                    "label_to": str,
+                    "color_from": str,
+                    "color_to": str,
+                    "status_from": str,
+                    "status_to": str,
+                }
+            ),
+        ),
+        TenantAuditAction.DICTIONARY_ITEM_DELETED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "type_code": str,
+                    "value": str,
+                    "label": str,
+                }
+            ),
+        ),
+        TenantAuditAction.DICTIONARY_ITEM_REORDERED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "type_code": str,
+                    "before_ids": str,
+                    "after_ids": str,
                 }
             ),
         ),

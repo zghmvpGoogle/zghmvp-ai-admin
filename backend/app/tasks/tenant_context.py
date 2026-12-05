@@ -16,6 +16,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.config_store import ensure_tenant_config_loaded
 from app.core.errors import AppError, ErrorCode
 from app.tasks.registry import TaskError, TaskNonRetryableError
 from app.tenancy import TenantEnginePool, TenantUnavailableReason, open_tenant_session
@@ -201,6 +202,10 @@ async def open_tenant_task_session(
 
         if platform_session.in_transaction():
             await platform_session.rollback()
+
+        await ensure_tenant_config_loaded(tenant_id, tenant_session=tenant_session)
+        if tenant_session.in_transaction():
+            await tenant_session.rollback()
 
         try:
             yield tenant_session

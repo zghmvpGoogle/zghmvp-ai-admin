@@ -32,6 +32,7 @@ from sqlalchemy.engine import URL, make_url
 
 import scripts.dev_env as dev_env
 from app.auth.permissions import PermissionScope, list_permission_codes
+from app.core.secret_box import generate_encryption_key
 from app.core.security import hash_password, validate_password_policy, verify_password
 from app.core.settings import AppEnv, Settings
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin, PlatformAdminStatus
@@ -640,6 +641,7 @@ def test_setup_first_run_creates_owned_db_migrates_seeds_and_allows_real_login(
         app_settings = Settings(
             platform_database_url=SecretStr(db_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
             app_env=AppEnv.DEVELOPMENT,
             file_storage_root=TEST_STORAGE_ROOT,
         )
@@ -1590,6 +1592,7 @@ def test_least_privilege_split_roles_setup_repeat_login_and_reset(
         app_settings = Settings(
             platform_database_url=SecretStr(app_role_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
             app_env=AppEnv.DEVELOPMENT,
             file_storage_root=TEST_STORAGE_ROOT,
         )
@@ -3340,6 +3343,7 @@ def test_setup_seeds_golden_sample_via_services_allows_subject_logins_and_repeat
         app_settings = Settings(
             platform_database_url=SecretStr(db_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
             app_env=AppEnv.DEVELOPMENT,
             file_storage_root=TEST_STORAGE_ROOT,
         )

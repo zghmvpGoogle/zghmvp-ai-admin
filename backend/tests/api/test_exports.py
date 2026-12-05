@@ -24,6 +24,7 @@ from app.auth.permissions import (
     USER_EMPLOYEE_READ,
 )
 from app.core.errors import ErrorCode
+from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, Settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.tenant.audit import TenantAuditEvent
@@ -99,6 +100,7 @@ def test_golden_layer2_export_matrix_watermark_current_page_empty_and_hide_cell(
         settings = Settings(
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
             app_env=AppEnv.TEST,
             file_storage_root=storage_dir,
         )
@@ -363,6 +365,7 @@ def test_export_sync_async_thresholds_outbox_worker_permission_loss_and_idempote
         settings = Settings(
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
             app_env=AppEnv.TEST,
             file_storage_root=storage_dir,
         )
@@ -546,6 +549,7 @@ def test_download_per_row_symmetric_reverification_tamper_isolation_and_audit_sa
         settings = Settings(
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
             app_env=AppEnv.TEST,
             file_storage_root=storage_dir,
         )

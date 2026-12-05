@@ -7,15 +7,15 @@ import argon2
 import pytest
 
 from app.core.config_registry import (
-    PASSWORD_FORBID_SAME_AS_CURRENT_KEY,
-    PASSWORD_FORBID_USERNAME_KEY,
     PASSWORD_MAX_LENGTH_KEY,
     PASSWORD_MIN_CHAR_CLASSES_KEY,
     PASSWORD_MIN_LENGTH_KEY,
-    get_config_value,
 )
+from app.core.config_store import get_config_value
 from app.core.errors import AppError, ErrorCode
 from app.core.security import (
+    PASSWORD_FORBID_SAME_AS_CURRENT,
+    PASSWORD_FORBID_USERNAME,
     check_needs_rehash,
     generate_temporary_password,
     hash_password,
@@ -84,8 +84,8 @@ def test_password_policy_accepts_valid_passwords_matching_q7_defaults() -> None:
     assert get_config_value(PASSWORD_MIN_LENGTH_KEY) == 10
     assert get_config_value(PASSWORD_MAX_LENGTH_KEY) == 128
     assert get_config_value(PASSWORD_MIN_CHAR_CLASSES_KEY) == 3
-    assert get_config_value(PASSWORD_FORBID_USERNAME_KEY) is True
-    assert get_config_value(PASSWORD_FORBID_SAME_AS_CURRENT_KEY) is True
+    assert PASSWORD_FORBID_USERNAME is True
+    assert PASSWORD_FORBID_SAME_AS_CURRENT is True
 
     # 刚好 10 位，含大写+小写+数字（3 类）
     validate_password_policy("Abcdef1234", username="ops_admin", current_password="Old#Password1")

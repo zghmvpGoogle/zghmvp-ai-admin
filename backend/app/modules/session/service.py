@@ -6,7 +6,9 @@
 
 import hashlib
 import hmac
+import json
 import math
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Final, NoReturn
@@ -15,6 +17,7 @@ from uuid import UUID, uuid4
 from pydantic import JsonValue
 from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.authorization import load_tenant_grants
@@ -33,6 +36,8 @@ from app.auth.sessions import (
     PASSWORD_CHANGED_REVOKED_REASON,
     REFRESH_TOKEN_REUSED_REASON,
     REPLACED_BY_LOGIN_REASON,
+    SELF_REVOKED_OTHERS_REASON,
+    SELF_REVOKED_REASON,
     revoke_account_sessions,
 )
 from app.core.config_registry import (
@@ -43,7 +48,11 @@ from app.core.config_registry import (
     SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY,
     SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY,
     SESSION_IDLE_TIMEOUT_SECONDS_KEY,
+)
+from app.core.config_store import (
+    ensure_tenant_config_loaded,
     get_config_value,
+    get_tenant_config_value,
 )
 from app.core.errors import AppError, ErrorCode
 from app.core.request_id import get_client_ip
@@ -93,6 +102,7 @@ from app.modules.session.schemas import (
     SessionTenantInfo,
     SessionTokenResponse,
 )
+from app.modules.settings.service import resolve_watermark
 from app.tenancy import (
     TenantDisplayStatus,
     TenantUnavailableReason,
@@ -129,8 +139,8 @@ class RefreshOutcome:
     refresh_cookie_max_age: int
 
 
-def _get_positive_int_config(key: str) -> int:
-    value = get_config_value(key)
+def _get_positive_int_config(key: str, *, tenant_id: UUID | None = None) -> int:
+    value = get_tenant_config_value(key, tenant_id) if tenant_id is not None else get_config_value(key)
     if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
         raise TypeError(f"配置项 {key} 必须为正整数")
     return value
@@ -745,9 +755,36 @@ async def refresh_session_tokens(
                 },
             )
 
-    access_ttl = _get_positive_int_config(SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY)
-    idle_timeout = _get_positive_int_config(SESSION_IDLE_TIMEOUT_SECONDS_KEY)
-    absolute_timeout = _get_positive_int_config(SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY)
+    effective_tenant_for_config: UUID | None = None
+    if locked_session.session_type is SessionType.TENANT and locked_session.current_tenant_id is not None:
+        try:
+            await ensure_tenant_config_loaded(locked_session.current_tenant_id, platform_session=session)
+            effective_tenant_for_config = locked_session.current_tenant_id
+        except AppError as exc:
+            if exc.code is not ErrorCode.TENANT_MAINTENANCE:
+                raise
+            # 维护窗口期若该租户配置未加载，安全退回平台基线值，保证维护期刷新不被误拒
+
+    access_ttl = _get_positive_int_config(
+        SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY,
+        tenant_id=effective_tenant_for_config,
+    )
+    idle_timeout = _get_positive_int_config(
+        SESSION_IDLE_TIMEOUT_SECONDS_KEY,
+        tenant_id=effective_tenant_for_config,
+    )
+    absolute_timeout = _get_positive_int_config(
+        SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY,
+        tenant_id=effective_tenant_for_config,
+    )
+
+    if effective_tenant_for_config is not None:
+        tenant_abs_deadline = locked_session.created_at + timedelta(seconds=absolute_timeout)
+        if tenant_abs_deadline < locked_session.absolute_expires_at:
+            locked_session.absolute_expires_at = tenant_abs_deadline
+        if now >= locked_session.absolute_expires_at:
+            await session.rollback()
+            raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
 
     new_refresh = generate_refresh_token(locked_session.id)
     issued_access = create_access_token(
@@ -903,6 +940,7 @@ async def get_current_session_info(
                 plan_permissions=plan_permissions,
                 cache=policy_cache,
             )
+            await ensure_tenant_config_loaded(tenant.id, tenant_session=tenant_session)
 
         if employee.employee_no is None:
             raise RuntimeError(f"租户 {tenant.id} 成员员工 {employee.id} 缺少工号")
@@ -927,6 +965,19 @@ async def get_current_session_info(
             for item in filter_menus_for_session(SessionType.TENANT, permissions)
         ]
 
+    display_info = (
+        None
+        if auth_session.password_change_required
+        else resolve_watermark(
+            session_type=auth_session.session_type,
+            display_name=(employee_info.display_name if employee_info is not None else auth_session.display_name),
+            username=auth_session.username,
+            tenant_id=tenant_info.tenant_id if tenant_info is not None else None,
+            tenant_name=tenant_info.name if tenant_info is not None else None,
+            employee_no=employee_info.employee_no if employee_info is not None else None,
+        )
+    )
+
     return CurrentSessionResponse(
         session_type=auth_session.session_type,
         session_version=auth_session.session_version,
@@ -942,6 +993,7 @@ async def get_current_session_info(
         employee=employee_info,
         menus=menus,
         permissions=permissions,
+        display=display_info,
     )
 
 
@@ -1165,7 +1217,19 @@ async def change_current_password(
     )
     await session.commit()
 
-    access_ttl = _get_positive_int_config(SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY)
+    tenant_scope_id = (
+        locked_session.current_tenant_id
+        if locked_session.session_type is SessionType.TENANT and locked_session.current_tenant_id is not None
+        else None
+    )
+    if tenant_scope_id is not None:
+        try:
+            async with open_tenant_session(tenant_scope_id, platform_session=session, now=now) as tenant_session:
+                await ensure_tenant_config_loaded(tenant_scope_id, tenant_session=tenant_session)
+        except AppError:
+            tenant_scope_id = None
+
+    access_ttl = _get_positive_int_config(SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY, tenant_id=tenant_scope_id)
     issued_access = create_access_token(
         account_id=locked_account.id,
         session_id=locked_session.id,
@@ -1566,6 +1630,7 @@ async def enter_tenant_workspace(
                     )
                 )
             ).scalar_one_or_none()
+            await ensure_tenant_config_loaded(pre_tenant.id, tenant_session=tenant_session)
     except AppError as exc:
         if exc.code in {ErrorCode.TENANT_UNAVAILABLE, ErrorCode.TENANT_MAINTENANCE}:
             await _deny(
@@ -1708,6 +1773,19 @@ async def enter_tenant_workspace(
             reason=denied_reason,
         )
 
+    access_ttl = _get_positive_int_config(SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY, tenant_id=locked_tenant.id)
+    idle_timeout = _get_positive_int_config(SESSION_IDLE_TIMEOUT_SECONDS_KEY, tenant_id=locked_tenant.id)
+    absolute_timeout = _get_positive_int_config(SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY, tenant_id=locked_tenant.id)
+
+    tenant_abs_deadline = locked_session.created_at + timedelta(seconds=absolute_timeout)
+    effective_abs_deadline = min(locked_session.absolute_expires_at, tenant_abs_deadline)
+    if now >= effective_abs_deadline:
+        raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
+    locked_session.absolute_expires_at = effective_abs_deadline
+    locked_session.idle_expires_at = min(
+        now + timedelta(seconds=idle_timeout),
+        locked_session.absolute_expires_at,
+    )
     locked_session.session_type = SessionType.TENANT
     locked_session.current_tenant_id = locked_tenant.id
     locked_session.session_version += 1
@@ -1732,7 +1810,6 @@ async def enter_tenant_workspace(
     )
     await session.commit()
 
-    access_ttl = _get_positive_int_config(SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY)
     issued_access = create_access_token(
         account_id=locked_account.id,
         session_id=locked_session.id,
@@ -1866,3 +1943,487 @@ async def logout_current_session(
         detail={"session_id": str(auth_session.session_id)},
     )
     await session.commit()
+
+
+_PROFILE_EMAIL_LOCAL_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$")
+_PROFILE_DOMAIN_LABEL_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+_PROFILE_TLD_RE: Final[re.Pattern[str]] = re.compile(r"^(?:[A-Za-z]{2,63}|xn--[A-Za-z0-9-]{2,59})$")
+
+
+def _is_valid_profile_email(email: str) -> bool:
+    if not email or len(email) > 320 or email.count("@") != 1:
+        return False
+    local, domain = email.split("@", 1)
+    if not local or len(local) > 64 or local.startswith(".") or local.endswith(".") or ".." in local:
+        return False
+    if not _PROFILE_EMAIL_LOCAL_RE.fullmatch(local):
+        return False
+    if not domain or len(domain) > 255 or "." not in domain:
+        return False
+    labels = domain.split(".")
+    for label in labels:
+        if not _PROFILE_DOMAIN_LABEL_RE.fullmatch(label):
+            return False
+    return bool(_PROFILE_TLD_RE.fullmatch(labels[-1]))
+
+
+@dataclass(frozen=True, slots=True)
+class AccountProfileSnapshot:
+    """个人中心账号信息与当前工作区快照。"""
+
+    account_id: UUID
+    username: str
+    display_name: str
+    email: str
+    last_login_at: datetime | None
+    password_changed_at: datetime | None
+    created_at: datetime
+    is_platform_admin: bool
+    session_type: SessionType
+    tenant_id: UUID | None
+    tenant_code: str | None
+    tenant_name: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class MySessionRecord:
+    """本账号单条活跃登录会话摘要。"""
+
+    session_id: UUID
+    session_type: SessionType
+    tenant_name: str | None
+    user_agent: str | None
+    client_ip: str | None
+    created_at: datetime
+    last_refreshed_at: datetime | None
+    idle_expires_at: datetime
+    is_current: bool
+
+
+@dataclass(frozen=True, slots=True)
+class MySessionPageSnapshot:
+    """本账号活跃会话分页结果。"""
+
+    items: list[MySessionRecord]
+    total: int
+    page: int
+    page_size: int
+
+
+# 签定为禁止 AI 调用：读取本人账号信息与会话工作区基础资料属于个人安全资料能力。
+async def get_my_account_profile(
+    session: AsyncSession,
+    auth_session: AuthenticatedSession,
+) -> AccountProfileSnapshot:
+    """读取当前登录账号的完整资料、平台管理员标记与工作区租户标识。"""
+    if auth_session.password_change_required:
+        raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
+
+    row = (
+        await session.execute(
+            select(PlatformAccount, PlatformAdmin)
+            .outerjoin(PlatformAdmin, PlatformAdmin.account_id == PlatformAccount.id)
+            .where(PlatformAccount.id == auth_session.account_id)
+        )
+    ).one_or_none()
+    if row is None or row[0].status is not PlatformAccountStatus.ACTIVE:
+        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
+
+    account, admin = row
+    tenant_code: str | None = None
+    tenant_name: str | None = None
+    if auth_session.session_type is SessionType.TENANT and auth_session.tenant_id is not None:
+        tenant_row = (
+            await session.execute(select(Tenant.code, Tenant.name).where(Tenant.id == auth_session.tenant_id))
+        ).one_or_none()
+        if tenant_row is not None:
+            tenant_code = tenant_row[0]
+            tenant_name = tenant_row[1]
+
+    return AccountProfileSnapshot(
+        account_id=account.id,
+        username=account.username,
+        display_name=account.display_name,
+        email=account.email,
+        last_login_at=account.last_login_at,
+        password_changed_at=account.password_changed_at,
+        created_at=account.created_at,
+        is_platform_admin=is_available_platform_admin(account, admin),
+        session_type=auth_session.session_type,
+        tenant_id=auth_session.tenant_id,
+        tenant_code=tenant_code,
+        tenant_name=tenant_name,
+    )
+
+
+# 签定为禁止 AI 调用：修改本人姓名与登录邮箱（改邮箱需校验当前密码）属于账号安全操作。
+async def update_my_account_profile(
+    session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    *,
+    display_name: str,
+    email: str,
+    current_password: str | None = None,
+    clock: UtcClock = utc_now,
+) -> AccountProfileSnapshot:
+    """更新当前账号姓名与邮箱；邮箱变化时校验当前密码并检查大小写不敏感唯一性，写平台审计。"""
+    if auth_session.password_change_required:
+        raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
+
+    fields: list[JsonValue] = []
+    if "\x00" in display_name:
+        fields.append(
+            {
+                "loc": ["body", "display_name"],
+                "code": "invalid_characters",
+                "message": "姓名不能包含非法空字符",
+            }
+        )
+    clean_display_name = display_name.strip()
+    if not clean_display_name or len(clean_display_name) > 100:
+        fields.append(
+            {
+                "loc": ["body", "display_name"],
+                "code": "invalid_display_name",
+                "message": "姓名长度须在 1 到 100 个字符之间",
+            }
+        )
+
+    if "\x00" in email:
+        fields.append(
+            {
+                "loc": ["body", "email"],
+                "code": "invalid_characters",
+                "message": "邮箱不能包含非法空字符",
+            }
+        )
+    clean_email = email.strip().lower()
+    if not _is_valid_profile_email(clean_email):
+        fields.append(
+            {
+                "loc": ["body", "email"],
+                "code": "invalid_email",
+                "message": "邮箱格式无效，请输入标准邮箱地址",
+            }
+        )
+
+    if fields:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "输入参数校验失败", detail={"fields": fields})
+
+    # 对受外键引用的 platform_accounts 严格使用 FOR NO KEY UPDATE（key_share=True），避免阻塞外键检查
+    locked_account = (
+        await session.execute(
+            select(PlatformAccount)
+            .where(PlatformAccount.id == auth_session.account_id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if locked_account is None or locked_account.status is not PlatformAccountStatus.ACTIVE:
+        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
+    if locked_account.password_change_required:
+        raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
+
+    old_display_name = locked_account.display_name
+    old_email_lower = locked_account.email.strip().lower()
+    email_changed = clean_email != old_email_lower
+
+    if email_changed:
+        if current_password is None or not current_password:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "修改邮箱时必须输入当前密码",
+                detail={
+                    "fields": [
+                        {
+                            "loc": ["body", "current_password"],
+                            "code": "current_password_required",
+                            "message": "修改邮箱时必须输入当前密码",
+                        }
+                    ]
+                },
+            )
+        if "\x00" in current_password or not await verify_password_async(
+            current_password,
+            locked_account.password_hash,
+        ):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "当前密码不正确",
+                detail={
+                    "fields": [
+                        {
+                            "loc": ["body", "current_password"],
+                            "code": "invalid_current_password",
+                            "message": "当前密码不正确",
+                        }
+                    ]
+                },
+            )
+
+        conflict_id = (
+            await session.execute(
+                select(PlatformAccount.id).where(
+                    func.lower(PlatformAccount.email) == clean_email,
+                    PlatformAccount.id != locked_account.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if conflict_id is not None:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "该邮箱不可用",
+                detail={
+                    "fields": [
+                        {
+                            "loc": ["body", "email"],
+                            "code": "email_unavailable",
+                            "message": "该邮箱不可用",
+                        }
+                    ]
+                },
+            )
+
+    display_name_changed = clean_display_name != old_display_name
+    if display_name_changed or email_changed:
+        now = read_clock(clock)
+        locked_account.display_name = clean_display_name
+        if email_changed:
+            locked_account.email = clean_email
+        locked_account.updated_at = now
+        try:
+            await session.flush()
+        except IntegrityError as exc:
+            await session.rollback()
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "该邮箱不可用",
+                detail={
+                    "fields": [
+                        {
+                            "loc": ["body", "email"],
+                            "code": "email_unavailable",
+                            "message": "该邮箱不可用",
+                        }
+                    ]
+                },
+            ) from exc
+
+        await record_platform_audit(
+            session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=locked_account.id,
+            action=AuditAction.ACCOUNT_PROFILE_UPDATED,
+            target_type="platform_account",
+            target_id=locked_account.id,
+            outcome=AuditOutcome.ALLOWED,
+            detail={
+                "display_name_from": old_display_name,
+                "display_name_to": clean_display_name,
+                "email_changed": email_changed,
+            },
+        )
+        await session.commit()
+
+    return await get_my_account_profile(session, auth_session)
+
+
+# 签定为禁止 AI 调用：查看本人活跃会话列表属于个人账号安全操作。
+async def list_my_active_sessions(
+    session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    *,
+    page: int = 1,
+    page_size: int = 20,
+    clock: UtcClock = utc_now,
+) -> MySessionPageSnapshot:
+    """分页返回当前账号所有活跃且未过期的服务端会话；当前会话恒在第一行，其余按最近活动倒序。"""
+    if auth_session.password_change_required:
+        raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
+    if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+        raise ValueError("page 必须为大于等于 1 的整数")
+    if isinstance(page_size, bool) or not isinstance(page_size, int) or page_size < 1:
+        raise ValueError("page_size 必须为大于等于 1 的整数")
+
+    page_size_max = _get_positive_int_config(PAGE_SIZE_MAX_KEY)
+    effective_page_size = min(page_size, page_size_max)
+    now = read_clock(clock)
+
+    active_filter = (
+        ServerSession.account_id == auth_session.account_id,
+        ServerSession.status == SessionStatus.ACTIVE,
+        ServerSession.idle_expires_at > now,
+        ServerSession.absolute_expires_at > now,
+    )
+    total = int(
+        (await session.execute(select(func.count()).select_from(ServerSession).where(*active_filter))).scalar_one()
+    )
+
+    offset = (page - 1) * effective_page_size
+    is_current_rank = case((ServerSession.id == auth_session.session_id, 0), else_=1)
+    last_activity = func.coalesce(ServerSession.last_refreshed_at, ServerSession.created_at)
+
+    rows = (
+        await session.execute(
+            select(ServerSession, Tenant.name)
+            .outerjoin(Tenant, Tenant.id == ServerSession.current_tenant_id)
+            .where(*active_filter)
+            .order_by(
+                is_current_rank.asc(),
+                last_activity.desc(),
+                ServerSession.created_at.desc(),
+                ServerSession.id.asc(),
+            )
+            .offset(offset)
+            .limit(effective_page_size)
+        )
+    ).all()
+
+    items = [
+        MySessionRecord(
+            session_id=sess.id,
+            session_type=sess.session_type,
+            tenant_name=tenant_name if sess.session_type is SessionType.TENANT else None,
+            user_agent=sess.user_agent,
+            client_ip=sess.client_ip,
+            created_at=sess.created_at,
+            last_refreshed_at=sess.last_refreshed_at,
+            idle_expires_at=sess.idle_expires_at,
+            is_current=sess.id == auth_session.session_id,
+        )
+        for sess, tenant_name in rows
+    ]
+    return MySessionPageSnapshot(
+        items=items,
+        total=total,
+        page=page,
+        page_size=effective_page_size,
+    )
+
+
+# 签定为禁止 AI 调用：下线本人指定登录会话属于账号安全操作。
+async def revoke_my_session(
+    session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    *,
+    target_session_id: UUID,
+    clock: UtcClock = utc_now,
+) -> None:
+    """撤销本人另一活跃会话；禁止下线当前会话，不存在/他人/已失效一律返回 NOT_FOUND，写平台审计。"""
+    if auth_session.password_change_required:
+        raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
+    if target_session_id == auth_session.session_id:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "当前会话请使用退出登录",
+            detail={
+                "fields": [
+                    {
+                        "loc": ["path", "session_id"],
+                        "code": "current_session",
+                        "message": "当前会话请使用退出登录",
+                    }
+                ]
+            },
+        )
+
+    target = (
+        await session.execute(
+            select(ServerSession)
+            .where(
+                ServerSession.id == target_session_id,
+                ServerSession.account_id == auth_session.account_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    now = read_clock(clock)
+    if (
+        target is None
+        or target.status is not SessionStatus.ACTIVE
+        or now >= target.idle_expires_at
+        or now >= target.absolute_expires_at
+    ):
+        raise AppError(ErrorCode.NOT_FOUND, "指定的登录会话不存在或已失效")
+
+    target.status = SessionStatus.REVOKED
+    target.revoked_reason = SELF_REVOKED_REASON
+    target.revoked_at = now
+    await session.flush()
+
+    await record_platform_audit(
+        session,
+        actor_type=AuditActorType.ACCOUNT,
+        actor_account_id=auth_session.account_id,
+        action=AuditAction.SESSION_SELF_REVOKED,
+        target_type="server_session",
+        target_id=target.id,
+        outcome=AuditOutcome.ALLOWED,
+        detail={
+            "scope": "one",
+            "revoked_count": 1,
+            "session_ids": json.dumps([str(target.id)], separators=(",", ":")),
+        },
+    )
+    await session.commit()
+
+
+# 签定为禁止 AI 调用：下线本人除当前外全部其他登录会话属于账号安全操作。
+async def revoke_my_other_sessions(
+    session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    *,
+    clock: UtcClock = utc_now,
+) -> int:
+    """撤销当前账号除当前会话外全部活跃且未过期的会话，写入平台审计并返回撤销数量。"""
+    if auth_session.password_change_required:
+        raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
+
+    now = read_clock(clock)
+    targets = list(
+        (
+            await session.execute(
+                select(ServerSession)
+                .where(
+                    ServerSession.account_id == auth_session.account_id,
+                    ServerSession.id != auth_session.session_id,
+                    ServerSession.status == SessionStatus.ACTIVE,
+                    ServerSession.idle_expires_at > now,
+                    ServerSession.absolute_expires_at > now,
+                )
+                .order_by(ServerSession.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    revoked_ids: list[str] = []
+    for item in targets:
+        item.status = SessionStatus.REVOKED
+        item.revoked_reason = SELF_REVOKED_OTHERS_REASON
+        item.revoked_at = now
+        revoked_ids.append(str(item.id))
+
+    if targets:
+        await session.flush()
+
+    await record_platform_audit(
+        session,
+        actor_type=AuditActorType.ACCOUNT,
+        actor_account_id=auth_session.account_id,
+        action=AuditAction.SESSION_SELF_REVOKED,
+        target_type="platform_account",
+        target_id=auth_session.account_id,
+        outcome=AuditOutcome.ALLOWED,
+        detail={
+            "scope": "others",
+            "revoked_count": len(revoked_ids),
+            "session_ids": json.dumps(revoked_ids, separators=(",", ":")),
+        },
+    )
+    await session.commit()
+    return len(revoked_ids)

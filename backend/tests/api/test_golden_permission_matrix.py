@@ -26,6 +26,7 @@ from app.auth.permissions import USER_EMPLOYEE_EDIT, USER_EMPLOYEE_EXPORT, USER_
 from app.auth.routes import RouteCategory, route_policy
 from app.core.deps import TenantReadSession
 from app.core.errors import ErrorCode
+from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, Settings
 from app.db.tenant.employees import Employee
 from app.main import create_app
@@ -143,6 +144,7 @@ def golden_env(platform_admin_url: str) -> Iterator[_GoldenEnv]:
         settings = Settings(
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
             app_env=AppEnv.TEST,
             file_storage_root=TEST_STORAGE_ROOT,
         )

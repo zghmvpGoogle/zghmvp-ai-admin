@@ -68,6 +68,7 @@ jobs:
         env:
           TEST_POSTGRES_ADMIN_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
           FILE_STORAGE_ROOT: /tmp/zghmvp-ci-storage
+          CONFIG_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 
   contract:
     runs-on: ubuntu-latest
@@ -92,6 +93,7 @@ jobs:
         working-directory: frontend
         env:
           FILE_STORAGE_ROOT: /tmp/zghmvp-ci-storage
+          CONFIG_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       - name: 接口生成物与提交一致
         run: |
           git diff --exit-code -- backend/openapi.json frontend/src/api/generated

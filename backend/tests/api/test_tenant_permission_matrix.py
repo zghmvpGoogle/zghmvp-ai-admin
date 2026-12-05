@@ -21,6 +21,7 @@ from app.auth.guard import TenantContextDep, enforce_route_policy
 from app.auth.permissions import PermissionScope, list_permission_codes
 from app.auth.routes import PERMISSION_KEY, ROUTE_CATEGORY_KEY, RouteCategory, parse_route_policy, route_policy
 from app.core.errors import ErrorCode
+from app.core.secret_box import generate_encryption_key
 from app.core.security import hash_password
 from app.core.settings import AppEnv, Settings
 from app.db.platform.accounts import PlatformAccount, PlatformAdmin, PlatformAdminStatus
@@ -423,6 +424,7 @@ def test_inv7_tenant_permission_matrix_covers_all_6_cases_positive_control_and_p
         settings = Settings(
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
             app_env=AppEnv.TEST,
             file_storage_root=TEST_STORAGE_ROOT,
         )
@@ -637,6 +639,7 @@ def test_s3a_three_module_data_scope_and_full_audit_plaintext_scan(platform_admi
         settings = Settings(
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
             app_env=AppEnv.TEST,
             file_storage_root=TEST_STORAGE_ROOT,
         )

@@ -21,6 +21,8 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.pool import NullPool
 
+from app.core.config_store import ConfigStore, set_default_config_store
+from app.core.secret_box import SecretBox, generate_encryption_key
 from app.core.settings import AppEnv, Settings
 from app.main import create_app
 from scripts._git_env import sanitized_git_env
@@ -33,6 +35,7 @@ _FORBIDDEN_QUERY_PARAMS = frozenset({"dbname", "database", "service"})
 _SESSION_STORAGE_TMPDIR = tempfile.TemporaryDirectory(prefix="zghmvp-pytest-storage-")
 atexit.register(_SESSION_STORAGE_TMPDIR.cleanup)
 TEST_STORAGE_ROOT = Path(_SESSION_STORAGE_TMPDIR.name).resolve()
+TEST_CONFIG_ENCRYPTION_KEY = generate_encryption_key()
 
 
 def require_test_pg_admin_url() -> str:
@@ -64,6 +67,8 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     """按工单要求在每次测试会话启动时强制校验真实 PostgreSQL 18 管理库连接地址。"""
     _ = session
     os.environ.setdefault("FILE_STORAGE_ROOT", str(TEST_STORAGE_ROOT))
+    os.environ.setdefault("CONFIG_ENCRYPTION_KEY", TEST_CONFIG_ENCRYPTION_KEY)
+    set_default_config_store(ConfigStore.create_defaults_store(secret_box=SecretBox(TEST_CONFIG_ENCRYPTION_KEY)))
     require_test_pg_admin_url()
 
 
@@ -250,6 +255,7 @@ def test_settings(platform_db_url: str) -> Settings:
     return Settings(
         platform_database_url=SecretStr(platform_db_url),
         token_signing_key=SecretStr(secrets.token_hex(32)),
+        config_encryption_key=SecretStr(TEST_CONFIG_ENCRYPTION_KEY),
         app_env=AppEnv.TEST,
         file_storage_root=TEST_STORAGE_ROOT,
     )

@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { SessionAccountInfo } from './sessionAccountInfo';
+import type { SessionDisplayInfo } from './sessionDisplayInfo';
 import type { SessionEmployeeInfo } from './sessionEmployeeInfo';
 import type { SessionMenuItem } from './sessionMenuItem';
 import type { SessionTenantInfo } from './sessionTenantInfo';
@@ -32,4 +33,6 @@ export interface CurrentSessionResponse {
   menus: SessionMenuItem[];
   /** 当前会话权限码列表 */
   permissions: string[];
+  /** 当前工作区页面显示配置（含页面水印；待选租户会话为 null） */
+  display?: SessionDisplayInfo | null;
 }

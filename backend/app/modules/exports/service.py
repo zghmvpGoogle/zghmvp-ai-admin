@@ -18,6 +18,7 @@ import json
 import logging
 import os
 from collections.abc import Iterator, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -47,7 +48,11 @@ from app.core.config_registry import (
     EXPORT_ASYNC_MAX_ROWS_KEY,
     EXPORT_FILE_RETENTION_DAYS_KEY,
     EXPORT_SYNC_MAX_ROWS_KEY,
+)
+from app.core.config_store import (
+    ensure_tenant_config_loaded,
     get_config_value,
+    get_tenant_config_value,
 )
 from app.core.errors import AppError, ErrorCode
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
@@ -163,22 +168,40 @@ class ExportDataSource[Q](Protocol):
     ) -> dict[UUID, ExportObjectLiveState]: ...
 
 
-def get_export_sync_max_rows() -> int:
-    value = get_config_value(EXPORT_SYNC_MAX_ROWS_KEY)
+_CURRENT_EXPORT_TENANT_ID: ContextVar[UUID | None] = ContextVar("current_export_tenant_id", default=None)
+
+
+def get_export_sync_max_rows(tenant_id: UUID | None = None) -> int:
+    effective_tid = tenant_id if tenant_id is not None else _CURRENT_EXPORT_TENANT_ID.get()
+    value = (
+        get_tenant_config_value(EXPORT_SYNC_MAX_ROWS_KEY, effective_tid)
+        if effective_tid is not None
+        else get_config_value(EXPORT_SYNC_MAX_ROWS_KEY)
+    )
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ValueError(f"配置项 {EXPORT_SYNC_MAX_ROWS_KEY} 必须为正整数")
     return value
 
 
-def get_export_async_max_rows() -> int:
-    value = get_config_value(EXPORT_ASYNC_MAX_ROWS_KEY)
+def get_export_async_max_rows(tenant_id: UUID | None = None) -> int:
+    effective_tid = tenant_id if tenant_id is not None else _CURRENT_EXPORT_TENANT_ID.get()
+    value = (
+        get_tenant_config_value(EXPORT_ASYNC_MAX_ROWS_KEY, effective_tid)
+        if effective_tid is not None
+        else get_config_value(EXPORT_ASYNC_MAX_ROWS_KEY)
+    )
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ValueError(f"配置项 {EXPORT_ASYNC_MAX_ROWS_KEY} 必须为正整数")
     return value
 
 
-def get_export_file_retention_days() -> int:
-    value = get_config_value(EXPORT_FILE_RETENTION_DAYS_KEY)
+def get_export_file_retention_days(tenant_id: UUID | None = None) -> int:
+    effective_tid = tenant_id if tenant_id is not None else _CURRENT_EXPORT_TENANT_ID.get()
+    value = (
+        get_tenant_config_value(EXPORT_FILE_RETENTION_DAYS_KEY, effective_tid)
+        if effective_tid is not None
+        else get_config_value(EXPORT_FILE_RETENTION_DAYS_KEY)
+    )
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ValueError(f"配置项 {EXPORT_FILE_RETENTION_DAYS_KEY} 必须为正整数")
     return value
@@ -414,7 +437,11 @@ async def _generate_export_into_job[Q](
     )
     file_size, file_sha256 = _write_export_file_atomically(full_path, xlsx_bytes)
 
-    retention_days = get_export_file_retention_days()
+    token = _CURRENT_EXPORT_TENANT_ID.set(fresh_ctx.tenant_id)
+    try:
+        retention_days = get_export_file_retention_days()
+    finally:
+        _CURRENT_EXPORT_TENANT_ID.reset(token)
     date_tag = now.astimezone(UTC).strftime("%Y%m%d_%H%M%S")
     job.status = ExportJobStatus.READY.value
     job.row_count = actual_count
@@ -477,8 +504,12 @@ async def create_export[Q](
         if not await source.has_any_export_domain(fresh_ctx, tenant_session):
             raise AppError(ErrorCode.PERMISSION_DENIED, _NO_EXPORT_DOMAIN_MESSAGE)
 
-        sync_max = get_export_sync_max_rows()
-        async_max = get_export_async_max_rows()
+        token = _CURRENT_EXPORT_TENANT_ID.set(fresh_ctx.tenant_id)
+        try:
+            sync_max = get_export_sync_max_rows()
+            async_max = get_export_async_max_rows()
+        finally:
+            _CURRENT_EXPORT_TENANT_ID.reset(token)
         normalized = source.normalize_query(query)
         normalized_json = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
@@ -939,6 +970,7 @@ async def execute_export_generate_task(
     ):
         if platform_session.in_transaction():
             await platform_session.rollback()
+        await ensure_tenant_config_loaded(payload.tenant_id, tenant_session=tenant_session)
 
         # 阶段 1：锁定导出任务行，已非 queued 则幂等安静结束；否则推进为 running 提交可见进度
         job = (
@@ -1073,7 +1105,11 @@ async def execute_export_generate_task(
 
             parsed_query = source.parse_query(job.normalized_query)
             scope = ExportScope(job.scope)
-            async_max = get_export_async_max_rows()
+            token = _CURRENT_EXPORT_TENANT_ID.set(fresh_ctx.tenant_id)
+            try:
+                async_max = get_export_async_max_rows()
+            finally:
+                _CURRENT_EXPORT_TENANT_ID.reset(token)
             live_count = await source.count_eligible_rows(
                 fresh_ctx,
                 tenant_session,

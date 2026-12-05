@@ -13,7 +13,7 @@ const DEFAULT_REPORT_DIR = resolve(FRONTEND_DIR, 'playwright-report')
 export function redactDiagnosticOutput(input: string): string {
   return input
     .replaceAll(/(postgresql(?:\+psycopg)?:\/\/[^:/@\s]+:)[^@\s]+@/g, '$1***@')
-    .replaceAll(/(TOKEN_SIGNING_KEY|PASSWORD)\s*[=:]\s*[^\s]+/gi, '$1=***')
+    .replaceAll(/(TOKEN_SIGNING_KEY|CONFIG_ENCRYPTION_KEY|PASSWORD)\s*[=:]\s*[^\s]+/gi, '$1=***')
     .replaceAll(/((?:初始密码|临时密码)[^：:\r\n]*[：:])\s*[^\s]+/g, '$1 ***')
 }
 

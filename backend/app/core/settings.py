@@ -10,11 +10,19 @@ from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError, field_va
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
+from app.core.secret_box import decode_encryption_key
+
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
 _REPO_ROOT = _BACKEND_DIR.parent
 _DEFAULT_ENV_FILES: tuple[Path, ...] = (_REPO_ROOT / ".env", _BACKEND_DIR / ".env")
 _MIN_SIGNING_KEY_BYTES = 32
-_REQUIRED_KEYS: tuple[str, ...] = ("PLATFORM_DATABASE_URL", "TOKEN_SIGNING_KEY", "APP_ENV", "FILE_STORAGE_ROOT")
+_REQUIRED_KEYS: tuple[str, ...] = (
+    "PLATFORM_DATABASE_URL",
+    "TOKEN_SIGNING_KEY",
+    "CONFIG_ENCRYPTION_KEY",
+    "APP_ENV",
+    "FILE_STORAGE_ROOT",
+)
 _FORBIDDEN_DB_URL_QUERY_PARAMS = frozenset({"dbname", "database", "service", "password", "sslpassword"})
 AUTO_ENV_FILE: Final[object] = object()
 
@@ -36,6 +44,7 @@ class Settings(BaseModel):
 
     platform_database_url: SecretStr
     token_signing_key: SecretStr
+    config_encryption_key: SecretStr
     app_env: AppEnv
     file_storage_root: Path
 
@@ -67,6 +76,12 @@ class Settings(BaseModel):
             raise ValueError(
                 f"令牌签名密钥 TOKEN_SIGNING_KEY 长度不足 {_MIN_SIGNING_KEY_BYTES} 字节（当前 {byte_len} 字节）"
             )
+        return value
+
+    @field_validator("config_encryption_key", mode="after")
+    @classmethod
+    def _check_config_encryption_key(cls, value: SecretStr) -> SecretStr:
+        decode_encryption_key(value.get_secret_value())
         return value
 
     @field_validator("app_env", mode="before")
@@ -192,6 +207,7 @@ def load_settings(
             {
                 "platform_database_url": merged["PLATFORM_DATABASE_URL"],
                 "token_signing_key": merged["TOKEN_SIGNING_KEY"],
+                "config_encryption_key": merged["CONFIG_ENCRYPTION_KEY"],
                 "app_env": merged["APP_ENV"],
                 "file_storage_root": merged["FILE_STORAGE_ROOT"],
             }

@@ -53,6 +53,12 @@ FORBIDDEN_TENANT_CONTROLLED_TABLE_TOKENS: tuple[str, ...] = (
     "export_snapshot_rows",
     "policy_version",
 )
+FORBIDDEN_CONFIG_TABLE_TOKENS: tuple[str, ...] = (
+    "platform_config_values",
+    "platform_config_state",
+    "tenant_config_overrides",
+    "tenant_config_state",
+)
 DEPARTMENT_CLOSURE_ALLOWLIST: Final[Mapping[str, str]] = MappingProxyType(
     {
         "app.modules.tenants.service": "开通第 3 步幂等写入根部门闭包自身行（只写不做数据范围过滤）",
@@ -81,6 +87,18 @@ _TABLE_LITERAL_RULES: tuple[_TableLiteralRule, ...] = (
         allowed_prefixes=("app.modules.exports", "migrations"),
         allowed_modules=frozenset({"app.db.tenant.exports"}),
         scope_label="app.modules.exports、导出模型定义与迁移目录",
+    ),
+    _TableLiteralRule(
+        tokens=FORBIDDEN_CONFIG_TABLE_TOKENS,
+        allowed_prefixes=("migrations",),
+        allowed_modules=frozenset(
+            {
+                "app.core.config_store",
+                "app.db.platform.config",
+                "app.db.tenant.config",
+            }
+        ),
+        scope_label="app.core.config_store、配置表 ORM 模型定义与迁移目录",
     ),
 )
 

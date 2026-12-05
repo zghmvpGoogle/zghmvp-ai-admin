@@ -35,6 +35,7 @@ from app.auth.routes import RouteCategory, route_policy
 from app.auth.sessions import CLI_PASSWORD_RESET_REASON, LOGOUT_REVOKED_REASON
 from app.core.deps import PlatformSessionDep, TenantReadSession, TenantWriteSession
 from app.core.errors import AppError, ErrorCode
+from app.core.secret_box import generate_encryption_key
 from app.core.security import hash_password
 from app.core.settings import AppEnv, Settings
 from app.core.tokens import CSRF_HEADER_NAME, CSRF_HEADER_VALUE, generate_refresh_token
@@ -307,6 +308,7 @@ def dual_tenant_env(platform_admin_url: str) -> Iterator[_DualTenantEnv]:
             settings = Settings(
                 platform_database_url=SecretStr(p_url),
                 token_signing_key=SecretStr(secrets.token_hex(32)),
+                config_encryption_key=SecretStr(generate_encryption_key()),
                 app_env=AppEnv.TEST,
                 file_storage_root=TEST_STORAGE_ROOT,
             )

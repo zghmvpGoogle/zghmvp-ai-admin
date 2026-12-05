@@ -43,7 +43,8 @@ from app.auth.permissions import (
     find_permission_descriptor,
 )
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
-from app.core.config_registry import PAGE_SIZE_MAX_KEY, get_config_value
+from app.core.config_registry import PAGE_SIZE_MAX_KEY
+from app.core.config_store import get_config_value
 from app.core.errors import AppError, ErrorCode
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType

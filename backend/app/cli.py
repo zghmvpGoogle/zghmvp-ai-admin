@@ -13,8 +13,10 @@ from typing import Final, NoReturn, TextIO
 
 from alembic.config import Config
 
+from app.core.config_store import ConfigStore, bind_config_store
 from app.core.errors import AppError
 from app.core.logging import configure_logging
+from app.core.secret_box import SecretBox
 from app.core.settings import AUTO_ENV_FILE, Settings, SettingsError, load_settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.modules.platform.service import create_platform_admin, reset_platform_admin_password_cli
@@ -131,74 +133,81 @@ async def _dispatch_command(
 ) -> int:
     engine = create_platform_engine(settings.platform_database_url.get_secret_value())
     session_factory = create_platform_session_factory(engine)
+    config_store = ConfigStore(
+        platform_engine=engine,
+        secret_box=SecretBox(settings.config_encryption_key.get_secret_value()),
+        engine_pool=None,
+    )
     try:
-        if args.command == "tenants":
-            if args.tenants_command == "migrate":
-                return await run_tenants_migrate_cli(
-                    engine,
-                    tenant_code=args.tenant,
-                    alembic_config=alembic_config,
-                    os_user=os_user,
-                    hostname=hostname,
-                    stdout=stdout,
-                    stderr=stderr,
-                )
-            raise _CliArgumentError("无效的子命令或参数值，可用子命令：tenants migrate")
+        await config_store.load_platform_snapshot()
+        with bind_config_store(config_store):
+            if args.command == "tenants":
+                if args.tenants_command == "migrate":
+                    return await run_tenants_migrate_cli(
+                        engine,
+                        tenant_code=args.tenant,
+                        alembic_config=alembic_config,
+                        os_user=os_user,
+                        hostname=hostname,
+                        stdout=stdout,
+                        stderr=stderr,
+                    )
+                raise _CliArgumentError("无效的子命令或参数值，可用子命令：tenants migrate")
 
-        async with session_factory() as session:
-            if args.command == "create-platform-admin":
-                created = await create_platform_admin(
-                    session,
-                    username=args.username,
-                    display_name=args.display_name,
-                    email=args.email,
-                    os_user=os_user,
-                    hostname=hostname,
-                )
-                logger.info(
-                    "服务器命令已创建平台管理员：account_id=%s username=%s os_user=%s",
-                    created.account_id,
-                    created.username,
-                    os_user,
-                )
-                stdout.write(
-                    "已创建平台管理员：\n"
-                    f"  用户名：{created.username}\n"
-                    f"  姓名：{created.display_name}\n"
-                    f"  邮箱：{created.email}\n"
-                    f"  初始密码（仅显示一次，首次登录必须修改）：{created.initial_password.get_secret_value()}\n"
-                )
-                return 0
+            async with session_factory() as session:
+                if args.command == "create-platform-admin":
+                    created = await create_platform_admin(
+                        session,
+                        username=args.username,
+                        display_name=args.display_name,
+                        email=args.email,
+                        os_user=os_user,
+                        hostname=hostname,
+                    )
+                    logger.info(
+                        "服务器命令已创建平台管理员：account_id=%s username=%s os_user=%s",
+                        created.account_id,
+                        created.username,
+                        os_user,
+                    )
+                    stdout.write(
+                        "已创建平台管理员：\n"
+                        f"  用户名：{created.username}\n"
+                        f"  姓名：{created.display_name}\n"
+                        f"  邮箱：{created.email}\n"
+                        f"  初始密码（仅显示一次，首次登录必须修改）：{created.initial_password.get_secret_value()}\n"
+                    )
+                    return 0
 
-            if args.command == "reset-platform-admin-password":
-                reset = await reset_platform_admin_password_cli(
-                    session,
-                    account_identifier=args.account,
-                    operator=args.operator,
-                    reason=args.reason,
-                    os_user=os_user,
-                    hostname=hostname,
-                )
-                logger.info(
-                    "服务器命令已重置平台管理员密码：account_id=%s username=%s revoked=%d os_user=%s operator=%s",
-                    reset.account_id,
-                    reset.username,
-                    reset.revoked_session_count,
-                    os_user,
-                    args.operator.strip(),
-                )
-                stdout.write(
-                    "已重置平台管理员密码：\n"
-                    f"  用户名：{reset.username}\n"
-                    f"  邮箱：{reset.email}\n"
-                    f"  已撤销活跃会话数：{reset.revoked_session_count}\n"
-                    f"  临时密码（仅显示一次，下次登录必须修改）：{reset.temporary_password.get_secret_value()}\n"
-                )
-                return 0
+                if args.command == "reset-platform-admin-password":
+                    reset = await reset_platform_admin_password_cli(
+                        session,
+                        account_identifier=args.account,
+                        operator=args.operator,
+                        reason=args.reason,
+                        os_user=os_user,
+                        hostname=hostname,
+                    )
+                    logger.info(
+                        "服务器命令已重置平台管理员密码：account_id=%s username=%s revoked=%d os_user=%s operator=%s",
+                        reset.account_id,
+                        reset.username,
+                        reset.revoked_session_count,
+                        os_user,
+                        args.operator.strip(),
+                    )
+                    stdout.write(
+                        "已重置平台管理员密码：\n"
+                        f"  用户名：{reset.username}\n"
+                        f"  邮箱：{reset.email}\n"
+                        f"  已撤销活跃会话数：{reset.revoked_session_count}\n"
+                        f"  临时密码（仅显示一次，下次登录必须修改）：{reset.temporary_password.get_secret_value()}\n"
+                    )
+                    return 0
 
-            raise _CliArgumentError(
-                "无效的子命令，可用子命令：create-platform-admin、reset-platform-admin-password、tenants"
-            )
+                raise _CliArgumentError(
+                    "无效的子命令，可用子命令：create-platform-admin、reset-platform-admin-password、tenants"
+                )
     finally:
         await engine.dispose()
 

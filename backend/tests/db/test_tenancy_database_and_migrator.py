@@ -38,6 +38,7 @@ from app.auth.permission_engine import (
 from app.cli import main as cli_main
 from app.core.deps import TenantReadSession
 from app.core.errors import AppError, ErrorCode
+from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, Settings
 from app.db.platform.accounts import PlatformAccount
 from app.db.platform.audit import AuditAction, AuditActorType, PlatformAuditLog
@@ -99,6 +100,7 @@ def _make_settings(platform_db_url: str) -> Settings:
     return Settings(
         platform_database_url=SecretStr(platform_db_url),
         token_signing_key=SecretStr(secrets.token_hex(32)),
+        config_encryption_key=SecretStr(generate_encryption_key()),
         app_env=AppEnv.TEST,
         file_storage_root=TEST_STORAGE_ROOT,
     )
@@ -1157,6 +1159,7 @@ def test_tenants_migrate_cli_errors_redaction_and_real_subprocess(
                 **os.environ,
                 "PLATFORM_DATABASE_URL": platform_db_url,
                 "TOKEN_SIGNING_KEY": secrets.token_hex(32),
+                "CONFIG_ENCRYPTION_KEY": generate_encryption_key(),
                 "APP_ENV": "test",
                 "USER": "spoofed_env_user",
                 "LOGNAME": "spoofed_logname",

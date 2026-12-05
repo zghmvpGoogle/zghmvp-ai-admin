@@ -89,6 +89,10 @@ PLATFORM_TENANT_UPDATE_STATUS: Final[str] = "platform:tenant:update_status"
 PLATFORM_TENANT_UPDATE_PLAN: Final[str] = "platform:tenant:update_plan"
 PLATFORM_TENANT_UPDATE_EXPIRY: Final[str] = "platform:tenant:update_expiry"
 
+# 平台系统参数管理模块权限码（#94 / #95）
+PLATFORM_SETTING_READ: Final[str] = "platform:setting:read"
+PLATFORM_SETTING_UPDATE: Final[str] = "platform:setting:update"
+
 # 租户部门管理模块权限码（#46 / #50）
 ORG_DEPARTMENT_READ: Final[str] = "org:department:read"
 ORG_DEPARTMENT_CREATE: Final[str] = "org:department:create"
@@ -108,6 +112,17 @@ ROLE_ROLE_CREATE: Final[str] = "role:role:create"
 ROLE_ROLE_UPDATE: Final[str] = "role:role:update"
 ROLE_ROLE_DELETE: Final[str] = "role:role:delete"
 ROLE_ASSIGNMENT_UPDATE: Final[str] = "role:assignment:update"
+
+# 租户数据字典模块权限码（#94 / #96）
+DICTIONARY_TYPE_READ: Final[str] = "dictionary:type:read"
+DICTIONARY_TYPE_CREATE: Final[str] = "dictionary:type:create"
+DICTIONARY_TYPE_UPDATE: Final[str] = "dictionary:type:update"
+DICTIONARY_TYPE_DELETE: Final[str] = "dictionary:type:delete"
+DICTIONARY_ITEM_UPDATE: Final[str] = "dictionary:item:update"
+
+# 租户系统参数模块权限码（#94 / #95）
+SETTING_CONFIG_READ: Final[str] = "setting:config:read"
+SETTING_CONFIG_UPDATE: Final[str] = "setting:config:update"
 
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
@@ -231,6 +246,22 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         description="设置或清空租户到期时间",
     ),
     PermissionDescriptor(
+        code=PLATFORM_SETTING_READ,
+        scope=PermissionScope.PLATFORM,
+        module="settings",
+        module_title="系统参数",
+        name="查看平台系统参数",
+        description="查看平台级系统参数声明元数据与当前配置值",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_SETTING_UPDATE,
+        scope=PermissionScope.PLATFORM,
+        module="settings",
+        module_title="系统参数",
+        name="修改平台系统参数",
+        description="修改平台级系统参数、恢复默认及更新敏感监控地址",
+    ),
+    PermissionDescriptor(
         code=ORG_DEPARTMENT_READ,
         scope=PermissionScope.TENANT,
         module="org",
@@ -342,6 +373,62 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         name="分配 / 撤销角色",
         description="为员工分配或撤销某部门域上的角色",
     ),
+    PermissionDescriptor(
+        code=DICTIONARY_TYPE_READ,
+        scope=PermissionScope.TENANT,
+        module="dictionaries",
+        module_title="数据字典",
+        name="查看数据字典",
+        description="查看本租户数据字典类型与字典项",
+    ),
+    PermissionDescriptor(
+        code=DICTIONARY_TYPE_CREATE,
+        scope=PermissionScope.TENANT,
+        module="dictionaries",
+        module_title="数据字典",
+        name="新建字典类型",
+        description="新建租户自定义数据字典类型",
+    ),
+    PermissionDescriptor(
+        code=DICTIONARY_TYPE_UPDATE,
+        scope=PermissionScope.TENANT,
+        module="dictionaries",
+        module_title="数据字典",
+        name="编辑 / 停用启用字典类型",
+        description="编辑自定义字典类型名称、说明、排序与启停状态",
+    ),
+    PermissionDescriptor(
+        code=DICTIONARY_TYPE_DELETE,
+        scope=PermissionScope.TENANT,
+        module="dictionaries",
+        module_title="数据字典",
+        name="删除字典类型",
+        description="删除空的自定义数据字典类型",
+    ),
+    PermissionDescriptor(
+        code=DICTIONARY_ITEM_UPDATE,
+        scope=PermissionScope.TENANT,
+        module="dictionaries",
+        module_title="数据字典",
+        name="维护字典项",
+        description="新增、编辑、停用启用、删除与排序自定义字典项",
+    ),
+    PermissionDescriptor(
+        code=SETTING_CONFIG_READ,
+        scope=PermissionScope.TENANT,
+        module="settings",
+        module_title="系统参数",
+        name="查看租户系统参数",
+        description="查看允许租户覆盖的系统参数平台值、覆盖值与生效值",
+    ),
+    PermissionDescriptor(
+        code=SETTING_CONFIG_UPDATE,
+        scope=PermissionScope.TENANT,
+        module="settings",
+        module_title="系统参数",
+        name="修改租户系统参数",
+        description="按单向收紧规则修改或恢复本租户系统参数覆盖值",
+    ),
 )
 
 
@@ -404,6 +491,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         order=30,
     ),
     MenuDescriptor(
+        key="platform.settings",
+        title="系统参数",
+        path="/platform/settings",
+        session_type=SessionType.PLATFORM,
+        permission=PLATFORM_SETTING_READ,
+        order=40,
+    ),
+    MenuDescriptor(
         key="tenant.org.departments",
         title="部门管理",
         path="/system/departments",
@@ -426,6 +521,22 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         session_type=SessionType.TENANT,
         permission=ROLE_ROLE_READ,
         order=30,
+    ),
+    MenuDescriptor(
+        key="tenant.dictionaries",
+        title="数据字典",
+        path="/system/dictionaries",
+        session_type=SessionType.TENANT,
+        permission=DICTIONARY_TYPE_READ,
+        order=40,
+    ),
+    MenuDescriptor(
+        key="tenant.settings",
+        title="系统参数",
+        path="/system/settings",
+        session_type=SessionType.TENANT,
+        permission=SETTING_CONFIG_READ,
+        order=50,
     ),
 )
 
@@ -578,6 +689,11 @@ def filter_menus_for_session(
 
 
 __all__ = [
+    "DICTIONARY_ITEM_UPDATE",
+    "DICTIONARY_TYPE_CREATE",
+    "DICTIONARY_TYPE_DELETE",
+    "DICTIONARY_TYPE_READ",
+    "DICTIONARY_TYPE_UPDATE",
     "MENU_CATALOG",
     "ORG_DEPARTMENT_CREATE",
     "ORG_DEPARTMENT_DELETE",
@@ -593,6 +709,8 @@ __all__ = [
     "PLATFORM_PLAN_READ",
     "PLATFORM_PLAN_UPDATE",
     "PLATFORM_PLAN_UPDATE_STATUS",
+    "PLATFORM_SETTING_READ",
+    "PLATFORM_SETTING_UPDATE",
     "PLATFORM_TENANT_ABANDON",
     "PLATFORM_TENANT_CREATE",
     "PLATFORM_TENANT_READ",
@@ -605,6 +723,8 @@ __all__ = [
     "ROLE_ROLE_DELETE",
     "ROLE_ROLE_READ",
     "ROLE_ROLE_UPDATE",
+    "SETTING_CONFIG_READ",
+    "SETTING_CONFIG_UPDATE",
     "USER_EMPLOYEE_CREATE",
     "USER_EMPLOYEE_EDIT",
     "USER_EMPLOYEE_EXPORT",

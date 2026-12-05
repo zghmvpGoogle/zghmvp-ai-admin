@@ -26,8 +26,8 @@ from app.core.config_registry import (
     MIN_OUTBOX_RELAY_INTERVAL_SECONDS,
     OUTBOX_RELAY_BATCH_SIZE_KEY,
     OUTBOX_RELAY_INTERVAL_SECONDS_KEY,
-    get_config_value,
 )
+from app.core.config_store import get_config_value
 from app.core.errors import AppError, ErrorCode
 from app.db.platform.task_dispatches import TaskDispatch
 from app.db.platform.tenants import Tenant, TenantLifecycleStatus
