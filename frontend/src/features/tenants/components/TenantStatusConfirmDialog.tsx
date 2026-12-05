@@ -11,6 +11,10 @@ export type TenantStatusConfirmAction =
       type: 'enable'
       tenant: TenantListItem
     }
+  | {
+      type: 'abandon'
+      tenant: TenantListItem
+    }
 
 export interface TenantStatusConfirmDialogProps {
   action: TenantStatusConfirmAction | null
@@ -29,6 +33,16 @@ interface ConfirmDialogSpec {
 
 function getConfirmDialogSpec(action: TenantStatusConfirmAction): ConfirmDialogSpec {
   const tenantLabel = `「${action.tenant.name}」（${action.tenant.code}）`
+
+  if (action.type === 'abandon') {
+    return {
+      title: '确认放弃开通租户',
+      description: `确定要放弃开通租户${tenantLabel}吗？此操作将删除该租户的数据库并清除登记，不可恢复。`,
+      confirmLabel: '确认放弃开通',
+      confirmVariant: 'danger',
+      iconStatus: 'danger',
+    }
+  }
 
   if (action.type === 'disable') {
     return {

@@ -158,6 +158,8 @@ const ALL_SIX_STATUS_TENANTS: TenantListItem[] = [
 const ALL_TENANT_PERMISSIONS = [
   'platform:tenant:read',
   'platform:tenant:create',
+  'platform:tenant:retry_provisioning',
+  'platform:tenant:abandon',
   'platform:tenant:update_status',
   'platform:tenant:update_plan',
   'platform:tenant:update_expiry',
@@ -275,7 +277,7 @@ describe('TenantsPage 租户管理列表与生命周期操作', () => {
         '操作',
       ])
 
-      // 1. 开通中 provisioning：无停用/启用，有改套餐/改到期；空版本显示 —；空到期显示 不到期
+      // 1. 开通中 provisioning：有查看进度/放弃开通/改套餐/改到期，无续跑/停用/启用；空版本显示 —；空到期显示 不到期
       const provisioningRow = within(table).getByRole('row', { name: 'beta' })
       expect(within(provisioningRow).getByText('贝塔研发中心')).toBeInTheDocument()
       expect(within(provisioningRow).getByText('开通中')).toBeInTheDocument()
@@ -283,12 +285,15 @@ describe('TenantsPage 租户管理列表与生命周期操作', () => {
       expect(within(provisioningRow).getByText('第 2 步 / 共 6 步')).toBeInTheDocument()
       expect(within(provisioningRow).getByText('不到期')).toBeInTheDocument()
       expect(within(provisioningRow).getByText(formatDateTime(TENANT_PROVISIONING.created_at))).toBeInTheDocument()
+      expect(within(provisioningRow).getByRole('button', { name: '查看进度' })).toBeInTheDocument()
+      expect(within(provisioningRow).getByRole('button', { name: '放弃开通' })).toBeInTheDocument()
+      expect(within(provisioningRow).queryByRole('button', { name: '续跑' })).not.toBeInTheDocument()
       expect(within(provisioningRow).getByRole('button', { name: '改套餐' })).toBeInTheDocument()
       expect(within(provisioningRow).getByRole('button', { name: '改到期' })).toBeInTheDocument()
       expect(within(provisioningRow).queryByRole('button', { name: '停用' })).not.toBeInTheDocument()
       expect(within(provisioningRow).queryByRole('button', { name: '启用' })).not.toBeInTheDocument()
 
-      // 2. 已就绪 ready：有改套餐/改到期/停用，无启用
+      // 2. 已就绪 ready：有查看进度/改套餐/改到期/停用，无续跑/放弃开通/启用
       const readyRow = within(table).getByRole('row', { name: 'alpha' })
       expect(within(readyRow).getByText('阿尔法事业部')).toBeInTheDocument()
       expect(within(readyRow).getByText('基础套餐')).toBeInTheDocument()
@@ -296,39 +301,54 @@ describe('TenantsPage 租户管理列表与生命周期操作', () => {
       expect(within(readyRow).getByText('9c3a7e12d4b0')).toBeInTheDocument()
       expect(within(readyRow).getByText('第 6 步 / 共 6 步')).toBeInTheDocument()
       expect(within(readyRow).getByText(formatDateTime(TENANT_READY.expires_at))).toBeInTheDocument()
+      expect(within(readyRow).getByRole('button', { name: '查看进度' })).toBeInTheDocument()
+      expect(within(readyRow).queryByRole('button', { name: '续跑' })).not.toBeInTheDocument()
+      expect(within(readyRow).queryByRole('button', { name: '放弃开通' })).not.toBeInTheDocument()
       expect(within(readyRow).getByRole('button', { name: '改套餐' })).toBeInTheDocument()
       expect(within(readyRow).getByRole('button', { name: '改到期' })).toBeInTheDocument()
       expect(within(readyRow).getByRole('button', { name: '停用' })).toBeInTheDocument()
       expect(within(readyRow).queryByRole('button', { name: '启用' })).not.toBeInTheDocument()
 
-      // 3. 维护中 maintenance：有改套餐/改到期/停用，无启用
+      // 3. 维护中 maintenance：有查看进度/改套餐/改到期/停用，无续跑/放弃开通/启用
       const maintenanceRow = within(table).getByRole('row', { name: 'gamma' })
       expect(within(maintenanceRow).getByText('维护中')).toBeInTheDocument()
+      expect(within(maintenanceRow).getByRole('button', { name: '查看进度' })).toBeInTheDocument()
+      expect(within(maintenanceRow).queryByRole('button', { name: '续跑' })).not.toBeInTheDocument()
+      expect(within(maintenanceRow).queryByRole('button', { name: '放弃开通' })).not.toBeInTheDocument()
       expect(within(maintenanceRow).getByRole('button', { name: '停用' })).toBeInTheDocument()
       expect(within(maintenanceRow).queryByRole('button', { name: '启用' })).not.toBeInTheDocument()
       expect(within(maintenanceRow).getByRole('button', { name: '改套餐' })).toBeInTheDocument()
       expect(within(maintenanceRow).getByRole('button', { name: '改到期' })).toBeInTheDocument()
 
-      // 4. 已停用 disabled：有改套餐/改到期/启用，无停用
+      // 4. 已停用 disabled：有查看进度/改套餐/改到期/启用，无续跑/放弃开通/停用
       const disabledRow = within(table).getByRole('row', { name: 'delta' })
       expect(within(disabledRow).getByText('已停用')).toBeInTheDocument()
+      expect(within(disabledRow).getByRole('button', { name: '查看进度' })).toBeInTheDocument()
+      expect(within(disabledRow).queryByRole('button', { name: '续跑' })).not.toBeInTheDocument()
+      expect(within(disabledRow).queryByRole('button', { name: '放弃开通' })).not.toBeInTheDocument()
       expect(within(disabledRow).getByRole('button', { name: '启用' })).toBeInTheDocument()
       expect(within(disabledRow).queryByRole('button', { name: '停用' })).not.toBeInTheDocument()
       expect(within(disabledRow).getByRole('button', { name: '改套餐' })).toBeInTheDocument()
       expect(within(disabledRow).getByRole('button', { name: '改到期' })).toBeInTheDocument()
 
-      // 5. 已到期 expired：有改套餐/改到期/停用，无启用
+      // 5. 已到期 expired：有查看进度/改套餐/改到期/停用，无续跑/放弃开通/启用
       const expiredRow = within(table).getByRole('row', { name: 'epsilon' })
       expect(within(expiredRow).getByText('已到期')).toBeInTheDocument()
+      expect(within(expiredRow).getByRole('button', { name: '查看进度' })).toBeInTheDocument()
+      expect(within(expiredRow).queryByRole('button', { name: '续跑' })).not.toBeInTheDocument()
+      expect(within(expiredRow).queryByRole('button', { name: '放弃开通' })).not.toBeInTheDocument()
       expect(within(expiredRow).getByRole('button', { name: '停用' })).toBeInTheDocument()
       expect(within(expiredRow).queryByRole('button', { name: '启用' })).not.toBeInTheDocument()
       expect(within(expiredRow).getByRole('button', { name: '改套餐' })).toBeInTheDocument()
       expect(within(expiredRow).getByRole('button', { name: '改到期' })).toBeInTheDocument()
 
-      // 6. 开通失败 failed：无停用/启用，有改套餐/改到期
+      // 6. 开通失败 failed：有查看进度/续跑/放弃开通/改套餐/改到期，无停用/启用
       const failedRow = within(table).getByRole('row', { name: 'zeta' })
       expect(within(failedRow).getByText('开通失败')).toBeInTheDocument()
       expect(within(failedRow).getByText('第 3 步 / 共 6 步')).toBeInTheDocument()
+      expect(within(failedRow).getByRole('button', { name: '查看进度' })).toBeInTheDocument()
+      expect(within(failedRow).getByRole('button', { name: '续跑' })).toBeInTheDocument()
+      expect(within(failedRow).getByRole('button', { name: '放弃开通' })).toBeInTheDocument()
       expect(within(failedRow).getByRole('button', { name: '改套餐' })).toBeInTheDocument()
       expect(within(failedRow).getByRole('button', { name: '改到期' })).toBeInTheDocument()
       expect(within(failedRow).queryByRole('button', { name: '停用' })).not.toBeInTheDocument()
@@ -815,13 +835,13 @@ describe('TenantsPage 租户管理列表与生命周期操作', () => {
     }
   })
 
-  test('仅持查看权限时操作列展示占位符，不渲染任何写操作按钮', async () => {
+  test('仅持查看权限时只渲染只读的“查看进度”，不渲染“开通租户”及任何写操作按钮', async () => {
     server.use(
       http.get('*/api/v1/platform/tenants', () =>
         HttpResponse.json(
           {
-            items: [TENANT_READY],
-            total: 1,
+            items: [TENANT_READY, TENANT_FAILED],
+            total: 2,
             page: 1,
             page_size: 20,
           },
@@ -834,9 +854,18 @@ describe('TenantsPage 租户管理列表与生命周期操作', () => {
 
     try {
       const table = await screen.findByRole('grid', { name: '租户列表' })
-      const row = within(table).getByRole('row', { name: 'alpha' })
-      expect(within(row).queryByRole('button')).not.toBeInTheDocument()
-      expect(within(row).getByText('—')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: '开通租户' })).not.toBeInTheDocument()
+
+      const readyRow = within(table).getByRole('row', { name: 'alpha' })
+      expect(within(readyRow).getByRole('button', { name: '查看进度' })).toBeInTheDocument()
+      expect(within(readyRow).queryByRole('button', { name: '改套餐' })).not.toBeInTheDocument()
+      expect(within(readyRow).queryByRole('button', { name: '改到期' })).not.toBeInTheDocument()
+      expect(within(readyRow).queryByRole('button', { name: '停用' })).not.toBeInTheDocument()
+
+      const failedRow = within(table).getByRole('row', { name: 'zeta' })
+      expect(within(failedRow).getByRole('button', { name: '查看进度' })).toBeInTheDocument()
+      expect(within(failedRow).queryByRole('button', { name: '续跑' })).not.toBeInTheDocument()
+      expect(within(failedRow).queryByRole('button', { name: '放弃开通' })).not.toBeInTheDocument()
     } finally {
       manager.dispose()
     }
