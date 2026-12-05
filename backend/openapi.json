@@ -4289,6 +4289,529 @@
         "x-route-category": "tenant",
         "x-permission": "org:department:update"
       }
+    },
+    "/api/v1/tenant/users/employees": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "分页查询受限员工列表",
+        "operationId": "listEmployees",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码（从 1 开始）",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码（从 1 开始）"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "每页条数（默认 20，超过系统配置上限时按上限截断）",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数（默认 20，超过系统配置上限时按上限截断）"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/EmployeeSortField",
+              "description": "排序字段（默认按工号升序）",
+              "default": "employee_no"
+            },
+            "description": "排序字段（默认按工号升序）"
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "搜索关键字（去除首尾空白后 2–64 个字符，匹配工号、姓名、用户名与邮箱，绝不匹配手机号）",
+              "title": "Keyword"
+            },
+            "description": "搜索关键字（去除首尾空白后 2–64 个字符，匹配工号、姓名、用户名与邮箱，绝不匹配手机号）"
+          },
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按主部门筛选的部门编号（与当前主体可读数据范围求交集）",
+              "title": "Department Id"
+            },
+            "description": "按主部门筛选的部门编号（与当前主体可读数据范围求交集）"
+          },
+          {
+            "name": "include_descendants",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "按主部门筛选时是否包含全部下级部门（默认包含）",
+              "default": true,
+              "title": "Include Descendants"
+            },
+            "description": "按主部门筛选时是否包含全部下级部门（默认包含）"
+          },
+          {
+            "name": "member_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TenantMembershipStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按本租户成员状态筛选：active（正常）或 disabled（已停用）",
+              "title": "Member Status"
+            },
+            "description": "按本租户成员状态筛选：active（正常）或 disabled（已停用）"
+          },
+          {
+            "name": "role_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按已分配角色编号筛选",
+              "title": "Role Id"
+            },
+            "description": "按已分配角色编号筛选"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "employee_id": "00000000-0000-4000-8000-000000000301",
+                      "employee_no": "R1",
+                      "display_name": "员工甲一",
+                      "username": "zhang_r1",
+                      "email": "zhang_r1@example.com",
+                      "phone": "13800138001",
+                      "phone_level": "plain",
+                      "primary_department": {
+                        "department_id": "00000000-0000-4000-8000-000000000203",
+                        "name": "销售一部"
+                      },
+                      "part_time_departments": [],
+                      "position": "客户经理",
+                      "roles": [
+                        {
+                          "role_id": "00000000-0000-4000-8000-000000000402",
+                          "name": "普通成员"
+                        }
+                      ],
+                      "member_status": "active",
+                      "last_login_at": "2026-12-04T09:30:00Z",
+                      "allowed_actions": [
+                        "edit",
+                        "transfer"
+                      ]
+                    },
+                    {
+                      "employee_id": "00000000-0000-4000-8000-000000000302",
+                      "employee_no": "R2",
+                      "display_name": "员工甲二",
+                      "username": "wang_r2",
+                      "email": "wang_r2@example.com",
+                      "phone": "138****8002",
+                      "phone_level": "mask",
+                      "primary_department": {
+                        "department_id": "00000000-0000-4000-8000-000000000204",
+                        "name": "销售二部"
+                      },
+                      "part_time_departments": [],
+                      "position": null,
+                      "roles": [
+                        {
+                          "role_id": "00000000-0000-4000-8000-000000000402",
+                          "name": "普通成员"
+                        }
+                      ],
+                      "member_status": "active",
+                      "last_login_at": null,
+                      "allowed_actions": []
+                    }
+                  ],
+                  "total": 2,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "请求参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "query",
+                          "keyword"
+                        ],
+                        "code": "string_too_short",
+                        "message": "String should have at least 2 characters"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "user:employee:read"
+      }
+    },
+    "/api/v1/tenant/users/employees/{employee_id}": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "查询受限员工详情",
+        "operationId": "getEmployee",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "employee_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Employee Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeDetail"
+                },
+                "example": {
+                  "employee_id": "00000000-0000-4000-8000-000000000301",
+                  "employee_no": "R1",
+                  "display_name": "员工甲一",
+                  "username": "zhang_r1",
+                  "email": "zhang_r1@example.com",
+                  "phone": "13800138001",
+                  "phone_level": "plain",
+                  "primary_department": {
+                    "department_id": "00000000-0000-4000-8000-000000000203",
+                    "name": "销售一部"
+                  },
+                  "part_time_departments": [],
+                  "position": "客户经理",
+                  "roles": [
+                    {
+                      "role_id": "00000000-0000-4000-8000-000000000402",
+                      "name": "普通成员"
+                    }
+                  ],
+                  "member_status": "active",
+                  "last_login_at": "2026-12-04T09:30:00Z",
+                  "allowed_actions": [
+                    "edit",
+                    "transfer"
+                  ],
+                  "role_assignments": [
+                    {
+                      "assignment_id": "00000000-0000-4000-8000-000000000501",
+                      "role": {
+                        "role_id": "00000000-0000-4000-8000-000000000402",
+                        "name": "普通成员"
+                      },
+                      "department": {
+                        "department_id": "00000000-0000-4000-8000-000000000203",
+                        "name": "销售一部"
+                      }
+                    }
+                  ],
+                  "version": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "员工不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "user:employee:read"
+      }
+    },
+    "/api/v1/tenant/users/filter-options": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "查询员工筛选下拉选项",
+        "operationId": "listEmployeeFilterOptions",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeFilterOptionsResponse"
+                },
+                "example": {
+                  "departments": [
+                    {
+                      "department_id": "00000000-0000-4000-8000-000000000201",
+                      "name": "华东医药集团",
+                      "selectable": false,
+                      "children": [
+                        {
+                          "department_id": "00000000-0000-4000-8000-000000000202",
+                          "name": "华东大区",
+                          "selectable": false,
+                          "children": [
+                            {
+                              "department_id": "00000000-0000-4000-8000-000000000203",
+                              "name": "销售一部",
+                              "selectable": true,
+                              "children": []
+                            },
+                            {
+                              "department_id": "00000000-0000-4000-8000-000000000204",
+                              "name": "销售二部",
+                              "selectable": true,
+                              "children": []
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "roles": [
+                    {
+                      "role_id": "00000000-0000-4000-8000-000000000402",
+                      "name": "普通成员"
+                    },
+                    {
+                      "role_id": "00000000-0000-4000-8000-000000000401",
+                      "name": "部门经理"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "user:employee:read"
+      }
     }
   },
   "components": {
@@ -4759,6 +5282,425 @@
         "title": "DepartmentTreeResponse",
         "description": "查询本租户完整部门树响应模型。"
       },
+      "EmployeeAllowedAction": {
+        "type": "string",
+        "enum": [
+          "edit",
+          "transfer",
+          "update_status"
+        ],
+        "title": "EmployeeAllowedAction",
+        "description": "当前调用方在该员工记录所属主部门域允许执行的行级操作枚举。"
+      },
+      "EmployeeDepartmentSummary": {
+        "properties": {
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Department Id",
+            "description": "部门编号"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "部门名称"
+          }
+        },
+        "type": "object",
+        "required": [
+          "department_id",
+          "name"
+        ],
+        "title": "EmployeeDepartmentSummary",
+        "description": "员工归属或兼职部门摘要。"
+      },
+      "EmployeeDetail": {
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Employee Id",
+            "description": "员工编号（主键）"
+          },
+          "employee_no": {
+            "type": "string",
+            "title": "Employee No",
+            "description": "工号"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "姓名"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username",
+            "description": "登录账号（用户名）"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email",
+            "description": "邮箱"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone",
+            "description": "手机号（按记录所属主部门域逐行输出明文、138****8001 脱敏或隐藏 null；字段始终存在）"
+          },
+          "phone_level": {
+            "$ref": "#/components/schemas/FieldPolicyLevel",
+            "description": "当前调用方对该行手机号的生效可见级别：plain / mask / hide"
+          },
+          "primary_department": {
+            "$ref": "#/components/schemas/EmployeeDepartmentSummary",
+            "description": "主部门"
+          },
+          "part_time_departments": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeDepartmentSummary"
+            },
+            "type": "array",
+            "title": "Part Time Departments",
+            "description": "兼职部门列表"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position",
+            "description": "岗位（未填写时为 null）"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeRoleSummary"
+            },
+            "type": "array",
+            "title": "Roles",
+            "description": "已分配的去重角色列表（按角色名称升序）"
+          },
+          "member_status": {
+            "$ref": "#/components/schemas/TenantMembershipStatus",
+            "description": "本租户成员状态：active（正常）或 disabled（已停用）"
+          },
+          "last_login_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Login At",
+            "description": "平台账号最后登录时间（从未登录时为 null）"
+          },
+          "allowed_actions": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeAllowedAction"
+            },
+            "type": "array",
+            "title": "Allowed Actions",
+            "description": "当前调用方在该行主部门域可执行的操作集合（edit / transfer / update_status）"
+          },
+          "role_assignments": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeRoleAssignmentItem"
+            },
+            "type": "array",
+            "title": "Role Assignments",
+            "description": "该员工的全部角色分配明细（含生效部门域）"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "员工资料乐观锁版本号"
+          }
+        },
+        "type": "object",
+        "required": [
+          "employee_id",
+          "employee_no",
+          "display_name",
+          "username",
+          "email",
+          "phone",
+          "phone_level",
+          "primary_department",
+          "part_time_departments",
+          "position",
+          "roles",
+          "member_status",
+          "last_login_at",
+          "allowed_actions",
+          "role_assignments",
+          "version"
+        ],
+        "title": "EmployeeDetail",
+        "description": "受限员工详情响应（在列表行字段基础上附带角色分配明细与乐观锁版本号）。"
+      },
+      "EmployeeFilterOptionsResponse": {
+        "properties": {
+          "departments": {
+            "items": {
+              "$ref": "#/components/schemas/FilterDepartmentNode"
+            },
+            "type": "array",
+            "title": "Departments",
+            "description": "按当前主体可读部门域构建的可选部门森林（自动补齐不可选祖先节点）"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeRoleSummary"
+            },
+            "type": "array",
+            "title": "Roles",
+            "description": "本租户全部角色选项（按角色名称升序）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "departments",
+          "roles"
+        ],
+        "title": "EmployeeFilterOptionsResponse",
+        "description": "员工管理列表筛选下拉选项响应（可选部门森林 + 租户角色列表）。"
+      },
+      "EmployeeListItem": {
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Employee Id",
+            "description": "员工编号（主键）"
+          },
+          "employee_no": {
+            "type": "string",
+            "title": "Employee No",
+            "description": "工号"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "姓名"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username",
+            "description": "登录账号（用户名）"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email",
+            "description": "邮箱"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone",
+            "description": "手机号（按记录所属主部门域逐行输出明文、138****8001 脱敏或隐藏 null；字段始终存在）"
+          },
+          "phone_level": {
+            "$ref": "#/components/schemas/FieldPolicyLevel",
+            "description": "当前调用方对该行手机号的生效可见级别：plain / mask / hide"
+          },
+          "primary_department": {
+            "$ref": "#/components/schemas/EmployeeDepartmentSummary",
+            "description": "主部门"
+          },
+          "part_time_departments": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeDepartmentSummary"
+            },
+            "type": "array",
+            "title": "Part Time Departments",
+            "description": "兼职部门列表"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position",
+            "description": "岗位（未填写时为 null）"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeRoleSummary"
+            },
+            "type": "array",
+            "title": "Roles",
+            "description": "已分配的去重角色列表（按角色名称升序）"
+          },
+          "member_status": {
+            "$ref": "#/components/schemas/TenantMembershipStatus",
+            "description": "本租户成员状态：active（正常）或 disabled（已停用）"
+          },
+          "last_login_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Login At",
+            "description": "平台账号最后登录时间（从未登录时为 null）"
+          },
+          "allowed_actions": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeAllowedAction"
+            },
+            "type": "array",
+            "title": "Allowed Actions",
+            "description": "当前调用方在该行主部门域可执行的操作集合（edit / transfer / update_status）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "employee_id",
+          "employee_no",
+          "display_name",
+          "username",
+          "email",
+          "phone",
+          "phone_level",
+          "primary_department",
+          "part_time_departments",
+          "position",
+          "roles",
+          "member_status",
+          "last_login_at",
+          "allowed_actions"
+        ],
+        "title": "EmployeeListItem",
+        "description": "受限员工列表单行响应（显式白名单投影，phone 字段必填可空且始终返回）。"
+      },
+      "EmployeeListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeListItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前页员工列表"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "满足筛选与数据范围的员工总条数"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "当前页码（从 1 开始）"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "实际生效的每页条数（超过全站上限按上限截断）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "EmployeeListResponse",
+        "description": "受限员工标准分页列表响应。"
+      },
+      "EmployeeRoleAssignmentItem": {
+        "properties": {
+          "assignment_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Assignment Id",
+            "description": "角色分配记录编号"
+          },
+          "role": {
+            "$ref": "#/components/schemas/EmployeeRoleSummary",
+            "description": "分配的角色"
+          },
+          "department": {
+            "$ref": "#/components/schemas/EmployeeDepartmentSummary",
+            "description": "角色生效的部门域"
+          }
+        },
+        "type": "object",
+        "required": [
+          "assignment_id",
+          "role",
+          "department"
+        ],
+        "title": "EmployeeRoleAssignmentItem",
+        "description": "员工单条角色分配及生效部门域明细。"
+      },
+      "EmployeeRoleSummary": {
+        "properties": {
+          "role_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Role Id",
+            "description": "角色编号"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "角色名称"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role_id",
+          "name"
+        ],
+        "title": "EmployeeRoleSummary",
+        "description": "员工已分配角色摘要。"
+      },
+      "EmployeeSortField": {
+        "type": "string",
+        "enum": [
+          "employee_no",
+          "-employee_no",
+          "display_name",
+          "-display_name",
+          "created_at",
+          "-created_at"
+        ],
+        "title": "EmployeeSortField",
+        "description": "员工列表允许的排序字段枚举（前加 - 表示倒序）。"
+      },
       "EnterTenantRequest": {
         "properties": {
           "tenant_id": {
@@ -4860,6 +5802,52 @@
         ],
         "title": "ExistingInitialAdminInput",
         "description": "初始租户管理员入参：选择已有平台账号模式。"
+      },
+      "FieldPolicyLevel": {
+        "type": "string",
+        "enum": [
+          "plain",
+          "mask",
+          "hide"
+        ],
+        "title": "FieldPolicyLevel",
+        "description": "敏感字段可见级别，严格有序：plain > mask > hide。"
+      },
+      "FilterDepartmentNode": {
+        "properties": {
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Department Id",
+            "description": "部门编号"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "部门名称"
+          },
+          "selectable": {
+            "type": "boolean",
+            "title": "Selectable",
+            "description": "当前主体是否可选择该部门进行筛选"
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/FilterDepartmentNode"
+            },
+            "type": "array",
+            "title": "Children",
+            "description": "下级部门节点列表（按同级排序规则升序排列）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "department_id",
+          "name",
+          "selectable"
+        ],
+        "title": "FilterDepartmentNode",
+        "description": "供用户管理筛选下拉使用的可选部门森林节点（自动补齐不可选祖先路径）。"
       },
       "HealthRead": {
         "properties": {
@@ -6163,6 +7151,15 @@
         ],
         "title": "TenantListResponse",
         "description": "租户分页列表响应模型。"
+      },
+      "TenantMembershipStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "disabled"
+        ],
+        "title": "TenantMembershipStatus",
+        "description": "租户成员关系状态（ADR 0001 / 0002 唯一权威来源）。"
       },
       "TenantPlanSummary": {
         "properties": {

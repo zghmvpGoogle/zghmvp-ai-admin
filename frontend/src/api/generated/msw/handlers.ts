@@ -516,6 +516,64 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "getEmployee": {
+    "200": {
+      "employee_id": "00000000-0000-4000-8000-000000000301",
+      "employee_no": "R1",
+      "display_name": "员工甲一",
+      "username": "zhang_r1",
+      "email": "zhang_r1@example.com",
+      "phone": "13800138001",
+      "phone_level": "plain",
+      "primary_department": {
+        "department_id": "00000000-0000-4000-8000-000000000203",
+        "name": "销售一部"
+      },
+      "part_time_departments": [],
+      "position": "客户经理",
+      "roles": [
+        {
+          "role_id": "00000000-0000-4000-8000-000000000402",
+          "name": "普通成员"
+        }
+      ],
+      "member_status": "active",
+      "last_login_at": "2026-12-04T09:30:00Z",
+      "allowed_actions": [
+        "edit",
+        "transfer"
+      ],
+      "role_assignments": [
+        {
+          "assignment_id": "00000000-0000-4000-8000-000000000501",
+          "role": {
+            "role_id": "00000000-0000-4000-8000-000000000402",
+            "name": "普通成员"
+          },
+          "department": {
+            "department_id": "00000000-0000-4000-8000-000000000203",
+            "name": "销售一部"
+          }
+        }
+      ],
+      "version": 1
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "员工不存在",
+      "detail": null
+    }
+  },
   "getHealth": {
     "200": {
       "status": "ok"
@@ -677,6 +735,144 @@ export const responseExamples = {
       "code": "NOT_FOUND",
       "message": "租户不存在",
       "detail": null
+    }
+  },
+  "listEmployeeFilterOptions": {
+    "200": {
+      "departments": [
+        {
+          "department_id": "00000000-0000-4000-8000-000000000201",
+          "name": "华东医药集团",
+          "selectable": false,
+          "children": [
+            {
+              "department_id": "00000000-0000-4000-8000-000000000202",
+              "name": "华东大区",
+              "selectable": false,
+              "children": [
+                {
+                  "department_id": "00000000-0000-4000-8000-000000000203",
+                  "name": "销售一部",
+                  "selectable": true,
+                  "children": []
+                },
+                {
+                  "department_id": "00000000-0000-4000-8000-000000000204",
+                  "name": "销售二部",
+                  "selectable": true,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "roles": [
+        {
+          "role_id": "00000000-0000-4000-8000-000000000402",
+          "name": "普通成员"
+        },
+        {
+          "role_id": "00000000-0000-4000-8000-000000000401",
+          "name": "部门经理"
+        }
+      ]
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    }
+  },
+  "listEmployees": {
+    "200": {
+      "items": [
+        {
+          "employee_id": "00000000-0000-4000-8000-000000000301",
+          "employee_no": "R1",
+          "display_name": "员工甲一",
+          "username": "zhang_r1",
+          "email": "zhang_r1@example.com",
+          "phone": "13800138001",
+          "phone_level": "plain",
+          "primary_department": {
+            "department_id": "00000000-0000-4000-8000-000000000203",
+            "name": "销售一部"
+          },
+          "part_time_departments": [],
+          "position": "客户经理",
+          "roles": [
+            {
+              "role_id": "00000000-0000-4000-8000-000000000402",
+              "name": "普通成员"
+            }
+          ],
+          "member_status": "active",
+          "last_login_at": "2026-12-04T09:30:00Z",
+          "allowed_actions": [
+            "edit",
+            "transfer"
+          ]
+        },
+        {
+          "employee_id": "00000000-0000-4000-8000-000000000302",
+          "employee_no": "R2",
+          "display_name": "员工甲二",
+          "username": "wang_r2",
+          "email": "wang_r2@example.com",
+          "phone": "138****8002",
+          "phone_level": "mask",
+          "primary_department": {
+            "department_id": "00000000-0000-4000-8000-000000000204",
+            "name": "销售二部"
+          },
+          "part_time_departments": [],
+          "position": null,
+          "roles": [
+            {
+              "role_id": "00000000-0000-4000-8000-000000000402",
+              "name": "普通成员"
+            }
+          ],
+          "member_status": "active",
+          "last_login_at": null,
+          "allowed_actions": []
+        }
+      ],
+      "total": 2,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "请求参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "query",
+              "keyword"
+            ],
+            "code": "string_too_short",
+            "message": "String should have at least 2 characters"
+          }
+        ]
+      }
     }
   },
   "listMyTenants": {
@@ -1545,6 +1741,11 @@ export const errorHandlers = {
     "401": http.get("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["getDepartmentTree"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["getDepartmentTree"]["403"], { status: 403 })),
   },
+  "getEmployee": {
+    "401": http.get("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["getEmployee"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["getEmployee"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["getEmployee"]["404"], { status: 404 })),
+  },
   "getPlan": {
     "401": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["403"], { status: 403 })),
@@ -1559,6 +1760,15 @@ export const errorHandlers = {
     "401": http.get("*/api/v1/platform/tenants/:tenant_id/provisioning", () => HttpResponse.json(responseExamples["getTenantProvisioning"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/platform/tenants/:tenant_id/provisioning", () => HttpResponse.json(responseExamples["getTenantProvisioning"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/platform/tenants/:tenant_id/provisioning", () => HttpResponse.json(responseExamples["getTenantProvisioning"]["404"], { status: 404 })),
+  },
+  "listEmployeeFilterOptions": {
+    "401": http.get("*/api/v1/tenant/users/filter-options", () => HttpResponse.json(responseExamples["listEmployeeFilterOptions"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/users/filter-options", () => HttpResponse.json(responseExamples["listEmployeeFilterOptions"]["403"], { status: 403 })),
+  },
+  "listEmployees": {
+    "401": http.get("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["listEmployees"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["listEmployees"]["403"], { status: 403 })),
+    "422": http.get("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["listEmployees"]["422"], { status: 422 })),
   },
   "listMyTenants": {
     "401": http.get("*/api/v1/session/tenants", () => HttpResponse.json(responseExamples["listMyTenants"]["401"], { status: 401 })),
@@ -1661,10 +1871,13 @@ export const handlers = [
   http.post("*/api/v1/tenant/org/departments/:department_id/move", () => HttpResponse.json(responseExamples["moveDepartment"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/org/departments/:department_id", () => new HttpResponse(null, { status: 204 })),
   http.put("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["updateDepartment"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["getEmployee"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants/admin-candidates", () => HttpResponse.json(responseExamples["listTenantAdminCandidates"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["getDepartmentTree"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["createDepartment"]["201"], { status: 201 })),
+  http.get("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["listEmployees"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/users/filter-options", () => HttpResponse.json(responseExamples["listEmployeeFilterOptions"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/abandon", () => new HttpResponse(null, { status: 204 })),
   http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["202"], { status: 202 })),
   http.post("*/api/v1/platform/admins/:account_id/force-logout", () => new HttpResponse(null, { status: 204 })),

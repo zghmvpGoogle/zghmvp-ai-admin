@@ -10,3 +10,4 @@ export * from './plans/plans';
 export * from './platform/platform';
 export * from './session/session';
 export * from './tenants/tenants';
+export * from './users/users';

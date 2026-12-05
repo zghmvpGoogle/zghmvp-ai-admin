@@ -38,6 +38,7 @@ class TenantAuditAction(StrEnum):
     DEPARTMENT_UPDATED = "department.updated"
     DEPARTMENT_MOVED = "department.moved"
     DEPARTMENT_DELETED = "department.deleted"
+    EMPLOYEE_SENSITIVE_VIEWED = "employee.sensitive_viewed"
 
 
 class TenantAuditDetailValidationError(ValueError):
@@ -126,6 +127,17 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "name": str,
                     "parent_id": str,
                     "parent_name": str,
+                }
+            ),
+        ),
+        TenantAuditAction.EMPLOYEE_SENSITIVE_VIEWED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "view": str,
+                    "plain_row_count": int,
+                    "employee_ids": str,
                 }
             ),
         ),

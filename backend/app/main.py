@@ -19,6 +19,7 @@ from app.modules.plans.router import router as plans_router
 from app.modules.platform.router import router as platform_router
 from app.modules.session.router import router as session_router
 from app.modules.tenants.router import router as tenants_router
+from app.modules.users.router import router as users_router
 from app.tenancy import dispose_all_tenant_engines, verify_platform_schema_head
 
 api_router = APIRouter(prefix="/api/v1", dependencies=[Depends(enforce_route_policy)])
@@ -28,6 +29,7 @@ api_router.include_router(session_router)
 api_router.include_router(plans_router)
 api_router.include_router(tenants_router)
 api_router.include_router(org_router)
+api_router.include_router(users_router)
 
 
 def create_app(

@@ -6,6 +6,7 @@
 from app.auth.authorization import (
     TenantContext,
     TenantGrants,
+    allowed_domains,
     apply_field_policy,
     authorize_record,
     field_level,
@@ -67,6 +68,7 @@ __all__ = [
     "TenantAuditDetailValidationError",
     "TenantContext",
     "TenantGrants",
+    "allowed_domains",
     "apply_field_policy",
     "assign_initial_tenant_admin",
     "authorize_record",

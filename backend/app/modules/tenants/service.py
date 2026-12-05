@@ -7,7 +7,7 @@
 import asyncio
 import hashlib
 import logging
-from collections.abc import AsyncGenerator, Coroutine, Mapping, Sequence
+from collections.abc import AsyncGenerator, Collection, Coroutine, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -87,6 +87,7 @@ from app.modules.tenants.schemas import (
     CreateTenantRequest,
     CreateTenantResponse,
     ExistingInitialAdminInput,
+    MemberAccountView,
     NewInitialAdminInput,
     TenantAdminCandidateItem,
     TenantAdminCandidateListResponse,
@@ -2860,7 +2861,72 @@ async def abandon_tenant_provisioning(
         raise
 
 
+# 不注册为 AI 工具：供 users 模块跨库预筛本租户成员平台账号编号的内部只读服务函数。
+async def list_member_account_ids(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    status: TenantMembershipStatus | None = None,
+    keyword: str | None = None,
+) -> frozenset[UUID]:
+    """按租户编号（可选叠加成员状态与用户名/邮箱关键字）查询本租户成员的平台账号编号集合。"""
+    stmt = select(TenantMembership.account_id).where(TenantMembership.tenant_id == tenant_id)
+    if status is not None:
+        stmt = stmt.where(TenantMembership.status == status)
+    if keyword is not None:
+        clean_keyword = keyword.strip()
+        if clean_keyword:
+            pattern = f"%{_escape_like_pattern(clean_keyword.lower())}%"
+            stmt = stmt.join(PlatformAccount, PlatformAccount.id == TenantMembership.account_id).where(
+                or_(
+                    func.lower(PlatformAccount.username).like(pattern, escape="\\"),
+                    func.lower(PlatformAccount.email).like(pattern, escape="\\"),
+                )
+            )
+    rows = (await platform_session.execute(stmt)).scalars().all()
+    return frozenset(rows)
+
+
+# 不注册为 AI 工具：供 users 模块批量补齐成员平台账号信息与成员状态的内部只读服务函数。
+async def load_member_accounts(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    account_ids: Collection[UUID],
+) -> dict[UUID, MemberAccountView]:
+    """按本租户与给定平台账号编号集合批量读取账号用户名、邮箱、最后登录时间及租户成员状态。"""
+    target_ids = frozenset(account_ids)
+    if not target_ids:
+        return {}
+    rows = (
+        await platform_session.execute(
+            select(
+                TenantMembership.account_id,
+                TenantMembership.status,
+                PlatformAccount.username,
+                PlatformAccount.email,
+                PlatformAccount.last_login_at,
+            )
+            .join(PlatformAccount, PlatformAccount.id == TenantMembership.account_id)
+            .where(
+                TenantMembership.tenant_id == tenant_id,
+                TenantMembership.account_id.in_(target_ids),
+            )
+        )
+    ).all()
+    return {
+        row[0]: MemberAccountView(
+            username=row[2],
+            email=row[3],
+            last_login_at=_as_utc_or_none(row[4]),
+            membership_status=row[1],
+        )
+        for row in rows
+    }
+
+
 __all__ = [
+    "MemberAccountView",
     "abandon_tenant_provisioning",
     "create_tenant",
     "create_tenant_by_platform_admin",
@@ -2869,8 +2935,10 @@ __all__ = [
     "execute_tenant_provisioning",
     "get_tenant",
     "get_tenant_provisioning",
+    "list_member_account_ids",
     "list_tenant_admin_candidates",
     "list_tenants",
+    "load_member_accounts",
     "retry_tenant_provisioning",
     "tenant_provisioning_lock_key",
     "update_tenant_expiry",
