@@ -11,6 +11,7 @@ from app.auth.guard import (
     require_csrf_header,
 )
 from app.auth.routes import RouteCategory, route_policy
+from app.core.config_registry import DEFAULT_LOGIN_LOCKOUT_SECONDS
 from app.core.deps import PlatformSessionDep, SettingsDep
 from app.core.errors import ErrorCode, ErrorResponse
 from app.core.openapi import contract_examples
@@ -63,8 +64,8 @@ _AUTH_INVALID_EXAMPLE = ErrorResponse(
 )
 _RATE_LIMITED_EXAMPLE = ErrorResponse(
     code=ErrorCode.RATE_LIMITED,
-    message="登录失败次数过多，请稍后重试",
-    detail={"retry_after_seconds": 900},
+    message=service.format_login_rate_limited_message(DEFAULT_LOGIN_LOCKOUT_SECONDS),
+    detail={"retry_after_seconds": DEFAULT_LOGIN_LOCKOUT_SECONDS},
 )
 _VALIDATION_FAILED_EXAMPLE = ErrorResponse(
     code=ErrorCode.VALIDATION_FAILED,

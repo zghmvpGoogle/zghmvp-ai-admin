@@ -1,5 +1,6 @@
 """平台权限码目录、平台菜单声明与统一平台权限判定入口单元测试。"""
 
+from types import MappingProxyType
 from uuid import uuid4
 
 import pytest
@@ -12,6 +13,13 @@ from app.auth.permissions import (
     PLATFORM_ADMIN_RESET_PASSWORD,
     PLATFORM_ADMIN_UPDATE_STATUS,
     PLATFORM_PERMISSION_CODES,
+    PLATFORM_PLAN_CREATE,
+    PLATFORM_PLAN_READ,
+    PLATFORM_PLAN_UPDATE,
+    PLATFORM_PLAN_UPDATE_STATUS,
+    PermissionDescriptor,
+    PermissionOptionGroup,
+    PermissionOptionItem,
     PermissionScope,
     PlatformSubject,
     authorize_platform_permission,
@@ -19,6 +27,7 @@ from app.auth.permissions import (
     get_permission_descriptor,
     has_platform_permission,
     is_available_platform_admin,
+    list_grouped_permission_options,
     list_permission_codes,
     resolve_platform_subject,
 )
@@ -32,27 +41,51 @@ from app.db.platform.accounts import (
 from app.db.platform.auth_sessions import SessionType
 
 
-def test_platform_permission_catalog_declares_four_admin_codes_with_metadata() -> None:
-    expected_codes = {
+def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata() -> None:
+    admin_codes = {
         PLATFORM_ADMIN_READ,
         PLATFORM_ADMIN_RESET_PASSWORD,
         PLATFORM_ADMIN_FORCE_LOGOUT,
         PLATFORM_ADMIN_UPDATE_STATUS,
     }
-    assert expected_codes == {
+    plan_codes = {
+        PLATFORM_PLAN_READ,
+        PLATFORM_PLAN_CREATE,
+        PLATFORM_PLAN_UPDATE,
+        PLATFORM_PLAN_UPDATE_STATUS,
+    }
+    assert admin_codes == {
         "platform:admin:read",
         "platform:admin:reset_password",
         "platform:admin:force_logout",
         "platform:admin:update_status",
     }
-    assert expected_codes.issubset(PLATFORM_PERMISSION_CODES)
+    assert plan_codes == {
+        "platform:plan:read",
+        "platform:plan:create",
+        "platform:plan:update",
+        "platform:plan:update_status",
+    }
+    expected_codes = admin_codes | plan_codes
+    assert expected_codes == PLATFORM_PERMISSION_CODES
     assert list_permission_codes(scope=PermissionScope.PLATFORM) == tuple(sorted(PLATFORM_PERMISSION_CODES))
+    assert list_permission_codes(scope=PermissionScope.TENANT) == ()
 
-    for code in expected_codes:
+    for code in admin_codes:
         descriptor = get_permission_descriptor(code)
         assert descriptor is PERMISSION_CATALOG[code]
         assert descriptor.scope is PermissionScope.PLATFORM
         assert descriptor.module == "platform"
+        assert descriptor.module_title == "平台管理"
+        assert descriptor.name.strip()
+        assert descriptor.description.strip()
+
+    for code in plan_codes:
+        descriptor = get_permission_descriptor(code)
+        assert descriptor is PERMISSION_CATALOG[code]
+        assert descriptor.scope is PermissionScope.PLATFORM
+        assert descriptor.module == "plans"
+        assert descriptor.module_title == "功能套餐"
         assert descriptor.name.strip()
         assert descriptor.description.strip()
 
@@ -69,19 +102,111 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         and item.permission == PLATFORM_ADMIN_READ
         for item in MENU_CATALOG
     )
+    assert any(
+        item.key == "platform.plans"
+        and item.title == "功能套餐"
+        and item.path == "/platform/plans"
+        and item.session_type is SessionType.PLATFORM
+        and item.permission == PLATFORM_PLAN_READ
+        for item in MENU_CATALOG
+    )
 
-    # 平台会话 + 持有 platform:admin:read -> 返回“平台管理员”菜单
+    # 平台会话 + 持有全部平台权限码 -> 返回“平台管理员”和“功能套餐”菜单
     visible = filter_menus_for_session(SessionType.PLATFORM, PLATFORM_PERMISSION_CODES)
     assert [(m.key, m.title, m.path) for m in visible] == [
         ("platform.admins", "平台管理员", "/platform/admins"),
+        ("platform.plans", "功能套餐", "/platform/plans"),
     ]
 
-    # 平台会话但缺少 platform:admin:read -> 过滤后为空
+    # 平台会话仅持有 platform:plan:read -> 仅返回“功能套餐”
+    plan_only = filter_menus_for_session(SessionType.PLATFORM, {PLATFORM_PLAN_READ})
+    assert [(m.key, m.title, m.path) for m in plan_only] == [
+        ("platform.plans", "功能套餐", "/platform/plans"),
+    ]
+
+    # 平台会话但缺少任何菜单读权限 -> 过滤后为空
     assert filter_menus_for_session(SessionType.PLATFORM, {PLATFORM_ADMIN_RESET_PASSWORD}) == []
     assert filter_menus_for_session(SessionType.PLATFORM, set()) == []
 
     # 待选租户会话即便传入全部平台权限码也固定返回空菜单
     assert filter_menus_for_session(SessionType.PENDING_TENANT, PLATFORM_PERMISSION_CODES) == []
+
+
+def test_list_grouped_permission_options_filters_tenant_scope_and_sorts_deterministically() -> None:
+    # S2 切片权限目录尚无租户类权限码，默认返回空元组
+    assert list_grouped_permission_options(scope=PermissionScope.TENANT) == ()
+
+    # 混合平台类与租户类权限码时，仅过滤出租户类，按模块键与组内权限码稳定排序
+    sample_catalog = MappingProxyType(
+        {
+            **PERMISSION_CATALOG,
+            "tenant:role:update": PermissionDescriptor(
+                code="tenant:role:update",
+                scope=PermissionScope.TENANT,
+                module="roles",
+                module_title="角色管理",
+                name="编辑角色",
+                description="编辑租户内角色",
+            ),
+            "tenant:role:create": PermissionDescriptor(
+                code="tenant:role:create",
+                scope=PermissionScope.TENANT,
+                module="roles",
+                module_title="角色管理",
+                name="新建角色",
+                description="新建租户内角色",
+            ),
+            "tenant:dataset:read": PermissionDescriptor(
+                code="tenant:dataset:read",
+                scope=PermissionScope.TENANT,
+                module="datasets",
+                module_title="数据集管理",
+                name="查看数据集",
+                description="查看租户数据集",
+            ),
+        }
+    )
+
+    groups = list_grouped_permission_options(scope=PermissionScope.TENANT, catalog=sample_catalog)
+    assert groups == (
+        PermissionOptionGroup(
+            module="datasets",
+            module_title="数据集管理",
+            permissions=(PermissionOptionItem(code="tenant:dataset:read", title="查看数据集"),),
+        ),
+        PermissionOptionGroup(
+            module="roles",
+            module_title="角色管理",
+            permissions=(
+                PermissionOptionItem(code="tenant:role:create", title="新建角色"),
+                PermissionOptionItem(code="tenant:role:update", title="编辑角色"),
+            ),
+        ),
+    )
+
+    # 同模块 module_title 冲突时 Fail-Fast 抛错
+    conflicting_catalog = MappingProxyType(
+        {
+            "tenant:role:a": PermissionDescriptor(
+                code="tenant:role:a",
+                scope=PermissionScope.TENANT,
+                module="roles",
+                module_title="角色管理",
+                name="权限 A",
+                description="desc",
+            ),
+            "tenant:role:b": PermissionDescriptor(
+                code="tenant:role:b",
+                scope=PermissionScope.TENANT,
+                module="roles",
+                module_title="角色权限",
+                name="权限 B",
+                description="desc",
+            ),
+        }
+    )
+    with pytest.raises(ValueError, match="冲突的中文名"):
+        list_grouped_permission_options(scope=PermissionScope.TENANT, catalog=conflicting_catalog)
 
 
 def test_unified_platform_permission_evaluator_allows_active_admin_and_denies_missing_permissions() -> None:

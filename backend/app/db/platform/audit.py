@@ -52,6 +52,9 @@ class AuditAction(StrEnum):
     PLATFORM_ADMIN_STATUS_CHANGED = "platform_admin.status_changed"
     TENANT_MIGRATION_FAILED = "tenant.migration_failed"
     TENANT_MIGRATION_RECOVERED = "tenant.migration_recovered"
+    PLAN_CREATED = "plan.created"
+    PLAN_UPDATED = "plan.updated"
+    PLAN_STATUS_CHANGED = "plan.status_changed"
 
 
 @dataclass(frozen=True)
@@ -115,6 +118,15 @@ _ACTION_POLICIES: Final[Mapping[AuditAction, _AuditActionPolicy]] = MappingProxy
             cli_requires_reason=False,
             cli_required_detail_keys=frozenset({"os_user"}),
         ),
+        AuditAction.PLAN_CREATED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLAN_UPDATED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLAN_STATUS_CHANGED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
     }
 )
 
@@ -169,6 +181,35 @@ AUDIT_DETAIL_WHITELIST: Final[Mapping[AuditAction, frozenset[str]]] = MappingPro
                 "hostname",
             }
         ),
+        AuditAction.PLAN_CREATED: frozenset(
+            {
+                "code",
+                "name",
+                "status",
+                "version",
+                "permission_count",
+                "max_users",
+                "storage_quota_gb",
+                "max_concurrent_tasks",
+                "ai_monthly_token_quota",
+                "ai_requests_per_user_per_minute",
+            }
+        ),
+        AuditAction.PLAN_UPDATED: frozenset(
+            {
+                "code",
+                "name",
+                "from_version",
+                "to_version",
+                "permission_count",
+                "max_users",
+                "storage_quota_gb",
+                "max_concurrent_tasks",
+                "ai_monthly_token_quota",
+                "ai_requests_per_user_per_minute",
+            }
+        ),
+        AuditAction.PLAN_STATUS_CHANGED: frozenset({"code", "from_status", "to_status"}),
     }
 )
 

@@ -7,10 +7,16 @@ import pytest
 
 from app.core.config_registry import (
     CONFIG_REGISTRY,
+    DEFAULT_LOGIN_FAILURE_WINDOW_SECONDS,
+    DEFAULT_LOGIN_LOCKOUT_SECONDS,
+    DEFAULT_LOGIN_MAX_FAILURES,
     DEFAULT_OUTBOX_RELAY_BATCH_SIZE,
     DEFAULT_OUTBOX_RELAY_INTERVAL_SECONDS,
     DEFAULT_TENANT_POOL_MAX_OVERFLOW,
     DEFAULT_TENANT_POOL_SIZE,
+    LOGIN_FAILURE_WINDOW_SECONDS_KEY,
+    LOGIN_LOCKOUT_SECONDS_KEY,
+    LOGIN_MAX_FAILURES_KEY,
     MAX_OUTBOX_RELAY_BATCH_SIZE,
     MAX_OUTBOX_RELAY_INTERVAL_SECONDS,
     MIN_OUTBOX_RELAY_BATCH_SIZE,
@@ -75,6 +81,41 @@ def test_password_policy_configs_are_registered_with_q7_defaults_and_stricter_di
         assert decl.sensitive is sensitive
         assert decl.stricter_direction is direction
         assert get_config_value(key) == default
+        assert key in registered_names
+
+
+def test_login_lockout_configs_are_registered_with_q7_defaults_and_stricter_directions() -> None:
+    expected = {
+        LOGIN_MAX_FAILURES_KEY: (
+            "security.login_max_failures",
+            DEFAULT_LOGIN_MAX_FAILURES,
+            5,
+            StricterDirection.LOWER,
+        ),
+        LOGIN_FAILURE_WINDOW_SECONDS_KEY: (
+            "security.login_failure_window_seconds",
+            DEFAULT_LOGIN_FAILURE_WINDOW_SECONDS,
+            900,
+            StricterDirection.HIGHER,
+        ),
+        LOGIN_LOCKOUT_SECONDS_KEY: (
+            "security.login_lockout_seconds",
+            DEFAULT_LOGIN_LOCKOUT_SECONDS,
+            900,
+            StricterDirection.HIGHER,
+        ),
+    }
+    registered_names = {item.name for item in list_config_declarations()}
+    for key, (expected_name, default_const, expected_val, expected_direction) in expected.items():
+        assert key == expected_name
+        decl = get_config_declaration(key)
+        assert decl.description
+        assert decl.value_type is ConfigValueType.INT
+        assert decl.default == default_const == expected_val
+        assert decl.allow_tenant_override is True
+        assert decl.sensitive is False
+        assert decl.stricter_direction is expected_direction
+        assert get_config_value(key) == expected_val
         assert key in registered_names
 
 

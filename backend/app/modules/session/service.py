@@ -4,14 +4,17 @@
 属于鉴权与账号安全操作，严禁开放给 AI 智能体调用。
 """
 
+import hashlib
+import hmac
 import math
 from dataclasses import dataclass
-from datetime import datetime, timedelta
-from typing import Final
+from datetime import UTC, datetime, timedelta
+from typing import Final, NoReturn
 from uuid import UUID, uuid4
 
 from pydantic import JsonValue
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.guard import AuthenticatedSession, UtcClock, read_clock, utc_now
@@ -28,6 +31,9 @@ from app.auth.sessions import (
     revoke_account_sessions,
 )
 from app.core.config_registry import (
+    LOGIN_FAILURE_WINDOW_SECONDS_KEY,
+    LOGIN_LOCKOUT_SECONDS_KEY,
+    LOGIN_MAX_FAILURES_KEY,
     SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY,
     SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY,
     SESSION_IDLE_TIMEOUT_SECONDS_KEY,
@@ -60,7 +66,7 @@ from app.db.platform.audit import (
     AuditOutcome,
     record_platform_audit,
 )
-from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
+from app.db.platform.auth_sessions import LoginFailureCounter, ServerSession, SessionStatus, SessionType
 from app.modules.session.schemas import (
     ChangePasswordResponse,
     CurrentSessionResponse,
@@ -75,6 +81,8 @@ from app.modules.session.schemas import (
 _INVALID_CREDENTIALS_MESSAGE: Final[str] = "账号或密码错误"
 _MAX_USER_AGENT_LENGTH: Final[int] = 512
 _MAX_CLIENT_IP_LENGTH: Final[int] = 64
+_LOGIN_DIGEST_DOMAIN: Final[bytes] = b"login_failure_counter:v1:"
+_MAX_FAILURE_UPSERT_ATTEMPTS: Final[int] = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,29 +125,155 @@ def _normalize_client_ip(raw_ip: str | None) -> str | None:
     return cleaned[:_MAX_CLIENT_IP_LENGTH]
 
 
-async def _record_login_failed_and_commit(
+# 不注册为 AI 工具：登录失败计数摘要计算属于鉴权安全内部原语，不对 AI 智能体开放。
+def compute_login_identifier_digest(login_identifier: str, *, signing_key: str) -> str:
+    """对规范化登录标识计算带域分隔的 HMAC-SHA256 小写十六进制摘要（绝不落库登录标识原文）。"""
+    normalized = login_identifier.strip().lower()
+    return hmac.new(
+        signing_key.encode("utf-8"),
+        _LOGIN_DIGEST_DOMAIN + normalized.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _compute_retry_after_seconds(locked_until: datetime, now: datetime) -> int:
+    remaining = math.ceil((locked_until - now).total_seconds())
+    return max(1, remaining)
+
+
+# 不注册为 AI 工具：登录锁定提示文案格式化仅用于鉴权错误响应与契约样例，不对 AI 智能体开放。
+def format_login_rate_limited_message(retry_after_seconds: int) -> str:
+    """构造包含剩余等待时间的中文登录锁定提示。"""
+    if retry_after_seconds >= 60 and retry_after_seconds % 60 == 0:
+        minutes = retry_after_seconds // 60
+        return f"登录失败次数过多，已暂时锁定，请 {minutes} 分钟（{retry_after_seconds} 秒）后重试"
+    return f"登录失败次数过多，已暂时锁定，请 {retry_after_seconds} 秒后重试"
+
+
+def _raise_login_rate_limited(locked_until: datetime, now: datetime) -> NoReturn:
+    retry_after_seconds = _compute_retry_after_seconds(locked_until, now)
+    raise AppError(
+        ErrorCode.RATE_LIMITED,
+        format_login_rate_limited_message(retry_after_seconds),
+        detail={"retry_after_seconds": retry_after_seconds},
+        headers={"Retry-After": str(retry_after_seconds)},
+    )
+
+
+async def _record_login_failure_and_raise(
     session: AsyncSession,
     *,
+    login_digest: str,
     account_exists: bool,
     account_id: UUID | None,
     failure_reason: str,
-) -> None:
-    """提交登录失败审计后再由调用方抛错，防止异常回滚吞掉失败审计记录；未知账号绝不记录登录标识原文。"""
-    await record_platform_audit(
-        session,
-        actor_type=AuditActorType.ACCOUNT,
-        actor_account_id=account_id if account_exists else None,
-        action=AuditAction.SESSION_LOGIN_FAILED,
-        target_type="platform_account",
-        target_id=account_id if account_exists else None,
-        outcome=AuditOutcome.DENIED,
-        denied_reason=failure_reason,
-        detail={
-            "account_exists": account_exists,
-            "failure_reason": failure_reason,
-        },
-    )
-    await session.commit()
+    clock: UtcClock,
+) -> NoReturn:
+    """原子递增登录失败计数并提交失败/锁定审计；达阈值或已锁定抛 RATE_LIMITED，否则抛 AUTH_INVALID_CREDENTIALS。"""
+    max_failures = _get_positive_int_config(LOGIN_MAX_FAILURES_KEY)
+    window_seconds = _get_positive_int_config(LOGIN_FAILURE_WINDOW_SECONDS_KEY)
+    lockout_seconds = _get_positive_int_config(LOGIN_LOCKOUT_SECONDS_KEY)
+
+    for _ in range(_MAX_FAILURE_UPSERT_ATTEMPTS):
+        now = read_clock(clock)
+        window_cutoff = now - timedelta(seconds=window_seconds)
+        lock_until_value = now + timedelta(seconds=lockout_seconds)
+        initial_locked_until = lock_until_value if max_failures <= 1 else None
+
+        should_reset = or_(
+            LoginFailureCounter.locked_until.is_not(None),
+            LoginFailureCounter.first_failed_at <= window_cutoff,
+        )
+        next_count = case((should_reset, 1), else_=LoginFailureCounter.failure_count + 1)
+        next_first_failed_at = case((should_reset, now), else_=LoginFailureCounter.first_failed_at)
+        next_locked_until = case((next_count >= max_failures, lock_until_value), else_=None)
+
+        upsert_stmt = (
+            pg_insert(LoginFailureCounter)
+            .values(
+                login_identifier_digest=login_digest,
+                failure_count=1,
+                first_failed_at=now,
+                locked_until=initial_locked_until,
+            )
+            .on_conflict_do_update(
+                index_elements=[LoginFailureCounter.login_identifier_digest],
+                set_={
+                    "failure_count": next_count,
+                    "first_failed_at": next_first_failed_at,
+                    "locked_until": next_locked_until,
+                },
+                where=or_(
+                    LoginFailureCounter.locked_until.is_(None),
+                    LoginFailureCounter.locked_until <= now,
+                ),
+            )
+            .returning(
+                LoginFailureCounter.failure_count,
+                LoginFailureCounter.locked_until,
+            )
+        )
+        updated_row = (await session.execute(upsert_stmt)).one_or_none()
+        if updated_row is not None:
+            failure_count, locked_until = updated_row
+            target_type = "platform_account" if account_exists else "login_identifier"
+            target_id = account_id if account_exists else None
+            actor_account_id = account_id if account_exists else None
+
+            await record_platform_audit(
+                session,
+                actor_type=AuditActorType.ACCOUNT,
+                actor_account_id=actor_account_id,
+                action=AuditAction.SESSION_LOGIN_FAILED,
+                target_type=target_type,
+                target_id=target_id,
+                outcome=AuditOutcome.DENIED,
+                denied_reason=failure_reason,
+                detail={
+                    "account_exists": account_exists,
+                    "failure_count": failure_count,
+                    "failure_reason": failure_reason,
+                },
+            )
+            if locked_until is not None:
+                lock_minutes: int | float = (
+                    lockout_seconds // 60 if lockout_seconds % 60 == 0 else round(lockout_seconds / 60, 2)
+                )
+                await record_platform_audit(
+                    session,
+                    actor_type=AuditActorType.ACCOUNT,
+                    actor_account_id=actor_account_id,
+                    action=AuditAction.SESSION_LOGIN_LOCKED,
+                    target_type=target_type,
+                    target_id=target_id,
+                    outcome=AuditOutcome.DENIED,
+                    denied_reason=ErrorCode.RATE_LIMITED.value,
+                    detail={
+                        "account_exists": account_exists,
+                        "failure_count": failure_count,
+                        "locked_until": locked_until.astimezone(UTC).isoformat(),
+                        "lock_minutes": lock_minutes,
+                    },
+                )
+            await session.commit()
+            if locked_until is not None:
+                _raise_login_rate_limited(locked_until, now)
+            raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, _INVALID_CREDENTIALS_MESSAGE)
+
+        # WHERE 条件未命中说明并发事务已抢先进入锁定；读取当前 locked_until，绝不重复写锁定审计
+        existing_locked_until = (
+            await session.execute(
+                select(LoginFailureCounter.locked_until).where(
+                    LoginFailureCounter.login_identifier_digest == login_digest
+                )
+            )
+        ).scalar_one_or_none()
+        check_now = read_clock(clock)
+        if existing_locked_until is not None and check_now < existing_locked_until:
+            await session.rollback()
+            _raise_login_rate_limited(existing_locked_until, check_now)
+
+    raise RuntimeError("登录失败计数原子更新在并发冲突后未能收敛")
 
 
 # 不注册为 AI 工具：账号密码登录与凭据签发属于鉴权核心操作，严禁开放给 AI 智能体调用。
@@ -184,6 +318,18 @@ async def login_with_password(
         )
 
     normalized_login = login_identifier.strip().lower()
+    login_digest = compute_login_identifier_digest(normalized_login, signing_key=signing_key)
+
+    # 锁定检查（登录校验最前，使用可注入时钟）：锁定期间无论密码对错、账号是否存在一律立即返回 RATE_LIMITED
+    precheck_now = read_clock(clock)
+    precheck_locked_until = (
+        await session.execute(
+            select(LoginFailureCounter.locked_until).where(LoginFailureCounter.login_identifier_digest == login_digest)
+        )
+    ).scalar_one_or_none()
+    if precheck_locked_until is not None and precheck_now < precheck_locked_until:
+        _raise_login_rate_limited(precheck_locked_until, precheck_now)
+
     if "@" in normalized_login:
         lookup_stmt = select(PlatformAccount).where(func.lower(PlatformAccount.email) == normalized_login)
     else:
@@ -192,39 +338,62 @@ async def login_with_password(
     account = (await session.execute(lookup_stmt)).scalar_one_or_none()
     if account is None:
         await verify_dummy_password_async(password)
-        await _record_login_failed_and_commit(
+        await _record_login_failure_and_raise(
             session,
+            login_digest=login_digest,
             account_exists=False,
             account_id=None,
             failure_reason="invalid_credentials",
+            clock=clock,
         )
-        raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, _INVALID_CREDENTIALS_MESSAGE)
 
     if account.status is not PlatformAccountStatus.ACTIVE:
         await verify_dummy_password_async(password)
-        await _record_login_failed_and_commit(
+        await _record_login_failure_and_raise(
             session,
+            login_digest=login_digest,
             account_exists=True,
             account_id=account.id,
             failure_reason="account_inactive",
+            clock=clock,
         )
-        raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, _INVALID_CREDENTIALS_MESSAGE)
 
     initial_password_hash = account.password_hash
     password_valid = await verify_password_async(password, initial_password_hash)
     if not password_valid:
-        await _record_login_failed_and_commit(
+        await _record_login_failure_and_raise(
             session,
+            login_digest=login_digest,
             account_exists=True,
             account_id=account.id,
             failure_reason="invalid_credentials",
+            clock=clock,
         )
-        raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, _INVALID_CREDENTIALS_MESSAGE)
 
     # 在行锁之外预计算重算后的 Argon2id 哈希，避免在数据库行锁期间阻塞事件循环或拉长锁持有时间
     rehashed_password_hash: str | None = None
     if check_needs_rehash(initial_password_hash):
         rehashed_password_hash = await hash_password_async(password)
+
+    # 严格按全局锁顺序加行锁：LoginFailureCounter -> PlatformAccount (FOR NO KEY UPDATE) -> ServerSession，
+    # 杜绝与并发失败登录（写计数行 + 审计外键 FOR KEY SHARE）形成锁环死锁，并在建会话前复核并发锁定状态
+    locked_counter = (
+        await session.execute(
+            select(LoginFailureCounter)
+            .where(LoginFailureCounter.login_identifier_digest == login_digest)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    post_lock_now = read_clock(clock)
+    if (
+        locked_counter is not None
+        and locked_counter.locked_until is not None
+        and post_lock_now < locked_counter.locked_until
+    ):
+        locked_until = locked_counter.locked_until
+        await session.rollback()
+        _raise_login_rate_limited(locked_until, post_lock_now)
 
     # 关键并发防线（PR #64 衔接）：在写入新会话前加账号行锁（FOR NO KEY UPDATE，与审计外键 FOR KEY SHARE 相容），
     # 强制从库刷新并复核密码哈希与状态未被并发改写
@@ -238,33 +407,41 @@ async def login_with_password(
     ).scalar_one_or_none()
 
     if locked_account is None:
-        await _record_login_failed_and_commit(
+        await session.rollback()
+        await _record_login_failure_and_raise(
             session,
+            login_digest=login_digest,
             account_exists=False,
             account_id=None,
             failure_reason="invalid_credentials",
+            clock=clock,
         )
-        raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, _INVALID_CREDENTIALS_MESSAGE)
 
     if locked_account.status is not PlatformAccountStatus.ACTIVE:
-        await _record_login_failed_and_commit(
+        locked_account_id = locked_account.id
+        await session.rollback()
+        await _record_login_failure_and_raise(
             session,
+            login_digest=login_digest,
             account_exists=True,
-            account_id=locked_account.id,
+            account_id=locked_account_id,
             failure_reason="account_inactive",
+            clock=clock,
         )
-        raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, _INVALID_CREDENTIALS_MESSAGE)
 
     if locked_account.password_hash != initial_password_hash:
         reverified = await verify_password_async(password, locked_account.password_hash)
         if not reverified:
-            await _record_login_failed_and_commit(
+            locked_account_id = locked_account.id
+            await session.rollback()
+            await _record_login_failure_and_raise(
                 session,
+                login_digest=login_digest,
                 account_exists=True,
-                account_id=locked_account.id,
+                account_id=locked_account_id,
                 failure_reason="credentials_changed",
+                clock=clock,
             )
-            raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, _INVALID_CREDENTIALS_MESSAGE)
         # 并发流程仅更新了密码哈希参数（如 Argon2 重算）而口令本身未变，保留库内最新哈希
         rehashed_password_hash = None
 
@@ -320,6 +497,8 @@ async def login_with_password(
     )
     session.add(new_session)
     locked_account.last_login_at = now
+    if locked_counter is not None:
+        await session.delete(locked_counter)
     await session.flush()
 
     audit_detail: dict[str, AuditDetailScalar] = {

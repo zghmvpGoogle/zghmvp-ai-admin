@@ -29,13 +29,31 @@ class PermissionScope(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class PermissionDescriptor:
-    """权限码元数据声明（类别、所属模块、中文名与说明）。"""
+    """权限码元数据声明（类别、所属模块、模块中文名、中文名与说明）。"""
 
     code: str
     scope: PermissionScope
     module: str
+    module_title: str
     name: str
     description: str
+
+
+@dataclass(frozen=True, slots=True)
+class PermissionOptionItem:
+    """单个可选权限码选项（供套餐权限码勾选列表与下游界面消费）。"""
+
+    code: str
+    title: str
+
+
+@dataclass(frozen=True, slots=True)
+class PermissionOptionGroup:
+    """按模块分组的权限码选项。"""
+
+    module: str
+    module_title: str
+    permissions: tuple[PermissionOptionItem, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,11 +74,18 @@ PLATFORM_ADMIN_RESET_PASSWORD: Final[str] = "platform:admin:reset_password"
 PLATFORM_ADMIN_FORCE_LOGOUT: Final[str] = "platform:admin:force_logout"
 PLATFORM_ADMIN_UPDATE_STATUS: Final[str] = "platform:admin:update_status"
 
+# 功能套餐管理模块权限码（#26 / #33）
+PLATFORM_PLAN_READ: Final[str] = "platform:plan:read"
+PLATFORM_PLAN_CREATE: Final[str] = "platform:plan:create"
+PLATFORM_PLAN_UPDATE: Final[str] = "platform:plan:update"
+PLATFORM_PLAN_UPDATE_STATUS: Final[str] = "platform:plan:update_status"
+
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
         code=PLATFORM_ADMIN_READ,
         scope=PermissionScope.PLATFORM,
         module="platform",
+        module_title="平台管理",
         name="查看平台管理员",
         description="查看平台管理员列表与状态信息",
     ),
@@ -68,6 +93,7 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         code=PLATFORM_ADMIN_RESET_PASSWORD,
         scope=PermissionScope.PLATFORM,
         module="platform",
+        module_title="平台管理",
         name="重置平台管理员密码",
         description="重置平台管理员登录密码并撤销其全部会话",
     ),
@@ -75,6 +101,7 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         code=PLATFORM_ADMIN_FORCE_LOGOUT,
         scope=PermissionScope.PLATFORM,
         module="platform",
+        module_title="平台管理",
         name="强制平台管理员下线",
         description="撤销平台管理员的全部活跃会话",
     ),
@@ -82,8 +109,41 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         code=PLATFORM_ADMIN_UPDATE_STATUS,
         scope=PermissionScope.PLATFORM,
         module="platform",
+        module_title="平台管理",
         name="启用或禁用平台管理员",
         description="启用或禁用平台管理员身份并撤销禁用对象的平台管理会话",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_PLAN_READ,
+        scope=PermissionScope.PLATFORM,
+        module="plans",
+        module_title="功能套餐",
+        name="查看功能套餐",
+        description="查看功能套餐列表、详情与可选租户权限码",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_PLAN_CREATE,
+        scope=PermissionScope.PLATFORM,
+        module="plans",
+        module_title="功能套餐",
+        name="新建功能套餐",
+        description="新建功能套餐及其功能权限码集合与资源配额",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_PLAN_UPDATE,
+        scope=PermissionScope.PLATFORM,
+        module="plans",
+        module_title="功能套餐",
+        name="编辑功能套餐",
+        description="编辑功能套餐名称、功能权限码集合与资源配额",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_PLAN_UPDATE_STATUS,
+        scope=PermissionScope.PLATFORM,
+        module="plans",
+        module_title="功能套餐",
+        name="停用或启用功能套餐",
+        description="停用或启用功能套餐（不影响已绑定租户）",
     ),
 )
 
@@ -92,11 +152,25 @@ def _build_permission_catalog(
     descriptors: tuple[PermissionDescriptor, ...],
 ) -> Mapping[str, PermissionDescriptor]:
     catalog: dict[str, PermissionDescriptor] = {}
+    module_titles: dict[tuple[PermissionScope, str], str] = {}
     for item in descriptors:
         if not item.code.strip():
             raise ValueError("权限码不能为空")
+        if not item.module.strip():
+            raise ValueError(f"权限码 {item.code} 所属模块不能为空")
+        if not item.module_title.strip():
+            raise ValueError(f"权限码 {item.code} 所属模块中文名不能为空")
+        if not item.name.strip():
+            raise ValueError(f"权限码 {item.code} 中文名不能为空")
         if item.code in catalog:
             raise ValueError(f"权限码重复登记：{item.code}")
+        module_key = (item.scope, item.module)
+        existing_title = module_titles.get(module_key)
+        if existing_title is not None and existing_title != item.module_title:
+            raise ValueError(
+                f"模块 {item.module}（{item.scope.value}）存在冲突的中文名：{existing_title!r} vs {item.module_title!r}"
+            )
+        module_titles[module_key] = item.module_title
         catalog[item.code] = item
     return MappingProxyType(catalog)
 
@@ -115,6 +189,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         session_type=SessionType.PLATFORM,
         permission=PLATFORM_ADMIN_READ,
         order=10,
+    ),
+    MenuDescriptor(
+        key="platform.plans",
+        title="功能套餐",
+        path="/platform/plans",
+        session_type=SessionType.PLATFORM,
+        permission=PLATFORM_PLAN_READ,
+        order=20,
     ),
 )
 
@@ -150,6 +232,11 @@ class PlatformSubject:
     permissions: frozenset[str]
 
 
+def find_permission_descriptor(code: str) -> PermissionDescriptor | None:
+    """按权限码查询已登记元数据，未登记时返回 None（供业务校验区分未知码与跨作用域码）。"""
+    return PERMISSION_CATALOG.get(code)
+
+
 def get_permission_descriptor(code: str) -> PermissionDescriptor:
     """按权限码查询已登记元数据；未登记时 Fail-Fast 抛错。"""
     descriptor = PERMISSION_CATALOG.get(code)
@@ -177,6 +264,44 @@ def is_available_platform_admin(
         and account.status is PlatformAccountStatus.ACTIVE
         and admin.status is PlatformAdminStatus.ENABLED
     )
+
+
+def list_grouped_permission_options(
+    *,
+    scope: PermissionScope = PermissionScope.TENANT,
+    catalog: Mapping[str, PermissionDescriptor] | None = None,
+) -> tuple[PermissionOptionGroup, ...]:
+    """按所属模块分组返回指定作用域的已登记权限码选项（模块键与组内权限码均按稳定字典序排列）。"""
+    source = PERMISSION_CATALOG if catalog is None else catalog
+    grouped_titles: dict[str, str] = {}
+    grouped_items: dict[str, list[PermissionDescriptor]] = {}
+
+    for descriptor in source.values():
+        if descriptor.scope is not scope:
+            continue
+        existing_title = grouped_titles.get(descriptor.module)
+        if existing_title is not None and existing_title != descriptor.module_title:
+            raise ValueError(
+                f"模块 {descriptor.module}（{scope.value}）存在冲突的中文名："
+                f"{existing_title!r} vs {descriptor.module_title!r}"
+            )
+        grouped_titles[descriptor.module] = descriptor.module_title
+        grouped_items.setdefault(descriptor.module, []).append(descriptor)
+
+    groups: list[PermissionOptionGroup] = []
+    for module in sorted(grouped_items):
+        items = tuple(
+            PermissionOptionItem(code=desc.code, title=desc.name)
+            for desc in sorted(grouped_items[module], key=lambda d: d.code)
+        )
+        groups.append(
+            PermissionOptionGroup(
+                module=module,
+                module_title=grouped_titles[module],
+                permissions=items,
+            )
+        )
+    return tuple(groups)
 
 
 def resolve_platform_subject(
@@ -229,15 +354,23 @@ __all__ = [
     "PLATFORM_ADMIN_RESET_PASSWORD",
     "PLATFORM_ADMIN_UPDATE_STATUS",
     "PLATFORM_PERMISSION_CODES",
+    "PLATFORM_PLAN_CREATE",
+    "PLATFORM_PLAN_READ",
+    "PLATFORM_PLAN_UPDATE",
+    "PLATFORM_PLAN_UPDATE_STATUS",
     "MenuDescriptor",
     "PermissionDescriptor",
+    "PermissionOptionGroup",
+    "PermissionOptionItem",
     "PermissionScope",
     "PlatformSubject",
     "authorize_platform_permission",
     "filter_menus_for_session",
+    "find_permission_descriptor",
     "get_permission_descriptor",
     "has_platform_permission",
     "is_available_platform_admin",
+    "list_grouped_permission_options",
     "list_permission_codes",
     "resolve_platform_subject",
 ]
