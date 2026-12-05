@@ -264,8 +264,10 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     const shouldRedirect = clearOptions?.redirectToLogin ?? true
     const fromRemote = Boolean(clearOptions?.fromRemote)
 
-    // 1. 同一同步步内立即中止旧请求、清空内存凭据并推进本页会话代次
+    // 1. 同一同步步内：中止旧请求、取消并清空旧工作区缓存后，才清空内存凭据并推进本页会话代次
     rotateAbortController()
+    const cancelledOldQueries = queryClient.cancelQueries()
+    queryClient.clear()
     const nextLocalVersion = store.getState().clearSession({
       revokedReasonMessage,
       bumpVersion: true,
@@ -282,12 +284,11 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       })
     }
 
-    // 3. 取消并清空 TanStack Query 缓存（先核对本页代次，防并发新会话被误清）
-    await queryClient.cancelQueries()
+    // 3. 等待旧请求取消落定后核对本页代次（缓存已在第 1 步同步清空，防并发新会话被误覆写）
+    await cancelledOldQueries
     if (store.getState().sessionVersion !== nextLocalVersion) {
       return
     }
-    queryClient.clear()
 
     onSessionSyncedFn?.(null)
 
@@ -317,8 +318,10 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       tokenMeta,
     } = switchOptions
 
-    // 1. 同一同步步内完成旧请求中止、旧身份隔离、本页新代次暴露与新访问令牌写入，杜绝“新代次配旧令牌”窗口
+    // 1. 同一同步步内：中止旧请求、取消并清空旧工作区缓存后，才暴露新代次与新令牌；订阅者观测到新令牌时旧租户缓存必已不存在
     rotateAbortController()
+    const cancelledOldQueries = queryClient.cancelQueries()
+    queryClient.clear()
     const nextLocalVersion = store.getState().beginSessionTransition({
       accessToken,
       expiresInSeconds: expiresIn,
@@ -341,12 +344,11 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       })
     }
 
-    // 3. 取消并清空 TanStack Query 缓存
-    await queryClient.cancelQueries()
+    // 3. 等待旧请求取消落定后核对本页代次（缓存已在第 1 步同步清空）
+    await cancelledOldQueries
     if (store.getState().sessionVersion !== nextLocalVersion) {
       throw new StaleSessionResponseError(nextLocalVersion, store.getState().sessionVersion)
     }
-    queryClient.clear()
 
     // 4. 在新会话代次下拉取最新当前会话；失败时保持 initialized=false 并暴露错误以便重试
     try {

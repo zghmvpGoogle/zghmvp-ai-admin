@@ -1566,17 +1566,17 @@ async def enter_tenant_workspace(
             reason=TenantUnavailableReason.PROFILE_MISSING.value,
         )
 
-    # 阶段二（不可变表全序锁：PlatformAccount(FOR UPDATE) -> Tenant(FOR SHARE) -> ServerSession(FOR UPDATE)）：
-    # 1) 不依赖易变字段 session_type / current_tenant_id 分类锁序，消除 PG READ COMMITTED 旧快照引发的 40P01 锁环；
-    # 2) PlatformAccount(FOR UPDATE) 与同账号并发 disableTenant 的 Account(FOR SHARE) 在第一步串行化；
-    # 3) 对异账号并发 disableTenant(A)，双方均严格遵守 Tenant(A) 先于 ServerSession，零死锁环。
+    # 阶段二（全序锁：PlatformAccount(FOR NO KEY UPDATE) -> Tenant(FOR SHARE) -> ServerSession(FOR UPDATE)）：
+    # 1) 不依赖易变字段分类锁序；2) Account(NO KEY UPDATE) 与同账号 disableTenant/enterPlatform 的 Account(FOR SHARE)
+    # 串行化，且与 logout 等审计外键 FOR KEY SHARE 相容，杜绝 Account↔Session 40P01 锁环；
+    # 3) 异账号 disableTenant(A) 双方均 Tenant 先于 Session。
     await session.rollback()
 
     locked_account = (
         await session.execute(
             select(PlatformAccount)
             .where(PlatformAccount.id == auth_session.account_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()

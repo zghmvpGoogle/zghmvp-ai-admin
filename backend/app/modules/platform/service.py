@@ -417,17 +417,18 @@ async def reset_platform_admin_password_cli(
     if fields:
         raise AppError(ErrorCode.VALIDATION_FAILED, _first_field_message(fields), detail={"fields": fields})
 
+    # 账号行锁用 FOR NO KEY UPDATE：与审计外键 FOR KEY SHARE 相容，避免与并发 logout(持会话锁后写审计) 形成 40P01 锁环
     if "@" in clean_identifier:
         lookup_stmt = (
             select(PlatformAccount)
             .where(func.lower(PlatformAccount.email) == clean_identifier.lower())
-            .with_for_update()
+            .with_for_update(key_share=True)
         )
     else:
         lookup_stmt = (
             select(PlatformAccount)
             .where(func.lower(PlatformAccount.username) == clean_identifier.lower())
-            .with_for_update()
+            .with_for_update(key_share=True)
         )
 
     account = (await session.execute(lookup_stmt)).scalar_one_or_none()

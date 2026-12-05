@@ -30,11 +30,12 @@ from app.auth.guard import (
 )
 from app.auth.permissions import PermissionDescriptor, PermissionScope
 from app.auth.routes import RouteCategory, route_policy
+from app.auth.sessions import CLI_PASSWORD_RESET_REASON, LOGOUT_REVOKED_REASON
 from app.core.deps import PlatformSessionDep, TenantReadSession, TenantWriteSession
 from app.core.errors import AppError, ErrorCode
 from app.core.security import hash_password
 from app.core.settings import AppEnv, Settings
-from app.core.tokens import CSRF_HEADER_NAME, CSRF_HEADER_VALUE
+from app.core.tokens import CSRF_HEADER_NAME, CSRF_HEADER_VALUE, generate_refresh_token
 from app.db.platform.accounts import (
     PlatformAccount,
     PlatformAdmin,
@@ -1995,11 +1996,13 @@ def test_b2_concurrent_disable_tenant_and_cli_password_reset_no_deadlock(
                 seed_s2.add(s_low_2)
                 await seed_s2.commit()
 
-            # 用第三连接先在最小 UUID 的 s_low_2 上持 FOR SHARE 锁，通过 pg_blocking_pids 确定性观测双事务行锁等待
+            # 同一控制事务同时持有 s_low_2 与 s_high_2 的 FOR SHARE 锁，一次 rollback 原子释放两行
             async with factory() as blocker_s:
                 blocker_pid = int((await blocker_s.execute(text("SELECT pg_backend_pid()"))).scalar_one())
                 await blocker_s.execute(
-                    select(ServerSession).where(ServerSession.id == s_low_2.id).with_for_update(read=True)
+                    select(ServerSession)
+                    .where(ServerSession.id.in_([s_low_2.id, s_high_2.id]))
+                    .with_for_update(read=True)
                 )
 
                 async def _run_disable() -> None:
@@ -2019,7 +2022,7 @@ def test_b2_concurrent_disable_tenant_and_cli_password_reset_no_deadlock(
                 t_dis = asyncio.create_task(_run_disable())
                 t_cli = asyncio.create_task(_run_cli_reset())
 
-                # 确定性等待两条事务（含 CLI 完成 Argon2 哈希后）均实际阻塞在 s_low_2 行锁上
+                # 确定性等待两条事务（含 CLI 完成 Argon2 哈希后）均实际阻塞在控制事务持有的行锁上
                 blocked_pids = await async_wait_for_lock_waiters(
                     dual_tenant_env.platform_admin_url,
                     blocker_pid=blocker_pid,
@@ -2030,7 +2033,7 @@ def test_b2_concurrent_disable_tenant_and_cli_password_reset_no_deadlock(
                 assert not t_dis.done()
                 assert not t_cli.done()
 
-                # 释放阻塞锁，两条事务必须均成功且零 40P01 死锁
+                # 一次 rollback 原子释放两行，两条事务按 id ASC 同序竞争必须均成功且零 40P01 死锁
                 await blocker_s.rollback()
                 await asyncio.gather(t_dis, t_cli)
 
@@ -2522,3 +2525,212 @@ def test_b6_tenant_session_deps_release_short_lived_platform_session_and_coexist
             "tenant_db": dual_tenant_env.tenant_a.database_name,
             "idle_in_tx_before_begin": 0,
         }
+
+
+def test_r3_t1a_enter_tenant_and_logout_compatible_no_key_update_no_deadlock(
+    dual_tenant_env: _DualTenantEnv,
+) -> None:
+    """R3-T①a 回归：enterTenant 持 Account(FOR NO KEY UPDATE) 等 Tenant(FOR SHARE) 时，
+    并发 logout 写审计外键 FOR KEY SHARE 不阻塞且零 40P01。
+    """
+    tenant_a_id = dual_tenant_env.tenant_a.tenant_id
+    signing_key = dual_tenant_env.settings.token_signing_key.get_secret_value()
+
+    async def _run_t1a() -> None:
+        engine = create_platform_engine(dual_tenant_env.platform_db_url)
+        factory = create_platform_session_factory(engine)
+        now = datetime.now(UTC)
+        session_id = UUID("00000010-0000-4000-8000-000000000001")
+        issued_rt = generate_refresh_token(session_id)
+        try:
+            async with factory() as seed_s:
+                s_a = ServerSession(
+                    id=session_id,
+                    account_id=dual_tenant_env.member_id,
+                    session_type=SessionType.PENDING_TENANT,
+                    current_tenant_id=None,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=issued_rt.secret_hash,
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                seed_s.add(s_a)
+                await seed_s.commit()
+
+            s_a_auth = AuthenticatedSession(
+                session_id=session_id,
+                account_id=dual_tenant_env.member_id,
+                session_type=SessionType.PENDING_TENANT,
+                session_version=1,
+                username=dual_tenant_env.member_username,
+                display_name="陈静",
+                email=f"{dual_tenant_env.member_username}@example.com",
+                password_change_required=False,
+                tenant_id=None,
+            )
+
+            # 1. 控制连接 C 持 Tenant(T) FOR NO KEY UPDATE：放行阶段一无锁读，精准卡住阶段二 Tenant(FOR SHARE)
+            async with factory() as blocker_s:
+                blocker_pid = int((await blocker_s.execute(text("SELECT pg_backend_pid()"))).scalar_one())
+                await blocker_s.execute(select(Tenant).where(Tenant.id == tenant_a_id).with_for_update(key_share=True))
+
+                async def _run_enter() -> object:
+                    async with factory() as s:
+                        return await session_service.enter_tenant_workspace(
+                            s,
+                            s_a_auth,
+                            tenant_id=tenant_a_id,
+                            signing_key=signing_key,
+                        )
+
+                async def _run_logout() -> None:
+                    async with factory() as s:
+                        await session_service.logout_current_session(
+                            s,
+                            s_a_auth,
+                            refresh_cookie=issued_rt.raw_token,
+                        )
+
+                # 2. 起 enterTenant 任务，确定性等待其已持 Account(A) 并阻塞在控制连接的 Tenant 锁上
+                t_enter = asyncio.create_task(_run_enter())
+                blocked_pids = await async_wait_for_lock_waiters(
+                    dual_tenant_env.platform_admin_url,
+                    blocker_pid=blocker_pid,
+                    expected_count=1,
+                    db_name=dual_tenant_env.platform_db_name,
+                )
+                assert len(blocked_pids) == 1
+                assert not t_enter.done()
+
+                # 3. C 仍持锁期间执行同会话 logout(S_A)：审计外键 FOR KEY SHARE 与 Account(NO KEY UPDATE) 相容并立即完成
+                await asyncio.wait_for(_run_logout(), timeout=5.0)
+
+                # 4. 释放控制锁：enterTenant 锁后复核必须以 AUTH_SESSION_REVOKED 失败，绝不触发 DBAPIError / 40P01
+                await blocker_s.rollback()
+                with pytest.raises(AppError) as exc_info:
+                    await t_enter
+                assert exc_info.value.code is ErrorCode.AUTH_SESSION_REVOKED
+
+            async with factory() as verify_s:
+                row = await verify_s.get(ServerSession, session_id)
+                assert row is not None
+                assert row.status is SessionStatus.REVOKED
+                assert row.revoked_reason == LOGOUT_REVOKED_REASON
+        finally:
+            await dispose_all_tenant_engines()
+            await engine.dispose()
+
+    asyncio.run(_run_t1a())
+
+
+def test_r3_t1b_cli_password_reset_and_logout_compatible_no_key_update_no_deadlock(
+    dual_tenant_env: _DualTenantEnv,
+) -> None:
+    """R3-T①b 回归：CLI 重置持 Account(FOR NO KEY UPDATE) 升序卡在 S_low 时，并发 logout(S_tgt) 不阻塞且零 40P01。"""
+
+    async def _run_t1b() -> None:
+        engine = create_platform_engine(dual_tenant_env.platform_db_url)
+        factory = create_platform_session_factory(engine)
+        now = datetime.now(UTC)
+        s_low_id = UUID("00000020-0000-4000-8000-000000000001")
+        s_tgt_id = UUID("ffffffff-0020-4000-8000-000000000002")
+        issued_low = generate_refresh_token(s_low_id)
+        issued_tgt = generate_refresh_token(s_tgt_id)
+        try:
+            # 1. 给管理员账号 X 播种 S_low（最小 UUID）与 S_tgt（较大 UUID）两条活跃会话
+            async with factory() as seed_s:
+                s_low = ServerSession(
+                    id=s_low_id,
+                    account_id=dual_tenant_env.operator_id,
+                    session_type=SessionType.PLATFORM,
+                    current_tenant_id=None,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=issued_low.secret_hash,
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                s_tgt = ServerSession(
+                    id=s_tgt_id,
+                    account_id=dual_tenant_env.operator_id,
+                    session_type=SessionType.PLATFORM,
+                    current_tenant_id=None,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=issued_tgt.secret_hash,
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                seed_s.add_all([s_low, s_tgt])
+                await seed_s.commit()
+
+            s_tgt_auth = AuthenticatedSession(
+                session_id=s_tgt_id,
+                account_id=dual_tenant_env.operator_id,
+                session_type=SessionType.PLATFORM,
+                session_version=1,
+                username=dual_tenant_env.operator_username,
+                display_name="平台运维",
+                email=f"{dual_tenant_env.operator_username}@example.com",
+                password_change_required=False,
+                tenant_id=None,
+            )
+
+            # 2. 控制连接 C 对 S_low 加 FOR SHARE，起 CLI 重置任务并等待其持 Account(X) 完成 Argon2 后阻塞在 S_low
+            async with factory() as blocker_s:
+                blocker_pid = int((await blocker_s.execute(text("SELECT pg_backend_pid()"))).scalar_one())
+                await blocker_s.execute(
+                    select(ServerSession).where(ServerSession.id == s_low_id).with_for_update(read=True)
+                )
+
+                async def _run_cli_reset() -> platform_service.ResetPlatformAdminPasswordResult:
+                    async with factory() as s:
+                        return await platform_service.reset_platform_admin_password_cli(
+                            s,
+                            account_identifier=dual_tenant_env.operator_username,
+                            operator="ops-tester",
+                            reason="R3-T1b CLI与logout并发锁相容验证",
+                            os_user="tester",
+                        )
+
+                async def _run_logout_tgt() -> None:
+                    async with factory() as s:
+                        await session_service.logout_current_session(
+                            s,
+                            s_tgt_auth,
+                            refresh_cookie=issued_tgt.raw_token,
+                        )
+
+                t_cli = asyncio.create_task(_run_cli_reset())
+                blocked_pids = await async_wait_for_lock_waiters(
+                    dual_tenant_env.platform_admin_url,
+                    blocker_pid=blocker_pid,
+                    expected_count=1,
+                    db_name=dual_tenant_env.platform_db_name,
+                )
+                assert len(blocked_pids) == 1
+                assert not t_cli.done()
+
+                # 3. 在 C 仍持锁期间执行 logout(S_tgt)：不得被 CLI 所持 Account(X) 锁阻塞
+                await asyncio.wait_for(_run_logout_tgt(), timeout=5.0)
+
+                # 4. 释放控制锁：CLI 成功提交，S_tgt 保留 logout 撤销原因，S_low 被 CLI 撤销，零 40P01
+                await blocker_s.rollback()
+                cli_result = await t_cli
+                assert cli_result.revoked_session_count == 1
+
+            async with factory() as verify_s:
+                row_low = await verify_s.get(ServerSession, s_low_id)
+                row_tgt = await verify_s.get(ServerSession, s_tgt_id)
+                assert row_low is not None
+                assert row_low.status is SessionStatus.REVOKED
+                assert row_low.revoked_reason == CLI_PASSWORD_RESET_REASON
+                assert row_tgt is not None
+                assert row_tgt.status is SessionStatus.REVOKED
+                assert row_tgt.revoked_reason == LOGOUT_REVOKED_REASON
+        finally:
+            await dispose_all_tenant_engines()
+            await engine.dispose()
+
+    asyncio.run(_run_t1b())

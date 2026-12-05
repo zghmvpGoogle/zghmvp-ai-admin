@@ -178,6 +178,8 @@ async def lock_and_verify_platform_actor(
     2. PlatformAdmin (ORDER BY account_id ASC, FOR SHARE)；
     3. ServerSession (ORDER BY id ASC, FOR SHARE)；
     4. 全部行锁就位后读取可注入 UTC 时钟 now 并按 #9 第 2–6 步复核操作人。
+    全局外键锁不变式：被外键引用的 platform_accounts / plans 行禁止 FOR UPDATE（含 DELETE、改主键），
+    tenants 仅允许叶子事务持 FOR UPDATE。
     """
     account_ids = sorted({auth_session.account_id, *extra_account_ids})
     locked_accounts = list(

@@ -45,7 +45,12 @@ async def revoke_account_sessions(
     exclude_session_id: UUID | None = None,
     session_type: SessionType | None = None,
 ) -> int:
-    """按账号按不可变主键全序（ServerSession.id ASC FOR UPDATE）撤销活跃服务端会话。"""
+    """按账号按不可变主键全序（ServerSession.id ASC FOR UPDATE）撤销活跃服务端会话。
+
+    锁序不变式：调用方若先锁账号行再调用本函数，被外键引用的 platform_accounts / plans 行禁止 FOR UPDATE
+    （含 DELETE、改主键），须使用 FOR NO KEY UPDATE 或 FOR SHARE，确保与并发写审计等外键 FOR KEY SHARE 相容；
+    tenants 仅允许叶子事务持 FOR UPDATE。
+    """
     clean_reason, effective_revoked_at = _validate_revocation_args(reason, revoked_at)
 
     select_stmt = (

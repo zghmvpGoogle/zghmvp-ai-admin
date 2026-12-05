@@ -2166,6 +2166,7 @@ describe('B7：refreshSession 核对服务端工作区与版本变化，严禁�
       broadcastChannel: bus.createChannel(),
     })
 
+    let unsubscribePublishCheck: (() => void) | undefined
     try {
       // 1. 延迟 Tab B 切换到 B/v3 的跨页广播
       bus.holdMessages = true
@@ -2185,7 +2186,14 @@ describe('B7：refreshSession 核对服务端工作区与版本变化，严禁�
         expect(meCallAuthHeaders).toEqual(['Bearer token-b-v3', 'Bearer token-a-v2'])
       })
 
-      // 3. 放行单飞刷新返回 B/v3
+      // 3. 订阅 storeA：在 tokenTenantId 首次发布为 TENANT_B_ID 的同一同步回调内抓取旧租户缓存快照，随后放行单飞刷新返回 B/v3
+      const observedAtPublish: unknown[] = []
+      unsubscribePublishCheck = storeA.subscribe((state, prevState) => {
+        if (state.tokenTenantId === TENANT_B_ID && prevState.tokenTenantId !== TENANT_B_ID) {
+          observedAtPublish.push(qcA.getQueryData(['tenant-a-secret']))
+        }
+      })
+
       refreshGate.resolve(
         tokenJsonResponse('token-b-v3', 900, {
           session_type: SessionType.tenant,
@@ -2203,14 +2211,16 @@ describe('B7：refreshSession 核对服务端工作区与版本变化，严禁�
       expect(refreshCalls).toBe(1)
       expect(logoutCalls).toBe(2)
 
-      // 5. 关键断言：即便 logout 返回 500，Tab A 也已彻底清掉 A 缓存与 A 状态，绝不让 B 令牌留在 A 状态中
+      // 5. 关键断言：发布新令牌那一刻旧缓存必须已同步清除，且终态停留在 B/v3
       await vi.waitFor(() => {
         expect(storeA.getState().session?.tenant?.tenant_id).toBe(TENANT_B_ID)
       })
       expect(storeA.getState().session?.session_version).toBe(3)
       expect(storeA.getState().accessToken).toBe('token-b-v3')
+      expect(observedAtPublish).toEqual([undefined])
       expect(qcA.getQueryData(['tenant-a-secret'])).toBeUndefined()
     } finally {
+      unsubscribePublishCheck?.()
       tabA.dispose()
       tabB.dispose()
     }
@@ -2327,6 +2337,77 @@ describe('B7：refreshSession 核对服务端工作区与版本变化，严禁�
     } finally {
       tabA.dispose()
       tabB.dispose()
+    }
+  })
+
+  test('R3-③：switchSession 与 clearAndResetSession 在向 Zustand 同步发布新令牌或 null 之前已清空旧工作区 Query 缓存', async () => {
+    const sessionA = makeTenantSession(TENANT_A_ID, 'alpha', '阿尔法租户', 1)
+    const sessionB = makeTenantSession(TENANT_B_ID, 'beta', '贝塔租户', 2)
+
+    const fetchMock: typeof fetch = (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+      if (url.pathname === '/api/v1/session/me') {
+        return Promise.resolve(jsonResponse(sessionB, 200))
+      }
+      throw new Error(`Unexpected: ${url.pathname}`)
+    }
+
+    const store = createSessionStore()
+    const qc = createAppQueryClient()
+    store.getState().setAccessToken('token-a', 900, Date.now(), {
+      sessionType: SessionType.tenant,
+      sessionVersion: 1,
+      tenantId: TENANT_A_ID,
+    })
+    store.getState().setSession(sessionA)
+    store.getState().setInitialized(true)
+    qc.setQueryData(['tenant-a-secret'], 'A')
+
+    const manager = createSessionManager({
+      tabId: 'r3-sync-clear-tab',
+      store,
+      queryClient: qc,
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: createInMemoryLockProvider(),
+      broadcastChannel: new ControlledAsyncBroadcastBus().createChannel(),
+    })
+
+    const observedOnSwitch: unknown[] = []
+    const unsubscribeSwitch = store.subscribe((state, prevState) => {
+      if (state.accessToken !== prevState.accessToken) {
+        observedOnSwitch.push(qc.getQueryData(['tenant-a-secret']))
+      }
+    })
+
+    try {
+      await manager.switchSession({
+        accessToken: 'token-b',
+        expiresIn: 900,
+        tokenMeta: {
+          sessionType: SessionType.tenant,
+          sessionVersion: 2,
+          tenantId: TENANT_B_ID,
+        },
+      })
+      expect(observedOnSwitch).toEqual([undefined])
+      unsubscribeSwitch()
+
+      // 再预置 B 租户缓存，验证 clearAndResetSession 将 accessToken 置为 null 的同一同步回调内旧缓存亦已清空
+      qc.setQueryData(['tenant-b-secret'], 'B')
+      const observedOnClear: unknown[] = []
+      const unsubscribeClear = store.subscribe((state, prevState) => {
+        if (state.accessToken === null && prevState.accessToken !== null) {
+          observedOnClear.push(qc.getQueryData(['tenant-b-secret']))
+        }
+      })
+
+      await manager.clearAndResetSession({ redirectToLogin: false })
+      expect(observedOnClear).toEqual([undefined])
+      unsubscribeClear()
+    } finally {
+      unsubscribeSwitch()
+      manager.dispose()
     }
   })
 })
