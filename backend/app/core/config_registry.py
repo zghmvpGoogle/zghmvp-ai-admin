@@ -22,6 +22,8 @@ TENANT_POOL_MAX_OVERFLOW_KEY = "tenancy.tenant_pool_max_overflow"
 WORKER_CONCURRENCY_KEY = "tasks.worker_concurrency"
 OUTBOX_RELAY_INTERVAL_SECONDS_KEY = "tasks.outbox_relay_interval_seconds"
 OUTBOX_RELAY_BATCH_SIZE_KEY = "tasks.outbox_relay_batch_size"
+GRANTS_CACHE_MAX_ENTRIES_KEY = "auth.grants_cache_max_entries"
+POLICY_CALIBRATION_INTERVAL_SECONDS_KEY = "auth.policy_calibration_interval_seconds"
 
 DEFAULT_LOGIN_MAX_FAILURES = 5
 DEFAULT_LOGIN_FAILURE_WINDOW_SECONDS = 900
@@ -34,6 +36,12 @@ MAX_OUTBOX_RELAY_INTERVAL_SECONDS = 60
 DEFAULT_OUTBOX_RELAY_BATCH_SIZE = 100
 MIN_OUTBOX_RELAY_BATCH_SIZE = 10
 MAX_OUTBOX_RELAY_BATCH_SIZE = 1000
+DEFAULT_GRANTS_CACHE_MAX_ENTRIES = 5000
+MIN_GRANTS_CACHE_MAX_ENTRIES = 100
+MAX_GRANTS_CACHE_MAX_ENTRIES = 100000
+DEFAULT_POLICY_CALIBRATION_INTERVAL_SECONDS = 30
+MIN_POLICY_CALIBRATION_INTERVAL_SECONDS = 5
+MAX_POLICY_CALIBRATION_INTERVAL_SECONDS = 300
 
 
 class ConfigValueType(StrEnum):
@@ -262,6 +270,30 @@ for _default_declaration in (
         description="租户发件箱转交单批扫描条数（允许范围 10–1000，平台级，不允许租户覆盖）",
         value_type=ConfigValueType.INT,
         default=DEFAULT_OUTBOX_RELAY_BATCH_SIZE,
+        allow_tenant_override=False,
+        sensitive=False,
+        stricter_direction=StricterDirection.NONE,
+    ),
+    ConfigDeclaration(
+        name=GRANTS_CACHE_MAX_ENTRIES_KEY,
+        description=(
+            "有效授权进程内缓存条目上限（按租户、员工与策略版本计，超出按最近最少使用淘汰；"
+            "允许范围 100–100000，平台级，不允许租户覆盖）"
+        ),
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_GRANTS_CACHE_MAX_ENTRIES,
+        allow_tenant_override=False,
+        sensitive=False,
+        stricter_direction=StricterDirection.NONE,
+    ),
+    ConfigDeclaration(
+        name=POLICY_CALIBRATION_INTERVAL_SECONDS_KEY,
+        description=(
+            "授权策略版本周期校准间隔（秒，兜住租户库已提交但变更通知未发出的情况；"
+            "允许范围 5–300，平台级，不允许租户覆盖）"
+        ),
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_POLICY_CALIBRATION_INTERVAL_SECONDS,
         allow_tenant_override=False,
         sensitive=False,
         stricter_direction=StricterDirection.NONE,

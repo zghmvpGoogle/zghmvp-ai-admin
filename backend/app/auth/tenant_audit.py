@@ -1,0 +1,222 @@
+"""租户级审计写入底座入口：动作白名单与字段级标量类型强校验。
+
+明细不得出现手机号、初始密码、令牌、文件路径。
+
+不注册为 AI 工具：租户级审计写入底座仅供后端鉴权与业务服务内部调用，严禁开放给 AI 智能体。
+"""
+
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from types import MappingProxyType
+from typing import Final
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.request_id import get_request_id
+from app.db.tenant.audit import (
+    TenantAuditActorType,
+    TenantAuditCategory,
+    TenantAuditEvent,
+    TenantAuditOutcome,
+)
+
+type TenantAuditDetailScalar = str | int | float | bool | None
+type _ScalarFieldType = type[int] | type[bool] | type[str] | type[float]
+
+
+class TenantAuditAction(StrEnum):
+    """租户审计固定动作枚举（随各切片按动作白名单增量登记）。"""
+
+    PERMISSION_CATALOG_SYNCED = "auth.permission_catalog_synced"
+
+
+class TenantAuditDetailValidationError(ValueError):
+    """租户审计明细包含白名单外字段、类型不匹配或非法非标量值时抛出的 Fail-Fast 异常。"""
+
+
+@dataclass(frozen=True, slots=True)
+class _TenantAuditActionPolicy:
+    """单个租户审计动作的类别、允许执行者类型与明细字段标量类型契约。"""
+
+    category: TenantAuditCategory
+    allowed_actor_types: frozenset[TenantAuditActorType]
+    detail_field_types: Mapping[str, _ScalarFieldType]
+
+
+_TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolicy]] = MappingProxyType(
+    {
+        TenantAuditAction.PERMISSION_CATALOG_SYNCED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.SYSTEM}),
+            detail_field_types=MappingProxyType(
+                {
+                    "added_count": int,
+                    "restored_count": int,
+                    "deprecated_count": int,
+                    "metadata_updated_count": int,
+                    "tenant_admin_created": bool,
+                    "tenant_admin_permission_added_count": int,
+                    "policy_version": int,
+                }
+            ),
+        ),
+    }
+)
+
+TENANT_AUDIT_DETAIL_WHITELIST: Final[Mapping[TenantAuditAction, frozenset[str]]] = MappingProxyType(
+    {action: frozenset(policy.detail_field_types) for action, policy in _TENANT_AUDIT_POLICIES.items()}
+)
+
+
+def _matches_strict_scalar_type(value: object, expected_type: _ScalarFieldType) -> bool:
+    """严格匹配声明的标量类型（bool 不得冒充 int 或 float）。"""
+    if expected_type is bool:
+        return isinstance(value, bool)
+    if expected_type is int:
+        return isinstance(value, int) and not isinstance(value, bool)
+    if expected_type is float:
+        return isinstance(value, float)
+    if expected_type is str:
+        return isinstance(value, str)
+    return False
+
+
+def _validate_tenant_audit_detail(
+    action: TenantAuditAction,
+    detail: Mapping[str, TenantAuditDetailScalar] | None,
+) -> dict[str, TenantAuditDetailScalar]:
+    """单次遍历 detail.items() 拷贝为普通 dict 并同步完成白名单与逐字段标量类型校验。"""
+    if detail is None:
+        return {}
+    if not isinstance(detail, Mapping):
+        raise TenantAuditDetailValidationError(f"租户审计动作 {action.value} 的明细必须是映射对象")
+
+    field_types = _TENANT_AUDIT_POLICIES[action].detail_field_types
+    validated: dict[str, TenantAuditDetailScalar] = {}
+    unknown_keys: list[str] = []
+    for key, value in detail.items():
+        if not isinstance(key, str):
+            raise TenantAuditDetailValidationError(
+                f"租户审计动作 {action.value} 明细字段键必须是字符串，收到 {type(key).__name__}"
+            )
+        expected_type = field_types.get(key)
+        if expected_type is None:
+            unknown_keys.append(key)
+            continue
+        if isinstance(value, float) and not math.isfinite(value):
+            raise TenantAuditDetailValidationError(f"租户审计动作 {action.value} 明细字段 {key} 不允许 NaN 或无穷大")
+        if not _matches_strict_scalar_type(value, expected_type):
+            raise TenantAuditDetailValidationError(
+                f"租户审计动作 {action.value} 明细字段 {key} 要求类型为 {expected_type.__name__}，"
+                f"实际收到 {type(value).__name__}"
+            )
+        assert isinstance(value, str | int | float | bool)
+        validated[key] = value
+
+    if unknown_keys:
+        raise TenantAuditDetailValidationError(
+            f"租户审计动作 {action.value} 拒绝写入白名单外明细字段：{', '.join(sorted(set(unknown_keys)))}"
+        )
+    return validated
+
+
+async def write_tenant_audit(
+    tenant_session: AsyncSession,
+    *,
+    action: TenantAuditAction,
+    actor_type: TenantAuditActorType,
+    outcome: TenantAuditOutcome,
+    target_type: str,
+    target_id: UUID | str | None = None,
+    category: TenantAuditCategory | None = None,
+    actor_account_id: UUID | None = None,
+    actor_employee_id: UUID | None = None,
+    denied_reason: str | None = None,
+    detail: Mapping[str, TenantAuditDetailScalar] | None = None,
+) -> TenantAuditEvent:
+    """在调用方当前租户库事务内写入一条租户审计记录并 flush（绝不自行 commit）。"""
+    if not isinstance(action, TenantAuditAction):
+        raise TypeError("action 必须是 TenantAuditAction 枚举值")
+    if not isinstance(actor_type, TenantAuditActorType):
+        raise TypeError("actor_type 必须是 TenantAuditActorType 枚举值")
+    if not isinstance(outcome, TenantAuditOutcome):
+        raise TypeError("outcome 必须是 TenantAuditOutcome 枚举值")
+
+    policy = _TENANT_AUDIT_POLICIES[action]
+    if category is not None:
+        if not isinstance(category, TenantAuditCategory):
+            raise TypeError("category 必须是 TenantAuditCategory 枚举值")
+        if category is not policy.category:
+            raise ValueError(
+                f"租户审计动作 {action.value} 的类别固定为 {policy.category.value}，收到不一致的 {category.value}"
+            )
+    resolved_category = policy.category
+
+    if not isinstance(target_type, str) or not target_type.strip():
+        raise ValueError("target_type 不能为空")
+    clean_target_type = target_type.strip()
+
+    if actor_type not in policy.allowed_actor_types:
+        allowed = "、".join(sorted(item.value for item in policy.allowed_actor_types))
+        raise ValueError(f"租户审计动作 {action.value} 仅允许执行者类型 {allowed}，收到 {actor_type.value}")
+
+    if actor_type is TenantAuditActorType.ACCOUNT:
+        if not isinstance(actor_account_id, UUID) or not isinstance(actor_employee_id, UUID):
+            raise ValueError("执行者类型为 account 时必须同时提供有效的 actor_account_id 与 actor_employee_id")
+    elif actor_account_id is not None or actor_employee_id is not None:
+        raise ValueError(f"执行者类型为 {actor_type.value} 时禁止填写 actor_account_id 或 actor_employee_id")
+
+    if outcome is TenantAuditOutcome.DENIED:
+        if not isinstance(denied_reason, str) or not denied_reason.strip():
+            raise ValueError("拒绝结果（denied）必须提供非空 denied_reason")
+        clean_denied_reason: str | None = denied_reason.strip()
+    else:
+        if denied_reason is not None:
+            raise ValueError("允许结果（allowed）不得填写 denied_reason")
+        clean_denied_reason = None
+
+    validated_detail = _validate_tenant_audit_detail(action, detail)
+
+    if target_id is None:
+        normalized_target_id: str | None = None
+    elif isinstance(target_id, UUID):
+        normalized_target_id = str(target_id)
+    elif isinstance(target_id, str):
+        clean_tid = target_id.strip()
+        if not clean_tid:
+            raise ValueError("target_id 若传入字符串则不能为空白")
+        normalized_target_id = clean_tid
+    else:
+        raise TypeError("target_id 必须是 UUID、str 或 None")
+
+    event = TenantAuditEvent(
+        category=resolved_category.value,
+        actor_type=actor_type.value,
+        actor_account_id=actor_account_id,
+        actor_employee_id=actor_employee_id,
+        action=action.value,
+        target_type=clean_target_type,
+        target_id=normalized_target_id,
+        outcome=outcome.value,
+        denied_reason=clean_denied_reason,
+        request_id=get_request_id(),
+        detail=validated_detail,
+    )
+    tenant_session.add(event)
+    await tenant_session.flush()
+    return event
+
+
+__all__ = [
+    "TENANT_AUDIT_DETAIL_WHITELIST",
+    "TenantAuditAction",
+    "TenantAuditActorType",
+    "TenantAuditCategory",
+    "TenantAuditDetailScalar",
+    "TenantAuditDetailValidationError",
+    "TenantAuditOutcome",
+    "write_tenant_audit",
+]

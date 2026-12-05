@@ -7,6 +7,10 @@ import pytest
 
 from app.auth.permissions import (
     MENU_CATALOG,
+    ORG_DEPARTMENT_CREATE,
+    ORG_DEPARTMENT_DELETE,
+    ORG_DEPARTMENT_READ,
+    ORG_DEPARTMENT_UPDATE,
     PERMISSION_CATALOG,
     PLATFORM_ADMIN_FORCE_LOGOUT,
     PLATFORM_ADMIN_READ,
@@ -24,11 +28,23 @@ from app.auth.permissions import (
     PLATFORM_TENANT_UPDATE_EXPIRY,
     PLATFORM_TENANT_UPDATE_PLAN,
     PLATFORM_TENANT_UPDATE_STATUS,
+    ROLE_ASSIGNMENT_UPDATE,
+    ROLE_ROLE_CREATE,
+    ROLE_ROLE_DELETE,
+    ROLE_ROLE_READ,
+    ROLE_ROLE_UPDATE,
+    USER_EMPLOYEE_CREATE,
+    USER_EMPLOYEE_EDIT,
+    USER_EMPLOYEE_EXPORT,
+    USER_EMPLOYEE_READ,
+    USER_EMPLOYEE_UPDATE_STATUS,
+    MenuDescriptor,
     PermissionDescriptor,
     PermissionOptionGroup,
     PermissionOptionItem,
     PermissionScope,
     PlatformSubject,
+    _build_menu_catalog,
     authorize_platform_permission,
     filter_menus_for_session,
     get_permission_descriptor,
@@ -94,7 +110,40 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
     expected_codes = admin_codes | plan_codes | tenant_codes
     assert expected_codes == PLATFORM_PERMISSION_CODES
     assert list_permission_codes(scope=PermissionScope.PLATFORM) == tuple(sorted(PLATFORM_PERMISSION_CODES))
-    assert list_permission_codes(scope=PermissionScope.TENANT) == ()
+
+    expected_tenant_scope_codes = {
+        ORG_DEPARTMENT_READ,
+        ORG_DEPARTMENT_CREATE,
+        ORG_DEPARTMENT_UPDATE,
+        ORG_DEPARTMENT_DELETE,
+        USER_EMPLOYEE_READ,
+        USER_EMPLOYEE_CREATE,
+        USER_EMPLOYEE_EDIT,
+        USER_EMPLOYEE_UPDATE_STATUS,
+        USER_EMPLOYEE_EXPORT,
+        ROLE_ROLE_READ,
+        ROLE_ROLE_CREATE,
+        ROLE_ROLE_UPDATE,
+        ROLE_ROLE_DELETE,
+        ROLE_ASSIGNMENT_UPDATE,
+    }
+    assert expected_tenant_scope_codes == {
+        "org:department:read",
+        "org:department:create",
+        "org:department:update",
+        "org:department:delete",
+        "user:employee:read",
+        "user:employee:create",
+        "user:employee:edit",
+        "user:employee:update_status",
+        "user:employee:export",
+        "role:role:read",
+        "role:role:create",
+        "role:role:update",
+        "role:role:delete",
+        "role:assignment:update",
+    }
+    assert list_permission_codes(scope=PermissionScope.TENANT) == tuple(sorted(expected_tenant_scope_codes))
 
     for code in admin_codes:
         descriptor = get_permission_descriptor(code)
@@ -180,15 +229,81 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
     # 待选租户会话即便传入全部平台权限码也固定返回空菜单
     assert filter_menus_for_session(SessionType.PENDING_TENANT, PLATFORM_PERMISSION_CODES) == []
 
+    # 租户会话按持有的租户权限码过滤出 3 项租户菜单（按 order 10/20/30 排列）
+    tenant_visible = filter_menus_for_session(
+        SessionType.TENANT,
+        list_permission_codes(scope=PermissionScope.TENANT),
+    )
+    assert [(m.key, m.title, m.path) for m in tenant_visible] == [
+        ("tenant.org.departments", "部门管理", "/system/departments"),
+        ("tenant.users.employees", "用户管理", "/system/users"),
+        ("tenant.roles", "角色权限", "/system/roles"),
+    ]
+    assert [(m.key, m.title, m.path) for m in filter_menus_for_session(SessionType.TENANT, {USER_EMPLOYEE_READ})] == [
+        ("tenant.users.employees", "用户管理", "/system/users"),
+    ]
+
+    # 租户菜单绑定平台权限码时 Fail-Fast 抛错
+    with pytest.raises(ValueError, match=r"租户菜单 .* 必须关联租户权限码"):
+        _build_menu_catalog(
+            (
+                MenuDescriptor(
+                    key="tenant.bad",
+                    title="错误菜单",
+                    path="/system/bad",
+                    session_type=SessionType.TENANT,
+                    permission=PLATFORM_ADMIN_READ,
+                    order=99,
+                ),
+            ),
+            PERMISSION_CATALOG,
+        )
+
 
 def test_list_grouped_permission_options_filters_tenant_scope_and_sorts_deterministically() -> None:
-    # S2 切片权限目录尚无租户类权限码，默认返回空元组
-    assert list_grouped_permission_options(scope=PermissionScope.TENANT) == ()
+    # S3A-M2 登记 14 项租户类权限码，默认按 org / roles / users 三个模块稳定分组返回
+    assert list_grouped_permission_options(scope=PermissionScope.TENANT) == (
+        PermissionOptionGroup(
+            module="org",
+            module_title="部门管理",
+            permissions=(
+                PermissionOptionItem(code="org:department:create", title="新增部门"),
+                PermissionOptionItem(code="org:department:delete", title="删除部门"),
+                PermissionOptionItem(code="org:department:read", title="查看部门"),
+                PermissionOptionItem(code="org:department:update", title="编辑与移动部门"),
+            ),
+        ),
+        PermissionOptionGroup(
+            module="roles",
+            module_title="角色权限",
+            permissions=(
+                PermissionOptionItem(code="role:assignment:update", title="分配 / 撤销角色"),
+                PermissionOptionItem(code="role:role:create", title="新增角色"),
+                PermissionOptionItem(code="role:role:delete", title="删除角色"),
+                PermissionOptionItem(code="role:role:read", title="查看角色"),
+                PermissionOptionItem(code="role:role:update", title="编辑角色"),
+            ),
+        ),
+        PermissionOptionGroup(
+            module="users",
+            module_title="用户管理",
+            permissions=(
+                PermissionOptionItem(code="user:employee:create", title="新增员工"),
+                PermissionOptionItem(code="user:employee:edit", title="编辑与调岗员工"),
+                PermissionOptionItem(code="user:employee:export", title="导出员工"),
+                PermissionOptionItem(code="user:employee:read", title="查看员工"),
+                PermissionOptionItem(code="user:employee:update_status", title="停用 / 启用成员"),
+            ),
+        ),
+    )
 
     # 混合平台类与租户类权限码时，仅过滤出租户类，按模块键与组内权限码稳定排序
+    platform_only_base = {
+        code: desc for code, desc in PERMISSION_CATALOG.items() if desc.scope is PermissionScope.PLATFORM
+    }
     sample_catalog = MappingProxyType(
         {
-            **PERMISSION_CATALOG,
+            **platform_only_base,
             "tenant:role:update": PermissionDescriptor(
                 code="tenant:role:update",
                 scope=PermissionScope.TENANT,

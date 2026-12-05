@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, FastAPI
 
 from app.auth.guard import enforce_route_policy
+from app.auth.policy_runtime import PolicyRuntime
 from app.core.errors import ErrorResponse, register_error_handlers
 from app.core.logging import configure_logging
 from app.core.request_id import RequestIdMiddleware
@@ -47,13 +48,19 @@ def create_app(
         application.state.settings = resolved
         application.state.platform_engine = engine
         application.state.platform_session_factory = create_platform_session_factory(engine)
+        policy_runtime = PolicyRuntime(platform_engine=engine, engine_pool=None)
+        await policy_runtime.start()
+        application.state.policy_runtime = policy_runtime
         try:
             yield
         finally:
             try:
-                await dispose_all_tenant_engines()
+                await policy_runtime.aclose()
             finally:
-                await engine.dispose()
+                try:
+                    await dispose_all_tenant_engines()
+                finally:
+                    await engine.dispose()
 
     application = FastAPI(
         title="数据分析后台",

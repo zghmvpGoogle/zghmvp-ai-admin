@@ -5,22 +5,33 @@ from pathlib import Path
 
 import pytest
 
+from app.auth.policy_cache import (
+    get_grants_cache_max_entries,
+    get_policy_calibration_interval_seconds,
+)
 from app.core.config_registry import (
     CONFIG_REGISTRY,
+    DEFAULT_GRANTS_CACHE_MAX_ENTRIES,
     DEFAULT_LOGIN_FAILURE_WINDOW_SECONDS,
     DEFAULT_LOGIN_LOCKOUT_SECONDS,
     DEFAULT_LOGIN_MAX_FAILURES,
     DEFAULT_OUTBOX_RELAY_BATCH_SIZE,
     DEFAULT_OUTBOX_RELAY_INTERVAL_SECONDS,
+    DEFAULT_POLICY_CALIBRATION_INTERVAL_SECONDS,
     DEFAULT_TENANT_POOL_MAX_OVERFLOW,
     DEFAULT_TENANT_POOL_SIZE,
+    GRANTS_CACHE_MAX_ENTRIES_KEY,
     LOGIN_FAILURE_WINDOW_SECONDS_KEY,
     LOGIN_LOCKOUT_SECONDS_KEY,
     LOGIN_MAX_FAILURES_KEY,
+    MAX_GRANTS_CACHE_MAX_ENTRIES,
     MAX_OUTBOX_RELAY_BATCH_SIZE,
     MAX_OUTBOX_RELAY_INTERVAL_SECONDS,
+    MAX_POLICY_CALIBRATION_INTERVAL_SECONDS,
+    MIN_GRANTS_CACHE_MAX_ENTRIES,
     MIN_OUTBOX_RELAY_BATCH_SIZE,
     MIN_OUTBOX_RELAY_INTERVAL_SECONDS,
+    MIN_POLICY_CALIBRATION_INTERVAL_SECONDS,
     OUTBOX_RELAY_BATCH_SIZE_KEY,
     OUTBOX_RELAY_INTERVAL_SECONDS_KEY,
     PAGE_SIZE_MAX_KEY,
@@ -29,6 +40,7 @@ from app.core.config_registry import (
     PASSWORD_MAX_LENGTH_KEY,
     PASSWORD_MIN_CHAR_CLASSES_KEY,
     PASSWORD_MIN_LENGTH_KEY,
+    POLICY_CALIBRATION_INTERVAL_SECONDS_KEY,
     SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY,
     SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY,
     SESSION_IDLE_TIMEOUT_SECONDS_KEY,
@@ -232,6 +244,94 @@ def test_outbox_relay_configs_registered_directly_without_importing_tasks() -> N
                 "assert 'app.tasks' not in sys.modules; "
                 "assert get_config_value(OUTBOX_RELAY_INTERVAL_SECONDS_KEY) == 5; "
                 "assert get_config_value(OUTBOX_RELAY_BATCH_SIZE_KEY) == 100"
+            ),
+        ],
+        cwd=BACKEND_DIR,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert probe.returncode == 0, probe.stderr
+
+
+def test_auth_policy_cache_and_calibration_configs_and_range_getters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert (MIN_GRANTS_CACHE_MAX_ENTRIES, MAX_GRANTS_CACHE_MAX_ENTRIES) == (100, 100000)
+    assert (MIN_POLICY_CALIBRATION_INTERVAL_SECONDS, MAX_POLICY_CALIBRATION_INTERVAL_SECONDS) == (5, 300)
+
+    expected = {
+        GRANTS_CACHE_MAX_ENTRIES_KEY: (
+            "auth.grants_cache_max_entries",
+            DEFAULT_GRANTS_CACHE_MAX_ENTRIES,
+            5000,
+            (
+                "有效授权进程内缓存条目上限（按租户、员工与策略版本计，超出按最近最少使用淘汰；"
+                "允许范围 100–100000，平台级，不允许租户覆盖）"
+            ),
+        ),
+        POLICY_CALIBRATION_INTERVAL_SECONDS_KEY: (
+            "auth.policy_calibration_interval_seconds",
+            DEFAULT_POLICY_CALIBRATION_INTERVAL_SECONDS,
+            30,
+            (
+                "授权策略版本周期校准间隔（秒，兜住租户库已提交但变更通知未发出的情况；"
+                "允许范围 5–300，平台级，不允许租户覆盖）"
+            ),
+        ),
+    }
+    registered_names = {item.name for item in list_config_declarations()}
+    for key, (expected_name, default_const, expected_val, expected_desc) in expected.items():
+        assert key == expected_name
+        decl = get_config_declaration(key)
+        assert decl.description == expected_desc
+        assert decl.value_type is ConfigValueType.INT
+        assert decl.default == default_const == expected_val
+        assert decl.allow_tenant_override is False
+        assert decl.sensitive is False
+        assert decl.stricter_direction is StricterDirection.NONE
+        assert get_config_value(key) == expected_val
+        assert key in registered_names
+
+    assert get_grants_cache_max_entries() == 5000
+    assert get_policy_calibration_interval_seconds() == 30
+
+    # 边界合法值放行，越界、布尔值与字符串直接抛出 ValueError
+    import app.auth.policy_cache as auth_policy_cache
+
+    for valid_max in (100, 5000, 100000):
+        monkeypatch.setattr(auth_policy_cache, "get_config_value", lambda _k, v=valid_max: v)
+        assert get_grants_cache_max_entries() == valid_max
+
+    for invalid_max in (99, 100001, 0, -1, True, False, "5000"):
+        monkeypatch.setattr(auth_policy_cache, "get_config_value", lambda _k, v=invalid_max: v)
+        with pytest.raises(ValueError, match="配置项 auth\\.grants_cache_max_entries 必须为 100–100000 之间的整数"):
+            get_grants_cache_max_entries()
+
+    for valid_interval in (5, 30, 300):
+        monkeypatch.setattr(auth_policy_cache, "get_config_value", lambda _k, v=valid_interval: v)
+        assert get_policy_calibration_interval_seconds() == valid_interval
+
+    for invalid_interval in (4, 301, 0, -5, True, False, "30"):
+        monkeypatch.setattr(auth_policy_cache, "get_config_value", lambda _k, v=invalid_interval: v)
+        with pytest.raises(
+            ValueError,
+            match="配置项 auth\\.policy_calibration_interval_seconds 必须为 5–300 之间的整数",
+        ):
+            get_policy_calibration_interval_seconds()
+
+    # 全新进程仅导入 config_registry（不导入 app.auth），即可直接读取两项授权缓存配置声明
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; "
+                "from app.core.config_registry import get_config_value, "
+                "GRANTS_CACHE_MAX_ENTRIES_KEY, POLICY_CALIBRATION_INTERVAL_SECONDS_KEY; "
+                "assert 'app.auth' not in sys.modules; "
+                "assert get_config_value(GRANTS_CACHE_MAX_ENTRIES_KEY) == 5000; "
+                "assert get_config_value(POLICY_CALIBRATION_INTERVAL_SECONDS_KEY) == 30"
             ),
         ],
         cwd=BACKEND_DIR,

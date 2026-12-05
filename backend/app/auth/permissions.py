@@ -89,6 +89,26 @@ PLATFORM_TENANT_UPDATE_STATUS: Final[str] = "platform:tenant:update_status"
 PLATFORM_TENANT_UPDATE_PLAN: Final[str] = "platform:tenant:update_plan"
 PLATFORM_TENANT_UPDATE_EXPIRY: Final[str] = "platform:tenant:update_expiry"
 
+# 租户部门管理模块权限码（#46 / #50）
+ORG_DEPARTMENT_READ: Final[str] = "org:department:read"
+ORG_DEPARTMENT_CREATE: Final[str] = "org:department:create"
+ORG_DEPARTMENT_UPDATE: Final[str] = "org:department:update"
+ORG_DEPARTMENT_DELETE: Final[str] = "org:department:delete"
+
+# 租户用户管理模块权限码（#46 / #50）
+USER_EMPLOYEE_READ: Final[str] = "user:employee:read"
+USER_EMPLOYEE_CREATE: Final[str] = "user:employee:create"
+USER_EMPLOYEE_EDIT: Final[str] = "user:employee:edit"
+USER_EMPLOYEE_UPDATE_STATUS: Final[str] = "user:employee:update_status"
+USER_EMPLOYEE_EXPORT: Final[str] = "user:employee:export"
+
+# 租户角色权限模块权限码（#46 / #50）
+ROLE_ROLE_READ: Final[str] = "role:role:read"
+ROLE_ROLE_CREATE: Final[str] = "role:role:create"
+ROLE_ROLE_UPDATE: Final[str] = "role:role:update"
+ROLE_ROLE_DELETE: Final[str] = "role:role:delete"
+ROLE_ASSIGNMENT_UPDATE: Final[str] = "role:assignment:update"
+
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
         code=PLATFORM_ADMIN_READ,
@@ -210,6 +230,118 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         name="修改租户到期时间",
         description="设置或清空租户到期时间",
     ),
+    PermissionDescriptor(
+        code=ORG_DEPARTMENT_READ,
+        scope=PermissionScope.TENANT,
+        module="org",
+        module_title="部门管理",
+        name="查看部门",
+        description="查看本租户部门树与部门详情",
+    ),
+    PermissionDescriptor(
+        code=ORG_DEPARTMENT_CREATE,
+        scope=PermissionScope.TENANT,
+        module="org",
+        module_title="部门管理",
+        name="新增部门",
+        description="在部门树中新增子部门",
+    ),
+    PermissionDescriptor(
+        code=ORG_DEPARTMENT_UPDATE,
+        scope=PermissionScope.TENANT,
+        module="org",
+        module_title="部门管理",
+        name="编辑与移动部门",
+        description="修改部门名称、同级排序与上级部门",
+    ),
+    PermissionDescriptor(
+        code=ORG_DEPARTMENT_DELETE,
+        scope=PermissionScope.TENANT,
+        module="org",
+        module_title="部门管理",
+        name="删除部门",
+        description="删除无下级、无员工且无引用的部门",
+    ),
+    PermissionDescriptor(
+        code=USER_EMPLOYEE_READ,
+        scope=PermissionScope.TENANT,
+        module="users",
+        module_title="用户管理",
+        name="查看员工",
+        description="按数据范围查看员工列表与详情",
+    ),
+    PermissionDescriptor(
+        code=USER_EMPLOYEE_CREATE,
+        scope=PermissionScope.TENANT,
+        module="users",
+        module_title="用户管理",
+        name="新增员工",
+        description="新建员工并关联或新建平台账号",
+    ),
+    PermissionDescriptor(
+        code=USER_EMPLOYEE_EDIT,
+        scope=PermissionScope.TENANT,
+        module="users",
+        module_title="用户管理",
+        name="编辑与调岗员工",
+        description="编辑员工资料并调整主部门与兼职部门",
+    ),
+    PermissionDescriptor(
+        code=USER_EMPLOYEE_UPDATE_STATUS,
+        scope=PermissionScope.TENANT,
+        module="users",
+        module_title="用户管理",
+        name="停用 / 启用成员",
+        description="停用或启用员工在本租户的成员关系",
+    ),
+    PermissionDescriptor(
+        code=USER_EMPLOYEE_EXPORT,
+        scope=PermissionScope.TENANT,
+        module="users",
+        module_title="用户管理",
+        name="导出员工",
+        description="按数据范围与字段策略导出员工列表",
+    ),
+    PermissionDescriptor(
+        code=ROLE_ROLE_READ,
+        scope=PermissionScope.TENANT,
+        module="roles",
+        module_title="角色权限",
+        name="查看角色",
+        description="查看角色、权限码、数据范围与字段策略",
+    ),
+    PermissionDescriptor(
+        code=ROLE_ROLE_CREATE,
+        scope=PermissionScope.TENANT,
+        module="roles",
+        module_title="角色权限",
+        name="新增角色",
+        description="新建角色并配置权限码、数据范围与字段策略",
+    ),
+    PermissionDescriptor(
+        code=ROLE_ROLE_UPDATE,
+        scope=PermissionScope.TENANT,
+        module="roles",
+        module_title="角色权限",
+        name="编辑角色",
+        description="修改角色权限码、数据范围与字段策略",
+    ),
+    PermissionDescriptor(
+        code=ROLE_ROLE_DELETE,
+        scope=PermissionScope.TENANT,
+        module="roles",
+        module_title="角色权限",
+        name="删除角色",
+        description="删除未被分配或继承的角色",
+    ),
+    PermissionDescriptor(
+        code=ROLE_ASSIGNMENT_UPDATE,
+        scope=PermissionScope.TENANT,
+        module="roles",
+        module_title="角色权限",
+        name="分配 / 撤销角色",
+        description="为员工分配或撤销某部门域上的角色",
+    ),
 )
 
 
@@ -271,6 +403,30 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         permission=PLATFORM_TENANT_READ,
         order=30,
     ),
+    MenuDescriptor(
+        key="tenant.org.departments",
+        title="部门管理",
+        path="/system/departments",
+        session_type=SessionType.TENANT,
+        permission=ORG_DEPARTMENT_READ,
+        order=10,
+    ),
+    MenuDescriptor(
+        key="tenant.users.employees",
+        title="用户管理",
+        path="/system/users",
+        session_type=SessionType.TENANT,
+        permission=USER_EMPLOYEE_READ,
+        order=20,
+    ),
+    MenuDescriptor(
+        key="tenant.roles",
+        title="角色权限",
+        path="/system/roles",
+        session_type=SessionType.TENANT,
+        permission=ROLE_ROLE_READ,
+        order=30,
+    ),
 )
 
 
@@ -289,6 +445,8 @@ def _build_menu_catalog(
             raise ValueError(f"菜单 {item.key} 引用了未登记权限码：{item.permission}")
         if item.session_type is SessionType.PLATFORM and descriptor.scope is not PermissionScope.PLATFORM:
             raise ValueError(f"平台菜单 {item.key} 必须关联平台权限码：{item.permission}")
+        if item.session_type is SessionType.TENANT and descriptor.scope is not PermissionScope.TENANT:
+            raise ValueError(f"租户菜单 {item.key} 必须关联租户权限码：{item.permission}")
         seen_keys.add(item.key)
     return tuple(sorted(menus, key=lambda m: (m.order, m.key)))
 
@@ -421,6 +579,10 @@ def filter_menus_for_session(
 
 __all__ = [
     "MENU_CATALOG",
+    "ORG_DEPARTMENT_CREATE",
+    "ORG_DEPARTMENT_DELETE",
+    "ORG_DEPARTMENT_READ",
+    "ORG_DEPARTMENT_UPDATE",
     "PERMISSION_CATALOG",
     "PLATFORM_ADMIN_FORCE_LOGOUT",
     "PLATFORM_ADMIN_READ",
@@ -438,6 +600,16 @@ __all__ = [
     "PLATFORM_TENANT_UPDATE_EXPIRY",
     "PLATFORM_TENANT_UPDATE_PLAN",
     "PLATFORM_TENANT_UPDATE_STATUS",
+    "ROLE_ASSIGNMENT_UPDATE",
+    "ROLE_ROLE_CREATE",
+    "ROLE_ROLE_DELETE",
+    "ROLE_ROLE_READ",
+    "ROLE_ROLE_UPDATE",
+    "USER_EMPLOYEE_CREATE",
+    "USER_EMPLOYEE_EDIT",
+    "USER_EMPLOYEE_EXPORT",
+    "USER_EMPLOYEE_READ",
+    "USER_EMPLOYEE_UPDATE_STATUS",
     "MenuDescriptor",
     "PermissionDescriptor",
     "PermissionOptionGroup",

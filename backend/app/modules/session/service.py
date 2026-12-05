@@ -13,16 +13,20 @@ from typing import Final, NoReturn
 from uuid import UUID, uuid4
 
 from pydantic import JsonValue
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.authorization import load_tenant_grants
 from app.auth.guard import AuthenticatedSession, UtcClock, read_clock, utc_now
 from app.auth.permissions import (
+    PermissionScope,
     filter_menus_for_session,
     is_available_platform_admin,
+    list_permission_codes,
     resolve_platform_subject,
 )
+from app.auth.policy_cache import GrantsCache
 from app.auth.sessions import (
     LOGOUT_REVOKED_REASON,
     MEMBERSHIP_DISABLED_REVOKED_REASON,
@@ -69,6 +73,7 @@ from app.db.platform.audit import (
     record_platform_audit,
 )
 from app.db.platform.auth_sessions import LoginFailureCounter, ServerSession, SessionStatus, SessionType
+from app.db.platform.plans import Plan
 from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
@@ -784,6 +789,7 @@ async def get_current_session_info(
     auth_session: AuthenticatedSession,
     *,
     clock: UtcClock = utc_now,
+    policy_cache: GrantsCache | None = None,
 ) -> CurrentSessionResponse:
     """返回当前会话元数据、账号信息、租户与员工信息、是否可进入平台管理以及可见菜单与权限码。"""
     row = (
@@ -822,7 +828,8 @@ async def get_current_session_info(
         now = read_clock(clock)
         tenant_row = (
             await session.execute(
-                select(Tenant, TenantMembership)
+                select(Tenant, Plan, TenantMembership)
+                .outerjoin(Plan, Plan.id == Tenant.plan_id)
                 .outerjoin(
                     TenantMembership,
                     (TenantMembership.tenant_id == Tenant.id)
@@ -838,7 +845,7 @@ async def get_current_session_info(
                 detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
             )
 
-        tenant, membership = tenant_row
+        tenant, plan, membership = tenant_row
         if membership is None:
             raise AppError(
                 ErrorCode.TENANT_UNAVAILABLE,
@@ -863,7 +870,15 @@ async def get_current_session_info(
         if not decision.allowed:
             raise decision_to_app_error(decision)
 
-        async with open_tenant_session(tenant.id, platform_session=session, now=now) as tenant_session:
+        if plan is None:
+            raise RuntimeError(f"租户 {tenant.id} 绑定的功能套餐不存在")
+        plan_permissions = frozenset(plan.permission_codes)
+
+        async with (
+            open_tenant_session(tenant.id, platform_session=session, now=now) as tenant_session,
+            tenant_session.begin(),
+        ):
+            await tenant_session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
             emp_row = (
                 await tenant_session.execute(
                     select(Employee, Department)
@@ -874,14 +889,21 @@ async def get_current_session_info(
                     )
                 )
             ).one_or_none()
-        if emp_row is None:
-            raise AppError(
-                ErrorCode.TENANT_UNAVAILABLE,
-                "当前账号在该租户中缺少员工资料",
-                detail={"reason": TenantUnavailableReason.PROFILE_MISSING.value},
+            if emp_row is None:
+                raise AppError(
+                    ErrorCode.TENANT_UNAVAILABLE,
+                    "当前账号在该租户中缺少员工资料",
+                    detail={"reason": TenantUnavailableReason.PROFILE_MISSING.value},
+                )
+            employee, primary_dept = emp_row
+            grants = await load_tenant_grants(
+                tenant_session,
+                tenant_id=tenant.id,
+                employee_id=employee.id,
+                plan_permissions=plan_permissions,
+                cache=policy_cache,
             )
 
-        employee, primary_dept = emp_row
         if employee.employee_no is None:
             raise RuntimeError(f"租户 {tenant.id} 成员员工 {employee.id} 缺少工号")
 
@@ -899,7 +921,11 @@ async def get_current_session_info(
                 name=primary_dept.name,
             ),
         )
-        # 租户 menus / permissions 留待 S3A-T4（P2）接入统一判定入口后按“至少一个部门域持有且在套餐内”计算
+        permissions = list(grants.held_permission_codes(list_permission_codes(scope=PermissionScope.TENANT)))
+        menus = [
+            SessionMenuItem(key=item.key, title=item.title, path=item.path)
+            for item in filter_menus_for_session(SessionType.TENANT, permissions)
+        ]
 
     return CurrentSessionResponse(
         session_type=auth_session.session_type,

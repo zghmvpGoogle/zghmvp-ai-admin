@@ -31,7 +31,7 @@ async def get_tenant_read_session(
     request: Request,
     platform_session: Annotated[AsyncSession, Depends(get_platform_session, use_cache=False)],
 ) -> AsyncIterator[AsyncSession]:
-    """只读租户库会话依赖：仅消费经第 5–9 步核对后的 TenantContext，释放短命平台会话后开启 PG READ ONLY 事务。"""
+    """只读租户库会话依赖：消费经第 5–10 步核对的 TenantContext，释放短命平台会话后开启 REPEATABLE READ 只读事务。"""
     async with open_tenant_session(
         tenant_context.tenant_id,
         platform_session=platform_session,
@@ -40,7 +40,7 @@ async def get_tenant_read_session(
         await platform_session.rollback()
         await platform_session.close()
         async with tenant_session.begin():
-            await tenant_session.execute(text("SET TRANSACTION READ ONLY"))
+            await tenant_session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
             yield tenant_session
 
 

@@ -626,7 +626,7 @@ def test_provisioning_creates_root_dept_closure_and_admin_primary_dept_idempoten
             )
             assert ok is True
 
-            # 校验租户库根部门、闭包自身行、初始管理员员工资料与 policy_version=1
+            # 校验租户库根部门、闭包自身行、初始管理员员工资料与 policy_version=3
             async with (
                 factory() as p_sess,
                 open_tenant_session(tenant_id, platform_session=p_sess, engine_pool=pool) as t_sess,
@@ -653,7 +653,7 @@ def test_provisioning_creates_root_dept_closure_and_admin_primary_dept_idempoten
 
                 pv = await t_sess.get(PolicyVersion, 1)
                 assert pv is not None
-                assert pv.version == 1
+                assert pv.version == 3
 
             # 模拟第 3 步半完成（删掉闭包行但保留根部门），重复执行第 3 步与第 5 步必须严格幂等零重复
             async with (
@@ -712,6 +712,9 @@ def test_provisioning_creates_root_dept_closure_and_admin_primary_dept_idempoten
                     )
                     == 1
                 )
+                pv_after_rerun = await t_sess.get(PolicyVersion, 1)
+                assert pv_after_rerun is not None
+                assert pv_after_rerun.version == 3
 
             async with factory() as p_sess:
                 membership = (

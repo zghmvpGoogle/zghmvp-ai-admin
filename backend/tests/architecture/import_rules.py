@@ -1,10 +1,12 @@
 """模块导入方向架构守卫：基于标准库 ast 扫描全包导入边、门面符号访问与表名字符串。"""
 
 import ast
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
+from types import MappingProxyType
+from typing import Final
 
 BASE_LAYERS: tuple[str, ...] = (
     "app.core",
@@ -50,6 +52,11 @@ FORBIDDEN_TENANT_CONTROLLED_TABLE_TOKENS: tuple[str, ...] = (
     "tenant_audit_events",
     "export_snapshot_rows",
     "policy_version",
+)
+DEPARTMENT_CLOSURE_ALLOWLIST: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "app.modules.tenants.service": "开通第 3 步幂等写入根部门闭包自身行（只写不做数据范围过滤）",
+    }
 )
 _TABLE_LITERAL_RULES: tuple[_TableLiteralRule, ...] = (
     _TableLiteralRule(
@@ -628,4 +635,67 @@ def collect_forbidden_table_string_violations(package_root: Path, package: str) 
                     for token in rule.tokens
                     if token in lowered
                 )
+    return violations
+
+
+def collect_department_closure_violations(package_root: Path, package: str) -> list[str]:
+    """R8: 业务模块禁止直接引用部门闭包（ORM、纯引擎类型、模块对象或表名字符串）做数据范围过滤。"""
+    violations: list[str] = []
+    msg_suffix = "业务模块禁止直接引用部门闭包做数据范围过滤，只能使用 app.auth 的 scope_filter / scope_filter_all"
+
+    def _record_violation(
+        seen: set[tuple[int, str]],
+        mod: str,
+        lineno: int,
+        kind: str,
+    ) -> None:
+        key = (lineno, kind)
+        if key not in seen:
+            seen.add(key)
+            violations.append(f"[R8] {mod}:{lineno} {msg_suffix}")
+
+    for file_path in sorted(package_root.rglob("*.py")):
+        module_name, is_pkg = _module_name_for_file(package_root, package, file_path)
+        if not module_name.startswith("app.modules.") or module_name in DEPARTMENT_CLOSURE_ALLOWLIST:
+            continue
+
+        tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+        reported_lines: set[tuple[int, str]] = set()
+
+        closure_symbol_names = {"DepartmentClosure", "DepartmentClosureRow"}
+        closure_wildcard_sources = {
+            "app.db.tenant.departments",
+            "app.auth.permission_engine",
+            *DEPARTMENT_CLOSURE_ALLOWLIST,
+        }
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                base = _resolve_from_base(module_name, is_pkg, node.level, node.module)
+                if any(alias.name in closure_symbol_names for alias in node.names):
+                    _record_violation(reported_lines, module_name, node.lineno, "import_closure_symbol")
+                elif base in closure_wildcard_sources and any(alias.name == "*" for alias in node.names):
+                    _record_violation(reported_lines, module_name, node.lineno, "import_closure_wildcard")
+                elif base == "app.db.tenant" and any(alias.name in {"departments", "*"} for alias in node.names):
+                    _record_violation(reported_lines, module_name, node.lineno, "import_tenant_departments_mod")
+            elif isinstance(node, ast.Import):
+                if any(
+                    alias.name == "app.db.tenant.departments" or alias.name.startswith("app.db.tenant.departments.")
+                    for alias in node.names
+                ):
+                    _record_violation(reported_lines, module_name, node.lineno, "import_departments_mod")
+            elif isinstance(node, ast.Name) and node.id in closure_symbol_names:
+                _record_violation(reported_lines, module_name, node.lineno, "name_ref")
+            elif isinstance(node, ast.Attribute) and node.attr in closure_symbol_names:
+                _record_violation(reported_lines, module_name, node.lineno, "attr_ref")
+            elif isinstance(node, ast.Constant):
+                if isinstance(node.value, str):
+                    raw_text = node.value
+                elif isinstance(node.value, bytes):
+                    raw_text = node.value.decode("utf-8", errors="ignore")
+                else:
+                    continue
+                if "department_closure" in raw_text.lower():
+                    _record_violation(reported_lines, module_name, node.lineno, "table_literal")
+
     return violations

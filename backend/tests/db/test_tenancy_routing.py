@@ -24,7 +24,15 @@ from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.pool import NullPool
 
+from app.auth.authorization import TenantGrants
 from app.auth.guard import TenantContext, get_tenant_context
+from app.auth.permission_engine import (
+    AuthorizationInput,
+    evaluate_effective_grants,
+)
+from app.auth.permission_engine import (
+    DepartmentClosure as EngineDepartmentClosure,
+)
 from app.core.deps import TenantReadSession, TenantWriteSession, get_platform_session
 from app.core.errors import AppError, ErrorCode, ErrorResponse
 from app.core.logging import JsonLogFormatter
@@ -706,16 +714,28 @@ def test_fastapi_probe_route_returns_unified_error_bodies_and_derives_url_from_p
         def _probe_tenant_context(x_probe_tenant_id: str | None = Header(default=None)) -> TenantContext:
             if x_probe_tenant_id is None:
                 raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先选择租户")
+            probe_emp_id = uuid4()
+            empty_raw = evaluate_effective_grants(
+                AuthorizationInput(
+                    employee_id=probe_emp_id,
+                    departments=EngineDepartmentClosure.from_pairs((), ()),
+                    roles=(),
+                    assignments=(),
+                    deny_rules=(),
+                    plan_permissions=frozenset(),
+                )
+            )
             return TenantContext(
                 tenant_id=UUID(x_probe_tenant_id),
                 tenant_code="probe",
                 tenant_name="Probe",
                 account_id=uuid4(),
-                employee_id=uuid4(),
+                employee_id=probe_emp_id,
                 session_id=uuid4(),
                 session_version=1,
                 plan_permissions=frozenset(),
                 request_id="probe",
+                grants=TenantGrants(raw=empty_raw, plan_permissions=frozenset(), policy_version=1),
             )
 
         probe_app.dependency_overrides[get_tenant_context] = _probe_tenant_context

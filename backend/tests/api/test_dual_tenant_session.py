@@ -22,6 +22,7 @@ import app.core.deps as core_deps
 import app.modules.platform.service as platform_service
 import app.modules.session.service as session_service
 import app.modules.tenants.service as tenants_service
+from app.auth.catalog_sync import sync_permission_catalog
 from app.auth.guard import (
     AuthenticatedSession,
     TenantContextDep,
@@ -29,6 +30,7 @@ from app.auth.guard import (
     get_clock,
 )
 from app.auth.permissions import PermissionDescriptor, PermissionScope
+from app.auth.policy_version import PolicyChangePublisher
 from app.auth.routes import RouteCategory, route_policy
 from app.auth.sessions import CLI_PASSWORD_RESET_REASON, LOGOUT_REVOKED_REASON
 from app.core.deps import PlatformSessionDep, TenantReadSession, TenantWriteSession
@@ -56,6 +58,7 @@ from app.db.platform.tenants import (
 )
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
+from app.db.tenant.rbac import EmployeeRoleAssignment
 from app.main import create_app
 from app.modules.tenants.schemas import PROVISIONING_STEPS, TenantProvisionPayload
 from app.tenancy import (
@@ -63,6 +66,7 @@ from app.tenancy import (
     dispose_all_tenant_engines,
     drop_tenant_database,
     get_tenant_schema_head,
+    open_tenant_provisioning_session,
     open_tenant_session,
     tenant_database_name,
 )
@@ -71,6 +75,37 @@ from tests.support.pg import async_wait_for_lock_waiters
 
 _PROBE_PERM_INCLUDED = "probe:dual:read"
 _PROBE_PERM_EXCLUDED = "probe:dual:premium"
+
+
+def _sync_catalog_for_dual_tenants(env: _DualTenantEnv) -> None:
+    """将当前 monkeypatch 后的权限目录同步至双租户库并使初始管理员 tenant_admin 补齐探针权限码。"""
+
+    async def _run() -> None:
+        engine = create_platform_engine(env.platform_db_url)
+        factory = create_platform_session_factory(engine)
+        pool = TenantEnginePool()
+        now = datetime.now(UTC)
+        try:
+            for tid in (env.tenant_a.tenant_id, env.tenant_b.tenant_id):
+                async with (
+                    PolicyChangePublisher(platform_engine=engine, cache=None) as publisher,
+                    factory() as p_sess,
+                    open_tenant_provisioning_session(tid, platform_session=p_sess, engine_pool=pool) as t_sess,
+                ):
+                    if p_sess.in_transaction():
+                        await p_sess.rollback()
+                    await sync_permission_catalog(
+                        t_sess,
+                        now=now,
+                        publisher=publisher,
+                        tenant_id=tid,
+                    )
+                    await t_sess.commit()
+        finally:
+            await pool.dispose_all()
+            await engine.dispose()
+
+    asyncio.run(_run())
 
 
 class _MutableClock:
@@ -917,6 +952,7 @@ def test_probe_tenant_routes_steps_5_to_9_read_only_enforcement_and_dual_tenant_
         }
     )
     monkeypatch.setattr(auth_permissions, "PERMISSION_CATALOG", patched_catalog)
+    _sync_catalog_for_dual_tenants(dual_tenant_env)
 
     probe_app: FastAPI = create_app(settings=dual_tenant_env.settings)
     probe_router = APIRouter(prefix="/api/v1", dependencies=[Depends(enforce_route_policy)])
@@ -1101,6 +1137,13 @@ def test_probe_tenant_routes_steps_5_to_9_read_only_enforcement_and_dual_tenant_
             )
             await session.commit()
             async with open_tenant_session(dual_tenant_env.tenant_b.tenant_id, platform_session=session) as t_sess:
+                emp_ids = select(Employee.id).where(
+                    Employee.account_id == dual_tenant_env.member_id,
+                    Employee.employee_type == EmployeeType.MEMBER.value,
+                )
+                await t_sess.execute(
+                    delete(EmployeeRoleAssignment).where(EmployeeRoleAssignment.employee_id.in_(emp_ids))
+                )
                 await t_sess.execute(
                     delete(Employee).where(
                         Employee.account_id == dual_tenant_env.member_id,
@@ -2069,6 +2112,7 @@ def test_b3_limited_route_cannot_borrow_tenant_db_and_tenant_route_param_order_i
         }
     )
     monkeypatch.setattr(auth_permissions, "PERMISSION_CATALOG", patched_catalog)
+    _sync_catalog_for_dual_tenants(dual_tenant_env)
 
     async def _grant_plan_perm(session: AsyncSession) -> None:
         plan = await session.get(Plan, dual_tenant_env.plan_id)
@@ -2212,6 +2256,7 @@ def test_b4_clock_propagates_consistently_across_all_session_and_tenant_routes(
         }
     )
     monkeypatch.setattr(auth_permissions, "PERMISSION_CATALOG", patched_catalog)
+    _sync_catalog_for_dual_tenants(dual_tenant_env)
 
     async def _prepare_b4(session: AsyncSession) -> None:
         plan = await session.get(Plan, dual_tenant_env.plan_id)
@@ -2424,6 +2469,7 @@ def test_b6_tenant_session_deps_release_short_lived_platform_session_and_coexist
         }
     )
     monkeypatch.setattr(auth_permissions, "PERMISSION_CATALOG", patched_catalog)
+    _sync_catalog_for_dual_tenants(dual_tenant_env)
 
     async def _grant_plan_perm(session: AsyncSession) -> None:
         plan = await session.get(Plan, dual_tenant_env.plan_id)
