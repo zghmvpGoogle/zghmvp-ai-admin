@@ -39,7 +39,7 @@ from app.core.settings import Settings
 from app.core.tokens import ACCESS_TOKEN_ALGORITHM
 from app.db.platform.accounts import PlatformAccount, PlatformAdminStatus
 from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, PlatformAuditLog
-from app.db.platform.auth_sessions import ServerSession
+from app.db.platform.auth_sessions import ServerSession, SessionStatus
 from app.db.platform.plans import Plan, PlanStatus
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.platform.task_dispatches import TaskDispatch
@@ -1567,23 +1567,23 @@ def test_actor_revoked_during_create_tenant_argon2_window_returns_401_with_zero_
     _run_db(platform_db_url, _assert_zero_leftovers)
 
 
-@pytest.mark.parametrize("operation", ["disable", "update_plan", "update_expiry"])
-def test_actor_force_logged_out_while_waiting_on_tenant_row_lock_returns_401(
+@pytest.mark.parametrize("operation", ["disable", "enable", "update_plan", "update_expiry"])
+def test_actor_force_logged_out_while_waiting_on_session_row_lock_returns_401(
     https_client: TestClient,
     platform_db_url: str,
     test_settings: Settings,
     operation: str,
 ) -> None:
-    """【双审项 1 回归】持 Tenant 行锁期间另一连接强退操作人 -> 释放行锁后返 401、租户未变、无 ALLOWED 审计。"""
+    """【第 2 轮项 1 回归】持 ServerSession 锁期间撤权提交 -> 4 个租户写操作均返 401、租户未变且无 ALLOWED 审计。"""
     actor, actor_token = _login_and_enter_platform(https_client, platform_db_url, f"t_wait_{operation[:4]}")
     operator, op_token = _login_and_enter_platform(https_client, platform_db_url, f"t_kick_{operation[:4]}")
     actor_session = _authenticated_session_from_token(platform_db_url, actor_token, test_settings)
-    op_session = _authenticated_session_from_token(platform_db_url, op_token, test_settings)
     assert operator.account_id != actor.account_id
 
     plan_a = _create_plan_via_api(https_client, op_token, name="原套餐")
     plan_b = _create_plan_via_api(https_client, op_token, name="新套餐")
     tenant_head = get_tenant_schema_head()
+    initial_lifecycle = TenantLifecycleStatus.DISABLED if operation == "enable" else TenantLifecycleStatus.READY
 
     created_resp = https_client.post(
         "/api/v1/platform/tenants",
@@ -1591,6 +1591,191 @@ def test_actor_force_logged_out_while_waiting_on_tenant_row_lock_returns_401(
             "code": _unique_code("wlk"),
             "name": "等锁撤权租户",
             "plan_id": plan_a["plan_id"],
+            "initial_admin": {"mode": "existing", "account_id": str(operator.account_id)},
+        },
+        headers=_auth_headers(op_token),
+    )
+    assert created_resp.status_code == 202
+    tenant_id = UUID(created_resp.json()["tenant"]["tenant_id"])
+
+    async def _prepare_tenant(session: AsyncSession) -> None:
+        await session.execute(
+            update(Tenant)
+            .where(Tenant.id == tenant_id)
+            .values(
+                lifecycle_status=initial_lifecycle,
+                migration_status=TenantMigrationStatus.COMPLETED,
+                schema_revision=tenant_head,
+            )
+        )
+        await session.commit()
+
+    _run_db(platform_db_url, _prepare_tenant)
+
+    async def _scenario() -> None:
+        engine = create_platform_engine(platform_db_url)
+        factory = create_platform_session_factory(engine)
+        try:
+            async with factory() as holder_session:
+                locked_actor_sess = (
+                    await holder_session.execute(
+                        select(ServerSession)
+                        .where(ServerSession.id == actor_session.session_id)
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                ).scalar_one()
+
+                async def _actor_write() -> AppError:
+                    async with factory() as actor_db:
+                        try:
+                            if operation == "disable":
+                                await tenants_service.disable_tenant(
+                                    actor_db,
+                                    actor_session,
+                                    tenant_id=tenant_id,
+                                )
+                            elif operation == "enable":
+                                await tenants_service.enable_tenant(
+                                    actor_db,
+                                    actor_session,
+                                    tenant_id=tenant_id,
+                                )
+                            elif operation == "update_plan":
+                                await tenants_service.update_tenant_plan(
+                                    actor_db,
+                                    actor_session,
+                                    tenant_id=tenant_id,
+                                    payload=UpdateTenantPlanRequest(plan_id=UUID(plan_b["plan_id"])),
+                                )
+                            else:
+                                await tenants_service.update_tenant_expiry(
+                                    actor_db,
+                                    actor_session,
+                                    tenant_id=tenant_id,
+                                    payload=UpdateTenantExpiryRequest(
+                                        expires_at=datetime.now(UTC) + timedelta(days=30),
+                                    ),
+                                )
+                        except AppError as exc:
+                            return exc
+                        raise AssertionError(f"{operation} 在操作人被撤权后不应成功")
+
+                write_task = asyncio.create_task(_actor_write())
+
+                # 确认写事务已在真实 PostgreSQL 18 上排队等待操作人 ServerSession 行锁
+                deadline = datetime.now(UTC) + timedelta(seconds=5)
+                waited = False
+                while datetime.now(UTC) < deadline:
+                    await holder_session.execute(text("SELECT pg_stat_clear_snapshot()"))
+                    cnt = int(
+                        (
+                            await holder_session.execute(
+                                text(
+                                    "SELECT count(*) FROM pg_stat_activity "
+                                    "WHERE datname = current_database() "
+                                    "AND wait_event_type = 'Lock' "
+                                    "AND query LIKE '%server_sessions%'"
+                                )
+                            )
+                        ).scalar_one()
+                    )
+                    if cnt >= 1:
+                        waited = True
+                        break
+                    await asyncio.sleep(0.02)
+                assert waited, f"{operation} 未观测到真实 ServerSession 行锁等待"
+
+                # 在同一持锁事务内撤销操作人会话并提交，唤醒阻塞中的租户写事务
+                locked_actor_sess.status = SessionStatus.REVOKED
+                locked_actor_sess.revoked_reason = "platform_admin_force_logout"
+                locked_actor_sess.revoked_at = datetime.now(UTC)
+                await holder_session.commit()
+
+                caught_err = await write_task
+
+            assert caught_err.code is ErrorCode.AUTH_SESSION_REVOKED
+            assert caught_err.status_code == 401
+
+            # 核对租户原样未变且无对应 ALLOWED 审计
+            async with factory() as verify_session:
+                persisted = await verify_session.get(Tenant, tenant_id)
+                assert persisted is not None
+                assert persisted.lifecycle_status is initial_lifecycle
+                assert persisted.plan_id == UUID(plan_a["plan_id"])
+                assert persisted.expires_at is None
+                action_map = {
+                    "disable": AuditAction.TENANT_STATUS_CHANGED.value,
+                    "enable": AuditAction.TENANT_STATUS_CHANGED.value,
+                    "update_plan": AuditAction.TENANT_PLAN_CHANGED.value,
+                    "update_expiry": AuditAction.TENANT_EXPIRY_CHANGED.value,
+                }
+                audit_cnt = int(
+                    (
+                        await verify_session.execute(
+                            select(func.count(PlatformAuditLog.id)).where(
+                                PlatformAuditLog.action == action_map[operation],
+                                PlatformAuditLog.target_id == str(tenant_id),
+                                PlatformAuditLog.outcome == AuditOutcome.ALLOWED,
+                            )
+                        )
+                    ).scalar_one()
+                )
+                assert audit_cnt == 0
+
+                # 缺失租户场景仍按“先复核操作人再查租户”顺序：已撤销操作人返 401 而非 404
+                missing_tenant_id = uuid4()
+
+                async def _call_missing() -> None:
+                    if operation == "disable":
+                        await tenants_service.disable_tenant(verify_session, actor_session, tenant_id=missing_tenant_id)
+                    elif operation == "enable":
+                        await tenants_service.enable_tenant(verify_session, actor_session, tenant_id=missing_tenant_id)
+                    elif operation == "update_plan":
+                        await tenants_service.update_tenant_plan(
+                            verify_session,
+                            actor_session,
+                            tenant_id=missing_tenant_id,
+                            payload=UpdateTenantPlanRequest(plan_id=UUID(plan_b["plan_id"])),
+                        )
+                    else:
+                        await tenants_service.update_tenant_expiry(
+                            verify_session,
+                            actor_session,
+                            tenant_id=missing_tenant_id,
+                            payload=UpdateTenantExpiryRequest(expires_at=datetime.now(UTC) + timedelta(days=30)),
+                        )
+
+                with pytest.raises(AppError) as missing_exc:
+                    await _call_missing()
+                assert missing_exc.value.code is ErrorCode.AUTH_SESSION_REVOKED
+                assert missing_exc.value.status_code == 401
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_scenario())
+
+
+def test_concurrent_tenant_write_holding_actor_locks_and_force_logout_no_deadlock(
+    https_client: TestClient,
+    platform_db_url: str,
+    test_settings: Settings,
+) -> None:
+    """【第 2 轮项 1 回归】租户写事务持操作人三表 FOR SHARE 等 Tenant 锁期间，并发强退顺次排队完成后零 40P01 死锁。"""
+    actor, actor_token = _login_and_enter_platform(https_client, platform_db_url, "t_ndl_act")
+    operator, op_token = _login_and_enter_platform(https_client, platform_db_url, "t_ndl_op")
+    actor_session = _authenticated_session_from_token(platform_db_url, actor_token, test_settings)
+    op_session = _authenticated_session_from_token(platform_db_url, op_token, test_settings)
+    assert operator.account_id != actor.account_id
+
+    plan = _create_plan_via_api(https_client, op_token, name="无死锁回归套餐")
+    tenant_head = get_tenant_schema_head()
+    created_resp = https_client.post(
+        "/api/v1/platform/tenants",
+        json={
+            "code": _unique_code("ndl"),
+            "name": "租户写与强退无死锁",
+            "plan_id": plan["plan_id"],
             "initial_admin": {"mode": "existing", "account_id": str(operator.account_id)},
         },
         headers=_auth_headers(op_token),
@@ -1617,6 +1802,7 @@ def test_actor_force_logged_out_while_waiting_on_tenant_row_lock_returns_401(
         factory = create_platform_session_factory(engine)
         try:
             async with factory() as holder_session:
+                # 1. 连接 H 持有目标 Tenant 行锁（FOR NO KEY UPDATE）
                 await holder_session.execute(
                     select(Tenant)
                     .where(Tenant.id == tenant_id)
@@ -1624,40 +1810,19 @@ def test_actor_force_logged_out_while_waiting_on_tenant_row_lock_returns_401(
                     .execution_options(populate_existing=True)
                 )
 
-                async def _actor_write() -> AppError:
-                    async with factory() as actor_db:
-                        try:
-                            if operation == "disable":
-                                await tenants_service.disable_tenant(
-                                    actor_db,
-                                    actor_session,
-                                    tenant_id=tenant_id,
-                                )
-                            elif operation == "update_plan":
-                                await tenants_service.update_tenant_plan(
-                                    actor_db,
-                                    actor_session,
-                                    tenant_id=tenant_id,
-                                    payload=UpdateTenantPlanRequest(plan_id=UUID(plan_b["plan_id"])),
-                                )
-                            else:
-                                await tenants_service.update_tenant_expiry(
-                                    actor_db,
-                                    actor_session,
-                                    tenant_id=tenant_id,
-                                    payload=UpdateTenantExpiryRequest(
-                                        expires_at=datetime.now(UTC) + timedelta(days=30),
-                                    ),
-                                )
-                        except AppError as exc:
-                            return exc
-                        raise AssertionError(f"{operation} 在操作人被强退后不应成功")
+                # 2. 连接 W 发起 disable_tenant：按全局锁序先取得操作人三表 FOR SHARE，随后阻塞在 Tenant 行锁
+                async def _actor_disable() -> None:
+                    async with factory() as write_db:
+                        await tenants_service.disable_tenant(
+                            write_db,
+                            actor_session,
+                            tenant_id=tenant_id,
+                        )
 
-                write_task = asyncio.create_task(_actor_write())
+                write_task = asyncio.create_task(_actor_disable())
 
-                # 确认写事务已在真实 PostgreSQL 上排队等待 Tenant 行锁
                 deadline = datetime.now(UTC) + timedelta(seconds=5)
-                waited = False
+                write_waiting = False
                 while datetime.now(UTC) < deadline:
                     await holder_session.execute(text("SELECT pg_stat_clear_snapshot()"))
                     cnt = int(
@@ -1673,49 +1838,56 @@ def test_actor_force_logged_out_while_waiting_on_tenant_row_lock_returns_401(
                         ).scalar_one()
                     )
                     if cnt >= 1:
-                        waited = True
+                        write_waiting = True
                         break
                     await asyncio.sleep(0.02)
-                assert waited, f"{operation} 未观测到真实 Tenant 行锁等待"
+                assert write_waiting, "未观测到 disable_tenant 在持有操作人三表锁后排队等待 Tenant 行锁"
 
-                # 另一连接提交强制下线操作人（不能被等待中的租户写事务阻塞）
-                async with factory() as kick_session:
-                    await force_platform_admin_logout(
-                        kick_session,
-                        op_session,
-                        target_account_id=actor.account_id,
-                    )
-
-                # 释放 Tenant 行锁，让操作人写事务进入锁后复核
-                await holder_session.rollback()
-                caught_err = await write_task
-
-            assert caught_err.code is ErrorCode.AUTH_SESSION_REVOKED
-            assert caught_err.status_code == 401
-
-            # 核对租户原样未变且无对应 ALLOWED 审计
-            async with factory() as verify_session:
-                persisted = await verify_session.get(Tenant, tenant_id)
-                assert persisted is not None
-                assert persisted.lifecycle_status is TenantLifecycleStatus.READY
-                assert persisted.plan_id == UUID(plan_a["plan_id"])
-                assert persisted.expires_at is None
-                action_map = {
-                    "disable": AuditAction.TENANT_STATUS_CHANGED.value,
-                    "update_plan": AuditAction.TENANT_PLAN_CHANGED.value,
-                    "update_expiry": AuditAction.TENANT_EXPIRY_CHANGED.value,
-                }
-                audit_cnt = int(
-                    (
-                        await verify_session.execute(
-                            select(func.count(PlatformAuditLog.id)).where(
-                                PlatformAuditLog.action == action_map[operation],
-                                PlatformAuditLog.target_id == str(tenant_id),
-                            )
+                # 3. 连接 K 并发发起 force_platform_admin_logout：因同序加锁，应平滑等待连接 W 释放三表锁而非死锁
+                async def _force_logout() -> None:
+                    async with factory() as kick_db:
+                        await force_platform_admin_logout(
+                            kick_db,
+                            op_session,
+                            target_account_id=actor.account_id,
                         )
-                    ).scalar_one()
-                )
-                assert audit_cnt == 0
+
+                kick_task = asyncio.create_task(_force_logout())
+
+                kick_deadline = datetime.now(UTC) + timedelta(seconds=5)
+                kick_waiting = False
+                while datetime.now(UTC) < kick_deadline:
+                    await holder_session.execute(text("SELECT pg_stat_clear_snapshot()"))
+                    cnt = int(
+                        (
+                            await holder_session.execute(
+                                text(
+                                    "SELECT count(*) FROM pg_stat_activity "
+                                    "WHERE datname = current_database() "
+                                    "AND wait_event_type = 'Lock' "
+                                    "AND (query LIKE '%platform_admins%' OR query LIKE '%server_sessions%')"
+                                )
+                            )
+                        ).scalar_one()
+                    )
+                    if cnt >= 1:
+                        kick_waiting = True
+                        break
+                    await asyncio.sleep(0.02)
+                assert kick_waiting, "未观测到 force_platform_admin_logout 排队等待租户写事务释放操作人锁"
+                assert not kick_task.done()
+
+                # 4. 释放 Tenant 行锁：连接 W 与连接 K 应按严格顺序相继完成，零 40P01 死锁
+                await holder_session.rollback()
+                await asyncio.gather(write_task, kick_task)
+
+            async with factory() as verify_session:
+                persisted_tenant = await verify_session.get(Tenant, tenant_id)
+                assert persisted_tenant is not None
+                assert persisted_tenant.lifecycle_status is TenantLifecycleStatus.DISABLED
+                persisted_session = await verify_session.get(ServerSession, actor_session.session_id)
+                assert persisted_session is not None
+                assert persisted_session.status is SessionStatus.REVOKED
         finally:
             await engine.dispose()
 

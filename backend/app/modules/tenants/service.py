@@ -817,15 +817,16 @@ async def disable_tenant(
     tenant_id: UUID,
     clock: UtcClock = utc_now,
 ) -> TenantListItem:
-    """停用租户：先锁租户行再锁后复核操作人；已停用幂等返回不写审计，未完成开通报 409 TENANT_STATE_CONFLICT。"""
+    """停用租户：按全局锁序先锁复核操作人，再锁租户行；已停用幂等返回不写审计，未完成开通报 409。"""
     try:
-        tenant = await _lock_tenant_for_update_or_none(session, tenant_id)
+        # 全局锁序：PlatformAccount → PlatformAdmin → ServerSession(FOR SHARE) → 复核操作人 → Tenant(FOR NO KEY UPDATE)
         now, _ = await lock_and_verify_platform_actor(
             session,
             auth_session,
             required_permission=PLATFORM_TENANT_UPDATE_STATUS,
             clock=clock,
         )
+        tenant = await _lock_tenant_for_update_or_none(session, tenant_id)
         if tenant is None:
             raise AppError(ErrorCode.NOT_FOUND, "租户不存在")
 
@@ -896,15 +897,16 @@ async def enable_tenant(
     tenant_id: UUID,
     clock: UtcClock = utc_now,
 ) -> TenantListItem:
-    """启用租户：先锁租户行再锁后复核操作人；已停用按迁移态恢复为 maintenance 或 ready，已启用幂等返回。"""
+    """启用租户：按全局锁序先锁复核操作人，再锁租户行；已停用恢复为 maintenance 或 ready，已启用幂等返回。"""
     try:
-        tenant = await _lock_tenant_for_update_or_none(session, tenant_id)
+        # 全局锁序：PlatformAccount → PlatformAdmin → ServerSession(FOR SHARE) → 复核操作人 → Tenant(FOR NO KEY UPDATE)
         now, _ = await lock_and_verify_platform_actor(
             session,
             auth_session,
             required_permission=PLATFORM_TENANT_UPDATE_STATUS,
             clock=clock,
         )
+        tenant = await _lock_tenant_for_update_or_none(session, tenant_id)
         if tenant is None:
             raise AppError(ErrorCode.NOT_FOUND, "租户不存在")
 
@@ -981,15 +983,16 @@ async def update_tenant_plan(
     payload: UpdateTenantPlanRequest,
     clock: UtcClock = utc_now,
 ) -> TenantListItem:
-    """修改租户绑定功能套餐：先锁租户行、锁后复核操作人，再 FOR SHARE 锁定目标启用套餐；相同套餐幂等返回。"""
+    """修改租户功能套餐：按全局锁序先锁复核操作人，再锁租户行与目标启用套餐（FOR SHARE）；相同套餐幂等返回。"""
     try:
-        tenant = await _lock_tenant_for_update_or_none(session, tenant_id)
+        # 全局锁序：Account → Admin → Session(FOR SHARE) → 复核操作人 → Tenant(FOR NO KEY UPDATE) → Plan(FOR SHARE)
         now, _ = await lock_and_verify_platform_actor(
             session,
             auth_session,
             required_permission=PLATFORM_TENANT_UPDATE_PLAN,
             clock=clock,
         )
+        tenant = await _lock_tenant_for_update_or_none(session, tenant_id)
         if tenant is None:
             raise AppError(ErrorCode.NOT_FOUND, "租户不存在")
 
@@ -1050,15 +1053,16 @@ async def update_tenant_expiry(
     payload: UpdateTenantExpiryRequest,
     clock: UtcClock = utc_now,
 ) -> TenantListItem:
-    """修改或清空租户到期时间：先锁租户行再锁后复核操作人，以锁后 UTC 时钟校验非空值严格晚于当前时间。"""
+    """修改或清空租户到期时间：按全局锁序先锁复核操作人，再锁租户行，以锁后 UTC 时钟校验非空值晚于当前时间。"""
     try:
-        tenant = await _lock_tenant_for_update_or_none(session, tenant_id)
+        # 全局锁序：PlatformAccount → PlatformAdmin → ServerSession(FOR SHARE) → 复核操作人 → Tenant(FOR NO KEY UPDATE)
         now, _ = await lock_and_verify_platform_actor(
             session,
             auth_session,
             required_permission=PLATFORM_TENANT_UPDATE_EXPIRY,
             clock=clock,
         )
+        tenant = await _lock_tenant_for_update_or_none(session, tenant_id)
         if tenant is None:
             raise AppError(ErrorCode.NOT_FOUND, "租户不存在")
 
