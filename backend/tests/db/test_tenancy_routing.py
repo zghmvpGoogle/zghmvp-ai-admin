@@ -57,7 +57,7 @@ from app.tenancy import (
     tenant_identity_marker,
     verify_platform_schema_head,
 )
-from tests.conftest import ALEMBIC_INI, temporary_platform_database
+from tests.conftest import ALEMBIC_INI, TEST_STORAGE_ROOT, temporary_platform_database
 from tests.support.pg import set_database_comment as _set_database_comment
 from tests.support.pg import temporary_tenant_database
 
@@ -802,6 +802,7 @@ def test_fastapi_probe_route_returns_unified_error_bodies_and_derives_url_from_p
                     platform_database_url=SecretStr("postgresql+psycopg://wrong:wrong@127.0.0.1:1/wrong_platform"),
                     token_signing_key=test_settings.token_signing_key,
                     app_env=AppEnv.TEST,
+                    file_storage_root=TEST_STORAGE_ROOT,
                 )
                 r_same_origin = mismatch_client.get(
                     "/_probe/same-origin-tenant-db",
@@ -894,6 +895,7 @@ def test_app_startup_rejects_outdated_or_uninitialized_platform_schema_with_chin
             platform_database_url=SecretStr(outdated_db_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
             app_env=AppEnv.TEST,
+            file_storage_root=TEST_STORAGE_ROOT,
         )
         with (
             caplog.at_level(logging.ERROR),
@@ -939,6 +941,7 @@ def test_app_startup_rejects_outdated_or_uninitialized_platform_schema_with_chin
             platform_database_url=SecretStr(empty_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
             app_env=AppEnv.TEST,
+            file_storage_root=TEST_STORAGE_ROOT,
         )
         with (
             pytest.raises(PlatformSchemaVersionError, match="alembic_version"),

@@ -65,7 +65,7 @@ from app.tenancy import (
     tenant_migration_lock_key,
 )
 from app.tenancy.database import format_safe_database_error
-from tests.conftest import BACKEND_DIR, temporary_platform_database
+from tests.conftest import BACKEND_DIR, TEST_STORAGE_ROOT, temporary_platform_database
 from tests.support.pg import async_wait_for_lock_waiters, drop_database_force, wait_for_lock_waiters
 
 _REAL_TENANT_MIGRATIONS_DIR = BACKEND_DIR / "migrations" / "tenant"
@@ -100,6 +100,7 @@ def _make_settings(platform_db_url: str) -> Settings:
         platform_database_url=SecretStr(platform_db_url),
         token_signing_key=SecretStr(secrets.token_hex(32)),
         app_env=AppEnv.TEST,
+        file_storage_root=TEST_STORAGE_ROOT,
     )
 
 

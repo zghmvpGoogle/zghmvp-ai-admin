@@ -2,6 +2,7 @@
 
 from typing import Final
 
+from app.modules.exports.schemas import EXPORT_GENERATE_TASK_NAME, ExportGeneratePayload
 from app.modules.tenants.schemas import TENANT_PROVISION_TASK_NAME, TenantProvisionPayload
 from app.tasks.registry import DEFAULT_QUEUE, DEFAULT_TASK_REGISTRY, TaskContract
 
@@ -12,8 +13,18 @@ TENANT_PROVISION_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_
     queue=DEFAULT_QUEUE,
 )
 
+# 正式导出异步生成任务契约（S3A-M5 / #56）
+EXPORT_GENERATE_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
+    name=EXPORT_GENERATE_TASK_NAME,
+    payload_models={1: ExportGeneratePayload},
+    queue=DEFAULT_QUEUE,
+)
+
 __all__ = [
+    "EXPORT_GENERATE_CONTRACT",
+    "EXPORT_GENERATE_TASK_NAME",
     "TENANT_PROVISION_CONTRACT",
     "TENANT_PROVISION_TASK_NAME",
+    "ExportGeneratePayload",
     "TenantProvisionPayload",
 ]

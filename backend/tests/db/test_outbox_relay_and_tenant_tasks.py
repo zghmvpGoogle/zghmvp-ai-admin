@@ -64,7 +64,7 @@ from app.tenancy import (
     tenant_database_name,
     tenant_identity_marker,
 )
-from tests.conftest import ALEMBIC_INI, BACKEND_DIR, temporary_platform_database
+from tests.conftest import ALEMBIC_INI, BACKEND_DIR, TEST_STORAGE_ROOT, temporary_platform_database
 from tests.support.pg import set_database_comment as _set_database_comment
 from tests.support.pg import temporary_tenant_database
 
@@ -1040,6 +1040,7 @@ def test_worker_rejects_outdated_platform_schema_and_exits_nonzero_on_subsystem_
             platform_database_url=SecretStr(plat_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
             app_env=AppEnv.TEST,
+            file_storage_root=TEST_STORAGE_ROOT,
         )
         secret_exc_sentinel = "SECRET_SUBSYSTEM_ERR_SENTINEL_5129"
 
@@ -1178,6 +1179,7 @@ def test_worker_runs_procrastinate_and_outbox_relay_concurrently_end_to_end(
                 platform_database_url=SecretStr(plat_url),
                 token_signing_key=SecretStr(secrets.token_hex(32)),
                 app_env=AppEnv.TEST,
+                file_storage_root=TEST_STORAGE_ROOT,
             )
 
             try:
@@ -1753,6 +1755,7 @@ def test_worker_fault_exit_bounds_inflight_job_drain_cancels_handler_and_exits_n
             platform_database_url=SecretStr(plat_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
             app_env=AppEnv.TEST,
+            file_storage_root=TEST_STORAGE_ROOT,
         )
 
         # 通过 main() 入口验证：在有限超时内取消在途作业、注销 worker、输出中文错误且不泄露敏感信息，返回非 0

@@ -11,6 +11,9 @@ from app.auth.policy_cache import (
 )
 from app.core.config_registry import (
     CONFIG_REGISTRY,
+    DEFAULT_EXPORT_ASYNC_MAX_ROWS,
+    DEFAULT_EXPORT_FILE_RETENTION_DAYS,
+    DEFAULT_EXPORT_SYNC_MAX_ROWS,
     DEFAULT_GRANTS_CACHE_MAX_ENTRIES,
     DEFAULT_LOGIN_FAILURE_WINDOW_SECONDS,
     DEFAULT_LOGIN_LOCKOUT_SECONDS,
@@ -21,14 +24,23 @@ from app.core.config_registry import (
     DEFAULT_TENANT_POOL_MAX_OVERFLOW,
     DEFAULT_TENANT_POOL_SIZE,
     DEFAULT_USERS_TRANSFER_REVOKE_OLD_ROLES,
+    EXPORT_ASYNC_MAX_ROWS_KEY,
+    EXPORT_FILE_RETENTION_DAYS_KEY,
+    EXPORT_SYNC_MAX_ROWS_KEY,
     GRANTS_CACHE_MAX_ENTRIES_KEY,
     LOGIN_FAILURE_WINDOW_SECONDS_KEY,
     LOGIN_LOCKOUT_SECONDS_KEY,
     LOGIN_MAX_FAILURES_KEY,
+    MAX_EXPORT_ASYNC_MAX_ROWS,
+    MAX_EXPORT_FILE_RETENTION_DAYS,
+    MAX_EXPORT_SYNC_MAX_ROWS,
     MAX_GRANTS_CACHE_MAX_ENTRIES,
     MAX_OUTBOX_RELAY_BATCH_SIZE,
     MAX_OUTBOX_RELAY_INTERVAL_SECONDS,
     MAX_POLICY_CALIBRATION_INTERVAL_SECONDS,
+    MIN_EXPORT_ASYNC_MAX_ROWS,
+    MIN_EXPORT_FILE_RETENTION_DAYS,
+    MIN_EXPORT_SYNC_MAX_ROWS,
     MIN_GRANTS_CACHE_MAX_ENTRIES,
     MIN_OUTBOX_RELAY_BATCH_SIZE,
     MIN_OUTBOX_RELAY_INTERVAL_SECONDS,
@@ -357,6 +369,30 @@ def test_users_transfer_revoke_old_roles_config_is_registered_with_tenant_overri
     assert decl.stricter_direction is StricterDirection.NONE
     assert get_config_value(USERS_TRANSFER_REVOKE_OLD_ROLES_KEY) is True
     assert decl in list_config_declarations()
+
+
+def test_export_configs_are_registered_with_defaults_ranges_and_lower_stricter_direction() -> None:
+    assert (MIN_EXPORT_SYNC_MAX_ROWS, MAX_EXPORT_SYNC_MAX_ROWS) == (100, 5000)
+    assert (MIN_EXPORT_ASYNC_MAX_ROWS, MAX_EXPORT_ASYNC_MAX_ROWS) == (5000, 200000)
+    assert (MIN_EXPORT_FILE_RETENTION_DAYS, MAX_EXPORT_FILE_RETENTION_DAYS) == (1, 30)
+
+    expected = {
+        EXPORT_SYNC_MAX_ROWS_KEY: ("export.sync_max_rows", DEFAULT_EXPORT_SYNC_MAX_ROWS, 2000),
+        EXPORT_ASYNC_MAX_ROWS_KEY: ("export.async_max_rows", DEFAULT_EXPORT_ASYNC_MAX_ROWS, 100000),
+        EXPORT_FILE_RETENTION_DAYS_KEY: ("export.file_retention_days", DEFAULT_EXPORT_FILE_RETENTION_DAYS, 7),
+    }
+    registered_names = {item.name for item in list_config_declarations()}
+    for key, (expected_name, default_const, expected_val) in expected.items():
+        assert key == expected_name
+        decl = get_config_declaration(key)
+        assert decl.description
+        assert decl.value_type is ConfigValueType.INT
+        assert decl.default == default_const == expected_val
+        assert decl.allow_tenant_override is True
+        assert decl.sensitive is False
+        assert decl.stricter_direction is StricterDirection.LOWER
+        assert get_config_value(key) == expected_val
+        assert key in registered_names
 
 
 def test_reading_unregistered_config_raises_fail_fast() -> None:

@@ -5,10 +5,16 @@ import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { z } from 'zod'
 
-import { ErrorCode, type ListPlansParams } from '@/api/generated/model'
+import { ErrorCode, ExportScope, type ListPlansParams } from '@/api/generated/model'
 import { errorHandlers, handlers, namedResponseExamples, responseExamples } from '@/api/generated/msw/handlers'
 import { getHealth } from '@/api/generated/react-query/health/health'
 import { createPlan, listPlanPermissionOptions } from '@/api/generated/react-query/plans/plans'
+import {
+  createRoleAssignment,
+  listFieldCatalog,
+  listPermissionCatalog,
+  listRoles,
+} from '@/api/generated/react-query/roles/roles'
 import {
   enterPlatform,
   enterTenant,
@@ -24,6 +30,11 @@ import {
   listTenants,
   retryTenantProvisioning,
 } from '@/api/generated/react-query/tenants/tenants'
+import {
+  createEmployeeExport,
+  downloadEmployeeExport,
+  getEmployeeExport,
+} from '@/api/generated/react-query/users/users'
 import type { OperationContract } from '@/api/generated/response-schemas'
 import { ListPlansQueryParams } from '@/api/generated/zod/plans/plans.zod'
 import { ChangePassword200Response, Login200Response } from '@/api/generated/zod/session/session.zod'
@@ -600,5 +611,62 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
         )
       },
     )
+  })
+
+  test('角色与正式导出生成函数支持静态目录优先匹配、201/202 双状态及二进制 Blob 下载与错误解析', async () => {
+    const rolesRes = await listRoles({ page: 1, page_size: 20 })
+    expect(rolesRes.status).toBe(200)
+    expect(rolesRes.data).toEqual(responseExamples.listRoles['200'])
+
+    const permCat = await listPermissionCatalog()
+    expect(permCat.status).toBe(200)
+    expect(permCat.data).toEqual(responseExamples.listPermissionCatalog['200'])
+
+    const fieldCat = await listFieldCatalog()
+    expect(fieldCat.status).toBe(200)
+    expect(fieldCat.data).toEqual(responseExamples.listFieldCatalog['200'])
+
+    server.use(errorHandlers.createRoleAssignment['403'])
+    await expect(
+      createRoleAssignment({
+        employee_id: '00000000-0000-4000-8000-000000000301',
+        role_id: '00000000-0000-4000-8000-000000000401',
+        department_id: '00000000-0000-4000-8000-000000000201',
+      }),
+    ).rejects.toSatisfy((error: unknown) => {
+      return error instanceof ApiError && error.status === 403 && error.code === ErrorCode.APPROVAL_REQUIRED
+    })
+
+    const createdSync = await createEmployeeExport({ scope: ExportScope.all_filtered })
+    expect(createdSync.status).toBe(201)
+    expect(createdSync.data).toEqual(responseExamples.createEmployeeExport['201'])
+
+    server.use(
+      http.post('*/api/v1/tenant/users/exports', () =>
+        HttpResponse.json(responseExamples.createEmployeeExport['202'], { status: 202 }),
+      ),
+    )
+    const createdAsync = await createEmployeeExport({ scope: ExportScope.all_filtered })
+    expect(createdAsync.status).toBe(202)
+    expect(createdAsync.data).toEqual(responseExamples.createEmployeeExport['202'])
+
+    const jobRes = await getEmployeeExport('00000000-0000-4000-8000-000000000601')
+    expect(jobRes.status).toBe(200)
+    expect(jobRes.data).toEqual(responseExamples.getEmployeeExport['200'])
+
+    const dlRes = await downloadEmployeeExport('00000000-0000-4000-8000-000000000601')
+    expect(dlRes.status).toBe(200)
+    expect(dlRes.data).toBeInstanceOf(Blob)
+    expect((dlRes.data as Blob).size).toBeGreaterThan(0)
+
+    server.use(errorHandlers.downloadEmployeeExport['409'])
+    await expect(downloadEmployeeExport('00000000-0000-4000-8000-000000000601')).rejects.toSatisfy((error: unknown) => {
+      return (
+        error instanceof ApiError &&
+        error.status === 409 &&
+        error.code === ErrorCode.EXPORT_STALE &&
+        error.response.detail?.reason === 'authorization_changed'
+      )
+    })
   })
 })

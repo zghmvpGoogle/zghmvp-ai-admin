@@ -73,7 +73,7 @@ from app.tenancy import (
     open_tenant_session,
 )
 from scripts._pg_admin import to_psycopg_dsn
-from tests.conftest import temporary_platform_database
+from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
 from tests.fixtures.permission_matrix_sample import (
     EXPECTED_LAYER1,
     GOLDEN_ACCOUNT_PASSWORD,
@@ -97,6 +97,7 @@ def _make_settings(platform_db_url: str, signing_key: str | None = None) -> Sett
         platform_database_url=SecretStr(platform_db_url),
         token_signing_key=SecretStr(signing_key or secrets.token_hex(32)),
         app_env=AppEnv.TEST,
+        file_storage_root=TEST_STORAGE_ROOT,
     )
 
 

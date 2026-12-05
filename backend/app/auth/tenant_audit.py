@@ -54,6 +54,7 @@ _PHONE_REDACTABLE_DETAIL_KEYS: Final[frozenset[str]] = frozenset(
         "employee_no",
         "employee_no_from",
         "employee_no_to",
+        "normalized_query",
     }
 )
 
@@ -83,6 +84,11 @@ class TenantAuditAction(StrEnum):
     ROLE_ASSIGNMENT_DENIED = "role_assignment.denied"
     DENY_RULE_CREATED = "deny_rule.created"
     DENY_RULE_DELETED = "deny_rule.deleted"
+    EXPORT_CREATED = "export.created"
+    EXPORT_GENERATED = "export.generated"
+    EXPORT_FAILED = "export.failed"
+    EXPORT_DOWNLOADED = "export.downloaded"
+    EXPORT_DOWNLOAD_DENIED = "export.download_denied"
 
 
 class TenantAuditDetailValidationError(ValueError):
@@ -356,6 +362,66 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "permission_code": (str, type(None)),
                     "field_key": (str, type(None)),
                     "denied_level": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.EXPORT_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "source_key": str,
+                    "scope": str,
+                    "normalized_query": str,
+                    "row_count": int,
+                    "mode": str,
+                }
+            ),
+        ),
+        TenantAuditAction.EXPORT_GENERATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT, TenantAuditActorType.SYSTEM}),
+            detail_field_types=MappingProxyType(
+                {
+                    "source_key": str,
+                    "scope": str,
+                    "row_count": int,
+                    "file_size": int,
+                    "file_sha256": str,
+                    "mode": str,
+                }
+            ),
+        ),
+        TenantAuditAction.EXPORT_FAILED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT, TenantAuditActorType.SYSTEM}),
+            detail_field_types=MappingProxyType(
+                {
+                    "source_key": str,
+                    "scope": str,
+                    "reason": str,
+                }
+            ),
+        ),
+        TenantAuditAction.EXPORT_DOWNLOADED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "source_key": str,
+                    "scope": str,
+                    "row_count": int,
+                }
+            ),
+        ),
+        TenantAuditAction.EXPORT_DOWNLOAD_DENIED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "source_key": str,
+                    "scope": str,
+                    "reason": str,
                 }
             ),
         ),

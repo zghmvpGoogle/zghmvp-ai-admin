@@ -9,6 +9,12 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from app.auth.field_policy import FieldPolicyLevel
 from app.db.platform.tenants import TenantMembershipStatus
+from app.modules.exports.schemas import (
+    XLSX_MEDIA_TYPE,
+    ExportJobResponse,
+    ExportJobStatus,
+    ExportScope,
+)
 from app.modules.org.schemas import FilterDepartmentNode
 
 DEFAULT_EMPLOYEE_PAGE_SIZE: Final[int] = 20
@@ -265,8 +271,24 @@ class TransferEmployeeRequest(BaseModel):
     )
 
 
+class CreateEmployeeExportRequest(BaseModel):
+    """发起受限员工正式导出请求体（筛选与排序参数与员工列表完全同源）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scope: ExportScope = Field(
+        description="导出范围：current_page（当前页中同时具导出权的行）或 all_filtered（当前筛选全部同时具导出权的行）",
+    )
+    query: ListEmployeesQuery = Field(
+        default_factory=ListEmployeesQuery,
+        description="与 listEmployees 完全相同的筛选、排序、page 与 page_size 参数",
+    )
+
+
 __all__ = [
     "DEFAULT_EMPLOYEE_PAGE_SIZE",
+    "XLSX_MEDIA_TYPE",
+    "CreateEmployeeExportRequest",
     "CreateEmployeeRequest",
     "EmployeeAccountInput",
     "EmployeeAllowedAction",
@@ -280,6 +302,9 @@ __all__ = [
     "EmployeeRoleSummary",
     "EmployeeSortField",
     "ExistingEmployeeAccountInput",
+    "ExportJobResponse",
+    "ExportJobStatus",
+    "ExportScope",
     "FilterDepartmentNode",
     "ListEmployeesQuery",
     "NewEmployeeAccountInput",

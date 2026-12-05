@@ -1,16 +1,18 @@
-"""租户受限员工管理接口路由：列表、详情、筛选选项及新建、编辑、调岗预览/调岗、停启用（单一标签 users）。"""
+"""租户受限员工管理接口路由：列表、详情、筛选选项、新建/编辑/调岗/停启用及正式导出下载（单一标签 users）。"""
 
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Query
+from fastapi.responses import JSONResponse, Response
 
 from app.auth.field_policy import FieldPolicyLevel
 from app.auth.guard import ClockDep, TenantContextDep
 from app.auth.permissions import (
     USER_EMPLOYEE_CREATE,
     USER_EMPLOYEE_EDIT,
+    USER_EMPLOYEE_EXPORT,
     USER_EMPLOYEE_READ,
     USER_EMPLOYEE_UPDATE_STATUS,
 )
@@ -19,6 +21,7 @@ from app.auth.routes import RouteCategory, route_policy
 from app.auth.tenant_admins import LAST_TENANT_ADMIN_MESSAGE
 from app.core.deps import (
     PlatformSessionDep,
+    SettingsDep,
     TenantCrossDbReadSessions,
     TenantReadSession,
     TenantWriteSession,
@@ -27,6 +30,8 @@ from app.core.errors import ErrorCode, ErrorResponse
 from app.core.openapi import contract_examples
 from app.modules.users import service
 from app.modules.users.schemas import (
+    XLSX_MEDIA_TYPE,
+    CreateEmployeeExportRequest,
     CreateEmployeeRequest,
     EmployeeAllowedAction,
     EmployeeCreatedResponse,
@@ -37,6 +42,9 @@ from app.modules.users.schemas import (
     EmployeeListResponse,
     EmployeeRoleAssignmentItem,
     EmployeeRoleSummary,
+    ExportJobResponse,
+    ExportJobStatus,
+    ExportScope,
     FilterDepartmentNode,
     ListEmployeesQuery,
     PreviewEmployeeTransferRequest,
@@ -639,5 +647,176 @@ async def enable_employee(
         tenant_session,
         platform_session,
         employee_id=employee_id,
+        clock=clock,
+    )
+
+
+_SAMPLE_EXPORT_ID = UUID("00000000-0000-4000-8000-000000000601")
+_SAMPLE_EXPORT_FINISHED_AT = datetime(2026, 12, 5, 10, 0, 5, tzinfo=UTC)
+_SAMPLE_EXPORT_EXPIRES_AT = datetime(2026, 12, 12, 10, 0, 5, tzinfo=UTC)
+_SAMPLE_XLSX_BASE64 = "UEsDBBQAAAAIAAAAIQAAAAAAAAAAAAAAAAAJAAAAdGVzdC54bHN4UEsFBgAAAAABAAEAOwAAADcAAAAAAA=="
+
+_EXPORT_READY_EXAMPLE = ExportJobResponse(
+    export_id=_SAMPLE_EXPORT_ID,
+    scope=ExportScope.ALL_FILTERED,
+    status=ExportJobStatus.READY,
+    row_count=1,
+    file_name="员工列表_20261205_100005.xlsx",
+    created_at=_SAMPLE_LOGIN_AT,
+    finished_at=_SAMPLE_EXPORT_FINISHED_AT,
+    expires_at=_SAMPLE_EXPORT_EXPIRES_AT,
+    error_message=None,
+)
+_EXPORT_QUEUED_EXAMPLE = ExportJobResponse(
+    export_id=_SAMPLE_EXPORT_ID,
+    scope=ExportScope.ALL_FILTERED,
+    status=ExportJobStatus.QUEUED,
+    row_count=2500,
+    file_name=None,
+    created_at=_SAMPLE_LOGIN_AT,
+    finished_at=None,
+    expires_at=None,
+    error_message=None,
+)
+_EXPORT_NOT_FOUND_EXAMPLE = ErrorResponse(
+    code=ErrorCode.NOT_FOUND,
+    message="导出任务不存在",
+    detail=None,
+)
+_EXPORT_ROW_LIMIT_EXAMPLE = ErrorResponse(
+    code=ErrorCode.EXPORT_ROW_LIMIT_EXCEEDED,
+    message="符合条件的记录共 120000 行，超过单次导出上限 100000 行，请缩小筛选条件后重试",
+    detail={"row_count": 120000, "limit": 100000},
+)
+_EXPORT_STALE_EXAMPLE = ErrorResponse(
+    code=ErrorCode.EXPORT_STALE,
+    message="您的访问或导出权限已变化，旧导出文件不可下载，请按当前权限重新生成",
+    detail={"reason": "authorization_changed"},
+)
+
+
+@router.post(
+    "/exports",
+    operation_id="createEmployeeExport",
+    summary="发起受限员工正式导出（同步返回 201，异步发件箱排队返回 202）",
+    status_code=201,
+    response_model=ExportJobResponse,
+    openapi_extra=route_policy(RouteCategory.TENANT, USER_EMPLOYEE_EXPORT),
+    responses={
+        **contract_examples(
+            _EXPORT_READY_EXAMPLE,
+            status_code=201,
+            errors={
+                401: _AUTH_REQUIRED_EXAMPLE,
+                403: _PERMISSION_DENIED_EXAMPLE,
+                422: _EXPORT_ROW_LIMIT_EXAMPLE,
+            },
+        ),
+        202: {
+            "model": ExportJobResponse,
+            "description": "异步导出任务已入队（超过同步阈值但未超异步硬上限）",
+            "content": {"application/json": {"example": _EXPORT_QUEUED_EXAMPLE.model_dump(mode="json")}},
+        },
+    },
+)
+async def create_employee_export(
+    payload: CreateEmployeeExportRequest,
+    ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
+    tenant_session: TenantWriteSession,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> Response:
+    status_code, job = await service.create_employee_export(
+        ctx,
+        tenant_session,
+        platform_session,
+        payload=payload,
+        storage_root=settings.file_storage_root,
+        clock=clock,
+    )
+    return JSONResponse(status_code=status_code, content=job.model_dump(mode="json"))
+
+
+@router.get(
+    "/exports/{export_id}",
+    operation_id="getEmployeeExport",
+    summary="查询本人发起的员工导出任务状态",
+    openapi_extra=route_policy(RouteCategory.TENANT, USER_EMPLOYEE_EXPORT),
+    responses=contract_examples(
+        _EXPORT_READY_EXAMPLE,
+        errors={
+            401: _AUTH_REQUIRED_EXAMPLE,
+            403: _PERMISSION_DENIED_EXAMPLE,
+            404: _EXPORT_NOT_FOUND_EXAMPLE,
+        },
+    ),
+)
+async def get_employee_export(
+    export_id: UUID,
+    ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+) -> ExportJobResponse:
+    return await service.get_employee_export(
+        ctx,
+        tenant_session,
+        export_id=export_id,
+    )
+
+
+@router.get(
+    "/exports/{export_id}/file",
+    operation_id="downloadEmployeeExport",
+    summary="逐行对称复核当前授权并下载员工导出 .xlsx 文件",
+    response_class=Response,
+    openapi_extra=route_policy(RouteCategory.TENANT, USER_EMPLOYEE_EXPORT),
+    responses={
+        200: {
+            "description": "带水印的员工导出 .xlsx 二进制文件流",
+            "headers": {
+                "Content-Disposition": {
+                    "description": "RFC 5987 中文附件下载头",
+                    "schema": {"type": "string"},
+                }
+            },
+            "content": {
+                XLSX_MEDIA_TYPE: {
+                    "schema": {"type": "string", "format": "binary"},
+                    "example": _SAMPLE_XLSX_BASE64,
+                }
+            },
+        },
+        401: {
+            "model": ErrorResponse,
+            "content": {"application/json": {"example": _AUTH_REQUIRED_EXAMPLE.model_dump(mode="json")}},
+        },
+        403: {
+            "model": ErrorResponse,
+            "content": {"application/json": {"example": _PERMISSION_DENIED_EXAMPLE.model_dump(mode="json")}},
+        },
+        404: {
+            "model": ErrorResponse,
+            "content": {"application/json": {"example": _EXPORT_NOT_FOUND_EXAMPLE.model_dump(mode="json")}},
+        },
+        409: {
+            "model": ErrorResponse,
+            "content": {"application/json": {"example": _EXPORT_STALE_EXAMPLE.model_dump(mode="json")}},
+        },
+    },
+)
+async def download_employee_export(
+    export_id: UUID,
+    ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
+    tenant_session: TenantWriteSession,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> Response:
+    return await service.download_employee_export(
+        ctx,
+        tenant_session,
+        platform_session,
+        export_id=export_id,
+        storage_root=settings.file_storage_root,
         clock=clock,
     )

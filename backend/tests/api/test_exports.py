@@ -1,0 +1,880 @@
+"""正式导出与下载逐行对称复核集成测试（#56 / S3A-M5）。"""
+
+import asyncio
+import io
+import json
+import logging
+import secrets
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+from pydantic import SecretStr
+from sqlalchemy import delete, select
+
+import app.modules.exports.service as exports_service
+from app.auth import TenantAuditAction
+from app.auth.field_policy import FIELD_EMPLOYEE_PHONE
+from app.auth.permissions import (
+    USER_EMPLOYEE_EDIT,
+    USER_EMPLOYEE_EXPORT,
+    USER_EMPLOYEE_READ,
+)
+from app.core.errors import ErrorCode
+from app.core.settings import AppEnv, Settings
+from app.db.platform.session import create_platform_engine, create_platform_session_factory
+from app.db.tenant.audit import TenantAuditEvent
+from app.db.tenant.employees import Employee, EmployeeDepartment
+from app.db.tenant.exports import ExportJob, ExportSnapshotRow
+from app.db.tenant.outbox import TenantOutbox
+from app.db.tenant.rbac import EmployeeRoleAssignment
+from app.main import create_app
+from app.modules.exports.schemas import ExportGeneratePayload
+from app.tasks.app import import_task_modules
+from app.tasks.outbox_relay import relay_tenant_outbox
+from app.tasks.worker import drain_queued_tasks_once
+from app.tenancy import TenantEnginePool, dispose_all_tenant_engines, open_tenant_session
+from tests.conftest import temporary_platform_database
+from tests.fixtures.permission_matrix_sample import (
+    EXPECTED_EXPORT_ELIGIBLE,
+    EXPECTED_LAYER1,
+    GOLDEN_ACCOUNT_PASSWORD,
+    build_golden_sample,
+    cleanup_golden_sample,
+)
+
+_TARGET_RECORDS = frozenset({"R1", "R2", "R3", "R4"})
+
+
+def _auth(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _login_tenant(client: TestClient, *, username: str, password: str, tenant_id: UUID) -> str:
+    client.cookies.clear()
+    r_login = client.post("/api/v1/session/login", json={"login": username, "password": password})
+    assert r_login.status_code == 200, r_login.text
+    pending = str(r_login.json()["access_token"])
+    r_enter = client.post(
+        "/api/v1/session/tenant",
+        headers=_auth(pending),
+        json={"tenant_id": str(tenant_id)},
+    )
+    assert r_enter.status_code == 200, r_enter.text
+    return str(r_enter.json()["access_token"])
+
+
+def _parse_xlsx(raw_bytes: bytes) -> tuple[str, str, str, list[str], list[list[str]]]:
+    wb = load_workbook(io.BytesIO(raw_bytes), data_only=False)
+    ws = wb.active
+    assert ws is not None
+    header_wm = str(ws.oddHeader.center.text or "")
+    footer_wm = str(ws.oddFooter.center.text or "")
+    row1_wm = str(ws.cell(row=1, column=1).value or "")
+    col_headers = [str(ws.cell(row=2, column=c).value or "") for c in range(1, ws.max_column + 1)]
+    data_rows: list[list[str]] = []
+    for r in range(3, ws.max_row + 1):
+        vals = [
+            "" if ws.cell(row=r, column=c).value is None else str(ws.cell(row=r, column=c).value)
+            for c in range(1, ws.max_column + 1)
+        ]
+        if any(vals):
+            data_rows.append(vals)
+    return header_wm, footer_wm, row1_wm, col_headers, data_rows
+
+
+def test_golden_layer2_export_matrix_watermark_current_page_empty_and_hide_cell(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """#56 第一部分验收：黄金样表第二层矩阵、current_page 过滤、0 行 empty、水印快照与 hide 空单元格。"""
+    storage_dir = tmp_path / "export_storage_l2"
+    storage_dir.mkdir()
+
+    with temporary_platform_database(platform_admin_url) as (_p_db, p_url):
+        sample = asyncio.run(build_golden_sample(p_url))
+        settings = Settings(
+            platform_database_url=SecretStr(p_url),
+            token_signing_key=SecretStr(secrets.token_hex(32)),
+            app_env=AppEnv.TEST,
+            file_storage_root=storage_dir,
+        )
+        app = create_app(settings=settings)
+        tenant_a = sample.tenants["A"]
+
+        try:
+            with TestClient(app, base_url="https://testserver") as client:
+                # 1. 遍历 EXPECTED_EXPORT_ELIGIBLE 全部 6 组 (主体, 租户) 断言第二层导出资格与手机号脱敏一致性
+                for (label, t_key), expected_r_nos in EXPECTED_EXPORT_ELIGIBLE.items():
+                    t_sample = sample.tenants[t_key]
+                    acc_sample = sample.accounts[label]
+                    tok = _login_tenant(
+                        client,
+                        username=acc_sample.username,
+                        password=GOLDEN_ACCOUNT_PASSWORD,
+                        tenant_id=t_sample.tenant_id,
+                    )
+                    r_exp = client.post(
+                        "/api/v1/tenant/users/exports",
+                        headers=_auth(tok),
+                        json={"scope": "all_filtered", "query": {"page": 1, "page_size": 50}},
+                    )
+                    if not expected_r_nos:
+                        assert r_exp.status_code == 403, f"({label}, {t_key}) expected 403, got {r_exp.status_code}"
+                        assert r_exp.json()["code"] == ErrorCode.PERMISSION_DENIED
+                        continue
+
+                    assert r_exp.status_code == 201, r_exp.text
+                    job_json = r_exp.json()
+                    assert job_json["status"] == "ready"
+                    export_id = job_json["export_id"]
+
+                    r_dl = client.get(f"/api/v1/tenant/users/exports/{export_id}/file", headers=_auth(tok))
+                    assert r_dl.status_code == 200, r_dl.text
+                    assert "filename*=UTF-8''" in r_dl.headers["content-disposition"]
+
+                    header_wm, footer_wm, row1_wm, headers, rows = _parse_xlsx(r_dl.content)
+                    assert headers == [
+                        "工号",
+                        "姓名",
+                        "登录账号",
+                        "邮箱",
+                        "手机号",
+                        "主部门",
+                        "兼职部门",
+                        "岗位",
+                        "角色",
+                        "成员状态",
+                        "最后登录时间",
+                    ]
+                    for wm in (header_wm, footer_wm, row1_wm):
+                        assert f"导出人：{label}（{acc_sample.username}）" in wm
+                        assert f"租户：{t_sample.name}" in wm
+                        assert "导出时间：" in wm
+
+                    exported_r_map = {row[0]: row[4] for row in rows if row[0] in _TARGET_RECORDS}
+                    assert set(exported_r_map) == set(expected_r_nos)
+                    for r_no, cell_phone in exported_r_map.items():
+                        exp_phone = EXPECTED_LAYER1[(label, t_key)][r_no].phone or ""
+                        assert cell_phone == exp_phone
+
+                # 2. 张明 current_page：列表同页可见 R2（脱敏），但 current_page 导出自动剔除无导出权的 R2
+                zm = sample.accounts["张明"]
+                tok_zm = _login_tenant(
+                    client,
+                    username=zm.username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant_a.tenant_id,
+                )
+                r_cp = client.post(
+                    "/api/v1/tenant/users/exports",
+                    headers=_auth(tok_zm),
+                    json={"scope": "current_page", "query": {"page": 1, "page_size": 50}},
+                )
+                assert r_cp.status_code == 201, r_cp.text
+                cp_dl = client.get(
+                    f"/api/v1/tenant/users/exports/{r_cp.json()['export_id']}/file",
+                    headers=_auth(tok_zm),
+                )
+                assert cp_dl.status_code == 200
+                _h, _f, _r1, _cols, cp_rows = _parse_xlsx(cp_dl.content)
+                cp_r_nos = {row[0] for row in cp_rows if row[0] in _TARGET_RECORDS}
+                assert cp_r_nos == {"R1"}
+
+                # 核对数据库快照行的部门域与字段策略级别和文件逐行一致
+                cp_export_id = UUID(r_cp.json()["export_id"])
+
+                async def _check_snapshot_rows() -> None:
+                    pool = TenantEnginePool()
+                    eng = create_platform_engine(p_url)
+                    fac = create_platform_session_factory(eng)
+                    try:
+                        async with (
+                            fac() as p_s,
+                            open_tenant_session(tenant_a.tenant_id, platform_session=p_s, engine_pool=pool) as t_s,
+                        ):
+                            snaps = list(
+                                (
+                                    await t_s.execute(
+                                        select(ExportSnapshotRow)
+                                        .where(ExportSnapshotRow.export_job_id == cp_export_id)
+                                        .order_by(ExportSnapshotRow.row_index.asc())
+                                    )
+                                )
+                                .scalars()
+                                .all()
+                            )
+                            assert len(snaps) == len(cp_rows)
+                            r1_snap = next(s for s in snaps if s.object_id == tenant_a.records["R1"])
+                            assert r1_snap.domain_id == tenant_a.departments["sales_1"]
+                            assert r1_snap.field_levels == {FIELD_EMPLOYEE_PHONE: "plain"}
+                    finally:
+                        await pool.dispose_all()
+                        await eng.dispose()
+
+                asyncio.run(_check_snapshot_rows())
+
+                # 3. 有导出资格但筛选 0 行 -> 201 empty，不生成文件，下载返 409 EXPORT_NOT_READY (status=empty)
+                r_empty = client.post(
+                    "/api/v1/tenant/users/exports",
+                    headers=_auth(tok_zm),
+                    json={
+                        "scope": "all_filtered",
+                        "query": {"page": 1, "page_size": 20, "keyword": "NO_SUCH_EMP_999"},
+                    },
+                )
+                assert r_empty.status_code == 201, r_empty.text
+                assert r_empty.json()["status"] == "empty"
+                assert r_empty.json()["row_count"] == 0
+                assert r_empty.json()["file_name"] is None
+                empty_id = r_empty.json()["export_id"]
+
+                r_dl_empty = client.get(f"/api/v1/tenant/users/exports/{empty_id}/file", headers=_auth(tok_zm))
+                assert r_dl_empty.status_code == 409
+                assert r_dl_empty.json()["code"] == ErrorCode.EXPORT_NOT_READY
+                assert r_dl_empty.json()["detail"] == {"status": "empty"}
+
+                # 4. 有导出码但与读权限在不同部门域（无交集）-> 服务层拦下返 403 PERMISSION_DENIED；
+                #    以及手机号策略为 hide 时导出单元格为空字符串
+                tok_admin = _login_tenant(
+                    client,
+                    username=tenant_a.initial_admin_username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant_a.tenant_id,
+                )
+                r_export_only_role = client.post(
+                    "/api/v1/tenant/roles",
+                    headers=_auth(tok_admin),
+                    json={
+                        "code": "export_only_role",
+                        "name": "仅导出无读权角色",
+                        "permission_codes": [USER_EMPLOYEE_EXPORT],
+                        "data_scope": {"type": "department", "department_ids": []},
+                        "field_policies": [],
+                    },
+                )
+                assert r_export_only_role.status_code == 201
+                export_only_role_id = r_export_only_role.json()["role_id"]
+
+                # 赵磊原本在 sales_2 持 staff（仅读），在 finance 给他分配 export_only_role（仅导出）-> 读写域无交集
+                zl = sample.accounts["赵磊"]
+                r_disjoint_assign = client.post(
+                    "/api/v1/tenant/roles/assignments",
+                    headers=_auth(tok_admin),
+                    json={
+                        "employee_id": str(zl.employee_ids_by_tenant["A"]),
+                        "role_id": export_only_role_id,
+                        "department_id": str(tenant_a.departments["finance"]),
+                    },
+                )
+                assert r_disjoint_assign.status_code == 201
+                tok_zl = _login_tenant(
+                    client,
+                    username=zl.username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant_a.tenant_id,
+                )
+                r_zl_disjoint = client.post(
+                    "/api/v1/tenant/users/exports",
+                    headers=_auth(tok_zl),
+                    json={"scope": "all_filtered", "query": {}},
+                )
+                assert r_zl_disjoint.status_code == 403
+                assert r_zl_disjoint.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+                # 再在 sales_2 给赵磊建一个 hide + 读 + 导出的角色，验证导出单元格手机号为空字符串 ""
+                r_hide_export_role = client.post(
+                    "/api/v1/tenant/roles",
+                    headers=_auth(tok_admin),
+                    json={
+                        "code": "hide_exporter",
+                        "name": "隐藏手机号导出角色",
+                        "permission_codes": [USER_EMPLOYEE_READ, USER_EMPLOYEE_EXPORT],
+                        "data_scope": {"type": "department", "department_ids": []},
+                        "field_policies": [{"field_key": FIELD_EMPLOYEE_PHONE, "level": "hide"}],
+                    },
+                )
+                assert r_hide_export_role.status_code == 201
+                # 先移除赵磊在 sales_2 的 staff（避免 mask 宽于 hide）并赋 hide_exporter
+                r_zl_det = client.get(
+                    f"/api/v1/tenant/users/employees/{zl.employee_ids_by_tenant['A']}",
+                    headers=_auth(tok_admin),
+                )
+                zl_staff_assign_id = next(
+                    a["assignment_id"]
+                    for a in r_zl_det.json()["role_assignments"]
+                    if a["role"]["role_id"] == str(tenant_a.roles["staff"])
+                )
+                assert (
+                    client.delete(
+                        f"/api/v1/tenant/roles/assignments/{zl_staff_assign_id}", headers=_auth(tok_admin)
+                    ).status_code
+                    == 204
+                )
+                assert (
+                    client.post(
+                        "/api/v1/tenant/roles/assignments",
+                        headers=_auth(tok_admin),
+                        json={
+                            "employee_id": str(zl.employee_ids_by_tenant["A"]),
+                            "role_id": r_hide_export_role.json()["role_id"],
+                            "department_id": str(tenant_a.departments["sales_2"]),
+                        },
+                    ).status_code
+                    == 201
+                )
+                r_zl_hide_exp = client.post(
+                    "/api/v1/tenant/users/exports",
+                    headers=_auth(tok_zl),
+                    json={"scope": "all_filtered", "query": {"keyword": "R2"}},
+                )
+                assert r_zl_hide_exp.status_code == 201
+                r_zl_dl = client.get(
+                    f"/api/v1/tenant/users/exports/{r_zl_hide_exp.json()['export_id']}/file",
+                    headers=_auth(tok_zl),
+                )
+                assert r_zl_dl.status_code == 200
+                _h, _f, _r1, _cols, hide_rows = _parse_xlsx(r_zl_dl.content)
+                assert len(hide_rows) == 1
+                assert hide_rows[0][0] == "R2"
+                assert hide_rows[0][4] == ""
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_export_sync_async_thresholds_outbox_worker_permission_loss_and_idempotency(
+    platform_admin_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#56 异步验收：sync=2 / async=4 分界、发件箱+worker 生成、执行前失权 failed 与重复投递幂等。"""
+    storage_dir = tmp_path / "export_storage_async"
+    storage_dir.mkdir()
+
+    monkeypatch.setattr(exports_service, "get_export_sync_max_rows", lambda: 2)
+    monkeypatch.setattr(exports_service, "get_export_async_max_rows", lambda: 4)
+
+    with temporary_platform_database(platform_admin_url) as (_p_db, p_url):
+        sample = asyncio.run(build_golden_sample(p_url))
+        settings = Settings(
+            platform_database_url=SecretStr(p_url),
+            token_signing_key=SecretStr(secrets.token_hex(32)),
+            app_env=AppEnv.TEST,
+            file_storage_root=storage_dir,
+        )
+        app = create_app(settings=settings)
+        tenant_a = sample.tenants["A"]
+        zm = sample.accounts["张明"]
+
+        try:
+            with TestClient(app, base_url="https://testserver") as client:
+                tok_admin = _login_tenant(
+                    client,
+                    username=tenant_a.initial_admin_username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant_a.tenant_id,
+                )
+                tok_zm = _login_tenant(
+                    client,
+                    username=zm.username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant_a.tenant_id,
+                )
+
+                # 张明在 sales_1 共有 4 名员工（R1、张明、李华、陈静）；管理员全租户共有 9 名正式成员员工
+                # 1) 管理员导出全部 9 行 (> async_max=4) -> 422 EXPORT_ROW_LIMIT_EXCEEDED
+                r_over = client.post(
+                    "/api/v1/tenant/users/exports",
+                    headers=_auth(tok_admin),
+                    json={"scope": "all_filtered", "query": {}},
+                )
+                assert r_over.status_code == 422, r_over.text
+                assert r_over.json()["code"] == ErrorCode.EXPORT_ROW_LIMIT_EXCEEDED
+                assert r_over.json()["detail"] == {"row_count": 9, "limit": 4}
+
+                # 2) 管理员按 sales_2 筛选（R2 + 赵磊 = 2 行，<= sync_max=2）-> 201 ready
+                r_sync_2 = client.post(
+                    "/api/v1/tenant/users/exports",
+                    headers=_auth(tok_admin),
+                    json={
+                        "scope": "all_filtered",
+                        "query": {
+                            "department_id": str(tenant_a.departments["sales_2"]),
+                            "include_descendants": False,
+                        },
+                    },
+                )
+                assert r_sync_2.status_code == 201, r_sync_2.text
+                assert r_sync_2.json()["status"] == "ready"
+                assert r_sync_2.json()["row_count"] == 2
+
+                # 3) 张明按 keyword="SUBJ_" 筛选 sales_1（SUBJ_ZM、SUBJ_LH、SUBJ_CJ = 3 行，2 < 3 <= 4）-> 202 queued
+                r_async_3 = client.post(
+                    "/api/v1/tenant/users/exports",
+                    headers=_auth(tok_zm),
+                    json={"scope": "all_filtered", "query": {"keyword": "SUBJ_"}},
+                )
+                assert r_async_3.status_code == 202, r_async_3.text
+                async_job_id = UUID(r_async_3.json()["export_id"])
+                assert r_async_3.json()["status"] == "queued"
+                assert r_async_3.json()["row_count"] == 3
+
+                # queued 状态下下载 -> 409 EXPORT_NOT_READY (status=queued)
+                r_dl_queued = client.get(
+                    f"/api/v1/tenant/users/exports/{async_job_id}/file",
+                    headers=_auth(tok_zm),
+                )
+                assert r_dl_queued.status_code == 409
+                assert r_dl_queued.json()["code"] == ErrorCode.EXPORT_NOT_READY
+                assert r_dl_queued.json()["detail"] == {"status": "queued"}
+
+                # 经真实发件箱转交 + Procrastinate worker 消费 -> ready，且重复执行同一任务不重复生成
+                async def _relay_and_run_worker_and_verify_idempotent() -> None:
+                    pool = TenantEnginePool()
+                    eng = create_platform_engine(p_url)
+                    fac = create_platform_session_factory(eng)
+                    try:
+                        async with (
+                            fac() as p_s,
+                            open_tenant_session(tenant_a.tenant_id, platform_session=p_s, engine_pool=pool) as t_s,
+                        ):
+                            outbox_rows = list((await t_s.execute(select(TenantOutbox))).scalars().all())
+                            assert len(outbox_rows) == 1
+
+                        import_task_modules()
+                        relay_res = await relay_tenant_outbox(tenant_a.tenant_id, fac, engine_pool=pool)
+                        assert relay_res.relayed_count == 1
+                        await drain_queued_tasks_once(p_url, file_storage_root=storage_dir)
+
+                        # 重复执行同一导出载荷：因已为 ready，直接返回 False，文件哈希不变
+                        second_run = await exports_service.execute_export_generate_task(
+                            platform_session_factory=fac,
+                            payload=ExportGeneratePayload(
+                                payload_version=1,
+                                tenant_id=tenant_a.tenant_id,
+                                export_id=async_job_id,
+                            ),
+                            storage_root=storage_dir,
+                            engine_pool=pool,
+                        )
+                        assert second_run is False
+                    finally:
+                        await pool.dispose_all()
+                        await eng.dispose()
+
+                asyncio.run(_relay_and_run_worker_and_verify_idempotent())
+
+                r_polled = client.get(f"/api/v1/tenant/users/exports/{async_job_id}", headers=_auth(tok_zm))
+                assert r_polled.status_code == 200
+                assert r_polled.json()["status"] == "ready"
+                assert r_polled.json()["row_count"] == 3
+
+                r_dl_ready = client.get(
+                    f"/api/v1/tenant/users/exports/{async_job_id}/file",
+                    headers=_auth(tok_zm),
+                )
+                assert r_dl_ready.status_code == 200
+                _h, _f, _r1, _cols, async_rows = _parse_xlsx(r_dl_ready.content)
+                assert len(async_rows) == 3
+
+                # 4) 异步执行前收回发起人全部导出权限 -> worker 执行后标记 failed（"导出权限已变化"）
+                r_async_revoked = client.post(
+                    "/api/v1/tenant/users/exports",
+                    headers=_auth(tok_zm),
+                    json={"scope": "all_filtered", "query": {"keyword": "SUBJ_"}},
+                )
+                assert r_async_revoked.status_code == 202
+                revoked_job_id = r_async_revoked.json()["export_id"]
+
+                r_zm_det = client.get(
+                    f"/api/v1/tenant/users/employees/{zm.employee_ids_by_tenant['A']}",
+                    headers=_auth(tok_admin),
+                )
+                zm_mgr_assign_id = next(
+                    a["assignment_id"]
+                    for a in r_zm_det.json()["role_assignments"]
+                    if a["role"]["role_id"] == str(tenant_a.roles["dept_manager"])
+                )
+                assert (
+                    client.delete(
+                        f"/api/v1/tenant/roles/assignments/{zm_mgr_assign_id}", headers=_auth(tok_admin)
+                    ).status_code
+                    == 204
+                )
+
+                async def _relay_and_run_for_revoked() -> tuple[str, str | None]:
+                    pool = TenantEnginePool()
+                    eng = create_platform_engine(p_url)
+                    fac = create_platform_session_factory(eng)
+                    try:
+                        await relay_tenant_outbox(tenant_a.tenant_id, fac, engine_pool=pool)
+                        await drain_queued_tasks_once(p_url, file_storage_root=storage_dir)
+                        async with (
+                            fac() as p_s,
+                            open_tenant_session(tenant_a.tenant_id, platform_session=p_s, engine_pool=pool) as t_s,
+                        ):
+                            job = await t_s.get(ExportJob, UUID(revoked_job_id))
+                            assert job is not None
+                            return job.status, job.error_message
+                    finally:
+                        await pool.dispose_all()
+                        await eng.dispose()
+
+                st, err_msg = asyncio.run(_relay_and_run_for_revoked())
+                assert st == "failed"
+                assert err_msg == "导出权限已变化"
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_download_per_row_symmetric_reverification_tamper_isolation_and_audit_safety(
+    platform_admin_url: str,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#56 第二部分验收：同部门混合导出收窄为 self 拒下、放宽放行、降级/撤权/调岗/删行/过期/隔离/篡改与审计脱敏。"""
+    storage_dir = tmp_path / "export_storage_verify"
+    storage_dir.mkdir()
+
+    with temporary_platform_database(platform_admin_url) as (_p_db, p_url):
+        sample = asyncio.run(build_golden_sample(p_url))
+        settings = Settings(
+            platform_database_url=SecretStr(p_url),
+            token_signing_key=SecretStr(secrets.token_hex(32)),
+            app_env=AppEnv.TEST,
+            file_storage_root=storage_dir,
+        )
+        app = create_app(settings=settings)
+        tenant_a = sample.tenants["A"]
+        tenant_b = sample.tenants["B"]
+        zm = sample.accounts["张明"]
+        wf = sample.accounts["王芳"]
+
+        try:
+            with caplog.at_level(logging.INFO), TestClient(app, base_url="https://testserver") as client:
+                tok_admin_a = _login_tenant(
+                    client,
+                    username=tenant_a.initial_admin_username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant_a.tenant_id,
+                )
+                tok_admin_b = _login_tenant(
+                    client,
+                    username=tenant_b.initial_admin_username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant_b.tenant_id,
+                )
+                tok_zm = _login_tenant(
+                    client,
+                    username=zm.username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant_a.tenant_id,
+                )
+                tok_wf = _login_tenant(
+                    client,
+                    username=wf.username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant_a.tenant_id,
+                )
+
+                dept_mgr_id = str(tenant_a.roles["dept_manager"])
+
+                def _update_dept_mgr(*, scope_type: str, phone_level: str) -> None:
+                    cur = client.get(f"/api/v1/tenant/roles/{dept_mgr_id}", headers=_auth(tok_admin_a)).json()
+                    res = client.put(
+                        f"/api/v1/tenant/roles/{dept_mgr_id}",
+                        headers=_auth(tok_admin_a),
+                        json={
+                            "name": "部门经理",
+                            "permission_codes": [USER_EMPLOYEE_READ, USER_EMPLOYEE_EDIT, USER_EMPLOYEE_EXPORT],
+                            "data_scope": {"type": scope_type, "department_ids": []},
+                            "field_policies": [{"field_key": FIELD_EMPLOYEE_PHONE, "level": phone_level}],
+                            "version": cur["version"],
+                        },
+                    )
+                    assert res.status_code == 200, res.text
+
+                # 1.【硬验收】同一部门两人混合导出后，范围从 department 收窄为 self -> 下载旧文件返 EXPORT_STALE
+                _update_dept_mgr(scope_type="department", phone_level="mask")
+                r_mixed = client.post(
+                    "/api/v1/tenant/users/exports",
+                    headers=_auth(tok_zm),
+                    json={
+                        "scope": "all_filtered",
+                        "query": {
+                            "department_id": str(tenant_a.departments["sales_1"]),
+                            "include_descendants": False,
+                        },
+                    },
+                )
+                assert r_mixed.status_code == 201, r_mixed.text
+                mixed_id = r_mixed.json()["export_id"]
+                assert (
+                    client.get(f"/api/v1/tenant/users/exports/{mixed_id}/file", headers=_auth(tok_zm)).status_code
+                    == 200
+                )
+
+                # 2. 权限放宽（手机号从 mask 放宽为 plain）不影响旧 mask 导出文件下载
+                _update_dept_mgr(scope_type="department", phone_level="plain")
+                assert (
+                    client.get(f"/api/v1/tenant/users/exports/{mixed_id}/file", headers=_auth(tok_zm)).status_code
+                    == 200
+                )
+
+                # 收窄数据范围：department -> self -> 旧混合文件因含非本人记录 R1 被拒
+                _update_dept_mgr(scope_type="self", phone_level="plain")
+                r_narrowed = client.get(f"/api/v1/tenant/users/exports/{mixed_id}/file", headers=_auth(tok_zm))
+                assert r_narrowed.status_code == 409
+                assert r_narrowed.json()["code"] == ErrorCode.EXPORT_STALE
+                assert r_narrowed.json()["detail"] == {"reason": "authorization_changed"}
+
+                # 恢复为 department_and_below + plain，让张明专门导出 R1（1 行明文）验证其余对称拒绝分支
+                _update_dept_mgr(scope_type="department_and_below", phone_level="plain")
+                r_r1_exp = client.post(
+                    "/api/v1/tenant/users/exports",
+                    headers=_auth(tok_zm),
+                    json={"scope": "all_filtered", "query": {"keyword": "R1"}},
+                )
+                assert r_r1_exp.status_code == 201
+                r1_export_id = r_r1_exp.json()["export_id"]
+                assert (
+                    client.get(f"/api/v1/tenant/users/exports/{r1_export_id}/file", headers=_auth(tok_zm)).status_code
+                    == 200
+                )
+
+                # 3. 他人（王芳）查询/下载张明发起的导出 & 其他租户（租户 B 管理员）访问 -> 404 NOT_FOUND
+                assert (
+                    client.get(f"/api/v1/tenant/users/exports/{r1_export_id}", headers=_auth(tok_wf)).status_code == 404
+                )
+                assert (
+                    client.get(f"/api/v1/tenant/users/exports/{r1_export_id}/file", headers=_auth(tok_wf)).status_code
+                    == 404
+                )
+                assert (
+                    client.get(
+                        f"/api/v1/tenant/users/exports/{r1_export_id}/file", headers=_auth(tok_admin_b)
+                    ).status_code
+                    == 404
+                )
+
+                # 4. 手机号策略从 plain 降为 mask -> 下载旧明文文件返 EXPORT_STALE(authorization_changed)
+                _update_dept_mgr(scope_type="department_and_below", phone_level="mask")
+                r_deg = client.get(f"/api/v1/tenant/users/exports/{r1_export_id}/file", headers=_auth(tok_zm))
+                assert r_deg.status_code == 409
+                assert r_deg.json()["code"] == ErrorCode.EXPORT_STALE
+                assert r_deg.json()["detail"] == {"reason": "authorization_changed"}
+                _update_dept_mgr(scope_type="department_and_below", phone_level="plain")
+
+                # 5. R1 被调岗到张明无导出权的 finance 部门 -> EXPORT_STALE(authorization_changed)
+                r1_id = tenant_a.records["R1"]
+                r1_det = client.get(f"/api/v1/tenant/users/employees/{r1_id}", headers=_auth(tok_admin_a)).json()
+                r_tr = client.post(
+                    f"/api/v1/tenant/users/employees/{r1_id}/transfer",
+                    headers=_auth(tok_admin_a),
+                    json={
+                        "to_department_id": str(tenant_a.departments["finance"]),
+                        "revoke_old_roles": False,
+                        "version": r1_det["version"],
+                    },
+                )
+                assert r_tr.status_code == 200, r_tr.text
+
+                r_moved = client.get(f"/api/v1/tenant/users/exports/{r1_export_id}/file", headers=_auth(tok_zm))
+                assert r_moved.status_code == 409
+                assert r_moved.json()["code"] == ErrorCode.EXPORT_STALE
+                assert r_moved.json()["detail"] == {"reason": "authorization_changed"}
+
+                # 调回 sales_1 恢复下载
+                r_tr_back = client.post(
+                    f"/api/v1/tenant/users/employees/{r1_id}/transfer",
+                    headers=_auth(tok_admin_a),
+                    json={
+                        "to_department_id": str(tenant_a.departments["sales_1"]),
+                        "revoke_old_roles": False,
+                        "version": r_tr.json()["version"],
+                    },
+                )
+                assert r_tr_back.status_code == 200
+
+                # 6. sales_1 导出权被收回（sales_2 仍保导出权以通过路由第 10 步）-> authorization_changed；
+                #    再彻底收回全部导出权 -> 路由级直接 403 PERMISSION_DENIED
+                r_assign_s2 = client.post(
+                    "/api/v1/tenant/roles/assignments",
+                    headers=_auth(tok_admin_a),
+                    json={
+                        "employee_id": str(zm.employee_ids_by_tenant["A"]),
+                        "role_id": dept_mgr_id,
+                        "department_id": str(tenant_a.departments["sales_2"]),
+                    },
+                )
+                assert r_assign_s2.status_code == 201
+                s2_assign_id = r_assign_s2.json()["assignment_id"]
+
+                zm_det = client.get(
+                    f"/api/v1/tenant/users/employees/{zm.employee_ids_by_tenant['A']}",
+                    headers=_auth(tok_admin_a),
+                ).json()
+                s1_assign_id = next(
+                    a["assignment_id"]
+                    for a in zm_det["role_assignments"]
+                    if a["department"]["department_id"] == str(tenant_a.departments["sales_1"])
+                    and a["role"]["role_id"] == dept_mgr_id
+                )
+                assert (
+                    client.delete(
+                        f"/api/v1/tenant/roles/assignments/{s1_assign_id}", headers=_auth(tok_admin_a)
+                    ).status_code
+                    == 204
+                )
+                r_s1_revoked = client.get(f"/api/v1/tenant/users/exports/{r1_export_id}/file", headers=_auth(tok_zm))
+                assert r_s1_revoked.status_code == 409
+                assert r_s1_revoked.json()["code"] == ErrorCode.EXPORT_STALE
+                assert r_s1_revoked.json()["detail"] == {"reason": "authorization_changed"}
+
+                # 连 sales_2 的 dept_manager 一并撤销 -> 完全失去 user:employee:export，路由级即 403 PERMISSION_DENIED
+                assert (
+                    client.delete(
+                        f"/api/v1/tenant/roles/assignments/{s2_assign_id}", headers=_auth(tok_admin_a)
+                    ).status_code
+                    == 204
+                )
+                r_no_perm = client.get(f"/api/v1/tenant/users/exports/{r1_export_id}/file", headers=_auth(tok_zm))
+                assert r_no_perm.status_code == 403
+                assert r_no_perm.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+                # 恢复张明在 sales_1 的 dept_manager
+                assert (
+                    client.post(
+                        "/api/v1/tenant/roles/assignments",
+                        headers=_auth(tok_admin_a),
+                        json={
+                            "employee_id": str(zm.employee_ids_by_tenant["A"]),
+                            "role_id": dept_mgr_id,
+                            "department_id": str(tenant_a.departments["sales_1"]),
+                        },
+                    ).status_code
+                    == 201
+                )
+
+                # 7. 文件到期 -> EXPORT_STALE(expired)
+                async def _set_job_expired(flag: bool) -> None:
+                    pool = TenantEnginePool()
+                    eng = create_platform_engine(p_url)
+                    fac = create_platform_session_factory(eng)
+                    try:
+                        async with (
+                            fac() as p_s,
+                            open_tenant_session(tenant_a.tenant_id, platform_session=p_s, engine_pool=pool) as t_s,
+                        ):
+                            job = await t_s.get(ExportJob, UUID(r1_export_id))
+                            assert job is not None
+                            job.expires_at = (
+                                datetime.now(UTC) - timedelta(seconds=10)
+                                if flag
+                                else datetime.now(UTC) + timedelta(days=7)
+                            )
+                            await t_s.commit()
+                    finally:
+                        await pool.dispose_all()
+                        await eng.dispose()
+
+                asyncio.run(_set_job_expired(True))
+                r_exp_stale = client.get(f"/api/v1/tenant/users/exports/{r1_export_id}/file", headers=_auth(tok_zm))
+                assert r_exp_stale.status_code == 409
+                assert r_exp_stale.json()["code"] == ErrorCode.EXPORT_STALE
+                assert r_exp_stale.json()["detail"] == {"reason": "expired"}
+                asyncio.run(_set_job_expired(False))
+
+                # 8. 文件在磁盘上被篡改 -> 500 INTERNAL_ERROR，且日志含 export_id、绝不含文件路径
+                xlsx_files = list(storage_dir.rglob(f"{r1_export_id}.xlsx"))
+                assert len(xlsx_files) == 1
+                orig_bytes = xlsx_files[0].read_bytes()
+                xlsx_files[0].write_bytes(orig_bytes + b"TAMPER")
+
+                r_tampered = client.get(f"/api/v1/tenant/users/exports/{r1_export_id}/file", headers=_auth(tok_zm))
+                assert r_tampered.status_code == 500
+                assert r_tampered.json()["code"] == ErrorCode.INTERNAL_ERROR
+                xlsx_files[0].write_bytes(orig_bytes)
+
+                # 9. R1 员工资料在数据库中被直接删除 -> EXPORT_STALE(rows_changed)
+                async def _delete_r1_employee_row() -> None:
+                    pool = TenantEnginePool()
+                    eng = create_platform_engine(p_url)
+                    fac = create_platform_session_factory(eng)
+                    try:
+                        async with (
+                            fac() as p_s,
+                            open_tenant_session(tenant_a.tenant_id, platform_session=p_s, engine_pool=pool) as t_s,
+                        ):
+                            await t_s.execute(delete(EmployeeDepartment).where(EmployeeDepartment.employee_id == r1_id))
+                            await t_s.execute(
+                                delete(EmployeeRoleAssignment).where(EmployeeRoleAssignment.employee_id == r1_id)
+                            )
+                            await t_s.execute(delete(Employee).where(Employee.id == r1_id))
+                            await t_s.commit()
+                    finally:
+                        await pool.dispose_all()
+                        await eng.dispose()
+
+                asyncio.run(_delete_r1_employee_row())
+                r_rows_changed = client.get(
+                    f"/api/v1/tenant/users/exports/{r1_export_id}/file",
+                    headers=_auth(tok_zm),
+                )
+                assert r_rows_changed.status_code == 409
+                assert r_rows_changed.json()["code"] == ErrorCode.EXPORT_STALE
+                assert r_rows_changed.json()["detail"] == {"reason": "rows_changed"}
+
+                # 10. 核验 data_access 审计全覆盖，且审计与日志全文零手机号原值、零物理文件路径泄露
+                async def _verify_export_audits() -> None:
+                    pool = TenantEnginePool()
+                    eng = create_platform_engine(p_url)
+                    fac = create_platform_session_factory(eng)
+                    try:
+                        async with (
+                            fac() as p_s,
+                            open_tenant_session(tenant_a.tenant_id, platform_session=p_s, engine_pool=pool) as t_s,
+                        ):
+                            events = list(
+                                (
+                                    await t_s.execute(
+                                        select(TenantAuditEvent).where(TenantAuditEvent.category == "data_access")
+                                    )
+                                )
+                                .scalars()
+                                .all()
+                            )
+                            actions = {ev.action for ev in events}
+                            assert TenantAuditAction.EXPORT_CREATED.value in actions
+                            assert TenantAuditAction.EXPORT_GENERATED.value in actions
+                            assert TenantAuditAction.EXPORT_DOWNLOADED.value in actions
+                            assert TenantAuditAction.EXPORT_DOWNLOAD_DENIED.value in actions
+
+                            denied_reasons = {
+                                ev.denied_reason
+                                for ev in events
+                                if ev.action == TenantAuditAction.EXPORT_DOWNLOAD_DENIED.value
+                            }
+                            assert {"expired", "authorization_changed", "rows_changed"}.issubset(denied_reasons)
+
+                            serialized_audits = json.dumps([ev.detail for ev in events], ensure_ascii=False)
+                            assert "13800138001" not in serialized_audits
+                            assert "13800138002" not in serialized_audits
+                            assert str(storage_dir) not in serialized_audits
+                            assert "tenants/" not in serialized_audits
+                    finally:
+                        await pool.dispose_all()
+                        await eng.dispose()
+
+                asyncio.run(_verify_export_audits())
+                assert "13800138001" not in caplog.text
+                assert str(storage_dir) not in caplog.text
+                assert ".xlsx" not in caplog.text or "exports/" not in caplog.text
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))

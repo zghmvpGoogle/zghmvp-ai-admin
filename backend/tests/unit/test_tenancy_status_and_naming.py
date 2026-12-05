@@ -3,6 +3,7 @@
 import inspect
 import traceback
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import cast
 from uuid import uuid4
 
@@ -156,6 +157,7 @@ def test_url_boundaries_reject_query_string_passwords_without_echoing_canary(
                 "platform_database_url": raw_url,
                 "token_signing_key": "k" * 32,
                 "app_env": "test",
+                "file_storage_root": str(Path(__file__).resolve().parent),
             }
         )
     except ValidationError as exc:
@@ -171,6 +173,7 @@ def test_url_boundaries_reject_query_string_passwords_without_echoing_canary(
                 "PLATFORM_DATABASE_URL": raw_url,
                 "TOKEN_SIGNING_KEY": "k" * 32,
                 "APP_ENV": "test",
+                "FILE_STORAGE_ROOT": str(Path(__file__).resolve().parent),
             },
             env_file=None,
         )

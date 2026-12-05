@@ -69,7 +69,7 @@ from app.tenancy import (
     tenant_database_name,
 )
 from scripts._pg_admin import to_psycopg_dsn
-from tests.conftest import temporary_platform_database
+from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
 from tests.fixtures.permission_matrix_sample import (
     GOLDEN_ACCOUNT_PASSWORD,
     build_golden_sample,
@@ -272,6 +272,7 @@ def test_closure_matches_recompute_random_ops(platform_admin_url: str) -> None:
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(env.signing_key),
             app_env=AppEnv.TEST,
+            file_storage_root=TEST_STORAGE_ROOT,
         )
         app = create_app(settings=settings, env_file=None)
         rng = random.Random(20261205)
@@ -398,6 +399,7 @@ def test_inv2_org_validation_locs_version_conflict_noop_and_audit(platform_admin
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(env.signing_key),
             app_env=AppEnv.TEST,
+            file_storage_root=TEST_STORAGE_ROOT,
         )
         app = create_app(settings=settings, env_file=None)
 
@@ -731,6 +733,7 @@ def test_inv3_concurrent_mutual_moves_serialized_without_cycle(platform_admin_ur
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(env.signing_key),
             app_env=AppEnv.TEST,
+            file_storage_root=TEST_STORAGE_ROOT,
         )
         app = create_app(settings=settings, env_file=None)
 
@@ -855,6 +858,7 @@ def test_inv4_delete_department_checks_each_of_six_reference_categories_alone(
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(env.signing_key),
             app_env=AppEnv.TEST,
+            file_storage_root=TEST_STORAGE_ROOT,
         )
         app = create_app(settings=settings, env_file=None)
 
@@ -1110,6 +1114,7 @@ def test_inv5_per_domain_authorization_sales1_vs_finance_and_dual_domain_move(
                 platform_database_url=SecretStr(p_url),
                 token_signing_key=SecretStr(secrets.token_hex(32)),
                 app_env=AppEnv.TEST,
+                file_storage_root=TEST_STORAGE_ROOT,
             )
             app = create_app(settings=settings, env_file=None)
 
@@ -1280,6 +1285,7 @@ def test_inv6_policy_version_bump_rules_immediate_visibility_shift_and_helpers(
                 platform_database_url=SecretStr(p_url),
                 token_signing_key=SecretStr(secrets.token_hex(32)),
                 app_env=AppEnv.TEST,
+                file_storage_root=TEST_STORAGE_ROOT,
             )
             app = create_app(settings=settings, env_file=None)
 
@@ -1466,6 +1472,7 @@ def test_b8_c10_department_depth_64_iterative_tree_and_sort_order_update_compat(
                     platform_database_url=SecretStr(p_url),
                     token_signing_key=SecretStr(env.signing_key),
                     app_env=AppEnv.TEST,
+                    file_storage_root=TEST_STORAGE_ROOT,
                 ),
                 env_file=None,
             )
@@ -1663,6 +1670,7 @@ def test_b2_c2_inflight_org_create_after_caller_disabled_returns_session_revoked
                         platform_database_url=SecretStr(p_url),
                         token_signing_key=SecretStr(secrets.token_hex(32)),
                         app_env=AppEnv.TEST,
+                        file_storage_root=TEST_STORAGE_ROOT,
                     ),
                     env_file=None,
                 )

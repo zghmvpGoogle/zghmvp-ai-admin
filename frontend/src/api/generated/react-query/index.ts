@@ -8,6 +8,7 @@ export * from './health/health';
 export * from './org/org';
 export * from './plans/plans';
 export * from './platform/platform';
+export * from './roles/roles';
 export * from './session/session';
 export * from './tenants/tenants';
 export * from './users/users';

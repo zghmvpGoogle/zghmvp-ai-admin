@@ -13,9 +13,15 @@ def test_object_in_use_and_last_tenant_admin_map_to_409_and_sync_with_openapi_an
     assert ErrorCode.OBJECT_IN_USE == "OBJECT_IN_USE"
     assert ErrorCode.LAST_TENANT_ADMIN == "LAST_TENANT_ADMIN"
     assert ErrorCode.APPROVAL_REQUIRED == "APPROVAL_REQUIRED"
+    assert ErrorCode.EXPORT_NOT_READY == "EXPORT_NOT_READY"
+    assert ErrorCode.EXPORT_STALE == "EXPORT_STALE"
+    assert ErrorCode.EXPORT_ROW_LIMIT_EXCEEDED == "EXPORT_ROW_LIMIT_EXCEEDED"
     assert ERROR_CODE_STATUS[ErrorCode.OBJECT_IN_USE] == 409
     assert ERROR_CODE_STATUS[ErrorCode.LAST_TENANT_ADMIN] == 409
     assert ERROR_CODE_STATUS[ErrorCode.APPROVAL_REQUIRED] == 403
+    assert ERROR_CODE_STATUS[ErrorCode.EXPORT_NOT_READY] == 409
+    assert ERROR_CODE_STATUS[ErrorCode.EXPORT_STALE] == 409
+    assert ERROR_CODE_STATUS[ErrorCode.EXPORT_ROW_LIMIT_EXCEEDED] == 422
 
     err_in_use = AppError(ErrorCode.OBJECT_IN_USE, "对象仍被引用，不能删除", detail={"references": {"employees": 2}})
     assert err_in_use.status_code == 409
@@ -34,6 +40,9 @@ def test_object_in_use_and_last_tenant_admin_map_to_409_and_sync_with_openapi_an
     assert "OBJECT_IN_USE" in error_code_enum
     assert "LAST_TENANT_ADMIN" in error_code_enum
     assert "APPROVAL_REQUIRED" in error_code_enum
+    assert "EXPORT_NOT_READY" in error_code_enum
+    assert "EXPORT_STALE" in error_code_enum
+    assert "EXPORT_ROW_LIMIT_EXCEEDED" in error_code_enum
 
     arch_doc = (REPO_ROOT / "docs" / "architecture" / "数据分析后台后端技术架构方案.md").read_text(encoding="utf-8")
     assert (

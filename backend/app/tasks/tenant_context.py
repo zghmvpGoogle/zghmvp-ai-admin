@@ -11,6 +11,7 @@ from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -69,10 +70,11 @@ def resolve_controlled_failure_reason(exc: BaseException, *, will_retry: bool) -
 
 @dataclass(frozen=True)
 class TaskRuntimeContext:
-    """worker 进程内共享的平台库会话工厂与租户连接池上下文。"""
+    """worker 进程内共享的平台库会话工厂、租户连接池与文件存储根目录上下文。"""
 
     platform_session_factory: async_sessionmaker[AsyncSession]
     engine_pool: TenantEnginePool | None = None
+    file_storage_root: Path | None = None
 
 
 _CURRENT_TASK_RUNTIME: ContextVar[TaskRuntimeContext | None] = ContextVar(

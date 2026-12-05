@@ -5739,6 +5739,362 @@
         "x-permission": "user:employee:update_status"
       }
     },
+    "/api/v1/tenant/users/exports": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "发起受限员工正式导出（同步返回 201，异步发件箱排队返回 202）",
+        "operationId": "createEmployeeExport",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEmployeeExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportJobResponse"
+                },
+                "example": {
+                  "export_id": "00000000-0000-4000-8000-000000000601",
+                  "scope": "all_filtered",
+                  "status": "ready",
+                  "row_count": 1,
+                  "file_name": "员工列表_20261205_100005.xlsx",
+                  "created_at": "2026-12-04T09:30:00Z",
+                  "finished_at": "2026-12-05T10:00:05Z",
+                  "expires_at": "2026-12-12T10:00:05Z",
+                  "error_message": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "EXPORT_ROW_LIMIT_EXCEEDED",
+                  "message": "符合条件的记录共 120000 行，超过单次导出上限 100000 行，请缩小筛选条件后重试",
+                  "detail": {
+                    "row_count": 120000,
+                    "limit": 100000
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "异步导出任务已入队（超过同步阈值但未超异步硬上限）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportJobResponse"
+                },
+                "example": {
+                  "export_id": "00000000-0000-4000-8000-000000000601",
+                  "scope": "all_filtered",
+                  "status": "queued",
+                  "row_count": 2500,
+                  "file_name": null,
+                  "created_at": "2026-12-04T09:30:00Z",
+                  "finished_at": null,
+                  "expires_at": null,
+                  "error_message": null
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "user:employee:export"
+      }
+    },
+    "/api/v1/tenant/users/exports/{export_id}": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "查询本人发起的员工导出任务状态",
+        "operationId": "getEmployeeExport",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "export_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Export Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportJobResponse"
+                },
+                "example": {
+                  "export_id": "00000000-0000-4000-8000-000000000601",
+                  "scope": "all_filtered",
+                  "status": "ready",
+                  "row_count": 1,
+                  "file_name": "员工列表_20261205_100005.xlsx",
+                  "created_at": "2026-12-04T09:30:00Z",
+                  "finished_at": "2026-12-05T10:00:05Z",
+                  "expires_at": "2026-12-12T10:00:05Z",
+                  "error_message": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "导出任务不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "user:employee:export"
+      }
+    },
+    "/api/v1/tenant/users/exports/{export_id}/file": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "逐行对称复核当前授权并下载员工导出 .xlsx 文件",
+        "operationId": "downloadEmployeeExport",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "export_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Export Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "带水印的员工导出 .xlsx 二进制文件流",
+            "headers": {
+              "Content-Disposition": {
+                "description": "RFC 5987 中文附件下载头",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                },
+                "example": "UEsDBBQAAAAIAAAAIQAAAAAAAAAAAAAAAAAJAAAAdGVzdC54bHN4UEsFBgAAAAABAAEAOwAAADcAAAAAAA=="
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "导出任务不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "EXPORT_STALE",
+                  "message": "您的访问或导出权限已变化，旧导出文件不可下载，请按当前权限重新生成",
+                  "detail": {
+                    "reason": "authorization_changed"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "user:employee:export"
+      }
+    },
     "/api/v1/tenant/roles": {
       "get": {
         "tags": [
@@ -7001,6 +7357,25 @@
         "title": "CreateDepartmentRequest",
         "description": "新增子部门请求体。"
       },
+      "CreateEmployeeExportRequest": {
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/ExportScope",
+            "description": "导出范围：current_page（当前页中同时具导出权的行）或 all_filtered（当前筛选全部同时具导出权的行）"
+          },
+          "query": {
+            "$ref": "#/components/schemas/ListEmployeesQuery",
+            "description": "与 listEmployees 完全相同的筛选、排序、page 与 page_size 参数"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scope"
+        ],
+        "title": "CreateEmployeeExportRequest",
+        "description": "发起受限员工正式导出请求体（筛选与排序参数与员工列表完全同源）。"
+      },
       "CreateEmployeeRequest": {
         "properties": {
           "account": {
@@ -8130,7 +8505,10 @@
           "OBJECT_IN_USE",
           "LAST_TENANT_ADMIN",
           "TENANT_STATE_CONFLICT",
+          "EXPORT_NOT_READY",
+          "EXPORT_STALE",
           "VALIDATION_FAILED",
+          "EXPORT_ROW_LIMIT_EXCEEDED",
           "RATE_LIMITED",
           "INTERNAL_ERROR"
         ],
@@ -8217,6 +8595,123 @@
         "title": "ExistingInitialAdminInput",
         "description": "初始租户管理员入参：选择已有平台账号模式。"
       },
+      "ExportJobResponse": {
+        "properties": {
+          "export_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Export Id",
+            "description": "导出任务编号"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ExportScope",
+            "description": "导出范围：current_page（当前页）或 all_filtered（当前筛选全部）"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExportJobStatus",
+            "description": "任务状态：queued / running / ready / empty / failed"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count",
+            "description": "符合导出资格的数据行数"
+          },
+          "file_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Name",
+            "description": "下载展示中文文件名（如 员工列表_20261205.xlsx）"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "导出发起时间（UTC）"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At",
+            "description": "导出完成或失败时间（UTC）"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "导出文件到期失效时间（UTC）"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message",
+            "description": "失败中文原因（不含内部文件路径）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "export_id",
+          "scope",
+          "status",
+          "created_at"
+        ],
+        "title": "ExportJobResponse",
+        "description": "正式导出任务状态响应模型（供创建导出、轮询进度共用）。"
+      },
+      "ExportJobStatus": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "ready",
+          "empty",
+          "failed"
+        ],
+        "title": "ExportJobStatus",
+        "description": "导出任务状态。"
+      },
+      "ExportScope": {
+        "type": "string",
+        "enum": [
+          "current_page",
+          "all_filtered"
+        ],
+        "title": "ExportScope",
+        "description": "正式导出范围。"
+      },
       "FieldPolicyLevel": {
         "type": "string",
         "enum": [
@@ -8296,6 +8791,90 @@
         }
       },
       "JsonValue": {},
+      "ListEmployeesQuery": {
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "页码（从 1 开始）",
+            "default": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "每页条数（默认 20，超过系统配置上限时按上限截断）",
+            "default": 20
+          },
+          "sort": {
+            "$ref": "#/components/schemas/EmployeeSortField",
+            "description": "排序字段（默认按工号升序）",
+            "default": "employee_no"
+          },
+          "keyword": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyword",
+            "description": "搜索关键字（去除首尾空白后 2–64 个字符，匹配工号、姓名、用户名与邮箱，绝不匹配手机号）"
+          },
+          "department_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Id",
+            "description": "按主部门筛选的部门编号（与当前主体可读数据范围求交集）"
+          },
+          "include_descendants": {
+            "type": "boolean",
+            "title": "Include Descendants",
+            "description": "按主部门筛选时是否包含全部下级部门（默认包含）",
+            "default": true
+          },
+          "member_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TenantMembershipStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "按本租户成员状态筛选：active（正常）或 disabled（已停用）"
+          },
+          "role_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Id",
+            "description": "按已分配角色编号筛选"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ListEmployeesQuery",
+        "description": "受限员工列表查询参数（未声明参数一律按 422 VALIDATION_FAILED 拒绝）。"
+      },
       "LoginNextStep": {
         "type": "string",
         "enum": [

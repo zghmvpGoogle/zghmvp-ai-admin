@@ -32,7 +32,7 @@ from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, Pla
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.modules.platform import service as platform_service
-from tests.conftest import temporary_platform_database
+from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
 
 _INITIAL_PWD_RE = re.compile(r"初始密码（仅显示一次，首次登录必须修改）：(\S+)")
 _TEMP_PWD_RE = re.compile(r"临时密码（仅显示一次，下次登录必须修改）：(\S+)")
@@ -47,6 +47,7 @@ def _make_settings(db_url: str) -> Settings:
         platform_database_url=SecretStr(db_url),
         token_signing_key=SecretStr(secrets.token_hex(32)),
         app_env=AppEnv.TEST,
+        file_storage_root=TEST_STORAGE_ROOT,
     )
 
 

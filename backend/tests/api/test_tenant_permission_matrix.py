@@ -44,7 +44,7 @@ from app.tenancy import (
     open_tenant_session,
     tenant_database_name,
 )
-from tests.conftest import temporary_platform_database
+from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
 
 _PATH_PARAM_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
 _SAMPLE_UUID = "00000000-0000-4000-8000-000000000099"
@@ -344,6 +344,7 @@ def test_inv7_tenant_permission_matrix_covers_all_6_cases_positive_control_and_p
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
             app_env=AppEnv.TEST,
+            file_storage_root=TEST_STORAGE_ROOT,
         )
         probe_app = create_app(settings=settings)
         _mount_tenant_matrix_probe_routes(probe_app)

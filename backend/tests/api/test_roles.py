@@ -46,7 +46,7 @@ from app.db.tenant.rbac import (
 from app.main import create_app
 from app.modules.roles.schemas import CreateDenyRuleInput
 from app.tenancy import TenantEnginePool, dispose_all_tenant_engines, open_tenant_session
-from tests.conftest import temporary_platform_database
+from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
 from tests.fixtures.permission_matrix_sample import (
     GOLDEN_ACCOUNT_PASSWORD,
     GoldenSample,
@@ -147,6 +147,7 @@ def test_golden_assignment_revoke_same_and_cross_process_and_deny_rule_lifecycle
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(signing_key),
             app_env=AppEnv.TEST,
+            file_storage_root=TEST_STORAGE_ROOT,
         )
         app_a = create_app(settings=settings)
         app_b = create_app(settings=settings)
@@ -389,6 +390,7 @@ def test_roles_crud_catalogs_scope_and_field_updates_validations_guards_and_audi
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
             app_env=AppEnv.TEST,
+            file_storage_root=TEST_STORAGE_ROOT,
         )
         app = create_app(settings=settings)
         tenant_a = sample.tenants["A"]

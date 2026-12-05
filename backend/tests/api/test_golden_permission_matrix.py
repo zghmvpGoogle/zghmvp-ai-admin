@@ -30,7 +30,7 @@ from app.core.settings import AppEnv, Settings
 from app.db.tenant.employees import Employee
 from app.main import create_app
 from app.tenancy import dispose_all_tenant_engines
-from tests.conftest import temporary_platform_database
+from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
 from tests.fixtures.permission_matrix_sample import (
     DELEGATION_CASES,
     EXPECTED_EXPORT_ELIGIBLE,
@@ -144,6 +144,7 @@ def golden_env(platform_admin_url: str) -> Iterator[_GoldenEnv]:
             platform_database_url=SecretStr(p_url),
             token_signing_key=SecretStr(secrets.token_hex(32)),
             app_env=AppEnv.TEST,
+            file_storage_root=TEST_STORAGE_ROOT,
         )
         probe_app = create_app(settings=settings)
         _mount_golden_probe_router(probe_app)

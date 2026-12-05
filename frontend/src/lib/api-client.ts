@@ -275,7 +275,8 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
       const { signal, cleanup } = combineAbortSignals(baseInit.signal, sessionAbortSignal)
 
       let response: Response
-      let rawText: string
+      let rawText = ''
+      let binaryBlob: Blob | null = null
       try {
         response = await fetchFn(requestUrl, {
           ...baseInit,
@@ -284,7 +285,16 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
           credentials: baseInit.credentials ?? 'include',
           signal,
         })
-        rawText = await response.text()
+        if (response.ok) {
+          const previewContract = matchOperationContract(contracts, method, requestUrl.pathname)
+          if (previewContract?.statuses[response.status] === 'binary') {
+            binaryBlob = await response.blob()
+          } else {
+            rawText = await response.text()
+          }
+        } else {
+          rawText = await response.text()
+        }
       } catch (error) {
         if (requestSessionVersion !== null && runtime && runtime.getSessionVersion() !== requestSessionVersion) {
           throw new StaleSessionResponseError(requestSessionVersion, runtime.getSessionVersion())
@@ -323,6 +333,10 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
             )
           }
           return { data: undefined, status: response.status, headers: response.headers } as T
+        }
+
+        if (expected === 'binary') {
+          return { data: binaryBlob ?? new Blob(), status: response.status, headers: response.headers } as T
         }
 
         let data: unknown

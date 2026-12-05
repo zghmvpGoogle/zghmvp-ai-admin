@@ -1,8 +1,9 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { createWriteStream, mkdirSync, readFileSync, type WriteStream } from 'node:fs'
+import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, type WriteStream } from 'node:fs'
 import { createServer } from 'node:net'
-import { dirname, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath } from 'node:url'
 
@@ -617,6 +618,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
   let stopPromise: Promise<void> | null = null
   let databaseDropped = false
   let syncCleanupRunning = false
+  const storageDir = mkdtempSync(join(tmpdir(), `zghmvp-e2e-storage-${runId}-`))
 
   const runHelperCommand = (
     command: string,
@@ -821,6 +823,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
           databaseDropped = true
         }
       }
+      rmSync(storageDir, { recursive: true, force: true })
       if (survivorErrors.length > 0) {
         const summary = survivorErrors.map((err) => err.message).join('；')
         writeHarnessLog(`紧急清理发现未退出的残留进程组：${summary}`)
@@ -895,6 +898,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       } catch (error) {
         errors.push(error instanceof Error ? error : new Error(String(error)))
       }
+      rmSync(storageDir, { recursive: true, force: true })
 
       if (
         !checkGroupAlive(createDbPgid) &&
@@ -970,6 +974,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       PLATFORM_DATABASE_URL: platformDatabaseUrl,
       TOKEN_SIGNING_KEY: tokenSigningKey,
       APP_ENV: 'test',
+      FILE_STORAGE_ROOT: storageDir,
     }
 
     const backendPort = await allocateFreePort('127.0.0.1')
