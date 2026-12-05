@@ -26,6 +26,7 @@ from app.auth.permissions import (
     list_permission_codes,
     resolve_platform_subject,
 )
+from app.auth.policy_cache import GrantsCache
 from app.auth.sessions import (
     LOGOUT_REVOKED_REASON,
     MEMBERSHIP_DISABLED_REVOKED_REASON,
@@ -788,6 +789,7 @@ async def get_current_session_info(
     auth_session: AuthenticatedSession,
     *,
     clock: UtcClock = utc_now,
+    policy_cache: GrantsCache | None = None,
 ) -> CurrentSessionResponse:
     """返回当前会话元数据、账号信息、租户与员工信息、是否可进入平台管理以及可见菜单与权限码。"""
     row = (
@@ -899,7 +901,7 @@ async def get_current_session_info(
                 tenant_id=tenant.id,
                 employee_id=employee.id,
                 plan_permissions=plan_permissions,
-                cache=None,
+                cache=policy_cache,
             )
 
         if employee.employee_no is None:

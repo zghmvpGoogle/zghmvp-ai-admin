@@ -21,6 +21,7 @@ from app.auth.permissions import (
     is_available_platform_admin,
     resolve_platform_subject,
 )
+from app.auth.policy_runtime import PolicyRuntime, get_policy_runtime
 from app.auth.routes import PASSWORD_CHANGE_ALLOWED_OPERATIONS, RouteCategory, parse_route_policy
 from app.core.errors import AppError, ErrorCode
 from app.core.request_id import get_request_id
@@ -93,6 +94,10 @@ def _get_platform_session_factory(request: Request) -> async_sessionmaker[AsyncS
     if factory is None:
         raise RuntimeError("平台库会话工厂未初始化，请先启动应用生命周期")
     return factory
+
+
+def _get_policy_runtime(request: Request) -> PolicyRuntime:
+    return get_policy_runtime(request)
 
 
 type UtcClock = Callable[[], datetime]
@@ -373,12 +378,13 @@ async def enforce_route_policy(
                         "当前账号在该租户中缺少员工资料",
                         detail={"reason": TenantUnavailableReason.PROFILE_MISSING.value},
                     )
+                policy_runtime = _get_policy_runtime(request)
                 grants = await load_tenant_grants(
                     tenant_session,
                     tenant_id=tenant.id,
                     employee_id=employee.id,
                     plan_permissions=plan_permissions,
-                    cache=None,
+                    cache=policy_runtime.cache,
                 )
 
             if not grants.has_permission_anywhere(policy.permission):

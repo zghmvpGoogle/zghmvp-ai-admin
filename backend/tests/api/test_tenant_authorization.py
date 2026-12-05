@@ -11,7 +11,12 @@ from pydantic import SecretStr
 from sqlalchemy import delete, select
 
 import app.modules.tenants.service as tenants_service
-from app.auth import has_permission_anywhere, refresh_tenant_grants
+from app.auth import (
+    PolicyChangePublisher,
+    bump_policy_version,
+    has_permission_anywhere,
+    refresh_tenant_grants,
+)
 from app.auth.guard import TenantContextDep, enforce_route_policy
 from app.auth.permissions import (
     ORG_DEPARTMENT_CREATE,
@@ -162,6 +167,7 @@ def test_inv3_inv6_and_refresh_tenant_grants_end_to_end(platform_admin_url: str)
                     await p_sess.commit()
 
                 async with (
+                    PolicyChangePublisher(platform_engine=engine, cache=None) as publisher,
                     factory() as p_sess,
                     open_tenant_session(tenant_id, platform_session=p_sess, engine_pool=pool) as t_sess,
                 ):
@@ -200,6 +206,7 @@ def test_inv3_inv6_and_refresh_tenant_grants_end_to_end(platform_admin_url: str)
                         )
                     )
                     staff_emp_id = staff_emp.id
+                    await bump_policy_version(t_sess, tenant_id=tenant_id, publisher=publisher)
                     await t_sess.commit()
                     return admin_uname, staff_uname, plan_id, staff_emp_id
             finally:
@@ -321,7 +328,7 @@ def test_inv3_inv6_and_refresh_tenant_grants_end_to_end(platform_admin_url: str)
                     headers={"Authorization": f"Bearer {tok_admin}"},
                 )
                 assert r_write_ref.status_code == 200
-                assert r_write_ref.json()["policy_version"] == 1
+                assert r_write_ref.json()["policy_version"] == 4
 
                 # INV-6：普通成员在单部门域持有 user:employee:read -> 200
                 s_login = staff_client.post(
@@ -351,6 +358,10 @@ def test_inv3_inv6_and_refresh_tenant_grants_end_to_end(platform_admin_url: str)
                     pool = TenantEnginePool()
                     try:
                         async with (
+                            PolicyChangePublisher(
+                                platform_engine=eng,
+                                cache=app.state.policy_runtime.cache,
+                            ) as publisher,
                             fac() as p_s,
                             open_tenant_session(tenant_id, platform_session=p_s, engine_pool=pool) as t_s,
                         ):
@@ -368,6 +379,7 @@ def test_inv3_inv6_and_refresh_tenant_grants_end_to_end(platform_admin_url: str)
                                     created_by_employee_id=sys_emp.id,
                                 )
                             )
+                            await bump_policy_version(t_s, tenant_id=tenant_id, publisher=publisher)
                             await t_s.commit()
                     finally:
                         await pool.dispose_all()
@@ -399,12 +411,17 @@ def test_inv3_inv6_and_refresh_tenant_grants_end_to_end(platform_admin_url: str)
                     pool = TenantEnginePool()
                     try:
                         async with (
+                            PolicyChangePublisher(
+                                platform_engine=eng,
+                                cache=app.state.policy_runtime.cache,
+                            ) as publisher,
                             fac() as p_s,
                             open_tenant_session(tenant_id, platform_session=p_s, engine_pool=pool) as t_s,
                         ):
                             await t_s.execute(
                                 delete(EmployeeDenyRule).where(EmployeeDenyRule.employee_id == staff_emp_id)
                             )
+                            await bump_policy_version(t_s, tenant_id=tenant_id, publisher=publisher)
                             await t_s.commit()
                     finally:
                         await pool.dispose_all()

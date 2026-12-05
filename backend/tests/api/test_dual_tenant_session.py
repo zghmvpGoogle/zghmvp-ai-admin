@@ -30,6 +30,7 @@ from app.auth.guard import (
     get_clock,
 )
 from app.auth.permissions import PermissionDescriptor, PermissionScope
+from app.auth.policy_version import PolicyChangePublisher
 from app.auth.routes import RouteCategory, route_policy
 from app.auth.sessions import CLI_PASSWORD_RESET_REASON, LOGOUT_REVOKED_REASON
 from app.core.deps import PlatformSessionDep, TenantReadSession, TenantWriteSession
@@ -87,12 +88,18 @@ def _sync_catalog_for_dual_tenants(env: _DualTenantEnv) -> None:
         try:
             for tid in (env.tenant_a.tenant_id, env.tenant_b.tenant_id):
                 async with (
+                    PolicyChangePublisher(platform_engine=engine, cache=None) as publisher,
                     factory() as p_sess,
                     open_tenant_provisioning_session(tid, platform_session=p_sess, engine_pool=pool) as t_sess,
                 ):
                     if p_sess.in_transaction():
                         await p_sess.rollback()
-                    await sync_permission_catalog(t_sess, now=now)
+                    await sync_permission_catalog(
+                        t_sess,
+                        now=now,
+                        publisher=publisher,
+                        tenant_id=tid,
+                    )
                     await t_sess.commit()
         finally:
             await pool.dispose_all()

@@ -50,14 +50,24 @@ class LoadedRawGrants:
     raw: EffectiveGrants
 
 
-async def _resolve_snapshot_and_policy_version(tenant_session: AsyncSession) -> int:
+async def inspect_tenant_tx_mode(tenant_session: AsyncSession) -> tuple[str, str]:
+    """查询当前租户库事务的 (transaction_isolation, transaction_read_only) 小写设置值。"""
     tx_state = (
         await tenant_session.execute(
             text("SELECT current_setting('transaction_isolation'), current_setting('transaction_read_only')")
         )
     ).one()
-    isolation = str(tx_state[0]).strip().lower()
-    read_only = str(tx_state[1]).strip().lower()
+    return str(tx_state[0]).strip().lower(), str(tx_state[1]).strip().lower()
+
+
+async def _resolve_snapshot_and_policy_version(
+    tenant_session: AsyncSession,
+    *,
+    verified_tx_mode: tuple[str, str] | None = None,
+) -> int:
+    isolation, read_only = (
+        verified_tx_mode if verified_tx_mode is not None else await inspect_tenant_tx_mode(tenant_session)
+    )
 
     if read_only == "on":
         if isolation not in {"repeatable read", "serializable"}:
@@ -176,9 +186,13 @@ async def load_raw_grants(
     tenant_session: AsyncSession,
     *,
     employee_id: UUID,
+    _verified_tx_mode: tuple[str, str] | None = None,
 ) -> LoadedRawGrants:
     """从当前租户库会话加载单个员工的授权数据并经纯引擎计算未经套餐封顶的有效授权。"""
-    policy_version = await _resolve_snapshot_and_policy_version(tenant_session)
+    policy_version = await _resolve_snapshot_and_policy_version(
+        tenant_session,
+        verified_tx_mode=_verified_tx_mode,
+    )
 
     dept_ids = list((await tenant_session.execute(select(Department.id))).scalars().all())
     closure_pairs = [
@@ -254,5 +268,6 @@ async def load_raw_grants(
 
 __all__ = [
     "LoadedRawGrants",
+    "inspect_tenant_tx_mode",
     "load_raw_grants",
 ]

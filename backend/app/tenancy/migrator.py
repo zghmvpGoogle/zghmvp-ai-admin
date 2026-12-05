@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 from app.auth.catalog_sync import sync_permission_catalog
+from app.auth.policy_version import PolicyChangePublisher
 from app.db.platform import accounts as _platform_accounts  # noqa: F401  # 确保 Tenant 外键目标表已注册
 from app.db.platform import plans as _platform_plans  # noqa: F401  # 确保 Tenant 外键目标表已注册
 from app.db.platform.audit import (
@@ -268,11 +269,13 @@ async def _safe_dispose_tenant_engine(
 async def _sync_permission_catalog_after_migration(
     *,
     tenant_id: UUID,
+    platform_engine: AsyncEngine,
     session_factory: async_sessionmaker[AsyncSession],
     engine_pool: TenantEnginePool | None,
 ) -> None:
     """非开通期逐库迁移 DDL 成功后同步权限目录与内置 tenant_admin 角色。"""
     async with (
+        PolicyChangePublisher(platform_engine=platform_engine, cache=None) as publisher,
         session_factory() as p_sess,
         open_tenant_provisioning_session(
             tenant_id,
@@ -282,7 +285,12 @@ async def _sync_permission_catalog_after_migration(
     ):
         if p_sess.in_transaction():
             await p_sess.rollback()
-        await sync_permission_catalog(tenant_session, now=datetime.now(UTC))
+        await sync_permission_catalog(
+            tenant_session,
+            now=datetime.now(UTC),
+            publisher=publisher,
+            tenant_id=tenant_id,
+        )
         await tenant_session.commit()
 
 
@@ -685,6 +693,7 @@ async def _migrate_tenant_impl(
                     await _await_uninterruptible(
                         _sync_permission_catalog_after_migration(
                             tenant_id=tenant_id,
+                            platform_engine=platform_engine,
                             session_factory=session_factory,
                             engine_pool=engine_pool,
                         ),
@@ -724,6 +733,7 @@ async def _migrate_tenant_impl(
                                     await _await_uninterruptible(
                                         _sync_permission_catalog_after_migration(
                                             tenant_id=tenant_id,
+                                            platform_engine=platform_engine,
                                             session_factory=session_factory,
                                             engine_pool=engine_pool,
                                         ),

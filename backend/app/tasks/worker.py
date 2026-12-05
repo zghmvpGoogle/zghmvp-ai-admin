@@ -13,6 +13,7 @@ import procrastinate
 import procrastinate.worker
 import psycopg
 
+from app.auth.policy_runtime import PolicyRuntime
 from app.core.logging import configure_logging
 from app.core.settings import Settings, SettingsError, load_settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
@@ -304,7 +305,10 @@ async def run_worker_async(
             engine_pool=engine_pool,
         )
         with bind_task_runtime(runtime_ctx):
-            async with proc_app.open_async():
+            async with (
+                PolicyRuntime(platform_engine=platform_engine, engine_pool=engine_pool).running(),
+                proc_app.open_async(),
+            ):
                 worker_task: asyncio.Task[object] = asyncio.create_task(
                     _run_procrastinate_worker(
                         proc_app,

@@ -33,6 +33,7 @@ from app.auth.permissions import (
     PermissionScope,
     list_permission_codes,
 )
+from app.auth.policy_version import PolicyChangePublisher
 from app.core.security import hash_password
 from app.db.platform.accounts import PlatformAccount, PlatformAdmin, PlatformAdminStatus
 from app.db.platform.plans import Plan, PlanStatus
@@ -52,6 +53,7 @@ from app.db.tenant.rbac import (
     EmployeeRoleAssignment,
     PermissionCatalog,
     PermissionCatalogStatus,
+    PolicyVersion,
     Role,
     RoleFieldPolicy,
     RolePermission,
@@ -315,6 +317,13 @@ def test_inv1_provisioning_catalog_sync_tenant_admin_and_idempotent_rerun(platfo
                     assert assigns[0].department_id == root_dept.id
                     assert assigns[0].created_by_employee_id == sys_emp.id
 
+                    pv_initial = await t_sess.get(PolicyVersion, 1)
+                    assert pv_initial is not None
+                    assert pv_initial.version == 3
+
+                    sync_audit = (await t_sess.execute(select(TenantAuditEvent))).scalar_one()
+                    assert sync_audit.detail["policy_version"] == 2
+
                 # 将租户临时置回 PROVISIONING，以更晚时间戳重跑第 3 步、第 5 步及 sync_permission_catalog
                 def _later_clock() -> datetime:
                     return datetime.now(UTC) + timedelta(hours=5)
@@ -346,12 +355,15 @@ def test_inv1_provisioning_catalog_sync_tenant_admin_and_idempotent_rerun(platfo
                     await p_sess.commit()
 
                 async with (
+                    PolicyChangePublisher(platform_engine=engine, cache=None) as publisher,
                     factory() as p_sess,
                     open_tenant_session(tenant_id, platform_session=p_sess, engine_pool=pool) as t_sess,
                 ):
                     rerun_res = await sync_permission_catalog(
                         t_sess,
                         now=datetime.now(UTC) + timedelta(hours=10),
+                        publisher=publisher,
+                        tenant_id=tenant_id,
                     )
                     assert rerun_res.changed is False
                     await t_sess.commit()
@@ -362,6 +374,9 @@ def test_inv1_provisioning_catalog_sync_tenant_admin_and_idempotent_rerun(platfo
                 ):
                     snap_after = await _snapshot_tenant_rbac_tables(t_sess)
                     assert snap_after == snap_before
+                    pv_after = await t_sess.get(PolicyVersion, 1)
+                    assert pv_after is not None
+                    assert pv_after.version == 3
             finally:
                 await pool.dispose_all()
                 await dispose_all_tenant_engines()
@@ -465,10 +480,16 @@ def test_inv2_deprecation_restoration_and_migrator_noop_head_sync(
                 monkeypatch.setattr(auth_permissions, "PERMISSION_CATALOG", without_delete)
 
                 async with (
+                    PolicyChangePublisher(platform_engine=engine, cache=None) as publisher,
                     factory() as p_sess,
                     open_tenant_session(tenant_id, platform_session=p_sess, engine_pool=pool) as t_sess,
                 ):
-                    dep_res = await sync_permission_catalog(t_sess, now=datetime.now(UTC))
+                    dep_res = await sync_permission_catalog(
+                        t_sess,
+                        now=datetime.now(UTC),
+                        publisher=publisher,
+                        tenant_id=tenant_id,
+                    )
                     assert dep_res.deprecated == (ORG_DEPARTMENT_DELETE,)
                     await t_sess.commit()
 

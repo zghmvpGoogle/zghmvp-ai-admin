@@ -17,7 +17,9 @@ from sqlalchemy.sql.elements import ColumnElement, SQLColumnExpression
 
 from app.auth.field_policy import FieldPolicyLevel
 from app.auth.permission_engine import EffectiveGrants, EntityId
-from app.auth.policy_loader import load_raw_grants
+from app.auth.policy_cache import GrantsCache
+from app.auth.policy_loader import inspect_tenant_tx_mode, load_raw_grants
+from app.auth.policy_version import is_policy_version_locked
 from app.core.errors import AppError, ErrorCode
 from app.db.platform.plans import Plan
 from app.db.platform.tenants import Tenant
@@ -126,15 +128,58 @@ async def load_tenant_grants(
     tenant_id: UUID,
     employee_id: UUID,
     plan_permissions: frozenset[str],
-    cache: None = None,
+    cache: GrantsCache | None = None,
     fresh: bool = False,
 ) -> TenantGrants:
-    """加载主体有效授权并按本次请求实时套餐权限码集合封顶（Stage 1 仅支持无缓存直读路径）。"""
-    _ = (tenant_id, cache, fresh)
-    loaded = await load_raw_grants(tenant_session, employee_id=employee_id)
+    """加载主体有效授权并按本次请求实时套餐权限码集合封顶（fresh=True 或读写事务绝不读写缓存）。"""
+    plan_set = frozenset(plan_permissions)
+    verified_tx_mode: tuple[str, str] | None = None
+
+    if (
+        not fresh
+        and cache is not None
+        and tenant_session.in_transaction()
+        and not is_policy_version_locked(tenant_session)
+    ):
+        isolation, read_only = await inspect_tenant_tx_mode(tenant_session)
+        verified_tx_mode = (isolation, read_only)
+        if read_only == "on":
+            if isolation not in {"repeatable read", "serializable"}:
+                raise RuntimeError("授权加载需要一致性快照：只读事务必须为 REPEATABLE READ")
+            known_version, cached_raw, epoch = cache.lookup(tenant_id, employee_id)
+            if cached_raw is not None:
+                return TenantGrants(
+                    raw=cached_raw,
+                    plan_permissions=plan_set,
+                    policy_version=known_version,
+                )
+            loaded = await load_raw_grants(
+                tenant_session,
+                employee_id=employee_id,
+                _verified_tx_mode=verified_tx_mode,
+            )
+            if known_version > 0:
+                cache.store(
+                    tenant_id,
+                    employee_id,
+                    loaded.policy_version,
+                    loaded.raw,
+                    epoch=epoch,
+                )
+            return TenantGrants(
+                raw=loaded.raw,
+                plan_permissions=plan_set,
+                policy_version=loaded.policy_version,
+            )
+
+    loaded = await load_raw_grants(
+        tenant_session,
+        employee_id=employee_id,
+        _verified_tx_mode=verified_tx_mode,
+    )
     return TenantGrants(
         raw=loaded.raw,
-        plan_permissions=frozenset(plan_permissions),
+        plan_permissions=plan_set,
         policy_version=loaded.policy_version,
     )
 

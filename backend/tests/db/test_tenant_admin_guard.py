@@ -474,7 +474,7 @@ def test_inv10_preconditions_multi_domain_assignments_deny_rules_and_loader_snap
                     # 读写事务下调用 load_raw_grants 自动获取 FOR NO KEY UPDATE 并在 commit 后清除锁标记
                     assert is_policy_version_locked(t_sess) is False
                     loaded = await load_raw_grants(t_sess, employee_id=a1_emp_id)
-                    assert loaded.policy_version == 1
+                    assert loaded.policy_version == 3
                     assert is_policy_version_locked(t_sess) is True
                     await t_sess.commit()
                     assert is_policy_version_locked(t_sess) is False

@@ -12,6 +12,7 @@ from app.auth.guard import (
     csrf_and_refresh_cookie_openapi_parameters,
     require_csrf_header,
 )
+from app.auth.policy_runtime import get_policy_runtime
 from app.auth.routes import RouteCategory, route_policy
 from app.core.config_registry import DEFAULT_LOGIN_LOCKOUT_SECONDS
 from app.core.deps import PlatformSessionDep, SettingsDep
@@ -299,7 +300,12 @@ async def get_current_session(
     db_session: PlatformSessionDep,
     clock: ClockDep,
 ) -> CurrentSessionResponse:
-    return await service.get_current_session_info(db_session, auth_session, clock=_request_clock(request, clock))
+    return await service.get_current_session_info(
+        db_session,
+        auth_session,
+        clock=_request_clock(request, clock),
+        policy_cache=get_policy_runtime(request).cache,
+    )
 
 
 @router.get(

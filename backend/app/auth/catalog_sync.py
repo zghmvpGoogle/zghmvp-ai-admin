@@ -20,7 +20,11 @@ from app.auth.permissions import (
     find_permission_descriptor,
     list_permission_codes,
 )
-from app.auth.policy_version import lock_policy_version
+from app.auth.policy_version import (
+    PolicyChangePublisher,
+    bump_policy_version,
+    lock_policy_version,
+)
 from app.auth.tenant_audit import (
     TenantAuditAction,
     TenantAuditActorType,
@@ -71,12 +75,14 @@ async def sync_permission_catalog(
     tenant_session: AsyncSession,
     *,
     now: datetime,
+    publisher: PolicyChangePublisher,
+    tenant_id: UUID,
 ) -> PermissionCatalogSyncResult:
     """在当前租户事务内幂等同步权限目录、内置角色 tenant_admin 及其字段策略与权限集合（由调用方提交事务）。"""
     if now.tzinfo is None:
         raise ValueError("sync_permission_catalog 的时间参数 now 必须包含时区信息")
 
-    current_version = await lock_policy_version(tenant_session)
+    await lock_policy_version(tenant_session)
 
     declared: dict[str, PermissionDescriptor] = {}
     for code in list_permission_codes(scope=PermissionScope.TENANT):
@@ -223,6 +229,11 @@ async def sync_permission_catalog(
         tenant_admin_field_policies_changed=tuple(changed_fields),
     )
     if result.changed:
+        new_version = await bump_policy_version(
+            tenant_session,
+            tenant_id=tenant_id,
+            publisher=publisher,
+        )
         await write_tenant_audit(
             tenant_session,
             action=TenantAuditAction.PERMISSION_CATALOG_SYNCED,
@@ -237,7 +248,7 @@ async def sync_permission_catalog(
                 "metadata_updated_count": len(result.metadata_updated),
                 "tenant_admin_created": result.tenant_admin_created,
                 "tenant_admin_permission_added_count": len(result.tenant_admin_permissions_added),
-                "policy_version": current_version,
+                "policy_version": new_version,
             },
         )
     return result
@@ -248,6 +259,8 @@ async def assign_initial_tenant_admin(
     *,
     employee_id: UUID,
     root_department_id: UUID,
+    publisher: PolicyChangePublisher,
+    tenant_id: UUID,
     created_at: datetime | None = None,
 ) -> bool:
     """为租户初始管理员幂等分配“根部门域 + tenant_admin”（返回是否实际新增了分配行）。"""
@@ -289,7 +302,14 @@ async def assign_initial_tenant_admin(
         .returning(EmployeeRoleAssignment.id)
     )
     inserted_id = (await tenant_session.execute(stmt)).scalar_one_or_none()
-    return inserted_id is not None
+    if inserted_id is not None:
+        await bump_policy_version(
+            tenant_session,
+            tenant_id=tenant_id,
+            publisher=publisher,
+        )
+        return True
+    return False
 
 
 __all__ = [

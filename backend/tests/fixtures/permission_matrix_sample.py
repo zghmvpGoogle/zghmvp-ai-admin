@@ -23,6 +23,7 @@ from app.auth.permissions import (
     PermissionScope,
     list_permission_codes,
 )
+from app.auth.policy_version import PolicyChangePublisher, bump_policy_version
 from app.core.security import hash_password
 from app.db.platform.accounts import PlatformAccount, PlatformAdmin, PlatformAdminStatus
 from app.db.platform.plans import Plan, PlanStatus
@@ -647,7 +648,9 @@ async def build_golden_sample(
                 "王芳": emp_wf.id,
                 "陈静": emp_cj_a.id,
             }
-            await t_sess_a.commit()
+            async with PolicyChangePublisher(platform_engine=engine, cache=None) as publisher:
+                await bump_policy_version(t_sess_a, tenant_id=tid_a, publisher=publisher)
+                await t_sess_a.commit()
 
         # 准备租户 B 部门树、hidden_viewer 角色、R4 记录与陈静员工资料及分配
         async with (
@@ -724,7 +727,9 @@ async def build_golden_sample(
             roles_b = MappingProxyType({"hidden_viewer": role_hidden_b.id})
             records_b = MappingProxyType({"R4": emp_r4.id})
             emp_id_cj_b = emp_cj_b.id
-            await t_sess_b.commit()
+            async with PolicyChangePublisher(platform_engine=engine, cache=None) as publisher:
+                await bump_policy_version(t_sess_b, tenant_id=tid_b, publisher=publisher)
+                await t_sess_b.commit()
 
         tenant_samples = MappingProxyType(
             {

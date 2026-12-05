@@ -50,6 +50,7 @@ from app.auth.permissions import (
     is_available_platform_admin,
     resolve_platform_subject,
 )
+from app.auth.policy_version import PolicyChangePublisher
 from app.auth.sessions import TENANT_DISABLED_REVOKED_REASON
 from app.core.config_registry import PAGE_SIZE_MAX_KEY, get_config_value
 from app.core.errors import AppError, ErrorCode
@@ -1641,10 +1642,12 @@ async def _run_step_initialize_tenant(
     clock: UtcClock,
 ) -> None:
     now = read_clock(clock)
+    platform_engine = _resolve_platform_engine_from_factory(platform_session_factory)
     deferred_cancels: list[asyncio.CancelledError] = []
     unwinding_exc: BaseException | None = None
     try:
         async with (
+            PolicyChangePublisher(platform_engine=platform_engine, cache=None) as publisher,
             platform_session_factory() as p_sess,
             open_tenant_provisioning_session(
                 tenant_id,
@@ -1735,7 +1738,12 @@ async def _run_step_initialize_tenant(
                 )
             )
             await tenant_session.execute(closure_stmt)
-            await sync_permission_catalog(tenant_session, now=now)
+            await sync_permission_catalog(
+                tenant_session,
+                now=now,
+                publisher=publisher,
+                tenant_id=tenant_id,
+            )
             await tenant_session.commit()
     except BaseException as exc:
         unwinding_exc = exc
@@ -1918,10 +1926,12 @@ async def _run_step_membership(
         await p_sess.rollback()
 
     now = read_clock(clock)
+    platform_engine = _resolve_platform_engine_from_factory(platform_session_factory)
     deferred_cancels: list[asyncio.CancelledError] = []
     unwinding_exc: BaseException | None = None
     try:
         async with (
+            PolicyChangePublisher(platform_engine=platform_engine, cache=None) as publisher,
             platform_session_factory() as p_sess,
             open_tenant_provisioning_session(
                 payload.tenant_id,
@@ -1964,6 +1974,8 @@ async def _run_step_membership(
                     tenant_session,
                     employee_id=admin_emp.id,
                     root_department_id=root_dept.id,
+                    publisher=publisher,
+                    tenant_id=payload.tenant_id,
                     created_at=now,
                 )
             except RuntimeError as exc:

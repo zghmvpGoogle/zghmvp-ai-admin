@@ -22,7 +22,18 @@ from app.auth.catalog_sync import (
     assign_initial_tenant_admin,
     sync_permission_catalog,
 )
-from app.auth.policy_version import lock_policy_version
+from app.auth.policy_cache import (
+    GrantsCache,
+    GrantsCacheStats,
+    get_grants_cache_max_entries,
+    get_policy_calibration_interval_seconds,
+)
+from app.auth.policy_version import (
+    AUTH_POLICY_CHANNEL,
+    PolicyChangePublisher,
+    bump_policy_version,
+    lock_policy_version,
+)
 from app.auth.tenant_admins import (
     LAST_TENANT_ADMIN_MESSAGE,
     TENANT_ADMIN_GUARD_LOCK_NAMESPACE,
@@ -40,6 +51,7 @@ from app.auth.tenant_audit import (
 )
 
 __all__ = [
+    "AUTH_POLICY_CHANNEL",
     "LAST_TENANT_ADMIN_MESSAGE",
     "TENANT_ADMIN_GUARD_LOCK_NAMESPACE",
     "TENANT_ADMIN_GUARD_LOCK_TIMEOUT",
@@ -47,7 +59,10 @@ __all__ = [
     "TENANT_ADMIN_ROLE_NAME",
     "TENANT_AUDIT_DETAIL_WHITELIST",
     "AvailableTenantAdmins",
+    "GrantsCache",
+    "GrantsCacheStats",
     "PermissionCatalogSyncResult",
+    "PolicyChangePublisher",
     "TenantAuditAction",
     "TenantAuditDetailValidationError",
     "TenantContext",
@@ -55,9 +70,12 @@ __all__ = [
     "apply_field_policy",
     "assign_initial_tenant_admin",
     "authorize_record",
+    "bump_policy_version",
     "count_available_tenant_admins",
     "ensure_tenant_admin_remains",
     "field_level",
+    "get_grants_cache_max_entries",
+    "get_policy_calibration_interval_seconds",
     "has_permission_anywhere",
     "load_tenant_grants",
     "lock_policy_version",
