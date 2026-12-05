@@ -1026,7 +1026,12 @@ def test_disabled_provisioning_failed_invariants_and_identity_mismatch_blocked(
                         finally:
                             t_eng.dispose()
 
-                        res = await migrate_tenant(tid, platform_engine=platform_engine, alembic_config=extra_cfg)
+                        res = await migrate_tenant(
+                            tid,
+                            platform_engine=platform_engine,
+                            alembic_config=extra_cfg,
+                            allow_provisioning=True,
+                        )
                         assert res.outcome is TenantMigrationOutcome.FAILED
                         assert res.lifecycle_status is expected_lc
                         assert res.migration_status is TenantMigrationStatus.FAILED

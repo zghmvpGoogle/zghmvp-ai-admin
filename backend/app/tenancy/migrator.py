@@ -32,6 +32,7 @@ from app.db.platform.audit import (
 from app.db.platform.session import create_platform_session_factory
 from app.db.platform.tenants import Tenant, TenantLifecycleStatus, TenantMigrationStatus
 from app.tenancy.database import (
+    SafeTenancyError,
     TenantDatabaseIdentityMismatchError,
     TenantMigrationRevisionError,
     extract_pg_sqlstate,
@@ -56,6 +57,10 @@ _ALEMBIC_GLOBAL_EXECUTION_LOCK: Final[threading.Lock] = threading.Lock()
 
 class TenantNotFoundError(LookupError):
     """平台库中未找到目标租户记录。"""
+
+
+class TenantMigrationLifecycleError(SafeTenancyError):
+    """正式维护迁移遇到尚未完成开通（provisioning/failed）的租户时在锁内拒绝执行。"""
 
 
 class _MigrationCancelledBeforeDdlError(Exception):
@@ -348,6 +353,7 @@ async def migrate_tenant(
     actor_description: str | None = None,
     os_user: str | None = None,
     hostname: str | None = None,
+    allow_provisioning: bool = False,
 ) -> TenantMigrationResult:
     """对单个租户执行逐库迁移：取平台库咨询锁、核对库身份、升级到 head、记录版本/状态与审计。
 
@@ -368,6 +374,7 @@ async def migrate_tenant(
         actor_description=actor_description,
         os_user=os_user,
         hostname=hostname,
+        allow_provisioning=allow_provisioning,
         stage_tracker=None,
     )
 
@@ -382,6 +389,7 @@ async def _migrate_tenant_impl(
     actor_description: str | None,
     os_user: str | None,
     hostname: str | None,
+    allow_provisioning: bool,
     stage_tracker: _MigrationStageTracker | None,
 ) -> TenantMigrationResult:
     if not isinstance(tenant_id, UUID):
@@ -586,6 +594,16 @@ async def _migrate_tenant_impl(
                 #    取消保护覆盖 commit 与 session 异步退出边界，一旦 commit 成功立即记录 MIGRATING_COMMITTED
                 async with session_factory() as p_sess:
                     tenant = await _lock_tenant_row(p_sess, tenant_id)
+                    if not allow_provisioning and tenant.lifecycle_status in {
+                        TenantLifecycleStatus.PROVISIONING,
+                        TenantLifecycleStatus.FAILED,
+                    }:
+                        status_label = (
+                            "开通中" if tenant.lifecycle_status is TenantLifecycleStatus.PROVISIONING else "开通失败"
+                        )
+                        raise TenantMigrationLifecycleError(
+                            f"租户处于「{status_label}」状态，尚未完成开通，禁止通过维护迁移执行"
+                        )
                     tenant_code = tenant.code
                     database_name = tenant.database_name
                     previous_revision = tenant.schema_revision
@@ -926,9 +944,19 @@ async def migrate_all_tenants(
                 actor_description=actor_description,
                 os_user=os_user,
                 hostname=hostname,
+                allow_provisioning=False,
                 stage_tracker=stage_tracker,
             )
             results.append(result)
+        except TenantMigrationLifecycleError as exc:
+            skipped.append(
+                SkippedTenantMigration(
+                    tenant_id=row_tenant_id,
+                    tenant_code=row_code,
+                    lifecycle_status=row_lifecycle,
+                    reason=exc.safe_message,
+                )
+            )
         except TenantNotFoundError:
             skipped.append(
                 SkippedTenantMigration(
@@ -1016,6 +1044,7 @@ async def migrate_all_tenants(
 __all__ = [
     "MigrateAllTenantsResult",
     "SkippedTenantMigration",
+    "TenantMigrationLifecycleError",
     "TenantMigrationOutcome",
     "TenantMigrationResult",
     "TenantNotFoundError",

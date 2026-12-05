@@ -16,6 +16,7 @@ from app.tenancy.database import (
 from app.tenancy.migrator import (
     MigrateAllTenantsResult,
     SkippedTenantMigration,
+    TenantMigrationLifecycleError,
     TenantMigrationOutcome,
     TenantMigrationResult,
     TenantNotFoundError,
@@ -90,6 +91,7 @@ __all__ = [
     "TenantDatabaseIdentityMismatchError",
     "TenantDisplayStatus",
     "TenantEnginePool",
+    "TenantMigrationLifecycleError",
     "TenantMigrationOutcome",
     "TenantMigrationResult",
     "TenantMigrationRevisionError",

@@ -10,20 +10,21 @@ import json
 import logging
 import secrets
 import shutil
-from collections.abc import Awaitable, Callable, Coroutine, Generator
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Generator, Mapping
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import jwt
+import procrastinate.worker
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import create_engine, delete, select, text
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.pool import NullPool
 
@@ -33,8 +34,14 @@ from app.cli import main as cli_main
 from app.core.errors import AppError, ErrorCode
 from app.core.settings import AppEnv, Settings
 from app.core.tokens import ACCESS_TOKEN_ALGORITHM
-from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdminStatus
-from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, PlatformAuditLog
+from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin, PlatformAdminStatus
+from app.db.platform.audit import (
+    AuditAction,
+    AuditActorType,
+    AuditDetailScalar,
+    AuditOutcome,
+    PlatformAuditLog,
+)
 from app.db.platform.auth_sessions import ServerSession
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.platform.tenants import (
@@ -57,9 +64,14 @@ from app.tasks.outbox_relay import relay_tenant_outbox
 from app.tasks.registry import DEFAULT_QUEUE, DEFAULT_TASK_REGISTRY
 from app.tasks.tenant_context import TaskRuntimeContext, bind_task_runtime
 from app.tenancy import (
+    CreateTenantDatabaseOutcome,
     TenantEnginePool,
+    TenantMigrationLifecycleError,
+    create_tenant_database,
     dispose_all_tenant_engines,
     get_tenant_schema_head,
+    migrate_tenant,
+    open_tenant_provisioning_session,
     open_tenant_session,
     tenant_database_name,
     tenant_identity_marker,
@@ -694,29 +706,28 @@ def test_every_step_failure_and_retry_resume_preserves_succeeded_attempts(
                 finally:
                     conflict_eng.dispose()
             elif fail_step == 3:
-                orig_step3 = tenants_service._run_step_initialize_tenant
+                # B6：待第 3 步真实提交 tenant_meta 与 system 员工到租户库后，令平台侧成功落库失败一次
+                orig_commit_succeeded = tenants_service._commit_step_succeeded
                 injected = {"tripped": False}
 
-                async def _fail_once_step3(
-                    *,
+                async def _fail_once_step3_commit(
                     platform_session_factory: async_sessionmaker[AsyncSession],
-                    tenant_id: UUID,
-                    tenant_code: str,
-                    engine_pool: TenantEnginePool | None,
+                    *,
+                    payload: TenantProvisionPayload,
+                    step_number: int,
                     clock: UtcClock,
-                ) -> None:
-                    if not injected["tripped"]:
+                ) -> bool:
+                    if step_number == 3 and not injected["tripped"]:
                         injected["tripped"] = True
-                        raise RuntimeError(f"raw crash with {leaked_probe}")
-                    await orig_step3(
-                        platform_session_factory=platform_session_factory,
-                        tenant_id=tenant_id,
-                        tenant_code=tenant_code,
-                        engine_pool=engine_pool,
+                        raise RuntimeError(f"platform step3 commit crash with {leaked_probe}")
+                    return await orig_commit_succeeded(
+                        platform_session_factory,
+                        payload=payload,
+                        step_number=step_number,
                         clock=clock,
                     )
 
-                monkeypatch.setattr(tenants_service, "_run_step_initialize_tenant", _fail_once_step3)
+                monkeypatch.setattr(tenants_service, "_commit_step_succeeded", _fail_once_step3_commit)
             elif fail_step == 4:
                 # 预占用户名 -> 第 4 步真实撞名失败且保留 pending_admin_*
                 async def _occupy_username(session: AsyncSession) -> UUID:
@@ -732,47 +743,65 @@ def test_every_step_failure_and_retry_resume_preserves_succeeded_attempts(
 
                 conflict_account_id = _run_db(platform_db_url, _occupy_username)
             elif fail_step == 5:
-                orig_step5 = tenants_service._run_step_membership
+                # B6：待第 5 步真实提交租户库 member 员工与平台库 tenant_memberships 后，令步骤成功落库失败一次
+                orig_commit_succeeded = tenants_service._commit_step_succeeded
                 injected = {"tripped": False}
 
-                async def _fail_once_step5(
-                    *,
+                async def _fail_once_step5_commit(
                     platform_session_factory: async_sessionmaker[AsyncSession],
+                    *,
                     payload: TenantProvisionPayload,
-                    engine_pool: TenantEnginePool | None,
+                    step_number: int,
                     clock: UtcClock,
                 ) -> bool:
-                    if not injected["tripped"]:
+                    if step_number == 5 and not injected["tripped"]:
                         injected["tripped"] = True
-                        raise RuntimeError(f"membership failure {leaked_probe}")
-                    return await orig_step5(
-                        platform_session_factory=platform_session_factory,
+                        raise RuntimeError(f"platform step5 commit failure {leaked_probe}")
+                    return await orig_commit_succeeded(
+                        platform_session_factory,
                         payload=payload,
-                        engine_pool=engine_pool,
+                        step_number=step_number,
                         clock=clock,
                     )
 
-                monkeypatch.setattr(tenants_service, "_run_step_membership", _fail_once_step5)
+                monkeypatch.setattr(tenants_service, "_commit_step_succeeded", _fail_once_step5_commit)
             elif fail_step == 6:
-                orig_step6 = tenants_service._run_step_mark_ready
+                # B6：在第 6 步平台完成事务内（写入 tenant.provisioned 审计时）注入真实失败一次，验证事务回滚与续跑
+                orig_record_audit = tenants_service.record_platform_audit
                 injected = {"tripped": False}
 
-                async def _fail_once_step6(
+                async def _fail_once_step6_audit(
+                    session: AsyncSession,
                     *,
-                    platform_session_factory: async_sessionmaker[AsyncSession],
-                    payload: TenantProvisionPayload,
-                    clock: UtcClock,
-                ) -> bool:
-                    if not injected["tripped"]:
+                    actor_type: AuditActorType,
+                    action: AuditAction,
+                    target_type: str,
+                    outcome: AuditOutcome,
+                    actor_account_id: UUID | None = None,
+                    actor_description: str | None = None,
+                    target_id: UUID | str | None = None,
+                    denied_reason: str | None = None,
+                    reason: str | None = None,
+                    detail: Mapping[str, AuditDetailScalar] | None = None,
+                ) -> PlatformAuditLog:
+                    if action is AuditAction.TENANT_PROVISIONED and not injected["tripped"]:
                         injected["tripped"] = True
-                        raise RuntimeError(f"mark_ready failure {leaked_probe}")
-                    return await orig_step6(
-                        platform_session_factory=platform_session_factory,
-                        payload=payload,
-                        clock=clock,
+                        raise RuntimeError(f"mark_ready audit commit failure {leaked_probe}")
+                    return await orig_record_audit(
+                        session,
+                        actor_type=actor_type,
+                        action=action,
+                        target_type=target_type,
+                        outcome=outcome,
+                        actor_account_id=actor_account_id,
+                        actor_description=actor_description,
+                        target_id=target_id,
+                        denied_reason=denied_reason,
+                        reason=reason,
+                        detail=detail,
                     )
 
-                monkeypatch.setattr(tenants_service, "_run_step_mark_ready", _fail_once_step6)
+                monkeypatch.setattr(tenants_service, "record_platform_audit", _fail_once_step6_audit)
 
             # 第 1 次执行：在 fail_step 失败，租户变为 failed
             _run_real_procrastinate_worker(platform_db_url)
@@ -801,8 +830,57 @@ def test_every_step_failure_and_retry_resume_preserves_succeeded_attempts(
                 assert prov_after_fail["steps"][0]["error_message"] == "数据库已存在且不属于该租户"
             elif fail_step == 2:
                 assert "42P07" in (prov_after_fail["steps"][1]["error_message"] or "")
+            elif fail_step == 3:
+                # B6：第 3 步失败前 tenant_meta 与 system 员工已落租户库，确保续跑走 ON CONFLICT DO NOTHING
+                async def _assert_step3_half_written(session: AsyncSession) -> None:
+                    async with open_tenant_provisioning_session(tenant_id, platform_session=session) as t_sess:
+                        assert len((await t_sess.execute(select(TenantMeta))).scalars().all()) == 1
+                        emps = (await t_sess.execute(select(Employee))).scalars().all()
+                        assert len(emps) == 1
+                        assert emps[0].employee_type == EmployeeType.SYSTEM.value
+
+                _run_db(platform_db_url, _assert_step3_half_written)
+                _run_async(dispose_all_tenant_engines())
             elif fail_step == 4:
                 assert "用户名已被其他账号占用" in (prov_after_fail["steps"][3]["error_message"] or "")
+            elif fail_step == 5:
+                # B6：第 5 步失败前 member 员工与平台成员关系已落库，确保续跑走双侧 ON CONFLICT DO NOTHING
+                async def _assert_step5_half_written(session: AsyncSession) -> None:
+                    mems = (
+                        (await session.execute(select(TenantMembership).where(TenantMembership.tenant_id == tenant_id)))
+                        .scalars()
+                        .all()
+                    )
+                    assert len(mems) == 1
+                    async with open_tenant_provisioning_session(tenant_id, platform_session=session) as t_sess:
+                        emps = (await t_sess.execute(select(Employee))).scalars().all()
+                        assert len(emps) == 2
+                        assert sum(1 for e in emps if e.employee_type == EmployeeType.MEMBER.value) == 1
+
+                _run_db(platform_db_url, _assert_step5_half_written)
+                _run_async(dispose_all_tenant_engines())
+            elif fail_step == 6:
+                # B6 断言：第 6 步审计落库失败整笔回滚，未产生 tenant.provisioned 审计且未置 ready
+                async def _assert_step6_rolled_back(session: AsyncSession) -> None:
+                    tenant_row = await session.get(Tenant, tenant_id)
+                    assert tenant_row is not None
+                    assert tenant_row.lifecycle_status is TenantLifecycleStatus.FAILED
+                    assert tenant_row.ready_at is None
+                    prov_audits = (
+                        (
+                            await session.execute(
+                                select(PlatformAuditLog).where(
+                                    PlatformAuditLog.target_id == str(tenant_id),
+                                    PlatformAuditLog.action == AuditAction.TENANT_PROVISIONED.value,
+                                )
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    assert prov_audits == []
+
+                _run_db(platform_db_url, _assert_step6_rolled_back)
 
             # 验证写入了 tenant.provisioning_step_failed 审计
             async def _check_failed_audit(session: AsyncSession) -> None:
@@ -1581,3 +1659,888 @@ def test_hard_acceptance_real_provisioned_dual_tenant_fault_isolation_and_resume
                 platform_db_url,
                 forbidden_secrets=[*forbidden, str(pw_a), str(pw_b)],
             )
+
+
+def test_b1_abandon_fences_before_drop_prevents_db_less_ready_and_recovers_idempotently(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """【B1 回归】第 5 步后窗口 abandon 删库后阶段 3 失败：旧 worker 绝不置 ready，重试 abandon 幂等清理并保号。"""
+    with (
+        temporary_platform_database(platform_admin_url) as (_plat_db, platform_db_url),
+        _cleanup_tenant_databases(platform_admin_url) as tracked_dbs,
+    ):
+        settings = _make_settings(platform_db_url)
+        with TestClient(create_app(settings=settings), base_url="https://testserver") as client:
+            operator, token = _login_and_enter_platform(client, platform_db_url, "b1_op")
+            auth_op = _authenticated_session_from_token(platform_db_url, token, settings)
+            plan = _create_plan_via_api(client, token, name="B1测试套餐")
+
+            code = _random_code("b1ab")
+            db_name = tenant_database_name(code)
+            tracked_dbs.append(db_name)
+            new_username = f"b1adm_{uuid4().hex[:8]}"
+
+            r_create = client.post(
+                "/api/v1/platform/tenants",
+                json={
+                    "code": code,
+                    "name": "B1删库围栏租户",
+                    "plan_id": plan["plan_id"],
+                    "initial_admin": {
+                        "mode": "new",
+                        "username": new_username,
+                        "display_name": "B1管理员",
+                        "email": f"{new_username}@example.com",
+                    },
+                },
+                headers=_auth_headers(token),
+            )
+            assert r_create.status_code == 202
+            tenant_id = UUID(r_create.json()["tenant"]["tenant_id"])
+            original_attempt_id = UUID(r_create.json()["provisioning"]["task_id"])
+
+            async def _exercise_b1_race() -> UUID:
+                engine = create_platform_engine(platform_db_url)
+                factory = create_platform_session_factory(engine)
+                pool = TenantEnginePool()
+
+                entered_step6_wait = asyncio.Event()
+                resume_worker_step6 = asyncio.Event()
+                orig_hold_lock = tenants_service._hold_provisioning_advisory_lock
+                step_calls = {"count": 0}
+
+                @asynccontextmanager
+                async def _pausing_hold_lock(platform_url: URL, tid: UUID) -> AsyncGenerator[None]:
+                    step_calls["count"] += 1
+                    # 第 5 步已提交并释放锁，进入第 6 步取锁前的真实步间窗口暂停原 worker
+                    if step_calls["count"] == 6:
+                        entered_step6_wait.set()
+                        await resume_worker_step6.wait()
+                    async with orig_hold_lock(platform_url, tid):
+                        yield
+
+                orig_finalize = tenants_service._finalize_abandon_platform_cleanup
+                fail_phase3 = {"trip": True}
+
+                async def _failing_finalize(
+                    session: AsyncSession,
+                    *,
+                    auth_session: AuthenticatedSession,
+                    tenant_id: UUID,
+                    tenant_code: str,
+                    database_name: str,
+                    database_dropped: bool,
+                    original_attempt_id: UUID,
+                    original_lifecycle: TenantLifecycleStatus,
+                ) -> None:
+                    if fail_phase3["trip"]:
+                        fail_phase3["trip"] = False
+                        raise RuntimeError("simulated phase 3 cleanup disconnect after DROP DATABASE")
+                    await orig_finalize(
+                        session,
+                        auth_session=auth_session,
+                        tenant_id=tenant_id,
+                        tenant_code=tenant_code,
+                        database_name=database_name,
+                        database_dropped=database_dropped,
+                        original_attempt_id=original_attempt_id,
+                        original_lifecycle=original_lifecycle,
+                    )
+
+                try:
+                    with monkeypatch.context() as mp:
+                        mp.setattr(tenants_service, "_hold_provisioning_advisory_lock", _pausing_hold_lock)
+                        mp.setattr(tenants_service, "_finalize_abandon_platform_cleanup", _failing_finalize)
+
+                        worker_task = asyncio.create_task(
+                            tenants_service.execute_tenant_provisioning(
+                                payload=TenantProvisionPayload(
+                                    tenant_id=tenant_id,
+                                    attempt_id=original_attempt_id,
+                                    initiated_by_account_id=operator.account_id,
+                                ),
+                                platform_session_factory=factory,
+                                engine_pool=pool,
+                            )
+                        )
+                        await asyncio.wait_for(entered_step6_wait.wait(), timeout=20.0)
+                        assert _database_exists(platform_admin_url, db_name)
+
+                        async with factory() as inspect_sess:
+                            t_mid = await inspect_sess.get(Tenant, tenant_id)
+                            assert t_mid is not None
+                            assert t_mid.initial_admin_account_id is not None
+                            created_account_id = t_mid.initial_admin_account_id
+
+                        # 1) 在第 5 步后窗口触发 abandon：阶段 1 围栏提交、阶段 2 物理删库成功、阶段 3 清理失败
+                        with pytest.raises(RuntimeError, match="phase 3 cleanup"):
+                            async with factory() as ab_sess:
+                                await tenants_service.abandon_tenant_provisioning(
+                                    ab_sess,
+                                    auth_op,
+                                    tenant_id=tenant_id,
+                                    engine_pool=pool,
+                                )
+
+                        # 物理库已删，平台记录已围栏失效（failed、换发未派发 attempt_id、全部 6 步重置为 pending）
+                        assert not _database_exists(platform_admin_url, db_name)
+                        async with factory() as fenced_sess:
+                            t_fenced = await fenced_sess.get(Tenant, tenant_id)
+                            assert t_fenced is not None
+                            assert t_fenced.lifecycle_status is TenantLifecycleStatus.FAILED
+                            assert t_fenced.provisioning_attempt_id != original_attempt_id
+                            steps_fenced = (
+                                (
+                                    await fenced_sess.execute(
+                                        select(TenantProvisioningStep)
+                                        .where(TenantProvisioningStep.tenant_id == tenant_id)
+                                        .order_by(TenantProvisioningStep.step_number.asc())
+                                    )
+                                )
+                                .scalars()
+                                .all()
+                            )
+                            assert [s.status.value for s in steps_fenced] == ["pending"] * 6
+
+                        # 2) 放行原 worker 继续第 6 步 -> 命中围栏安静退出，绝不将无库租户置为 ready！
+                        resume_worker_step6.set()
+                        worker_result = await asyncio.wait_for(worker_task, timeout=15.0)
+                        assert worker_result is False
+
+                        async with factory() as after_worker_sess:
+                            t_after = await after_worker_sess.get(Tenant, tenant_id)
+                            assert t_after is not None
+                            assert t_after.lifecycle_status is TenantLifecycleStatus.FAILED
+                            assert t_after.ready_at is None
+
+                    return created_account_id
+                finally:
+                    await pool.dispose_all()
+                    await engine.dispose()
+
+            preserved_account_id = _run_async(_exercise_b1_race())
+
+            # 3) 重试调用 abandonTenantProvisioning -> 幂等完成剩余平台清理并保留新建平台账号
+            r_retry_abandon = client.post(
+                f"/api/v1/platform/tenants/{tenant_id}/provisioning/abandon",
+                headers=_auth_headers(token),
+            )
+            assert r_retry_abandon.status_code == 204
+
+            # 4) 重复 abandon 已清理租户 -> 404 NOT_FOUND
+            r_dup_abandon = client.post(
+                f"/api/v1/platform/tenants/{tenant_id}/provisioning/abandon",
+                headers=_auth_headers(token),
+            )
+            assert r_dup_abandon.status_code == 404
+
+            async def _verify_b1_cleaned(session: AsyncSession) -> None:
+                assert await session.get(Tenant, tenant_id) is None
+                preserved = await session.get(PlatformAccount, preserved_account_id)
+                assert preserved is not None
+                assert preserved.username == new_username
+                abandoned_audits = (
+                    (
+                        await session.execute(
+                            select(PlatformAuditLog).where(
+                                PlatformAuditLog.target_id == str(tenant_id),
+                                PlatformAuditLog.action == AuditAction.TENANT_PROVISIONING_ABANDONED.value,
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                assert len(abandoned_audits) == 1
+
+            _run_db(platform_db_url, _verify_b1_cleaned)
+
+            # 5) 并发 retry 与 abandon（当 abandon 持有开通咨询锁进行删库时，并发 retry 必报 409 TENANT_STATE_CONFLICT）
+            code_c = _random_code("b1conc")
+            db_c = tenant_database_name(code_c)
+            tracked_dbs.append(db_c)
+            r_c = client.post(
+                "/api/v1/platform/tenants",
+                json={
+                    "code": code_c,
+                    "name": "B1并发竞争租户",
+                    "plan_id": plan["plan_id"],
+                    "initial_admin": {"mode": "existing", "account_id": str(operator.account_id)},
+                },
+                headers=_auth_headers(token),
+            )
+            assert r_c.status_code == 202
+            tid_c = UUID(r_c.json()["tenant"]["tenant_id"])
+
+            # 令第 1 步冲突失败转入 failed
+            admin_eng = create_engine(platform_admin_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+            try:
+                with admin_eng.connect() as conn:
+                    conn.execute(text(f'CREATE DATABASE "{db_c}"'))
+            finally:
+                admin_eng.dispose()
+            c_eng = create_engine(make_url(platform_admin_url).set(database=db_c), poolclass=NullPool)
+            try:
+                with c_eng.begin() as conn:
+                    conn.execute(text("CREATE TABLE conflict_tbl (id INT PRIMARY KEY)"))
+            finally:
+                c_eng.dispose()
+            _run_real_procrastinate_worker(platform_db_url)
+            assert (
+                client.get(f"/api/v1/platform/tenants/{tid_c}", headers=_auth_headers(token)).json()["status"]
+                == "failed"
+            )
+
+            # 占用开通咨询锁模拟 abandon Phase 2 删库中，并发调 retry 必被拒 409
+            lock_key_c = tenants_service.tenant_provisioning_lock_key(tid_c)
+            lock_eng = create_engine(platform_db_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+            try:
+                with lock_eng.connect() as lock_conn:
+                    lock_conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": lock_key_c})
+                    try:
+                        r_retry_blocked = client.post(
+                            f"/api/v1/platform/tenants/{tid_c}/provisioning/retry",
+                            headers=_auth_headers(token),
+                        )
+                        assert r_retry_blocked.status_code == 409
+                        assert r_retry_blocked.json()["code"] == ErrorCode.TENANT_STATE_CONFLICT
+                    finally:
+                        lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": lock_key_c})
+            finally:
+                lock_eng.dispose()
+
+
+def test_b2_worker_cancellation_releases_lock_lands_failed_and_never_clobbers_new_attempt(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """【B2 回归】running 后 CancelledError：锁释放、落 failed、取消传播且可续跑，旧批次不覆写新批次。"""
+    with (
+        temporary_platform_database(platform_admin_url) as (_plat_db, platform_db_url),
+        _cleanup_tenant_databases(platform_admin_url) as tracked_dbs,
+    ):
+        settings = _make_settings(platform_db_url)
+        with TestClient(create_app(settings=settings), base_url="https://testserver") as client:
+            operator, token = _login_and_enter_platform(client, platform_db_url, "b2_op")
+            plan = _create_plan_via_api(client, token, name="B2测试套餐")
+
+            code = _random_code("b2can")
+            db_name = tenant_database_name(code)
+            tracked_dbs.append(db_name)
+
+            r_create = client.post(
+                "/api/v1/platform/tenants",
+                json={
+                    "code": code,
+                    "name": "B2取消收口租户",
+                    "plan_id": plan["plan_id"],
+                    "initial_admin": {"mode": "existing", "account_id": str(operator.account_id)},
+                },
+                headers=_auth_headers(token),
+            )
+            assert r_create.status_code == 202
+            tenant_id = UUID(r_create.json()["tenant"]["tenant_id"])
+            old_attempt_id = UUID(r_create.json()["provisioning"]["task_id"])
+
+            # 1) 真实 Procrastinate worker 消费 job_id=1，在第 3 步 running 后取消 worker（模拟故障排空取消）
+            async def _trigger_cancel_in_real_worker_step3() -> None:
+                engine = create_platform_engine(platform_db_url)
+                factory = create_platform_session_factory(engine)
+                pool = TenantEnginePool()
+
+                entered_step3 = asyncio.Event()
+                propagated_cancel = {"seen": False}
+                orig_exec = tenants_service.execute_tenant_provisioning
+
+                async def _observing_exec(
+                    *,
+                    payload: TenantProvisionPayload,
+                    platform_session_factory: async_sessionmaker[AsyncSession],
+                    engine_pool: TenantEnginePool | None = None,
+                    alembic_config: Config | None = None,
+                    clock: UtcClock = tenants_service.utc_now,
+                ) -> bool:
+                    try:
+                        return await orig_exec(
+                            payload=payload,
+                            platform_session_factory=platform_session_factory,
+                            engine_pool=engine_pool,
+                            alembic_config=alembic_config,
+                            clock=clock,
+                        )
+                    except asyncio.CancelledError:
+                        propagated_cancel["seen"] = True
+                        raise
+
+                async def _blocking_step3(
+                    *,
+                    platform_session_factory: async_sessionmaker[AsyncSession],
+                    tenant_id: UUID,
+                    tenant_code: str,
+                    engine_pool: TenantEnginePool | None,
+                    clock: UtcClock,
+                ) -> None:
+                    _ = (platform_session_factory, tenant_id, tenant_code, engine_pool, clock)
+                    entered_step3.set()
+                    await asyncio.Future()
+
+                try:
+                    import_task_modules(TASK_MODULE_PATHS)
+                    proc_app = create_procrastinate_app(platform_db_url, registry=DEFAULT_TASK_REGISTRY)
+                    runtime_ctx = TaskRuntimeContext(platform_session_factory=factory, engine_pool=pool)
+                    with monkeypatch.context() as mp:
+                        mp.setattr(tenants_service, "execute_tenant_provisioning", _observing_exec)
+                        mp.setattr(tenants_service, "_run_step_initialize_tenant", _blocking_step3)
+                        with bind_task_runtime(runtime_ctx):
+                            async with proc_app.open_async():
+                                worker = procrastinate.worker.Worker(
+                                    app=proc_app,
+                                    queues=[DEFAULT_QUEUE],
+                                    concurrency=1,
+                                    wait=False,
+                                    shutdown_graceful_timeout=0.05,
+                                    install_signal_handlers=False,
+                                )
+                                worker_task = asyncio.create_task(worker.run())
+                                await asyncio.wait_for(entered_step3.wait(), timeout=20.0)
+                                # 按 app.tasks.worker 故障排空路径调用 worker.stop()，触发超时强制取消在途作业
+                                worker.stop()
+                                await asyncio.wait_for(worker_task, timeout=20.0)
+
+                    assert propagated_cancel["seen"] is True
+
+                    # 校验 pg_locks 中该租户开通咨询锁已彻底释放（计数 == 0）
+                    lock_key = tenants_service.tenant_provisioning_lock_key(tenant_id)
+                    async with factory() as sess:
+                        lock_count = int(
+                            (
+                                await sess.execute(
+                                    text(
+                                        "SELECT COUNT(*) FROM pg_locks "
+                                        "WHERE locktype = 'advisory' "
+                                        "AND ((classid::bigint << 32) | (objid::bigint & x'ffffffff'::bigint)) = :key"
+                                    ),
+                                    {"key": lock_key},
+                                )
+                            ).scalar_one()
+                        )
+                        assert lock_count == 0
+                finally:
+                    await pool.dispose_all()
+                    await engine.dispose()
+
+            _run_async(_trigger_cancel_in_real_worker_step3())
+
+            # 2) 租户干净落为 failed，第 3 步为 failed，第 1–2 步保持 succeeded (attempts=1)
+            prov_after_cancel = client.get(
+                f"/api/v1/platform/tenants/{tenant_id}/provisioning",
+                headers=_auth_headers(token),
+            ).json()
+            assert prov_after_cancel["status"] == "failed"
+            assert [s["status"] for s in prov_after_cancel["steps"]] == [
+                "succeeded",
+                "succeeded",
+                "failed",
+                "pending",
+                "pending",
+                "pending",
+            ]
+            assert "CancelledError" in (prov_after_cancel["steps"][2]["error_message"] or "")
+
+            # 3) 发起续跑 -> 新批次处于 provisioning；模拟旧批次迟到的失败写回 -> 绝不覆盖新批次！
+            r_retry = client.post(
+                f"/api/v1/platform/tenants/{tenant_id}/provisioning/retry",
+                headers=_auth_headers(token),
+            )
+            assert r_retry.status_code == 202
+            new_attempt_id = r_retry.json()["task_id"]
+            assert new_attempt_id != str(old_attempt_id)
+
+            async def _stale_failure_must_not_clobber() -> bool:
+                engine = create_platform_engine(platform_db_url)
+                factory = create_platform_session_factory(engine)
+                try:
+                    return await tenants_service._persist_provisioning_step_failure(
+                        factory,
+                        payload=TenantProvisionPayload(
+                            tenant_id=tenant_id,
+                            attempt_id=old_attempt_id,
+                            initiated_by_account_id=operator.account_id,
+                        ),
+                        step_number=3,
+                        step_key=tenants_service.ProvisioningStepKey.INITIALIZE_TENANT,
+                        safe_error="旧批次迟到失败不应覆盖新批次",
+                        clock=tenants_service.utc_now,
+                    )
+                finally:
+                    await engine.dispose()
+
+            assert _run_async(_stale_failure_must_not_clobber()) is False
+            assert (
+                client.get(f"/api/v1/platform/tenants/{tenant_id}", headers=_auth_headers(token)).json()["status"]
+                == "provisioning"
+            )
+
+            # 4) 真实 Procrastinate worker 消费续跑任务 -> 顺利恢复至 ready，且第 1–2 步 attempts 仍为 1
+            _run_real_procrastinate_worker(platform_db_url)
+            final_prov = client.get(
+                f"/api/v1/platform/tenants/{tenant_id}/provisioning",
+                headers=_auth_headers(token),
+            ).json()
+            assert final_prov["status"] == "ready"
+            assert [s["attempts"] for s in final_prov["steps"]] == [1, 1, 2, 1, 1, 1]
+
+
+def test_b3_provisioning_disposes_worker_private_pool_without_touching_ready_tenants(
+    platform_admin_url: str,
+) -> None:
+    """【B3 回归】常驻 worker 私有池与独立 Web 池：第 4 步失败后 worker 池零残留该租户引擎/连接，不伤就绪租户。"""
+    with (
+        temporary_platform_database(platform_admin_url) as (_plat_db, platform_db_url),
+        _cleanup_tenant_databases(platform_admin_url) as tracked_dbs,
+    ):
+        settings = _make_settings(platform_db_url)
+        with TestClient(create_app(settings=settings), base_url="https://testserver") as client:
+            operator, token = _login_and_enter_platform(client, platform_db_url, "b3_op")
+            auth_op = _authenticated_session_from_token(platform_db_url, token, settings)
+            plan = _create_plan_via_api(client, token, name="B3连接池测试套餐")
+
+            code_ready = _random_code("b3rdy")
+            code_fail = _random_code("b3fal")
+            db_ready = tenant_database_name(code_ready)
+            db_fail = tenant_database_name(code_fail)
+            tracked_dbs.extend([db_ready, db_fail])
+
+            # 1) 开通一个就绪租户 R
+            r_ready = client.post(
+                "/api/v1/platform/tenants",
+                json={
+                    "code": code_ready,
+                    "name": "B3就绪租户",
+                    "plan_id": plan["plan_id"],
+                    "initial_admin": {"mode": "existing", "account_id": str(operator.account_id)},
+                },
+                headers=_auth_headers(token),
+            )
+            assert r_ready.status_code == 202
+            id_ready = UUID(r_ready.json()["tenant"]["tenant_id"])
+            _run_real_procrastinate_worker(platform_db_url)
+            assert (
+                client.get(f"/api/v1/platform/tenants/{id_ready}", headers=_auth_headers(token)).json()["status"]
+                == "ready"
+            )
+
+            # 2) 创建租户 F，并预占用户名使其在第 3 步成功、第 4 步失败
+            fail_username = f"b3dup_{uuid4().hex[:8]}"
+            r_fail = client.post(
+                "/api/v1/platform/tenants",
+                json={
+                    "code": code_fail,
+                    "name": "B3故障放弃租户",
+                    "plan_id": plan["plan_id"],
+                    "initial_admin": {
+                        "mode": "new",
+                        "username": fail_username,
+                        "display_name": "占位冲突",
+                        "email": f"{fail_username}@example.com",
+                    },
+                },
+                headers=_auth_headers(token),
+            )
+            assert r_fail.status_code == 202
+            id_fail = UUID(r_fail.json()["tenant"]["tenant_id"])
+            attempt_fail = UUID(r_fail.json()["provisioning"]["task_id"])
+
+            async def _occupy(session: AsyncSession) -> None:
+                session.add(
+                    PlatformAccount(
+                        username=fail_username,
+                        display_name="前置占位",
+                        email=f"other_{uuid4().hex[:8]}@example.com",
+                        password_hash="$argon2id$v=19$m=65536,t=3,p=4$dummy$hash",
+                    )
+                )
+                await session.commit()
+
+            _run_db(platform_db_url, _occupy)
+
+            async def _verify_worker_and_web_pools() -> None:
+                platform_engine = create_platform_engine(platform_db_url)
+                factory = create_platform_session_factory(platform_engine)
+                worker_pool = TenantEnginePool()
+                web_pool = TenantEnginePool()
+                try:
+                    # 模拟常驻 worker 私有池已缓存就绪租户 R 的引擎
+                    async with (
+                        factory() as p_sess,
+                        open_tenant_session(id_ready, platform_session=p_sess, engine_pool=worker_pool) as r_sess,
+                    ):
+                        assert (await r_sess.execute(text("SELECT 1"))).scalar_one() == 1
+                    ready_engine_before = worker_pool.get_engine(id_ready)
+                    assert ready_engine_before is not None
+
+                    # 在常驻 worker_pool 上运行租户 F 的开通（第 3 步成功写租户库，第 4 步撞名失败）
+                    # 关键：不调用 worker_pool.dispose_all() 掩盖！
+                    ok = await tenants_service.execute_tenant_provisioning(
+                        payload=TenantProvisionPayload(
+                            tenant_id=id_fail,
+                            attempt_id=attempt_fail,
+                            initiated_by_account_id=operator.account_id,
+                        ),
+                        platform_session_factory=factory,
+                        engine_pool=worker_pool,
+                    )
+                    assert ok is False
+
+                    # 断言：abandon 前 worker 私有池已无租户 F 的缓存引擎或活跃连接，且租户 R 引擎不受影响
+                    assert worker_pool.get_engine(id_fail) is None
+                    assert id_fail not in worker_pool.active_tenant_ids()
+                    assert worker_pool.get_engine(id_ready) is ready_engine_before
+
+                    async with factory() as p_sess:
+                        conn_count = int(
+                            (
+                                await p_sess.execute(
+                                    text("SELECT COUNT(*) FROM pg_stat_activity WHERE datname = :db"),
+                                    {"db": db_fail},
+                                )
+                            ).scalar_one()
+                        )
+                        assert conn_count == 0
+
+                    # 独立 Web 进程池执行 abandon 成功删库，随后 worker 池中的就绪租户 R 仍照常读写
+                    async with factory() as ab_sess:
+                        await tenants_service.abandon_tenant_provisioning(
+                            ab_sess,
+                            auth_op,
+                            tenant_id=id_fail,
+                            engine_pool=web_pool,
+                        )
+                    assert not _database_exists(platform_admin_url, db_fail)
+
+                    async with (
+                        factory() as p_sess,
+                        open_tenant_session(id_ready, platform_session=p_sess, engine_pool=worker_pool) as r_sess,
+                    ):
+                        assert (await r_sess.execute(text("SELECT COUNT(*) FROM tenant_meta"))).scalar_one() == 1
+                finally:
+                    await web_pool.dispose_all()
+                    await worker_pool.dispose_all()
+                    await platform_engine.dispose()
+
+            _run_async(_verify_worker_and_web_pools())
+
+
+def test_b4_maintenance_cli_rejects_provisioning_and_failed_tenants_in_lock(
+    platform_admin_url: str,
+) -> None:
+    """【B4 回归】维护 CLI `tenants migrate --tenant` 在锁内拒绝 provisioning / failed 租户，零 DDL、零状态覆写。"""
+    with (
+        temporary_platform_database(platform_admin_url) as (_plat_db, platform_db_url),
+        _cleanup_tenant_databases(platform_admin_url) as tracked_dbs,
+    ):
+        settings = _make_settings(platform_db_url)
+        with TestClient(create_app(settings=settings), base_url="https://testserver") as client:
+            operator, token = _login_and_enter_platform(client, platform_db_url, "b4_op")
+            plan = _create_plan_via_api(client, token, name="B4维护拒绝套餐")
+
+            for target_status in (TenantLifecycleStatus.PROVISIONING, TenantLifecycleStatus.FAILED):
+                code = _random_code(f"b4{target_status.value[:3]}")
+                db_name = tenant_database_name(code)
+                tracked_dbs.append(db_name)
+
+                r_create = client.post(
+                    "/api/v1/platform/tenants",
+                    json={
+                        "code": code,
+                        "name": f"B4_{target_status.value}",
+                        "plan_id": plan["plan_id"],
+                        "initial_admin": {"mode": "existing", "account_id": str(operator.account_id)},
+                    },
+                    headers=_auth_headers(token),
+                )
+                assert r_create.status_code == 202
+                tid = UUID(r_create.json()["tenant"]["tenant_id"])
+
+                # 物理建库（未迁移）并在需要时置为 failed，验证 CLI 在任何 DDL 前即拒绝
+                res = _run_async(create_tenant_database(platform_db_url, tenant_id=tid, tenant_code=code))
+                assert res.outcome is CreateTenantDatabaseOutcome.CREATED
+
+                if target_status is TenantLifecycleStatus.FAILED:
+
+                    async def _mark_failed(session: AsyncSession, _tid: UUID = tid) -> None:
+                        t_row = await session.get(Tenant, _tid)
+                        assert t_row is not None
+                        t_row.lifecycle_status = TenantLifecycleStatus.FAILED
+                        await session.commit()
+
+                    _run_db(platform_db_url, _mark_failed)
+
+                out_buf, err_buf = io.StringIO(), io.StringIO()
+                exit_code = cli_main(
+                    ["tenants", "migrate", "--tenant", code],
+                    settings=settings,
+                    stdout=out_buf,
+                    stderr=err_buf,
+                )
+                assert exit_code != 0
+                assert "尚未完成开通" in err_buf.getvalue()
+
+                # 直接调用默认 migrate_tenant(allow_provisioning=False) 同样在锁内抛 TenantMigrationLifecycleError
+                async def _call_default_migrate(_tid: UUID = tid) -> None:
+                    eng = create_platform_engine(platform_db_url)
+                    try:
+                        with pytest.raises(TenantMigrationLifecycleError, match="尚未完成开通"):
+                            await migrate_tenant(_tid, platform_engine=eng)
+                    finally:
+                        await eng.dispose()
+
+                _run_async(_call_default_migrate())
+
+                # 断言零 DDL、零迁移进度覆写、零虚假迁移失败审计
+                t_eng = create_engine(make_url(platform_db_url).set(database=db_name), poolclass=NullPool)
+                try:
+                    with t_eng.connect() as conn:
+                        assert conn.execute(text("SELECT to_regclass('alembic_version')")).scalar_one() is None
+                finally:
+                    t_eng.dispose()
+
+                async def _verify_untouched(
+                    session: AsyncSession,
+                    _tid: UUID = tid,
+                    _expected: TenantLifecycleStatus = target_status,
+                ) -> None:
+                    t_row = await session.get(Tenant, _tid)
+                    assert t_row is not None
+                    assert t_row.lifecycle_status is _expected
+                    assert t_row.migration_status is TenantMigrationStatus.PENDING
+                    assert t_row.schema_revision is None
+                    assert t_row.migration_error is None
+                    mig_audits = (
+                        (
+                            await session.execute(
+                                select(PlatformAuditLog).where(
+                                    PlatformAuditLog.target_id == str(_tid),
+                                    PlatformAuditLog.action == AuditAction.TENANT_MIGRATION_FAILED.value,
+                                )
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    assert mig_audits == []
+
+                _run_db(platform_db_url, _verify_untouched)
+
+
+@pytest.mark.parametrize("conflict_field", ["username", "email"])
+def test_b5_step4_reuses_slice1_account_creation_with_concurrent_conflict_safety(
+    conflict_field: str,
+    platform_admin_url: str,
+) -> None:
+    """【B5 回归】create_platform_admin 与第 4 步并发抢注同名/同邮箱：统一约束、无残留且不授 PlatformAdmin。"""
+    with (
+        temporary_platform_database(platform_admin_url) as (_plat_db, platform_db_url),
+        _cleanup_tenant_databases(platform_admin_url) as tracked_dbs,
+    ):
+        settings = _make_settings(platform_db_url)
+        with TestClient(create_app(settings=settings), base_url="https://testserver") as client:
+            operator, token = _login_and_enter_platform(client, platform_db_url, f"b5_{conflict_field}")
+            plan = _create_plan_via_api(client, token, name="B5并发冲突套餐")
+
+            code = _random_code(f"b5{conflict_field[0]}")
+            db_name = tenant_database_name(code)
+            tracked_dbs.append(db_name)
+
+            shared_username = f"b5user_{uuid4().hex[:8]}"
+            shared_email = f"b5mail_{uuid4().hex[:8]}@example.com"
+            cli_username = shared_username if conflict_field == "username" else f"b5cli_{uuid4().hex[:8]}"
+            cli_email = shared_email if conflict_field == "email" else f"b5cli_{uuid4().hex[:8]}@example.com"
+
+            r_create = client.post(
+                "/api/v1/platform/tenants",
+                json={
+                    "code": code,
+                    "name": f"B5并发_{conflict_field}",
+                    "plan_id": plan["plan_id"],
+                    "initial_admin": {
+                        "mode": "new",
+                        "username": shared_username,
+                        "display_name": "B5租户管理员",
+                        "email": shared_email,
+                    },
+                },
+                headers=_auth_headers(token),
+            )
+            assert r_create.status_code == 202
+            tenant_id = UUID(r_create.json()["tenant"]["tenant_id"])
+            attempt_id = UUID(r_create.json()["provisioning"]["task_id"])
+            init_password = r_create.json()["initial_admin_password"]
+            assert isinstance(init_password, str)
+
+            # 预先执行完第 1–3 步，让第 4 步与 create_platform_admin 在同一屏障点直接竞争
+            async def _race_step4_vs_create_platform_admin() -> tuple[str, str]:
+                engine = create_platform_engine(platform_db_url)
+                factory = create_platform_session_factory(engine)
+                pool = TenantEnginePool()
+                try:
+                    # 1–3 步通过真实步骤函数完成并标 succeeded
+                    await tenants_service._run_step_create_database(
+                        platform_engine=engine,
+                        tenant_id=tenant_id,
+                        tenant_code=code,
+                        database_name=db_name,
+                    )
+                    await tenants_service._run_step_migrate_database(
+                        platform_engine=engine,
+                        tenant_id=tenant_id,
+                        alembic_config=None,
+                        engine_pool=pool,
+                    )
+                    await tenants_service._run_step_initialize_tenant(
+                        platform_session_factory=factory,
+                        tenant_id=tenant_id,
+                        tenant_code=code,
+                        engine_pool=pool,
+                        clock=tenants_service.utc_now,
+                    )
+                    async with factory() as prep_sess:
+                        steps = (
+                            (
+                                await prep_sess.execute(
+                                    select(TenantProvisioningStep)
+                                    .where(TenantProvisioningStep.tenant_id == tenant_id)
+                                    .order_by(TenantProvisioningStep.step_number.asc())
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        for s in steps[:3]:
+                            s.status = tenants_service.ProvisioningStepStatus.SUCCEEDED
+                            s.attempts = 1
+                        steps[3].status = tenants_service.ProvisioningStepStatus.RUNNING
+                        steps[3].attempts = 1
+                        await prep_sess.commit()
+
+                    barrier = asyncio.Barrier(2)
+                    cli_outcome = "unknown"
+                    cli_err: AppError | None = None
+                    step4_outcome = "unknown"
+                    step4_err: tenants_service._ProvisioningStepError | None = None
+
+                    async def _run_cli() -> None:
+                        nonlocal cli_outcome, cli_err
+                        await barrier.wait()
+                        async with factory() as sess:
+                            try:
+                                await create_platform_admin(
+                                    sess,
+                                    username=cli_username,
+                                    display_name="CLI平台管理员",
+                                    email=cli_email,
+                                    os_user="test_ops",
+                                )
+                                cli_outcome = "won"
+                            except AppError as exc:
+                                cli_err = exc
+                                cli_outcome = "conflict"
+
+                    async def _run_step4() -> None:
+                        nonlocal step4_outcome, step4_err
+                        await barrier.wait()
+                        try:
+                            res = await tenants_service._run_step_initial_admin_account(
+                                platform_session_factory=factory,
+                                payload=TenantProvisionPayload(
+                                    tenant_id=tenant_id,
+                                    attempt_id=attempt_id,
+                                    initiated_by_account_id=operator.account_id,
+                                ),
+                                clock=tenants_service.utc_now,
+                            )
+                            assert res is True
+                            step4_outcome = "won"
+                        except tenants_service._ProvisioningStepError as exc:
+                            step4_err = exc
+                            step4_outcome = "conflict"
+
+                    await asyncio.gather(_run_cli(), _run_step4())
+                    if cli_outcome == "conflict":
+                        assert cli_err is not None
+                        assert cli_err.code is ErrorCode.VALIDATION_FAILED
+                    if step4_outcome == "conflict":
+                        assert step4_err is not None
+                        expected_msg = (
+                            "用户名已被其他账号占用" if conflict_field == "username" else "邮箱已被其他账号占用"
+                        )
+                        assert expected_msg in step4_err.safe_message
+                    return cli_outcome, step4_outcome
+                finally:
+                    await pool.dispose_all()
+                    await engine.dispose()
+
+            cli_outcome, step4_outcome = _run_async(_race_step4_vs_create_platform_admin())
+            assert {cli_outcome, step4_outcome} == {"won", "conflict"}
+
+            # 校验数据库严格只有 1 条账号，无残留脏账号或脏审计；若第 4 步胜出则无 PlatformAdmin 且 202 密码可登录
+            async def _verify_b5_state(session: AsyncSession) -> None:
+                if conflict_field == "username":
+                    accounts = (
+                        (
+                            await session.execute(
+                                select(PlatformAccount).where(PlatformAccount.username == shared_username)
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                else:
+                    accounts = (
+                        (await session.execute(select(PlatformAccount).where(PlatformAccount.email == shared_email)))
+                        .scalars()
+                        .all()
+                    )
+                assert len(accounts) == 1
+                winner_acc = accounts[0]
+                admin_row = await session.get(PlatformAdmin, winner_acc.id)
+                cli_audits = (
+                    (
+                        await session.execute(
+                            select(PlatformAuditLog).where(
+                                PlatformAuditLog.target_id == str(winner_acc.id),
+                                PlatformAuditLog.action == AuditAction.PLATFORM_ADMIN_CREATED.value,
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                tenant_row = await session.get(Tenant, tenant_id)
+                assert tenant_row is not None
+
+                if step4_outcome == "won":
+                    # 租户开通第 4 步胜出：绝不授予 PlatformAdmin，无 CLI 审计，pending_admin_* 全清
+                    assert admin_row is None
+                    assert cli_audits == []
+                    assert tenant_row.initial_admin_account_id == winner_acc.id
+                    assert tenant_row.pending_admin_username is None
+                    assert tenant_row.pending_admin_password_hash is None
+                else:
+                    # CLI 胜出：有 PlatformAdmin + 1 条 CLI 审计，租户第 4 步回滚且 pending_admin_* 完好
+                    assert admin_row is not None
+                    assert len(cli_audits) == 1
+                    assert tenant_row.initial_admin_account_id is None
+                    assert tenant_row.pending_admin_username == shared_username
+
+            _run_db(platform_db_url, _verify_b5_state)
+
+            if step4_outcome == "won":
+                with TestClient(create_app(settings=settings), base_url="https://testserver") as admin_client:
+                    login_resp = admin_client.post(
+                        "/api/v1/session/login",
+                        json={"login": shared_username, "password": init_password},
+                    )
+                    assert login_resp.status_code == 200
+                    assert login_resp.json()["next_step"] == "password_change"
