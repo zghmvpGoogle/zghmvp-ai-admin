@@ -20,6 +20,8 @@ const SAMPLE_SESSION = {
   permissions: [
     'platform:tenant:read',
     'platform:tenant:create',
+    'platform:tenant:retry_provisioning',
+    'platform:tenant:abandon',
     'platform:tenant:update_status',
     'platform:tenant:update_plan',
     'platform:tenant:update_expiry',
@@ -141,6 +143,73 @@ const SAMPLE_TENANTS = {
   page_size: 20,
 }
 
+const SAMPLE_FAILED_PROVISIONING = {
+  task_id: '00000000-0000-4000-8000-000000000406',
+  status: 'failed',
+  steps: [
+    {
+      step: 1,
+      key: 'create_database',
+      title: '创建租户数据库',
+      status: 'succeeded',
+      attempts: 1,
+      started_at: '2026-12-04T05:00:00Z',
+      finished_at: '2026-12-04T05:00:02Z',
+      error_message: null,
+    },
+    {
+      step: 2,
+      key: 'migrate_database',
+      title: '执行租户库迁移',
+      status: 'succeeded',
+      attempts: 1,
+      started_at: '2026-12-04T05:00:02Z',
+      finished_at: '2026-12-04T05:00:05Z',
+      error_message: null,
+    },
+    {
+      step: 3,
+      key: 'initialize_tenant',
+      title: '初始化租户数据',
+      status: 'succeeded',
+      attempts: 1,
+      started_at: '2026-12-04T05:00:05Z',
+      finished_at: '2026-12-04T05:00:06Z',
+      error_message: null,
+    },
+    {
+      step: 4,
+      key: 'initial_admin_account',
+      title: '准备初始租户管理员账号',
+      status: 'failed',
+      attempts: 2,
+      started_at: '2026-12-04T05:00:06Z',
+      finished_at: '2026-12-04T05:00:07Z',
+      error_message: '初始管理员账号邮箱已被占用，请更换后重新开通',
+    },
+    {
+      step: 5,
+      key: 'membership',
+      title: '建立租户成员关系与员工资料',
+      status: 'pending',
+      attempts: 0,
+      started_at: null,
+      finished_at: null,
+      error_message: null,
+    },
+    {
+      step: 6,
+      key: 'mark_ready',
+      title: '标记租户已就绪',
+      status: 'pending',
+      attempts: 0,
+      started_at: null,
+      finished_at: null,
+      error_message: null,
+    },
+  ],
+}
+
 async function mockTenantsApi(page: Page) {
   await page.route('**/api/v1/session/refresh', async (route) => {
     await route.fulfill({
@@ -169,6 +238,34 @@ async function mockTenantsApi(page: Page) {
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify(SAMPLE_TENANTS),
+    })
+  })
+
+  await page.route('**/api/v1/platform/tenants/*/provisioning', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(SAMPLE_FAILED_PROVISIONING),
+    })
+  })
+
+  await page.route('**/api/v1/platform/tenants/admin-candidates**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        items: [
+          {
+            account_id: '00000000-0000-4000-8000-000000000301',
+            username: 'alpha_admin',
+            display_name: '张明',
+            email: 'alpha_admin@example.com',
+          },
+        ],
+        total: 1,
+        page: 1,
+        page_size: 20,
+      }),
     })
   })
 
@@ -226,6 +323,42 @@ test.describe('租户管理页 /platform/tenants 视觉与双模式检查', () =
       await page.screenshot({ path: `${screenshotDir}/tenants-light.png`, fullPage: true })
     }
 
+    // 检查开通向导抽屉与 6 步进度抽屉（亮色模式）
+    await page.getByRole('button', { name: '开通租户' }).click()
+    const createDrawerLight = page.getByRole('dialog')
+    await expect(createDrawerLight.getByRole('heading', { name: '开通租户' })).toBeVisible()
+    await expect(createDrawerLight.getByText('租户信息')).toBeVisible()
+    await expect(createDrawerLight.getByText('初始租户管理员')).toBeVisible()
+    await createDrawerLight.getByText('新建账号', { exact: true }).click()
+    await expect(createDrawerLight.getByRole('radio', { name: '新建账号' })).toBeChecked()
+    await expect(createDrawerLight.getByLabel(/^邮箱/)).toBeVisible()
+    await assertNoHorizontalOverflow(page)
+    if (screenshotDir) {
+      await page.screenshot({ path: `${screenshotDir}/tenants-create-light.png`, fullPage: true })
+    }
+    await createDrawerLight.getByRole('button', { name: '取消' }).click()
+    await expect(createDrawerLight).toBeHidden()
+
+    const zetaRow = table.getByRole('row', { name: 'zeta' })
+    await zetaRow.getByRole('button', { name: '查看进度' }).click()
+    const progressDrawerLight = page.getByRole('dialog')
+    await expect(progressDrawerLight.getByRole('heading', { name: '租户开通进度' })).toBeVisible()
+    await expect(progressDrawerLight.getByText('创建租户数据库')).toBeVisible()
+    await expect(progressDrawerLight.getByText(/初始管理员账号邮箱已被占用/)).toBeVisible()
+    await expect(progressDrawerLight.getByRole('button', { name: '续跑' })).toBeVisible()
+    await expect(progressDrawerLight.getByRole('button', { name: '放弃开通' })).toBeVisible()
+    await assertNoHorizontalOverflow(page)
+    if (screenshotDir) {
+      await page.screenshot({ path: `${screenshotDir}/tenants-progress-light.png`, fullPage: true })
+    }
+    await progressDrawerLight.getByRole('button', { name: '关闭', exact: true }).click()
+    await expect(progressDrawerLight).toBeHidden()
+
+    // 检查放弃开通二次确认文案
+    await zetaRow.getByRole('button', { name: '放弃开通' }).click()
+    await expect(page.getByRole('alertdialog')).toContainText('将删除该租户的数据库并清除登记，不可恢复')
+    await page.getByRole('alertdialog').getByRole('button', { name: '取消' }).click()
+
     // 检查三个生命周期弹层正常打开与关闭
     const alphaRow = table.getByRole('row', { name: 'alpha' })
     await alphaRow.getByRole('button', { name: '停用' }).click()
@@ -250,6 +383,28 @@ test.describe('租户管理页 /platform/tenants 视觉与双模式检查', () =
     if (screenshotDir) {
       await page.screenshot({ path: `${screenshotDir}/tenants-dark.png`, fullPage: true })
     }
+
+    // 暗色模式下检查开通向导与 6 步进度抽屉（Portal 弹层同步继承暗色主题且无横向溢出）
+    await page.getByRole('button', { name: '开通租户' }).click()
+    const createDrawerDark = page.getByRole('dialog')
+    await expect(createDrawerDark.getByRole('heading', { name: '开通租户' })).toBeVisible()
+    await assertNoHorizontalOverflow(page)
+    if (screenshotDir) {
+      await page.screenshot({ path: `${screenshotDir}/tenants-create-dark.png`, fullPage: true })
+    }
+    await createDrawerDark.getByRole('button', { name: '取消' }).click()
+    await expect(createDrawerDark).toBeHidden()
+
+    await zetaRow.getByRole('button', { name: '查看进度' }).click()
+    const progressDrawerDark = page.getByRole('dialog')
+    await expect(progressDrawerDark.getByRole('heading', { name: '租户开通进度' })).toBeVisible()
+    await expect(progressDrawerDark.getByText(/初始管理员账号邮箱已被占用/)).toBeVisible()
+    await assertNoHorizontalOverflow(page)
+    if (screenshotDir) {
+      await page.screenshot({ path: `${screenshotDir}/tenants-progress-dark.png`, fullPage: true })
+    }
+    await progressDrawerDark.getByRole('button', { name: '关闭', exact: true }).click()
+    await expect(progressDrawerDark).toBeHidden()
 
     // 暗色模式下打开改到期弹窗验证 Portal 弹层同步继承暗色主题
     await alphaRow.getByRole('button', { name: '改到期' }).click()

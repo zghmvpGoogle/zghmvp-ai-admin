@@ -1,28 +1,42 @@
 import { Alert, Button, Card, CloseButton, ListBox, Pagination, Select, Spinner, Table } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Building2, RefreshCw } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { Building2, Plus, RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 
-import type { TenantListItem } from '@/api/generated/model'
+import type { TenantDisplayStatus, TenantListItem } from '@/api/generated/model'
 import {
+  getGetTenantProvisioningQueryKey,
   getListTenantsQueryKey,
+  useAbandonTenantProvisioning,
   useDisableTenant,
   useEnableTenant,
   useListTenants,
+  useRetryTenantProvisioning,
   useUpdateTenantExpiry,
   useUpdateTenantPlan,
+  type getTenantProvisioningResponse,
   type listTenantsResponse,
 } from '@/api/generated/react-query/tenants/tenants'
 import { Can, hasPermission } from '@/components/common'
 import { ChangeTenantExpiryModal } from '@/features/tenants/components/ChangeTenantExpiryModal'
 import { ChangeTenantPlanModal } from '@/features/tenants/components/ChangeTenantPlanModal'
+import { CreateTenantDrawer, type CreateTenantSuccessResult } from '@/features/tenants/components/CreateTenantDrawer'
+import {
+  InitialAdminPasswordModal,
+  type InitialAdminPasswordPayload,
+} from '@/features/tenants/components/InitialAdminPasswordModal'
+import {
+  TenantProvisioningDrawer,
+  type ProvisioningDrawerFeedback,
+} from '@/features/tenants/components/TenantProvisioningDrawer'
 import { TenantStatusBadge } from '@/features/tenants/components/TenantStatusBadge'
 import {
   TenantStatusConfirmDialog,
   type TenantStatusConfirmAction,
 } from '@/features/tenants/components/TenantStatusConfirmDialog'
 import { TENANT_PERMISSIONS, TENANTS_PAGE_SIZE_OPTIONS } from '@/features/tenants/constants'
+import { countCompletedProvisioningSteps } from '@/features/tenants/utils/provisioning-helpers'
 import {
   resolveTenantActionError,
   resolveTenantListError,
@@ -81,18 +95,68 @@ export function TenantsPage({
   const queryClient = useQueryClient()
   const permissions = useStore(sessionManager.store, (state) => state.session?.permissions)
 
+  const [isCreateDrawerOpen, setIsCreateDrawerOpen] = useState(false)
+  const [oneTimePasswordPayload, setOneTimePasswordPayload] = useState<InitialAdminPasswordPayload | null>(null)
+  const oneTimePasswordBoxRef = useRef<{ password: string | null }>({ password: null })
+  const provisioningGenerationRef = useRef<Map<string, number>>(new Map())
+  const supersededTaskIdsRef = useRef<Map<string, Set<string>>>(new Map())
+  const [provisioningTarget, setProvisioningTarget] = useState<TenantListItem | null>(null)
+  const [drawerFeedback, setDrawerFeedback] = useState<ProvisioningDrawerFeedback | null>(null)
   const [confirmAction, setConfirmAction] = useState<TenantStatusConfirmAction | null>(null)
   const [planTarget, setPlanTarget] = useState<TenantListItem | null>(null)
   const [expiryTarget, setExpiryTarget] = useState<TenantListItem | null>(null)
   const [feedback, setFeedback] = useState<PageFeedback | null>(null)
 
+  useEffect(() => {
+    const passwordBox = oneTimePasswordBoxRef.current
+    return () => {
+      passwordBox.password = null
+    }
+  }, [])
+
+  const readOneTimePassword = useCallback(() => oneTimePasswordBoxRef.current.password, [])
+
+  const getProvisioningGeneration = useCallback(
+    (tenantId: string) => provisioningGenerationRef.current.get(tenantId) ?? 0,
+    [],
+  )
+
+  const isProvisioningTaskSuperseded = useCallback(
+    (tenantId: string, taskId: string) => supersededTaskIdsRef.current.get(tenantId)?.has(taskId) === true,
+    [],
+  )
+
+  const bumpProvisioningGeneration = useCallback(
+    (tenantId: string, options?: { supersededTaskId?: string | null; activeTaskId?: string | null }) => {
+      const next = (provisioningGenerationRef.current.get(tenantId) ?? 0) + 1
+      provisioningGenerationRef.current.set(tenantId, next)
+
+      const supersededSet = supersededTaskIdsRef.current.get(tenantId) ?? new Set<string>()
+      if (options?.supersededTaskId && options.supersededTaskId !== options.activeTaskId) {
+        supersededSet.add(options.supersededTaskId)
+        supersededTaskIdsRef.current.set(tenantId, supersededSet)
+      }
+      if (options?.activeTaskId) {
+        supersededSet.delete(options.activeTaskId)
+      }
+    },
+    [],
+  )
+
   const disableMutation = useDisableTenant()
   const enableMutation = useEnableTenant()
   const updatePlanMutation = useUpdateTenantPlan()
   const updateExpiryMutation = useUpdateTenantExpiry()
+  const retryProvisioningMutation = useRetryTenantProvisioning()
+  const abandonProvisioningMutation = useAbandonTenantProvisioning()
 
-  const isStatusMutating = disableMutation.isPending || enableMutation.isPending
-  const isAnyWritePending = isStatusMutating || updatePlanMutation.isPending || updateExpiryMutation.isPending
+  const isConfirmMutating =
+    disableMutation.isPending || enableMutation.isPending || abandonProvisioningMutation.isPending
+  const isAnyWritePending =
+    isConfirmMutating ||
+    updatePlanMutation.isPending ||
+    updateExpiryMutation.isPending ||
+    retryProvisioningMutation.isPending
 
   const listQuery = useListTenants(
     { page, page_size: pageSize },
@@ -115,32 +179,57 @@ export function TenantsPage({
     ? [...TENANTS_PAGE_SIZE_OPTIONS]
     : [...TENANTS_PAGE_SIZE_OPTIONS, pageSize].sort((a, b) => a - b)
 
+  const canReadPerm = hasPermission(permissions, TENANT_PERMISSIONS.read)
+  const canRetryPerm = hasPermission(permissions, TENANT_PERMISSIONS.retryProvisioning)
+  const canAbandonPerm = hasPermission(permissions, TENANT_PERMISSIONS.abandon)
   const canUpdateStatus = hasPermission(permissions, TENANT_PERMISSIONS.updateStatus)
   const canUpdatePlanPerm = hasPermission(permissions, TENANT_PERMISSIONS.updatePlan)
   const canUpdateExpiryPerm = hasPermission(permissions, TENANT_PERMISSIONS.updateExpiry)
 
-  const refreshTenantsList = async () => {
+  const activeProvisioningTenant =
+    provisioningTarget !== null
+      ? (items.find((item) => item.tenant_id === provisioningTarget.tenant_id) ?? provisioningTarget)
+      : null
+
+  const refreshTenantsList = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: getListTenantsQueryKey() })
-  }
+  }, [queryClient])
 
-  const cancelInFlightListQueries = async () => {
+  const refreshProvisioningProgress = useCallback(
+    async (tenantId: string) => {
+      await queryClient.invalidateQueries({ queryKey: getGetTenantProvisioningQueryKey(tenantId) })
+    },
+    [queryClient],
+  )
+
+  const cancelInFlightListQueries = useCallback(async () => {
     await queryClient.cancelQueries({ queryKey: getListTenantsQueryKey() })
-  }
+  }, [queryClient])
 
-  const patchTenantRow = (updated: TenantListItem) => {
-    queryClient.setQueriesData<listTenantsResponse>({ queryKey: getListTenantsQueryKey() }, (previous) => {
-      if (!previous || previous.status !== 200) {
-        return previous
-      }
-      return {
-        ...previous,
-        data: {
-          ...previous.data,
-          items: previous.data.items.map((item) => (item.tenant_id === updated.tenant_id ? updated : item)),
-        },
-      }
-    })
-  }
+  const cancelInFlightProvisioningQueries = useCallback(
+    async (tenantId: string) => {
+      await queryClient.cancelQueries({ queryKey: getGetTenantProvisioningQueryKey(tenantId) })
+    },
+    [queryClient],
+  )
+
+  const patchTenantRow = useCallback(
+    (updated: TenantListItem) => {
+      queryClient.setQueriesData<listTenantsResponse>({ queryKey: getListTenantsQueryKey() }, (previous) => {
+        if (!previous || previous.status !== 200) {
+          return previous
+        }
+        return {
+          ...previous,
+          data: {
+            ...previous.data,
+            items: previous.data.items.map((item) => (item.tenant_id === updated.tenant_id ? updated : item)),
+          },
+        }
+      })
+    },
+    [queryClient],
+  )
 
   const runTenantWrite = async <TResult extends { status: number }>(
     execute: () => Promise<TResult>,
@@ -148,13 +237,16 @@ export function TenantsPage({
     // 写前与落缓存前双次取消在途 listTenants GET（透传 AbortSignal），确保旧列表快照绝不回滚写操作结果
     await cancelInFlightListQueries()
     const response = await execute()
-    if (response.status === 200) {
+    if (response.status >= 200 && response.status < 300) {
       await cancelInFlightListQueries()
     }
     return response
   }
 
-  const applyFatalErrorResolution = (resolution: Extract<TenantActionErrorResolution, { shouldRefreshList: true }>) => {
+  const applyFatalErrorResolution = (
+    resolution: Extract<TenantActionErrorResolution, { shouldRefreshList: true }>,
+    options?: { tenantId?: string; keepProvisioningDrawerOnConflict?: boolean },
+  ) => {
     setConfirmAction(null)
     setPlanTarget(null)
     setExpiryTarget(null)
@@ -162,7 +254,150 @@ export function TenantsPage({
       status: 'danger',
       message: resolution.message,
     })
+
+    if (resolution.kind === 'not_found') {
+      setProvisioningTarget(null)
+      setDrawerFeedback(null)
+      if (options?.tenantId) {
+        queryClient.removeQueries({ queryKey: getGetTenantProvisioningQueryKey(options.tenantId) })
+      }
+      void refreshTenantsList()
+      return
+    }
+
+    if (options?.keepProvisioningDrawerOnConflict && provisioningTarget !== null) {
+      setDrawerFeedback({
+        status: 'danger',
+        message: resolution.message,
+      })
+      if (options.tenantId) {
+        void refreshProvisioningProgress(options.tenantId)
+      }
+    }
     void refreshTenantsList()
+  }
+
+  const handleCreateTenantSuccess = (result: CreateTenantSuccessResult) => {
+    setIsCreateDrawerOpen(false)
+    setDrawerFeedback(null)
+    setFeedback({
+      status: 'success',
+      message: `已提交租户「${result.tenant.name}」（${result.tenant.code}）的开通任务`,
+    })
+
+    bumpProvisioningGeneration(result.tenant.tenant_id, { activeTaskId: result.provisioning.task_id })
+    void (async () => {
+      await cancelInFlightProvisioningQueries(result.tenant.tenant_id)
+      await cancelInFlightListQueries()
+      await refreshTenantsList()
+    })()
+
+    if (result.initialAdminPassword !== null && result.newAdminInfo !== null) {
+      oneTimePasswordBoxRef.current.password = result.initialAdminPassword
+      setOneTimePasswordPayload({
+        tenant: result.tenant,
+        adminUsername: result.newAdminInfo.username,
+        adminDisplayName: result.newAdminInfo.displayName,
+      })
+      return
+    }
+
+    setProvisioningTarget(result.tenant)
+  }
+
+  const handleCloseOneTimePasswordModal = () => {
+    const nextTenant = oneTimePasswordPayload?.tenant ?? null
+    // 同步原地擦除可变 ref 盒中的明文密码，确保关闭后 DOM、current/alternate Fiber 均无残留
+    oneTimePasswordBoxRef.current.password = null
+    setOneTimePasswordPayload(null)
+    if (nextTenant !== null) {
+      setDrawerFeedback(null)
+      setProvisioningTarget(nextTenant)
+    }
+  }
+
+  const handleCloseProvisioningDrawer = () => {
+    const closedTenantId = provisioningTarget?.tenant_id ?? null
+    setProvisioningTarget(null)
+    setDrawerFeedback(null)
+
+    if (closedTenantId !== null) {
+      bumpProvisioningGeneration(closedTenantId)
+      void (async () => {
+        await cancelInFlightProvisioningQueries(closedTenantId)
+        queryClient.removeQueries({ queryKey: getGetTenantProvisioningQueryKey(closedTenantId) })
+        await cancelInFlightListQueries()
+        await refreshTenantsList()
+      })()
+    }
+  }
+
+  const handleRetryProvisioning = async (tenant: TenantListItem) => {
+    const tenantLabel = `「${tenant.name}」（${tenant.code}）`
+    setFeedback(null)
+    setDrawerFeedback(null)
+
+    const previousCached = queryClient.getQueryData<getTenantProvisioningResponse>(
+      getGetTenantProvisioningQueryKey(tenant.tenant_id),
+    )
+    const previousTaskId = previousCached?.status === 200 ? previousCached.data.task_id : null
+
+    try {
+      bumpProvisioningGeneration(tenant.tenant_id)
+      await cancelInFlightProvisioningQueries(tenant.tenant_id)
+      const response = await runTenantWrite(() => retryProvisioningMutation.mutateAsync({ tenantId: tenant.tenant_id }))
+
+      if (response.status === 202) {
+        bumpProvisioningGeneration(tenant.tenant_id, {
+          supersededTaskId: previousTaskId,
+          activeTaskId: response.data.task_id,
+        })
+        await cancelInFlightProvisioningQueries(tenant.tenant_id)
+        const nextCompletedSteps = countCompletedProvisioningSteps(response.data.steps)
+        const updatedSnapshot: TenantListItem = {
+          ...tenant,
+          status: response.data.status,
+          provisioning: {
+            completed_steps: nextCompletedSteps,
+            total_steps: response.data.steps.length,
+          },
+        }
+        patchTenantRow(updatedSnapshot)
+        queryClient.setQueryData<getTenantProvisioningResponse>(getGetTenantProvisioningQueryKey(tenant.tenant_id), {
+          status: 200,
+          data: response.data,
+          headers: response.headers,
+        })
+        setProvisioningTarget(updatedSnapshot)
+        setFeedback({
+          status: 'success',
+          message: `已重新投递租户${tenantLabel}的开通任务`,
+        })
+        void refreshTenantsList()
+      }
+    } catch (error) {
+      const resolution = resolveTenantActionError(error)
+      if (resolution === null) {
+        return
+      }
+      if (resolution.shouldRefreshList) {
+        applyFatalErrorResolution(resolution, {
+          tenantId: tenant.tenant_id,
+          keepProvisioningDrawerOnConflict: true,
+        })
+        return
+      }
+      setFeedback({
+        status: 'danger',
+        message: resolution.message,
+      })
+      if (provisioningTarget?.tenant_id === tenant.tenant_id) {
+        setDrawerFeedback({
+          status: 'danger',
+          message: resolution.message,
+        })
+      }
+    }
   }
 
   const handleConfirmStatusChange = async () => {
@@ -174,6 +409,29 @@ export function TenantsPage({
     const tenantLabel = `「${currentAction.tenant.name}」（${currentAction.tenant.code}）`
 
     try {
+      if (currentAction.type === 'abandon') {
+        const response = await runTenantWrite(() =>
+          abandonProvisioningMutation.mutateAsync({ tenantId: currentAction.tenant.tenant_id }),
+        )
+
+        setConfirmAction(null)
+        if (response.status === 204) {
+          if (provisioningTarget?.tenant_id === currentAction.tenant.tenant_id) {
+            setProvisioningTarget(null)
+            setDrawerFeedback(null)
+          }
+          queryClient.removeQueries({
+            queryKey: getGetTenantProvisioningQueryKey(currentAction.tenant.tenant_id),
+          })
+          setFeedback({
+            status: 'success',
+            message: `已放弃开通租户${tenantLabel}，并清理租户数据库与登记`,
+          })
+          void refreshTenantsList()
+        }
+        return
+      }
+
       const response = await runTenantWrite(() =>
         currentAction.type === 'disable'
           ? disableMutation.mutateAsync({ tenantId: currentAction.tenant.tenant_id })
@@ -196,15 +454,86 @@ export function TenantsPage({
         return
       }
       if (resolution.shouldRefreshList) {
-        applyFatalErrorResolution(resolution)
+        applyFatalErrorResolution(resolution, {
+          tenantId: currentAction.tenant.tenant_id,
+          keepProvisioningDrawerOnConflict: currentAction.type === 'abandon',
+        })
         return
       }
       setFeedback({
         status: 'danger',
         message: resolution.message,
       })
+      if (currentAction.type === 'abandon' && provisioningTarget?.tenant_id === currentAction.tenant.tenant_id) {
+        setDrawerFeedback({
+          status: 'danger',
+          message: resolution.message,
+        })
+      }
     }
   }
+
+  const handleProvisioningProgressSynced = useCallback(
+    (tenantId: string, nextStatus: TenantDisplayStatus, completedSteps: number, statusChanged: boolean) => {
+      queryClient.setQueriesData<listTenantsResponse>({ queryKey: getListTenantsQueryKey() }, (previous) => {
+        if (!previous || previous.status !== 200) {
+          return previous
+        }
+        return {
+          ...previous,
+          data: {
+            ...previous.data,
+            items: previous.data.items.map((item) => {
+              if (item.tenant_id !== tenantId) {
+                return item
+              }
+              return {
+                ...item,
+                status: nextStatus,
+                provisioning: {
+                  ...item.provisioning,
+                  completed_steps: completedSteps,
+                },
+              }
+            }),
+          },
+        }
+      })
+
+      setProvisioningTarget((prev) => {
+        if (prev === null || prev.tenant_id !== tenantId) {
+          return prev
+        }
+        return {
+          ...prev,
+          status: nextStatus,
+          provisioning: {
+            ...prev.provisioning,
+            completed_steps: completedSteps,
+          },
+        }
+      })
+
+      if (statusChanged) {
+        void refreshTenantsList()
+      }
+    },
+    [queryClient, refreshTenantsList],
+  )
+
+  const handleProvisioningNotFound = useCallback(
+    (tenantId: string, message: string) => {
+      setProvisioningTarget((prev) => (prev?.tenant_id === tenantId ? null : prev))
+      setDrawerFeedback(null)
+      queryClient.removeQueries({ queryKey: getGetTenantProvisioningQueryKey(tenantId) })
+      setFeedback({
+        status: 'danger',
+        message,
+      })
+      void refreshTenantsList()
+    },
+    [queryClient, refreshTenantsList],
+  )
 
   const handleSubmitPlanChange = async (tenant: TenantListItem, planId: string) => {
     const response = await runTenantWrite(() =>
@@ -275,6 +604,20 @@ export function TenantsPage({
               <span className="text-xs text-muted tabular-nums">共 {formatNumber(total)} 个租户</span>
             ) : null}
             {headerActions}
+            <Can permission={TENANT_PERMISSIONS.create}>
+              <Button
+                size="sm"
+                variant="primary"
+                isDisabled={isAnyWritePending}
+                onPress={() => {
+                  setFeedback(null)
+                  setIsCreateDrawerOpen(true)
+                }}
+              >
+                <Plus className="size-3.5" aria-hidden="true" />
+                开通租户
+              </Button>
+            </Can>
             <Button
               size="sm"
               variant="outline"
@@ -405,6 +748,9 @@ export function TenantsPage({
                 {(tenant) => {
                   const visibility = getTenantLifecycleActionVisibility(tenant.status)
                   const hasVisibleRowAction =
+                    (visibility.canViewProvisioning && canReadPerm) ||
+                    (visibility.canRetryProvisioning && canRetryPerm) ||
+                    (visibility.canAbandonProvisioning && canAbandonPerm) ||
                     (visibility.canDisable && canUpdateStatus) ||
                     (visibility.canEnable && canUpdateStatus) ||
                     (visibility.canUpdatePlan && canUpdatePlanPerm) ||
@@ -446,6 +792,53 @@ export function TenantsPage({
                       </Table.Cell>
                       <Table.Cell className="px-2.5 whitespace-nowrap">
                         <div className="flex flex-nowrap items-center gap-0.5">
+                          {visibility.canViewProvisioning ? (
+                            <Can permission={TENANT_PERMISSIONS.read}>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="px-1.5 text-link"
+                                onPress={() => {
+                                  setFeedback(null)
+                                  setDrawerFeedback(null)
+                                  setProvisioningTarget(tenant)
+                                }}
+                              >
+                                查看进度
+                              </Button>
+                            </Can>
+                          ) : null}
+                          {visibility.canRetryProvisioning ? (
+                            <Can permission={TENANT_PERMISSIONS.retryProvisioning}>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="px-1.5 text-link"
+                                isDisabled={isAnyWritePending}
+                                onPress={() => {
+                                  void handleRetryProvisioning(tenant)
+                                }}
+                              >
+                                续跑
+                              </Button>
+                            </Can>
+                          ) : null}
+                          {visibility.canAbandonProvisioning ? (
+                            <Can permission={TENANT_PERMISSIONS.abandon}>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="px-1.5 text-danger"
+                                isDisabled={isAnyWritePending}
+                                onPress={() => {
+                                  setFeedback(null)
+                                  setConfirmAction({ type: 'abandon', tenant })
+                                }}
+                              >
+                                放弃开通
+                              </Button>
+                            </Can>
+                          ) : null}
                           {visibility.canUpdatePlan ? (
                             <Can permission={TENANT_PERMISSIONS.updatePlan}>
                               <Button
@@ -597,11 +990,47 @@ export function TenantsPage({
         </Table>
       )}
 
+      <CreateTenantDrawer
+        isOpen={isCreateDrawerOpen}
+        onClose={() => {
+          setIsCreateDrawerOpen(false)
+        }}
+        onSuccess={handleCreateTenantSuccess}
+      />
+
+      <InitialAdminPasswordModal
+        payload={oneTimePasswordPayload}
+        readPassword={readOneTimePassword}
+        onClose={handleCloseOneTimePasswordModal}
+      />
+
+      <TenantProvisioningDrawer
+        tenant={activeProvisioningTenant}
+        actionFeedback={drawerFeedback}
+        isRetrying={retryProvisioningMutation.isPending}
+        isAbandoning={abandonProvisioningMutation.isPending}
+        getRequestGeneration={getProvisioningGeneration}
+        isTaskSuperseded={isProvisioningTaskSuperseded}
+        onClose={handleCloseProvisioningDrawer}
+        onClearActionFeedback={() => {
+          setDrawerFeedback(null)
+        }}
+        onRetry={(tenant) => {
+          void handleRetryProvisioning(tenant)
+        }}
+        onRequestAbandon={(tenant) => {
+          setDrawerFeedback(null)
+          setConfirmAction({ type: 'abandon', tenant })
+        }}
+        onProgressSynced={handleProvisioningProgressSynced}
+        onNotFound={handleProvisioningNotFound}
+      />
+
       <TenantStatusConfirmDialog
         action={confirmAction}
-        isSubmitting={isStatusMutating}
+        isSubmitting={isConfirmMutating}
         onCancel={() => {
-          if (!isStatusMutating) {
+          if (!isConfirmMutating) {
             setConfirmAction(null)
           }
         }}
