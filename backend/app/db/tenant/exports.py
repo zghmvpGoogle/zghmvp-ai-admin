@@ -5,7 +5,6 @@ from enum import StrEnum
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
-    BigInteger,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -51,11 +50,7 @@ class ExportJob(TenantBase):
         CheckConstraint("scope IN ('current_page', 'all_filtered')", name="scope"),
         CheckConstraint("status IN ('queued', 'running', 'ready', 'empty', 'failed')", name="status"),
         CheckConstraint("row_count IS NULL OR row_count >= 0", name="row_count_non_negative"),
-        CheckConstraint("file_size IS NULL OR file_size >= 0", name="file_size_non_negative"),
-        CheckConstraint(
-            "file_sha256 IS NULL OR (char_length(file_sha256) = 64 AND file_sha256 ~ '^[0-9a-f]{64}$')",
-            name="file_sha256_hex64",
-        ),
+        CheckConstraint("status <> 'ready' OR file_id IS NOT NULL", name="ready_requires_file_id"),
         Index("ix_export_jobs_initiator_created_at", "initiator_account_id", "created_at"),
     )
 
@@ -76,9 +71,11 @@ class ExportJob(TenantBase):
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     row_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    file_rel_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
-    file_size: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    file_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    file_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
     file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     watermark_text: Mapped[str | None] = mapped_column(String(512), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)

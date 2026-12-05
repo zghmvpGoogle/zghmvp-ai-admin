@@ -176,6 +176,7 @@ def test_url_boundaries_reject_query_string_passwords_without_echoing_canary(
                 "CONFIG_ENCRYPTION_KEY": generate_encryption_key(),
                 "APP_ENV": "test",
                 "FILE_STORAGE_ROOT": str(Path(__file__).resolve().parent),
+                "FILE_DELIVERY_MODE": "direct",
             },
             env_file=None,
         )

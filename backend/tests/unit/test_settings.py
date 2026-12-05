@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
 
 from app.core.secret_box import generate_encryption_key
-from app.core.settings import AppEnv, Settings, SettingsError, load_settings
+from app.core.settings import AppEnv, FileDeliveryMode, Settings, SettingsError, load_settings
 from app.main import create_app
 
 _DB_SECRET_PASSWORD = "db_super_secret_pw_9981"
@@ -28,6 +28,7 @@ def test_load_settings_succeeds_and_hides_all_secrets_in_repr_and_str(tmp_path: 
             "CONFIG_ENCRYPTION_KEY": _VALID_ENC_KEY,
             "APP_ENV": "development",
             "FILE_STORAGE_ROOT": str(storage_dir),
+            "FILE_DELIVERY_MODE": "direct",
         },
         env_file=None,
     )
@@ -36,6 +37,7 @@ def test_load_settings_succeeds_and_hides_all_secrets_in_repr_and_str(tmp_path: 
     assert settings.config_encryption_key.get_secret_value() == _VALID_ENC_KEY
     assert settings.app_env is AppEnv.DEVELOPMENT
     assert settings.file_storage_root == storage_dir.resolve()
+    assert settings.file_delivery_mode is FileDeliveryMode.DIRECT
     assert _VALID_KEY not in repr(settings)
     assert _VALID_KEY not in str(settings)
     assert _VALID_ENC_KEY not in repr(settings)
@@ -145,7 +147,14 @@ def test_model_validate_raw_strings_never_echo_canary_in_error_or_traceback(tmp_
 
 @pytest.mark.parametrize(
     "missing_key",
-    ["PLATFORM_DATABASE_URL", "TOKEN_SIGNING_KEY", "CONFIG_ENCRYPTION_KEY", "APP_ENV", "FILE_STORAGE_ROOT"],
+    [
+        "PLATFORM_DATABASE_URL",
+        "TOKEN_SIGNING_KEY",
+        "CONFIG_ENCRYPTION_KEY",
+        "APP_ENV",
+        "FILE_STORAGE_ROOT",
+        "FILE_DELIVERY_MODE",
+    ],
 )
 def test_load_settings_fails_when_required_var_missing_or_blank(missing_key: str, tmp_path: Path) -> None:
     base = {
@@ -154,6 +163,7 @@ def test_load_settings_fails_when_required_var_missing_or_blank(missing_key: str
         "CONFIG_ENCRYPTION_KEY": _VALID_ENC_KEY,
         "APP_ENV": "test",
         "FILE_STORAGE_ROOT": str(tmp_path),
+        "FILE_DELIVERY_MODE": "direct",
     }
     without_key = {k: v for k, v in base.items() if k != missing_key}
     with pytest.raises(SettingsError, match=missing_key):
@@ -186,6 +196,7 @@ def test_c3_load_settings_rejects_invalid_or_wrong_length_config_encryption_key(
                 "CONFIG_ENCRYPTION_KEY": bad_enc_key,
                 "APP_ENV": "test",
                 "FILE_STORAGE_ROOT": str(tmp_path),
+                "FILE_DELIVERY_MODE": "direct",
             },
             env_file=None,
         )
@@ -201,6 +212,7 @@ def test_file_storage_root_rejects_nonexistent_file_or_unwritable_directory(tmp_
                 "CONFIG_ENCRYPTION_KEY": _VALID_ENC_KEY,
                 "APP_ENV": "test",
                 "FILE_STORAGE_ROOT": str(missing_dir),
+                "FILE_DELIVERY_MODE": "direct",
             },
             env_file=None,
         )
@@ -215,6 +227,7 @@ def test_file_storage_root_rejects_nonexistent_file_or_unwritable_directory(tmp_
                 "CONFIG_ENCRYPTION_KEY": _VALID_ENC_KEY,
                 "APP_ENV": "test",
                 "FILE_STORAGE_ROOT": str(regular_file),
+                "FILE_DELIVERY_MODE": "direct",
             },
             env_file=None,
         )
@@ -232,6 +245,7 @@ def test_file_storage_root_rejects_nonexistent_file_or_unwritable_directory(tmp_
                         "CONFIG_ENCRYPTION_KEY": _VALID_ENC_KEY,
                         "APP_ENV": "test",
                         "FILE_STORAGE_ROOT": str(readonly_dir),
+                        "FILE_DELIVERY_MODE": "direct",
                     },
                     env_file=None,
                 )
@@ -248,6 +262,7 @@ def test_load_settings_rejects_signing_key_shorter_than_32_bytes(tmp_path: Path)
                 "CONFIG_ENCRYPTION_KEY": _VALID_ENC_KEY,
                 "APP_ENV": "production",
                 "FILE_STORAGE_ROOT": str(tmp_path),
+                "FILE_DELIVERY_MODE": "x_accel",
             },
             env_file=None,
         )
@@ -260,6 +275,7 @@ def test_load_settings_rejects_signing_key_shorter_than_32_bytes(tmp_path: Path)
                 "CONFIG_ENCRYPTION_KEY": _VALID_ENC_KEY,
                 "APP_ENV": "production",
                 "FILE_STORAGE_ROOT": str(tmp_path),
+                "FILE_DELIVERY_MODE": "x_accel",
             },
             env_file=None,
         )
@@ -271,9 +287,11 @@ def test_load_settings_rejects_signing_key_shorter_than_32_bytes(tmp_path: Path)
             "CONFIG_ENCRYPTION_KEY": _VALID_ENC_KEY,
             "APP_ENV": "production",
             "FILE_STORAGE_ROOT": str(tmp_path),
+            "FILE_DELIVERY_MODE": "x_accel",
         },
         env_file=None,
     )
+    assert ok.file_delivery_mode is FileDeliveryMode.X_ACCEL
     assert len(ok.token_signing_key.get_secret_value().encode("utf-8")) == 33
 
 
@@ -297,6 +315,7 @@ def test_load_settings_rejects_invalid_or_non_psycopg_url_without_leaking_passwo
                 "CONFIG_ENCRYPTION_KEY": _VALID_ENC_KEY,
                 "APP_ENV": "test",
                 "FILE_STORAGE_ROOT": str(tmp_path),
+                "FILE_DELIVERY_MODE": "direct",
             },
             env_file=None,
         )
@@ -312,6 +331,20 @@ def test_load_settings_rejects_invalid_app_env(tmp_path: Path) -> None:
                 "CONFIG_ENCRYPTION_KEY": _VALID_ENC_KEY,
                 "APP_ENV": "staging",
                 "FILE_STORAGE_ROOT": str(tmp_path),
+                "FILE_DELIVERY_MODE": "direct",
+            },
+            env_file=None,
+        )
+
+    with pytest.raises(SettingsError, match="FILE_DELIVERY_MODE"):
+        load_settings(
+            env={
+                "PLATFORM_DATABASE_URL": _VALID_URL,
+                "TOKEN_SIGNING_KEY": _VALID_KEY,
+                "CONFIG_ENCRYPTION_KEY": _VALID_ENC_KEY,
+                "APP_ENV": "test",
+                "FILE_STORAGE_ROOT": str(tmp_path),
+                "FILE_DELIVERY_MODE": "s3",
             },
             env_file=None,
         )
@@ -330,6 +363,7 @@ def test_load_settings_parses_dotenv_quotes_inline_comments_and_hash_in_value(tm
                 f'CONFIG_ENCRYPTION_KEY="{_VALID_ENC_KEY}"  # enc key',
                 "APP_ENV=development # local dev",
                 f'FILE_STORAGE_ROOT="{storage_dir}" # storage',
+                "FILE_DELIVERY_MODE=direct # delivery",
             ]
         )
         + "\n",
@@ -349,6 +383,7 @@ def test_load_settings_parses_dotenv_quotes_inline_comments_and_hash_in_value(tm
                 f'CONFIG_ENCRYPTION_KEY="{_VALID_ENC_KEY}"  # enc key',
                 "APP_ENV=development # env comment",
                 f'FILE_STORAGE_ROOT="{storage_dir}" # storage dir',
+                "FILE_DELIVERY_MODE=direct # delivery mode",
             ]
         )
         + "\n",
@@ -379,6 +414,7 @@ def test_app_startup_fails_fast_when_settings_missing_or_short_key(
         "CONFIG_ENCRYPTION_KEY",
         "APP_ENV",
         "FILE_STORAGE_ROOT",
+        "FILE_DELIVERY_MODE",
     ):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.chdir(tmp_path)
@@ -391,6 +427,7 @@ def test_app_startup_fails_fast_when_settings_missing_or_short_key(
     monkeypatch.setenv("CONFIG_ENCRYPTION_KEY", _VALID_ENC_KEY)
     monkeypatch.setenv("APP_ENV", "test")
     monkeypatch.setenv("FILE_STORAGE_ROOT", str(tmp_path))
+    monkeypatch.setenv("FILE_DELIVERY_MODE", "direct")
 
     with pytest.raises(SettingsError, match="32 字节"), TestClient(create_app(env_file=None)):
         pass

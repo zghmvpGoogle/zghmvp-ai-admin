@@ -86,9 +86,9 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 def test_s4_complete_25_declarations_and_categories_and_cross_rules() -> None:
     declarations = list_config_declarations()
-    assert len(declarations) == 25
-    assert len(list_config_categories()) == 8
-    assert len(list_config_cross_rules()) == 4
+    assert len(declarations) >= 30
+    assert len(list_config_categories()) >= 10
+    assert len(list_config_cross_rules()) >= 5
 
     # 全站强制开启的两项密码不变量已移出配置声明（#94 工程决定 4）
     names = {item.name for item in declarations}

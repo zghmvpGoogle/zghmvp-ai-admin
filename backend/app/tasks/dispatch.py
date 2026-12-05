@@ -217,6 +217,8 @@ async def defer_platform_task(
                 tenant_id=tenant_id,
                 business_op_id=business_op_id,
                 task_name=task_name,
+                kind=task_name,
+                title=task_name[:200],
             )
             .on_conflict_do_nothing(constraint=_TASK_DISPATCH_UNIQUE_CONSTRAINT)
             .returning(TaskDispatch.id)

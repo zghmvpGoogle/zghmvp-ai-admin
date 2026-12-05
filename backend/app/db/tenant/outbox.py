@@ -28,7 +28,8 @@ class TenantOutbox(TenantBase):
 
     __tablename__ = "tenant_outbox"
     __table_args__ = (
-        UniqueConstraint("business_op_id"),
+        UniqueConstraint("business_op_id", "run_no", name="uq_tenant_outbox_business_op_run"),
+        CheckConstraint("run_no >= 1", name="run_no_positive"),
         CheckConstraint("attempt_count >= 0", name="attempt_count_non_negative"),
         Index(
             "ix_tenant_outbox_pending",
@@ -39,8 +40,15 @@ class TenantOutbox(TenantBase):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     business_op_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    run_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
     task_name: Mapped[str] = mapped_column(String(128), nullable=False)
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    task_meta: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

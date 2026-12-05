@@ -1,0 +1,389 @@
+"""审计表分区、独立属主角色（zghmvp_audit_owner / zghmvp_app_runtime）与维护函数共用辅助模块。
+
+供 platform 与 tenant 两套迁移树及 env.py 共同调用：
+- 集群级角色幂等创建（带事务咨询锁，防并发建库冲突）；
+- audit_owner_context() 临时授予 → 转移属主 → 立即撤销；
+- Asia/Shanghai 自然月边界计算与分区名判定；
+- SECURITY DEFINER 分区维护函数 DDL（硬编码 180 天与自然 6 个月双下限）。
+"""
+
+import re
+from collections.abc import Generator
+from contextlib import contextmanager
+from datetime import datetime
+from typing import Final
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import Connection, text
+
+AUDIT_OWNER_ROLE: Final[str] = "zghmvp_audit_owner"
+APP_RUNTIME_ROLE: Final[str] = "zghmvp_app_runtime"
+AUDIT_TIMEZONE: Final[str] = "Asia/Shanghai"
+SHANGHAI_TZ: Final[ZoneInfo] = ZoneInfo(AUDIT_TIMEZONE)
+
+# 集群级角色幂等创建咨询锁键（固定 int64，防多测试库并行迁移触发 pg_roles 并发冲突）
+_AUDIT_ROLE_BOOTSTRAP_LOCK_KEY: Final[int] = 70550101
+
+PLATFORM_AUDIT_PARENT: Final[str] = "platform_audit_logs"
+TENANT_AUDIT_ROOT: Final[str] = "tenant_audit_events"
+TENANT_AUDIT_OPS_PARENT: Final[str] = "tenant_audit_events_ops"
+TENANT_AUDIT_ACCESS_PARENT: Final[str] = "tenant_audit_events_access"
+
+_MONTHLY_PARTITION_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"_p\d{6}$")
+_TENANT_AUDIT_SUBPARENTS: Final[frozenset[str]] = frozenset({TENANT_AUDIT_OPS_PARENT, TENANT_AUDIT_ACCESS_PARENT})
+
+
+def is_audit_partition_table_name(table_name: str | None) -> bool:
+    """判定表名是否为审计月分区表或租户审计留存类子父表（供 Alembic env.py 过滤反射对象）。"""
+    if not table_name:
+        return False
+    if table_name in _TENANT_AUDIT_SUBPARENTS:
+        return True
+    if not _MONTHLY_PARTITION_SUFFIX_RE.search(table_name):
+        return False
+    return (
+        table_name.startswith(f"{PLATFORM_AUDIT_PARENT}_p")
+        or table_name.startswith(f"{TENANT_AUDIT_OPS_PARENT}_p")
+        or table_name.startswith(f"{TENANT_AUDIT_ACCESS_PARENT}_p")
+    )
+
+
+def ensure_audit_cluster_roles(conn: Connection) -> None:
+    """在集群咨询锁下幂等创建 zghmvp_audit_owner 与 zghmvp_app_runtime，并将当前迁移用户加入运行组。"""
+    conn.execute(
+        text(
+            f"""
+            DO $$
+            BEGIN
+                PERFORM pg_advisory_xact_lock({_AUDIT_ROLE_BOOTSTRAP_LOCK_KEY});
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{AUDIT_OWNER_ROLE}') THEN
+                    CREATE ROLE {AUDIT_OWNER_ROLE} NOLOGIN;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{APP_RUNTIME_ROLE}') THEN
+                    CREATE ROLE {APP_RUNTIME_ROLE} NOLOGIN;
+                END IF;
+                IF NOT EXISTS (
+                    SELECT 1
+                    FROM pg_auth_members m
+                    JOIN pg_roles r ON r.oid = m.roleid
+                    JOIN pg_roles u ON u.oid = m.member
+                    WHERE r.rolname = '{APP_RUNTIME_ROLE}' AND u.rolname = current_user
+                ) THEN
+                    EXECUTE format('GRANT {APP_RUNTIME_ROLE} TO %I', current_user);
+                END IF;
+            END
+            $$;
+            """
+        )
+    )
+
+
+@contextmanager
+def audit_owner_context(conn: Connection) -> Generator[None]:
+    """迁移辅助上下文：临时授予当前迁移账号 zghmvp_audit_owner（WITH SET TRUE），退出时立即撤销。"""
+    ensure_audit_cluster_roles(conn)
+    already_member = bool(
+        conn.execute(
+            text(
+                f"""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM pg_auth_members m
+                    JOIN pg_roles r ON r.oid = m.roleid
+                    JOIN pg_roles u ON u.oid = m.member
+                    WHERE r.rolname = '{AUDIT_OWNER_ROLE}' AND u.rolname = current_user
+                )
+                """
+            )
+        ).scalar_one()
+    )
+    current_role = str(conn.execute(text("SELECT current_user")).scalar_one())
+    quoted_user = '"' + current_role.replace('"', '""') + '"'
+    if not already_member:
+        conn.execute(text(f"GRANT {AUDIT_OWNER_ROLE} TO {quoted_user} WITH SET TRUE"))
+    try:
+        yield
+    except BaseException:
+        raise
+    else:
+        if not already_member:
+            conn.execute(text(f"REVOKE {AUDIT_OWNER_ROLE} FROM {quoted_user}"))
+
+
+def shanghai_month_start(dt: datetime) -> tuple[int, int]:
+    """返回指定时间在 Asia/Shanghai 时区下的 (year, month)。"""
+    local = dt.astimezone(SHANGHAI_TZ)
+    return local.year, local.month
+
+
+def iter_months(start_ym: tuple[int, int], end_ym: tuple[int, int]) -> list[tuple[int, int]]:
+    """按闭区间枚举从 start_ym 到 end_ym 的全部 (year, month)。"""
+    y, m = start_ym
+    end_y, end_m = end_ym
+    result: list[tuple[int, int]] = []
+    while (y, m) <= (end_y, end_m):
+        result.append((y, m))
+        if m == 12:
+            y += 1
+            m = 1
+        else:
+            m += 1
+    return result
+
+
+def add_months(ym: tuple[int, int], delta: int) -> tuple[int, int]:
+    """对 (year, month) 增减月份。"""
+    total = ym[0] * 12 + (ym[1] - 1) + delta
+    return total // 12, (total % 12) + 1
+
+
+def create_monthly_partition_sql(
+    parent_table: str,
+    year: int,
+    month: int,
+    *,
+    truncate_trigger_fn: str,
+) -> str:
+    """生成单个 Asia/Shanghai 自然月分区及其语句级 BEFORE TRUNCATE 触发器与权限的 DDL。"""
+    next_year, next_month = add_months((year, month), 1)
+    part_name = f"{parent_table}_p{year:04d}{month:02d}"
+    trig_name = f"trg_{part_name}_no_truncate"
+    return f"""
+    CREATE TABLE IF NOT EXISTS public.{part_name}
+        PARTITION OF public.{parent_table}
+        FOR VALUES FROM (make_timestamptz({year}, {month}, 1, 0, 0, 0, '{AUDIT_TIMEZONE}'))
+        TO (make_timestamptz({next_year}, {next_month}, 1, 0, 0, 0, '{AUDIT_TIMEZONE}'));
+    ALTER TABLE public.{part_name} OWNER TO {AUDIT_OWNER_ROLE};
+    REVOKE ALL ON TABLE public.{part_name} FROM PUBLIC;
+    GRANT SELECT, INSERT ON TABLE public.{part_name} TO {APP_RUNTIME_ROLE};
+    DO $$
+    BEGIN
+        IF NOT EXISTS (
+            SELECT 1
+            FROM pg_trigger t
+            JOIN pg_class c ON c.oid = t.tgrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public'
+              AND c.relname = '{part_name}'
+              AND t.tgname = '{trig_name}'
+        ) THEN
+            CREATE TRIGGER {trig_name}
+            BEFORE TRUNCATE ON public.{part_name}
+            FOR EACH STATEMENT
+            EXECUTE FUNCTION public.{truncate_trigger_fn}();
+        END IF;
+    END
+    $$;
+    """
+
+
+def install_audit_maintenance_functions(
+    conn: Connection,
+    *,
+    allowed_parents: tuple[str, ...],
+    truncate_trigger_fn: str,
+) -> None:
+    """在当前库安装由 zghmvp_audit_owner 拥有的 SECURITY DEFINER 分区维护函数并仅授权给运行组角色。"""
+    parent_literals = ", ".join(f"'{p}'" for p in allowed_parents)
+
+    conn.execute(
+        text(
+            f"""
+            CREATE OR REPLACE FUNCTION public.audit_ensure_partitions(
+                p_parent text,
+                p_months_ahead integer DEFAULT 3
+            )
+            RETURNS TABLE (
+                partition_name text,
+                month_start timestamptz,
+                month_end timestamptz,
+                created boolean
+            )
+            LANGUAGE plpgsql
+            SECURITY DEFINER
+            SET search_path = pg_catalog, public
+            AS $$
+            DECLARE
+                v_base_month timestamp;
+                v_start_local timestamp;
+                v_end_local timestamp;
+                v_start_tz timestamptz;
+                v_end_tz timestamptz;
+                v_part_name text;
+                v_trig_name text;
+                v_created boolean;
+                i integer;
+            BEGIN
+                IF p_parent IS NULL OR p_parent NOT IN ({parent_literals}) THEN
+                    RAISE EXCEPTION '不允许维护非白名单审计父表：%', COALESCE(p_parent, '<null>')
+                        USING ERRCODE = 'insufficient_privilege';
+                END IF;
+                IF p_months_ahead IS NULL OR p_months_ahead < 0 OR p_months_ahead > 24 THEN
+                    RAISE EXCEPTION '预建月数 months_ahead 必须在 0 至 24 之间'
+                        USING ERRCODE = 'invalid_parameter_value';
+                END IF;
+
+                v_base_month := date_trunc('month', now() AT TIME ZONE '{AUDIT_TIMEZONE}');
+                FOR i IN 0 .. p_months_ahead LOOP
+                    v_start_local := v_base_month + make_interval(months => i);
+                    v_end_local := v_base_month + make_interval(months => i + 1);
+                    v_start_tz := v_start_local AT TIME ZONE '{AUDIT_TIMEZONE}';
+                    v_end_tz := v_end_local AT TIME ZONE '{AUDIT_TIMEZONE}';
+                    v_part_name := p_parent || '_p' || to_char(v_start_local, 'YYYYMM');
+                    v_trig_name := 'trg_' || v_part_name || '_no_truncate';
+
+                    PERFORM pg_advisory_xact_lock(hashtext('audit_part:' || v_part_name));
+                    v_created := to_regclass(format('public.%I', v_part_name)) IS NULL;
+
+                    IF v_created THEN
+                        EXECUTE format(
+                            'CREATE TABLE public.%I PARTITION OF public.%I FOR VALUES FROM (%L) TO (%L)',
+                            v_part_name, p_parent, v_start_tz, v_end_tz
+                        );
+                    END IF;
+
+                    EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC', v_part_name);
+                    EXECUTE format('GRANT SELECT, INSERT ON TABLE public.%I TO {APP_RUNTIME_ROLE}', v_part_name);
+
+                    IF NOT EXISTS (
+                        SELECT 1
+                        FROM pg_catalog.pg_trigger t
+                        JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid
+                        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname = 'public'
+                          AND c.relname = v_part_name
+                          AND t.tgname = v_trig_name
+                    ) THEN
+                        EXECUTE format(
+                            'CREATE TRIGGER %I BEFORE TRUNCATE ON public.%I '
+                            'FOR EACH STATEMENT EXECUTE FUNCTION public.%I()',
+                            v_trig_name, v_part_name, '{truncate_trigger_fn}'
+                        );
+                    END IF;
+
+                    partition_name := v_part_name;
+                    month_start := v_start_tz;
+                    month_end := v_end_tz;
+                    created := v_created;
+                    RETURN NEXT;
+                END LOOP;
+            END;
+            $$;
+            """
+        )
+    )
+
+    conn.execute(
+        text(
+            f"""
+            CREATE OR REPLACE FUNCTION public.audit_drop_partitions_before(
+                p_parent text,
+                p_cutoff timestamptz
+            )
+            RETURNS TABLE (
+                partition_name text,
+                partition_month text,
+                row_count bigint
+            )
+            LANGUAGE plpgsql
+            SECURITY DEFINER
+            SET search_path = pg_catalog, public
+            AS $$
+            DECLARE
+                v_six_months_ago timestamptz;
+                v_180_days_ago timestamptz;
+                v_effective_cutoff timestamptz;
+                v_rec record;
+                v_bound_expr text;
+                v_upper_text text;
+                v_upper_tz timestamptz;
+                v_month_tag text;
+                v_rows bigint;
+            BEGIN
+                IF p_parent IS NULL OR p_parent NOT IN ({parent_literals}) THEN
+                    RAISE EXCEPTION '不允许清理非白名单审计父表：%', COALESCE(p_parent, '<null>')
+                        USING ERRCODE = 'insufficient_privilege';
+                END IF;
+                IF p_cutoff IS NULL THEN
+                    RAISE EXCEPTION '清理截止时间 cutoff 不能为空'
+                        USING ERRCODE = 'invalid_parameter_value';
+                END IF;
+
+                -- 数据库层硬编码双下限：自然 6 个月（按 Asia/Shanghai 日历）与 180 天
+                v_six_months_ago := ((now() AT TIME ZONE '{AUDIT_TIMEZONE}') - interval '6 months')
+                    AT TIME ZONE '{AUDIT_TIMEZONE}';
+                v_180_days_ago := now() - interval '180 days';
+                v_effective_cutoff := LEAST(p_cutoff, v_six_months_ago, v_180_days_ago);
+
+                FOR v_rec IN
+                    SELECT c.oid, c.relname
+                    FROM pg_catalog.pg_inherits i
+                    JOIN pg_catalog.pg_class parent_c ON parent_c.oid = i.inhparent
+                    JOIN pg_catalog.pg_namespace parent_n ON parent_n.oid = parent_c.relnamespace
+                    JOIN pg_catalog.pg_class c ON c.oid = i.inhrelid
+                    JOIN pg_catalog.pg_namespace child_n ON child_n.oid = c.relnamespace
+                    WHERE parent_n.nspname = 'public'
+                      AND parent_c.relname = p_parent
+                      AND child_n.nspname = 'public'
+                      AND c.relkind = 'r'
+                    ORDER BY c.relname ASC
+                LOOP
+                    v_bound_expr := pg_catalog.pg_get_expr(
+                        (SELECT relpartbound FROM pg_catalog.pg_class WHERE oid = v_rec.oid),
+                        v_rec.oid
+                    );
+                    v_upper_text := substring(v_bound_expr FROM 'TO \\(''([^'']+)''\\)');
+                    IF v_upper_text IS NULL THEN
+                        CONTINUE;
+                    END IF;
+                    v_upper_tz := v_upper_text::timestamptz;
+                    IF v_upper_tz <= v_effective_cutoff THEN
+                        v_month_tag := COALESCE(
+                            substring(v_rec.relname FROM '_p([0-9]{{6}})$'),
+                            to_char(v_upper_tz AT TIME ZONE '{AUDIT_TIMEZONE}', 'YYYYMM')
+                        );
+                        EXECUTE format('SELECT count(*)::bigint FROM public.%I', v_rec.relname) INTO v_rows;
+                        EXECUTE format('DROP TABLE public.%I', v_rec.relname);
+
+                        partition_name := v_rec.relname;
+                        partition_month := v_month_tag;
+                        row_count := v_rows;
+                        RETURN NEXT;
+                    END IF;
+                END LOOP;
+            END;
+            $$;
+            """
+        )
+    )
+
+    conn.execute(text(f"ALTER FUNCTION public.audit_ensure_partitions(text, integer) OWNER TO {AUDIT_OWNER_ROLE}"))
+    conn.execute(
+        text(f"ALTER FUNCTION public.audit_drop_partitions_before(text, timestamptz) OWNER TO {AUDIT_OWNER_ROLE}")
+    )
+    conn.execute(text("REVOKE ALL ON FUNCTION public.audit_ensure_partitions(text, integer) FROM PUBLIC"))
+    conn.execute(text("REVOKE ALL ON FUNCTION public.audit_drop_partitions_before(text, timestamptz) FROM PUBLIC"))
+    conn.execute(text(f"GRANT EXECUTE ON FUNCTION public.audit_ensure_partitions(text, integer) TO {APP_RUNTIME_ROLE}"))
+    conn.execute(
+        text(f"GRANT EXECUTE ON FUNCTION public.audit_drop_partitions_before(text, timestamptz) TO {APP_RUNTIME_ROLE}")
+    )
+
+
+__all__ = [
+    "APP_RUNTIME_ROLE",
+    "AUDIT_OWNER_ROLE",
+    "AUDIT_TIMEZONE",
+    "PLATFORM_AUDIT_PARENT",
+    "SHANGHAI_TZ",
+    "TENANT_AUDIT_ACCESS_PARENT",
+    "TENANT_AUDIT_OPS_PARENT",
+    "TENANT_AUDIT_ROOT",
+    "add_months",
+    "audit_owner_context",
+    "create_monthly_partition_sql",
+    "ensure_audit_cluster_roles",
+    "install_audit_maintenance_functions",
+    "is_audit_partition_table_name",
+    "iter_months",
+    "shanghai_month_start",
+]

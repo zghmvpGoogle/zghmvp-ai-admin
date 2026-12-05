@@ -794,16 +794,39 @@ def test_download_per_row_symmetric_reverification_tamper_isolation_and_audit_sa
                 assert r_exp_stale.json()["detail"] == {"reason": "expired"}
                 asyncio.run(_set_job_expired(False))
 
-                # 8. 文件在磁盘上被篡改 -> 500 INTERNAL_ERROR，且日志含 export_id、绝不含文件路径
-                xlsx_files = list(storage_dir.rglob(f"{r1_export_id}.xlsx"))
-                assert len(xlsx_files) == 1
-                orig_bytes = xlsx_files[0].read_bytes()
-                xlsx_files[0].write_bytes(orig_bytes + b"TAMPER")
+                # 8. 文件在磁盘上被篡改 -> 500 INTERNAL_ERROR，且日志含 file_id/export_id、绝不含文件路径
+                async def _resolve_r1_stored_file_path() -> Path:
+                    from app.db.tenant.files import StoredFile
+
+                    pool = TenantEnginePool()
+                    eng = create_platform_engine(p_url)
+                    fac = create_platform_session_factory(eng)
+                    try:
+                        async with (
+                            fac() as p_s,
+                            open_tenant_session(tenant_a.tenant_id, platform_session=p_s, engine_pool=pool) as t_s,
+                        ):
+                            row = (
+                                await t_s.execute(
+                                    select(StoredFile.storage_key)
+                                    .join(ExportJob, ExportJob.file_id == StoredFile.id)
+                                    .where(ExportJob.id == UUID(r1_export_id))
+                                )
+                            ).scalar_one()
+                            return storage_dir / str(row)
+                    finally:
+                        await pool.dispose_all()
+                        await eng.dispose()
+
+                stored_xlsx = asyncio.run(_resolve_r1_stored_file_path())
+                assert stored_xlsx.is_file()
+                orig_bytes = stored_xlsx.read_bytes()
+                stored_xlsx.write_bytes(orig_bytes + b"TAMPER")
 
                 r_tampered = client.get(f"/api/v1/tenant/users/exports/{r1_export_id}/file", headers=_auth(tok_zm))
                 assert r_tampered.status_code == 500
                 assert r_tampered.json()["code"] == ErrorCode.INTERNAL_ERROR
-                xlsx_files[0].write_bytes(orig_bytes)
+                stored_xlsx.write_bytes(orig_bytes)
 
                 # 9. R1 员工资料在数据库中被直接删除 -> EXPORT_STALE(rows_changed)
                 async def _delete_r1_employee_row() -> None:

@@ -11,6 +11,7 @@ from app.auth.permissions import (
     DICTIONARY_TYPE_DELETE,
     DICTIONARY_TYPE_READ,
     DICTIONARY_TYPE_UPDATE,
+    FILE_ITEM_READ,
     MENU_CATALOG,
     ORG_DEPARTMENT_CREATE,
     ORG_DEPARTMENT_DELETE,
@@ -148,6 +149,7 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         DICTIONARY_TYPE_UPDATE,
         DICTIONARY_TYPE_DELETE,
         DICTIONARY_ITEM_UPDATE,
+        FILE_ITEM_READ,
         SETTING_CONFIG_READ,
         SETTING_CONFIG_UPDATE,
     }
@@ -171,6 +173,7 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         "dictionary:type:update",
         "dictionary:type:delete",
         "dictionary:item:update",
+        "file:item:read",
         "setting:config:read",
         "setting:config:update",
     }
@@ -272,6 +275,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         ("tenant.roles", "角色权限", "/system/roles"),
         ("tenant.dictionaries", "数据字典", "/system/dictionaries"),
         ("tenant.settings", "系统参数", "/system/settings"),
+        ("tenant.files", "文件管理", "/system/files"),
     ]
     assert [(m.key, m.title, m.path) for m in filter_menus_for_session(SessionType.TENANT, {USER_EMPLOYEE_READ})] == [
         ("tenant.users.employees", "用户管理", "/system/users"),
@@ -307,6 +311,11 @@ def test_list_grouped_permission_options_filters_tenant_scope_and_sorts_determin
                 PermissionOptionItem(code="dictionary:type:read", title="查看数据字典"),
                 PermissionOptionItem(code="dictionary:type:update", title="编辑 / 停用启用字典类型"),
             ),
+        ),
+        PermissionOptionGroup(
+            module="files",
+            module_title="文件管理",
+            permissions=(PermissionOptionItem(code="file:item:read", title="查看文件与存储用量"),),
         ),
         PermissionOptionGroup(
             module="org",

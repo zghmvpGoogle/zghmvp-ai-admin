@@ -19,7 +19,7 @@ from typing import Final, Literal, NoReturn
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response
 from psycopg import errors as psycopg_errors
 from pydantic import JsonValue
 from sqlalchemy import delete, func, or_, select, text
@@ -72,6 +72,7 @@ from app.core.config_registry import (
 from app.core.config_store import get_config_value, get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
 from app.core.security import generate_temporary_password, hash_password_async
+from app.core.settings import FileDeliveryMode
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
 from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, record_platform_audit
 from app.db.platform.session import create_platform_session_factory
@@ -2826,7 +2827,7 @@ async def get_employee_export(
     )
 
 
-# 不注册为 AI 工具：导出文件下载需逐行实时复核权限并流式返回二进制文件。
+# 不注册为 AI 工具：导出文件下载需逐行实时复核权限并经文件模块统一下载出口返回二进制文件。
 async def download_employee_export(
     ctx: TenantContext,
     tenant_session: AsyncSession,
@@ -2834,9 +2835,10 @@ async def download_employee_export(
     *,
     export_id: UUID,
     storage_root: Path,
+    delivery_mode: FileDeliveryMode = FileDeliveryMode.DIRECT,
     clock: UtcClock = utc_now,
-) -> StreamingResponse:
-    """逐行对称复核当前授权后流式下载本人发起的员工导出 .xlsx 文件。"""
+) -> Response:
+    """逐行对称复核当前授权后下载本人发起的员工导出 .xlsx 文件。"""
     return await exports_service.download_export_file(
         ctx,
         tenant_session,
@@ -2844,6 +2846,7 @@ async def download_employee_export(
         source=EMPLOYEE_EXPORT_DATA_SOURCE,
         export_id=export_id,
         storage_root=storage_root,
+        delivery_mode=delivery_mode,
         clock=clock,
     )
 

@@ -124,6 +124,9 @@ DICTIONARY_ITEM_UPDATE: Final[str] = "dictionary:item:update"
 SETTING_CONFIG_READ: Final[str] = "setting:config:read"
 SETTING_CONFIG_UPDATE: Final[str] = "setting:config:update"
 
+# 租户文件管理模块权限码（#100 / #101）
+FILE_ITEM_READ: Final[str] = "file:item:read"
+
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
         code=PLATFORM_ADMIN_READ,
@@ -429,6 +432,14 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         name="修改租户系统参数",
         description="按单向收紧规则修改或恢复本租户系统参数覆盖值",
     ),
+    PermissionDescriptor(
+        code=FILE_ITEM_READ,
+        scope=PermissionScope.TENANT,
+        module="files",
+        module_title="文件管理",
+        name="查看文件与存储用量",
+        description="查看本租户存储空间用量分布与文件元数据清单（不含下载他人文件权限）",
+    ),
 )
 
 
@@ -537,6 +548,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         session_type=SessionType.TENANT,
         permission=SETTING_CONFIG_READ,
         order=50,
+    ),
+    MenuDescriptor(
+        key="tenant.files",
+        title="文件管理",
+        path="/system/files",
+        session_type=SessionType.TENANT,
+        permission=FILE_ITEM_READ,
+        order=60,
     ),
 )
 
@@ -694,6 +713,7 @@ __all__ = [
     "DICTIONARY_TYPE_DELETE",
     "DICTIONARY_TYPE_READ",
     "DICTIONARY_TYPE_UPDATE",
+    "FILE_ITEM_READ",
     "MENU_CATALOG",
     "ORG_DEPARTMENT_CREATE",
     "ORG_DEPARTMENT_DELETE",

@@ -442,6 +442,7 @@ class PlatformAuditLog(PlatformBase):
         Index("ix_platform_audit_logs_actor_account_id", "actor_account_id"),
         CheckConstraint("btrim(action) <> ''", name="action_not_blank"),
         CheckConstraint("btrim(target_type) <> ''", name="target_type_not_blank"),
+        {"postgresql_partition_by": "RANGE (occurred_at)"},
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -452,6 +453,7 @@ class PlatformAuditLog(PlatformBase):
     )
     occurred_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
+        primary_key=True,
         nullable=False,
         server_default=text("clock_timestamp()"),
     )

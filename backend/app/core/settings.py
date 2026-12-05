@@ -22,6 +22,7 @@ _REQUIRED_KEYS: tuple[str, ...] = (
     "CONFIG_ENCRYPTION_KEY",
     "APP_ENV",
     "FILE_STORAGE_ROOT",
+    "FILE_DELIVERY_MODE",
 )
 _FORBIDDEN_DB_URL_QUERY_PARAMS = frozenset({"dbname", "database", "service", "password", "sslpassword"})
 AUTO_ENV_FILE: Final[object] = object()
@@ -33,6 +34,13 @@ class AppEnv(StrEnum):
     DEVELOPMENT = "development"
     TEST = "test"
     PRODUCTION = "production"
+
+
+class FileDeliveryMode(StrEnum):
+    """文件下载交付模式：鉴权与完整性校验完全一致，仅在最终输出字节方式分叉。"""
+
+    X_ACCEL = "x_accel"
+    DIRECT = "direct"
 
 
 class SettingsError(RuntimeError):
@@ -47,6 +55,7 @@ class Settings(BaseModel):
     config_encryption_key: SecretStr
     app_env: AppEnv
     file_storage_root: Path
+    file_delivery_mode: FileDeliveryMode = FileDeliveryMode.DIRECT
 
     @field_validator("platform_database_url", mode="after")
     @classmethod
@@ -124,6 +133,20 @@ class Settings(BaseModel):
         if not os.access(expanded, os.R_OK | os.W_OK | os.X_OK):
             raise ValueError("文件存储根目录 FILE_STORAGE_ROOT 不可写，请检查目录读写权限")
         return expanded.resolve()
+
+    @field_validator("file_delivery_mode", mode="before")
+    @classmethod
+    def _check_file_delivery_mode(cls, value: object) -> FileDeliveryMode:
+        if isinstance(value, FileDeliveryMode):
+            return value
+        allowed = "、".join(item.value for item in FileDeliveryMode)
+        if not isinstance(value, str):
+            raise ValueError(f"文件交付模式 FILE_DELIVERY_MODE 无效，仅允许 {allowed}")
+        stripped = value.strip()
+        try:
+            return FileDeliveryMode(stripped)
+        except ValueError:
+            raise ValueError(f"文件交付模式 FILE_DELIVERY_MODE 无效：{stripped!r}，仅允许 {allowed}") from None
 
 
 def _parse_env_value(raw_val: str, path: Path, lineno: int) -> str:
@@ -210,6 +233,7 @@ def load_settings(
                 "config_encryption_key": merged["CONFIG_ENCRYPTION_KEY"],
                 "app_env": merged["APP_ENV"],
                 "file_storage_root": merged["FILE_STORAGE_ROOT"],
+                "file_delivery_mode": merged["FILE_DELIVERY_MODE"],
             }
         )
     except ValidationError as exc:

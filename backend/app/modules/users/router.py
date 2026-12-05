@@ -818,5 +818,6 @@ async def download_employee_export(
         platform_session,
         export_id=export_id,
         storage_root=settings.file_storage_root,
+        delivery_mode=settings.file_delivery_mode,
         clock=clock,
     )
