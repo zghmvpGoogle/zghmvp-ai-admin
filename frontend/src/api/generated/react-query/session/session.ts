@@ -27,11 +27,13 @@ import type {
   ChangePasswordRequest,
   ChangePasswordResponse,
   CurrentSessionResponse,
-  EnterPlatformResponse,
+  EnterTenantRequest,
   ErrorResponse,
+  ListMyTenantsParams,
   LoginRequest,
   LoginResponse,
-  RefreshSessionResponse
+  MyTenantListResponse,
+  SessionTokenResponse
 } from '../../model';
 
 import { apiFetch } from '../../../../lib/api-client';
@@ -187,7 +189,7 @@ export const useLogin = <TError = ErrorResponse,
       return useMutation(getLoginMutationOptions(options), queryClient);
     }
     export type refreshSessionResponse200 = {
-  data: RefreshSessionResponse
+  data: SessionTokenResponse
   status: 200
 }
 
@@ -405,7 +407,248 @@ export function useGetCurrentSession<TData = Awaited<ReturnType<typeof getCurren
 
 
 
-export type changePasswordResponse200 = {
+export type listMyTenantsResponse200 = {
+  data: MyTenantListResponse
+  status: 200
+}
+
+export type listMyTenantsResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type listMyTenantsResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type listMyTenantsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403>
+}
+
+export type listMyTenantsResponseSuccess = (listMyTenantsResponse200) & {
+  headers: Headers;
+};
+export type listMyTenantsResponseError = (listMyTenantsResponse401 | listMyTenantsResponse403 | listMyTenantsResponseDefault) & {
+  headers: Headers;
+};
+
+export type listMyTenantsResponse = (listMyTenantsResponseSuccess | listMyTenantsResponseError)
+
+export const getListMyTenantsUrl = (params?: ListMyTenantsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/session/tenants?${stringifiedParams}` : `/api/v1/session/tenants`
+}
+
+/**
+ * @summary 获取我的租户列表
+ */
+export const listMyTenants = async (params?: ListMyTenantsParams, options?: RequestInit): Promise<listMyTenantsResponse> => {
+
+  return apiFetch<listMyTenantsResponse>(getListMyTenantsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListMyTenantsQueryKey = (params?: ListMyTenantsParams,) => {
+    return [
+    `/api/v1/session/tenants`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListMyTenantsQueryOptions = <TData = Awaited<ReturnType<typeof listMyTenants>>, TError = ErrorResponse>(params?: ListMyTenantsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listMyTenants>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListMyTenantsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listMyTenants>>> = ({ signal }) => listMyTenants(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listMyTenants>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListMyTenantsQueryResult = NonNullable<Awaited<ReturnType<typeof listMyTenants>>>
+export type ListMyTenantsQueryError = ErrorResponse
+
+
+/** @summary 获取我的租户列表 */
+export function useListMyTenants<TData = Awaited<ReturnType<typeof listMyTenants>>, TError = ErrorResponse>(
+ params: undefined |  ListMyTenantsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listMyTenants>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listMyTenants>>,
+          TError,
+          Awaited<ReturnType<typeof listMyTenants>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 获取我的租户列表 */
+export function useListMyTenants<TData = Awaited<ReturnType<typeof listMyTenants>>, TError = ErrorResponse>(
+ params?: ListMyTenantsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listMyTenants>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listMyTenants>>,
+          TError,
+          Awaited<ReturnType<typeof listMyTenants>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 获取我的租户列表 */
+export function useListMyTenants<TData = Awaited<ReturnType<typeof listMyTenants>>, TError = ErrorResponse>(
+ params?: ListMyTenantsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listMyTenants>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 获取我的租户列表 */
+export function useListMyTenants<TData = Awaited<ReturnType<typeof listMyTenants>>, TError = ErrorResponse>(
+ params?: ListMyTenantsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listMyTenants>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListMyTenantsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type enterTenantResponse200 = {
+  data: SessionTokenResponse
+  status: 200
+}
+
+export type enterTenantResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type enterTenantResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type enterTenantResponse503 = {
+  data: ErrorResponse
+  status: 503
+}
+
+export type enterTenantResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 503>
+}
+
+export type enterTenantResponseSuccess = (enterTenantResponse200) & {
+  headers: Headers;
+};
+export type enterTenantResponseError = (enterTenantResponse401 | enterTenantResponse403 | enterTenantResponse503 | enterTenantResponseDefault) & {
+  headers: Headers;
+};
+
+export type enterTenantResponse = (enterTenantResponseSuccess | enterTenantResponseError)
+
+export const getEnterTenantUrl = () => {
+
+
+
+
+  return `/api/v1/session/tenant`
+}
+
+/**
+ * @summary 进入或切换租户工作区
+ */
+export const enterTenant = async (enterTenantRequest: EnterTenantRequest, options?: RequestInit): Promise<enterTenantResponse> => {
+
+  return apiFetch<enterTenantResponse>(getEnterTenantUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(enterTenantRequest)
+  }
+);}
+
+
+
+
+
+export const getEnterTenantMutationKey = () => ['enterTenant'] as const;
+
+export const getEnterTenantMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof enterTenant>>, TError,EnterTenantMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof enterTenant>>, TError,EnterTenantMutationVariables, TContext> => {
+
+const mutationKey = getEnterTenantMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof enterTenant>>, EnterTenantMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  enterTenant(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type EnterTenantMutationResult = NonNullable<Awaited<ReturnType<typeof enterTenant>>>
+    export type EnterTenantMutationBody = EnterTenantRequest
+    export type EnterTenantMutationError = ErrorResponse
+    export type EnterTenantMutationVariables = {data: EnterTenantRequest}
+
+    /** @summary 进入或切换租户工作区 */
+export const useEnterTenant = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof enterTenant>>, TError,EnterTenantMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof enterTenant>>,
+        TError,
+        EnterTenantMutationVariables,
+        TContext
+      > => {
+      return useMutation(getEnterTenantMutationOptions(options), queryClient);
+    }
+    export type changePasswordResponse200 = {
   data: ChangePasswordResponse
   status: 200
 }
@@ -506,7 +749,7 @@ export const useChangePassword = <TError = ErrorResponse,
       return useMutation(getChangePasswordMutationOptions(options), queryClient);
     }
     export type enterPlatformResponse200 = {
-  data: EnterPlatformResponse
+  data: SessionTokenResponse
   status: 200
 }
 

@@ -5,11 +5,13 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { SessionAccountInfo } from './sessionAccountInfo';
+import type { SessionEmployeeInfo } from './sessionEmployeeInfo';
 import type { SessionMenuItem } from './sessionMenuItem';
+import type { SessionTenantInfo } from './sessionTenantInfo';
 import type { SessionType } from './sessionType';
 
 export interface CurrentSessionResponse {
-  /** 当前会话类型：pending_tenant 或 platform */
+  /** 当前会话类型：pending_tenant、platform 或 tenant */
   session_type: SessionType;
   /**
      * 服务端会话版本号
@@ -22,6 +24,10 @@ export interface CurrentSessionResponse {
   can_enter_platform: boolean;
   /** 当前登录账号基本信息 */
   account: SessionAccountInfo;
+  /** 当前租户信息（仅租户工作会话返回） */
+  tenant?: SessionTenantInfo | null;
+  /** 当前租户员工资料（仅租户工作会话返回） */
+  employee?: SessionEmployeeInfo | null;
   /** 当前会话可见菜单列表 */
   menus: SessionMenuItem[];
   /** 当前会话权限码列表 */

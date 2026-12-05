@@ -17,6 +17,8 @@ LOGOUT_REVOKED_REASON: Final[str] = "logout"
 PASSWORD_CHANGED_REVOKED_REASON: Final[str] = "password_changed"
 REFRESH_TOKEN_REUSED_REASON: Final[str] = "refresh_token_reused"
 REPLACED_BY_LOGIN_REASON: Final[str] = "replaced_by_login"
+TENANT_DISABLED_REVOKED_REASON: Final[str] = "tenant_disabled"
+MEMBERSHIP_DISABLED_REVOKED_REASON: Final[str] = "membership_disabled"
 _MAX_REVOKED_REASON_LENGTH: Final[int] = 128
 
 

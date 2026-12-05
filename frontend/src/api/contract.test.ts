@@ -9,7 +9,13 @@ import { ErrorCode, type ListPlansParams } from '@/api/generated/model'
 import { errorHandlers, handlers, namedResponseExamples, responseExamples } from '@/api/generated/msw/handlers'
 import { getHealth } from '@/api/generated/react-query/health/health'
 import { createPlan, listPlanPermissionOptions } from '@/api/generated/react-query/plans/plans'
-import { login, refreshSession } from '@/api/generated/react-query/session/session'
+import {
+  enterPlatform,
+  enterTenant,
+  listMyTenants,
+  login,
+  refreshSession,
+} from '@/api/generated/react-query/session/session'
 import {
   abandonTenantProvisioning,
   createTenant,
@@ -307,37 +313,61 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
     })
   })
 
-  test('ChangePassword200Response 仅接受 next_step=tenant_selection，Login200Response 接受双值', () => {
+  test('ChangePassword200Response 仅接受 next_step=tenant_selection，Login200Response 接受双值，SessionTokenResponse 契约完整', async () => {
     const sampleToken = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig'
+    const baseFields = {
+      access_token: sampleToken,
+      expires_in: 900,
+      session_type: 'pending_tenant' as const,
+      session_version: 2,
+      tenant_id: null,
+    }
     expect(
       ChangePassword200Response.safeParse({
-        access_token: sampleToken,
-        expires_in: 900,
+        ...baseFields,
         next_step: 'tenant_selection',
       }).success,
     ).toBe(true)
     expect(
       ChangePassword200Response.safeParse({
-        access_token: sampleToken,
-        expires_in: 900,
+        ...baseFields,
         next_step: 'password_change',
       }).success,
     ).toBe(false)
 
     expect(
       Login200Response.safeParse({
-        access_token: sampleToken,
-        expires_in: 900,
+        ...baseFields,
         next_step: 'password_change',
       }).success,
     ).toBe(true)
     expect(
       Login200Response.safeParse({
-        access_token: sampleToken,
-        expires_in: 900,
+        ...baseFields,
         next_step: 'tenant_selection',
       }).success,
     ).toBe(true)
+
+    // SessionTokenResponse 样例与默认 MSW：enterPlatform / enterTenant / listMyTenants
+    const platformRes = await enterPlatform()
+    expect(platformRes.status).toBe(200)
+    if (platformRes.status === 200) {
+      expect(platformRes.data).toEqual(responseExamples.enterPlatform['200'])
+      expect(platformRes.data.session_type).toBe('platform')
+      expect(platformRes.data.tenant_id).toBeNull()
+    }
+
+    const tenantRes = await enterTenant({ tenant_id: '00000000-0000-4000-8000-000000000101' })
+    expect(tenantRes.status).toBe(200)
+    if (tenantRes.status === 200) {
+      expect(tenantRes.data).toEqual(responseExamples.enterTenant['200'])
+      expect(tenantRes.data.session_type).toBe('tenant')
+      expect(tenantRes.data.tenant_id).toBe('00000000-0000-4000-8000-000000000101')
+    }
+
+    const myTenantsRes = await listMyTenants()
+    expect(myTenantsRes.status).toBe(200)
+    expect(myTenantsRes.data).toEqual(responseExamples.listMyTenants['200'])
   })
 
   test('refreshSession 生成的命名 401 错误样例与处理器与 OpenAPI 一致，单数错误与默认 200 处理器均可用', async () => {

@@ -6,7 +6,7 @@
  */
 
 /**
- * 会话类型：本切片仅含待选租户与平台管理，租户工作随第 4 切片加入。
+ * 会话类型：待选租户、平台管理与租户工作三种显式区分的工作区会话。
  */
 export type SessionType = typeof SessionType[keyof typeof SessionType];
 
@@ -14,4 +14,5 @@ export type SessionType = typeof SessionType[keyof typeof SessionType];
 export const SessionType = {
   pending_tenant: 'pending_tenant',
   platform: 'platform',
+  tenant: 'tenant',
 } as const;

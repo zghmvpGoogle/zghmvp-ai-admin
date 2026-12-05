@@ -540,6 +540,9 @@
                 "example": {
                   "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEifQ.signature",
                   "expires_in": 900,
+                  "session_type": "pending_tenant",
+                  "session_version": 1,
+                  "tenant_id": null,
                   "next_step": "password_change"
                 }
               }
@@ -630,11 +633,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RefreshSessionResponse"
+                  "$ref": "#/components/schemas/SessionTokenResponse"
                 },
                 "example": {
                   "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6MX0.signature",
-                  "expires_in": 900
+                  "expires_in": 900,
+                  "session_type": "pending_tenant",
+                  "session_version": 1,
+                  "tenant_id": null
                 }
               }
             }
@@ -662,7 +668,7 @@
                     }
                   },
                   "auth_session_revoked": {
-                    "summary": "会话已撤销、账号状态异常或检测到旧刷新令牌重放",
+                    "summary": "会话已撤销、账号状态异常、成员已停用或检测到旧刷新令牌重放",
                     "value": {
                       "code": "AUTH_SESSION_REVOKED",
                       "message": "当前会话已失效，请重新登录",
@@ -731,6 +737,8 @@
                     "display_name": "平台管理员",
                     "email": "admin@example.com"
                   },
+                  "tenant": null,
+                  "employee": null,
                   "menus": [],
                   "permissions": []
                 }
@@ -758,6 +766,235 @@
                   "code": "AUTH_REQUIRED",
                   "message": "请先登录",
                   "detail": null
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "limited"
+      }
+    },
+    "/api/v1/session/tenants": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "summary": "获取我的租户列表",
+        "operationId": "listMyTenants",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码（从 1 开始）",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码（从 1 开始）"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "每页条数（超出上限自动截断）",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数（超出上限自动截断）"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyTenantListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "tenant_id": "00000000-0000-4000-8000-000000000101",
+                      "code": "alpha",
+                      "name": "阿尔法集团",
+                      "status": "ready",
+                      "can_enter": true,
+                      "unavailable_reason": null,
+                      "employee": {
+                        "employee_id": "00000000-0000-4000-8000-000000000201",
+                        "display_name": "张明",
+                        "primary_department_name": "阿尔法集团"
+                      }
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PASSWORD_CHANGE_REQUIRED",
+                  "message": "请先修改初始密码后再继续操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "x-route-category": "limited"
+      }
+    },
+    "/api/v1/session/tenant": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "进入或切换租户工作区",
+        "operationId": "enterTenant",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnterTenantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionTokenResponse"
+                },
+                "example": {
+                  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6NH0.signature",
+                  "expires_in": 900,
+                  "session_type": "tenant",
+                  "session_version": 4,
+                  "tenant_id": "00000000-0000-4000-8000-000000000101"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "TENANT_MAINTENANCE",
+                  "message": "租户正在维护中，请稍后再试",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "tenant_unavailable": {
+                    "summary": "目标租户不可进入或成员资格/员工资料异常",
+                    "value": {
+                      "code": "TENANT_UNAVAILABLE",
+                      "message": "您不是该租户的成员",
+                      "detail": {
+                        "reason": "not_member"
+                      }
+                    }
+                  },
+                  "password_change_required": {
+                    "summary": "需先完成首次改密",
+                    "value": {
+                      "code": "PASSWORD_CHANGE_REQUIRED",
+                      "message": "请先修改初始密码后再继续操作",
+                      "detail": null
+                    }
+                  }
                 }
               }
             }
@@ -799,6 +1036,9 @@
                 "example": {
                   "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6Mn0.signature",
                   "expires_in": 900,
+                  "session_type": "pending_tenant",
+                  "session_version": 2,
+                  "tenant_id": null,
                   "next_step": "tenant_selection"
                 }
               }
@@ -877,11 +1117,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnterPlatformResponse"
+                  "$ref": "#/components/schemas/SessionTokenResponse"
                 },
                 "example": {
                   "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6M30.signature",
-                  "expires_in": 900
+                  "expires_in": 900,
+                  "session_type": "platform",
+                  "session_version": 3,
+                  "tenant_id": null
                 }
               }
             }
@@ -3340,13 +3583,36 @@
           "access_token": {
             "type": "string",
             "title": "Access Token",
-            "description": "会话版本号递增后的新短有效期 JWT 访问令牌"
+            "description": "短有效期 JWT 访问令牌"
           },
           "expires_in": {
             "type": "integer",
             "exclusiveMinimum": 0.0,
             "title": "Expires In",
             "description": "访问令牌有效期（秒）"
+          },
+          "session_type": {
+            "$ref": "#/components/schemas/SessionType",
+            "description": "当前会话类型：pending_tenant、platform 或 tenant"
+          },
+          "session_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Session Version",
+            "description": "服务端会话版本号"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id",
+            "description": "当前租户编号（非租户工作会话为 null）"
           },
           "next_step": {
             "type": "string",
@@ -3359,6 +3625,8 @@
         "required": [
           "access_token",
           "expires_in",
+          "session_type",
+          "session_version",
           "next_step"
         ],
         "title": "ChangePasswordResponse"
@@ -3490,7 +3758,7 @@
         "properties": {
           "session_type": {
             "$ref": "#/components/schemas/SessionType",
-            "description": "当前会话类型：pending_tenant 或 platform"
+            "description": "当前会话类型：pending_tenant、platform 或 tenant"
           },
           "session_version": {
             "type": "integer",
@@ -3511,6 +3779,28 @@
           "account": {
             "$ref": "#/components/schemas/SessionAccountInfo",
             "description": "当前登录账号基本信息"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionTenantInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前租户信息（仅租户工作会话返回）"
+          },
+          "employee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionEmployeeInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前租户员工资料（仅租户工作会话返回）"
           },
           "menus": {
             "items": {
@@ -3541,26 +3831,20 @@
         ],
         "title": "CurrentSessionResponse"
       },
-      "EnterPlatformResponse": {
+      "EnterTenantRequest": {
         "properties": {
-          "access_token": {
+          "tenant_id": {
             "type": "string",
-            "title": "Access Token",
-            "description": "切换为平台管理会话且版本号递增后的新访问令牌"
-          },
-          "expires_in": {
-            "type": "integer",
-            "exclusiveMinimum": 0.0,
-            "title": "Expires In",
-            "description": "访问令牌有效期（秒）"
+            "format": "uuid",
+            "title": "Tenant Id",
+            "description": "目标租户编号"
           }
         },
         "type": "object",
         "required": [
-          "access_token",
-          "expires_in"
+          "tenant_id"
         ],
-        "title": "EnterPlatformResponse"
+        "title": "EnterTenantRequest"
       },
       "ErrorCode": {
         "type": "string",
@@ -3726,6 +4010,29 @@
             "title": "Expires In",
             "description": "访问令牌有效期（秒）"
           },
+          "session_type": {
+            "$ref": "#/components/schemas/SessionType",
+            "description": "当前会话类型：pending_tenant、platform 或 tenant"
+          },
+          "session_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Session Version",
+            "description": "服务端会话版本号"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id",
+            "description": "当前租户编号（非租户工作会话为 null）"
+          },
           "next_step": {
             "$ref": "#/components/schemas/LoginNextStep",
             "description": "登录后下一步：password_change 或 tenant_selection"
@@ -3735,9 +4042,153 @@
         "required": [
           "access_token",
           "expires_in",
+          "session_type",
+          "session_version",
           "next_step"
         ],
         "title": "LoginResponse"
+      },
+      "MyTenantEmployeeSummary": {
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Employee Id",
+            "description": "当前账号在该租户的员工编号"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "员工姓名"
+          },
+          "primary_department_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Department Name",
+            "description": "主部门名称"
+          }
+        },
+        "type": "object",
+        "required": [
+          "employee_id",
+          "display_name"
+        ],
+        "title": "MyTenantEmployeeSummary"
+      },
+      "MyTenantItem": {
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Tenant Id",
+            "description": "租户编号"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "租户编码"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "租户名称"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MyTenantStatus",
+            "description": "租户展示状态：ready、maintenance 或 expired"
+          },
+          "can_enter": {
+            "type": "boolean",
+            "title": "Can Enter",
+            "description": "是否可进入（仅 ready 为真）"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason",
+            "description": "不可进入原因（仅 maintenance / expired 时提供中文提示）"
+          },
+          "employee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MyTenantEmployeeSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "员工姓名与主部门名称（仅 ready 租户返回，其余为 null）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tenant_id",
+          "code",
+          "name",
+          "status",
+          "can_enter"
+        ],
+        "title": "MyTenantItem"
+      },
+      "MyTenantListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MyTenantItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前页可见租户列表（按租户编码升序）"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "符合条件的租户总数"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "当前页码"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "当前每页条数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "MyTenantListResponse"
+      },
+      "MyTenantStatus": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "maintenance",
+          "expired"
+        ],
+        "title": "MyTenantStatus",
+        "description": "我的租户列表允许返回的展示状态（仅 ready / maintenance / expired）。"
       },
       "NewInitialAdminInput": {
         "properties": {
@@ -4229,27 +4680,6 @@
         "title": "ProvisioningStepStatus",
         "description": "单步开通任务执行状态。"
       },
-      "RefreshSessionResponse": {
-        "properties": {
-          "access_token": {
-            "type": "string",
-            "title": "Access Token",
-            "description": "按当前会话版本号签发的新短有效期 JWT 访问令牌"
-          },
-          "expires_in": {
-            "type": "integer",
-            "exclusiveMinimum": 0.0,
-            "title": "Expires In",
-            "description": "访问令牌有效期（秒）"
-          }
-        },
-        "type": "object",
-        "required": [
-          "access_token",
-          "expires_in"
-        ],
-        "title": "RefreshSessionResponse"
-      },
       "ResetPlatformAdminPasswordResponse": {
         "properties": {
           "temporary_password": {
@@ -4298,6 +4728,59 @@
         ],
         "title": "SessionAccountInfo"
       },
+      "SessionDepartmentSummary": {
+        "properties": {
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Department Id",
+            "description": "部门编号"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "部门名称"
+          }
+        },
+        "type": "object",
+        "required": [
+          "department_id",
+          "name"
+        ],
+        "title": "SessionDepartmentSummary"
+      },
+      "SessionEmployeeInfo": {
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Employee Id",
+            "description": "员工编号"
+          },
+          "employee_no": {
+            "type": "string",
+            "title": "Employee No",
+            "description": "员工工号"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "员工姓名"
+          },
+          "primary_department": {
+            "$ref": "#/components/schemas/SessionDepartmentSummary",
+            "description": "主部门信息"
+          }
+        },
+        "type": "object",
+        "required": [
+          "employee_id",
+          "employee_no",
+          "display_name",
+          "primary_department"
+        ],
+        "title": "SessionEmployeeInfo"
+      },
       "SessionMenuItem": {
         "properties": {
           "key": {
@@ -4324,14 +4807,89 @@
         ],
         "title": "SessionMenuItem"
       },
+      "SessionTenantInfo": {
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Tenant Id",
+            "description": "当前租户编号"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "租户编码"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "租户名称"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tenant_id",
+          "code",
+          "name"
+        ],
+        "title": "SessionTenantInfo"
+      },
+      "SessionTokenResponse": {
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "title": "Access Token",
+            "description": "短有效期 JWT 访问令牌"
+          },
+          "expires_in": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Expires In",
+            "description": "访问令牌有效期（秒）"
+          },
+          "session_type": {
+            "$ref": "#/components/schemas/SessionType",
+            "description": "当前会话类型：pending_tenant、platform 或 tenant"
+          },
+          "session_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Session Version",
+            "description": "服务端会话版本号"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id",
+            "description": "当前租户编号（非租户工作会话为 null）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "access_token",
+          "expires_in",
+          "session_type",
+          "session_version"
+        ],
+        "title": "SessionTokenResponse",
+        "description": "统一的会话令牌签发响应（供前端跨标签同步与按租户/会话版本丢弃迟到响应）。"
+      },
       "SessionType": {
         "type": "string",
         "enum": [
           "pending_tenant",
-          "platform"
+          "platform",
+          "tenant"
         ],
         "title": "SessionType",
-        "description": "会话类型：本切片仅含待选租户与平台管理，租户工作随第 4 切片加入。"
+        "description": "会话类型：待选租户、平台管理与租户工作三种显式区分的工作区会话。"
       },
       "TenantAdminCandidateItem": {
         "properties": {

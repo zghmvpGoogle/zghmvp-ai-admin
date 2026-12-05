@@ -384,6 +384,8 @@ def test_get_current_session_returns_full_fields_and_reflects_platform_admin_sta
             "display_name": created.display_name,
             "email": created.email,
         },
+        "tenant": None,
+        "employee": None,
         "menus": [],
         "permissions": [],
     }
@@ -1132,6 +1134,16 @@ def test_openapi_declares_accurate_session_auth_schemes_and_required_credentials
     assert enter_platform_op["x-route-category"] == "limited"
     assert enter_platform_op["security"] == [{"BearerAuth": []}]
 
+    list_tenants_op = schema["paths"]["/api/v1/session/tenants"]["get"]
+    assert list_tenants_op["operationId"] == "listMyTenants"
+    assert list_tenants_op["x-route-category"] == "limited"
+    assert list_tenants_op["security"] == [{"BearerAuth": []}]
+
+    enter_tenant_op = schema["paths"]["/api/v1/session/tenant"]["post"]
+    assert enter_tenant_op["operationId"] == "enterTenant"
+    assert enter_tenant_op["x-route-category"] == "limited"
+    assert enter_tenant_op["security"] == [{"BearerAuth": []}]
+
     refresh_op = schema["paths"]["/api/v1/session/refresh"]["post"]
     assert refresh_op["operationId"] == "refreshSession"
     assert refresh_op["x-route-category"] == "public"
@@ -1143,7 +1155,13 @@ def test_openapi_declares_accurate_session_auth_schemes_and_required_credentials
     refresh_cookie_param = refresh_params[("cookie", REFRESH_COOKIE_NAME)]
     assert refresh_cookie_param["required"] is True
     refresh_200_example = refresh_op["responses"]["200"]["content"]["application/json"]["example"]
-    assert set(refresh_200_example.keys()) == {"access_token", "expires_in"}
+    assert set(refresh_200_example.keys()) == {
+        "access_token",
+        "expires_in",
+        "session_type",
+        "session_version",
+        "tenant_id",
+    }
     refresh_401_examples = refresh_op["responses"]["401"]["content"]["application/json"]["examples"]
     assert {item["value"]["code"] for item in refresh_401_examples.values()} == {
         ErrorCode.AUTH_REQUIRED.value,
@@ -1298,6 +1316,8 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
                 "display_name": created.display_name,
                 "email": created.email,
             },
+            "tenant": None,
+            "employee": None,
             "menus": [],
             "permissions": [],
         }
@@ -1371,6 +1391,8 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
                 "display_name": created.display_name,
                 "email": created.email,
             },
+            "tenant": None,
+            "employee": None,
             "menus": [
                 {
                     "key": "platform.admins",
@@ -1452,6 +1474,8 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
     assert enter_audit.detail == {
         "session_id": str(session_a_id),
         "new_session_version": 3,
+        "previous_session_type": "pending_tenant",
+        "previous_tenant_id": None,
     }
 
     dumped = json.dumps(
@@ -2027,27 +2051,20 @@ def test_concurrent_reset_during_change_password_fails_under_lock_without_overwr
 
 def test_change_password_response_next_step_accepts_only_tenant_selection() -> None:
     """契约回归（#71 项 3）：ChangePasswordResponse 仅接受 tenant_selection，LoginResponse 接受双值。"""
-    ok = ChangePasswordResponse.model_validate(
-        {"access_token": "tok", "expires_in": 900, "next_step": "tenant_selection"}
-    )
+    base_token = {
+        "access_token": "tok",
+        "expires_in": 900,
+        "session_type": "pending_tenant",
+        "session_version": 2,
+        "tenant_id": None,
+    }
+    ok = ChangePasswordResponse.model_validate({**base_token, "next_step": "tenant_selection"})
     assert ok.next_step == "tenant_selection"
     with pytest.raises(ValidationError):
-        ChangePasswordResponse.model_validate(
-            {"access_token": "tok", "expires_in": 900, "next_step": "password_change"}
-        )
+        ChangePasswordResponse.model_validate({**base_token, "next_step": "password_change"})
 
-    assert (
-        LoginResponse.model_validate(
-            {"access_token": "tok", "expires_in": 900, "next_step": "password_change"}
-        ).next_step
-        == "password_change"
-    )
-    assert (
-        LoginResponse.model_validate(
-            {"access_token": "tok", "expires_in": 900, "next_step": "tenant_selection"}
-        ).next_step
-        == "tenant_selection"
-    )
+    assert LoginResponse.model_validate({**base_token, "next_step": "password_change"}).next_step == "password_change"
+    assert LoginResponse.model_validate({**base_token, "next_step": "tenant_selection"}).next_step == "tenant_selection"
 
 
 def test_change_password_merges_multi_field_errors_and_fails_fast_on_unexpected_errors(
@@ -2639,8 +2656,17 @@ def test_refresh_session_rotates_token_preserves_last_login_and_tracks_platform_
         )
         assert refresh_1.status_code == 200
         body_1 = refresh_1.json()
-        assert set(body_1.keys()) == {"access_token", "expires_in"}
+        assert set(body_1.keys()) == {
+            "access_token",
+            "expires_in",
+            "session_type",
+            "session_version",
+            "tenant_id",
+        }
         assert body_1["expires_in"] == 900
+        assert body_1["session_type"] == "pending_tenant"
+        assert body_1["session_version"] == 1
+        assert body_1["tenant_id"] is None
         token_2 = body_1["access_token"]
         assert token_2 != token_1
         _assert_refresh_cookie_attributes(

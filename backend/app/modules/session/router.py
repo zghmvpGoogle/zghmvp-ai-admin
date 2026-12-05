@@ -1,8 +1,8 @@
-"""会话接口路由：登录、刷新令牌、当前会话、修改本人密码、进入平台管理与退出（单一标签 session）。"""
+"""会话接口路由：登录、刷新、当前会话、改密、我的租户列表、进入租户、进入平台与退出（单一标签 session）。"""
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from app.auth.guard import (
     ClockDep,
@@ -26,21 +26,30 @@ from app.modules.session.schemas import (
     ChangePasswordRequest,
     ChangePasswordResponse,
     CurrentSessionResponse,
-    EnterPlatformResponse,
+    EnterTenantRequest,
     LoginNextStep,
     LoginRequest,
     LoginResponse,
-    RefreshSessionResponse,
+    MyTenantEmployeeSummary,
+    MyTenantItem,
+    MyTenantListResponse,
+    MyTenantStatus,
     SessionAccountInfo,
+    SessionTokenResponse,
     SessionType,
 )
 
 router = APIRouter(prefix="/session", tags=["session"])
 
 _SAMPLE_ACCOUNT_ID = UUID("00000000-0000-4000-8000-000000000001")
+_SAMPLE_TENANT_ID = UUID("00000000-0000-4000-8000-000000000101")
+_SAMPLE_EMPLOYEE_ID = UUID("00000000-0000-4000-8000-000000000201")
 _LOGIN_SUCCESS_EXAMPLE = LoginResponse(
     access_token="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEifQ.signature",
     expires_in=900,
+    session_type=SessionType.PENDING_TENANT,
+    session_version=1,
+    tenant_id=None,
     next_step=LoginNextStep.PASSWORD_CHANGE,
 )
 _ME_SUCCESS_EXAMPLE = CurrentSessionResponse(
@@ -54,6 +63,8 @@ _ME_SUCCESS_EXAMPLE = CurrentSessionResponse(
         display_name="平台管理员",
         email="admin@example.com",
     ),
+    tenant=None,
+    employee=None,
     menus=[],
     permissions=[],
 )
@@ -90,13 +101,24 @@ _AUTH_SESSION_REVOKED_EXAMPLE = ErrorResponse(
     message="当前会话已失效，请重新登录",
     detail=None,
 )
-_REFRESH_SUCCESS_EXAMPLE = RefreshSessionResponse(
+_PASSWORD_CHANGE_REQUIRED_EXAMPLE = ErrorResponse(
+    code=ErrorCode.PASSWORD_CHANGE_REQUIRED,
+    message="请先修改初始密码后再继续操作",
+    detail=None,
+)
+_REFRESH_SUCCESS_EXAMPLE = SessionTokenResponse(
     access_token="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6MX0.signature",
     expires_in=900,
+    session_type=SessionType.PENDING_TENANT,
+    session_version=1,
+    tenant_id=None,
 )
 _CHANGE_PASSWORD_SUCCESS_EXAMPLE = ChangePasswordResponse(
     access_token="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6Mn0.signature",
     expires_in=900,
+    session_type=SessionType.PENDING_TENANT,
+    session_version=2,
+    tenant_id=None,
     next_step="tenant_selection",
 )
 _CHANGE_PASSWORD_VALIDATION_EXAMPLE = ErrorResponse(
@@ -112,9 +134,49 @@ _CHANGE_PASSWORD_VALIDATION_EXAMPLE = ErrorResponse(
         ]
     },
 )
-_ENTER_PLATFORM_SUCCESS_EXAMPLE = EnterPlatformResponse(
+_ENTER_PLATFORM_SUCCESS_EXAMPLE = SessionTokenResponse(
     access_token="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6M30.signature",
     expires_in=900,
+    session_type=SessionType.PLATFORM,
+    session_version=3,
+    tenant_id=None,
+)
+_ENTER_TENANT_SUCCESS_EXAMPLE = SessionTokenResponse(
+    access_token="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6NH0.signature",
+    expires_in=900,
+    session_type=SessionType.TENANT,
+    session_version=4,
+    tenant_id=_SAMPLE_TENANT_ID,
+)
+_MY_TENANTS_SUCCESS_EXAMPLE = MyTenantListResponse(
+    items=[
+        MyTenantItem(
+            tenant_id=_SAMPLE_TENANT_ID,
+            code="alpha",
+            name="阿尔法集团",
+            status=MyTenantStatus.READY,
+            can_enter=True,
+            unavailable_reason=None,
+            employee=MyTenantEmployeeSummary(
+                employee_id=_SAMPLE_EMPLOYEE_ID,
+                display_name="张明",
+                primary_department_name="阿尔法集团",
+            ),
+        )
+    ],
+    total=1,
+    page=1,
+    page_size=20,
+)
+_TENANT_UNAVAILABLE_EXAMPLE = ErrorResponse(
+    code=ErrorCode.TENANT_UNAVAILABLE,
+    message="您不是该租户的成员",
+    detail={"reason": "not_member"},
+)
+_TENANT_MAINTENANCE_EXAMPLE = ErrorResponse(
+    code=ErrorCode.TENANT_MAINTENANCE,
+    message="租户正在维护中，请稍后再试",
+    detail=None,
 )
 _PERMISSION_DENIED_EXAMPLE = ErrorResponse(
     code=ErrorCode.PERMISSION_DENIED,
@@ -183,7 +245,7 @@ async def login(
                             "value": _AUTH_REQUIRED_EXAMPLE.model_dump(mode="json"),
                         },
                         "auth_session_revoked": {
-                            "summary": "会话已撤销、账号状态异常或检测到旧刷新令牌重放",
+                            "summary": "会话已撤销、账号状态异常、成员已停用或检测到旧刷新令牌重放",
                             "value": _AUTH_SESSION_REVOKED_EXAMPLE.model_dump(mode="json"),
                         },
                     }
@@ -198,7 +260,7 @@ async def refresh_session(
     db_session: PlatformSessionDep,
     settings: SettingsDep,
     clock: ClockDep,
-) -> RefreshSessionResponse:
+) -> SessionTokenResponse:
     # 失败响应绝不发送 Set-Cookie：防止并发标签页在另一标签页刚重新登录后，旧刷新请求的 401 误删新会话 Cookie
     outcome = await service.refresh_session_tokens(
         db_session,
@@ -223,8 +285,86 @@ async def refresh_session(
 async def get_current_session(
     auth_session: CurrentSessionDep,
     db_session: PlatformSessionDep,
+    clock: ClockDep,
 ) -> CurrentSessionResponse:
-    return await service.get_current_session_info(db_session, auth_session)
+    return await service.get_current_session_info(db_session, auth_session, clock=clock)
+
+
+@router.get(
+    "/tenants",
+    operation_id="listMyTenants",
+    summary="获取我的租户列表",
+    openapi_extra=route_policy(RouteCategory.LIMITED),
+    responses=contract_examples(
+        _MY_TENANTS_SUCCESS_EXAMPLE,
+        errors={
+            401: _AUTH_REQUIRED_EXAMPLE,
+            403: _PASSWORD_CHANGE_REQUIRED_EXAMPLE,
+        },
+    ),
+)
+async def list_my_tenants(
+    auth_session: CurrentSessionDep,
+    db_session: PlatformSessionDep,
+    clock: ClockDep,
+    page: int = Query(default=1, ge=1, description="页码（从 1 开始）"),
+    page_size: int = Query(default=20, ge=1, description="每页条数（超出上限自动截断）"),
+) -> MyTenantListResponse:
+    return await service.list_my_tenants(
+        db_session,
+        auth_session,
+        page=page,
+        page_size=page_size,
+        clock=clock,
+    )
+
+
+@router.post(
+    "/tenant",
+    operation_id="enterTenant",
+    summary="进入或切换租户工作区",
+    openapi_extra=route_policy(RouteCategory.LIMITED),
+    responses={
+        **contract_examples(
+            _ENTER_TENANT_SUCCESS_EXAMPLE,
+            errors={
+                401: _AUTH_REQUIRED_EXAMPLE,
+                503: _TENANT_MAINTENANCE_EXAMPLE,
+            },
+        ),
+        403: {
+            "model": ErrorResponse,
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "tenant_unavailable": {
+                            "summary": "目标租户不可进入或成员资格/员工资料异常",
+                            "value": _TENANT_UNAVAILABLE_EXAMPLE.model_dump(mode="json"),
+                        },
+                        "password_change_required": {
+                            "summary": "需先完成首次改密",
+                            "value": _PASSWORD_CHANGE_REQUIRED_EXAMPLE.model_dump(mode="json"),
+                        },
+                    }
+                }
+            },
+        },
+    },
+)
+async def enter_tenant(
+    payload: EnterTenantRequest,
+    auth_session: CurrentSessionDep,
+    db_session: PlatformSessionDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> SessionTokenResponse:
+    return await service.enter_tenant_workspace(
+        db_session,
+        auth_session,
+        tenant_id=payload.tenant_id,
+        signing_key=settings.token_signing_key.get_secret_value(),
+        clock=clock,
+    )
 
 
 @router.post(
@@ -276,7 +416,7 @@ async def enter_platform(
     db_session: PlatformSessionDep,
     settings: SettingsDep,
     clock: ClockDep,
-) -> EnterPlatformResponse:
+) -> SessionTokenResponse:
     return await service.enter_platform_workspace(
         db_session,
         auth_session,

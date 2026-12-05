@@ -149,6 +149,9 @@ async function mockTenantsApi(page: Page) {
       body: JSON.stringify({
         access_token: 'playwright-mock-access-token',
         expires_in: 900,
+        session_type: 'platform',
+        session_version: 2,
+        tenant_id: null,
       }),
     })
   })

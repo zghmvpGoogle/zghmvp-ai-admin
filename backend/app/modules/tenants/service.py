@@ -46,6 +46,7 @@ from app.auth.permissions import (
     PLATFORM_TENANT_UPDATE_PLAN,
     PLATFORM_TENANT_UPDATE_STATUS,
 )
+from app.auth.sessions import TENANT_DISABLED_REVOKED_REASON
 from app.core.config_registry import PAGE_SIZE_MAX_KEY, get_config_value
 from app.core.errors import AppError, ErrorCode
 from app.core.security import generate_temporary_password, hash_password_async
@@ -62,6 +63,7 @@ from app.db.platform.tenants import (
     TenantMigrationStatus,
     TenantProvisioningStep,
 )
+from app.db.tenant.departments import Department, DepartmentClosure
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.meta import TenantMeta
 from app.modules.plans.service import get_enabled_plan
@@ -71,6 +73,7 @@ from app.modules.platform.service import (
     normalize_and_validate_email,
     normalize_and_validate_username,
 )
+from app.modules.session.service import revoke_tenant_sessions
 from app.modules.tenants.schemas import (
     PROVISIONING_STEP_TITLES,
     PROVISIONING_STEPS,
@@ -125,6 +128,7 @@ _DUPLICATE_TENANT_CODE_CONSTRAINTS = frozenset({"uq_tenants_code", "uq_tenants_d
 _PROVISIONING_LOCK_NAMESPACE: Final[str] = "zghmvp:tenant_provisioning:"
 _PROVISIONING_ACTOR_DESCRIPTION: Final[str] = "平台开通任务"
 _SYSTEM_EMPLOYEE_DISPLAY_NAME: Final[str] = "系统"
+_INITIAL_ADMIN_EMPLOYEE_NO: Final[str] = "admin"
 _FAILURE_PERSIST_MAX_ATTEMPTS: Final[int] = 3
 _FAILURE_PERSIST_RETRY_DELAYS: Final[tuple[float, ...]] = (0.05, 0.1)
 _TERMINAL_RECOVERY_JOB_STATES: Final[frozenset[PlatformTaskJobState]] = frozenset(
@@ -904,8 +908,15 @@ async def disable_tenant(
         previous_lifecycle = tenant.lifecycle_status
         tenant.lifecycle_status = TenantLifecycleStatus.DISABLED
         tenant.updated_at = now
-        # S3A 落地租户工作会话时，在此同一函数、同一事务内补上撤销该租户全部活跃租户工作会话。
         await session.flush()
+
+        # 同一写事务内撤销该租户全部活跃租户工作会话（仅更新目标租户工作会话，遵循全局无环锁序）
+        await revoke_tenant_sessions(
+            session,
+            tenant_id=tenant.id,
+            reason=TENANT_DISABLED_REVOKED_REASON,
+            revoked_at=now,
+        )
 
         new_display_status = _compute_display_status(tenant, expected_head=expected_head, now=now)
         await record_platform_audit(
@@ -1518,6 +1529,12 @@ async def _run_step_initialize_tenant(
                 engine_pool=engine_pool,
             ) as tenant_session,
         ):
+            tenant_row = await p_sess.get(Tenant, tenant_id, populate_existing=True)
+            if tenant_row is None:
+                raise _ProvisioningStepError("租户登记记录不存在，无法初始化租户基础数据")
+            root_dept_name = tenant_row.name.strip()[:64]
+            if not root_dept_name:
+                raise _ProvisioningStepError("租户名称为空，无法创建根部门")
             if p_sess.in_transaction():
                 await p_sess.rollback()
 
@@ -1545,7 +1562,10 @@ async def _run_step_initialize_tenant(
                     id=uuid4(),
                     account_id=None,
                     employee_type=EmployeeType.SYSTEM.value,
+                    employee_no=None,
+                    primary_department_id=None,
                     display_name=_SYSTEM_EMPLOYEE_DISPLAY_NAME,
+                    version=1,
                     created_at=now,
                     updated_at=now,
                 )
@@ -1555,6 +1575,43 @@ async def _run_step_initialize_tenant(
                 )
             )
             await tenant_session.execute(system_emp_stmt)
+
+            root_dept_stmt = (
+                pg_insert(Department)
+                .values(
+                    id=uuid4(),
+                    parent_id=None,
+                    name=root_dept_name,
+                    sort_order=0,
+                    version=1,
+                    created_at=now,
+                    updated_at=now,
+                )
+                .on_conflict_do_nothing(
+                    index_elements=[Department.parent_id],
+                    index_where=text("parent_id IS NULL"),
+                )
+            )
+            await tenant_session.execute(root_dept_stmt)
+
+            root_dept = (
+                await tenant_session.execute(select(Department).where(Department.parent_id.is_(None)))
+            ).scalar_one_or_none()
+            if root_dept is None:
+                raise _ProvisioningStepError("初始化租户根部门失败")
+
+            closure_stmt = (
+                pg_insert(DepartmentClosure)
+                .values(
+                    ancestor_id=root_dept.id,
+                    descendant_id=root_dept.id,
+                    depth=0,
+                )
+                .on_conflict_do_nothing(
+                    index_elements=[DepartmentClosure.ancestor_id, DepartmentClosure.descendant_id],
+                )
+            )
+            await tenant_session.execute(closure_stmt)
             await tenant_session.commit()
     except BaseException as exc:
         unwinding_exc = exc
@@ -1751,13 +1808,22 @@ async def _run_step_membership(
             if p_sess.in_transaction():
                 await p_sess.rollback()
 
+            root_dept = (
+                await tenant_session.execute(select(Department).where(Department.parent_id.is_(None)))
+            ).scalar_one_or_none()
+            if root_dept is None:
+                raise _ProvisioningStepError("租户根部门不存在，无法创建初始管理员员工资料")
+
             emp_stmt = (
                 pg_insert(Employee)
                 .values(
                     id=uuid4(),
                     account_id=admin_account_id,
                     employee_type=EmployeeType.MEMBER.value,
+                    employee_no=_INITIAL_ADMIN_EMPLOYEE_NO,
+                    primary_department_id=root_dept.id,
                     display_name=admin_display_name,
+                    version=1,
                     created_at=now,
                     updated_at=now,
                 )

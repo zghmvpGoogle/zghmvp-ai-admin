@@ -160,7 +160,18 @@ describe('跨标签页单次刷新、迟到响应丢弃与会话切换同步', (
         expect(refreshCalls).toBe(1)
       })
 
-      refreshGate.resolve(jsonResponse({ access_token: 'shared-fresh-token-v2', expires_in: 900 }, 200))
+      refreshGate.resolve(
+        jsonResponse(
+          {
+            access_token: 'shared-fresh-token-v2',
+            expires_in: 900,
+            session_type: SessionType.platform,
+            session_version: 2,
+            tenant_id: null,
+          },
+          200,
+        ),
+      )
 
       const [resA, resB] = await Promise.all([reqA, reqB])
 
@@ -220,7 +231,18 @@ describe('跨标签页单次刷新、迟到响应丢弃与会话切换同步', (
         expect(refreshCalls).toBe(1)
       })
 
-      refreshGate.resolve(jsonResponse({ access_token: 'renewed-single-tab', expires_in: 900 }, 200))
+      refreshGate.resolve(
+        jsonResponse(
+          {
+            access_token: 'renewed-single-tab',
+            expires_in: 900,
+            session_type: SessionType.platform,
+            session_version: 2,
+            tenant_id: null,
+          },
+          200,
+        ),
+      )
 
       const [r1, r2, r3] = await Promise.all([p1, p2, p3])
       expect(refreshCalls).toBe(1)
@@ -279,7 +301,18 @@ describe('跨标签页单次刷新、迟到响应丢弃与会话切换同步', (
         expect(refreshCalls).toBe(1)
       })
 
-      refreshGate.resolve(jsonResponse({ access_token: 'boot-shared-token', expires_in: 900 }, 200))
+      refreshGate.resolve(
+        jsonResponse(
+          {
+            access_token: 'boot-shared-token',
+            expires_in: 900,
+            session_type: SessionType.platform,
+            session_version: 1,
+            tenant_id: null,
+          },
+          200,
+        ),
+      )
 
       const [sessionA, sessionB] = await Promise.all([bootA, bootB])
       expect(refreshCalls).toBe(1)

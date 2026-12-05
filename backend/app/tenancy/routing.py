@@ -433,9 +433,35 @@ async def get_tenant_session(
     tenant_id: Annotated[UUID, Depends(get_current_tenant_id)],
     platform_session: Annotated[AsyncSession, Depends(get_platform_session)],
 ) -> AsyncIterator[AsyncSession]:
-    """为 S3A 预留的 FastAPI 依赖：由会话给出的当前租户编号注入已核对的当前租户库 AsyncSession。"""
+    """由会话给出的当前租户编号注入已核对的当前租户库 AsyncSession。"""
     async with open_tenant_session(tenant_id, platform_session=platform_session) as tenant_session:
         yield tenant_session
+
+
+async def get_tenant_read_session(
+    tenant_id: Annotated[UUID, Depends(get_current_tenant_id)],
+    platform_session: Annotated[AsyncSession, Depends(get_platform_session)],
+) -> AsyncIterator[AsyncSession]:
+    """只读租户库会话依赖：开启 PostgreSQL SET TRANSACTION READ ONLY 事务，事务内任何写入均被 PG 硬拒绝。"""
+    async with (
+        open_tenant_session(tenant_id, platform_session=platform_session) as tenant_session,
+        tenant_session.begin(),
+    ):
+        await tenant_session.execute(text("SET TRANSACTION READ ONLY"))
+        yield tenant_session
+
+
+async def get_tenant_write_session(
+    tenant_id: Annotated[UUID, Depends(get_current_tenant_id)],
+    platform_session: Annotated[AsyncSession, Depends(get_platform_session)],
+) -> AsyncIterator[AsyncSession]:
+    """读写租户库会话依赖：由当前已核对租户工作会话注入可写租户库 AsyncSession。"""
+    async with open_tenant_session(tenant_id, platform_session=platform_session) as tenant_session:
+        yield tenant_session
+
+
+TenantReadSession = Annotated[AsyncSession, Depends(get_tenant_read_session)]
+TenantWriteSession = Annotated[AsyncSession, Depends(get_tenant_write_session)]
 
 
 __all__ = [
@@ -445,12 +471,16 @@ __all__ = [
     "TENANT_POOL_SIZE_KEY",
     "TenantEngineFactory",
     "TenantEnginePool",
+    "TenantReadSession",
+    "TenantWriteSession",
     "create_tenant_engine",
     "dispose_all_tenant_engines",
     "dispose_tenant_engine",
     "get_current_tenant_id",
     "get_default_tenant_engine_pool",
+    "get_tenant_read_session",
     "get_tenant_session",
+    "get_tenant_write_session",
     "open_tenant_provisioning_session",
     "open_tenant_session",
     "read_tenant_database_identity",

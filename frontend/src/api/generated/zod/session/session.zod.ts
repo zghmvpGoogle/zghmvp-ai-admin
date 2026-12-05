@@ -25,11 +25,16 @@ export const LoginBody = zod.object({
 
 export const login200ResponseExpiresInExclusiveMin = 0;
 
+export const login200ResponseSessionVersionMin = 1;
+
 
 
 export const Login200Response = zod.object({
   "access_token": zod.string().describe('短有效期 JWT 访问令牌'),
   "expires_in": zod.int().gt(login200ResponseExpiresInExclusiveMin).describe('访问令牌有效期（秒）'),
+  "session_type": zod.enum(['pending_tenant', 'platform', 'tenant']).describe('当前会话类型：pending_tenant、platform 或 tenant'),
+  "session_version": zod.int().min(login200ResponseSessionVersionMin).describe('服务端会话版本号'),
+  "tenant_id": zod.union([zod.uuid(),zod.null()]).optional().describe('当前租户编号（非租户工作会话为 null）'),
   "next_step": zod.enum(['password_change', 'tenant_selection']).describe('登录后下一步：password_change 或 tenant_selection')
 })
 
@@ -66,12 +71,17 @@ export const RefreshSessionHeader = zod.object({
 
 export const refreshSession200ResponseExpiresInExclusiveMin = 0;
 
+export const refreshSession200ResponseSessionVersionMin = 1;
+
 
 
 export const RefreshSession200Response = zod.object({
-  "access_token": zod.string().describe('按当前会话版本号签发的新短有效期 JWT 访问令牌'),
-  "expires_in": zod.int().gt(refreshSession200ResponseExpiresInExclusiveMin).describe('访问令牌有效期（秒）')
-})
+  "access_token": zod.string().describe('短有效期 JWT 访问令牌'),
+  "expires_in": zod.int().gt(refreshSession200ResponseExpiresInExclusiveMin).describe('访问令牌有效期（秒）'),
+  "session_type": zod.enum(['pending_tenant', 'platform', 'tenant']).describe('当前会话类型：pending_tenant、platform 或 tenant'),
+  "session_version": zod.int().min(refreshSession200ResponseSessionVersionMin).describe('服务端会话版本号'),
+  "tenant_id": zod.union([zod.uuid(),zod.null()]).optional().describe('当前租户编号（非租户工作会话为 null）')
+}).describe('统一的会话令牌签发响应（供前端跨标签同步与按租户/会话版本丢弃迟到响应）。')
 
 export const RefreshSession401Response = zod.object({
   "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
@@ -93,7 +103,7 @@ export const getCurrentSession200ResponseSessionVersionMin = 1;
 
 
 export const GetCurrentSession200Response = zod.object({
-  "session_type": zod.enum(['pending_tenant', 'platform']).describe('当前会话类型：pending_tenant 或 platform'),
+  "session_type": zod.enum(['pending_tenant', 'platform', 'tenant']).describe('当前会话类型：pending_tenant、platform 或 tenant'),
   "session_version": zod.int().min(getCurrentSession200ResponseSessionVersionMin).describe('服务端会话版本号'),
   "password_change_required": zod.boolean().describe('是否需要完成首次强制改密'),
   "can_enter_platform": zod.boolean().describe('当前账号是否具备可用的平台管理员身份'),
@@ -103,6 +113,20 @@ export const GetCurrentSession200Response = zod.object({
   "display_name": zod.string().describe('姓名'),
   "email": zod.string().describe('邮箱')
 }).describe('当前登录账号基本信息'),
+  "tenant": zod.union([zod.object({
+  "tenant_id": zod.uuid().describe('当前租户编号'),
+  "code": zod.string().describe('租户编码'),
+  "name": zod.string().describe('租户名称')
+}),zod.null()]).optional().describe('当前租户信息（仅租户工作会话返回）'),
+  "employee": zod.union([zod.object({
+  "employee_id": zod.uuid().describe('员工编号'),
+  "employee_no": zod.string().describe('员工工号'),
+  "display_name": zod.string().describe('员工姓名'),
+  "primary_department": zod.object({
+  "department_id": zod.uuid().describe('部门编号'),
+  "name": zod.string().describe('部门名称')
+}).describe('主部门信息')
+}),zod.null()]).optional().describe('当前租户员工资料（仅租户工作会话返回）'),
   "menus": zod.array(zod.object({
   "key": zod.string().describe('菜单唯一标识'),
   "title": zod.string().describe('菜单中文标题'),
@@ -118,6 +142,112 @@ export const GetCurrentSession401Response = zod.object({
 })
 
 export const GetCurrentSessionDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 获取我的租户列表
+ */
+export const listMyTenantsQueryPageDefault = 1;
+export const listMyTenantsQueryPageMin = 1;
+
+export const listMyTenantsQueryPageSizeDefault = 20;
+export const listMyTenantsQueryPageSizeMin = 1;
+
+
+
+export const ListMyTenantsQueryParams = zod.object({
+  "page": zod.int().min(listMyTenantsQueryPageMin).default(listMyTenantsQueryPageDefault).describe('页码（从 1 开始）'),
+  "page_size": zod.int().min(listMyTenantsQueryPageSizeMin).default(listMyTenantsQueryPageSizeDefault).describe('每页条数（超出上限自动截断）')
+})
+
+export const listMyTenants200ResponseTotalMin = 0;
+
+export const listMyTenants200ResponsePageMin = 1;
+
+export const listMyTenants200ResponsePageSizeMin = 1;
+
+
+
+export const ListMyTenants200Response = zod.object({
+  "items": zod.array(zod.object({
+  "tenant_id": zod.uuid().describe('租户编号'),
+  "code": zod.string().describe('租户编码'),
+  "name": zod.string().describe('租户名称'),
+  "status": zod.enum(['ready', 'maintenance', 'expired']).describe('租户展示状态：ready、maintenance 或 expired'),
+  "can_enter": zod.boolean().describe('是否可进入（仅 ready 为真）'),
+  "unavailable_reason": zod.union([zod.string(),zod.null()]).optional().describe('不可进入原因（仅 maintenance / expired 时提供中文提示）'),
+  "employee": zod.union([zod.object({
+  "employee_id": zod.uuid().describe('当前账号在该租户的员工编号'),
+  "display_name": zod.string().describe('员工姓名'),
+  "primary_department_name": zod.union([zod.string(),zod.null()]).optional().describe('主部门名称')
+}),zod.null()]).optional().describe('员工姓名与主部门名称（仅 ready 租户返回，其余为 null）')
+})).describe('当前页可见租户列表（按租户编码升序）'),
+  "total": zod.int().min(listMyTenants200ResponseTotalMin).describe('符合条件的租户总数'),
+  "page": zod.int().min(listMyTenants200ResponsePageMin).describe('当前页码'),
+  "page_size": zod.int().min(listMyTenants200ResponsePageSizeMin).describe('当前每页条数')
+})
+
+export const ListMyTenants401Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const ListMyTenants403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const ListMyTenantsDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 进入或切换租户工作区
+ */
+export const EnterTenantBody = zod.object({
+  "tenant_id": zod.uuid().describe('目标租户编号')
+})
+
+export const enterTenant200ResponseExpiresInExclusiveMin = 0;
+
+export const enterTenant200ResponseSessionVersionMin = 1;
+
+
+
+export const EnterTenant200Response = zod.object({
+  "access_token": zod.string().describe('短有效期 JWT 访问令牌'),
+  "expires_in": zod.int().gt(enterTenant200ResponseExpiresInExclusiveMin).describe('访问令牌有效期（秒）'),
+  "session_type": zod.enum(['pending_tenant', 'platform', 'tenant']).describe('当前会话类型：pending_tenant、platform 或 tenant'),
+  "session_version": zod.int().min(enterTenant200ResponseSessionVersionMin).describe('服务端会话版本号'),
+  "tenant_id": zod.union([zod.uuid(),zod.null()]).optional().describe('当前租户编号（非租户工作会话为 null）')
+}).describe('统一的会话令牌签发响应（供前端跨标签同步与按租户/会话版本丢弃迟到响应）。')
+
+export const EnterTenant401Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const EnterTenant403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const EnterTenant503Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const EnterTenantDefaultResponse = zod.object({
   "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
   "message": zod.string().describe('中文提示，可直接展示给用户'),
   "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
@@ -145,11 +275,16 @@ export const ChangePasswordBody = zod.object({
 
 export const changePassword200ResponseExpiresInExclusiveMin = 0;
 
+export const changePassword200ResponseSessionVersionMin = 1;
+
 
 
 export const ChangePassword200Response = zod.object({
-  "access_token": zod.string().describe('会话版本号递增后的新短有效期 JWT 访问令牌'),
+  "access_token": zod.string().describe('短有效期 JWT 访问令牌'),
   "expires_in": zod.int().gt(changePassword200ResponseExpiresInExclusiveMin).describe('访问令牌有效期（秒）'),
+  "session_type": zod.enum(['pending_tenant', 'platform', 'tenant']).describe('当前会话类型：pending_tenant、platform 或 tenant'),
+  "session_version": zod.int().min(changePassword200ResponseSessionVersionMin).describe('服务端会话版本号'),
+  "tenant_id": zod.union([zod.uuid(),zod.null()]).optional().describe('当前租户编号（非租户工作会话为 null）'),
   "next_step": zod.literal("tenant_selection").meta({ title: 'Next Step', description: '改密成功后的下一步：固定为 tenant_selection' })
 })
 
@@ -176,12 +311,17 @@ export const ChangePasswordDefaultResponse = zod.object({
  */
 export const enterPlatform200ResponseExpiresInExclusiveMin = 0;
 
+export const enterPlatform200ResponseSessionVersionMin = 1;
+
 
 
 export const EnterPlatform200Response = zod.object({
-  "access_token": zod.string().describe('切换为平台管理会话且版本号递增后的新访问令牌'),
-  "expires_in": zod.int().gt(enterPlatform200ResponseExpiresInExclusiveMin).describe('访问令牌有效期（秒）')
-})
+  "access_token": zod.string().describe('短有效期 JWT 访问令牌'),
+  "expires_in": zod.int().gt(enterPlatform200ResponseExpiresInExclusiveMin).describe('访问令牌有效期（秒）'),
+  "session_type": zod.enum(['pending_tenant', 'platform', 'tenant']).describe('当前会话类型：pending_tenant、platform 或 tenant'),
+  "session_version": zod.int().min(enterPlatform200ResponseSessionVersionMin).describe('服务端会话版本号'),
+  "tenant_id": zod.union([zod.uuid(),zod.null()]).optional().describe('当前租户编号（非租户工作会话为 null）')
+}).describe('统一的会话令牌签发响应（供前端跨标签同步与按租户/会话版本丢弃迟到响应）。')
 
 export const EnterPlatform401Response = zod.object({
   "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),

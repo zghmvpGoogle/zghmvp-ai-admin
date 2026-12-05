@@ -3,9 +3,11 @@
 import re
 
 from fastapi import FastAPI
+from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.routing import Mount, Route
 
+from app.auth.guard import get_tenant_context
 from app.auth.routes import PERMISSION_KEY, ROUTE_CATEGORY_KEY, RouteCategory, validate_route_permission
 from app.core.errors import is_fastapi_http_validation_error_schema, is_fastapi_validation_error_schema
 
@@ -59,6 +61,13 @@ def _matches_builtin_doc_route(
         return False
     seen_builtin_paths.add(route_path)
     return True
+
+
+def _collect_dependant_calls(dependant: Dependant, seen: set[object]) -> None:
+    if dependant.call is not None:
+        seen.add(dependant.call)
+    for child in dependant.dependencies:
+        _collect_dependant_calls(child, seen)
 
 
 def _collect_schema_refs(node: object, refs: set[str]) -> None:
@@ -135,6 +144,18 @@ def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
                     validate_route_permission(category, permission)
                 except ValueError as exc:
                     violations.append(f"[R1c] {category.value} 类路由 {route_label} 权限码非法：{exc}")
+            # R1h: 租户类路由必须声明并使用 app.auth 的租户权限依赖（TenantContextDep / get_tenant_context）
+            if category is RouteCategory.TENANT:
+                dep_calls: set[object] = set()
+                ctx_deps = getattr(ctx, "dependencies", ()) or ()
+                for dep in ctx_deps:
+                    dep_calls.add(dep.dependency)
+                _collect_dependant_calls(route.dependant, dep_calls)
+                if get_tenant_context not in dep_calls:
+                    violations.append(
+                        f"[R1h] tenant 类路由 {route_label} 必须声明并使用 app.auth 的租户权限依赖"
+                        "（TenantContextDep / get_tenant_context）"
+                    )
         elif category in {RouteCategory.PUBLIC, RouteCategory.LIMITED}:
             if permission is not None:
                 violations.append(f"[R1c] {category.value} 类路由 {route_label} 不得声明权限码（{PERMISSION_KEY}）")

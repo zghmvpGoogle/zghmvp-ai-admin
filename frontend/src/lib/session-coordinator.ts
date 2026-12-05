@@ -1,5 +1,7 @@
-import { ErrorCode, type ErrorResponseDetail, type RefreshSessionResponse } from '@/api/generated/model'
+import { ErrorCode, type ErrorResponseDetail, type SessionTokenResponse } from '@/api/generated/model'
 import { assertBrowserCapabilities, BrowserCapability, BrowserCapabilityError } from '@/lib/browser-capabilities'
+
+export type RefreshedAccessToken = Pick<SessionTokenResponse, 'access_token' | 'expires_in'>
 
 export const SESSION_REFRESH_LOCK_NAME = 'zghmvp-session-refresh'
 export const SESSION_BROADCAST_CHANNEL_NAME = 'zghmvp-session-sync'
@@ -337,7 +339,7 @@ export interface SessionCoordinatorOptions {
   /** 本标签页的本地单调会话代次（专用于本页在途请求/刷新隔离，不跨页直接比较） */
   getLocalSessionVersion: () => number
   getTokenSnapshot: () => TokenSnapshot
-  performRefreshRequest: () => Promise<RefreshSessionResponse>
+  performRefreshRequest: () => Promise<SessionTokenResponse>
   serializeRefreshError: (error: unknown) => SerializedRefreshFailure
   deserializeRefreshError: (failure: SerializedRefreshFailure) => Error
   createStaleEpochError: (originVersion: number, currentVersion: number) => Error
@@ -363,7 +365,7 @@ export interface SessionCoordinator {
   ensureConnected: () => void
   getSyncClock: () => number
   advanceSyncClock: () => number
-  refresh: (options?: RefreshTokenOptions) => Promise<RefreshSessionResponse>
+  refresh: (options?: RefreshTokenOptions) => Promise<RefreshedAccessToken>
   broadcastSessionSwitched: (payload: {
     sessionEpoch: number
     accessToken: string
@@ -458,7 +460,7 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
   let outgoingSeq = 0
   const lastSeenSeqBySender = new Map<string, number>()
 
-  let inFlightRefresh: { localVersion: number; promise: Promise<RefreshSessionResponse> } | null = null
+  let inFlightRefresh: { localVersion: number; promise: Promise<RefreshedAccessToken> } | null = null
   let localLockHolderVersion: number | null = null
   let lastCompletedWave: CompletedWaveRecord | null = null
   const pendingWaveWaiters = new Set<PendingWaveWaiter>()
@@ -709,7 +711,7 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
     })
   }
 
-  function findReusableToken(failedToken: string | null): RefreshSessionResponse | null {
+  function findReusableToken(failedToken: string | null): RefreshedAccessToken | null {
     const currentNow = now()
     const snapshot = options.getTokenSnapshot()
     const currentToken = snapshot.accessToken
@@ -737,7 +739,7 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
   async function applySharedOutcome(
     outcome: RefreshWaveOutcome,
     context: { localVersion: number; silentOnAuthRequired: boolean; skipFailureSideEffects: boolean },
-  ): Promise<RefreshSessionResponse> {
+  ): Promise<RefreshedAccessToken> {
     const currentLocalVersion = options.getLocalSessionVersion()
     if (currentLocalVersion !== context.localVersion) {
       throw options.createStaleEpochError(context.localVersion, currentLocalVersion)
@@ -773,7 +775,7 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
     skipFailureSideEffects: boolean
     wasContended: boolean
     waiter: PendingWaveWaiter
-  }): Promise<RefreshSessionResponse> {
+  }): Promise<RefreshedAccessToken> {
     const { localVersion, failedToken, silentOnAuthRequired, skipFailureSideEffects, wasContended, waiter } = params
 
     const checkLocalVersion = () => {
@@ -894,7 +896,7 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
     }
   }
 
-  async function refresh(refreshOptions?: RefreshTokenOptions): Promise<RefreshSessionResponse> {
+  async function refresh(refreshOptions?: RefreshTokenOptions): Promise<RefreshedAccessToken> {
     ensureConnected()
 
     const localVersion = refreshOptions?.originEpoch ?? options.getLocalSessionVersion()
@@ -920,11 +922,11 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
       throw new Error('会话锁提供器未初始化')
     }
 
-    const execution = (async (): Promise<RefreshSessionResponse> => {
+    const execution = (async (): Promise<RefreshedAccessToken> => {
       try {
         const contendedByOwnStaleVersion = localLockHolderVersion !== null && localLockHolderVersion !== localVersion
         const probe = await activeLockProvider.request<
-          { acquired: true; result: RefreshSessionResponse } | { acquired: false }
+          { acquired: true; result: RefreshedAccessToken } | { acquired: false }
         >(SESSION_REFRESH_LOCK_NAME, { ifAvailable: true }, async (lock) => {
           if (lock === null) {
             return { acquired: false }

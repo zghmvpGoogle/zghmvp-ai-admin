@@ -12,10 +12,11 @@ from app.db.platform.base import PlatformBase
 
 
 class SessionType(StrEnum):
-    """会话类型：本切片仅含待选租户与平台管理，租户工作随第 4 切片加入。"""
+    """会话类型：待选租户、平台管理与租户工作三种显式区分的工作区会话。"""
 
     PENDING_TENANT = "pending_tenant"
     PLATFORM = "platform"
+    TENANT = "tenant"
 
 
 class SessionStatus(StrEnum):
@@ -30,7 +31,7 @@ def _enum_values(enum_cls: type[StrEnum]) -> list[str]:
 
 
 class ServerSession(PlatformBase):
-    """服务端会话记录：每次请求核对，不预留任何租户相关列。"""
+    """服务端会话记录：每次请求实时核对；租户工作会话必须且仅能绑定 current_tenant_id。"""
 
     __tablename__ = "server_sessions"
     __table_args__ = (
@@ -39,7 +40,18 @@ class ServerSession(PlatformBase):
             "account_id",
             postgresql_where=text("status = 'active'"),
         ),
+        Index(
+            "ix_server_sessions_tenant_account_active",
+            "current_tenant_id",
+            "account_id",
+            postgresql_where=text("status = 'active'"),
+        ),
         CheckConstraint("session_version >= 1", name="session_version_positive"),
+        CheckConstraint(
+            "(session_type = 'tenant' AND current_tenant_id IS NOT NULL) "
+            "OR (session_type <> 'tenant' AND current_tenant_id IS NULL)",
+            name="current_tenant_matches_session_type",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -60,6 +72,11 @@ class ServerSession(PlatformBase):
             values_callable=_enum_values,
         ),
         nullable=False,
+    )
+    current_tenant_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=True,
     )
     session_version: Mapped[int] = mapped_column(
         Integer,

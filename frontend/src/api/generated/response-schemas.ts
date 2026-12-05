@@ -1,7 +1,7 @@
 // 由 scripts/gen-msw.ts 从 backend/openapi.json 生成，禁止手改
 import type { ZodType } from 'zod'
 
-import { ChangePassword200Response, CreatePlan201Response, CreateTenant202Response, DisableTenant200Response, EnableTenant200Response, EnterPlatform200Response, GetCurrentSession200Response, GetHealth200Response, GetPlan200Response, GetTenant200Response, GetTenantProvisioning200Response, ListPlanPermissionOptions200Response, ListPlans200Response, ListPlatformAdmins200Response, ListTenantAdminCandidates200Response, ListTenants200Response, Login200Response, RefreshSession200Response, ResetPlatformAdminPassword200Response, RetryTenantProvisioning202Response, UpdatePlan200Response, UpdatePlanStatus200Response, UpdatePlatformAdminStatus200Response, UpdateTenantExpiry200Response, UpdateTenantPlan200Response } from './zod/index.zod'
+import { ChangePassword200Response, CreatePlan201Response, CreateTenant202Response, DisableTenant200Response, EnableTenant200Response, EnterPlatform200Response, EnterTenant200Response, GetCurrentSession200Response, GetHealth200Response, GetPlan200Response, GetTenant200Response, GetTenantProvisioning200Response, ListMyTenants200Response, ListPlanPermissionOptions200Response, ListPlans200Response, ListPlatformAdmins200Response, ListTenantAdminCandidates200Response, ListTenants200Response, Login200Response, RefreshSession200Response, ResetPlatformAdminPassword200Response, RetryTenantProvisioning202Response, UpdatePlan200Response, UpdatePlanStatus200Response, UpdatePlatformAdminStatus200Response, UpdateTenantExpiry200Response, UpdateTenantPlan200Response } from './zod/index.zod'
 
 export type SuccessContract = 'no-content' | ZodType
 
@@ -41,5 +41,7 @@ export const operationContracts: readonly OperationContract[] = [
   { operationId: "changePassword", method: "POST", pathTemplate: "/api/v1/session/password", pattern: /^\/api\/v1\/session\/password$/, statuses: { 200: ChangePassword200Response } },
   { operationId: "enterPlatform", method: "POST", pathTemplate: "/api/v1/session/platform", pattern: /^\/api\/v1\/session\/platform$/, statuses: { 200: EnterPlatform200Response } },
   { operationId: "refreshSession", method: "POST", pathTemplate: "/api/v1/session/refresh", pattern: /^\/api\/v1\/session\/refresh$/, statuses: { 200: RefreshSession200Response } },
+  { operationId: "enterTenant", method: "POST", pathTemplate: "/api/v1/session/tenant", pattern: /^\/api\/v1\/session\/tenant$/, statuses: { 200: EnterTenant200Response } },
+  { operationId: "listMyTenants", method: "GET", pathTemplate: "/api/v1/session/tenants", pattern: /^\/api\/v1\/session\/tenants$/, statuses: { 200: ListMyTenants200Response } },
   { operationId: "getHealth", method: "GET", pathTemplate: "/api/v1/health", pattern: /^\/api\/v1\/health$/, statuses: { 200: GetHealth200Response } },
 ]

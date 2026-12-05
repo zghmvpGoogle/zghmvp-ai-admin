@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 
-import { ErrorCode, SessionType, type CurrentSessionResponse, type RefreshSessionResponse } from '@/api/generated/model'
+import { ErrorCode, SessionType, type CurrentSessionResponse, type SessionTokenResponse } from '@/api/generated/model'
 import {
   getGetCurrentSessionQueryKey,
   getGetCurrentSessionUrl,
@@ -21,6 +21,7 @@ import {
 import { appQueryClient } from '@/lib/query-client'
 import {
   createSessionCoordinator,
+  type RefreshedAccessToken,
   type RefreshTokenOptions,
   type SerializedRefreshFailure,
   type SessionBroadcastChannel,
@@ -87,7 +88,7 @@ export interface SessionManager {
   readonly apiFetch: ApiFetchFn
   readonly apiRuntime: ApiClientRuntime
   initializeSession: () => Promise<CurrentSessionResponse | null>
-  refreshAccessToken: (options?: RefreshTokenOptions) => Promise<RefreshSessionResponse>
+  refreshAccessToken: (options?: RefreshTokenOptions) => Promise<RefreshedAccessToken>
   syncCurrentSession: () => Promise<CurrentSessionResponse>
   switchSession: (options: SwitchSessionOptions) => Promise<CurrentSessionResponse>
   clearAndResetSession: (options?: ClearAndResetSessionOptions) => Promise<void>
@@ -371,7 +372,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       }
     },
     performRefreshRequest: async () => {
-      const result = await scopedApiFetch<{ data: RefreshSessionResponse; status: 200; headers: Headers }>(
+      const result = await scopedApiFetch<{ data: SessionTokenResponse; status: 200; headers: Headers }>(
         getRefreshSessionUrl(),
         {
           method: 'POST',
@@ -504,7 +505,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     },
   })
 
-  async function refreshAccessToken(refreshOptions?: RefreshTokenOptions): Promise<RefreshSessionResponse> {
+  async function refreshAccessToken(refreshOptions?: RefreshTokenOptions): Promise<RefreshedAccessToken> {
     return coordinator.refresh(refreshOptions)
   }
 

@@ -53,7 +53,18 @@ function createManagerForGuard(sessionResult: CurrentSessionResponse | null) {
       if (sessionResult === null) {
         return Promise.resolve(jsonResponse({ code: ErrorCode.AUTH_REQUIRED, message: '请先登录', detail: null }, 401))
       }
-      return Promise.resolve(jsonResponse({ access_token: 'guard-token', expires_in: 900 }, 200))
+      return Promise.resolve(
+        jsonResponse(
+          {
+            access_token: 'guard-token',
+            expires_in: 900,
+            session_type: sessionResult.session_type,
+            session_version: sessionResult.session_version,
+            tenant_id: null,
+          },
+          200,
+        ),
+      )
     }
     if (url.pathname === '/api/v1/session/me') {
       if (sessionResult === null) {

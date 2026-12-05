@@ -65,11 +65,26 @@ describe('请求客户端与稳定错误码统一处理', () => {
 
       if (url.pathname === '/api/v1/session/login') {
         return Promise.resolve(
-          jsonResponse({ access_token: 'login-token', expires_in: 900, next_step: 'tenant_selection' }),
+          jsonResponse({
+            access_token: 'login-token',
+            expires_in: 900,
+            session_type: SessionType.pending_tenant,
+            session_version: 1,
+            tenant_id: null,
+            next_step: 'tenant_selection',
+          }),
         )
       }
       if (url.pathname === '/api/v1/session/refresh') {
-        return Promise.resolve(jsonResponse({ access_token: 'refreshed-token', expires_in: 900 }))
+        return Promise.resolve(
+          jsonResponse({
+            access_token: 'refreshed-token',
+            expires_in: 900,
+            session_type: SessionType.platform,
+            session_version: 1,
+            tenant_id: null,
+          }),
+        )
       }
       if (url.pathname === '/api/v1/session/me') {
         return Promise.resolve(jsonResponse(makeSession()))
@@ -149,7 +164,18 @@ describe('请求客户端与稳定错误码统一处理', () => {
       if (url.pathname === '/api/v1/session/refresh') {
         refreshCalls += 1
         expect(headers.get(CSRF_HEADER_NAME)).toBe(CSRF_HEADER_VALUE)
-        return Promise.resolve(jsonResponse({ access_token: 'new-token-2', expires_in: 900 }, 200))
+        return Promise.resolve(
+          jsonResponse(
+            {
+              access_token: 'new-token-2',
+              expires_in: 900,
+              session_type: SessionType.platform,
+              session_version: 1,
+              tenant_id: null,
+            },
+            200,
+          ),
+        )
       }
 
       throw new Error(`Unexpected path: ${url.pathname}`)
@@ -198,7 +224,18 @@ describe('请求客户端与稳定错误码统一处理', () => {
       }
       if (url.pathname === '/api/v1/session/refresh') {
         refreshCalls += 1
-        return Promise.resolve(jsonResponse({ access_token: 'still-expired-token', expires_in: 900 }, 200))
+        return Promise.resolve(
+          jsonResponse(
+            {
+              access_token: 'still-expired-token',
+              expires_in: 900,
+              session_type: SessionType.platform,
+              session_version: 1,
+              tenant_id: null,
+            },
+            200,
+          ),
+        )
       }
       throw new Error(`Unexpected path: ${url.pathname}`)
     }
@@ -338,7 +375,18 @@ describe('请求客户端与稳定错误码统一处理', () => {
       }
       if (url.pathname === '/api/v1/session/refresh') {
         refreshCalls += 1
-        return Promise.resolve(jsonResponse({ access_token: 'fresh-sv5-token', expires_in: 900 }, 200))
+        return Promise.resolve(
+          jsonResponse(
+            {
+              access_token: 'fresh-sv5-token',
+              expires_in: 900,
+              session_type: SessionType.pending_tenant,
+              session_version: 5,
+              tenant_id: null,
+            },
+            200,
+          ),
+        )
       }
       if (url.pathname === '/api/v1/session/me') {
         meCalls += 1

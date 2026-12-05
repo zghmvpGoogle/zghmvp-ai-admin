@@ -38,6 +38,23 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
+function tokenJsonResponse(
+  accessToken: string,
+  expiresIn = 900,
+  overrides?: { session_type?: SessionType; session_version?: number; tenant_id?: string | null },
+): Response {
+  return jsonResponse(
+    {
+      access_token: accessToken,
+      expires_in: expiresIn,
+      session_type: overrides?.session_type ?? SessionType.platform,
+      session_version: overrides?.session_version ?? 2,
+      tenant_id: overrides?.tenant_id ?? null,
+    },
+    200,
+  )
+}
+
 function makeSession(overrides?: Partial<CurrentSessionResponse>): CurrentSessionResponse {
   return {
     session_type: SessionType.platform,
@@ -180,7 +197,7 @@ describe('发现 #1：logoutSession 协调刷新与服务端撤销保障', () =>
       }
       if (url.pathname === '/api/v1/session/refresh') {
         refreshCalls += 1
-        return Promise.resolve(jsonResponse({ access_token: 'fresh-logout-token', expires_in: 900 }, 200))
+        return Promise.resolve(tokenJsonResponse('fresh-logout-token'))
       }
       throw new Error(`Unexpected: ${url.pathname}`)
     }
@@ -231,7 +248,7 @@ describe('发现 #1：logoutSession 协调刷新与服务端撤销保障', () =>
       }
       if (url.pathname === '/api/v1/session/refresh') {
         refreshCalls += 1
-        return Promise.resolve(jsonResponse({ access_token: 'sv-synced-token', expires_in: 900 }, 200))
+        return Promise.resolve(tokenJsonResponse('sv-synced-token'))
       }
       throw new Error(`Unexpected: ${url.pathname}`)
     }
@@ -269,7 +286,7 @@ describe('发现 #1：logoutSession 协调刷新与服务端撤销保障', () =>
       const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
       if (url.pathname === '/api/v1/session/refresh') {
         refreshCalls += 1
-        return Promise.resolve(jsonResponse({ access_token: 'cookie-restored-token', expires_in: 900 }, 200))
+        return Promise.resolve(tokenJsonResponse('cookie-restored-token'))
       }
       if (url.pathname === '/api/v1/session/logout') {
         logoutCalls += 1
@@ -318,7 +335,7 @@ describe('发现 #1：logoutSession 协调刷新与服务端撤销保障', () =>
       }
       if (url.pathname === '/api/v1/session/refresh') {
         refreshCalls += 1
-        return Promise.resolve(jsonResponse({ access_token: 'rotated-cookie-token', expires_in: 900 }, 200))
+        return Promise.resolve(tokenJsonResponse('rotated-cookie-token'))
       }
       throw new Error(`Unexpected: ${url.pathname}`)
     }
@@ -467,7 +484,7 @@ describe('发现 #2：跨标签页异步投递乱序（先获锁再投递广播�
           if (refreshCalls === 1) {
             return refreshGate.promise
           }
-          return jsonResponse({ access_token: 'retried-independent-token', expires_in: 900 }, 200)
+          return tokenJsonResponse('retried-independent-token')
         }
         throw new Error(`Unexpected: ${url.pathname}`)
       }
@@ -515,7 +532,7 @@ describe('发现 #2：跨标签页异步投递乱序（先获锁再投递广播�
         })
 
         if (outcome === 'success') {
-          refreshGate.resolve(jsonResponse({ access_token: 'wave-shared-token', expires_in: 900 }, 200))
+          refreshGate.resolve(tokenJsonResponse('wave-shared-token'))
         } else if (outcome === 'revoked') {
           refreshGate.resolve(
             jsonResponse({ code: ErrorCode.AUTH_SESSION_REVOKED, message: '旧刷新令牌重放已撤销', detail: null }, 401),
@@ -650,7 +667,7 @@ describe('发现 #2：跨标签页异步投递乱序（先获锁再投递广播�
       await vi.waitFor(() => {
         expect(refreshCalls).toBe(1)
       })
-      refreshGate.resolve(jsonResponse({ access_token: 'renewed-biz-token', expires_in: 900 }, 200))
+      refreshGate.resolve(tokenJsonResponse('renewed-biz-token'))
 
       await tabBAcquiredLock.promise
       expect(refreshCalls).toBe(1)
@@ -682,7 +699,7 @@ describe('发现 #3：全链路逻辑代次（sessionEpoch）隔离', () => {
           if (refreshCount === 1) {
             return oldRefreshGate.promise
           }
-          return jsonResponse({ access_token: 'epoch2-fresh-token', expires_in: 900 }, 200)
+          return tokenJsonResponse('epoch2-fresh-token')
         }
         if (url.pathname === '/api/v1/session/me') {
           return jsonResponse(newSession, 200)
@@ -721,7 +738,7 @@ describe('发现 #3：全链路逻辑代次（sessionEpoch）隔离', () => {
 
         // 放行旧刷新
         if (outcome === 'success') {
-          oldRefreshGate.resolve(jsonResponse({ access_token: 'stale-old-refresh-token', expires_in: 900 }, 200))
+          oldRefreshGate.resolve(tokenJsonResponse('stale-old-refresh-token'))
         } else if (outcome === 'revoked') {
           oldRefreshGate.resolve(
             jsonResponse({ code: ErrorCode.AUTH_SESSION_REVOKED, message: '旧会话已撤销', detail: null }, 401),
@@ -1062,7 +1079,7 @@ describe('发现 #5：根路由统一单飞初始化与瞬时故障 Fail-Fast', 
       if (url.pathname === '/api/v1/session/refresh') {
         refreshCalls += 1
         if (mode === 'authenticated') {
-          return Promise.resolve(jsonResponse({ access_token: 'root-restored-token', expires_in: 900 }, 200))
+          return Promise.resolve(tokenJsonResponse('root-restored-token'))
         }
         if (mode === 'anonymous') {
           return Promise.resolve(
@@ -1214,7 +1231,7 @@ describe('发现 #6：缺失浏览器能力禁止静默降级（零刷新请求�
     let refreshCalls = 0
     const fetchMock: typeof fetch = () => {
       refreshCalls += 1
-      return Promise.resolve(jsonResponse({ access_token: 'should-never-happen', expires_in: 900 }, 200))
+      return Promise.resolve(tokenJsonResponse('should-never-happen'))
     }
 
     const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks')
@@ -1388,9 +1405,7 @@ describe('发现 #8：AUTH_SESSION_STALE 嵌套触发防死锁并按最新会话
       }
       if (url.pathname === '/api/v1/session/refresh') {
         refreshCalls += 1
-        return Promise.resolve(
-          jsonResponse({ access_token: `refreshed-sv-${String(refreshCalls)}`, expires_in: 900 }, 200),
-        )
+        return Promise.resolve(tokenJsonResponse(`refreshed-sv-${String(refreshCalls)}`))
       }
       if (url.pathname === '/api/v1/session/me') {
         meCalls += 1
@@ -1451,7 +1466,7 @@ describe('发现 #9：生产根装配可见 PERMISSION_DENIED 提示与 /me 失�
     const fetchMock: typeof fetch = (input) => {
       const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
       if (url.pathname === '/api/v1/session/refresh') {
-        return Promise.resolve(jsonResponse({ access_token: 'prod-wired-token', expires_in: 900 }, 200))
+        return Promise.resolve(tokenJsonResponse('prod-wired-token'))
       }
       if (url.pathname === '/api/v1/session/me') {
         meCalls += 1
@@ -1573,7 +1588,7 @@ describe('发现 H1：不同本地代次的跨标签页同步与刷新交接', (
     const fetchMock: typeof fetch = (input) => {
       const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
       if (url.pathname === '/api/v1/session/refresh') {
-        return Promise.resolve(jsonResponse({ access_token: 'tab-b-boot-token', expires_in: 900 }, 200))
+        return Promise.resolve(tokenJsonResponse('tab-b-boot-token'))
       }
       if (url.pathname === '/api/v1/session/me') {
         return Promise.resolve(jsonResponse(platformSession, 200))
@@ -1797,7 +1812,7 @@ describe('发现 H1：不同本地代次的跨标签页同步与刷新交接', (
       await vi.waitFor(() => {
         expect(refreshCalls).toBe(1)
       })
-      refreshGate.resolve(jsonResponse({ access_token: 'h1-renewed-v2', expires_in: 900 }, 200))
+      refreshGate.resolve(tokenJsonResponse('h1-renewed-v2'))
 
       // 刻意等到第二页已获得 Web Lock 之后再投递被扣住的广播
       await tabBAcquiredLock.promise

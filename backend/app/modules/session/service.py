@@ -25,6 +25,7 @@ from app.auth.permissions import (
 )
 from app.auth.sessions import (
     LOGOUT_REVOKED_REASON,
+    MEMBERSHIP_DISABLED_REVOKED_REASON,
     PASSWORD_CHANGED_REVOKED_REASON,
     REFRESH_TOKEN_REUSED_REASON,
     REPLACED_BY_LOGIN_REASON,
@@ -34,6 +35,7 @@ from app.core.config_registry import (
     LOGIN_FAILURE_WINDOW_SECONDS_KEY,
     LOGIN_LOCKOUT_SECONDS_KEY,
     LOGIN_MAX_FAILURES_KEY,
+    PAGE_SIZE_MAX_KEY,
     SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY,
     SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY,
     SESSION_IDLE_TIMEOUT_SECONDS_KEY,
@@ -67,22 +69,45 @@ from app.db.platform.audit import (
     record_platform_audit,
 )
 from app.db.platform.auth_sessions import LoginFailureCounter, ServerSession, SessionStatus, SessionType
+from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
+from app.db.tenant.departments import Department
+from app.db.tenant.employees import Employee, EmployeeType
 from app.modules.session.schemas import (
     ChangePasswordResponse,
     CurrentSessionResponse,
-    EnterPlatformResponse,
     LoginNextStep,
     LoginResponse,
-    RefreshSessionResponse,
+    MyTenantEmployeeSummary,
+    MyTenantItem,
+    MyTenantListResponse,
+    MyTenantStatus,
     SessionAccountInfo,
+    SessionDepartmentSummary,
+    SessionEmployeeInfo,
     SessionMenuItem,
+    SessionTenantInfo,
+    SessionTokenResponse,
+)
+from app.tenancy import (
+    TenantDisplayStatus,
+    TenantUnavailableReason,
+    decision_to_app_error,
+    evaluate_tenant_access,
+    get_tenant_schema_head,
+    open_tenant_session,
+    resolve_tenant_display_status,
 )
 
 _INVALID_CREDENTIALS_MESSAGE: Final[str] = "账号或密码错误"
 _MAX_USER_AGENT_LENGTH: Final[int] = 512
 _MAX_CLIENT_IP_LENGTH: Final[int] = 64
+_MAX_REVOKED_REASON_LENGTH: Final[int] = 128
 _LOGIN_DIGEST_DOMAIN: Final[bytes] = b"login_failure_counter:v1:"
 _MAX_FAILURE_UPSERT_ATTEMPTS: Final[int] = 3
+_MY_TENANT_UNAVAILABLE_REASONS: Final[dict[MyTenantStatus, str]] = {
+    MyTenantStatus.MAINTENANCE: "租户正在维护中，请稍后再试",
+    MyTenantStatus.EXPIRED: "租户已到期，暂不可用",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +119,7 @@ class LoginOutcome:
 
 @dataclass(frozen=True, slots=True)
 class RefreshOutcome:
-    response: RefreshSessionResponse
+    response: SessionTokenResponse
     refresh_token: str
     refresh_cookie_max_age: int
 
@@ -535,6 +560,9 @@ async def login_with_password(
         response=LoginResponse(
             access_token=issued_access.token,
             expires_in=issued_access.expires_in,
+            session_type=new_session.session_type,
+            session_version=new_session.session_version,
+            tenant_id=new_session.current_tenant_id,
             next_step=next_step,
         ),
         refresh_token=issued_refresh.raw_token,
@@ -631,6 +659,87 @@ async def refresh_session_tokens(
                 "平台管理员身份已失效，请重新登录",
             )
 
+    # 租户工作会话刷新重新核对：
+    # 1) 租户不存在 -> 降级为 pending_tenant（not_found）
+    # 2) 成员关系不存在或停用 -> 撤销会话（AUTH_SESSION_REVOKED）
+    # 3) 租户状态为 disabled / expired / provisioning / failed -> 降级为 pending_tenant，版本号 +1，写平台审计
+    # 4) 租户状态为 maintenance / ready -> 保持 tenant 会话不变
+    if locked_session.session_type is SessionType.TENANT:
+        current_tenant_id = locked_session.current_tenant_id
+        if current_tenant_id is None:
+            raise RuntimeError("租户工作会话缺少 current_tenant_id")
+
+        tenant_membership_row = (
+            await session.execute(
+                select(Tenant, TenantMembership)
+                .outerjoin(
+                    TenantMembership,
+                    (TenantMembership.tenant_id == Tenant.id)
+                    & (TenantMembership.account_id == locked_session.account_id),
+                )
+                .where(Tenant.id == current_tenant_id)
+                .execution_options(populate_existing=True)
+            )
+        ).one_or_none()
+
+        downgrade_reason: str | None = None
+        if tenant_membership_row is None:
+            downgrade_reason = TenantUnavailableReason.NOT_FOUND.value
+        else:
+            tenant, membership = tenant_membership_row
+            if membership is None or membership.status is not TenantMembershipStatus.ACTIVE:
+                revoked_reason = (
+                    MEMBERSHIP_DISABLED_REVOKED_REASON
+                    if membership is not None
+                    else TenantUnavailableReason.NOT_MEMBER.value
+                )
+                locked_session.status = SessionStatus.REVOKED
+                locked_session.revoked_reason = revoked_reason
+                locked_session.revoked_at = now
+                await session.flush()
+                await session.commit()
+                raise AppError(
+                    ErrorCode.AUTH_SESSION_REVOKED,
+                    "您在该租户的成员资格已停用，当前会话已失效",
+                )
+
+            decision = evaluate_tenant_access(
+                exists=True,
+                lifecycle_status=tenant.lifecycle_status,
+                schema_revision=tenant.schema_revision,
+                expected_schema_head=get_tenant_schema_head(),
+                expires_at=tenant.expires_at,
+                now=now,
+            )
+            if decision.display_status not in {TenantDisplayStatus.READY, TenantDisplayStatus.MAINTENANCE}:
+                downgrade_reason = (
+                    decision.reason.value if decision.reason is not None else TenantUnavailableReason.NOT_READY.value
+                )
+
+        if downgrade_reason is not None:
+            previous_tenant_id = str(current_tenant_id)
+            locked_session.session_type = SessionType.PENDING_TENANT
+            locked_session.current_tenant_id = None
+            locked_session.session_version += 1
+            await session.flush()
+            await record_platform_audit(
+                session,
+                actor_type=AuditActorType.SYSTEM,
+                actor_account_id=None,
+                action=AuditAction.SESSION_WORKSPACE_RESET,
+                target_type="server_session",
+                target_id=locked_session.id,
+                outcome=AuditOutcome.ALLOWED,
+                reason=downgrade_reason,
+                detail={
+                    "session_id": str(locked_session.id),
+                    "account_id": str(locked_session.account_id),
+                    "previous_tenant_id": previous_tenant_id,
+                    "new_session_version": locked_session.session_version,
+                    "reason": downgrade_reason,
+                },
+            )
+
     access_ttl = _get_positive_int_config(SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY)
     idle_timeout = _get_positive_int_config(SESSION_IDLE_TIMEOUT_SECONDS_KEY)
     absolute_timeout = _get_positive_int_config(SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY)
@@ -653,13 +762,16 @@ async def refresh_session_tokens(
         now + timedelta(seconds=idle_timeout),
         locked_session.absolute_expires_at,
     )
-    # 保持 session_version 与 session_type 不变，且绝不更新 account.last_login_at
+    # 未降级时保持 session_version 与 session_type 不变，且绝不更新 account.last_login_at
     await session.commit()
 
     return RefreshOutcome(
-        response=RefreshSessionResponse(
+        response=SessionTokenResponse(
             access_token=issued_access.token,
             expires_in=issued_access.expires_in,
+            session_type=locked_session.session_type,
+            session_version=locked_session.session_version,
+            tenant_id=locked_session.current_tenant_id,
         ),
         refresh_token=new_refresh.raw_token,
         refresh_cookie_max_age=cookie_max_age,
@@ -670,8 +782,10 @@ async def refresh_session_tokens(
 async def get_current_session_info(
     session: AsyncSession,
     auth_session: AuthenticatedSession,
+    *,
+    clock: UtcClock = utc_now,
 ) -> CurrentSessionResponse:
-    """返回当前会话元数据、账号信息、是否可进入平台管理以及按会话类型与权限过滤后的菜单与权限码。"""
+    """返回当前会话元数据、账号信息、租户与员工信息、是否可进入平台管理以及可见菜单与权限码。"""
     row = (
         await session.execute(
             select(PlatformAccount, PlatformAdmin)
@@ -688,6 +802,9 @@ async def get_current_session_info(
 
     menus: list[SessionMenuItem] = []
     permissions: list[str] = []
+    tenant_info: SessionTenantInfo | None = None
+    employee_info: SessionEmployeeInfo | None = None
+
     if auth_session.session_type is SessionType.PLATFORM and not auth_session.password_change_required:
         subject = resolve_platform_subject(
             auth_session.account_id,
@@ -698,6 +815,91 @@ async def get_current_session_info(
             SessionMenuItem(key=item.key, title=item.title, path=item.path)
             for item in filter_menus_for_session(SessionType.PLATFORM, subject.permissions)
         ]
+    elif auth_session.session_type is SessionType.TENANT and not auth_session.password_change_required:
+        if auth_session.tenant_id is None:
+            raise RuntimeError("租户工作会话缺少 current_tenant_id")
+
+        now = read_clock(clock)
+        tenant_row = (
+            await session.execute(
+                select(Tenant, TenantMembership)
+                .outerjoin(
+                    TenantMembership,
+                    (TenantMembership.tenant_id == Tenant.id)
+                    & (TenantMembership.account_id == auth_session.account_id),
+                )
+                .where(Tenant.id == auth_session.tenant_id)
+            )
+        ).one_or_none()
+        if tenant_row is None:
+            raise AppError(
+                ErrorCode.TENANT_UNAVAILABLE,
+                "租户不存在或不可用",
+                detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
+            )
+
+        tenant, membership = tenant_row
+        if membership is None:
+            raise AppError(
+                ErrorCode.TENANT_UNAVAILABLE,
+                "您不是该租户的成员",
+                detail={"reason": TenantUnavailableReason.NOT_MEMBER.value},
+            )
+        if membership.status is not TenantMembershipStatus.ACTIVE:
+            raise AppError(
+                ErrorCode.TENANT_UNAVAILABLE,
+                "您在该租户的成员资格已停用",
+                detail={"reason": TenantUnavailableReason.MEMBERSHIP_DISABLED.value},
+            )
+
+        decision = evaluate_tenant_access(
+            exists=True,
+            lifecycle_status=tenant.lifecycle_status,
+            schema_revision=tenant.schema_revision,
+            expected_schema_head=get_tenant_schema_head(),
+            expires_at=tenant.expires_at,
+            now=now,
+        )
+        if not decision.allowed:
+            raise decision_to_app_error(decision)
+
+        async with open_tenant_session(tenant.id, platform_session=session) as tenant_session:
+            emp_row = (
+                await tenant_session.execute(
+                    select(Employee, Department)
+                    .join(Department, Department.id == Employee.primary_department_id)
+                    .where(
+                        Employee.account_id == auth_session.account_id,
+                        Employee.employee_type == EmployeeType.MEMBER.value,
+                    )
+                )
+            ).one_or_none()
+        if emp_row is None:
+            raise AppError(
+                ErrorCode.TENANT_UNAVAILABLE,
+                "当前账号在该租户中缺少员工资料",
+                detail={"reason": TenantUnavailableReason.PROFILE_MISSING.value},
+            )
+
+        employee, primary_dept = emp_row
+        if employee.employee_no is None:
+            raise RuntimeError(f"租户 {tenant.id} 成员员工 {employee.id} 缺少工号")
+
+        tenant_info = SessionTenantInfo(
+            tenant_id=tenant.id,
+            code=tenant.code,
+            name=tenant.name,
+        )
+        employee_info = SessionEmployeeInfo(
+            employee_id=employee.id,
+            employee_no=employee.employee_no,
+            display_name=employee.display_name,
+            primary_department=SessionDepartmentSummary(
+                department_id=primary_dept.id,
+                name=primary_dept.name,
+            ),
+        )
+        # 租户 menus / permissions 留待 S3A-T4（P2）接入统一判定入口后按“至少一个部门域持有且在套餐内”计算
 
     return CurrentSessionResponse(
         session_type=auth_session.session_type,
@@ -710,6 +912,8 @@ async def get_current_session_info(
             display_name=auth_session.display_name,
             email=auth_session.email,
         ),
+        tenant=tenant_info,
+        employee=employee_info,
         menus=menus,
         permissions=permissions,
     )
@@ -947,6 +1151,9 @@ async def change_current_password(
     return ChangePasswordResponse(
         access_token=issued_access.token,
         expires_in=issued_access.expires_in,
+        session_type=locked_session.session_type,
+        session_version=locked_session.session_version,
+        tenant_id=locked_session.current_tenant_id,
         next_step="tenant_selection",
     )
 
@@ -958,8 +1165,8 @@ async def enter_platform_workspace(
     *,
     signing_key: str,
     clock: UtcClock = utc_now,
-) -> EnterPlatformResponse:
-    """核对可用平台管理员与已完成改密后，在同一事务内将会话类型设为 platform、递增版本并签发新访问令牌。"""
+) -> SessionTokenResponse:
+    """核对可用平台管理员与已改密后，同事务置会话类型为 platform、清当前租户、递增版本并签发新令牌。"""
     # 锁顺序：PlatformAccount (FOR SHARE) -> PlatformAdmin (FOR SHARE) -> ServerSession (FOR NO KEY UPDATE)
     # 与审计外键 FOR KEY SHARE 相容，且与并发禁用平台管理员同序互斥，防止产生僵尸平台会话
     locked_account = (
@@ -996,6 +1203,9 @@ async def enter_platform_workspace(
     if locked_account.password_change_required:
         raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
 
+    previous_session_type = locked_session.session_type.value
+    previous_tenant_id = str(locked_session.current_tenant_id) if locked_session.current_tenant_id is not None else None
+
     if not is_available_platform_admin(locked_account, locked_admin):
         denied_reason = "platform_admin_disabled" if locked_admin is not None else "not_platform_admin"
         await record_platform_audit(
@@ -1013,6 +1223,7 @@ async def enter_platform_workspace(
         raise AppError(ErrorCode.PERMISSION_DENIED, "当前账号不具备可用的平台管理员身份")
 
     locked_session.session_type = SessionType.PLATFORM
+    locked_session.current_tenant_id = None
     locked_session.session_version += 1
     await session.flush()
 
@@ -1027,6 +1238,8 @@ async def enter_platform_workspace(
         detail={
             "session_id": str(locked_session.id),
             "new_session_version": locked_session.session_version,
+            "previous_session_type": previous_session_type,
+            "previous_tenant_id": previous_tenant_id,
         },
     )
     await session.commit()
@@ -1040,10 +1253,354 @@ async def enter_platform_workspace(
         ttl_seconds=access_ttl,
         issued_at=now,
     )
-    return EnterPlatformResponse(
+    return SessionTokenResponse(
         access_token=issued_access.token,
         expires_in=issued_access.expires_in,
+        session_type=locked_session.session_type,
+        session_version=locked_session.session_version,
+        tenant_id=locked_session.current_tenant_id,
     )
+
+
+# 不注册为 AI 工具：查询本人可见租户列表属于会话工作区选择底座能力，不对 AI 智能体开放。
+async def list_my_tenants(
+    session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    *,
+    page: int = 1,
+    page_size: int = 20,
+    clock: UtcClock = utc_now,
+) -> MyTenantListResponse:
+    """列出当前账号成员关系正常且展示状态为 ready / maintenance / expired 的租户（按编码升序）。"""
+    if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+        raise ValueError("page 必须为大于等于 1 的整数")
+    if isinstance(page_size, bool) or not isinstance(page_size, int) or page_size < 1:
+        raise ValueError("page_size 必须为大于等于 1 的整数")
+    if auth_session.password_change_required:
+        raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
+
+    page_size_max = _get_positive_int_config(PAGE_SIZE_MAX_KEY)
+    effective_page_size = min(page_size, page_size_max)
+
+    rows = (
+        (
+            await session.execute(
+                select(Tenant)
+                .join(TenantMembership, TenantMembership.tenant_id == Tenant.id)
+                .where(
+                    TenantMembership.account_id == auth_session.account_id,
+                    TenantMembership.status == TenantMembershipStatus.ACTIVE,
+                )
+                .order_by(Tenant.code.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    now = read_clock(clock)
+    expected_head = get_tenant_schema_head()
+    visible: list[tuple[Tenant, MyTenantStatus]] = []
+    for tenant in rows:
+        display_status = resolve_tenant_display_status(
+            lifecycle_status=tenant.lifecycle_status,
+            schema_revision=tenant.schema_revision,
+            expected_schema_head=expected_head,
+            expires_at=tenant.expires_at,
+            now=now,
+        )
+        if display_status is TenantDisplayStatus.READY:
+            visible.append((tenant, MyTenantStatus.READY))
+        elif display_status is TenantDisplayStatus.MAINTENANCE:
+            visible.append((tenant, MyTenantStatus.MAINTENANCE))
+        elif display_status is TenantDisplayStatus.EXPIRED:
+            visible.append((tenant, MyTenantStatus.EXPIRED))
+
+    total = len(visible)
+    offset = (page - 1) * effective_page_size
+    page_entries = visible[offset : offset + effective_page_size]
+
+    items: list[MyTenantItem] = []
+    for tenant, item_status in page_entries:
+        employee_summary: MyTenantEmployeeSummary | None = None
+        if item_status is MyTenantStatus.READY:
+            async with open_tenant_session(tenant.id, platform_session=session) as tenant_session:
+                emp_row = (
+                    await tenant_session.execute(
+                        select(Employee, Department)
+                        .outerjoin(Department, Department.id == Employee.primary_department_id)
+                        .where(
+                            Employee.account_id == auth_session.account_id,
+                            Employee.employee_type == EmployeeType.MEMBER.value,
+                        )
+                    )
+                ).one_or_none()
+            if emp_row is not None:
+                employee, primary_dept = emp_row
+                employee_summary = MyTenantEmployeeSummary(
+                    employee_id=employee.id,
+                    display_name=employee.display_name,
+                    primary_department_name=primary_dept.name if primary_dept is not None else None,
+                )
+
+        items.append(
+            MyTenantItem(
+                tenant_id=tenant.id,
+                code=tenant.code,
+                name=tenant.name,
+                status=item_status,
+                can_enter=item_status is MyTenantStatus.READY,
+                unavailable_reason=_MY_TENANT_UNAVAILABLE_REASONS.get(item_status),
+                employee=employee_summary,
+            )
+        )
+
+    return MyTenantListResponse(
+        items=items,
+        total=total,
+        page=page,
+        page_size=effective_page_size,
+    )
+
+
+# 不注册为 AI 工具：进入或切换租户工作会话并签发新访问令牌属于鉴权操作，严禁开放给 AI 智能体。
+async def enter_tenant_workspace(
+    session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    *,
+    tenant_id: UUID,
+    signing_key: str,
+    clock: UtcClock = utc_now,
+) -> SessionTokenResponse:
+    """从待选租户、平台管理或另一租户会话进入目标租户，逐项核对成员关系、租户状态与员工资料，递增版本并签发新令牌。"""
+    # 锁序：PlatformAccount(FOR SHARE) -> ServerSession(FOR NO KEY UPDATE)；
+    # 对 Tenant 仅快照读与外键 FOR KEY SHARE，与 disable_tenant 的 Tenant(FOR NO KEY UPDATE) 完全相容，杜绝 40P01 死锁环
+    locked_account = (
+        await session.execute(
+            select(PlatformAccount)
+            .where(PlatformAccount.id == auth_session.account_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    locked_session_row = (
+        await session.execute(
+            select(ServerSession)
+            .where(ServerSession.id == auth_session.session_id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+
+    now = read_clock(clock)
+    locked_session = _assert_locked_session_matches(locked_session_row, auth_session, now=now)
+
+    if locked_account is None or locked_account.status is not PlatformAccountStatus.ACTIVE:
+        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
+
+    if locked_account.password_change_required:
+        raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
+
+    previous_session_type = locked_session.session_type.value
+    previous_tenant_id = str(locked_session.current_tenant_id) if locked_session.current_tenant_id is not None else None
+
+    async def _deny(error: AppError, reason: str) -> NoReturn:
+        await record_platform_audit(
+            session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=locked_account.id,
+            action=AuditAction.SESSION_TENANT_ENTER_DENIED,
+            target_type="tenant",
+            target_id=tenant_id,
+            outcome=AuditOutcome.DENIED,
+            denied_reason=reason,
+            detail={
+                "session_id": str(locked_session.id),
+                "tenant_id": str(tenant_id),
+                "reason": reason,
+                "previous_session_type": previous_session_type,
+                "previous_tenant_id": previous_tenant_id,
+            },
+        )
+        await session.commit()
+        raise error
+
+    tenant_row = (
+        await session.execute(
+            select(Tenant, TenantMembership)
+            .outerjoin(
+                TenantMembership,
+                (TenantMembership.tenant_id == Tenant.id) & (TenantMembership.account_id == locked_account.id),
+            )
+            .where(Tenant.id == tenant_id)
+            .execution_options(populate_existing=True)
+        )
+    ).one_or_none()
+
+    if tenant_row is None:
+        await _deny(
+            AppError(
+                ErrorCode.TENANT_UNAVAILABLE,
+                "租户不存在或不可用",
+                detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
+            ),
+            TenantUnavailableReason.NOT_FOUND.value,
+        )
+
+    tenant, membership = tenant_row
+    if membership is None:
+        await _deny(
+            AppError(
+                ErrorCode.TENANT_UNAVAILABLE,
+                "您不是该租户的成员",
+                detail={"reason": TenantUnavailableReason.NOT_MEMBER.value},
+            ),
+            TenantUnavailableReason.NOT_MEMBER.value,
+        )
+    if membership.status is not TenantMembershipStatus.ACTIVE:
+        await _deny(
+            AppError(
+                ErrorCode.TENANT_UNAVAILABLE,
+                "您在该租户的成员资格已停用",
+                detail={"reason": TenantUnavailableReason.MEMBERSHIP_DISABLED.value},
+            ),
+            TenantUnavailableReason.MEMBERSHIP_DISABLED.value,
+        )
+
+    decision = evaluate_tenant_access(
+        exists=True,
+        lifecycle_status=tenant.lifecycle_status,
+        schema_revision=tenant.schema_revision,
+        expected_schema_head=get_tenant_schema_head(),
+        expires_at=tenant.expires_at,
+        now=now,
+    )
+    if not decision.allowed:
+        denied_reason = decision.reason.value if decision.reason is not None else "maintenance"
+        await _deny(decision_to_app_error(decision), denied_reason)
+
+    async with open_tenant_session(tenant.id, platform_session=session) as tenant_session:
+        employee = (
+            await tenant_session.execute(
+                select(Employee.id).where(
+                    Employee.account_id == locked_account.id,
+                    Employee.employee_type == EmployeeType.MEMBER.value,
+                )
+            )
+        ).scalar_one_or_none()
+    if employee is None:
+        await _deny(
+            AppError(
+                ErrorCode.TENANT_UNAVAILABLE,
+                "当前账号在该租户中缺少员工资料",
+                detail={"reason": TenantUnavailableReason.PROFILE_MISSING.value},
+            ),
+            TenantUnavailableReason.PROFILE_MISSING.value,
+        )
+
+    locked_session.session_type = SessionType.TENANT
+    locked_session.current_tenant_id = tenant.id
+    locked_session.session_version += 1
+    await session.flush()
+
+    await record_platform_audit(
+        session,
+        actor_type=AuditActorType.ACCOUNT,
+        actor_account_id=locked_account.id,
+        action=AuditAction.SESSION_TENANT_ENTERED,
+        target_type="server_session",
+        target_id=locked_session.id,
+        outcome=AuditOutcome.ALLOWED,
+        detail={
+            "session_id": str(locked_session.id),
+            "tenant_id": str(tenant.id),
+            "tenant_code": tenant.code,
+            "new_session_version": locked_session.session_version,
+            "previous_session_type": previous_session_type,
+            "previous_tenant_id": previous_tenant_id,
+        },
+    )
+    await session.commit()
+
+    access_ttl = _get_positive_int_config(SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY)
+    issued_access = create_access_token(
+        account_id=locked_account.id,
+        session_id=locked_session.id,
+        session_version=locked_session.session_version,
+        signing_key=signing_key,
+        ttl_seconds=access_ttl,
+        issued_at=now,
+    )
+    return SessionTokenResponse(
+        access_token=issued_access.token,
+        expires_in=issued_access.expires_in,
+        session_type=locked_session.session_type,
+        session_version=locked_session.session_version,
+        tenant_id=locked_session.current_tenant_id,
+    )
+
+
+# 不注册为 AI 工具：按租户批量撤销租户工作会话属于鉴权安全操作，严禁开放给 AI 智能体。
+async def revoke_tenant_sessions(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    account_id: UUID | None = None,
+    reason: str,
+    revoked_at: datetime | None = None,
+) -> int:
+    """在调用方事务内撤销指定租户（可选限定账号）的全部活跃租户工作会话，不影响平台会话及其他租户会话。"""
+    clean_reason = reason.strip()
+    if not clean_reason:
+        raise ValueError("撤销会话原因不能为空")
+    if len(clean_reason) > _MAX_REVOKED_REASON_LENGTH:
+        raise ValueError(f"撤销会话原因长度不能超过 {_MAX_REVOKED_REASON_LENGTH} 个字符")
+
+    effective_revoked_at = datetime.now(UTC) if revoked_at is None else revoked_at
+    if effective_revoked_at.tzinfo is None:
+        raise ValueError("revoked_at 必须携带时区信息")
+
+    # 仅锁目标租户活跃工作会话（ORDER BY id ASC, FOR NO KEY UPDATE），绝不反向锁回账号或租户
+    stmt = (
+        select(ServerSession)
+        .where(
+            ServerSession.current_tenant_id == tenant_id,
+            ServerSession.session_type == SessionType.TENANT,
+            ServerSession.status == SessionStatus.ACTIVE,
+        )
+        .order_by(ServerSession.id.asc())
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    if account_id is not None:
+        stmt = stmt.where(ServerSession.account_id == account_id)
+
+    target_sessions = list((await platform_session.execute(stmt)).scalars().all())
+    for item in target_sessions:
+        item.status = SessionStatus.REVOKED
+        item.revoked_reason = clean_reason
+        item.revoked_at = effective_revoked_at
+
+    revoked_count = len(target_sessions)
+    if revoked_count > 0:
+        await platform_session.flush()
+        await record_platform_audit(
+            platform_session,
+            actor_type=AuditActorType.SYSTEM,
+            actor_account_id=None,
+            action=AuditAction.SESSION_TENANT_SESSIONS_REVOKED,
+            target_type="tenant",
+            target_id=tenant_id,
+            outcome=AuditOutcome.ALLOWED,
+            reason=clean_reason,
+            detail={
+                "tenant_id": str(tenant_id),
+                "account_id": str(account_id) if account_id is not None else None,
+                "reason": clean_reason,
+                "revoked_count": revoked_count,
+            },
+        )
+    return revoked_count
 
 
 # 不注册为 AI 工具：退出并撤销当前服务端会话属于鉴权安全操作，严禁开放给 AI 智能体调用。
