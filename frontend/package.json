@@ -16,7 +16,7 @@
     "format:check": "prettier --check .",
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "test:e2e": "playwright test --pass-with-no-tests",
+    "test:e2e": "playwright test",
     "api:generate": "uv run --directory ../backend python -m scripts.export_openapi && orval && node scripts/gen-msw.ts",
     "prepare": "cd .. && husky"
   },
