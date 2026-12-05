@@ -32,6 +32,7 @@ from app.core.errors import AppError, ErrorCode
 from app.db.platform.task_dispatches import TaskDispatch
 from app.db.platform.tenants import Tenant, TenantLifecycleStatus
 from app.db.tenant.outbox import TenantOutbox
+from app.modules.tenants.schemas import TENANT_PROVISION_TASK_NAME
 from app.tasks.dispatch import DispatchResult, DispatchStatus, defer_platform_task
 from app.tasks.registry import (
     DEFAULT_TASK_REGISTRY,
@@ -55,6 +56,7 @@ type OutboxRelayedMarker = Callable[[AsyncSession, TenantOutbox, datetime], Awai
 type ClockFn = Callable[[], datetime]
 
 _PAUSED_TENANT_ERROR_CODES = frozenset({ErrorCode.TENANT_MAINTENANCE, ErrorCode.TENANT_UNAVAILABLE})
+_PLATFORM_ONLY_TASK_NAMES = frozenset({TENANT_PROVISION_TASK_NAME})
 
 
 def _utc_now() -> datetime:
@@ -150,6 +152,8 @@ def _validate_outbox_row(
     *,
     source_tenant_id: UUID,
 ) -> tuple[RegisteredTask, TenantTaskPayload]:
+    if row.task_name in _PLATFORM_ONLY_TASK_NAMES:
+        raise InvalidTaskPayloadError(f"任务 {row.task_name} 为纯平台系统任务，禁止经租户发件箱投递")
     registered = registry.get(row.task_name)
     if not isinstance(row.payload, Mapping):
         raise InvalidTaskPayloadError(f"任务 {row.task_name} 参数格式非法，必须为 JSON 对象")

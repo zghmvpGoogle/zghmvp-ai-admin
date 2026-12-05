@@ -43,6 +43,8 @@ _EXPECTED_TENANT_OPERATIONS = frozenset(
         "getTenantProvisioning",
         "listTenantAdminCandidates",
         "createTenant",
+        "retryTenantProvisioning",
+        "abandonTenantProvisioning",
         "disableTenant",
         "enableTenant",
         "updateTenantPlan",

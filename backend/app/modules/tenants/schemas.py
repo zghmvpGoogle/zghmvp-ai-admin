@@ -10,7 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.db.platform.tenants import ProvisioningStepKey, ProvisioningStepStatus
-from app.tasks.dispatch import TenantTaskPayload
+from app.tasks.dispatch import TaskPayload
 from app.tenancy import TenantDisplayStatus, validate_tenant_code
 
 TENANT_CODE_PATTERN_STR: Final[str] = r"^[a-z][a-z0-9_]{1,29}$"
@@ -71,8 +71,8 @@ def _validate_aware_expires_at(value: object) -> datetime | None:
     raise ValueError("到期时间必须为带时区的 ISO-8601 日期时间字符串（如 2027-01-01T00:00:00Z）")
 
 
-class TenantProvisionPayload(TenantTaskPayload):
-    """租户 6 步开通任务 v1 参数结构（严禁包含初始密码或密码哈希）。"""
+class TenantProvisionPayload(TaskPayload):
+    """租户 6 步开通任务 v1 参数结构（纯平台系统任务，禁止经租户发件箱转交；严禁包含初始密码或密码哈希）。"""
 
     payload_version: Literal[1] = 1
     tenant_id: UUID = Field(description="待开通租户编号")

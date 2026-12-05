@@ -142,6 +142,15 @@ async def _get_driver_connection(platform_session: AsyncSession) -> psycopg.Asyn
     return driver_conn
 
 
+def _validate_payload_tenant_binding(payload: TaskPayload, tenant_id: UUID | None) -> None:
+    payload_tenant_id = getattr(payload, "tenant_id", None)
+    if isinstance(payload, TenantTaskPayload) or isinstance(payload_tenant_id, UUID):
+        if tenant_id is None:
+            raise ValueError("租户任务参数必须提供非空的派发 tenant_id，禁止传入 None")
+        if payload_tenant_id != tenant_id:
+            raise ValueError("租户任务参数中的 tenant_id 与派发目标 tenant_id 不一致，已拒绝投递")
+
+
 async def defer_platform_task(
     platform_session: AsyncSession,
     task: str | RegisteredTask,
@@ -172,11 +181,8 @@ async def defer_platform_task(
         lock_mode=lock_mode,
     )
     _validate_dispatch_options(priority=priority, schedule_at=schedule_at)
-    if isinstance(payload, TenantTaskPayload):
-        if tenant_id is None:
-            raise ValueError("租户任务参数必须提供非空的派发 tenant_id，禁止传入 None")
-        if payload.tenant_id != tenant_id:
-            raise ValueError("租户任务参数中的 tenant_id 与派发目标 tenant_id 不一致，已拒绝投递")
+    if isinstance(payload, TaskPayload):
+        _validate_payload_tenant_binding(payload, tenant_id)
     serialized_payload = serialize_task_payload(task_name, payload)
     # 延迟加载已登记任务契约，若目标任务已登记契约则在写库前按版本模型强校验载荷与队列
     import app.tasks.contracts  # noqa: F401
@@ -186,11 +192,7 @@ async def defer_platform_task(
         if resolved_queue != contract.queue:
             raise ValueError(f"任务 {task_name} 必须投递到已登记队列 {contract.queue!r}")
         parsed_contract_payload = contract.parse_payload(serialized_payload)
-        if isinstance(parsed_contract_payload, TenantTaskPayload):
-            if tenant_id is None:
-                raise ValueError("租户任务参数必须提供非空的派发 tenant_id，禁止传入 None")
-            if parsed_contract_payload.tenant_id != tenant_id:
-                raise ValueError("租户任务参数中的 tenant_id 与派发目标 tenant_id 不一致，已拒绝投递")
+        _validate_payload_tenant_binding(parsed_contract_payload, tenant_id)
     driver_conn = await _get_driver_connection(platform_session)
 
     async with platform_session.begin_nested():

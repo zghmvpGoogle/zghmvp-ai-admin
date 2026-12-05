@@ -362,6 +362,104 @@ export const GetTenantProvisioningDefaultResponse = zod.object({
 })
 
 /**
+ * @summary 续跑失败的租户开通任务
+ */
+export const RetryTenantProvisioningParams = zod.object({
+  "tenant_id": zod.uuid()
+})
+
+export const retryTenantProvisioning202ResponseStepsItemStepMin = 1;
+export const retryTenantProvisioning202ResponseStepsItemStepMax = 6;
+
+export const retryTenantProvisioning202ResponseStepsItemAttemptsMin = 0;
+
+
+
+export const RetryTenantProvisioning202Response = zod.object({
+  "task_id": zod.uuid().describe('当前开通批次编号'),
+  "status": zod.enum(['provisioning', 'failed', 'disabled', 'maintenance', 'expired', 'ready']).describe('租户当前展示状态'),
+  "steps": zod.array(zod.object({
+  "step": zod.int().min(retryTenantProvisioning202ResponseStepsItemStepMin).max(retryTenantProvisioning202ResponseStepsItemStepMax).describe('步骤序号（1–6）'),
+  "key": zod.enum(['create_database', 'migrate_database', 'initialize_tenant', 'initial_admin_account', 'membership', 'mark_ready']).describe('步骤固定键'),
+  "title": zod.string().describe('步骤中文标题'),
+  "status": zod.enum(['pending', 'running', 'succeeded', 'failed']).describe('步骤执行状态（pending / running / succeeded / failed）'),
+  "attempts": zod.int().min(retryTenantProvisioning202ResponseStepsItemAttemptsMin).describe('该步骤累计执行次数'),
+  "started_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).describe('最近一次开始执行时间（UTC）'),
+  "finished_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).describe('最近一次结束时间（UTC）'),
+  "error_message": zod.union([zod.string(),zod.null()]).describe('失败时的中文原因（不含敏感信息）')
+}).describe('单个租户开通步骤进度项。')).describe('按步骤序号 1–6 升序排列的 6 条开通步骤记录')
+}).describe('租户 6 步开通进度详情响应模型。')
+
+export const RetryTenantProvisioning401Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const RetryTenantProvisioning403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const RetryTenantProvisioning404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const RetryTenantProvisioning409Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const RetryTenantProvisioningDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 放弃未完成的租户开通
+ */
+export const AbandonTenantProvisioningParams = zod.object({
+  "tenant_id": zod.uuid()
+})
+
+export const AbandonTenantProvisioning204Response = zod.void()
+
+export const AbandonTenantProvisioning401Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const AbandonTenantProvisioning403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const AbandonTenantProvisioning404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const AbandonTenantProvisioning409Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const AbandonTenantProvisioningDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
  * @summary 停用租户
  */
 export const DisableTenantParams = zod.object({

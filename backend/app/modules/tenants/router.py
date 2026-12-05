@@ -1,4 +1,4 @@
-"""租户管理接口路由：列表、候选管理员、登记开通、详情、进度、停用/启用、改套餐与改到期（标签 tenants）。"""
+"""租户管理接口路由：列表、候选管理员、登记开通、详情、进度、续跑、放弃、停用/启用、改套餐与改到期（标签 tenants）。"""
 
 from datetime import UTC, datetime
 from typing import Annotated
@@ -8,8 +8,10 @@ from fastapi import APIRouter, Query
 
 from app.auth.guard import ClockDep, CurrentSessionDep
 from app.auth.permissions import (
+    PLATFORM_TENANT_ABANDON,
     PLATFORM_TENANT_CREATE,
     PLATFORM_TENANT_READ,
+    PLATFORM_TENANT_RETRY_PROVISIONING,
     PLATFORM_TENANT_UPDATE_EXPIRY,
     PLATFORM_TENANT_UPDATE_PLAN,
     PLATFORM_TENANT_UPDATE_STATUS,
@@ -191,6 +193,16 @@ _TENANT_ENABLE_CONFLICT_EXAMPLE = ErrorResponse(
     code=ErrorCode.TENANT_STATE_CONFLICT,
     message="租户尚未完成开通，当前状态不允许启用",
     detail={"status": TenantDisplayStatus.FAILED.value},
+)
+_TENANT_RETRY_CONFLICT_EXAMPLE = ErrorResponse(
+    code=ErrorCode.TENANT_STATE_CONFLICT,
+    message="仅开通失败状态的租户允许续跑",
+    detail={"status": TenantDisplayStatus.PROVISIONING.value},
+)
+_TENANT_ABANDON_CONFLICT_EXAMPLE = ErrorResponse(
+    code=ErrorCode.TENANT_STATE_CONFLICT,
+    message="仅开通中或开通失败状态的租户允许放弃开通",
+    detail={"status": TenantDisplayStatus.READY.value},
 )
 _CREATE_VALIDATION_EXAMPLE = ErrorResponse(
     code=ErrorCode.VALIDATION_FAILED,
@@ -375,6 +387,76 @@ async def get_tenant_provisioning(
     clock: ClockDep,
 ) -> TenantProvisioningResponse:
     return await service.get_tenant_provisioning(db_session, tenant_id, clock=clock)
+
+
+@router.post(
+    "/{tenant_id}/provisioning/retry",
+    operation_id="retryTenantProvisioning",
+    summary="续跑失败的租户开通任务",
+    status_code=202,
+    openapi_extra=route_policy(RouteCategory.PLATFORM, PLATFORM_TENANT_RETRY_PROVISIONING),
+    responses=contract_examples(
+        _PROVISIONING_PENDING_RESPONSE_EXAMPLE,
+        status_code=202,
+        errors={
+            401: _AUTH_REQUIRED_EXAMPLE,
+            403: _PERMISSION_DENIED_EXAMPLE,
+            404: _TENANT_NOT_FOUND_EXAMPLE,
+            409: _TENANT_RETRY_CONFLICT_EXAMPLE,
+        },
+    ),
+)
+async def retry_tenant_provisioning(
+    tenant_id: UUID,
+    auth_session: CurrentSessionDep,
+    db_session: PlatformSessionDep,
+    clock: ClockDep,
+) -> TenantProvisioningResponse:
+    return await service.retry_tenant_provisioning(
+        db_session,
+        auth_session,
+        tenant_id=tenant_id,
+        clock=clock,
+    )
+
+
+@router.post(
+    "/{tenant_id}/provisioning/abandon",
+    operation_id="abandonTenantProvisioning",
+    summary="放弃未完成的租户开通",
+    status_code=204,
+    openapi_extra=route_policy(RouteCategory.PLATFORM, PLATFORM_TENANT_ABANDON),
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "content": {"application/json": {"example": _AUTH_REQUIRED_EXAMPLE.model_dump(mode="json")}},
+        },
+        403: {
+            "model": ErrorResponse,
+            "content": {"application/json": {"example": _PERMISSION_DENIED_EXAMPLE.model_dump(mode="json")}},
+        },
+        404: {
+            "model": ErrorResponse,
+            "content": {"application/json": {"example": _TENANT_NOT_FOUND_EXAMPLE.model_dump(mode="json")}},
+        },
+        409: {
+            "model": ErrorResponse,
+            "content": {"application/json": {"example": _TENANT_ABANDON_CONFLICT_EXAMPLE.model_dump(mode="json")}},
+        },
+    },
+)
+async def abandon_tenant_provisioning(
+    tenant_id: UUID,
+    auth_session: CurrentSessionDep,
+    db_session: PlatformSessionDep,
+    clock: ClockDep,
+) -> None:
+    await service.abandon_tenant_provisioning(
+        db_session,
+        auth_session,
+        tenant_id=tenant_id,
+        clock=clock,
+    )
 
 
 @router.post(

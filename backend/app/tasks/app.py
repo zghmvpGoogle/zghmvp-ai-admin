@@ -27,7 +27,7 @@ from app.tasks.tenant_context import resolve_controlled_failure_reason
 logger = logging.getLogger(__name__)
 
 # 由 worker 入口显式导入的任务模块清单（后续切片新增任务模块时追加到此处；app/tasks/__init__.py 不导入它们）
-TASK_MODULE_PATHS: tuple[str, ...] = ()
+TASK_MODULE_PATHS: tuple[str, ...] = ("app.tasks.tenant_provisioning",)
 
 
 def suppress_procrastinate_logging() -> None:

@@ -11,10 +11,12 @@ import { getHealth } from '@/api/generated/react-query/health/health'
 import { createPlan, listPlanPermissionOptions } from '@/api/generated/react-query/plans/plans'
 import { login, refreshSession } from '@/api/generated/react-query/session/session'
 import {
+  abandonTenantProvisioning,
   createTenant,
   disableTenant,
   listTenantAdminCandidates,
   listTenants,
+  retryTenantProvisioning,
 } from '@/api/generated/react-query/tenants/tenants'
 import type { OperationContract } from '@/api/generated/response-schemas'
 import { ListPlansQueryParams } from '@/api/generated/zod/plans/plans.zod'
@@ -527,5 +529,37 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
         error.response.detail?.status === 'provisioning'
       )
     })
+
+    // 4) retryTenantProvisioning 202 / 409 与 abandonTenantProvisioning 204 / 409 契约与样例处理器
+    const retried = await retryTenantProvisioning('00000000-0000-4000-8000-000000000201')
+    expect(retried.status).toBe(202)
+    expect(retried.data).toEqual(responseExamples.retryTenantProvisioning['202'])
+
+    server.use(errorHandlers.retryTenantProvisioning['409'])
+    await expect(retryTenantProvisioning('00000000-0000-4000-8000-000000000201')).rejects.toSatisfy(
+      (error: unknown) => {
+        return (
+          error instanceof ApiError &&
+          error.status === 409 &&
+          error.code === ErrorCode.TENANT_STATE_CONFLICT &&
+          error.response.detail?.status === 'provisioning'
+        )
+      },
+    )
+
+    const abandoned = await abandonTenantProvisioning('00000000-0000-4000-8000-000000000201')
+    expect(abandoned.status).toBe(204)
+
+    server.use(errorHandlers.abandonTenantProvisioning['409'])
+    await expect(abandonTenantProvisioning('00000000-0000-4000-8000-000000000201')).rejects.toSatisfy(
+      (error: unknown) => {
+        return (
+          error instanceof ApiError &&
+          error.status === 409 &&
+          error.code === ErrorCode.TENANT_STATE_CONFLICT &&
+          error.response.detail?.status === 'ready'
+        )
+      },
+    )
   })
 })

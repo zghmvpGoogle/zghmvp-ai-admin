@@ -1,20 +1,33 @@
-"""租户管理领域业务服务：登记并投递开通、列表/详情/进度查询、候选管理员查询、停用/启用、改套餐与改到期。
+"""租户管理领域业务服务：开通编排、续跑/放弃、列表/详情/进度、候选管理员、停用/启用、改套餐与改到期。
 
-不注册为 AI 工具：租户登记、开通、停用/启用、改套餐与改到期均属于平台高敏基础设施操作，
+不注册为 AI 工具：租户登记、开通、续跑、放弃、停用/启用、改套餐与改到期均属于平台高敏基础设施操作，
 按已签定 AI 工具清单全部禁止开放给 AI 智能体调用。
 """
 
+import asyncio
 import hashlib
-from collections.abc import Mapping, Sequence
+import logging
+from collections.abc import AsyncGenerator, Mapping, Sequence
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import NoReturn
+from typing import Final, NoReturn
 from uuid import UUID, uuid4
 
+from alembic.config import Config
 from psycopg import errors as psycopg_errors
 from pydantic import JsonValue
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import Connection, Engine, delete, func, or_, select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import URL
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.pool import NullPool
 
 from app.auth.guard import (
     AuthenticatedSession,
@@ -24,7 +37,9 @@ from app.auth.guard import (
     utc_now,
 )
 from app.auth.permissions import (
+    PLATFORM_TENANT_ABANDON,
     PLATFORM_TENANT_CREATE,
+    PLATFORM_TENANT_RETRY_PROVISIONING,
     PLATFORM_TENANT_UPDATE_EXPIRY,
     PLATFORM_TENANT_UPDATE_PLAN,
     PLATFORM_TENANT_UPDATE_STATUS,
@@ -40,9 +55,13 @@ from app.db.platform.tenants import (
     ProvisioningStepStatus,
     Tenant,
     TenantLifecycleStatus,
+    TenantMembership,
+    TenantMembershipStatus,
     TenantMigrationStatus,
     TenantProvisioningStep,
 )
+from app.db.tenant.employees import Employee, EmployeeType
+from app.db.tenant.meta import TenantMeta
 from app.modules.plans.service import get_enabled_plan
 from app.modules.platform.service import (
     normalize_and_validate_display_name,
@@ -76,15 +95,27 @@ from app.modules.tenants.schemas import (
 )
 from app.tasks.dispatch import DispatchStatus, defer_platform_task
 from app.tenancy import (
+    TenantEnginePool,
+    TenantMigrationOutcome,
+    create_tenant_database,
+    drop_tenant_database,
     get_tenant_schema_head,
+    migrate_tenant,
+    open_tenant_provisioning_session,
     resolve_tenant_display_status,
     tenant_database_name,
     validate_tenant_code,
 )
+from app.tenancy.database import SafeTenancyError, format_safe_database_error
+
+logger = logging.getLogger(__name__)
 
 _MIN_CANDIDATE_KEYWORD_LENGTH = 2
 _MAX_CANDIDATE_KEYWORD_LENGTH = 64
 _DUPLICATE_TENANT_CODE_CONSTRAINTS = frozenset({"uq_tenants_code", "uq_tenants_database_name"})
+_PROVISIONING_LOCK_NAMESPACE: Final[str] = "zghmvp:tenant_provisioning:"
+_PROVISIONING_ACTOR_DESCRIPTION: Final[str] = "平台开通任务"
+_SYSTEM_EMPLOYEE_DISPLAY_NAME: Final[str] = "系统"
 
 
 def _get_page_size_max() -> int:
@@ -1114,14 +1145,1029 @@ async def update_tenant_expiry(
     )
 
 
+class _ProvisioningStepError(RuntimeError):
+    """开通步骤受控安全失败异常：safe_message 仅允许静态或已脱敏中文文案，绝不含敏感凭据或连接串。"""
+
+    def __init__(self, safe_message: str) -> None:
+        super().__init__(safe_message)
+        self.safe_message = safe_message
+
+
+def tenant_provisioning_lock_key(tenant_id: UUID) -> int:
+    """将租户编号确定性映射为 64 位有符号整型 PostgreSQL 开通咨询锁键（独立于迁移锁与库生命周期锁）。"""
+    if not isinstance(tenant_id, UUID):
+        raise TypeError("租户编号必须为 UUID")
+    digest = hashlib.blake2b(
+        f"{_PROVISIONING_LOCK_NAMESPACE}{tenant_id}".encode(),
+        digest_size=8,
+    ).digest()
+    return int.from_bytes(digest, byteorder="big", signed=True)
+
+
+def _resolve_platform_engine_from_factory(
+    platform_session_factory: async_sessionmaker[AsyncSession],
+) -> AsyncEngine:
+    bind = platform_session_factory.kw.get("bind")
+    if isinstance(bind, AsyncEngine):
+        return bind
+    raise RuntimeError("平台库会话工厂未绑定 AsyncEngine")
+
+
+def _resolve_platform_url_from_session(platform_session: AsyncSession) -> URL:
+    bind = platform_session.get_bind()
+    if isinstance(bind, Connection):
+        return bind.engine.url
+    if isinstance(bind, Engine):
+        return bind.url
+    raise RuntimeError("无法从平台库会话推导数据库连接地址")
+
+
+async def _release_provisioning_lock_connection(
+    lock_conn: AsyncConnection,
+    *,
+    lock_key: int | None,
+    tenant_id: UUID,
+) -> None:
+    try:
+        if lock_key is not None:
+            try:
+                await lock_conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": lock_key})
+            except Exception as exc:
+                logger.warning(
+                    "显式释放租户开通咨询锁失败，将随连接关闭自动释放",
+                    extra={"tenant_id": str(tenant_id), "error_type": type(exc).__name__},
+                )
+    finally:
+        await lock_conn.close()
+
+
+@asynccontextmanager
+async def _hold_provisioning_advisory_lock(
+    platform_url: URL,
+    tenant_id: UUID,
+) -> AsyncGenerator[None]:
+    """在独立 NullPool AUTOCOMMIT 连接上持有租户开通咨询锁（跨事务边界，退出必释放并关闭连接）。"""
+    lock_key = tenant_provisioning_lock_key(tenant_id)
+    lock_engine = create_async_engine(
+        platform_url,
+        isolation_level="AUTOCOMMIT",
+        poolclass=NullPool,
+        hide_parameters=True,
+    )
+    lock_conn: AsyncConnection | None = None
+    acquired = False
+    try:
+        lock_conn = await lock_engine.connect()
+        await lock_conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": lock_key})
+        acquired = True
+        yield
+    finally:
+        try:
+            if lock_conn is not None:
+                await asyncio.shield(
+                    _release_provisioning_lock_connection(
+                        lock_conn,
+                        lock_key=lock_key if acquired else None,
+                        tenant_id=tenant_id,
+                    )
+                )
+        finally:
+            await asyncio.shield(lock_engine.dispose())
+
+
+@asynccontextmanager
+async def _try_provisioning_advisory_lock(
+    platform_url: URL,
+    tenant_id: UUID,
+) -> AsyncGenerator[bool]:
+    """非阻塞尝试获取租户开通咨询锁（供放弃开通在持行锁后防死锁互斥校验）。"""
+    lock_key = tenant_provisioning_lock_key(tenant_id)
+    lock_engine = create_async_engine(
+        platform_url,
+        isolation_level="AUTOCOMMIT",
+        poolclass=NullPool,
+        hide_parameters=True,
+    )
+    lock_conn: AsyncConnection | None = None
+    acquired = False
+    try:
+        lock_conn = await lock_engine.connect()
+        acquired = bool(
+            (await lock_conn.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": lock_key})).scalar_one()
+        )
+        yield acquired
+    finally:
+        try:
+            if lock_conn is not None:
+                await asyncio.shield(
+                    _release_provisioning_lock_connection(
+                        lock_conn,
+                        lock_key=lock_key if acquired else None,
+                        tenant_id=tenant_id,
+                    )
+                )
+        finally:
+            await asyncio.shield(lock_engine.dispose())
+
+
+def _format_safe_provisioning_error(exc: BaseException, *, step_key: ProvisioningStepKey) -> str:
+    """将开通步骤异常映射为严格脱敏的安全中文原因，绝不暴露连接串、口令、密码哈希或原始参数。"""
+    if isinstance(exc, _ProvisioningStepError):
+        return exc.safe_message
+    if isinstance(exc, SafeTenancyError):
+        return exc.safe_message
+    step_title = PROVISIONING_STEP_TITLES[step_key]
+    return format_safe_database_error(exc, prefix=f"执行步骤「{step_title}」失败")
+
+
+def _has_pending_admin_columns_cleared(tenant: Tenant) -> bool:
+    return (
+        tenant.pending_admin_username is None
+        and tenant.pending_admin_display_name is None
+        and tenant.pending_admin_email is None
+        and tenant.pending_admin_password_hash is None
+    )
+
+
+def _is_step_already_succeeded(tenant: Tenant, step_row: TenantProvisioningStep) -> bool:
+    """判断单步是否已成功可跳过（N2：第 4 步额外核对 pending_admin_* 全空且 initial_admin_account_id 非空）。"""
+    if step_row.status is not ProvisioningStepStatus.SUCCEEDED:
+        return False
+    if step_row.step_key is ProvisioningStepKey.INITIAL_ADMIN_ACCOUNT:
+        return tenant.initial_admin_account_id is not None and _has_pending_admin_columns_cleared(tenant)
+    return True
+
+
+async def _lock_step_row_or_fail(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    step_number: int,
+) -> TenantProvisioningStep:
+    step_row = (
+        await session.execute(
+            select(TenantProvisioningStep)
+            .where(
+                TenantProvisioningStep.tenant_id == tenant_id,
+                TenantProvisioningStep.step_number == step_number,
+            )
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if step_row is None:
+        raise RuntimeError(f"租户 {tenant_id} 缺少第 {step_number} 步开通记录")
+    return step_row
+
+
+async def _record_step_succeeded_in_tx(
+    session: AsyncSession,
+    *,
+    tenant: Tenant,
+    step_row: TenantProvisioningStep,
+    payload: TenantProvisionPayload,
+    finished_at: datetime,
+) -> None:
+    step_row.status = ProvisioningStepStatus.SUCCEEDED
+    step_row.finished_at = finished_at
+    step_row.error_message = None
+    await session.flush()
+    await record_platform_audit(
+        session,
+        actor_type=AuditActorType.SYSTEM,
+        actor_description=_PROVISIONING_ACTOR_DESCRIPTION,
+        action=AuditAction.TENANT_PROVISIONING_STEP_SUCCEEDED,
+        target_type="tenant",
+        target_id=tenant.id,
+        outcome=AuditOutcome.ALLOWED,
+        detail={
+            "tenant_code": tenant.code,
+            "initiated_by_account_id": str(payload.initiated_by_account_id),
+            "attempt_id": str(payload.attempt_id),
+            "step": step_row.step_number,
+            "step_key": step_row.step_key.value,
+            "attempts": step_row.attempts,
+        },
+    )
+
+
+async def _run_step_create_database(
+    *,
+    platform_engine: AsyncEngine,
+    tenant_id: UUID,
+    tenant_code: str,
+    database_name: str,
+) -> None:
+    await create_tenant_database(
+        platform_engine.url,
+        tenant_id=tenant_id,
+        tenant_code=tenant_code,
+        database_name=database_name,
+    )
+
+
+async def _run_step_migrate_database(
+    *,
+    platform_engine: AsyncEngine,
+    tenant_id: UUID,
+    alembic_config: Config | None,
+    engine_pool: TenantEnginePool | None,
+) -> None:
+    result = await migrate_tenant(
+        tenant_id,
+        platform_engine=platform_engine,
+        alembic_config=alembic_config,
+        engine_pool=engine_pool,
+        actor_type=AuditActorType.SYSTEM,
+        actor_description=_PROVISIONING_ACTOR_DESCRIPTION,
+    )
+    if result.outcome is TenantMigrationOutcome.SUCCEEDED:
+        return
+    if result.outcome is TenantMigrationOutcome.IN_PROGRESS:
+        raise _ProvisioningStepError("租户库迁移锁已被其他进程占用，请稍后续跑")
+    raise _ProvisioningStepError(result.error_message or "租户库迁移失败")
+
+
+async def _run_step_initialize_tenant(
+    *,
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    tenant_id: UUID,
+    tenant_code: str,
+    engine_pool: TenantEnginePool | None,
+    clock: UtcClock,
+) -> None:
+    now = read_clock(clock)
+    async with (
+        platform_session_factory() as p_sess,
+        open_tenant_provisioning_session(
+            tenant_id,
+            platform_session=p_sess,
+            engine_pool=engine_pool,
+        ) as tenant_session,
+    ):
+        if p_sess.in_transaction():
+            await p_sess.rollback()
+
+        meta_stmt = (
+            pg_insert(TenantMeta)
+            .values(
+                id=1,
+                tenant_id=tenant_id,
+                tenant_code=tenant_code,
+                initialized_at=now,
+            )
+            .on_conflict_do_nothing(index_elements=[TenantMeta.id])
+        )
+        await tenant_session.execute(meta_stmt)
+
+        existing_meta = await tenant_session.get(TenantMeta, 1)
+        if existing_meta is None:
+            raise _ProvisioningStepError("初始化租户元数据失败")
+        if existing_meta.tenant_id != tenant_id or existing_meta.tenant_code != tenant_code:
+            raise _ProvisioningStepError("租户库元数据归属与当前租户不一致")
+
+        system_emp_stmt = (
+            pg_insert(Employee)
+            .values(
+                id=uuid4(),
+                account_id=None,
+                employee_type=EmployeeType.SYSTEM.value,
+                display_name=_SYSTEM_EMPLOYEE_DISPLAY_NAME,
+                created_at=now,
+                updated_at=now,
+            )
+            .on_conflict_do_nothing(
+                index_elements=[Employee.employee_type],
+                index_where=text("employee_type = 'system'"),
+            )
+        )
+        await tenant_session.execute(system_emp_stmt)
+        await tenant_session.commit()
+
+
+async def _run_step_initial_admin_account(
+    *,
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    payload: TenantProvisionPayload,
+    clock: UtcClock,
+) -> bool:
+    """执行第 4 步（initial_admin_account）并在同一平台库事务内标记成功与写入审计。"""
+    async with platform_session_factory() as p_sess:
+        try:
+            peek_tenant = await p_sess.get(Tenant, payload.tenant_id, populate_existing=True)
+            if (
+                peek_tenant is None
+                or peek_tenant.lifecycle_status is not TenantLifecycleStatus.PROVISIONING
+                or peek_tenant.provisioning_attempt_id != payload.attempt_id
+            ):
+                await p_sess.rollback()
+                return False
+
+            # 已有账号模式：按全局锁序先锁 PlatformAccount(FOR SHARE)，再锁 Tenant 与步骤行
+            if _has_pending_admin_columns_cleared(peek_tenant) and peek_tenant.initial_admin_account_id is not None:
+                expected_account_id = peek_tenant.initial_admin_account_id
+                locked_account = (
+                    await p_sess.execute(
+                        select(PlatformAccount)
+                        .where(PlatformAccount.id == expected_account_id)
+                        .with_for_update(read=True)
+                        .execution_options(populate_existing=True)
+                    )
+                ).scalar_one_or_none()
+                tenant = await _lock_tenant_for_update_or_none(p_sess, payload.tenant_id)
+                if (
+                    tenant is None
+                    or tenant.lifecycle_status is not TenantLifecycleStatus.PROVISIONING
+                    or tenant.provisioning_attempt_id != payload.attempt_id
+                ):
+                    await p_sess.rollback()
+                    return False
+                step_row = await _lock_step_row_or_fail(p_sess, tenant_id=tenant.id, step_number=4)
+                if (
+                    not _has_pending_admin_columns_cleared(tenant)
+                    or tenant.initial_admin_account_id != expected_account_id
+                ):
+                    raise _ProvisioningStepError("初始租户管理员配置状态发生异常变更")
+                if locked_account is None:
+                    raise _ProvisioningStepError("指定的初始租户管理员平台账号不存在")
+                if locked_account.status is not PlatformAccountStatus.ACTIVE:
+                    raise _ProvisioningStepError("指定的初始租户管理员平台账号状态异常，无法作为初始管理员")
+
+                finished_at = read_clock(clock)
+                await _record_step_succeeded_in_tx(
+                    p_sess,
+                    tenant=tenant,
+                    step_row=step_row,
+                    payload=payload,
+                    finished_at=finished_at,
+                )
+                await p_sess.commit()
+                return True
+
+            # 新建账号模式：锁 Tenant 与步骤行，建平台账号、回填 initial_admin_account_id 并清空 pending_admin_*
+            tenant = await _lock_tenant_for_update_or_none(p_sess, payload.tenant_id)
+            if (
+                tenant is None
+                or tenant.lifecycle_status is not TenantLifecycleStatus.PROVISIONING
+                or tenant.provisioning_attempt_id != payload.attempt_id
+            ):
+                await p_sess.rollback()
+                return False
+            step_row = await _lock_step_row_or_fail(p_sess, tenant_id=tenant.id, step_number=4)
+
+            raw_username = tenant.pending_admin_username
+            raw_display_name = tenant.pending_admin_display_name
+            raw_email = tenant.pending_admin_email
+            pending_password_hash = tenant.pending_admin_password_hash
+            if (
+                tenant.initial_admin_account_id is not None
+                or raw_username is None
+                or raw_display_name is None
+                or raw_email is None
+                or pending_password_hash is None
+                or not pending_password_hash.strip()
+            ):
+                raise _ProvisioningStepError("待创建的初始租户管理员账号信息不完整")
+
+            try:
+                clean_username = normalize_and_validate_username(raw_username)
+                clean_display_name = normalize_and_validate_display_name(raw_display_name)
+                clean_email = normalize_and_validate_email(raw_email)
+            except AppError:
+                raise _ProvisioningStepError("待创建的初始租户管理员账号信息格式无效") from None
+
+            lock_keys = sorted(
+                {
+                    _advisory_lock_key("tenant_pending_admin_username", clean_username.lower()),
+                    _advisory_lock_key("tenant_pending_admin_email", clean_email.lower()),
+                }
+            )
+            for lock_key in lock_keys:
+                await p_sess.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
+
+            username_taken = (
+                await p_sess.execute(
+                    select(PlatformAccount.id).where(func.lower(PlatformAccount.username) == clean_username.lower())
+                )
+            ).scalar_one_or_none()
+            if username_taken is not None:
+                raise _ProvisioningStepError("初始租户管理员用户名已被其他账号占用")
+
+            email_taken = (
+                await p_sess.execute(
+                    select(PlatformAccount.id).where(func.lower(PlatformAccount.email) == clean_email.lower())
+                )
+            ).scalar_one_or_none()
+            if email_taken is not None:
+                raise _ProvisioningStepError("初始租户管理员邮箱已被其他账号占用")
+
+            new_account = PlatformAccount(
+                username=clean_username,
+                display_name=clean_display_name,
+                email=clean_email,
+                password_hash=pending_password_hash,
+                password_change_required=True,
+                status=PlatformAccountStatus.ACTIVE,
+            )
+            p_sess.add(new_account)
+            try:
+                await p_sess.flush()
+            except IntegrityError as exc:
+                orig = exc.orig
+                if isinstance(orig, psycopg_errors.UniqueViolation):
+                    if orig.diag.constraint_name == "uq_platform_accounts_username_lower":
+                        raise _ProvisioningStepError("初始租户管理员用户名已被其他账号占用") from None
+                    if orig.diag.constraint_name == "uq_platform_accounts_email_lower":
+                        raise _ProvisioningStepError("初始租户管理员邮箱已被其他账号占用") from None
+                raise
+
+            finished_at = read_clock(clock)
+            tenant.initial_admin_account_id = new_account.id
+            tenant.pending_admin_username = None
+            tenant.pending_admin_display_name = None
+            tenant.pending_admin_email = None
+            tenant.pending_admin_password_hash = None
+            tenant.updated_at = finished_at
+            await _record_step_succeeded_in_tx(
+                p_sess,
+                tenant=tenant,
+                step_row=step_row,
+                payload=payload,
+                finished_at=finished_at,
+            )
+            await p_sess.commit()
+            return True
+        except Exception:
+            await p_sess.rollback()
+            raise
+
+
+async def _run_step_membership(
+    *,
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    payload: TenantProvisionPayload,
+    engine_pool: TenantEnginePool | None,
+    clock: UtcClock,
+) -> bool:
+    """执行第 5 步（membership）：租户库建初始管理员员工记录 + 平台库建成员关系并同事务标步成功。"""
+    async with platform_session_factory() as p_sess:
+        tenant = await p_sess.get(Tenant, payload.tenant_id, populate_existing=True)
+        if (
+            tenant is None
+            or tenant.lifecycle_status is not TenantLifecycleStatus.PROVISIONING
+            or tenant.provisioning_attempt_id != payload.attempt_id
+        ):
+            await p_sess.rollback()
+            return False
+        if tenant.initial_admin_account_id is None:
+            raise _ProvisioningStepError("缺少初始租户管理员账号编号，无法建立成员关系")
+        admin_account = await p_sess.get(PlatformAccount, tenant.initial_admin_account_id, populate_existing=True)
+        if admin_account is None:
+            raise _ProvisioningStepError("初始租户管理员平台账号不存在，无法建立成员关系")
+        admin_account_id = admin_account.id
+        admin_display_name = admin_account.display_name
+        await p_sess.rollback()
+
+    now = read_clock(clock)
+    async with (
+        platform_session_factory() as p_sess,
+        open_tenant_provisioning_session(
+            payload.tenant_id,
+            platform_session=p_sess,
+            engine_pool=engine_pool,
+        ) as tenant_session,
+    ):
+        if p_sess.in_transaction():
+            await p_sess.rollback()
+
+        emp_stmt = (
+            pg_insert(Employee)
+            .values(
+                id=uuid4(),
+                account_id=admin_account_id,
+                employee_type=EmployeeType.MEMBER.value,
+                display_name=admin_display_name,
+                created_at=now,
+                updated_at=now,
+            )
+            .on_conflict_do_nothing(index_elements=[Employee.account_id])
+        )
+        await tenant_session.execute(emp_stmt)
+        await tenant_session.commit()
+
+    async with platform_session_factory() as p_sess:
+        try:
+            # 全局锁序：PlatformAccount(FOR SHARE) -> Tenant(FOR NO KEY UPDATE) -> TenantProvisioningStep
+            locked_account = (
+                await p_sess.execute(
+                    select(PlatformAccount)
+                    .where(PlatformAccount.id == admin_account_id)
+                    .with_for_update(read=True)
+                    .execution_options(populate_existing=True)
+                )
+            ).scalar_one_or_none()
+            tenant = await _lock_tenant_for_update_or_none(p_sess, payload.tenant_id)
+            if (
+                tenant is None
+                or tenant.lifecycle_status is not TenantLifecycleStatus.PROVISIONING
+                or tenant.provisioning_attempt_id != payload.attempt_id
+            ):
+                await p_sess.rollback()
+                return False
+            step_row = await _lock_step_row_or_fail(p_sess, tenant_id=tenant.id, step_number=5)
+            if locked_account is None:
+                raise _ProvisioningStepError("初始租户管理员平台账号不存在，无法建立成员关系")
+
+            finished_at = read_clock(clock)
+            membership_stmt = (
+                pg_insert(TenantMembership)
+                .values(
+                    account_id=admin_account_id,
+                    tenant_id=tenant.id,
+                    status=TenantMembershipStatus.ACTIVE,
+                    created_at=finished_at,
+                    status_changed_at=finished_at,
+                )
+                .on_conflict_do_nothing(
+                    index_elements=[TenantMembership.account_id, TenantMembership.tenant_id],
+                )
+            )
+            await p_sess.execute(membership_stmt)
+            await _record_step_succeeded_in_tx(
+                p_sess,
+                tenant=tenant,
+                step_row=step_row,
+                payload=payload,
+                finished_at=finished_at,
+            )
+            await p_sess.commit()
+            return True
+        except Exception:
+            await p_sess.rollback()
+            raise
+
+
+async def _run_step_mark_ready(
+    *,
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    payload: TenantProvisionPayload,
+    clock: UtcClock,
+) -> bool:
+    """执行第 6 步（mark_ready）：同事务核对租户状态、置 ready、标步成功并双写步骤与开通完成审计。"""
+    async with platform_session_factory() as p_sess:
+        try:
+            tenant = await _lock_tenant_for_update_or_none(p_sess, payload.tenant_id)
+            if (
+                tenant is None
+                or tenant.lifecycle_status is not TenantLifecycleStatus.PROVISIONING
+                or tenant.provisioning_attempt_id != payload.attempt_id
+            ):
+                await p_sess.rollback()
+                return False
+
+            steps = list(
+                (
+                    await p_sess.execute(
+                        select(TenantProvisioningStep)
+                        .where(TenantProvisioningStep.tenant_id == tenant.id)
+                        .order_by(TenantProvisioningStep.step_number.asc())
+                        .with_for_update(key_share=True)
+                        .execution_options(populate_existing=True)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            step_by_number = {item.step_number: item for item in steps}
+            if len(step_by_number) != PROVISIONING_TOTAL_STEPS or 6 not in step_by_number:
+                raise _ProvisioningStepError("租户开通步骤记录不完整，无法标记租户就绪")
+            for prev_num in range(1, 6):
+                if step_by_number[prev_num].status is not ProvisioningStepStatus.SUCCEEDED:
+                    raise _ProvisioningStepError("前置开通步骤尚未全部完成，无法标记租户就绪")
+
+            finished_at = read_clock(clock)
+            tenant.lifecycle_status = TenantLifecycleStatus.READY
+            tenant.ready_at = finished_at
+            tenant.updated_at = finished_at
+            step_6 = step_by_number[6]
+            await _record_step_succeeded_in_tx(
+                p_sess,
+                tenant=tenant,
+                step_row=step_6,
+                payload=payload,
+                finished_at=finished_at,
+            )
+            await record_platform_audit(
+                p_sess,
+                actor_type=AuditActorType.SYSTEM,
+                actor_description=_PROVISIONING_ACTOR_DESCRIPTION,
+                action=AuditAction.TENANT_PROVISIONED,
+                target_type="tenant",
+                target_id=tenant.id,
+                outcome=AuditOutcome.ALLOWED,
+                detail={
+                    "tenant_code": tenant.code,
+                    "initiated_by_account_id": str(payload.initiated_by_account_id),
+                    "attempt_id": str(payload.attempt_id),
+                },
+            )
+            await p_sess.commit()
+            return True
+        except Exception:
+            await p_sess.rollback()
+            raise
+
+
+# 不注册为 AI 工具：租户 6 步后台开通编排仅由平台队列任务调用，严禁开放给 AI 智能体。
+async def execute_tenant_provisioning(
+    *,
+    payload: TenantProvisionPayload,
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    engine_pool: TenantEnginePool | None = None,
+    alembic_config: Config | None = None,
+    clock: UtcClock = utc_now,
+) -> bool:
+    """执行 6 步可续跑租户开通编排：每步持开通咨询锁、核对租户与批次守卫、跳过已成功步骤，失败落库并安静收口。"""
+    platform_engine = _resolve_platform_engine_from_factory(platform_session_factory)
+    platform_url = platform_engine.url
+
+    for step_number, step_key, _title in PROVISIONING_STEPS:
+        async with _hold_provisioning_advisory_lock(platform_url, payload.tenant_id):
+            # 1) 每步开始前核对租户仍存在、生命周期为 provisioning、批次编号一致；已成功步骤直接跳过且 attempts 不变
+            async with platform_session_factory() as p_sess:
+                tenant = await _lock_tenant_for_update_or_none(p_sess, payload.tenant_id)
+                if (
+                    tenant is None
+                    or tenant.lifecycle_status is not TenantLifecycleStatus.PROVISIONING
+                    or tenant.provisioning_attempt_id != payload.attempt_id
+                ):
+                    await p_sess.rollback()
+                    logger.info(
+                        "租户开通守卫未命中（已放弃或批次已变更），安静结束任务",
+                        extra={
+                            "tenant_id": str(payload.tenant_id),
+                            "attempt_id": str(payload.attempt_id),
+                            "step": step_number,
+                            "step_key": step_key.value,
+                        },
+                    )
+                    return False
+
+                step_row = await _lock_step_row_or_fail(p_sess, tenant_id=tenant.id, step_number=step_number)
+                if _is_step_already_succeeded(tenant, step_row):
+                    await p_sess.rollback()
+                    continue
+
+                step_row.status = ProvisioningStepStatus.RUNNING
+                step_row.attempts += 1
+                step_row.started_at = read_clock(clock)
+                step_row.finished_at = None
+                step_row.error_message = None
+                tenant_code = tenant.code
+                database_name = tenant.database_name
+                await p_sess.commit()
+
+            # 2) 执行当前步骤；步骤 4/5/6 在各自平台事务内原子落盘成功态与审计，步骤 1/2/3 在下方统一提交成功态与审计
+            try:
+                if step_key is ProvisioningStepKey.CREATE_DATABASE:
+                    await _run_step_create_database(
+                        platform_engine=platform_engine,
+                        tenant_id=payload.tenant_id,
+                        tenant_code=tenant_code,
+                        database_name=database_name,
+                    )
+                    step_completed_in_body = False
+                elif step_key is ProvisioningStepKey.MIGRATE_DATABASE:
+                    await _run_step_migrate_database(
+                        platform_engine=platform_engine,
+                        tenant_id=payload.tenant_id,
+                        alembic_config=alembic_config,
+                        engine_pool=engine_pool,
+                    )
+                    step_completed_in_body = False
+                elif step_key is ProvisioningStepKey.INITIALIZE_TENANT:
+                    await _run_step_initialize_tenant(
+                        platform_session_factory=platform_session_factory,
+                        tenant_id=payload.tenant_id,
+                        tenant_code=tenant_code,
+                        engine_pool=engine_pool,
+                        clock=clock,
+                    )
+                    step_completed_in_body = False
+                elif step_key is ProvisioningStepKey.INITIAL_ADMIN_ACCOUNT:
+                    continued = await _run_step_initial_admin_account(
+                        platform_session_factory=platform_session_factory,
+                        payload=payload,
+                        clock=clock,
+                    )
+                    if not continued:
+                        return False
+                    step_completed_in_body = True
+                elif step_key is ProvisioningStepKey.MEMBERSHIP:
+                    continued = await _run_step_membership(
+                        platform_session_factory=platform_session_factory,
+                        payload=payload,
+                        engine_pool=engine_pool,
+                        clock=clock,
+                    )
+                    if not continued:
+                        return False
+                    step_completed_in_body = True
+                elif step_key is ProvisioningStepKey.MARK_READY:
+                    continued = await _run_step_mark_ready(
+                        platform_session_factory=platform_session_factory,
+                        payload=payload,
+                        clock=clock,
+                    )
+                    if not continued:
+                        return False
+                    step_completed_in_body = True
+                else:
+                    raise RuntimeError(f"未知的租户开通步骤键：{step_key!r}")
+            except Exception as exc:
+                safe_error = _format_safe_provisioning_error(exc, step_key=step_key)
+                logger.error(
+                    "租户开通步骤执行失败",
+                    extra={
+                        "tenant_id": str(payload.tenant_id),
+                        "attempt_id": str(payload.attempt_id),
+                        "step": step_number,
+                        "step_key": step_key.value,
+                        "error_type": type(exc).__name__,
+                    },
+                )
+                async with platform_session_factory() as p_sess:
+                    try:
+                        tenant = await _lock_tenant_for_update_or_none(p_sess, payload.tenant_id)
+                        if (
+                            tenant is None
+                            or tenant.lifecycle_status is not TenantLifecycleStatus.PROVISIONING
+                            or tenant.provisioning_attempt_id != payload.attempt_id
+                        ):
+                            await p_sess.rollback()
+                            return False
+                        step_row = await _lock_step_row_or_fail(p_sess, tenant_id=tenant.id, step_number=step_number)
+                        failed_at = read_clock(clock)
+                        step_row.status = ProvisioningStepStatus.FAILED
+                        step_row.finished_at = failed_at
+                        step_row.error_message = safe_error
+                        tenant.lifecycle_status = TenantLifecycleStatus.FAILED
+                        tenant.updated_at = failed_at
+                        await p_sess.flush()
+                        await record_platform_audit(
+                            p_sess,
+                            actor_type=AuditActorType.SYSTEM,
+                            actor_description=_PROVISIONING_ACTOR_DESCRIPTION,
+                            action=AuditAction.TENANT_PROVISIONING_STEP_FAILED,
+                            target_type="tenant",
+                            target_id=tenant.id,
+                            outcome=AuditOutcome.ALLOWED,
+                            detail={
+                                "tenant_code": tenant.code,
+                                "initiated_by_account_id": str(payload.initiated_by_account_id),
+                                "attempt_id": str(payload.attempt_id),
+                                "step": step_row.step_number,
+                                "step_key": step_row.step_key.value,
+                                "attempts": step_row.attempts,
+                                "error_message": safe_error,
+                            },
+                        )
+                        await p_sess.commit()
+                    except Exception:
+                        await p_sess.rollback()
+                        raise
+                return False
+
+            if not step_completed_in_body:
+                async with platform_session_factory() as p_sess:
+                    try:
+                        tenant = await _lock_tenant_for_update_or_none(p_sess, payload.tenant_id)
+                        if (
+                            tenant is None
+                            or tenant.lifecycle_status is not TenantLifecycleStatus.PROVISIONING
+                            or tenant.provisioning_attempt_id != payload.attempt_id
+                        ):
+                            await p_sess.rollback()
+                            return False
+                        step_row = await _lock_step_row_or_fail(p_sess, tenant_id=tenant.id, step_number=step_number)
+                        await _record_step_succeeded_in_tx(
+                            p_sess,
+                            tenant=tenant,
+                            step_row=step_row,
+                            payload=payload,
+                            finished_at=read_clock(clock),
+                        )
+                        await p_sess.commit()
+                    except Exception:
+                        await p_sess.rollback()
+                        raise
+
+    return True
+
+
+# 不注册为 AI 工具：续跑失败的租户开通属于平台高敏基础设施写操作，按签定表禁止开放给 AI。
+async def retry_tenant_provisioning(
+    session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    *,
+    tenant_id: UUID,
+    clock: UtcClock = utc_now,
+) -> TenantProvisioningResponse:
+    """续跑失败的租户开通任务（202）：仅 failed 允许；新批次编号、保留已成功步骤、重置未完成步骤并同事务投递新任务。"""
+    try:
+        # 全局锁序：PlatformAccount → PlatformAdmin → ServerSession(FOR SHARE) → 复核操作人 → Tenant → Steps
+        now, _ = await lock_and_verify_platform_actor(
+            session,
+            auth_session,
+            required_permission=PLATFORM_TENANT_RETRY_PROVISIONING,
+            clock=clock,
+        )
+        tenant = await _lock_tenant_for_update_or_none(session, tenant_id)
+        if tenant is None:
+            raise AppError(ErrorCode.NOT_FOUND, "租户不存在")
+
+        steps = list(
+            (
+                await session.execute(
+                    select(TenantProvisioningStep)
+                    .where(TenantProvisioningStep.tenant_id == tenant.id)
+                    .order_by(TenantProvisioningStep.step_number.asc())
+                    .with_for_update(key_share=True)
+                    .execution_options(populate_existing=True)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+        expected_head = get_tenant_schema_head()
+        current_display_status = _compute_display_status(tenant, expected_head=expected_head, now=now)
+        if tenant.lifecycle_status is not TenantLifecycleStatus.FAILED:
+            raise AppError(
+                ErrorCode.TENANT_STATE_CONFLICT,
+                "仅开通失败状态的租户允许续跑",
+                detail={"status": current_display_status.value},
+            )
+
+        # 校验 6 条标准步骤完整性并找出首个未成功步骤作为续跑起点
+        _to_provisioning_step_items(steps)
+        retried_from_step: int | None = None
+        for step in steps:
+            if _is_step_already_succeeded(tenant, step):
+                continue
+            if retried_from_step is None:
+                retried_from_step = step.step_number
+            step.status = ProvisioningStepStatus.PENDING
+            step.started_at = None
+            step.finished_at = None
+            step.error_message = None
+
+        if retried_from_step is None:
+            raise RuntimeError(f"租户 {tenant.id} 状态为开通失败但全部 6 步均为成功，无法确定续跑起点")
+
+        previous_attempt_id = tenant.provisioning_attempt_id
+        new_attempt_id = uuid4()
+        tenant.provisioning_attempt_id = new_attempt_id
+        tenant.lifecycle_status = TenantLifecycleStatus.PROVISIONING
+        tenant.updated_at = now
+        await session.flush()
+
+        task_payload = TenantProvisionPayload(
+            tenant_id=tenant.id,
+            attempt_id=new_attempt_id,
+            initiated_by_account_id=auth_session.account_id,
+        )
+        dispatch_result = await defer_platform_task(
+            session,
+            TENANT_PROVISION_TASK_NAME,
+            task_payload,
+            tenant_id=tenant.id,
+            business_op_id=new_attempt_id,
+            lock=tenant_provision_lock(tenant.id),
+        )
+        if dispatch_result.status is not DispatchStatus.ENQUEUED:
+            raise RuntimeError(f"租户 {tenant.id} 续跑投递开通任务意外命中去重：{dispatch_result.status.value}")
+
+        await record_platform_audit(
+            session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=auth_session.account_id,
+            action=AuditAction.TENANT_PROVISIONING_RETRIED,
+            target_type="tenant",
+            target_id=tenant.id,
+            outcome=AuditOutcome.ALLOWED,
+            detail={
+                "tenant_code": tenant.code,
+                "attempt_id": str(new_attempt_id),
+                "previous_attempt_id": str(previous_attempt_id),
+                "retried_from_step": retried_from_step,
+            },
+        )
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
+
+    return TenantProvisioningResponse(
+        task_id=new_attempt_id,
+        status=_compute_display_status(tenant, expected_head=expected_head, now=now),
+        steps=_to_provisioning_step_items(steps),
+    )
+
+
+# 不注册为 AI 工具：放弃租户开通涉及物理删库与清理平台登记，属于平台高敏基础设施写操作，按签定表禁止开放给 AI。
+async def abandon_tenant_provisioning(
+    session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    *,
+    tenant_id: UUID,
+    engine_pool: TenantEnginePool | None = None,
+    clock: UtcClock = utc_now,
+) -> None:
+    """放弃未完成的租户开通（204）：仅 provisioning/failed 允许；非阻塞取开通咨询锁，删库清登记并保留新建平台账号。"""
+    try:
+        # 全局锁序：PlatformAccount → PlatformAdmin → ServerSession(FOR SHARE) → 复核操作人 → Tenant → 非阻塞开通咨询锁
+        now, _ = await lock_and_verify_platform_actor(
+            session,
+            auth_session,
+            required_permission=PLATFORM_TENANT_ABANDON,
+            clock=clock,
+        )
+        tenant = await _lock_tenant_for_update_or_none(session, tenant_id)
+        if tenant is None:
+            raise AppError(ErrorCode.NOT_FOUND, "租户不存在")
+
+        expected_head = get_tenant_schema_head()
+        current_display_status = _compute_display_status(tenant, expected_head=expected_head, now=now)
+        if tenant.lifecycle_status not in {TenantLifecycleStatus.PROVISIONING, TenantLifecycleStatus.FAILED}:
+            raise AppError(
+                ErrorCode.TENANT_STATE_CONFLICT,
+                "仅开通中或开通失败状态的租户允许放弃开通",
+                detail={"status": current_display_status.value},
+            )
+
+        platform_url = _resolve_platform_url_from_session(session)
+        async with _try_provisioning_advisory_lock(platform_url, tenant.id) as lock_acquired:
+            if not lock_acquired:
+                raise AppError(
+                    ErrorCode.TENANT_STATE_CONFLICT,
+                    "租户开通步骤正在执行中，当前不允许放弃开通",
+                    detail={"status": current_display_status.value},
+                )
+
+            tenant_code = tenant.code
+            database_name = tenant.database_name
+            attempt_id = tenant.provisioning_attempt_id
+            previous_lifecycle = tenant.lifecycle_status
+
+            drop_result = await drop_tenant_database(
+                platform_url,
+                tenant_id=tenant.id,
+                tenant_code=tenant_code,
+                database_name=database_name,
+                engine_pool=engine_pool,
+            )
+
+            # 清理租户成员关系、开通步骤与租户登记；严禁删除开通时新建的平台账号
+            await session.execute(delete(TenantMembership).where(TenantMembership.tenant_id == tenant.id))
+            await session.execute(delete(TenantProvisioningStep).where(TenantProvisioningStep.tenant_id == tenant.id))
+            await session.delete(tenant)
+            await session.flush()
+
+            await record_platform_audit(
+                session,
+                actor_type=AuditActorType.ACCOUNT,
+                actor_account_id=auth_session.account_id,
+                action=AuditAction.TENANT_PROVISIONING_ABANDONED,
+                target_type="tenant",
+                target_id=tenant_id,
+                outcome=AuditOutcome.ALLOWED,
+                detail={
+                    "tenant_code": tenant_code,
+                    "database_dropped": drop_result.deleted,
+                    "database_name": database_name,
+                    "attempt_id": str(attempt_id),
+                    "previous_lifecycle_status": previous_lifecycle.value,
+                },
+            )
+            await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
+
+
 __all__ = [
+    "abandon_tenant_provisioning",
     "create_tenant",
     "disable_tenant",
     "enable_tenant",
+    "execute_tenant_provisioning",
     "get_tenant",
     "get_tenant_provisioning",
     "list_tenant_admin_candidates",
     "list_tenants",
+    "retry_tenant_provisioning",
+    "tenant_provisioning_lock_key",
     "update_tenant_expiry",
     "update_tenant_plan",
 ]
