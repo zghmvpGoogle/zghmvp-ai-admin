@@ -19,7 +19,9 @@ function toValidDate(value: string | number | Date | null | undefined): Date | n
   return Number.isNaN(date.getTime()) ? null : date
 }
 
-function formatDateParts(date: Date, timeZone: string, includeTime: boolean): string {
+function formatDateParts(date: Date, timeZone: string, mode: 'date' | 'datetime' | 'minute'): string {
+  const includeTime = mode !== 'date'
+  const includeSeconds = mode === 'datetime'
   const formatter = new Intl.DateTimeFormat(DEFAULT_LOCALE, {
     timeZone,
     year: 'numeric',
@@ -29,7 +31,7 @@ function formatDateParts(date: Date, timeZone: string, includeTime: boolean): st
       ? {
           hour: '2-digit',
           minute: '2-digit',
-          second: '2-digit',
+          ...(includeSeconds ? { second: '2-digit' } : {}),
           hourCycle: 'h23',
         }
       : {}),
@@ -51,6 +53,10 @@ function formatDateParts(date: Date, timeZone: string, includeTime: boolean): st
 
   const hour = parts.get('hour') ?? '00'
   const minute = parts.get('minute') ?? '00'
+  if (!includeSeconds) {
+    return `${dateText} ${hour}:${minute}`
+  }
+
   const second = parts.get('second') ?? '00'
   return `${dateText} ${hour}:${minute}:${second}`
 }
@@ -62,7 +68,20 @@ export function formatDateTime(value: string | number | Date | null | undefined,
     return emptyText
   }
 
-  return formatDateParts(date, options?.timeZone ?? DEFAULT_TIME_ZONE, true)
+  return formatDateParts(date, options?.timeZone ?? DEFAULT_TIME_ZONE, 'datetime')
+}
+
+export function formatDateTimeMinute(
+  value: string | number | Date | null | undefined,
+  options?: FormatDateOptions,
+): string {
+  const emptyText = options?.emptyText ?? EMPTY_DISPLAY
+  const date = toValidDate(value)
+  if (date === null) {
+    return emptyText
+  }
+
+  return formatDateParts(date, options?.timeZone ?? DEFAULT_TIME_ZONE, 'minute')
 }
 
 export function formatDate(value: string | number | Date | null | undefined, options?: FormatDateOptions): string {
@@ -72,7 +91,7 @@ export function formatDate(value: string | number | Date | null | undefined, opt
     return emptyText
   }
 
-  return formatDateParts(date, options?.timeZone ?? DEFAULT_TIME_ZONE, false)
+  return formatDateParts(date, options?.timeZone ?? DEFAULT_TIME_ZONE, 'date')
 }
 
 export function formatNumber(value: number | null | undefined, options?: FormatNumberOptions): string {

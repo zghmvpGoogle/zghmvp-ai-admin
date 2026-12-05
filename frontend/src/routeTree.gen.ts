@@ -17,13 +17,18 @@ import { Route as PublicChangePasswordRouteImport } from './routes/_public/chang
 import { Route as PublicLoginRouteImport } from './routes/_public/login'
 import { Route as PublicMaintenanceRouteImport } from './routes/_public/maintenance'
 import { Route as PublicSelectTenantRouteImport } from './routes/_public/select-tenant'
+import { Route as TenantProfileRouteImport } from './routes/_tenant/profile'
 import { Route as TenantWorkspaceRouteImport } from './routes/_tenant/workspace'
 import { Route as PlatformPlatformIndexRouteImport } from './routes/_platform/platform/index'
 import { Route as PlatformPlatformAdminsRouteImport } from './routes/_platform/platform/admins'
 import { Route as PlatformPlatformPlansRouteImport } from './routes/_platform/platform/plans'
+import { Route as PlatformPlatformProfileRouteImport } from './routes/_platform/platform/profile'
+import { Route as PlatformPlatformSettingsRouteImport } from './routes/_platform/platform/settings'
 import { Route as PlatformPlatformTenantsRouteImport } from './routes/_platform/platform/tenants'
 import { Route as TenantSystemDepartmentsRouteImport } from './routes/_tenant/system/departments'
+import { Route as TenantSystemDictionariesRouteImport } from './routes/_tenant/system/dictionaries'
 import { Route as TenantSystemRolesRouteImport } from './routes/_tenant/system/roles'
+import { Route as TenantSystemSettingsRouteImport } from './routes/_tenant/system/settings'
 import { Route as TenantSystemUsersRouteImport } from './routes/_tenant/system/users'
 
 const PlatformRouteRoute = PlatformRouteRouteImport.update({
@@ -63,6 +68,11 @@ const PublicSelectTenantRoute = PublicSelectTenantRouteImport.update({
   path: '/select-tenant',
   getParentRoute: () => PublicRouteRoute,
 } as any)
+const TenantProfileRoute = TenantProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
+  getParentRoute: () => TenantRouteRoute,
+} as any)
 const TenantWorkspaceRoute = TenantWorkspaceRouteImport.update({
   id: '/workspace',
   path: '/workspace',
@@ -83,6 +93,17 @@ const PlatformPlatformPlansRoute = PlatformPlatformPlansRouteImport.update({
   path: '/platform/plans',
   getParentRoute: () => PlatformRouteRoute,
 } as any)
+const PlatformPlatformProfileRoute = PlatformPlatformProfileRouteImport.update({
+  id: '/platform/profile',
+  path: '/platform/profile',
+  getParentRoute: () => PlatformRouteRoute,
+} as any)
+const PlatformPlatformSettingsRoute =
+  PlatformPlatformSettingsRouteImport.update({
+    id: '/platform/settings',
+    path: '/platform/settings',
+    getParentRoute: () => PlatformRouteRoute,
+  } as any)
 const PlatformPlatformTenantsRoute = PlatformPlatformTenantsRouteImport.update({
   id: '/platform/tenants',
   path: '/platform/tenants',
@@ -93,9 +114,20 @@ const TenantSystemDepartmentsRoute = TenantSystemDepartmentsRouteImport.update({
   path: '/system/departments',
   getParentRoute: () => TenantRouteRoute,
 } as any)
+const TenantSystemDictionariesRoute =
+  TenantSystemDictionariesRouteImport.update({
+    id: '/system/dictionaries',
+    path: '/system/dictionaries',
+    getParentRoute: () => TenantRouteRoute,
+  } as any)
 const TenantSystemRolesRoute = TenantSystemRolesRouteImport.update({
   id: '/system/roles',
   path: '/system/roles',
+  getParentRoute: () => TenantRouteRoute,
+} as any)
+const TenantSystemSettingsRoute = TenantSystemSettingsRouteImport.update({
+  id: '/system/settings',
+  path: '/system/settings',
   getParentRoute: () => TenantRouteRoute,
 } as any)
 const TenantSystemUsersRoute = TenantSystemUsersRouteImport.update({
@@ -110,12 +142,17 @@ export interface FileRoutesByFullPath {
   '/login': typeof PublicLoginRoute
   '/maintenance': typeof PublicMaintenanceRoute
   '/select-tenant': typeof PublicSelectTenantRoute
+  '/profile': typeof TenantProfileRoute
   '/workspace': typeof TenantWorkspaceRoute
   '/platform/admins': typeof PlatformPlatformAdminsRoute
   '/platform/plans': typeof PlatformPlatformPlansRoute
+  '/platform/profile': typeof PlatformPlatformProfileRoute
+  '/platform/settings': typeof PlatformPlatformSettingsRoute
   '/platform/tenants': typeof PlatformPlatformTenantsRoute
   '/system/departments': typeof TenantSystemDepartmentsRoute
+  '/system/dictionaries': typeof TenantSystemDictionariesRoute
   '/system/roles': typeof TenantSystemRolesRoute
+  '/system/settings': typeof TenantSystemSettingsRoute
   '/system/users': typeof TenantSystemUsersRoute
   '/platform/': typeof PlatformPlatformIndexRoute
 }
@@ -125,12 +162,17 @@ export interface FileRoutesByTo {
   '/login': typeof PublicLoginRoute
   '/maintenance': typeof PublicMaintenanceRoute
   '/select-tenant': typeof PublicSelectTenantRoute
+  '/profile': typeof TenantProfileRoute
   '/workspace': typeof TenantWorkspaceRoute
   '/platform/admins': typeof PlatformPlatformAdminsRoute
   '/platform/plans': typeof PlatformPlatformPlansRoute
+  '/platform/profile': typeof PlatformPlatformProfileRoute
+  '/platform/settings': typeof PlatformPlatformSettingsRoute
   '/platform/tenants': typeof PlatformPlatformTenantsRoute
   '/system/departments': typeof TenantSystemDepartmentsRoute
+  '/system/dictionaries': typeof TenantSystemDictionariesRoute
   '/system/roles': typeof TenantSystemRolesRoute
+  '/system/settings': typeof TenantSystemSettingsRoute
   '/system/users': typeof TenantSystemUsersRoute
   '/platform': typeof PlatformPlatformIndexRoute
 }
@@ -143,13 +185,18 @@ export interface FileRoutesById {
   '/_public/login': typeof PublicLoginRoute
   '/_public/maintenance': typeof PublicMaintenanceRoute
   '/_public/select-tenant': typeof PublicSelectTenantRoute
+  '/_tenant/profile': typeof TenantProfileRoute
   '/_tenant/workspace': typeof TenantWorkspaceRoute
   '/_public/': typeof PublicIndexRoute
   '/_platform/platform/admins': typeof PlatformPlatformAdminsRoute
   '/_platform/platform/plans': typeof PlatformPlatformPlansRoute
+  '/_platform/platform/profile': typeof PlatformPlatformProfileRoute
+  '/_platform/platform/settings': typeof PlatformPlatformSettingsRoute
   '/_platform/platform/tenants': typeof PlatformPlatformTenantsRoute
   '/_tenant/system/departments': typeof TenantSystemDepartmentsRoute
+  '/_tenant/system/dictionaries': typeof TenantSystemDictionariesRoute
   '/_tenant/system/roles': typeof TenantSystemRolesRoute
+  '/_tenant/system/settings': typeof TenantSystemSettingsRoute
   '/_tenant/system/users': typeof TenantSystemUsersRoute
   '/_platform/platform/': typeof PlatformPlatformIndexRoute
 }
@@ -161,12 +208,17 @@ export interface FileRouteTypes {
     | '/login'
     | '/maintenance'
     | '/select-tenant'
+    | '/profile'
     | '/workspace'
     | '/platform/admins'
     | '/platform/plans'
+    | '/platform/profile'
+    | '/platform/settings'
     | '/platform/tenants'
     | '/system/departments'
+    | '/system/dictionaries'
     | '/system/roles'
+    | '/system/settings'
     | '/system/users'
     | '/platform/'
   fileRoutesByTo: FileRoutesByTo
@@ -176,12 +228,17 @@ export interface FileRouteTypes {
     | '/login'
     | '/maintenance'
     | '/select-tenant'
+    | '/profile'
     | '/workspace'
     | '/platform/admins'
     | '/platform/plans'
+    | '/platform/profile'
+    | '/platform/settings'
     | '/platform/tenants'
     | '/system/departments'
+    | '/system/dictionaries'
     | '/system/roles'
+    | '/system/settings'
     | '/system/users'
     | '/platform'
   id:
@@ -193,13 +250,18 @@ export interface FileRouteTypes {
     | '/_public/login'
     | '/_public/maintenance'
     | '/_public/select-tenant'
+    | '/_tenant/profile'
     | '/_tenant/workspace'
     | '/_public/'
     | '/_platform/platform/admins'
     | '/_platform/platform/plans'
+    | '/_platform/platform/profile'
+    | '/_platform/platform/settings'
     | '/_platform/platform/tenants'
     | '/_tenant/system/departments'
+    | '/_tenant/system/dictionaries'
     | '/_tenant/system/roles'
+    | '/_tenant/system/settings'
     | '/_tenant/system/users'
     | '/_platform/platform/'
   fileRoutesById: FileRoutesById
@@ -268,6 +330,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PublicSelectTenantRouteImport
       parentRoute: typeof PublicRouteRoute
     }
+    '/_tenant/profile': {
+      id: '/_tenant/profile'
+      path: '/profile'
+      fullPath: '/profile'
+      preLoaderRoute: typeof TenantProfileRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
     '/_tenant/workspace': {
       id: '/_tenant/workspace'
       path: '/workspace'
@@ -296,6 +365,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlatformPlatformPlansRouteImport
       parentRoute: typeof PlatformRouteRoute
     }
+    '/_platform/platform/profile': {
+      id: '/_platform/platform/profile'
+      path: '/platform/profile'
+      fullPath: '/platform/profile'
+      preLoaderRoute: typeof PlatformPlatformProfileRouteImport
+      parentRoute: typeof PlatformRouteRoute
+    }
+    '/_platform/platform/settings': {
+      id: '/_platform/platform/settings'
+      path: '/platform/settings'
+      fullPath: '/platform/settings'
+      preLoaderRoute: typeof PlatformPlatformSettingsRouteImport
+      parentRoute: typeof PlatformRouteRoute
+    }
     '/_platform/platform/tenants': {
       id: '/_platform/platform/tenants'
       path: '/platform/tenants'
@@ -310,11 +393,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TenantSystemDepartmentsRouteImport
       parentRoute: typeof TenantRouteRoute
     }
+    '/_tenant/system/dictionaries': {
+      id: '/_tenant/system/dictionaries'
+      path: '/system/dictionaries'
+      fullPath: '/system/dictionaries'
+      preLoaderRoute: typeof TenantSystemDictionariesRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
     '/_tenant/system/roles': {
       id: '/_tenant/system/roles'
       path: '/system/roles'
       fullPath: '/system/roles'
       preLoaderRoute: typeof TenantSystemRolesRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
+    '/_tenant/system/settings': {
+      id: '/_tenant/system/settings'
+      path: '/system/settings'
+      fullPath: '/system/settings'
+      preLoaderRoute: typeof TenantSystemSettingsRouteImport
       parentRoute: typeof TenantRouteRoute
     }
     '/_tenant/system/users': {
@@ -330,6 +427,8 @@ declare module '@tanstack/react-router' {
 interface PlatformRouteRouteChildren {
   PlatformPlatformAdminsRoute: typeof PlatformPlatformAdminsRoute
   PlatformPlatformPlansRoute: typeof PlatformPlatformPlansRoute
+  PlatformPlatformProfileRoute: typeof PlatformPlatformProfileRoute
+  PlatformPlatformSettingsRoute: typeof PlatformPlatformSettingsRoute
   PlatformPlatformTenantsRoute: typeof PlatformPlatformTenantsRoute
   PlatformPlatformIndexRoute: typeof PlatformPlatformIndexRoute
 }
@@ -337,6 +436,8 @@ interface PlatformRouteRouteChildren {
 const PlatformRouteRouteChildren: PlatformRouteRouteChildren = {
   PlatformPlatformAdminsRoute: PlatformPlatformAdminsRoute,
   PlatformPlatformPlansRoute: PlatformPlatformPlansRoute,
+  PlatformPlatformProfileRoute: PlatformPlatformProfileRoute,
+  PlatformPlatformSettingsRoute: PlatformPlatformSettingsRoute,
   PlatformPlatformTenantsRoute: PlatformPlatformTenantsRoute,
   PlatformPlatformIndexRoute: PlatformPlatformIndexRoute,
 }
@@ -366,16 +467,22 @@ const PublicRouteRouteWithChildren = PublicRouteRoute._addFileChildren(
 )
 
 interface TenantRouteRouteChildren {
+  TenantProfileRoute: typeof TenantProfileRoute
   TenantWorkspaceRoute: typeof TenantWorkspaceRoute
   TenantSystemDepartmentsRoute: typeof TenantSystemDepartmentsRoute
+  TenantSystemDictionariesRoute: typeof TenantSystemDictionariesRoute
   TenantSystemRolesRoute: typeof TenantSystemRolesRoute
+  TenantSystemSettingsRoute: typeof TenantSystemSettingsRoute
   TenantSystemUsersRoute: typeof TenantSystemUsersRoute
 }
 
 const TenantRouteRouteChildren: TenantRouteRouteChildren = {
+  TenantProfileRoute: TenantProfileRoute,
   TenantWorkspaceRoute: TenantWorkspaceRoute,
   TenantSystemDepartmentsRoute: TenantSystemDepartmentsRoute,
+  TenantSystemDictionariesRoute: TenantSystemDictionariesRoute,
   TenantSystemRolesRoute: TenantSystemRolesRoute,
+  TenantSystemSettingsRoute: TenantSystemSettingsRoute,
   TenantSystemUsersRoute: TenantSystemUsersRoute,
 }
 

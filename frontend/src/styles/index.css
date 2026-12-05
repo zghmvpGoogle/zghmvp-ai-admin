@@ -2,3 +2,33 @@
 @import 'tailwindcss';
 @import '@heroui/styles';
 @import '../themes/brand/index.css';
+
+@layer utilities {
+  .page-watermark-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    pointer-events: none;
+    user-select: none;
+    overflow: hidden;
+    color: var(--foreground);
+    opacity: 0.08;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  [data-theme='brand-dark'] .page-watermark-overlay {
+    opacity: 0.1;
+  }
+
+  @media print {
+    .page-watermark-overlay {
+      display: block;
+      position: fixed;
+      inset: 0;
+      opacity: 0.12;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+  }
+}

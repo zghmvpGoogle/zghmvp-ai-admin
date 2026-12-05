@@ -63,6 +63,17 @@ export interface PlatformAccountInspection {
   status: string | null
 }
 
+export interface PlatformSecretInspection {
+  exists: boolean
+  hasValueJson: boolean
+  hasCiphertext: boolean
+  ciphertextLen: number
+  last4: string | null
+  plaintextInConfigRow: boolean
+  auditEventCount: number
+  plaintextInAudit: boolean
+}
+
 export interface ProcessGroupControlOps {
   isAlive?: (pgid: number | null | undefined) => boolean
   sendSignal?: (pgid: number, signal: NodeJS.Signals) => void
@@ -75,6 +86,8 @@ export interface StartFullstackEnvOptions {
   runId?: string
   /** 是否同时拉起真实 Procrastinate worker 进程（S2 及后续异步任务场景启用）。 */
   startWorker?: boolean
+  /** 是否同时拉起第二个共享同一平台库的真实 uvicorn 实例及对应 Vite 代理（S4 跨实例刷新场景启用）。 */
+  startSecondaryBackend?: boolean
   /** 仅用于中断清理韧性测试：在停止子进程组后、执行删库前挂起钩子。 */
   beforeDropDatabase?: () => Promise<void>
   /** 仅用于进程组清理韧性测试：覆盖底层进程组信号发送或存活探针。 */
@@ -97,13 +110,19 @@ export interface Slice3aGoldenSeedResult {
 export interface FullstackEnv {
   readonly baseURL: string
   readonly backendURL: string
+  readonly secondaryBaseURL: string | null
+  readonly secondaryBackendURL: string | null
   readonly databaseName: string
   readonly runId: string
   readonly backendPid: number
+  readonly secondaryBackendPid: number | null
   readonly frontendPid: number
+  readonly secondaryFrontendPid: number | null
   readonly workerPid: number | null
   readonly backendLogPath: string
+  readonly secondaryBackendLogPath: string | null
   readonly frontendLogPath: string
+  readonly secondaryFrontendLogPath: string | null
   readonly workerLogPath: string | null
   readonly harnessLogPath: string
   createPlatformAdmin: (input: CreatePlatformAdminInput) => Promise<CreatedPlatformAdminCliResult>
@@ -112,6 +131,7 @@ export interface FullstackEnv {
   dropConflictTenantDatabase: (tenantCode: string) => Promise<void>
   inspectTenantDatabase: (tenantCode: string) => Promise<TenantDatabaseInspection>
   inspectPlatformAccount: (username: string) => Promise<PlatformAccountInspection>
+  inspectPlatformSecret: (input: { key: string; forbiddenPlaintext: string }) => Promise<PlatformSecretInspection>
   installStep5FailureTrigger: (tenantCode: string) => Promise<void>
   removeStep5FailureTrigger: () => Promise<void>
   seedSlice3aGoldenSample: (input: { alphaCode: string; betaCode: string }) => Promise<Slice3aGoldenSeedResult>
@@ -595,8 +615,11 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
   mkdirSync(LOGS_DIR, { recursive: true })
   const logTag = `${runId}-${randomBytes(3).toString('hex')}`
   const startWorker = options?.startWorker === true
+  const startSecondaryBackend = options?.startSecondaryBackend === true
   const backendLogPath = resolve(LOGS_DIR, `backend-${logTag}.log`)
+  const secondaryBackendLogPath = startSecondaryBackend ? resolve(LOGS_DIR, `backend-secondary-${logTag}.log`) : null
   const frontendLogPath = resolve(LOGS_DIR, `frontend-${logTag}.log`)
+  const secondaryFrontendLogPath = startSecondaryBackend ? resolve(LOGS_DIR, `frontend-secondary-${logTag}.log`) : null
   const workerLogPath = startWorker ? resolve(LOGS_DIR, `worker-${logTag}.log`) : null
   const harnessLogPath = resolve(LOGS_DIR, `harness-${logTag}.log`)
   const harnessLogStream = createWriteStream(harnessLogPath, { flags: 'a' })
@@ -623,13 +646,17 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
 
   let createDbPgid: number | null = null
   let backendPgid: number | null = null
+  let secondaryBackendPgid: number | null = null
   let workerPgid: number | null = null
   let frontendPgid: number | null = null
+  let secondaryFrontendPgid: number | null = null
   const activeHelpers = new Map<number, TrackedHelperEntry>()
   const activeHelperPromises = new Set<Promise<CommandOutput>>()
   let backendLogStream: WriteStream | null = null
+  let secondaryBackendLogStream: WriteStream | null = null
   let workerLogStream: WriteStream | null = null
   let frontendLogStream: WriteStream | null = null
+  let secondaryFrontendLogStream: WriteStream | null = null
   let stopPromise: Promise<void> | null = null
   let databaseDropped = false
   let syncCleanupRunning = false
@@ -796,8 +823,10 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       // B2-a：先向建库子进程组发 SIGTERM 等待其走完 CREATE+COMMENT 安全清理边界，超时再升级 SIGKILL
       tryStopSync(createDbPgid, PROCESS_STOP_TIMEOUT_MS)
       // B2-b & B4：按负进程组 ID（-pgid）终止并校验 Vite/worker/uvicorn 全部子孙进程返回 ESRCH
+      tryStopSync(secondaryFrontendPgid, 1_500)
       tryStopSync(frontendPgid, 1_500)
       tryStopSync(workerPgid, 1_500)
+      tryStopSync(secondaryBackendPgid, 1_500)
       tryStopSync(backendPgid, 1_500)
       if (!databaseDropped) {
         const dropRes = spawnSync(
@@ -887,12 +916,22 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         errors.push(error instanceof Error ? error : new Error(String(error)))
       }
       try {
+        await stopProcessGroup(secondaryFrontendPgid, PROCESS_STOP_TIMEOUT_MS, processOps)
+      } catch (error) {
+        errors.push(error instanceof Error ? error : new Error(String(error)))
+      }
+      try {
         await stopProcessGroup(frontendPgid, PROCESS_STOP_TIMEOUT_MS, processOps)
       } catch (error) {
         errors.push(error instanceof Error ? error : new Error(String(error)))
       }
       try {
         await stopProcessGroup(workerPgid, PROCESS_STOP_TIMEOUT_MS, processOps)
+      } catch (error) {
+        errors.push(error instanceof Error ? error : new Error(String(error)))
+      }
+      try {
+        await stopProcessGroup(secondaryBackendPgid, PROCESS_STOP_TIMEOUT_MS, processOps)
       } catch (error) {
         errors.push(error instanceof Error ? error : new Error(String(error)))
       }
@@ -917,8 +956,10 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
 
       if (
         !checkGroupAlive(createDbPgid) &&
+        !checkGroupAlive(secondaryFrontendPgid) &&
         !checkGroupAlive(frontendPgid) &&
         !checkGroupAlive(workerPgid) &&
+        !checkGroupAlive(secondaryBackendPgid) &&
         !checkGroupAlive(backendPgid) &&
         [...activeHelpers.keys()].every((pgid) => !checkGroupAlive(pgid)) &&
         databaseDropped
@@ -926,8 +967,10 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         detachCleanupHooks()
       }
 
+      secondaryFrontendLogStream?.end()
       frontendLogStream?.end()
       workerLogStream?.end()
+      secondaryBackendLogStream?.end()
       backendLogStream?.end()
       harnessLogStream.end()
 
@@ -1032,6 +1075,84 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       timeoutMs: SERVER_STARTUP_TIMEOUT_MS,
     })
 
+    let secondaryBackendURL: string | null = null
+    let secondaryBaseURL: string | null = null
+
+    if (startSecondaryBackend && secondaryBackendLogPath !== null && secondaryFrontendLogPath !== null) {
+      const secondaryBackendPort = await allocateFreePort('127.0.0.1')
+      const secondaryFrontendPort = await allocateFreePort('localhost')
+      secondaryBackendURL = `http://127.0.0.1:${String(secondaryBackendPort)}`
+      secondaryBaseURL = `http://localhost:${String(secondaryFrontendPort)}`
+
+      writeHarnessLog(`启动第二个真实 uvicorn 后端实例（共享同一平台库）：${secondaryBackendURL}`)
+      secondaryBackendLogStream = createWriteStream(secondaryBackendLogPath, { flags: 'a' })
+      const secondaryBackendProcess = spawn(
+        'uv',
+        [
+          'run',
+          '--directory',
+          BACKEND_DIR,
+          'uvicorn',
+          'app.main:app',
+          '--host',
+          '127.0.0.1',
+          '--port',
+          String(secondaryBackendPort),
+        ],
+        {
+          cwd: REPO_ROOT,
+          env: backendEnv,
+          detached: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      )
+      secondaryBackendPgid = secondaryBackendProcess.pid ?? null
+      attachProcessLogs(secondaryBackendProcess, secondaryBackendLogStream)
+
+      await waitForHealthEndpoint({
+        label: '第二真实 uvicorn 后端实例',
+        url: `${secondaryBackendURL}/api/v1/health`,
+        child: secondaryBackendProcess,
+        logPath: secondaryBackendLogPath,
+        timeoutMs: SERVER_STARTUP_TIMEOUT_MS,
+      })
+
+      writeHarnessLog(`启动第二个前端 Vite 同源代理服务：${secondaryBaseURL} -> ${secondaryBackendURL}`)
+      secondaryFrontendLogStream = createWriteStream(secondaryFrontendLogPath, { flags: 'a' })
+      const secondaryFrontendProcess = spawn(
+        'pnpm',
+        [
+          'exec',
+          'vite',
+          '--host',
+          'localhost',
+          '--port',
+          String(secondaryFrontendPort),
+          '--strictPort',
+          '--bypass-lock',
+        ],
+        {
+          cwd: FRONTEND_DIR,
+          env: {
+            ...process.env,
+            VITE_API_PROXY_TARGET: secondaryBackendURL,
+          },
+          detached: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      )
+      secondaryFrontendPgid = secondaryFrontendProcess.pid ?? null
+      attachProcessLogs(secondaryFrontendProcess, secondaryFrontendLogStream)
+
+      await waitForHealthEndpoint({
+        label: '第二前端 Vite 同源代理服务',
+        url: `${secondaryBaseURL}/api/v1/health`,
+        child: secondaryFrontendProcess,
+        logPath: secondaryFrontendLogPath,
+        timeoutMs: SERVER_STARTUP_TIMEOUT_MS,
+      })
+    }
+
     if (startWorker && workerLogPath !== null) {
       writeHarnessLog('启动真实 Procrastinate worker 进程')
       workerLogStream = createWriteStream(workerLogPath, { flags: 'a' })
@@ -1080,27 +1201,41 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       timeoutMs: SERVER_STARTUP_TIMEOUT_MS,
     })
 
-    if (backendPgid === null || frontendPgid === null || (startWorker && workerPgid === null)) {
+    if (
+      backendPgid === null ||
+      frontendPgid === null ||
+      (startWorker && workerPgid === null) ||
+      (startSecondaryBackend && (secondaryBackendPgid === null || secondaryFrontendPgid === null))
+    ) {
       throw new Error('未能获取后端、worker 或前端子进程组 PGID')
     }
     const resolvedBackendPgid = backendPgid
+    const resolvedSecondaryBackendPgid = secondaryBackendPgid
     const resolvedFrontendPgid = frontendPgid
+    const resolvedSecondaryFrontendPgid = secondaryFrontendPgid
     const resolvedWorkerPgid = workerPgid
     writeHarnessLog(
       `全栈 E2E 环境就绪：baseURL=${baseURL} backendPgid=${String(resolvedBackendPgid)} ` +
+        `secondaryBaseURL=${String(secondaryBaseURL)} secondaryBackendPgid=${String(resolvedSecondaryBackendPgid)} ` +
         `workerPgid=${String(resolvedWorkerPgid)} frontendPgid=${String(resolvedFrontendPgid)}`,
     )
 
     return {
       baseURL,
       backendURL,
+      secondaryBaseURL,
+      secondaryBackendURL,
       databaseName,
       runId,
       backendPid: resolvedBackendPgid,
+      secondaryBackendPid: resolvedSecondaryBackendPgid,
       frontendPid: resolvedFrontendPgid,
+      secondaryFrontendPid: resolvedSecondaryFrontendPgid,
       workerPid: resolvedWorkerPgid,
       backendLogPath,
+      secondaryBackendLogPath,
       frontendLogPath,
+      secondaryFrontendLogPath,
       workerLogPath,
       harnessLogPath,
       async createPlatformAdmin(input) {
@@ -1293,6 +1428,44 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
           exists: parsed.exists,
           accountId: typeof parsed.account_id === 'string' ? parsed.account_id : null,
           status: typeof parsed.status === 'string' ? parsed.status : null,
+        }
+      },
+      async inspectPlatformSecret(input) {
+        const result = await runHelperCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'inspect-platform-secret',
+            '--database',
+            databaseName,
+            '--run-id',
+            runId,
+            '--key',
+            input.key,
+            '--forbidden-plaintext',
+            input.forbiddenPlaintext,
+          ],
+          { cwd: REPO_ROOT, env: dbEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`直连核验平台敏感配置密文失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+        const parsed = parseLastJsonLine(result.stdout, 'inspect-platform-secret')
+        return {
+          exists: Boolean(parsed.exists),
+          hasValueJson: Boolean(parsed.has_value_json),
+          hasCiphertext: Boolean(parsed.has_ciphertext),
+          ciphertextLen: Number(parsed.ciphertext_len ?? 0),
+          last4: typeof parsed.last4 === 'string' ? parsed.last4 : null,
+          plaintextInConfigRow: Boolean(parsed.plaintext_in_config_row),
+          auditEventCount: Number(parsed.audit_event_count ?? 0),
+          plaintextInAudit: Boolean(parsed.plaintext_in_audit),
         }
       },
       async installStep5FailureTrigger(tenantCode) {

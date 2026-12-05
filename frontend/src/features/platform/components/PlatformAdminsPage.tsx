@@ -1,7 +1,7 @@
 import { Alert, Button, CloseButton } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Users } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useStore } from 'zustand'
 
@@ -66,6 +66,13 @@ export function PlatformAdminsPage({
 
   const isHoldingSelfTempPassword = tempPasswordResult?.isSelfTarget === true
   const isQueryPaused = isSelfResetGuarded || isHoldingSelfTempPassword || isSessionEnding
+
+  useEffect(() => {
+    if (!isQueryPaused) {
+      return
+    }
+    return sessionManager.pauseAutoRefresh()
+  }, [isQueryPaused, sessionManager])
 
   const listQuery = useListPlatformAdmins(
     { page, page_size: pageSize },

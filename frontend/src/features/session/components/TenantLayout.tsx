@@ -1,6 +1,7 @@
 import { Alert, Button, Card, CloseButton } from '@heroui/react'
 import { useLocation, useRouter } from '@tanstack/react-router'
 import {
+  BookOpen,
   Building2,
   KeyRound,
   LayoutGrid,
@@ -9,6 +10,7 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  SlidersHorizontal,
   Sun,
   Users,
 } from 'lucide-react'
@@ -16,7 +18,9 @@ import { type MouseEvent, type ReactNode, useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { SessionMenuItem } from '@/api/generated/model'
+import { HeaderAccountMenu } from '@/features/session/components/HeaderAccountMenu'
 import { WorkspaceSwitcher } from '@/features/session/components/WorkspaceSwitcher'
+import { PageWatermark } from '@/features/settings'
 import { isStaleSessionResponseError } from '@/lib/api-client'
 import type { SessionManager } from '@/lib/session-manager'
 
@@ -28,6 +32,8 @@ const TENANT_ROUTE_PERMISSION_RULES: ReadonlyArray<{ prefix: string; permission:
   { prefix: '/system/departments', permission: 'org:department:read' },
   { prefix: '/system/users', permission: 'user:employee:read' },
   { prefix: '/system/roles', permission: 'role:role:read' },
+  { prefix: '/system/dictionaries', permission: 'dictionary:type:read' },
+  { prefix: '/system/settings', permission: 'setting:config:read' },
 ]
 
 export interface TenantLayoutProps {
@@ -64,6 +70,12 @@ function renderTenantMenuIcon(menuKey: string) {
   }
   if (menuKey.includes('role')) {
     return <KeyRound className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey.includes('dict')) {
+    return <BookOpen className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey.includes('setting')) {
+    return <SlidersHorizontal className="size-4 shrink-0" aria-hidden="true" />
   }
   return <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
 }
@@ -115,7 +127,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
   const employeeName = session?.employee?.display_name ?? session?.account.display_name ?? '成员'
   const departmentName = session?.employee?.primary_department.name ?? ''
   const workspaceInstanceKey = `${session?.tenant?.tenant_id ?? 'none'}:${String(session?.session_version ?? 0)}`
-  const isAuthorized = isTenantPathAuthorized(pathname, permissions)
+  const isAuthorized = session === null || isTenantPathAuthorized(pathname, permissions)
 
   const handleToggleTheme = () => {
     const nextTheme: BrandTheme = theme === BRAND_DARK ? BRAND_LIGHT : BRAND_DARK
@@ -149,6 +161,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
+      <PageWatermark sessionManager={sessionManager} />
       <header className="sticky top-0 z-20 flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-separator bg-surface px-4">
         <div className="flex min-w-0 items-center gap-3">
           <Button
@@ -210,23 +223,19 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
             )}
           </Button>
 
-          <div
-            className="flex items-center gap-2 rounded-md border border-separator bg-surface-secondary px-2.5 py-1"
-            data-testid="tenant-current-employee"
-          >
-            <span
-              aria-hidden="true"
-              className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-accent-soft text-xs font-semibold text-accent-soft-foreground"
-            >
-              {getAvatarLabel(employeeName)}
-            </span>
-            <div className="flex min-w-0 flex-col leading-tight">
-              <span className="max-w-32 truncate text-xs font-medium text-foreground">{employeeName}</span>
-              {departmentName ? (
-                <span className="max-w-32 truncate text-[11px] text-muted">{departmentName}</span>
-              ) : null}
-            </div>
-          </div>
+          <HeaderAccountMenu
+            displayName={employeeName}
+            subtitle={departmentName}
+            avatarLabel={getAvatarLabel(employeeName)}
+            testId="tenant-current-employee"
+            isLoggingOut={isLoggingOut}
+            onNavigateProfile={() => {
+              void router.navigate({ href: '/profile' })
+            }}
+            onLogout={() => {
+              void handleLogout()
+            }}
+          />
 
           <Button
             size="sm"

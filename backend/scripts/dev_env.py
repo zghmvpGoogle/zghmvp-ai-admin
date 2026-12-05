@@ -56,6 +56,7 @@ from app.auth.permissions import (
     PermissionScope,
     list_permission_codes,
 )
+from app.core.config_registry import SESSION_IDLE_TIMEOUT_SECONDS_KEY, WATERMARK_ENABLED_KEY
 from app.core.config_store import ConfigStore, set_default_config_store
 from app.core.errors import AppError
 from app.core.logging import configure_logging
@@ -77,6 +78,7 @@ from app.db.platform.tenants import (
     TenantProvisioningStep,
 )
 from app.db.tenant.departments import Department
+from app.db.tenant.dictionaries import DictionaryItemColor, DictionaryStatus, DictionaryType
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.rbac import (
     EmployeeDenyRule,
@@ -85,6 +87,11 @@ from app.db.tenant.rbac import (
     TenantDataScopeType,
     TenantDenyRuleType,
 )
+from app.modules.dictionaries.schemas import (
+    CreateDictionaryItemRequest,
+    CreateDictionaryTypeRequest,
+)
+from app.modules.dictionaries.service import create_dictionary_item, create_dictionary_type
 from app.modules.org.schemas import CreateDepartmentRequest
 from app.modules.org.service import create_department
 from app.modules.plans.schemas import CreatePlanRequest
@@ -98,6 +105,8 @@ from app.modules.roles.schemas import (
     RoleFieldPolicyItem,
 )
 from app.modules.roles.service import create_deny_rule, create_role, create_role_assignment
+from app.modules.settings.schemas import TenantSettingChangeInput, UpdateTenantSettingsRequest
+from app.modules.settings.service import get_tenant_settings, update_tenant_settings
 from app.modules.tenants.schemas import CreateTenantRequest, ExistingInitialAdminInput
 from app.modules.tenants.service import create_tenant_by_platform_admin
 from app.modules.users.schemas import (
@@ -310,6 +319,19 @@ class SeedGoldenSampleResult:
             + self.created_assignments
             + self.created_deny_rules
         ) > 0
+
+
+@dataclass(frozen=True)
+class SeedS4SampleResult:
+    """S4 数据字典与租户系统参数覆盖开发种子执行汇总（绝不写入任何敏感配置值）。"""
+
+    created_dict_types: int
+    created_dict_items: int
+    created_setting_overrides: int
+
+    @property
+    def any_created(self) -> bool:
+        return (self.created_dict_types + self.created_dict_items + self.created_setting_overrides) > 0
 
 
 @dataclass(frozen=True)
@@ -2426,6 +2448,202 @@ async def seed_golden_sample_data(
     )
 
 
+_ALPHA_DICT_SPECS: Final[
+    tuple[tuple[str, str, str, tuple[tuple[str, str, DictionaryItemColor, str | None], ...]], ...]
+] = (
+    (
+        "customer_level",
+        "客户等级",
+        "客户分级示例字典（开发种子）",
+        (
+            ("vip", "核心客户", DictionaryItemColor.ACCENT, "重点客户"),
+            ("standard", "标准客户", DictionaryItemColor.SUCCESS, "常规合作客户"),
+            ("prospect", "潜在客户", DictionaryItemColor.DEFAULT, "待跟进线索"),
+        ),
+    ),
+    (
+        "contract_type",
+        "合同类型",
+        "合同业务分类示例字典（开发种子）",
+        (
+            ("annual", "年度框架", DictionaryItemColor.ACCENT, "按年签约"),
+            ("project", "项目制", DictionaryItemColor.WARNING, "按项目里程碑结算"),
+            ("trial", "试用协议", DictionaryItemColor.DEFAULT, "短期试点合作"),
+        ),
+    ),
+)
+
+_ALPHA_IDLE_TIMEOUT_OVERRIDE: Final[int] = 14400
+
+
+async def seed_s4_sample_data(
+    platform_db_url: str,
+    *,
+    target_db: str,
+    marker: WorktreeOwnerMarker,
+    actor_account_id: UUID,
+    tenant_results: Sequence[SeedTenantResult],
+) -> SeedS4SampleResult:
+    """经服务层幂等扩充 S4 开发种子：alpha 2 个自定义字典与空闲超时覆盖，beta 水印覆盖（绝不写敏感配置）。"""
+    tenant_by_code = {item.code: item for item in tenant_results}
+    engine = create_platform_engine(platform_db_url)
+    session_factory = create_platform_session_factory(engine)
+    local_pool = TenantEnginePool()
+
+    raw_enc_key = os.environ.get("CONFIG_ENCRYPTION_KEY", "").strip() or generate_encryption_key()
+    config_store = ConfigStore(platform_engine=engine, secret_box=SecretBox(raw_enc_key), engine_pool=local_pool)
+    set_default_config_store(config_store)
+
+    created_dict_types = 0
+    created_dict_items = 0
+    created_setting_overrides = 0
+
+    try:
+        async with session_factory() as verify_session:
+            await _verify_async_target_connection_ownership(
+                verify_session,
+                expected_db=target_db,
+                expected_marker=marker,
+                action_label="创建 S4 数据字典与参数覆盖开发种子",
+            )
+            await config_store.load_platform_snapshot(session=verify_session)
+
+        alpha_item = tenant_by_code.get("alpha")
+        if alpha_item is not None and alpha_item.status == TenantLifecycleStatus.READY.value:
+            async with (
+                session_factory() as p_sess,
+                open_tenant_session(
+                    alpha_item.tenant_id,
+                    platform_session=p_sess,
+                    engine_pool=local_pool,
+                ) as t_sess,
+            ):
+                ctx_a = await build_cli_tenant_context(
+                    p_sess,
+                    t_sess,
+                    tenant_id=alpha_item.tenant_id,
+                    actor_account_id=actor_account_id,
+                )
+                existing_types = {
+                    row.code: (row.id, row.version)
+                    for row in (
+                        await t_sess.execute(select(DictionaryType.code, DictionaryType.id, DictionaryType.version))
+                    ).all()
+                }
+                await _reset_sessions(p_sess, t_sess)
+
+                for code, name, description, item_specs in _ALPHA_DICT_SPECS:
+                    if code not in existing_types:
+                        created_type = await create_dictionary_type(
+                            ctx_a,
+                            t_sess,
+                            CreateDictionaryTypeRequest(code=code, name=name, description=description),
+                        )
+                        await _reset_sessions(p_sess, t_sess)
+                        created_dict_types += 1
+                        type_id = created_type.type_id
+                        type_version = created_type.version
+                        for val, label, color, remark in item_specs:
+                            await create_dictionary_item(
+                                ctx_a,
+                                t_sess,
+                                type_id=type_id,
+                                payload=CreateDictionaryItemRequest(
+                                    value=val,
+                                    label=label,
+                                    color=color,
+                                    status=DictionaryStatus.ENABLED,
+                                    remark=remark,
+                                    type_version=type_version,
+                                ),
+                            )
+                            await _reset_sessions(p_sess, t_sess)
+                            type_version += 1
+                            created_dict_items += 1
+
+                alpha_settings = await get_tenant_settings(p_sess, t_sess, ctx_a)
+                await _reset_sessions(p_sess, t_sess)
+                idle_item = next(
+                    (it for it in alpha_settings.items if it.key == SESSION_IDLE_TIMEOUT_SECONDS_KEY),
+                    None,
+                )
+                if idle_item is not None and idle_item.override_value is None:
+                    platform_idle = idle_item.platform_value
+                    target_idle = (
+                        min(_ALPHA_IDLE_TIMEOUT_OVERRIDE, platform_idle)
+                        if isinstance(platform_idle, int) and not isinstance(platform_idle, bool)
+                        else _ALPHA_IDLE_TIMEOUT_OVERRIDE
+                    )
+                    await update_tenant_settings(
+                        p_sess,
+                        t_sess,
+                        ctx_a,
+                        payload=UpdateTenantSettingsRequest(
+                            expected_version=alpha_settings.config_version,
+                            changes=[
+                                TenantSettingChangeInput(
+                                    key=SESSION_IDLE_TIMEOUT_SECONDS_KEY,
+                                    action="set",
+                                    value=target_idle,
+                                )
+                            ],
+                        ),
+                    )
+                    await _reset_sessions(p_sess, t_sess)
+                    created_setting_overrides += 1
+
+        beta_item = tenant_by_code.get("beta")
+        if beta_item is not None and beta_item.status == TenantLifecycleStatus.READY.value:
+            async with (
+                session_factory() as p_sess,
+                open_tenant_session(
+                    beta_item.tenant_id,
+                    platform_session=p_sess,
+                    engine_pool=local_pool,
+                ) as t_sess,
+            ):
+                ctx_b = await build_cli_tenant_context(
+                    p_sess,
+                    t_sess,
+                    tenant_id=beta_item.tenant_id,
+                    actor_account_id=actor_account_id,
+                )
+                beta_settings = await get_tenant_settings(p_sess, t_sess, ctx_b)
+                await _reset_sessions(p_sess, t_sess)
+                wm_item = next(
+                    (it for it in beta_settings.items if it.key == WATERMARK_ENABLED_KEY),
+                    None,
+                )
+                if wm_item is not None and wm_item.override_value is None:
+                    await update_tenant_settings(
+                        p_sess,
+                        t_sess,
+                        ctx_b,
+                        payload=UpdateTenantSettingsRequest(
+                            expected_version=beta_settings.config_version,
+                            changes=[
+                                TenantSettingChangeInput(
+                                    key=WATERMARK_ENABLED_KEY,
+                                    action="set",
+                                    value=True,
+                                )
+                            ],
+                        ),
+                    )
+                    await _reset_sessions(p_sess, t_sess)
+                    created_setting_overrides += 1
+    finally:
+        await local_pool.dispose_all()
+        await dispose_all_tenant_engines()
+        await engine.dispose()
+
+    return SeedS4SampleResult(
+        created_dict_types=created_dict_types,
+        created_dict_items=created_dict_items,
+        created_setting_overrides=created_setting_overrides,
+    )
+
+
 def ensure_worktree_storage_dir(
     worktree_root: Path,
     *,
@@ -2620,6 +2838,25 @@ def _run_setup_pipeline(
             )
     else:
         stdout.write("跨部门权限黄金样表开发数据已存在，已跳过（保留现有账号与已改密码）。\n")
+
+    s4_result = asyncio.run(
+        seed_s4_sample_data(
+            config.platform_database_url.get_secret_value(),
+            target_db=config.target_database,
+            marker=marker,
+            actor_account_id=seed_result.account_id,
+            tenant_results=tenant_results,
+        )
+    )
+    if s4_result.any_created:
+        stdout.write(
+            "已初始化 S4 数据字典与租户系统参数覆盖开发数据："
+            f"新增字典类型 {s4_result.created_dict_types} 个、"
+            f"字典项 {s4_result.created_dict_items} 个、"
+            f"租户参数覆盖 {s4_result.created_setting_overrides} 项（未写入任何敏感配置）。\n"
+        )
+    else:
+        stdout.write("S4 数据字典与租户系统参数覆盖开发数据已存在，已跳过。\n")
 
 
 def main(
