@@ -9,7 +9,11 @@ from starlette.routing import Mount, Route
 
 from app.auth.guard import get_tenant_context
 from app.auth.routes import PERMISSION_KEY, ROUTE_CATEGORY_KEY, RouteCategory, validate_route_permission
-from app.core.deps import get_tenant_read_session, get_tenant_write_session
+from app.core.deps import (
+    get_tenant_cross_db_read_sessions,
+    get_tenant_read_session,
+    get_tenant_write_session,
+)
 from app.core.errors import is_fastapi_http_validation_error_schema, is_fastapi_validation_error_schema
 
 _VALID_CATEGORIES = frozenset(category.value for category in RouteCategory)
@@ -172,6 +176,7 @@ def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
         if category is not RouteCategory.TENANT:
             forbidden_tenant_deps = dep_calls & {
                 get_tenant_context,
+                get_tenant_cross_db_read_sessions,
                 get_tenant_read_session,
                 get_tenant_write_session,
             }

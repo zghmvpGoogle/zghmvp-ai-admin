@@ -18,6 +18,7 @@ def test_app_imports_follow_layering() -> None:
     assert import_violations(collect_imports(BACKEND_DIR / "app", "app")) == []
     assert collect_dispatch_facade_violations(BACKEND_DIR / "app", "app") == []
     assert collect_department_closure_violations(BACKEND_DIR / "app", "app") == []
+    assert collect_forbidden_table_string_violations(BACKEND_DIR / "app", "app") == []
 
 
 def test_scripts_imports_follow_layering() -> None:
@@ -534,3 +535,51 @@ def test_r8_department_closure_guard_catches_all_bypass_forms_and_respects_allow
     assert not any("app.auth.policy_loader" in item for item in violations)
     assert not any("app.modules.tenants.service" in item for item in violations)
     assert not any("app.modules.session.service" in item for item in violations)
+
+
+def test_r7_forbids_direct_policy_version_and_tenant_audit_orm_in_modules(tmp_path: Path) -> None:
+    """B7（C9）：R7 拦截业务模块直接导入、通配导入、模块属性或 getattr 引用 PolicyVersion / TenantAuditEvent。"""
+    app_root = _write_tree(
+        tmp_path,
+        {
+            "__init__.py": "",
+            "auth/__init__.py": "",
+            "auth/ok_loader.py": (
+                "from app.db.tenant.rbac import PolicyVersion\nfrom app.db.tenant.audit import TenantAuditEvent\n"
+            ),
+            "db/__init__.py": "",
+            "db/tenant/__init__.py": "",
+            "db/tenant/rbac.py": "class PolicyVersion:\n    pass\n",
+            "db/tenant/audit.py": "class TenantAuditEvent:\n    pass\n",
+            "modules/__init__.py": "",
+            "modules/users/__init__.py": "",
+            "modules/users/service.py": "from app.db.tenant.rbac import PolicyVersion\n",
+            "modules/org/__init__.py": "",
+            "modules/org/service.py": "from app.db.tenant.audit import TenantAuditEvent as AuditRow\n",
+            "modules/alpha/__init__.py": "",
+            "modules/alpha/service.py": (
+                'from app.db.tenant import rbac\nx = rbac.PolicyVersion\ny = getattr(rbac, "TenantAuditEvent")\n'
+            ),
+            "modules/star_rbac/__init__.py": "",
+            "modules/star_rbac/service.py": "from app.db.tenant.rbac import *\n",
+            "modules/import_audit/__init__.py": "",
+            "modules/import_audit/service.py": "import app.db.tenant.audit as t_audit\n",
+        },
+    )
+    violations = collect_forbidden_table_string_violations(app_root, "app")
+    assert any("[R7]" in v and "app.modules.users.service" in v and "PolicyVersion" in v for v in violations), (
+        violations
+    )
+    assert any("[R7]" in v and "app.modules.org.service" in v and "TenantAuditEvent" in v for v in violations), (
+        violations
+    )
+    assert any("[R7]" in v and "app.modules.alpha.service" in v and "PolicyVersion" in v for v in violations), (
+        violations
+    )
+    assert any("[R7]" in v and "app.modules.alpha.service" in v and "TenantAuditEvent" in v for v in violations), (
+        violations
+    )
+    assert any("[R7]" in v and "app.modules.star_rbac.service" in v for v in violations), violations
+    assert any("[R7]" in v and "app.modules.import_audit.service" in v for v in violations), violations
+    assert not any("app.auth.ok_loader" in v for v in violations), violations
+    assert not any("app.db.tenant." in v and not v.startswith("[R7] app.modules.") for v in violations), violations

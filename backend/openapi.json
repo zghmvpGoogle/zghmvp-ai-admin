@@ -5844,8 +5844,8 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 1000000.0,
-                "minimum": -1000000.0
+                "maximum": 2147483647.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -8623,8 +8623,8 @@
           },
           "sort_order": {
             "type": "integer",
-            "maximum": 1000000.0,
-            "minimum": -1000000.0,
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
             "title": "Sort Order",
             "description": "同级排序号"
           },

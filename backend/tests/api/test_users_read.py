@@ -25,7 +25,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import event, select, update
+from sqlalchemy import event, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -83,7 +83,7 @@ from tests.fixtures.permission_matrix_sample import (
 )
 from tests.support.pg import async_wait_for_lock_waiters
 
-_PHONE_REGEX = re.compile(r"\b1[3-9]\d{9}\b|13[89]\*{4}\d{4}")
+_PHONE_REGEX = re.compile(r"(?<![0-9A-Za-z])1[3-9]\d{9}(?![0-9A-Za-z])")
 _TOKEN_REGEX = re.compile(r"\bBearer\s+\S+|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 _PATH_REGEX = re.compile(r"(?:^|[\s\"'])/(?:Users|tmp|var|etc|app|opt|srv|home)/")
 
@@ -788,6 +788,7 @@ def test_inv8_filters_scope_intersection_single_sql_paging_validation_and_platfo
                         open_tenant_session(tid_a, platform_session=p_sess, engine_pool=pool) as t_sess,
                         t_sess.begin(),
                     ):
+                        await t_sess.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
                         grants = await load_tenant_grants(
                             t_sess,
                             tenant_id=tid_a,
@@ -1196,6 +1197,7 @@ def test_users_read_m5_export_filter_clause_and_missing_membership_fail_fast(pla
                         open_tenant_session(tid_a, platform_session=p_sess, engine_pool=pool) as t_sess,
                         t_sess.begin(),
                     ):
+                        await t_sess.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
                         zm_grants = await load_tenant_grants(
                             t_sess,
                             tenant_id=tid_a,
@@ -1281,6 +1283,7 @@ def test_users_read_m5_export_filter_clause_and_missing_membership_fail_fast(pla
                         open_tenant_session(tid_a, platform_session=p_sess, engine_pool=pool) as t_sess,
                         t_sess.begin(),
                     ):
+                        await t_sess.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
                         zm_grants = await load_tenant_grants(
                             t_sess,
                             tenant_id=tid_a,
@@ -1314,6 +1317,496 @@ def test_users_read_m5_export_filter_clause_and_missing_membership_fail_fast(pla
                     await eng.dispose()
 
             asyncio.run(_scenario())
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_b1_c1_snapshot_aligned_grants_prevent_cross_snapshot_r3_disclosure(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B1（C1）：王芳请求过 guard.py 后并发移出 sales_2 并调入财务 R3，租户快照对齐重算授权后绝不泄露 R3。"""
+    with temporary_platform_database(platform_admin_url) as (_p_db, p_url):
+
+        async def _scenario() -> None:
+            sample = await build_golden_sample(p_url)
+            tenant_a = sample.tenants["A"]
+            tid_a = tenant_a.tenant_id
+            sales_2_id = tenant_a.departments["sales_2"]
+            root_id = tenant_a.departments["root"]
+            r3_id = tenant_a.records["R3"]
+            wf_emp_id = sample.accounts["王芳"].employee_ids_by_tenant["A"]
+            used_tokens: list[str] = []
+            try:
+                app = create_app(settings=_make_settings(p_url), env_file=None)
+                async with (
+                    app.router.lifespan_context(app),
+                    httpx.AsyncClient(
+                        transport=httpx.ASGITransport(app=app),
+                        base_url="http://testserver",
+                    ) as client,
+                ):
+
+                    async def _async_login(username: str) -> str:
+                        r1 = await client.post(
+                            "/api/v1/session/login",
+                            json={"login": username, "password": GOLDEN_ACCOUNT_PASSWORD},
+                        )
+                        assert r1.status_code == 200
+                        r2 = await client.post(
+                            "/api/v1/session/tenant",
+                            headers=_auth(str(r1.json()["access_token"])),
+                            json={"tenant_id": str(tid_a)},
+                        )
+                        assert r2.status_code == 200
+                        tok = str(r2.json()["access_token"])
+                        used_tokens.append(tok)
+                        return tok
+
+                    tok_admin = await _async_login(tenant_a.initial_admin_username)
+                    tok_wf = await _async_login(sample.accounts["王芳"].username)
+
+                    # 热身缓存
+                    assert (
+                        await client.get("/api/v1/tenant/users/filter-options", headers=_auth(tok_wf))
+                    ).status_code == 200
+
+                    all_three_arrived = asyncio.Event()
+                    release_reads = asyncio.Event()
+                    arrived = 0
+                    orig_align = users_service.align_read_grants_to_snapshot
+
+                    async def _gated_align(ctx: TenantContext, tenant_session: AsyncSession) -> TenantContext:
+                        nonlocal arrived
+                        if ctx.employee_id == wf_emp_id:
+                            arrived += 1
+                            if arrived >= 3:
+                                all_three_arrived.set()
+                            await release_reads.wait()
+                        return await orig_align(ctx, tenant_session)
+
+                    monkeypatch.setattr(users_service, "align_read_grants_to_snapshot", _gated_align)
+
+                    t_list = asyncio.create_task(client.get("/api/v1/tenant/users/employees", headers=_auth(tok_wf)))
+                    t_detail = asyncio.create_task(
+                        client.get(f"/api/v1/tenant/users/employees/{r3_id}", headers=_auth(tok_wf))
+                    )
+                    t_opts = asyncio.create_task(
+                        client.get("/api/v1/tenant/users/filter-options", headers=_auth(tok_wf))
+                    )
+                    await asyncio.wait_for(all_three_arrived.wait(), timeout=5.0)
+
+                    # 并发将 sales_2 移出 east（挂在 root 下），再把财务部 R3 调入 sales_2
+                    r_move = await client.post(
+                        f"/api/v1/tenant/org/departments/{sales_2_id}/move",
+                        headers=_auth(tok_admin),
+                        json={"new_parent_id": str(root_id), "version": 1},
+                    )
+                    assert r_move.status_code == 200, r_move.text
+
+                    r_tr = await client.post(
+                        f"/api/v1/tenant/users/employees/{r3_id}/transfer",
+                        headers=_auth(tok_admin),
+                        json={"to_department_id": str(sales_2_id), "revoke_old_roles": False, "version": 1},
+                    )
+                    assert r_tr.status_code == 200, r_tr.text
+
+                    release_reads.set()
+                    res_list, res_detail, res_opts = await asyncio.gather(t_list, t_detail, t_opts)
+
+                    assert res_list.status_code == 200, res_list.text
+                    assert "R3" not in {it["employee_no"] for it in res_list.json()["items"]}
+                    assert "13800138003" not in res_list.text
+
+                    assert res_detail.status_code == 404, res_detail.text
+                    assert res_detail.json()["code"] == ErrorCode.NOT_FOUND
+
+                    assert res_opts.status_code == 200, res_opts.text
+
+                    def _collect_selectable(nodes: list[dict[str, object]]) -> set[str]:
+                        out: set[str] = set()
+                        for n in nodes:
+                            if n.get("selectable") is True:
+                                out.add(str(n["department_id"]))
+                            ch = n.get("children")
+                            if isinstance(ch, list):
+                                out |= _collect_selectable([c for c in ch if isinstance(c, dict)])
+                        return out
+
+                    assert str(sales_2_id) not in _collect_selectable(res_opts.json()["departments"])
+
+                    # 核对王芳未产生任何包含 R3 的 employee.sensitive_viewed 记录
+                    eng = create_platform_engine(p_url)
+                    fac = create_platform_session_factory(eng)
+                    pool = TenantEnginePool()
+                    try:
+                        async with (
+                            fac() as p_sess,
+                            open_tenant_session(tid_a, platform_session=p_sess, engine_pool=pool) as t_sess,
+                        ):
+                            wf_audits = (
+                                (
+                                    await t_sess.execute(
+                                        select(TenantAuditEvent).where(
+                                            TenantAuditEvent.action
+                                            == TenantAuditAction.EMPLOYEE_SENSITIVE_VIEWED.value,
+                                            TenantAuditEvent.actor_employee_id == wf_emp_id,
+                                        )
+                                    )
+                                )
+                                .scalars()
+                                .all()
+                            )
+                            for ev in wf_audits:
+                                assert str(r3_id) not in str(ev.detail.get("employee_ids", ""))
+                    finally:
+                        await pool.dispose_all()
+                        await eng.dispose()
+
+                await _scan_all_audits_for_sensitive_leaks(sample, extra_secret_tokens=used_tokens)
+            finally:
+                await dispose_all_tenant_engines()
+                await cleanup_golden_sample(sample)
+
+        asyncio.run(_scenario())
+
+
+def test_b1_c5_causal_t_then_p_snapshot_with_concurrent_create_and_rc_platform_guard(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B1（C5）：T -> P 因果快照序在并发 createEmployee 下稳定返回 200；已开启 RC 事务的 platform_session 立即被拒。"""
+    with temporary_platform_database(platform_admin_url) as (_p_db, p_url):
+
+        async def _scenario() -> None:
+            sample = await build_golden_sample(p_url)
+            tenant_a = sample.tenants["A"]
+            tid_a = tenant_a.tenant_id
+            sales_1_id = tenant_a.departments["sales_1"]
+            try:
+                app = create_app(settings=_make_settings(p_url), env_file=None)
+                async with (
+                    app.router.lifespan_context(app),
+                    httpx.AsyncClient(
+                        transport=httpx.ASGITransport(app=app),
+                        base_url="http://testserver",
+                    ) as client,
+                ):
+                    r1 = await client.post(
+                        "/api/v1/session/login",
+                        json={"login": tenant_a.initial_admin_username, "password": GOLDEN_ACCOUNT_PASSWORD},
+                    )
+                    assert r1.status_code == 200
+                    r2 = await client.post(
+                        "/api/v1/session/tenant",
+                        headers=_auth(str(r1.json()["access_token"])),
+                        json={"tenant_id": str(tid_a)},
+                    )
+                    assert r2.status_code == 200
+                    tok_admin = str(r2.json()["access_token"])
+
+                    t_snapshot_frozen = asyncio.Event()
+                    allow_p_snapshot = asyncio.Event()
+                    orig_hits = users_service._load_platform_filter_hits
+                    gated_once = False
+
+                    async def _gated_hits(
+                        platform_session: AsyncSession,
+                        *,
+                        tenant_id: UUID,
+                        query: ListEmployeesQuery,
+                    ) -> users_service.EmployeePlatformFilterHits:
+                        nonlocal gated_once
+                        if query.keyword == "new_c5_emp" and not gated_once:
+                            gated_once = True
+                            t_snapshot_frozen.set()
+                            await allow_p_snapshot.wait()
+                        return await orig_hits(platform_session, tenant_id=tenant_id, query=query)
+
+                    monkeypatch.setattr(users_service, "_load_platform_filter_hits", _gated_hits)
+
+                    list_task = asyncio.create_task(
+                        client.get(
+                            "/api/v1/tenant/users/employees",
+                            params={"keyword": "new_c5_emp"},
+                            headers=_auth(tok_admin),
+                        )
+                    )
+                    await asyncio.wait_for(t_snapshot_frozen.wait(), timeout=5.0)
+
+                    r_create = await client.post(
+                        "/api/v1/tenant/users/employees",
+                        headers=_auth(tok_admin),
+                        json={
+                            "account": {
+                                "mode": "new",
+                                "username": "new_c5_emp",
+                                "display_name": "并发新建员工C5",
+                                "email": "new_c5_emp@example.com",
+                            },
+                            "employee_no": "NEW_C5_01",
+                            "display_name": "并发新建员工C5",
+                            "primary_department_id": str(sales_1_id),
+                            "part_time_department_ids": [],
+                        },
+                    )
+                    assert r_create.status_code == 201, r_create.text
+
+                    allow_p_snapshot.set()
+                    r_list = await list_task
+                    assert r_list.status_code == 200, r_list.text
+                    assert r_list.json()["items"] == []
+                    assert r_list.json()["total"] == 0
+
+                    # 新一轮请求读取新快照可正常看到该新建员工
+                    r_after = await client.get(
+                        "/api/v1/tenant/users/employees",
+                        params={"keyword": "new_c5_emp"},
+                        headers=_auth(tok_admin),
+                    )
+                    assert r_after.status_code == 200, r_after.text
+                    assert r_after.json()["total"] == 1
+
+                # 直接向 fetch_employee_page 传入已处于 READ COMMITTED 的 platform_session -> 立即 Fail-Fast
+                eng = create_platform_engine(p_url)
+                fac = create_platform_session_factory(eng)
+                pool = TenantEnginePool()
+                try:
+                    zm_id = sample.accounts["张明"].employee_ids_by_tenant["A"]
+                    async with (
+                        fac() as p_boot,
+                        open_tenant_session(tid_a, platform_session=p_boot, engine_pool=pool) as t_sess,
+                        t_sess.begin(),
+                    ):
+                        await t_sess.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+                        grants = await load_tenant_grants(
+                            t_sess,
+                            tenant_id=tid_a,
+                            employee_id=zm_id,
+                            plan_permissions=frozenset({USER_EMPLOYEE_READ}),
+                            fresh=True,
+                        )
+                        ctx = TenantContext(
+                            tenant_id=tid_a,
+                            tenant_code=tenant_a.code,
+                            tenant_name=tenant_a.name,
+                            account_id=sample.accounts["张明"].account_id,
+                            employee_id=zm_id,
+                            session_id=uuid4(),
+                            session_version=1,
+                            plan_permissions=frozenset({USER_EMPLOYEE_READ}),
+                            request_id="req-c5-rc-check",
+                            grants=grants,
+                        )
+                        async with fac() as p_rc:
+                            await p_rc.execute(text("SELECT 1"))
+                            assert p_rc.in_transaction()
+                            with pytest.raises(RuntimeError, match="REPEATABLE READ, READ ONLY"):
+                                await users_service.fetch_employee_page(
+                                    ctx,
+                                    t_sess,
+                                    p_rc,
+                                    ListEmployeesQuery(),
+                                )
+                        await t_sess.rollback()
+                finally:
+                    await pool.dispose_all()
+                    await eng.dispose()
+            finally:
+                await dispose_all_tenant_engines()
+                await cleanup_golden_sample(sample)
+
+        asyncio.run(_scenario())
+
+
+def test_b6_c8_any_uuid_array_65536_ids_and_huge_page_offset(platform_admin_url: str) -> None:
+    """B6（C8）：65,536 个账号 UUID 经单数组参数 ANY(uuid[]) 在 PG 18 正常执行，且超大页码越界不触发 BIGINT 溢出。"""
+    from sqlalchemy.dialects import postgresql
+
+    with temporary_platform_database(platform_admin_url) as (_p_db, p_url):
+        sample = asyncio.run(build_golden_sample(p_url))
+        try:
+            tenant_a = sample.tenants["A"]
+            tid_a = tenant_a.tenant_id
+            r1_emp_id = tenant_a.records["R1"]
+
+            async def _check_65536_array() -> None:
+                eng = create_platform_engine(p_url)
+                fac = create_platform_session_factory(eng)
+                pool = TenantEnginePool()
+                try:
+                    zm_id = sample.accounts["张明"].employee_ids_by_tenant["A"]
+                    async with (
+                        fac() as p_sess,
+                        open_tenant_session(tid_a, platform_session=p_sess, engine_pool=pool) as t_sess,
+                        t_sess.begin(),
+                    ):
+                        await t_sess.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+                        r1_acc_id = (
+                            await t_sess.execute(select(Employee.account_id).where(Employee.id == r1_emp_id))
+                        ).scalar_one()
+                        assert r1_acc_id is not None
+
+                        grants = await load_tenant_grants(
+                            t_sess,
+                            tenant_id=tid_a,
+                            employee_id=zm_id,
+                            plan_permissions=frozenset({USER_EMPLOYEE_READ}),
+                            fresh=True,
+                        )
+                        ctx = TenantContext(
+                            tenant_id=tid_a,
+                            tenant_code=tenant_a.code,
+                            tenant_name=tenant_a.name,
+                            account_id=sample.accounts["张明"].account_id,
+                            employee_id=zm_id,
+                            session_id=uuid4(),
+                            session_version=1,
+                            plan_permissions=frozenset({USER_EMPLOYEE_READ}),
+                            request_id="req-b6-65536",
+                            grants=grants,
+                        )
+                        huge_ids = frozenset({r1_acc_id, *(uuid4() for _ in range(65_535))})
+                        assert len(huge_ids) == 65_536
+
+                        clause = users_service.build_employee_filter_clause(
+                            ctx,
+                            ListEmployeesQuery(member_status=TenantMembershipStatus.ACTIVE),
+                            platform_hits=users_service.EmployeePlatformFilterHits(status_account_ids=huge_ids),
+                        )
+                        stmt = select(Employee.employee_no).where(clause)
+                        compiled = stmt.compile(dialect=postgresql.dialect())
+                        assert "ANY (" in str(compiled) or "ANY(" in str(compiled)
+                        assert len(compiled.params) <= 6
+
+                        matched_nos = list((await t_sess.execute(stmt)).scalars().all())
+                        assert matched_nos == ["R1"]
+                        await t_sess.rollback()
+                finally:
+                    await pool.dispose_all()
+                    await eng.dispose()
+
+            asyncio.run(_check_65536_array())
+
+            app = create_app(settings=_make_settings(p_url), env_file=None)
+            with TestClient(app) as client:
+                tok_zm = _login_tenant(
+                    client,
+                    username=sample.accounts["张明"].username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tid_a,
+                )
+                r_huge_page = client.get(
+                    "/api/v1/tenant/users/employees",
+                    params={"page": "100000000000000000000", "page_size": "20"},
+                    headers=_auth(tok_zm),
+                )
+                assert r_huge_page.status_code == 200, r_huge_page.text
+                body = r_huge_page.json()
+                assert body["items"] == []
+                assert body["total"] > 0
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_b8_c11_inv10_deferred_commit_trigger_blocks_plaintext_phone_on_commit_failure(
+    platform_admin_url: str,
+) -> None:
+    """B8（C11 / INV-10）：延迟约束触发器在 COMMIT 阶段抛错时，列表与详情返回 500 且绝不泄露明文手机号。"""
+    with temporary_platform_database(platform_admin_url) as (_p_db, p_url):
+        sample = asyncio.run(build_golden_sample(p_url))
+        try:
+            tenant_a = sample.tenants["A"]
+            tid_a = tenant_a.tenant_id
+            r1_id = tenant_a.records["R1"]
+
+            async def _install_deferred_trigger() -> None:
+                eng = create_platform_engine(p_url)
+                fac = create_platform_session_factory(eng)
+                pool = TenantEnginePool()
+                try:
+                    async with (
+                        fac() as p_sess,
+                        open_tenant_session(tid_a, platform_session=p_sess, engine_pool=pool) as t_sess,
+                        t_sess.begin(),
+                    ):
+                        await t_sess.execute(
+                            text(
+                                """
+                                CREATE OR REPLACE FUNCTION fn_fail_sens_audit_at_commit()
+                                RETURNS trigger LANGUAGE plpgsql AS $$
+                                BEGIN
+                                    IF NEW.action = 'employee.sensitive_viewed' THEN
+                                        RAISE EXCEPTION 'simulated_deferred_commit_failure_after_flush';
+                                    END IF;
+                                    RETURN NEW;
+                                END;
+                                $$
+                                """
+                            )
+                        )
+                        await t_sess.execute(
+                            text(
+                                """
+                                CREATE CONSTRAINT TRIGGER trg_fail_sens_audit_at_commit
+                                AFTER INSERT ON tenant_audit_events
+                                DEFERRABLE INITIALLY DEFERRED
+                                FOR EACH ROW EXECUTE FUNCTION fn_fail_sens_audit_at_commit()
+                                """
+                            )
+                        )
+                finally:
+                    await pool.dispose_all()
+                    await eng.dispose()
+
+            asyncio.run(_install_deferred_trigger())
+
+            app = create_app(settings=_make_settings(p_url), env_file=None)
+            with TestClient(app, raise_server_exceptions=False) as client:
+                tok_admin = _login_tenant(
+                    client,
+                    username=tenant_a.initial_admin_username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tid_a,
+                )
+                r_list_500 = client.get("/api/v1/tenant/users/employees", headers=_auth(tok_admin))
+                assert r_list_500.status_code == 500
+                assert "13800138001" not in r_list_500.text
+                assert "138****8001" not in r_list_500.text
+
+                r_detail_500 = client.get(f"/api/v1/tenant/users/employees/{r1_id}", headers=_auth(tok_admin))
+                assert r_detail_500.status_code == 500
+                assert "13800138001" not in r_detail_500.text
+                assert "138****8001" not in r_detail_500.text
+
+            async def _verify_zero_committed_audit() -> None:
+                eng = create_platform_engine(p_url)
+                fac = create_platform_session_factory(eng)
+                pool = TenantEnginePool()
+                try:
+                    async with (
+                        fac() as p_sess,
+                        open_tenant_session(tid_a, platform_session=p_sess, engine_pool=pool) as t_sess,
+                    ):
+                        rows = (
+                            (
+                                await t_sess.execute(
+                                    select(TenantAuditEvent).where(
+                                        TenantAuditEvent.action == TenantAuditAction.EMPLOYEE_SENSITIVE_VIEWED.value
+                                    )
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        assert rows == []
+                finally:
+                    await pool.dispose_all()
+                    await eng.dispose()
+
+            asyncio.run(_verify_zero_committed_audit())
         finally:
             asyncio.run(dispose_all_tenant_engines())
             asyncio.run(cleanup_golden_sample(sample))

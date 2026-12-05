@@ -2945,41 +2945,6 @@ async def count_active_memberships(
     return int(count)
 
 
-# 不注册为 AI 工具：供 users 模块在 K_tenant 之后按 Tenant FOR SHARE -> Plan FOR SHARE 锁定读取用户数上限。
-async def lock_tenant_plan_for_quota(
-    platform_session: AsyncSession,
-    *,
-    tenant_id: UUID,
-) -> int:
-    """按固定顺序对 Tenant 与绑定 Plan 加 FOR SHARE 锁并返回套餐用户数上限 max_users。"""
-    tenant = (
-        await platform_session.execute(
-            select(Tenant)
-            .where(Tenant.id == tenant_id)
-            .with_for_update(read=True)
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
-    if tenant is None:
-        raise AppError(
-            ErrorCode.TENANT_UNAVAILABLE,
-            "租户不存在或不可用",
-            detail={"reason": "not_found"},
-        )
-
-    plan = (
-        await platform_session.execute(
-            select(Plan)
-            .where(Plan.id == tenant.plan_id)
-            .with_for_update(read=True)
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
-    if plan is None:
-        raise RuntimeError(f"租户 {tenant_id} 绑定的功能套餐不存在：{tenant.plan_id}")
-    return int(plan.max_users)
-
-
 # 不注册为 AI 工具：供 users 模块在 K_tenant 互斥下以 FOR NO KEY UPDATE 锁定目标成员关系。
 async def lock_membership(
     platform_session: AsyncSession,
@@ -3081,7 +3046,6 @@ __all__ = [
     "list_tenants",
     "load_member_accounts",
     "lock_membership",
-    "lock_tenant_plan_for_quota",
     "retry_tenant_provisioning",
     "set_membership_status",
     "tenant_provisioning_lock_key",

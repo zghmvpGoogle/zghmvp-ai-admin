@@ -23,6 +23,7 @@ from app.auth.policy_version import is_policy_version_locked
 from app.core.errors import AppError, ErrorCode
 from app.db.platform.plans import Plan
 from app.db.platform.tenants import Tenant
+from app.db.tenant.rbac import PolicyVersion
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,6 +228,51 @@ async def refresh_tenant_grants(
     return replace(ctx, plan_permissions=live_plan_permissions, grants=fresh_grants)
 
 
+async def align_read_grants_to_snapshot(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+) -> TenantContext:
+    """在只读 REPEATABLE READ 租户事务中冻结快照并对齐 ctx.grants（版本一致直接复用，不一致同快照重算）。"""
+    if not tenant_session.in_transaction():
+        raise RuntimeError("只读授权快照对齐要求租户库已开启 REPEATABLE READ, READ ONLY 事务")
+
+    row = (
+        await tenant_session.execute(
+            select(
+                sa.func.current_setting("transaction_isolation"),
+                sa.func.current_setting("transaction_read_only"),
+                PolicyVersion.version,
+            ).where(PolicyVersion.id == 1)
+        )
+    ).one_or_none()
+    if row is None:
+        isolation, read_only = await inspect_tenant_tx_mode(tenant_session)
+        if read_only != "on" or isolation not in {"repeatable read", "serializable"}:
+            raise RuntimeError("只读授权快照对齐要求租户库事务为 REPEATABLE READ, READ ONLY")
+        raise RuntimeError("租户库策略版本行缺失")
+
+    isolation = str(row[0]).strip().lower()
+    read_only = str(row[1]).strip().lower()
+    if read_only != "on" or isolation not in {"repeatable read", "serializable"}:
+        raise RuntimeError("只读授权快照对齐要求租户库事务为 REPEATABLE READ, READ ONLY")
+
+    snap_version = int(row[2])
+    if snap_version == ctx.grants.policy_version:
+        return ctx
+
+    loaded = await load_raw_grants(
+        tenant_session,
+        employee_id=ctx.employee_id,
+        _verified_tx_mode=(isolation, read_only),
+    )
+    aligned_grants = TenantGrants(
+        raw=loaded.raw,
+        plan_permissions=ctx.plan_permissions,
+        policy_version=loaded.policy_version,
+    )
+    return replace(ctx, grants=aligned_grants)
+
+
 def has_permission_anywhere(ctx: TenantContext, code: str) -> bool:
     """统一路由/页面级判定入口：主体在至少一个部门域（或存在未拒域的 @self）持有该权限码且在套餐内。"""
     return ctx.grants.has_permission_anywhere(code)
@@ -301,6 +347,7 @@ def apply_field_policy(
 __all__ = [
     "TenantContext",
     "TenantGrants",
+    "align_read_grants_to_snapshot",
     "allowed_domains",
     "apply_field_policy",
     "authorize_record",

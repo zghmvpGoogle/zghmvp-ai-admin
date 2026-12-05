@@ -49,8 +49,8 @@ export const GetDepartmentTreeDefaultResponse = zod.object({
 /**
  * @summary 新增子部门
  */
-export const createDepartmentBodySortOrderOneMin = -1000000;
-export const createDepartmentBodySortOrderOneMax = 1000000;
+export const createDepartmentBodySortOrderOneMin = 0;
+export const createDepartmentBodySortOrderOneMax = 2147483647;
 
 
 
@@ -113,8 +113,8 @@ export const UpdateDepartmentParams = zod.object({
   "department_id": zod.uuid()
 })
 
-export const updateDepartmentBodySortOrderMin = -1000000;
-export const updateDepartmentBodySortOrderMax = 1000000;
+export const updateDepartmentBodySortOrderMin = 0;
+export const updateDepartmentBodySortOrderMax = 2147483647;
 
 export const updateDepartmentBodyVersionMin = 1;
 

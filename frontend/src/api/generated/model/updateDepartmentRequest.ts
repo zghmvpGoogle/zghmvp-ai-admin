@@ -13,8 +13,8 @@ export interface UpdateDepartmentRequest {
   name: string;
   /**
      * 同级排序号
-     * @minimum -1000000
-     * @maximum 1000000
+     * @minimum 0
+     * @maximum 2147483647
      */
   sort_order: number;
   /** 钉钉部门 ID（预留外部唯一标识，传 null 表示清空） */

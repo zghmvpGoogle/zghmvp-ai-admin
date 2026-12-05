@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter
 
-from app.auth.guard import TenantContextDep
+from app.auth.guard import ClockDep, TenantContextDep
 from app.auth.permissions import (
     ORG_DEPARTMENT_CREATE,
     ORG_DEPARTMENT_DELETE,
@@ -13,7 +13,7 @@ from app.auth.permissions import (
 )
 from app.auth.policy_runtime import PolicyPublisherDep
 from app.auth.routes import RouteCategory, route_policy
-from app.core.deps import TenantReadSession, TenantWriteSession
+from app.core.deps import PlatformSessionDep, TenantReadSession, TenantWriteSession
 from app.core.errors import ErrorCode, ErrorResponse
 from app.core.openapi import contract_examples
 from app.modules.org import service
@@ -213,13 +213,17 @@ async def create_department(
     payload: CreateDepartmentRequest,
     ctx: TenantContextDep,
     tenant_session: TenantWriteSession,
+    platform_session: PlatformSessionDep,
     publisher: PolicyPublisherDep,
+    clock: ClockDep,
 ) -> DepartmentNode:
     return await service.create_department(
         ctx,
         tenant_session,
+        platform_session,
         publisher=publisher,
         payload=payload,
+        clock=clock,
     )
 
 
@@ -244,12 +248,16 @@ async def update_department(
     payload: UpdateDepartmentRequest,
     ctx: TenantContextDep,
     tenant_session: TenantWriteSession,
+    platform_session: PlatformSessionDep,
+    clock: ClockDep,
 ) -> DepartmentNode:
     return await service.update_department(
         ctx,
         tenant_session,
+        platform_session,
         department_id=department_id,
         payload=payload,
+        clock=clock,
     )
 
 
@@ -274,14 +282,18 @@ async def move_department(
     payload: MoveDepartmentRequest,
     ctx: TenantContextDep,
     tenant_session: TenantWriteSession,
+    platform_session: PlatformSessionDep,
     publisher: PolicyPublisherDep,
+    clock: ClockDep,
 ) -> DepartmentNode:
     return await service.move_department(
         ctx,
         tenant_session,
+        platform_session,
         publisher=publisher,
         department_id=department_id,
         payload=payload,
+        clock=clock,
     )
 
 
@@ -318,11 +330,15 @@ async def delete_department(
     department_id: UUID,
     ctx: TenantContextDep,
     tenant_session: TenantWriteSession,
+    platform_session: PlatformSessionDep,
     publisher: PolicyPublisherDep,
+    clock: ClockDep,
 ) -> None:
     await service.delete_department(
         ctx,
         tenant_session,
+        platform_session,
         publisher=publisher,
         department_id=department_id,
+        clock=clock,
     )

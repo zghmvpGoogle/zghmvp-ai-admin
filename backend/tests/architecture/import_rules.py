@@ -61,6 +61,13 @@ DEPARTMENT_CLOSURE_ALLOWLIST: Final[Mapping[str, str]] = MappingProxyType(
         ),
     }
 )
+_CONTROLLED_TENANT_ORM_SYMBOLS: Final[frozenset[str]] = frozenset({"PolicyVersion", "TenantAuditEvent"})
+_CONTROLLED_TENANT_ORM_RULE: Final[_TableLiteralRule] = _TableLiteralRule(
+    tokens=("tenant_audit_events", "policy_version"),
+    allowed_prefixes=("app.auth", "migrations"),
+    allowed_modules=frozenset({"app.db.tenant.audit", "app.db.tenant.rbac"}),
+    scope_label="app.auth、租户审计/策略模型定义与迁移目录",
+)
 _TABLE_LITERAL_RULES: tuple[_TableLiteralRule, ...] = (
     _TableLiteralRule(
         tokens=FORBIDDEN_QUEUE_TABLE_TOKENS,
@@ -68,12 +75,7 @@ _TABLE_LITERAL_RULES: tuple[_TableLiteralRule, ...] = (
         allowed_modules=frozenset({"app.db.platform.task_dispatches", "app.db.tenant.outbox"}),
         scope_label="app.tasks、队列模型定义与迁移目录",
     ),
-    _TableLiteralRule(
-        tokens=("tenant_audit_events", "policy_version"),
-        allowed_prefixes=("app.auth", "migrations"),
-        allowed_modules=frozenset({"app.db.tenant.audit", "app.db.tenant.rbac"}),
-        scope_label="app.auth、租户审计/策略模型定义与迁移目录",
-    ),
+    _CONTROLLED_TENANT_ORM_RULE,
     _TableLiteralRule(
         tokens=("export_snapshot_rows",),
         allowed_prefixes=("app.modules.exports", "migrations"),
@@ -614,15 +616,66 @@ def _is_allowed_for_rule(module: str, rule: _TableLiteralRule) -> bool:
 
 
 def collect_forbidden_table_string_violations(package_root: Path, package: str) -> list[str]:
-    """R7: 禁止在对应底座/领域与 ORM 模型、迁移目录之外出现受控表名字符串。"""
+    """R7: 禁止在对应底座/领域与 ORM 模型、迁移目录之外出现受控表名字符串或直接导入/引用受控租户 ORM 类。"""
     violations: list[str] = []
     for file_path in sorted(package_root.rglob("*.py")):
-        module_name, _is_pkg = _module_name_for_file(package_root, package, file_path)
+        module_name, is_pkg = _module_name_for_file(package_root, package, file_path)
         active_rules = [rule for rule in _TABLE_LITERAL_RULES if not _is_allowed_for_rule(module_name, rule)]
         if not active_rules:
             continue
         tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+        check_tenant_orm = _CONTROLLED_TENANT_ORM_RULE in active_rules
+        seen_orm_lines: set[tuple[int, str]] = set()
+
+        def _add_orm_violation(
+            lineno: int,
+            symbol_or_desc: str,
+            *,
+            _mod: str = module_name,
+            _seen: set[tuple[int, str]] = seen_orm_lines,
+        ) -> None:
+            key = (lineno, symbol_or_desc)
+            if key not in _seen:
+                _seen.add(key)
+                violations.append(
+                    f"[R7] {_mod}:{lineno} 禁止在 {_CONTROLLED_TENANT_ORM_RULE.scope_label} 之外"
+                    f"导入或引用受控租户 ORM 模型 {symbol_or_desc}"
+                )
+
         for node in ast.walk(tree):
+            if check_tenant_orm:
+                if isinstance(node, ast.ImportFrom):
+                    base = _resolve_from_base(module_name, is_pkg, node.level, node.module)
+                    for alias in node.names:
+                        if alias.name in _CONTROLLED_TENANT_ORM_SYMBOLS:
+                            _add_orm_violation(node.lineno, alias.name)
+                        elif alias.name == "*" and base in {
+                            "app.db.tenant.rbac",
+                            "app.db.tenant.audit",
+                            "app.db.tenant",
+                        }:
+                            _add_orm_violation(node.lineno, f"{base}.*")
+                        elif base == "app.db.tenant" and alias.name == "audit":
+                            _add_orm_violation(node.lineno, "app.db.tenant.audit")
+                elif isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name == "app.db.tenant.audit" or alias.name.startswith("app.db.tenant.audit."):
+                            _add_orm_violation(node.lineno, alias.name)
+                elif isinstance(node, ast.Name) and node.id in _CONTROLLED_TENANT_ORM_SYMBOLS:
+                    _add_orm_violation(node.lineno, node.id)
+                elif isinstance(node, ast.Attribute) and node.attr in _CONTROLLED_TENANT_ORM_SYMBOLS:
+                    _add_orm_violation(node.lineno, node.attr)
+                elif (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "getattr"
+                    and len(node.args) >= 2
+                    and isinstance(node.args[1], ast.Constant)
+                    and isinstance(node.args[1].value, str)
+                    and node.args[1].value in _CONTROLLED_TENANT_ORM_SYMBOLS
+                ):
+                    _add_orm_violation(node.lineno, node.args[1].value)
+
             if not isinstance(node, ast.Constant):
                 continue
             if isinstance(node.value, str):

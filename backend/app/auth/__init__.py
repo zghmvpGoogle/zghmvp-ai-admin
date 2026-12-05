@@ -6,6 +6,7 @@
 from app.auth.authorization import (
     TenantContext,
     TenantGrants,
+    align_read_grants_to_snapshot,
     allowed_domains,
     apply_field_policy,
     authorize_record,
@@ -47,6 +48,7 @@ from app.auth.tenant_admins import (
 )
 from app.auth.tenant_audit import (
     TENANT_AUDIT_DETAIL_WHITELIST,
+    SensitiveViewedSource,
     TenantAuditAction,
     TenantAuditDetailValidationError,
     write_tenant_audit,
@@ -65,10 +67,12 @@ __all__ = [
     "GrantsCacheStats",
     "PermissionCatalogSyncResult",
     "PolicyChangePublisher",
+    "SensitiveViewedSource",
     "TenantAuditAction",
     "TenantAuditDetailValidationError",
     "TenantContext",
     "TenantGrants",
+    "align_read_grants_to_snapshot",
     "allowed_domains",
     "apply_field_policy",
     "assign_initial_tenant_admin",

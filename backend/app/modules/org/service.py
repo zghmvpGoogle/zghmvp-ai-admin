@@ -2,36 +2,35 @@
 # R8 白名单范围说明：app.modules.org.service 列入 DEPARTMENT_CLOSURE_ALLOWLIST，仅用于在部门树
 #   新增 / 移动 / 删除时维护部门闭包表，并向 users 模块提供子树编号展开与可选部门森林祖先补全，
 #   绝不在此做业务数据范围过滤（数据范围过滤统一调用 app.auth 的 scope_filter / scope_filter_all）。
-# 租户写事务固定锁序：SET LOCAL lock_timeout = '5s' -> lock_policy_version FIRST ->
-#   refresh_tenant_grants -> Department FOR NO KEY UPDATE ORDER BY id ASC（叶子部门删除在同一策略版本
-#   行锁互斥下复核六类引用计数全为 0 后，先删闭包行再执行全模块唯一的 delete(Department)）。
+# 租户写事务固定锁序：enter_tenant_write_guard（平台库 SET LOCAL lock_timeout = '5s' + Tenant FOR SHARE ->
+#   租户库 SET LOCAL lock_timeout = '5s' + lock_policy_version + 实时复核会话/成员/租户/员工与授权）->
+#   Department FOR KEY SHARE ORDER BY id ASC（叶子部门删除在同一策略版本行锁互斥下复核六类引用计数全为 0 后，
+#   先删闭包行再执行全模块唯一的 delete(Department)；提交时先提交租户库再释放平台库 Tenant FOR SHARE）。
 """租户组织部门树服务层：完整树读取、新增/编辑/移动闭包重算/删除引用守卫及跨模块辅助查询。"""
 
+import contextlib
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Final, NoReturn
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from psycopg import errors as psycopg_errors
 from pydantic import JsonValue
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.auth import (
-    TENANT_ADMIN_GUARD_LOCK_TIMEOUT,
     PolicyChangePublisher,
     TenantAuditAction,
     TenantContext,
     authorize_record,
     bump_policy_version,
-    lock_policy_version,
-    refresh_tenant_grants,
     write_tenant_audit,
 )
+from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
 from app.auth.permissions import (
     ORG_DEPARTMENT_CREATE,
     ORG_DEPARTMENT_DELETE,
@@ -43,6 +42,8 @@ from app.db.tenant.departments import Department, DepartmentClosure
 from app.db.tenant.employees import Employee, EmployeeDepartment, EmployeeType
 from app.db.tenant.rbac import EmployeeDenyRule, EmployeeRoleAssignment, RoleScopeDepartment
 from app.modules.org.schemas import (
+    MAX_DEPARTMENT_TREE_DEPTH,
+    SORT_ORDER_MAX,
     CreateDepartmentRequest,
     DepartmentNode,
     DepartmentReferences,
@@ -151,12 +152,15 @@ def assemble_department_tree(
     departments: Sequence[DepartmentSnapshot],
     employee_counts: Mapping[UUID, int],
 ) -> DepartmentTreeNode:
-    """将扁平部门快照集合按 (sort_order, name, id) 组装为单根递归部门树；根缺失或悬挂节点时 Fail-Fast。"""
+    """将扁平部门快照集合按 (sort_order, name, id) 迭代组装为单根部门树；根缺失或悬挂/成环节点时 Fail-Fast。"""
     roots = [item for item in departments if item.parent_id is None]
     if len(roots) != 1:
         raise RuntimeError(f"租户部门树根部门数量异常（预期 1 个，实际 {len(roots)} 个）")
 
     by_id = {item.id: item for item in departments}
+    if len(by_id) != len(departments):
+        raise RuntimeError("部门树快照存在重复部门编号")
+
     children_by_parent: dict[UUID, list[DepartmentSnapshot]] = {}
     for item in departments:
         if item.parent_id is not None:
@@ -167,38 +171,48 @@ def assemble_department_tree(
     for sibling_list in children_by_parent.values():
         sibling_list.sort(key=_sort_key)
 
-    visited: set[UUID] = set()
+    order: list[DepartmentSnapshot] = [roots[0]]
+    visited: set[UUID] = {roots[0].id}
+    idx = 0
+    while idx < len(order):
+        curr = order[idx]
+        idx += 1
+        for child in children_by_parent.get(curr.id, ()):
+            if child.id in visited:
+                raise RuntimeError(f"部门树检测到非法环引用：{child.id}")
+            visited.add(child.id)
+            order.append(child)
 
-    def _build(node: DepartmentSnapshot) -> DepartmentTreeNode:
-        if node.id in visited:
-            raise RuntimeError(f"部门树检测到非法环引用：{node.id}")
-        visited.add(node.id)
-        return DepartmentTreeNode(
+    if len(visited) != len(departments):
+        raise RuntimeError("部门树存在未挂载到根部门的孤立或成环节点")
+
+    built_by_id: dict[UUID, DepartmentTreeNode] = {}
+    for node in reversed(order):
+        built_by_id[node.id] = DepartmentTreeNode(
             department_id=node.id,
             name=node.name,
             sort_order=node.sort_order,
             dingtalk_dept_id=node.dingtalk_dept_id,
             employee_count=employee_counts.get(node.id, 0),
             version=node.version,
-            children=[_build(child) for child in children_by_parent.get(node.id, ())],
+            children=[built_by_id[child.id] for child in children_by_parent.get(node.id, ())],
         )
-
-    tree_root = _build(roots[0])
-    if len(visited) != len(departments):
-        raise RuntimeError("部门树存在未挂载到根部门的孤立或成环节点")
-    return tree_root
+    return built_by_id[roots[0].id]
 
 
 def assemble_selectable_department_forest(
     departments: Sequence[DepartmentSnapshot],
     selectable_ids: Collection[UUID],
 ) -> list[FilterDepartmentNode]:
-    """将已包含祖先路径的部门快照组装为可选部门森林，非可选祖先节点标记 selectable=False。"""
+    """将已包含祖先路径的部门快照迭代组装为可选部门森林，非可选祖先节点标记 selectable=False。"""
     if not departments:
         return []
 
     selectable_set = frozenset(selectable_ids)
     by_id = {item.id: item for item in departments}
+    if len(by_id) != len(departments):
+        raise RuntimeError("可选部门森林存在重复部门编号")
+
     top_nodes: list[DepartmentSnapshot] = []
     children_by_parent: dict[UUID, list[DepartmentSnapshot]] = {}
 
@@ -212,20 +226,36 @@ def assemble_selectable_department_forest(
     for sibling_list in children_by_parent.values():
         sibling_list.sort(key=_sort_key)
 
+    order: list[DepartmentSnapshot] = []
     visited: set[UUID] = set()
+    for root in top_nodes:
+        if root.id in visited:
+            raise RuntimeError(f"可选部门森林检测到非法环引用：{root.id}")
+        visited.add(root.id)
+        order.append(root)
 
-    def _build(node: DepartmentSnapshot) -> FilterDepartmentNode:
-        if node.id in visited:
-            raise RuntimeError(f"可选部门森林检测到非法环引用：{node.id}")
-        visited.add(node.id)
-        return FilterDepartmentNode(
+    idx = 0
+    while idx < len(order):
+        curr = order[idx]
+        idx += 1
+        for child in children_by_parent.get(curr.id, ()):
+            if child.id in visited:
+                raise RuntimeError(f"可选部门森林检测到非法环引用：{child.id}")
+            visited.add(child.id)
+            order.append(child)
+
+    if len(visited) != len(departments):
+        raise RuntimeError("可选部门森林检测到非法环引用")
+
+    built_by_id: dict[UUID, FilterDepartmentNode] = {}
+    for node in reversed(order):
+        built_by_id[node.id] = FilterDepartmentNode(
             department_id=node.id,
             name=node.name,
             selectable=node.id in selectable_set,
-            children=[_build(child) for child in children_by_parent.get(node.id, ())],
+            children=[built_by_id[child.id] for child in children_by_parent.get(node.id, ())],
         )
-
-    return [_build(root) for root in top_nodes]
+    return [built_by_id[root.id] for root in top_nodes]
 
 
 def _snapshot_from_orm(dept: Department) -> DepartmentSnapshot:
@@ -251,16 +281,6 @@ async def _count_primary_member_employees(tenant_session: AsyncSession, departme
     return int(count)
 
 
-async def _enter_org_write_critical_section(
-    ctx: TenantContext,
-    tenant_session: AsyncSession,
-) -> TenantContext:
-    """设置 5s 锁超时、锁定租户策略版本行并实时重算当前主体有效授权。"""
-    await tenant_session.execute(text(f"SET LOCAL lock_timeout = '{TENANT_ADMIN_GUARD_LOCK_TIMEOUT}'"))
-    await lock_policy_version(tenant_session)
-    return await refresh_tenant_grants(ctx, tenant_session)
-
-
 # 不注册为 AI 工具：签定表未开放组织读取/写入为 AI 工具（v1 仅开放受限员工列表筛选与记录摘要）。
 async def get_department_tree(tenant_session: AsyncSession) -> DepartmentTreeResponse:
     """读取当前租户完整部门树及各部门主部门正式成员人数（组织结构不按数据范围裁剪）。"""
@@ -284,123 +304,163 @@ async def get_department_tree(tenant_session: AsyncSession) -> DepartmentTreeRes
 async def create_department(
     ctx: TenantContext,
     tenant_session: AsyncSession,
+    platform_session: AsyncSession,
     *,
     publisher: PolicyChangePublisher,
     payload: CreateDepartmentRequest,
+    clock: UtcClock = utc_now,
 ) -> DepartmentNode:
     """在上级部门下新增子部门、维护部门闭包、递增策略版本并记录租户操作审计。"""
     try:
-        async with tenant_session.begin():
-            fresh_ctx = await _enter_org_write_critical_section(ctx, tenant_session)
-            parent = (
+        guard_res = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=ORG_DEPARTMENT_CREATE,
+            clock=clock,
+        )
+        fresh_ctx = guard_res.ctx
+        parent = (
+            await tenant_session.execute(
+                select(Department)
+                .where(Department.id == payload.parent_id)
+                .order_by(Department.id.asc())
+                .with_for_update(key_share=True)
+            )
+        ).scalar_one_or_none()
+        if parent is None:
+            raise AppError(ErrorCode.NOT_FOUND, _PARENT_NOT_FOUND_MESSAGE)
+
+        if not authorize_record(
+            fresh_ctx,
+            ORG_DEPARTMENT_CREATE,
+            domain_id=parent.id,
+            owner_employee_id=None,
+        ):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "无权在该上级部门下新增子部门")
+
+        clean_name = _normalize_department_name(payload.name)
+        clean_dingtalk = _normalize_dingtalk_dept_id(payload.dingtalk_dept_id)
+
+        parent_depth = int(
+            (
                 await tenant_session.execute(
-                    select(Department)
-                    .where(Department.id == payload.parent_id)
-                    .order_by(Department.id.asc())
-                    .with_for_update(key_share=True)
-                )
-            ).scalar_one_or_none()
-            if parent is None:
-                raise AppError(ErrorCode.NOT_FOUND, _PARENT_NOT_FOUND_MESSAGE)
-
-            if not authorize_record(
-                fresh_ctx,
-                ORG_DEPARTMENT_CREATE,
-                domain_id=parent.id,
-                owner_employee_id=None,
-            ):
-                raise AppError(ErrorCode.PERMISSION_DENIED, "无权在该上级部门下新增子部门")
-
-            clean_name = _normalize_department_name(payload.name)
-            clean_dingtalk = _normalize_dingtalk_dept_id(payload.dingtalk_dept_id)
-
-            dup_sibling = (
-                await tenant_session.execute(
-                    select(Department.id).where(
-                        Department.parent_id == parent.id,
-                        Department.name == clean_name,
+                    select(func.coalesce(func.max(DepartmentClosure.depth), 0)).where(
+                        DepartmentClosure.descendant_id == parent.id
                     )
                 )
+            ).scalar_one()
+        )
+        if parent_depth + 1 > MAX_DEPARTMENT_TREE_DEPTH:
+            _raise_validation_error(
+                ("body", "parent_id"),
+                "max_depth_exceeded",
+                "部门层级深度不能超过上限",
+            )
+
+        dup_sibling = (
+            await tenant_session.execute(
+                select(Department.id).where(
+                    Department.parent_id == parent.id,
+                    Department.name == clean_name,
+                )
+            )
+        ).scalar_one_or_none()
+        if dup_sibling is not None:
+            _raise_validation_error(("body", "name"), "duplicate_department_name", _DUPLICATE_NAME_MESSAGE)
+
+        if clean_dingtalk is not None:
+            dup_dingtalk = (
+                await tenant_session.execute(select(Department.id).where(Department.dingtalk_dept_id == clean_dingtalk))
             ).scalar_one_or_none()
-            if dup_sibling is not None:
-                _raise_validation_error(("body", "name"), "duplicate_department_name", _DUPLICATE_NAME_MESSAGE)
+            if dup_dingtalk is not None:
+                _raise_validation_error(
+                    ("body", "dingtalk_dept_id"),
+                    "duplicate_dingtalk_dept_id",
+                    _DUPLICATE_DINGTALK_MESSAGE,
+                )
 
-            if clean_dingtalk is not None:
-                dup_dingtalk = (
-                    await tenant_session.execute(
-                        select(Department.id).where(Department.dingtalk_dept_id == clean_dingtalk)
-                    )
-                ).scalar_one_or_none()
-                if dup_dingtalk is not None:
-                    _raise_validation_error(
-                        ("body", "dingtalk_dept_id"),
-                        "duplicate_dingtalk_dept_id",
-                        _DUPLICATE_DINGTALK_MESSAGE,
-                    )
-
-            if payload.sort_order is not None:
-                resolved_sort_order = payload.sort_order
-            else:
-                max_sort = (
+        if payload.sort_order is not None:
+            resolved_sort_order = payload.sort_order
+        else:
+            max_sort = int(
+                (
                     await tenant_session.execute(
                         select(func.coalesce(func.max(Department.sort_order), -1)).where(
                             Department.parent_id == parent.id
                         )
                     )
                 ).scalar_one()
-                resolved_sort_order = int(max_sort) + 1
-
-            new_dept = Department(
-                id=uuid4(),
-                parent_id=parent.id,
-                name=clean_name,
-                sort_order=resolved_sort_order,
-                dingtalk_dept_id=clean_dingtalk,
-                version=1,
             )
-            tenant_session.add(new_dept)
-            await tenant_session.flush()
-
-            ancestor_links = select(
-                DepartmentClosure.ancestor_id,
-                sa.literal(new_dept.id, type_=sa.Uuid(as_uuid=True)),
-                DepartmentClosure.depth + 1,
-            ).where(DepartmentClosure.descendant_id == parent.id)
-            self_link = select(
-                sa.literal(new_dept.id, type_=sa.Uuid(as_uuid=True)),
-                sa.literal(new_dept.id, type_=sa.Uuid(as_uuid=True)),
-                sa.literal(0, type_=sa.Integer),
-            )
-            await tenant_session.execute(
-                sa.insert(DepartmentClosure).from_select(
-                    ["ancestor_id", "descendant_id", "depth"],
-                    sa.union_all(ancestor_links, self_link),
+            if max_sort >= SORT_ORDER_MAX:
+                _raise_validation_error(
+                    ("body", "sort_order"),
+                    "sort_order_overflow",
+                    "同级部门排序号已达上限，请调整同级排序后重试",
                 )
-            )
+            resolved_sort_order = max_sort + 1
 
-            await bump_policy_version(tenant_session, tenant_id=fresh_ctx.tenant_id, publisher=publisher)
-            await write_tenant_audit(
-                tenant_session,
-                action=TenantAuditAction.DEPARTMENT_CREATED,
-                actor_type=TenantAuditActorType.ACCOUNT,
-                actor_account_id=fresh_ctx.account_id,
-                actor_employee_id=fresh_ctx.employee_id,
-                outcome=TenantAuditOutcome.ALLOWED,
-                target_type="department",
-                target_id=new_dept.id,
-                detail={
-                    "name": clean_name,
-                    "parent_id": str(parent.id),
-                    "parent_name": parent.name,
-                    "sort_order": resolved_sort_order,
-                    "has_dingtalk_dept_id": clean_dingtalk is not None,
-                },
+        new_dept = Department(
+            id=uuid4(),
+            parent_id=parent.id,
+            name=clean_name,
+            sort_order=resolved_sort_order,
+            dingtalk_dept_id=clean_dingtalk,
+            version=1,
+        )
+        tenant_session.add(new_dept)
+        await tenant_session.flush()
+
+        ancestor_links = select(
+            DepartmentClosure.ancestor_id,
+            sa.literal(new_dept.id, type_=sa.Uuid(as_uuid=True)),
+            DepartmentClosure.depth + 1,
+        ).where(DepartmentClosure.descendant_id == parent.id)
+        self_link = select(
+            sa.literal(new_dept.id, type_=sa.Uuid(as_uuid=True)),
+            sa.literal(new_dept.id, type_=sa.Uuid(as_uuid=True)),
+            sa.literal(0, type_=sa.Integer),
+        )
+        await tenant_session.execute(
+            sa.insert(DepartmentClosure).from_select(
+                ["ancestor_id", "descendant_id", "depth"],
+                sa.union_all(ancestor_links, self_link),
             )
-            return _to_department_node(new_dept, employee_count=0)
-    except IntegrityError as exc:
-        mapped = _map_department_integrity_error(exc, duplicate_name_loc=("body", "name"))
-        if mapped is not None:
-            raise mapped from exc
+        )
+
+        await bump_policy_version(tenant_session, tenant_id=fresh_ctx.tenant_id, publisher=publisher)
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.DEPARTMENT_CREATED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="department",
+            target_id=new_dept.id,
+            detail={
+                "name": clean_name,
+                "parent_id": str(parent.id),
+                "parent_name": parent.name,
+                "sort_order": resolved_sort_order,
+                "has_dingtalk_dept_id": clean_dingtalk is not None,
+            },
+        )
+        node = _to_department_node(new_dept, employee_count=0)
+        await tenant_session.commit()
+        await platform_session.rollback()
+        return node
+    except BaseException as exc:
+        if tenant_session.in_transaction():
+            with contextlib.suppress(Exception):
+                await tenant_session.rollback()
+        if platform_session.in_transaction():
+            with contextlib.suppress(Exception):
+                await platform_session.rollback()
+        if isinstance(exc, IntegrityError):
+            mapped = _map_department_integrity_error(exc, duplicate_name_loc=("body", "name"))
+            if mapped is not None:
+                raise mapped from exc
         raise
 
 
@@ -408,109 +468,130 @@ async def create_department(
 async def update_department(
     ctx: TenantContext,
     tenant_session: AsyncSession,
+    platform_session: AsyncSession,
     *,
     department_id: UUID,
     payload: UpdateDepartmentRequest,
+    clock: UtcClock = utc_now,
 ) -> DepartmentNode:
     """编辑部门名称、同级排序与钉钉部门 ID（不改变树结构故不递增策略版本；无变更时不升版本、不记审计）。"""
     try:
-        async with tenant_session.begin():
-            fresh_ctx = await _enter_org_write_critical_section(ctx, tenant_session)
-            dept = (
+        guard_res = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=ORG_DEPARTMENT_UPDATE,
+            clock=clock,
+        )
+        fresh_ctx = guard_res.ctx
+        dept = (
+            await tenant_session.execute(
+                select(Department)
+                .where(Department.id == department_id)
+                .order_by(Department.id.asc())
+                .with_for_update(key_share=True)
+            )
+        ).scalar_one_or_none()
+        if dept is None:
+            raise AppError(ErrorCode.NOT_FOUND, _DEPARTMENT_NOT_FOUND_MESSAGE)
+
+        if not authorize_record(
+            fresh_ctx,
+            ORG_DEPARTMENT_UPDATE,
+            domain_id=dept.id,
+            owner_employee_id=None,
+        ):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "无权编辑该部门")
+
+        if dept.version != payload.version:
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                _DEPARTMENT_CONFLICT_MESSAGE,
+                detail={"current_version": dept.version},
+            )
+
+        clean_name = _normalize_department_name(payload.name)
+        clean_dingtalk = _normalize_dingtalk_dept_id(payload.dingtalk_dept_id)
+
+        if dept.parent_id is not None and clean_name != dept.name:
+            dup_sibling = (
                 await tenant_session.execute(
-                    select(Department)
-                    .where(Department.id == department_id)
-                    .order_by(Department.id.asc())
-                    .with_for_update(key_share=True)
+                    select(Department.id).where(
+                        Department.parent_id == dept.parent_id,
+                        Department.name == clean_name,
+                        Department.id != dept.id,
+                    )
                 )
             ).scalar_one_or_none()
-            if dept is None:
-                raise AppError(ErrorCode.NOT_FOUND, _DEPARTMENT_NOT_FOUND_MESSAGE)
+            if dup_sibling is not None:
+                _raise_validation_error(("body", "name"), "duplicate_department_name", _DUPLICATE_NAME_MESSAGE)
 
-            if not authorize_record(
-                fresh_ctx,
-                ORG_DEPARTMENT_UPDATE,
-                domain_id=dept.id,
-                owner_employee_id=None,
-            ):
-                raise AppError(ErrorCode.PERMISSION_DENIED, "无权编辑该部门")
-
-            if dept.version != payload.version:
-                raise AppError(
-                    ErrorCode.OBJECT_VERSION_CONFLICT,
-                    _DEPARTMENT_CONFLICT_MESSAGE,
-                    detail={"current_version": dept.version},
+        if clean_dingtalk is not None and clean_dingtalk != dept.dingtalk_dept_id:
+            dup_dingtalk = (
+                await tenant_session.execute(
+                    select(Department.id).where(
+                        Department.dingtalk_dept_id == clean_dingtalk,
+                        Department.id != dept.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if dup_dingtalk is not None:
+                _raise_validation_error(
+                    ("body", "dingtalk_dept_id"),
+                    "duplicate_dingtalk_dept_id",
+                    _DUPLICATE_DINGTALK_MESSAGE,
                 )
 
-            clean_name = _normalize_department_name(payload.name)
-            clean_dingtalk = _normalize_dingtalk_dept_id(payload.dingtalk_dept_id)
+        employee_count = await _count_primary_member_employees(tenant_session, dept.id)
+        name_from = dept.name
+        sort_order_from = dept.sort_order
+        dingtalk_from = dept.dingtalk_dept_id
 
-            if dept.parent_id is not None and clean_name != dept.name:
-                dup_sibling = (
-                    await tenant_session.execute(
-                        select(Department.id).where(
-                            Department.parent_id == dept.parent_id,
-                            Department.name == clean_name,
-                            Department.id != dept.id,
-                        )
-                    )
-                ).scalar_one_or_none()
-                if dup_sibling is not None:
-                    _raise_validation_error(("body", "name"), "duplicate_department_name", _DUPLICATE_NAME_MESSAGE)
+        if clean_name == name_from and payload.sort_order == sort_order_from and clean_dingtalk == dingtalk_from:
+            node = _to_department_node(dept, employee_count=employee_count)
+            await tenant_session.rollback()
+            await platform_session.rollback()
+            return node
 
-            if clean_dingtalk is not None and clean_dingtalk != dept.dingtalk_dept_id:
-                dup_dingtalk = (
-                    await tenant_session.execute(
-                        select(Department.id).where(
-                            Department.dingtalk_dept_id == clean_dingtalk,
-                            Department.id != dept.id,
-                        )
-                    )
-                ).scalar_one_or_none()
-                if dup_dingtalk is not None:
-                    _raise_validation_error(
-                        ("body", "dingtalk_dept_id"),
-                        "duplicate_dingtalk_dept_id",
-                        _DUPLICATE_DINGTALK_MESSAGE,
-                    )
+        dept.name = clean_name
+        dept.sort_order = payload.sort_order
+        dept.dingtalk_dept_id = clean_dingtalk
+        dept.version = dept.version + 1
+        dept.updated_at = read_clock(clock)
+        await tenant_session.flush()
 
-            employee_count = await _count_primary_member_employees(tenant_session, dept.id)
-            name_from = dept.name
-            sort_order_from = dept.sort_order
-            dingtalk_from = dept.dingtalk_dept_id
-
-            if clean_name == name_from and payload.sort_order == sort_order_from and clean_dingtalk == dingtalk_from:
-                return _to_department_node(dept, employee_count=employee_count)
-
-            dept.name = clean_name
-            dept.sort_order = payload.sort_order
-            dept.dingtalk_dept_id = clean_dingtalk
-            dept.version = dept.version + 1
-            dept.updated_at = datetime.now(UTC)
-            await tenant_session.flush()
-
-            await write_tenant_audit(
-                tenant_session,
-                action=TenantAuditAction.DEPARTMENT_UPDATED,
-                actor_type=TenantAuditActorType.ACCOUNT,
-                actor_account_id=fresh_ctx.account_id,
-                actor_employee_id=fresh_ctx.employee_id,
-                outcome=TenantAuditOutcome.ALLOWED,
-                target_type="department",
-                target_id=dept.id,
-                detail={
-                    "name_from": name_from,
-                    "name_to": clean_name,
-                    "sort_order_from": sort_order_from,
-                    "sort_order_to": payload.sort_order,
-                    "dingtalk_dept_id_changed": dingtalk_from != clean_dingtalk,
-                },
-            )
-            return _to_department_node(dept, employee_count=employee_count)
-    except IntegrityError as exc:
-        mapped = _map_department_integrity_error(exc, duplicate_name_loc=("body", "name"))
-        if mapped is not None:
-            raise mapped from exc
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.DEPARTMENT_UPDATED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="department",
+            target_id=dept.id,
+            detail={
+                "name_from": name_from,
+                "name_to": clean_name,
+                "sort_order_from": sort_order_from,
+                "sort_order_to": payload.sort_order,
+                "dingtalk_dept_id_changed": dingtalk_from != clean_dingtalk,
+            },
+        )
+        node = _to_department_node(dept, employee_count=employee_count)
+        await tenant_session.commit()
+        await platform_session.rollback()
+        return node
+    except BaseException as exc:
+        if tenant_session.in_transaction():
+            with contextlib.suppress(Exception):
+                await tenant_session.rollback()
+        if platform_session.in_transaction():
+            with contextlib.suppress(Exception):
+                await platform_session.rollback()
+        if isinstance(exc, IntegrityError):
+            mapped = _map_department_integrity_error(exc, duplicate_name_loc=("body", "name"))
+            if mapped is not None:
+                raise mapped from exc
         raise
 
 
@@ -518,177 +599,221 @@ async def update_department(
 async def move_department(
     ctx: TenantContext,
     tenant_session: AsyncSession,
+    platform_session: AsyncSession,
     *,
     publisher: PolicyChangePublisher,
     department_id: UUID,
     payload: MoveDepartmentRequest,
+    clock: UtcClock = utc_now,
 ) -> DepartmentNode:
     """将非根部门移动到新上级部门下、重算子树祖先闭包、递增策略版本并记录审计。"""
     try:
-        async with tenant_session.begin():
-            fresh_ctx = await _enter_org_write_critical_section(ctx, tenant_session)
-            locked_rows = (
-                (
-                    await tenant_session.execute(
-                        select(Department)
-                        .where(Department.id.in_({department_id, payload.new_parent_id}))
-                        .order_by(Department.id.asc())
-                        .with_for_update(key_share=True)
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            locked_by_id = {row.id: row for row in locked_rows}
-
-            dept = locked_by_id.get(department_id)
-            if dept is None:
-                raise AppError(ErrorCode.NOT_FOUND, _DEPARTMENT_NOT_FOUND_MESSAGE)
-
-            if dept.parent_id is None:
-                _raise_validation_error(
-                    ("path", "department_id"),
-                    "root_department_immutable",
-                    "根部门不能移动",
-                )
-
-            new_parent = locked_by_id.get(payload.new_parent_id)
-            if new_parent is None:
-                raise AppError(ErrorCode.NOT_FOUND, _PARENT_NOT_FOUND_MESSAGE)
-
-            if not (
-                authorize_record(
-                    fresh_ctx,
-                    ORG_DEPARTMENT_UPDATE,
-                    domain_id=dept.id,
-                    owner_employee_id=None,
-                )
-                and authorize_record(
-                    fresh_ctx,
-                    ORG_DEPARTMENT_UPDATE,
-                    domain_id=new_parent.id,
-                    owner_employee_id=None,
-                )
-            ):
-                raise AppError(ErrorCode.PERMISSION_DENIED, "无权移动该部门或无目标上级部门权限")
-
-            if dept.version != payload.version:
-                raise AppError(
-                    ErrorCode.OBJECT_VERSION_CONFLICT,
-                    _DEPARTMENT_CONFLICT_MESSAGE,
-                    detail={"current_version": dept.version},
-                )
-
-            in_subtree = (
+        guard_res = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=ORG_DEPARTMENT_UPDATE,
+            clock=clock,
+        )
+        fresh_ctx = guard_res.ctx
+        locked_rows = (
+            (
                 await tenant_session.execute(
-                    select(sa.literal(1)).where(
-                        DepartmentClosure.ancestor_id == dept.id,
-                        DepartmentClosure.descendant_id == new_parent.id,
-                    )
+                    select(Department)
+                    .where(Department.id.in_({department_id, payload.new_parent_id}))
+                    .order_by(Department.id.asc())
+                    .with_for_update(key_share=True)
                 )
-            ).scalar_one_or_none()
-            if in_subtree is not None:
-                _raise_validation_error(
-                    ("body", "new_parent_id"),
-                    "invalid_parent",
-                    "不能将部门移动到其自身或下级部门下",
+            )
+            .scalars()
+            .all()
+        )
+        locked_by_id = {row.id: row for row in locked_rows}
+
+        dept = locked_by_id.get(department_id)
+        if dept is None:
+            raise AppError(ErrorCode.NOT_FOUND, _DEPARTMENT_NOT_FOUND_MESSAGE)
+
+        if dept.parent_id is None:
+            _raise_validation_error(
+                ("path", "department_id"),
+                "root_department_immutable",
+                "根部门不能移动",
+            )
+
+        new_parent = locked_by_id.get(payload.new_parent_id)
+        if new_parent is None:
+            raise AppError(ErrorCode.NOT_FOUND, _PARENT_NOT_FOUND_MESSAGE)
+
+        if not (
+            authorize_record(
+                fresh_ctx,
+                ORG_DEPARTMENT_UPDATE,
+                domain_id=dept.id,
+                owner_employee_id=None,
+            )
+            and authorize_record(
+                fresh_ctx,
+                ORG_DEPARTMENT_UPDATE,
+                domain_id=new_parent.id,
+                owner_employee_id=None,
+            )
+        ):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "无权移动该部门或无目标上级部门权限")
+
+        if dept.version != payload.version:
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                _DEPARTMENT_CONFLICT_MESSAGE,
+                detail={"current_version": dept.version},
+            )
+
+        in_subtree = (
+            await tenant_session.execute(
+                select(sa.literal(1)).where(
+                    DepartmentClosure.ancestor_id == dept.id,
+                    DepartmentClosure.descendant_id == new_parent.id,
                 )
+            )
+        ).scalar_one_or_none()
+        if in_subtree is not None:
+            _raise_validation_error(
+                ("body", "new_parent_id"),
+                "invalid_parent",
+                "不能将部门移动到其自身或下级部门下",
+            )
 
-            employee_count = await _count_primary_member_employees(tenant_session, dept.id)
-            old_parent_id = dept.parent_id
-            if new_parent.id == old_parent_id:
-                return _to_department_node(dept, employee_count=employee_count)
+        employee_count = await _count_primary_member_employees(tenant_session, dept.id)
+        old_parent_id = dept.parent_id
+        if new_parent.id == old_parent_id:
+            node = _to_department_node(dept, employee_count=employee_count)
+            await tenant_session.rollback()
+            await platform_session.rollback()
+            return node
 
-            dup_at_target = (
+        new_parent_depth = int(
+            (
                 await tenant_session.execute(
-                    select(Department.id).where(
-                        Department.parent_id == new_parent.id,
-                        Department.name == dept.name,
-                        Department.id != dept.id,
+                    select(func.coalesce(func.max(DepartmentClosure.depth), 0)).where(
+                        DepartmentClosure.descendant_id == new_parent.id
                     )
                 )
-            ).scalar_one_or_none()
-            if dup_at_target is not None:
-                _raise_validation_error(
-                    ("body", "new_parent_id"),
-                    "duplicate_department_name",
-                    _DUPLICATE_NAME_MESSAGE,
-                )
-
-            old_parent_name = (
-                await tenant_session.execute(select(Department.name).where(Department.id == old_parent_id))
-            ).scalar_one_or_none()
-            if old_parent_name is None:
-                raise RuntimeError(f"部门 {dept.id} 的原上级部门 {old_parent_id} 不存在")
-
-            subtree_size = int(
-                (
-                    await tenant_session.execute(
-                        select(func.count())
-                        .select_from(DepartmentClosure)
-                        .where(DepartmentClosure.ancestor_id == dept.id)
+            ).scalar_one()
+        )
+        subtree_max_rel_depth = int(
+            (
+                await tenant_session.execute(
+                    select(func.coalesce(func.max(DepartmentClosure.depth), 0)).where(
+                        DepartmentClosure.ancestor_id == dept.id
                     )
-                ).scalar_one()
+                )
+            ).scalar_one()
+        )
+        if new_parent_depth + 1 + subtree_max_rel_depth > MAX_DEPARTMENT_TREE_DEPTH:
+            _raise_validation_error(
+                ("body", "new_parent_id"),
+                "max_depth_exceeded",
+                "部门层级深度不能超过上限",
             )
 
-            dept.parent_id = new_parent.id
-            dept.version = dept.version + 1
-            dept.updated_at = datetime.now(UTC)
-            await tenant_session.flush()
-
-            subtree_ids_subq = select(DepartmentClosure.descendant_id).where(DepartmentClosure.ancestor_id == dept.id)
+        dup_at_target = (
             await tenant_session.execute(
-                delete(DepartmentClosure).where(
-                    DepartmentClosure.descendant_id.in_(subtree_ids_subq),
-                    DepartmentClosure.ancestor_id.not_in(subtree_ids_subq),
+                select(Department.id).where(
+                    Department.parent_id == new_parent.id,
+                    Department.name == dept.name,
+                    Department.id != dept.id,
                 )
+            )
+        ).scalar_one_or_none()
+        if dup_at_target is not None:
+            _raise_validation_error(
+                ("body", "new_parent_id"),
+                "duplicate_department_name",
+                _DUPLICATE_NAME_MESSAGE,
             )
 
-            anc_alias = aliased(DepartmentClosure, name="a")
-            sub_alias = aliased(DepartmentClosure, name="s")
-            new_links_select = (
-                select(
-                    anc_alias.ancestor_id,
-                    sub_alias.descendant_id,
-                    anc_alias.depth + sub_alias.depth + 1,
-                )
-                .select_from(sa.join(anc_alias, sub_alias, sa.true()))
-                .where(
-                    anc_alias.descendant_id == new_parent.id,
-                    sub_alias.ancestor_id == dept.id,
-                )
-            )
-            await tenant_session.execute(
-                sa.insert(DepartmentClosure).from_select(
-                    ["ancestor_id", "descendant_id", "depth"],
-                    new_links_select,
-                )
-            )
+        old_parent_name = (
+            await tenant_session.execute(select(Department.name).where(Department.id == old_parent_id))
+        ).scalar_one_or_none()
+        if old_parent_name is None:
+            raise RuntimeError(f"部门 {dept.id} 的原上级部门 {old_parent_id} 不存在")
 
-            await bump_policy_version(tenant_session, tenant_id=fresh_ctx.tenant_id, publisher=publisher)
-            await write_tenant_audit(
-                tenant_session,
-                action=TenantAuditAction.DEPARTMENT_MOVED,
-                actor_type=TenantAuditActorType.ACCOUNT,
-                actor_account_id=fresh_ctx.account_id,
-                actor_employee_id=fresh_ctx.employee_id,
-                outcome=TenantAuditOutcome.ALLOWED,
-                target_type="department",
-                target_id=dept.id,
-                detail={
-                    "name": dept.name,
-                    "parent_id_from": str(old_parent_id),
-                    "parent_id_to": str(new_parent.id),
-                    "parent_name_from": old_parent_name,
-                    "parent_name_to": new_parent.name,
-                    "subtree_size": subtree_size,
-                },
+        subtree_size = int(
+            (
+                await tenant_session.execute(
+                    select(func.count()).select_from(DepartmentClosure).where(DepartmentClosure.ancestor_id == dept.id)
+                )
+            ).scalar_one()
+        )
+
+        dept.parent_id = new_parent.id
+        dept.version = dept.version + 1
+        dept.updated_at = read_clock(clock)
+        await tenant_session.flush()
+
+        subtree_ids_subq = select(DepartmentClosure.descendant_id).where(DepartmentClosure.ancestor_id == dept.id)
+        await tenant_session.execute(
+            delete(DepartmentClosure).where(
+                DepartmentClosure.descendant_id.in_(subtree_ids_subq),
+                DepartmentClosure.ancestor_id.not_in(subtree_ids_subq),
             )
-            return _to_department_node(dept, employee_count=employee_count)
-    except IntegrityError as exc:
-        mapped = _map_department_integrity_error(exc, duplicate_name_loc=("body", "new_parent_id"))
-        if mapped is not None:
-            raise mapped from exc
+        )
+
+        anc_alias = aliased(DepartmentClosure, name="a")
+        sub_alias = aliased(DepartmentClosure, name="s")
+        new_links_select = (
+            select(
+                anc_alias.ancestor_id,
+                sub_alias.descendant_id,
+                anc_alias.depth + sub_alias.depth + 1,
+            )
+            .select_from(sa.join(anc_alias, sub_alias, sa.true()))
+            .where(
+                anc_alias.descendant_id == new_parent.id,
+                sub_alias.ancestor_id == dept.id,
+            )
+        )
+        await tenant_session.execute(
+            sa.insert(DepartmentClosure).from_select(
+                ["ancestor_id", "descendant_id", "depth"],
+                new_links_select,
+            )
+        )
+
+        await bump_policy_version(tenant_session, tenant_id=fresh_ctx.tenant_id, publisher=publisher)
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.DEPARTMENT_MOVED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="department",
+            target_id=dept.id,
+            detail={
+                "name": dept.name,
+                "parent_id_from": str(old_parent_id),
+                "parent_id_to": str(new_parent.id),
+                "parent_name_from": old_parent_name,
+                "parent_name_to": new_parent.name,
+                "subtree_size": subtree_size,
+            },
+        )
+        node = _to_department_node(dept, employee_count=employee_count)
+        await tenant_session.commit()
+        await platform_session.rollback()
+        return node
+    except BaseException as exc:
+        if tenant_session.in_transaction():
+            with contextlib.suppress(Exception):
+                await tenant_session.rollback()
+        if platform_session.in_transaction():
+            with contextlib.suppress(Exception):
+                await platform_session.rollback()
+        if isinstance(exc, IntegrityError):
+            mapped = _map_department_integrity_error(exc, duplicate_name_loc=("body", "new_parent_id"))
+            if mapped is not None:
+                raise mapped from exc
         raise
 
 
@@ -734,13 +859,22 @@ async def count_department_references(
 async def delete_department(
     ctx: TenantContext,
     tenant_session: AsyncSession,
+    platform_session: AsyncSession,
     *,
     publisher: PolicyChangePublisher,
     department_id: UUID,
+    clock: UtcClock = utc_now,
 ) -> None:
     """在策略版本锁互斥下核验六类引用计数为 0 后，删除叶子部门及其闭包行、递增策略版本并记录审计。"""
-    async with tenant_session.begin():
-        fresh_ctx = await _enter_org_write_critical_section(ctx, tenant_session)
+    try:
+        guard_res = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=ORG_DEPARTMENT_DELETE,
+            clock=clock,
+        )
+        fresh_ctx = guard_res.ctx
         dept = (
             await tenant_session.execute(
                 select(Department)
@@ -802,6 +936,16 @@ async def delete_department(
                 "parent_name": parent_name,
             },
         )
+        await tenant_session.commit()
+        await platform_session.rollback()
+    except BaseException:
+        if tenant_session.in_transaction():
+            with contextlib.suppress(Exception):
+                await tenant_session.rollback()
+        if platform_session.in_transaction():
+            with contextlib.suppress(Exception):
+                await platform_session.rollback()
+        raise
 
 
 # 不注册为 AI 工具：供 users 模块内部筛选条件展开与校验复用的跨模块服务函数。

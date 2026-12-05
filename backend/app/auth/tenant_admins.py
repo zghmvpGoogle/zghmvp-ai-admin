@@ -88,31 +88,13 @@ async def lock_tenant_membership_guard(
     await platform_session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
 
 
-async def count_available_tenant_admins(
+async def query_available_tenant_admins_under_locks(
     platform_session: AsyncSession,
     tenant_session: AsyncSession,
     *,
     tenant_id: UUID,
 ) -> AvailableTenantAdmins:
-    """按“平台咨询锁 K_tenant -> 租户库 policy_version FOR NO KEY UPDATE”固定锁序统计可用租户管理员。"""
-    if not isinstance(tenant_id, UUID):
-        raise TypeError("tenant_id 必须是 UUID")
-    if tenant_session.in_transaction():
-        raise RuntimeError("可用租户管理员计数必须在租户库事务起点调用：禁止先持有租户库锁再取平台库咨询锁")
-
-    await lock_tenant_membership_guard(platform_session, tenant_id=tenant_id)
-
-    t_state = (
-        await tenant_session.execute(
-            text("SELECT current_setting('transaction_isolation'), current_setting('transaction_read_only')")
-        )
-    ).one()
-    if str(t_state[0]).strip().lower() != "read committed" or str(t_state[1]).strip().lower() == "on":
-        raise RuntimeError("可用租户管理员计数要求租户库事务为可写 READ COMMITTED")
-
-    await tenant_session.execute(text(f"SET LOCAL lock_timeout = '{TENANT_ADMIN_GUARD_LOCK_TIMEOUT}'"))
-    await lock_policy_version(tenant_session)
-
+    """在已持有平台库 K_tenant 与租户库 policy_version 锁的前提下统计当前租户可用管理员分配。"""
     candidate_rows = (
         await tenant_session.execute(
             select(
@@ -162,6 +144,37 @@ async def count_available_tenant_admins(
     return AvailableTenantAdmins(tenant_id=tenant_id, assignment_rows=assignment_rows)
 
 
+async def count_available_tenant_admins(
+    platform_session: AsyncSession,
+    tenant_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+) -> AvailableTenantAdmins:
+    """按“平台咨询锁 K_tenant -> 租户库 policy_version FOR NO KEY UPDATE”固定锁序统计可用租户管理员。"""
+    if not isinstance(tenant_id, UUID):
+        raise TypeError("tenant_id 必须是 UUID")
+    if tenant_session.in_transaction():
+        raise RuntimeError("可用租户管理员计数必须在租户库事务起点调用：禁止先持有租户库锁再取平台库咨询锁")
+
+    await lock_tenant_membership_guard(platform_session, tenant_id=tenant_id)
+
+    t_state = (
+        await tenant_session.execute(
+            text("SELECT current_setting('transaction_isolation'), current_setting('transaction_read_only')")
+        )
+    ).one()
+    if str(t_state[0]).strip().lower() != "read committed" or str(t_state[1]).strip().lower() == "on":
+        raise RuntimeError("可用租户管理员计数要求租户库事务为可写 READ COMMITTED")
+
+    await tenant_session.execute(text(f"SET LOCAL lock_timeout = '{TENANT_ADMIN_GUARD_LOCK_TIMEOUT}'"))
+    await lock_policy_version(tenant_session)
+    return await query_available_tenant_admins_under_locks(
+        platform_session,
+        tenant_session,
+        tenant_id=tenant_id,
+    )
+
+
 def ensure_tenant_admin_remains(
     available: AvailableTenantAdmins,
     *,
@@ -191,5 +204,6 @@ __all__ = [
     "count_available_tenant_admins",
     "ensure_tenant_admin_remains",
     "lock_tenant_membership_guard",
+    "query_available_tenant_admins_under_locks",
     "tenant_admin_guard_lock_key",
 ]

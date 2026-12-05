@@ -17,7 +17,12 @@ from app.auth.permissions import (
 from app.auth.policy_runtime import PolicyPublisherDep
 from app.auth.routes import RouteCategory, route_policy
 from app.auth.tenant_admins import LAST_TENANT_ADMIN_MESSAGE
-from app.core.deps import PlatformSessionDep, TenantReadSession, TenantWriteSession
+from app.core.deps import (
+    PlatformSessionDep,
+    TenantCrossDbReadSessions,
+    TenantReadSession,
+    TenantWriteSession,
+)
 from app.core.errors import ErrorCode, ErrorResponse
 from app.core.openapi import contract_examples
 from app.modules.users import service
@@ -378,10 +383,10 @@ _DISABLE_SELF_VALIDATION_EXAMPLE = ErrorResponse(
 async def list_employees(
     ctx: TenantContextDep,
     query: Annotated[ListEmployeesQuery, Query()],
-    tenant_session: TenantReadSession,
-    platform_session: PlatformSessionDep,
+    sessions: TenantCrossDbReadSessions,
     clock: ClockDep,
 ) -> EmployeeListResponse:
+    platform_session, tenant_session = sessions
     return await service.list_employees(
         ctx,
         tenant_session,
@@ -408,10 +413,10 @@ async def list_employees(
 async def get_employee(
     employee_id: UUID,
     ctx: TenantContextDep,
-    tenant_session: TenantReadSession,
-    platform_session: PlatformSessionDep,
+    sessions: TenantCrossDbReadSessions,
     clock: ClockDep,
 ) -> EmployeeDetail:
+    platform_session, tenant_session = sessions
     return await service.get_employee(
         ctx,
         tenant_session,
@@ -528,6 +533,7 @@ async def preview_employee_transfer(
     ctx: TenantContextDep,
     tenant_session: TenantWriteSession,
     platform_session: PlatformSessionDep,
+    clock: ClockDep,
 ) -> PreviewEmployeeTransferResponse:
     return await service.preview_employee_transfer(
         ctx,
@@ -535,6 +541,7 @@ async def preview_employee_transfer(
         platform_session,
         employee_id=employee_id,
         payload=payload,
+        clock=clock,
     )
 
 

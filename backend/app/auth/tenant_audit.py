@@ -6,15 +6,17 @@
 """
 
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Final
+from typing import Final, Literal
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.field_policy import mask_phone
 from app.core.request_id import get_request_id
 from app.db.tenant.audit import (
     TenantAuditActorType,
@@ -24,10 +26,37 @@ from app.db.tenant.audit import (
 )
 
 type TenantAuditDetailScalar = str | int | float | bool | None
+type SensitiveViewedSource = Literal["list", "detail", "create", "update", "transfer", "status"]
 type _SingleFieldType = type[int] | type[bool] | type[str] | type[float] | type[None]
 type _DetailFieldTypeSpec = _SingleFieldType | tuple[_SingleFieldType, ...]
 
 _ALLOWED_SINGLE_FIELD_TYPES: Final[frozenset[type[object]]] = frozenset({int, bool, str, float, type(None)})
+_SENSITIVE_VIEWED_SOURCES: Final[frozenset[str]] = frozenset(
+    {"list", "detail", "create", "update", "transfer", "status"}
+)
+_EMBEDDED_PHONE_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)1\d{10}(?!\d)")
+# 仅对人工输入文本/标识字段脱敏内嵌手机号，严禁作用于 UUID 字符串字段（UUID 末段 12 位十六进制可匹配 [a-f]1\d{10}）
+_PHONE_REDACTABLE_DETAIL_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "name",
+        "parent_name",
+        "parent_name_from",
+        "parent_name_to",
+        "name_from",
+        "name_to",
+        "display_name_from",
+        "display_name_to",
+        "position_from",
+        "position_to",
+        "employee_no",
+        "employee_no_from",
+        "employee_no_to",
+    }
+)
+
+
+def _redact_embedded_phones(value: str) -> str:
+    return _EMBEDDED_PHONE_RE.sub(lambda m: mask_phone(m.group(0)), value)
 
 
 class TenantAuditAction(StrEnum):
@@ -266,7 +295,16 @@ def _validate_tenant_audit_detail(
                 f"实际收到 {type(value).__name__}"
             )
         assert value is None or isinstance(value, str | int | float | bool)
-        validated[key] = value
+        if (
+            action is TenantAuditAction.EMPLOYEE_SENSITIVE_VIEWED
+            and key == "view"
+            and value not in _SENSITIVE_VIEWED_SOURCES
+        ):
+            raise TenantAuditDetailValidationError(f"租户审计动作 {action.value} 明细字段 view 取值非法：{value!r}")
+        if isinstance(value, str) and key in _PHONE_REDACTABLE_DETAIL_KEYS:
+            validated[key] = _redact_embedded_phones(value)
+        else:
+            validated[key] = value
 
     if unknown_keys:
         raise TenantAuditDetailValidationError(
@@ -364,6 +402,7 @@ async def write_tenant_audit(
 
 __all__ = [
     "TENANT_AUDIT_DETAIL_WHITELIST",
+    "SensitiveViewedSource",
     "TenantAuditAction",
     "TenantAuditActorType",
     "TenantAuditCategory",

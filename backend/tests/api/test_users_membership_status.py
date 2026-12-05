@@ -23,12 +23,14 @@ from uuid import UUID, uuid4
 
 import httpx2 as httpx
 import psycopg
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.engine import make_url
 
 import app.modules.tenants.service as tenants_service
+import app.modules.users.service as users_service
 from app.auth import (
     TENANT_ADMIN_ROLE_CODE,
     TENANT_AUDIT_DETAIL_WHITELIST,
@@ -70,7 +72,7 @@ from tests.fixtures.permission_matrix_sample import (
 )
 from tests.support.pg import async_wait_for_lock_waiters, wait_advisory_lock_count
 
-_PHONE_REGEX = re.compile(r"\b1[3-9]\d{9}\b|13[89]\*{4}\d{4}")
+_PHONE_REGEX = re.compile(r"(?<![0-9A-Za-z])1[3-9]\d{9}(?![0-9A-Za-z])")
 _TOKEN_REGEX = re.compile(r"\bBearer\s+\S+|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 _PATH_REGEX = re.compile(r"(?:^|[\s\"'])/(?:Users|tmp|var|etc|app|opt|srv|home)/")
 
@@ -564,7 +566,8 @@ def test_inv18_self_disable_last_admin_guard_concurrent_disables_and_enable_quot
                         )
                     ).status_code == 200
 
-                    # 5. 双管理员并发互停：给王芳授予内置 tenant_admin 角色，Admin1 停王芳 ∥ 王芳 停 Admin1
+                    # 5. 双管理员并发停用防归零：王芳获内置管理员，张明持全租户停启用权并发停用两位管理员
+                    zm_emp_id = sample.accounts["张明"].employee_ids_by_tenant["A"]
                     async with (
                         factory() as p_sess,
                         open_tenant_session(tenant_a.tenant_id, platform_session=p_sess, engine_pool=pool) as t_sess,
@@ -578,13 +581,32 @@ def test_inv18_self_disable_last_admin_guard_concurrent_disables_and_enable_quot
                         adm_role = (
                             await t_sess.execute(select(Role).where(Role.code == TENANT_ADMIN_ROLE_CODE))
                         ).scalar_one()
-                        t_sess.add(
-                            EmployeeRoleAssignment(
-                                employee_id=wf_emp_id,
-                                role_id=adm_role.id,
-                                department_id=east_dept,
-                                created_by_employee_id=sys_e.id,
-                            )
+                        op_status_role = Role(
+                            id=uuid4(),
+                            code="inv18_status_op",
+                            name="并发状态管理员操作手",
+                            is_builtin=False,
+                            data_scope_type=TenantDataScopeType.ALL.value,
+                        )
+                        t_sess.add(op_status_role)
+                        await t_sess.flush()
+                        t_sess.add_all(
+                            [
+                                RolePermission(role_id=op_status_role.id, permission_code=USER_EMPLOYEE_READ),
+                                RolePermission(role_id=op_status_role.id, permission_code=USER_EMPLOYEE_UPDATE_STATUS),
+                                EmployeeRoleAssignment(
+                                    employee_id=wf_emp_id,
+                                    role_id=adm_role.id,
+                                    department_id=east_dept,
+                                    created_by_employee_id=sys_e.id,
+                                ),
+                                EmployeeRoleAssignment(
+                                    employee_id=zm_emp_id,
+                                    role_id=op_status_role.id,
+                                    department_id=east_dept,
+                                    created_by_employee_id=sys_e.id,
+                                ),
+                            ]
                         )
                         await bump_policy_version(
                             t_sess,
@@ -592,13 +614,13 @@ def test_inv18_self_disable_last_admin_guard_concurrent_disables_and_enable_quot
                             publisher=PolicyChangePublisher(platform_engine=engine, cache=None),
                         )
 
-                    tok_wf = await _async_login_tenant(
+                    tok_op = await _async_login_tenant(
                         client,
-                        username=sample.accounts["王芳"].username,
+                        username=sample.accounts["张明"].username,
                         password=GOLDEN_ACCOUNT_PASSWORD,
                         tenant_id=tenant_a.tenant_id,
                     )
-                    secrets_to_scan.append(tok_wf)
+                    secrets_to_scan.append(tok_op)
 
                     async with await psycopg.AsyncConnection.connect(
                         to_psycopg_dsn(make_url(p_url)),
@@ -610,13 +632,13 @@ def test_inv18_self_disable_last_admin_guard_concurrent_disables_and_enable_quot
                         t_dis_1 = asyncio.create_task(
                             client.post(
                                 f"/api/v1/tenant/users/employees/{wf_emp_id}/disable",
-                                headers=_auth(tok_admin_1),
+                                headers=_auth(tok_op),
                             )
                         )
                         t_dis_2 = asyncio.create_task(
                             client.post(
                                 f"/api/v1/tenant/users/employees/{admin_emp_id}/disable",
-                                headers=_auth(tok_wf),
+                                headers=_auth(tok_op),
                             )
                         )
 
@@ -734,41 +756,41 @@ def test_inv19_disable_and_enable_noop_idempotency_and_exact_dual_db_audits(
 
                 assert asyncio.run(_audit_counts()) == (0, 0, 0)
 
-                # 1. 对已处于 active 的 R1 调用 enable -> 200 空操作，零审计增量
+                # 1. 对已处于 active 的 R1 调用 enable -> 200 空操作，零状态变更审计，返回明文手机号故敏感查看审计 +1
                 r_noop_en = client.post(
                     f"/api/v1/tenant/users/employees/{r1_id}/enable",
                     headers=_auth(tok_admin),
                 )
                 assert r_noop_en.status_code == 200
                 assert r_noop_en.json()["member_status"] == "active"
-                assert asyncio.run(_audit_counts()) == (0, 0, 0)
+                assert asyncio.run(_audit_counts()) == (0, 0, 1)
 
-                # 2. 对 R1 调用 disable -> 200 状态变为 disabled，平台与租户审计各 +1，敏感查看审计保持 0
+                # 2. 对 R1 调用 disable -> 200 状态变为 disabled，平台与租户状态审计各 +1，明文敏感查看审计 +1
                 r_dis = client.post(
                     f"/api/v1/tenant/users/employees/{r1_id}/disable",
                     headers=_auth(tok_admin),
                 )
                 assert r_dis.status_code == 200
                 assert r_dis.json()["member_status"] == "disabled"
-                assert asyncio.run(_audit_counts()) == (1, 1, 0)
+                assert asyncio.run(_audit_counts()) == (1, 1, 2)
 
-                # 3. 对已处于 disabled 的 R1 再次调用 disable -> 200 空操作，零审计增量
+                # 3. 对已处于 disabled 的 R1 再次调用 disable -> 200 空操作，零状态变更审计，明文敏感查看审计 +1
                 r_noop_dis = client.post(
                     f"/api/v1/tenant/users/employees/{r1_id}/disable",
                     headers=_auth(tok_admin),
                 )
                 assert r_noop_dis.status_code == 200
                 assert r_noop_dis.json()["member_status"] == "disabled"
-                assert asyncio.run(_audit_counts()) == (1, 1, 0)
+                assert asyncio.run(_audit_counts()) == (1, 1, 3)
 
-                # 4. 对 R1 调用 enable -> 200 状态变为 active，平台与租户审计各 +1（共 2 条）
+                # 4. 对 R1 调用 enable -> 200 状态变为 active，平台与租户状态审计各 +1（共 2 条），明文敏感查看审计 +1
                 r_en = client.post(
                     f"/api/v1/tenant/users/employees/{r1_id}/enable",
                     headers=_auth(tok_admin),
                 )
                 assert r_en.status_code == 200
                 assert r_en.json()["member_status"] == "active"
-                assert asyncio.run(_audit_counts()) == (2, 2, 0)
+                assert asyncio.run(_audit_counts()) == (2, 2, 4)
 
             # 核验租户审计明细中的 revoked_session_count 分别为 1 与 0
             async def _verify_details() -> None:
@@ -1017,6 +1039,240 @@ def test_inv21_disable_racing_enter_tenant_serializes_on_platform_account_for_sh
                         assert sess_row_2.session_type is SessionType.PENDING_TENANT
 
                 await _scan_all_audits_for_sensitive_leaks(sample, extra_secrets=secrets_to_scan)
+            finally:
+                await pool.dispose_all()
+                await dispose_all_tenant_engines()
+                await engine.dispose()
+                await cleanup_golden_sample(sample)
+
+        asyncio.run(_scenario())
+
+
+def test_b2_c2_inflight_enable_after_caller_disabled_and_opus_b1_status_audit(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B2（C2）+ B3（Opus-B1）：在途启用被停用后报 AUTH_SESSION_REVOKED；mask/无号免敏审且审计失败阻断明文。"""
+    with temporary_platform_database(platform_admin_url) as (_p_db, p_url):
+
+        async def _scenario() -> None:
+            sample = await build_golden_sample(p_url)
+            tenant_a = sample.tenants["A"]
+            tid_a = tenant_a.tenant_id
+            east_dept = tenant_a.departments["east"]
+            sales_1 = tenant_a.departments["sales_1"]
+            wf_emp_id = sample.accounts["王芳"].employee_ids_by_tenant["A"]
+            wf_acc_id = sample.accounts["王芳"].account_id
+            lh_emp_id = sample.accounts["李华"].employee_ids_by_tenant["A"]
+            zm_emp_id = sample.accounts["张明"].employee_ids_by_tenant["A"]
+            r1_id = tenant_a.records["R1"]
+
+            engine = create_platform_engine(p_url)
+            factory = create_platform_session_factory(engine)
+            pool = TenantEnginePool()
+            try:
+                # 给王芳赋予内置 tenant_admin 角色（形成双管理员），给李华（mask）赋予 sales_1 状态变更权限
+                async with (
+                    factory() as p_sess,
+                    open_tenant_session(tid_a, platform_session=p_sess, engine_pool=pool) as t_sess,
+                    t_sess.begin(),
+                ):
+                    sys_e = (
+                        await t_sess.execute(
+                            select(Employee).where(Employee.employee_type == EmployeeType.SYSTEM.value)
+                        )
+                    ).scalar_one()
+                    adm_role = (
+                        await t_sess.execute(select(Role).where(Role.code == TENANT_ADMIN_ROLE_CODE))
+                    ).scalar_one()
+                    lh_status_role = Role(
+                        id=uuid4(),
+                        code="b3_lh_status_mask",
+                        name="李华脱敏状态变更",
+                        is_builtin=False,
+                        data_scope_type=TenantDataScopeType.DEPARTMENT.value,
+                    )
+                    t_sess.add(lh_status_role)
+                    await t_sess.flush()
+                    t_sess.add_all(
+                        [
+                            RolePermission(role_id=lh_status_role.id, permission_code=USER_EMPLOYEE_UPDATE_STATUS),
+                            EmployeeRoleAssignment(
+                                employee_id=wf_emp_id,
+                                role_id=adm_role.id,
+                                department_id=east_dept,
+                                created_by_employee_id=sys_e.id,
+                            ),
+                            EmployeeRoleAssignment(
+                                employee_id=lh_emp_id,
+                                role_id=lh_status_role.id,
+                                department_id=sales_1,
+                                created_by_employee_id=sys_e.id,
+                            ),
+                        ]
+                    )
+                    await bump_policy_version(
+                        t_sess,
+                        tenant_id=tid_a,
+                        publisher=PolicyChangePublisher(platform_engine=engine, cache=None),
+                    )
+
+                app = create_app(settings=_make_settings(p_url), env_file=None)
+                async with (
+                    app.router.lifespan_context(app),
+                    httpx.AsyncClient(
+                        transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+                        base_url="http://testserver",
+                    ) as client,
+                ):
+                    tok_admin = await _async_login_tenant(
+                        client,
+                        username=tenant_a.initial_admin_username,
+                        password=GOLDEN_ACCOUNT_PASSWORD,
+                        tenant_id=tid_a,
+                    )
+                    tok_wf = await _async_login_tenant(
+                        client,
+                        username=sample.accounts["王芳"].username,
+                        password=GOLDEN_ACCOUNT_PASSWORD,
+                        tenant_id=tid_a,
+                    )
+                    tok_lh = await _async_login_tenant(
+                        client,
+                        username=sample.accounts["李华"].username,
+                        password=GOLDEN_ACCOUNT_PASSWORD,
+                        tenant_id=tid_a,
+                    )
+
+                    # 1) C2：王芳发起在途启用，过 guard 后暂停；Admin1 停用王芳；恢复后报 401 AUTH_SESSION_REVOKED
+                    passed_guard = asyncio.Event()
+                    allow_enter = asyncio.Event()
+                    orig_enable = users_service.enable_employee
+                    gated = False
+
+                    async def _gated_enable(
+                        ctx: users_service.TenantContext,
+                        tenant_session: users_service.AsyncSession,
+                        platform_session: users_service.AsyncSession,
+                        *,
+                        employee_id: UUID,
+                        clock: users_service.UtcClock = users_service.utc_now,
+                    ) -> users_service.EmployeeListItem:
+                        nonlocal gated
+                        if not gated:
+                            gated = True
+                            passed_guard.set()
+                            await allow_enter.wait()
+                        return await orig_enable(
+                            ctx,
+                            tenant_session,
+                            platform_session,
+                            employee_id=employee_id,
+                            clock=clock,
+                        )
+
+                    monkeypatch.setattr(users_service, "enable_employee", _gated_enable)
+
+                    inflight_en = asyncio.create_task(
+                        client.post(
+                            f"/api/v1/tenant/users/employees/{wf_emp_id}/enable",
+                            headers=_auth(tok_wf),
+                        )
+                    )
+                    await asyncio.wait_for(passed_guard.wait(), timeout=5.0)
+
+                    r_dis_wf = await client.post(
+                        f"/api/v1/tenant/users/employees/{wf_emp_id}/disable",
+                        headers=_auth(tok_admin),
+                    )
+                    assert r_dis_wf.status_code == 200, r_dis_wf.text
+
+                    allow_enter.set()
+                    r_en_wf = await inflight_en
+                    assert r_en_wf.status_code == 401, r_en_wf.text
+                    assert r_en_wf.json()["code"] == ErrorCode.AUTH_SESSION_REVOKED
+
+                    async with factory() as p_check:
+                        wf_mem = (
+                            await p_check.execute(
+                                select(TenantMembership).where(
+                                    TenantMembership.tenant_id == tid_a,
+                                    TenantMembership.account_id == wf_acc_id,
+                                )
+                            )
+                        ).scalar_one()
+                        assert wf_mem.status is TenantMembershipStatus.DISABLED
+
+                    # 2) Opus-B1：李华（mask）对 R1、管理员对无号张明停启用 -> sensitive_viewed 增量为 0
+                    async def _sens_count() -> int:
+                        async with (
+                            factory() as p_s,
+                            open_tenant_session(tid_a, platform_session=p_s, engine_pool=pool) as t_s,
+                        ):
+                            return int(
+                                (
+                                    await t_s.execute(
+                                        select(func.count(TenantAuditEvent.id)).where(
+                                            TenantAuditEvent.action == TenantAuditAction.EMPLOYEE_SENSITIVE_VIEWED.value
+                                        )
+                                    )
+                                ).scalar_one()
+                            )
+
+                    base_sens = await _sens_count()
+                    assert (
+                        await client.post(f"/api/v1/tenant/users/employees/{r1_id}/disable", headers=_auth(tok_lh))
+                    ).status_code == 200
+                    assert (
+                        await client.post(f"/api/v1/tenant/users/employees/{r1_id}/enable", headers=_auth(tok_lh))
+                    ).status_code == 200
+                    assert (
+                        await client.post(
+                            f"/api/v1/tenant/users/employees/{zm_emp_id}/disable", headers=_auth(tok_admin)
+                        )
+                    ).status_code == 200
+                    assert (
+                        await client.post(
+                            f"/api/v1/tenant/users/employees/{zm_emp_id}/enable", headers=_auth(tok_admin)
+                        )
+                    ).status_code == 200
+                    assert await _sens_count() == base_sens
+
+                    # 3) Opus-B1 闭锁失败：租户审计 COMMIT 失败时 disableEmployee 不得吞异常返回明文手机号，必须返回 500
+                    async with (
+                        factory() as p_s,
+                        open_tenant_session(tid_a, platform_session=p_s, engine_pool=pool) as t_s,
+                        t_s.begin(),
+                    ):
+                        await t_s.execute(
+                            text(
+                                """
+                                CREATE OR REPLACE FUNCTION fn_fail_status_audit_commit()
+                                RETURNS trigger LANGUAGE plpgsql AS $$
+                                BEGIN
+                                    RAISE EXCEPTION 'simulated_status_audit_commit_error';
+                                END;
+                                $$
+                                """
+                            )
+                        )
+                        await t_s.execute(
+                            text(
+                                """
+                                CREATE CONSTRAINT TRIGGER trg_fail_status_audit_commit
+                                AFTER INSERT ON tenant_audit_events
+                                DEFERRABLE INITIALLY DEFERRED
+                                FOR EACH ROW EXECUTE FUNCTION fn_fail_status_audit_commit()
+                                """
+                            )
+                        )
+
+                    r_dis_500 = await client.post(
+                        f"/api/v1/tenant/users/employees/{r1_id}/disable",
+                        headers=_auth(tok_admin),
+                    )
+                    assert r_dis_500.status_code == 500
+                    assert "13800138001" not in r_dis_500.text
             finally:
                 await pool.dispose_all()
                 await dispose_all_tenant_engines()

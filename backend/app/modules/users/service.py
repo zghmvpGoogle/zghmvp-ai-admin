@@ -7,6 +7,7 @@
 写入函数不注册为 AI 工具，签定表禁止 AI 执行员工写入与成员状态变更。
 """
 
+import asyncio
 import contextlib
 import logging
 import re
@@ -20,8 +21,10 @@ import sqlalchemy as sa
 from psycopg import errors as psycopg_errors
 from pydantic import JsonValue
 from sqlalchemy import delete, func, or_, select, text
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 import app.modules.org.service as org_service
@@ -31,13 +34,14 @@ import app.modules.tenants.service as tenants_service
 from app.auth import (
     TENANT_ADMIN_GUARD_LOCK_TIMEOUT,
     PolicyChangePublisher,
+    SensitiveViewedSource,
     TenantAuditAction,
     TenantContext,
+    align_read_grants_to_snapshot,
     allowed_domains,
     apply_field_policy,
     authorize_record,
     bump_policy_version,
-    count_available_tenant_admins,
     ensure_tenant_admin_remains,
     field_level,
     lock_policy_version,
@@ -48,7 +52,7 @@ from app.auth import (
     write_tenant_audit,
 )
 from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
-from app.auth.guard import UtcClock, read_clock, utc_now
+from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
 from app.auth.permissions import (
     USER_EMPLOYEE_CREATE,
     USER_EMPLOYEE_EDIT,
@@ -65,7 +69,8 @@ from app.core.errors import AppError, ErrorCode
 from app.core.security import generate_temporary_password, hash_password_async
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
 from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, record_platform_audit
-from app.db.platform.tenants import TenantMembershipStatus
+from app.db.platform.session import create_platform_session_factory
+from app.db.platform.tenants import Tenant, TenantMembershipStatus
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeDepartment, EmployeeType
 from app.db.tenant.rbac import EmployeeRoleAssignment, Role
@@ -90,7 +95,7 @@ from app.modules.users.schemas import (
     TransferEmployeeRequest,
     UpdateEmployeeRequest,
 )
-from app.tenancy import open_tenant_session
+from app.tenancy import open_tenant_provisioning_session, open_tenant_session
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +109,8 @@ _MEMBERSHIP_DISABLED_REASON: Final[str] = "membership_disabled"
 _EMPLOYEE_NO_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 _PHONE_RE: Final[re.Pattern[str]] = re.compile(r"^1[0-9]{10}$")
 _EMPLOYEE_SENSITIVE_FIELDS: Final[Mapping[str, str]] = {"phone": FIELD_EMPLOYEE_PHONE}
+_PG_BIGINT_MAX: Final[int] = 9_223_372_036_854_775_807
+_TRANSFER_TARGET_READ_DENIED_MESSAGE: Final[str] = "调岗后无权查看该员工，不能调入该部门"
 _ROW_ACTION_PERMISSIONS: Final[tuple[tuple[EmployeeAllowedAction, str], ...]] = (
     (EmployeeAllowedAction.EDIT, USER_EMPLOYEE_EDIT),
     (EmployeeAllowedAction.TRANSFER, USER_EMPLOYEE_EDIT),
@@ -153,6 +160,14 @@ def _get_page_size_max() -> int:
 
 def _escape_like_pattern(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _account_id_any_expr(ids: Collection[UUID]) -> ColumnElement[bool]:
+    """将账号 UUID 集合编码为单个 PostgreSQL uuid[] 数组参数匹配，规避 65,535 绑定参数上限。"""
+    id_list = list(ids)
+    if not id_list:
+        return sa.false()
+    return Employee.account_id == sa.any_(sa.cast(id_list, ARRAY(PG_UUID(as_uuid=True))))
 
 
 def _extract_validated_row_fields(row: EmployeeRowData | Employee) -> EmployeeRowData:
@@ -224,7 +239,7 @@ def build_employee_filter_clause(
         if not platform_hits.status_account_ids:
             clauses.append(sa.false())
         else:
-            clauses.append(Employee.account_id.in_(platform_hits.status_account_ids))
+            clauses.append(_account_id_any_expr(platform_hits.status_account_ids))
 
     if query.keyword is not None:
         clean_keyword = query.keyword.strip()
@@ -235,7 +250,7 @@ def build_employee_filter_clause(
                 Employee.display_name.ilike(pattern, escape="\\"),
             ]
             if platform_hits.keyword_account_ids:
-                keyword_branches.append(Employee.account_id.in_(platform_hits.keyword_account_ids))
+                keyword_branches.append(_account_id_any_expr(platform_hits.keyword_account_ids))
             clauses.append(or_(*keyword_branches))
 
     if query.role_id is not None:
@@ -545,23 +560,21 @@ async def _fetch_employee_page_in_snapshot(
     )
     counted_cte = select(func.count().label("total")).select_from(filtered_cte).cte("counted")
     sort_exprs = _build_sort_expressions(filtered_cte, query.sort)
-    paged_cte = (
-        select(
-            filtered_cte.c.id,
-            filtered_cte.c.account_id,
-            filtered_cte.c.employee_no,
-            filtered_cte.c.primary_department_id,
-            filtered_cte.c.display_name,
-            filtered_cte.c.position,
-            filtered_cte.c.phone,
-            filtered_cte.c.version,
-            func.row_number().over(order_by=sort_exprs).label("rn"),
-        )
-        .order_by(*sort_exprs)
-        .offset(offset)
-        .limit(effective_page_size)
-        .cte("paged")
+    paged_base = select(
+        filtered_cte.c.id,
+        filtered_cte.c.account_id,
+        filtered_cte.c.employee_no,
+        filtered_cte.c.primary_department_id,
+        filtered_cte.c.display_name,
+        filtered_cte.c.position,
+        filtered_cte.c.phone,
+        filtered_cte.c.version,
+        func.row_number().over(order_by=sort_exprs).label("rn"),
     )
+    if offset > _PG_BIGINT_MAX:
+        paged_cte = paged_base.where(sa.false()).offset(0).limit(effective_page_size).cte("paged")
+    else:
+        paged_cte = paged_base.order_by(*sort_exprs).offset(offset).limit(effective_page_size).cte("paged")
     combined_stmt = (
         select(
             counted_cte.c.total,
@@ -634,23 +647,63 @@ async def fetch_employee_page(
     *,
     permission_codes: Sequence[str] = (USER_EMPLOYEE_READ,),
 ) -> EmployeeListResponse:
-    """在单一平台库 REPEATABLE READ 只读快照与租户库只读快照上执行单页员工查询与逐行脱敏投影。"""
-    if not platform_session.in_transaction():
-        async with platform_session.begin():
-            await platform_session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-            return await _fetch_employee_page_in_snapshot(
-                ctx,
-                tenant_session,
-                platform_session,
-                query,
-                permission_codes=permission_codes,
+    """按 T -> P 因果序对齐租户只读快照与平台 REPEATABLE READ 只读快照，执行单页查询与逐行脱敏投影。"""
+    if platform_session.in_transaction():
+        p_state = (
+            await platform_session.execute(
+                text("SELECT current_setting('transaction_isolation'), current_setting('transaction_read_only')")
             )
-    return await _fetch_employee_page_in_snapshot(
-        ctx,
+        ).one()
+        p_iso = str(p_state[0]).strip().lower()
+        p_ro = str(p_state[1]).strip().lower()
+        if p_ro != "on" or p_iso not in {"repeatable read", "serializable"}:
+            raise RuntimeError("员工分页查询要求已开启事务的平台库会话必须为 REPEATABLE READ, READ ONLY")
+        aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
+        return await _fetch_employee_page_in_snapshot(
+            aligned_ctx,
+            tenant_session,
+            platform_session,
+            query,
+            permission_codes=permission_codes,
+        )
+
+    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
+    async with platform_session.begin():
+        await platform_session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        return await _fetch_employee_page_in_snapshot(
+            aligned_ctx,
+            tenant_session,
+            platform_session,
+            query,
+            permission_codes=permission_codes,
+        )
+
+
+async def _write_sensitive_viewed_in_tx(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    *,
+    view: SensitiveViewedSource,
+    plain_employee_ids: Sequence[UUID],
+    target_id: UUID | None,
+) -> None:
+    """在当前可写租户事务内写入敏感手机号明文查看审计（由调用方统一 commit）。"""
+    if not plain_employee_ids:
+        return
+    await write_tenant_audit(
         tenant_session,
-        platform_session,
-        query,
-        permission_codes=permission_codes,
+        action=TenantAuditAction.EMPLOYEE_SENSITIVE_VIEWED,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=ctx.account_id,
+        actor_employee_id=ctx.employee_id,
+        outcome=TenantAuditOutcome.ALLOWED,
+        target_type="employee",
+        target_id=target_id,
+        detail={
+            "view": view,
+            "plain_row_count": len(plain_employee_ids),
+            "employee_ids": ",".join(str(eid) for eid in plain_employee_ids),
+        },
     )
 
 
@@ -658,7 +711,7 @@ async def _commit_sensitive_viewed_audit(
     ctx: TenantContext,
     platform_session: AsyncSession,
     *,
-    view: Literal["list", "detail"],
+    view: SensitiveViewedSource,
     plain_employee_ids: Sequence[UUID],
     target_id: UUID | None,
     clock: UtcClock,
@@ -677,20 +730,12 @@ async def _commit_sensitive_viewed_audit(
     ):
         await audit_session.execute(text("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ WRITE"))
         await audit_session.execute(text(f"SET LOCAL lock_timeout = '{TENANT_ADMIN_GUARD_LOCK_TIMEOUT}'"))
-        await write_tenant_audit(
+        await _write_sensitive_viewed_in_tx(
+            ctx,
             audit_session,
-            action=TenantAuditAction.EMPLOYEE_SENSITIVE_VIEWED,
-            actor_type=TenantAuditActorType.ACCOUNT,
-            actor_account_id=ctx.account_id,
-            actor_employee_id=ctx.employee_id,
-            outcome=TenantAuditOutcome.ALLOWED,
-            target_type="employee",
+            view=view,
+            plain_employee_ids=plain_employee_ids,
             target_id=target_id,
-            detail={
-                "view": view,
-                "plain_row_count": len(plain_employee_ids),
-                "employee_ids": ",".join(str(eid) for eid in plain_employee_ids),
-            },
         )
 
 
@@ -703,32 +748,33 @@ async def list_employees(
     *,
     clock: UtcClock = utc_now,
 ) -> EmployeeListResponse:
-    """分页查询受限员工列表；若结果中含明文手机号，先释放只读租户事务再于短 RC 会话提交访问审计后返回。"""
+    """分页查询受限员工列表（先冻结 T 快照对齐授权，后冻结 P 快照）；含明文手机号时提交访问审计后返回。"""
+    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
     async with platform_session.begin():
         await platform_session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
         response = await _fetch_employee_page_in_snapshot(
-            ctx,
+            aligned_ctx,
             tenant_session,
             platform_session,
             query,
         )
-        plain_ids = [
-            item.employee_id
-            for item in response.items
-            if item.phone_level is FieldPolicyLevel.PLAIN and item.phone is not None
-        ]
-        if plain_ids:
-            # 提前结束只读租户事务以归还连接池连接，随后在短 READ COMMITTED 会话中提交访问审计。
-            await tenant_session.rollback()
-            await _commit_sensitive_viewed_audit(
-                ctx,
-                platform_session,
-                view="list",
-                plain_employee_ids=plain_ids,
-                target_id=None,
-                clock=clock,
-            )
-        return response
+    plain_ids = [
+        item.employee_id
+        for item in response.items
+        if item.phone_level is FieldPolicyLevel.PLAIN and item.phone is not None
+    ]
+    if plain_ids:
+        # 提前结束只读租户事务以归还连接池连接，随后在短 READ COMMITTED 会话中提交访问审计。
+        await tenant_session.rollback()
+        await _commit_sensitive_viewed_audit(
+            aligned_ctx,
+            platform_session,
+            view="list",
+            plain_employee_ids=plain_ids,
+            target_id=None,
+            clock=clock,
+        )
+    return response
 
 
 # 随 S6 注册为只读 AI 工具（record_summary）。
@@ -740,71 +786,30 @@ async def get_employee(
     *,
     clock: UtcClock = utc_now,
 ) -> EmployeeDetail:
-    """按编号查询可见范围内的员工详情；范围外、系统用户或不存在统一返回 NOT_FOUND。"""
+    """按编号查询可见范围内的员工详情（先冻结 T 快照对齐授权，后冻结 P 快照）；范围外或不存在统一返回 NOT_FOUND。"""
+    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
+    emp_row = await _load_visible_member_employee(aligned_ctx, tenant_session, employee_id)
     async with platform_session.begin():
         await platform_session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-        raw = (
-            await tenant_session.execute(
-                select(
-                    Employee.id,
-                    Employee.account_id,
-                    Employee.employee_no,
-                    Employee.primary_department_id,
-                    Employee.display_name,
-                    Employee.position,
-                    Employee.phone,
-                    Employee.version,
-                ).where(
-                    Employee.id == employee_id,
-                    Employee.employee_type == EmployeeType.MEMBER.value,
-                    scope_filter(
-                        ctx,
-                        USER_EMPLOYEE_READ,
-                        domain_column=Employee.primary_department_id,
-                        owner_column=Employee.id,
-                    ),
-                )
-            )
-        ).one_or_none()
-        if raw is None:
-            raise AppError(ErrorCode.NOT_FOUND, _EMPLOYEE_NOT_FOUND_MESSAGE)
-
-        account_id = raw[1]
-        employee_no = raw[2]
-        primary_dept_id = raw[3]
-        if account_id is None or employee_no is None or primary_dept_id is None:
-            raise RuntimeError(f"正式成员员工记录 {raw[0]} 违反非空契约（缺少账号、工号或主部门）")
-
-        emp_row = EmployeeRowData(
-            id=raw[0],
-            account_id=account_id,
-            employee_no=employee_no,
-            primary_department_id=primary_dept_id,
-            display_name=raw[4],
-            position=raw[5],
-            phone=raw[6],
-            version=int(raw[7]),
-        )
         enrichments = await _enrich_employee_rows(
-            ctx,
+            aligned_ctx,
             tenant_session,
             platform_session,
             (emp_row,),
             include_assignments=True,
         )
-        detail = _project_employee_detail(ctx, emp_row, enrichments[emp_row.id])
-
-        if detail.phone_level is FieldPolicyLevel.PLAIN and detail.phone is not None:
-            await tenant_session.rollback()
-            await _commit_sensitive_viewed_audit(
-                ctx,
-                platform_session,
-                view="detail",
-                plain_employee_ids=(detail.employee_id,),
-                target_id=detail.employee_id,
-                clock=clock,
-            )
-        return detail
+    detail = _project_employee_detail(aligned_ctx, emp_row, enrichments[emp_row.id])
+    if detail.phone_level is FieldPolicyLevel.PLAIN and detail.phone is not None:
+        await tenant_session.rollback()
+        await _commit_sensitive_viewed_audit(
+            aligned_ctx,
+            platform_session,
+            view="detail",
+            plain_employee_ids=(detail.employee_id,),
+            target_id=detail.employee_id,
+            clock=clock,
+        )
+    return detail
 
 
 # 不注册为 AI 工具：前端筛选栏下拉选项元数据接口，AI 列表筛选随 S6 直接经 list_filter 工具完成。
@@ -813,23 +818,24 @@ async def list_employee_filter_options(
     tenant_session: AsyncSession,
 ) -> EmployeeFilterOptionsResponse:
     """查询当前主体在员工管理页可选的部门森林（含本人范围主部门与祖先补全）及本租户角色列表。"""
+    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
     readable_dept_ids: set[UUID] = {
-        dom if isinstance(dom, UUID) else UUID(str(dom)) for dom in allowed_domains(ctx, USER_EMPLOYEE_READ)
+        dom if isinstance(dom, UUID) else UUID(str(dom)) for dom in allowed_domains(aligned_ctx, USER_EMPLOYEE_READ)
     }
 
     own_primary_dept_id = (
         await tenant_session.execute(
             select(Employee.primary_department_id).where(
-                Employee.id == ctx.employee_id,
+                Employee.id == aligned_ctx.employee_id,
                 Employee.employee_type == EmployeeType.MEMBER.value,
             )
         )
     ).scalar_one_or_none()
     if own_primary_dept_id is not None and authorize_record(
-        ctx,
+        aligned_ctx,
         USER_EMPLOYEE_READ,
         domain_id=own_primary_dept_id,
-        owner_employee_id=ctx.employee_id,
+        owner_employee_id=aligned_ctx.employee_id,
     ):
         readable_dept_ids.add(own_primary_dept_id)
 
@@ -1049,33 +1055,12 @@ async def _prepare_create_employee_input(payload: CreateEmployeeRequest) -> _Pre
     )
 
 
-def _ensure_route_permission_in_plan(ctx: TenantContext, permission_code: str) -> None:
-    if permission_code not in ctx.plan_permissions:
-        raise AppError(
-            ErrorCode.PLAN_LIMIT_EXCEEDED,
-            "当前租户功能套餐未包含此功能权限",
-            detail={"permission": permission_code},
-        )
-
-
 def _raise_plan_quota_exceeded(*, limit: int, current: int) -> NoReturn:
     raise AppError(
         ErrorCode.PLAN_LIMIT_EXCEEDED,
         _QUOTA_EXCEEDED_MESSAGE,
         detail={"quota": "max_users", "limit": limit, "current": current},
     )
-
-
-async def _enter_tenant_write_critical_section(
-    ctx: TenantContext,
-    tenant_session: AsyncSession,
-    *,
-    platform_session: AsyncSession | None = None,
-) -> TenantContext:
-    """设置 5s 锁超时、先锁定租户策略版本行，再实时重算主体有效授权。"""
-    await tenant_session.execute(text(f"SET LOCAL lock_timeout = '{TENANT_ADMIN_GUARD_LOCK_TIMEOUT}'"))
-    await lock_policy_version(tenant_session)
-    return await refresh_tenant_grants(ctx, tenant_session, platform_session=platform_session)
 
 
 async def _validate_part_time_departments(
@@ -1193,6 +1178,15 @@ def _project_employee_created(
     )
 
 
+def _resolve_platform_async_engine(platform_session: AsyncSession) -> AsyncEngine:
+    bind = platform_session.bind
+    if isinstance(bind, AsyncEngine):
+        return bind
+    if isinstance(bind, AsyncConnection):
+        return bind.engine
+    raise RuntimeError("无法从平台库会话解析 AsyncEngine 以创建独立补偿会话")
+
+
 async def _compensate_create_employee_membership(
     ctx: TenantContext,
     platform_session: AsyncSession,
@@ -1202,78 +1196,93 @@ async def _compensate_create_employee_membership(
     membership_action: Literal["created", "reactivated", "reused"],
     clock: UtcClock,
 ) -> None:
-    """F5 加锁条件跨库补偿：在全新平台事务 p2 与全新租户事务 t2 中复核员工不存在后回退成员关系。"""
+    """F5 加锁条件跨库补偿：释放原会话后由全新会话对 (p2, t2) 按全局锁序复核员工不存在再回退成员关系。"""
+    if tenant_session.in_transaction():
+        with contextlib.suppress(Exception):
+            await tenant_session.rollback()
+    if platform_session.in_transaction():
+        with contextlib.suppress(Exception):
+            await platform_session.rollback()
+
     try:
-        if tenant_session.in_transaction():
-            await tenant_session.rollback()
-        if platform_session.in_transaction():
-            await platform_session.rollback()
-        platform_session.expire_all()
-        tenant_session.expire_all()
-
-        await lock_tenant_membership_guard(platform_session, tenant_id=ctx.tenant_id)
-        await tenant_session.execute(text(f"SET LOCAL lock_timeout = '{TENANT_ADMIN_GUARD_LOCK_TIMEOUT}'"))
-        await lock_policy_version(tenant_session)
-
-        locked_membership = await tenants_service.lock_membership(
-            platform_session,
-            tenant_id=ctx.tenant_id,
-            account_id=account_id,
-        )
-        emp_exists = (
-            await tenant_session.execute(select(sa.literal(1)).where(Employee.account_id == account_id))
-        ).scalar_one_or_none() is not None
-
-        if (
-            emp_exists
-            or locked_membership is None
-            or locked_membership.status is not TenantMembershipStatus.ACTIVE
-            or membership_action == "reused"
+        platform_engine = _resolve_platform_async_engine(platform_session)
+        p2_factory = create_platform_session_factory(platform_engine)
+        async with (
+            p2_factory() as p2,
+            open_tenant_provisioning_session(ctx.tenant_id, platform_session=p2) as t2,
         ):
-            await tenant_session.rollback()
-            await platform_session.rollback()
-            return
+            try:
+                await lock_tenant_membership_guard(p2, tenant_id=ctx.tenant_id)
+                await p2.execute(
+                    select(Tenant)
+                    .where(Tenant.id == ctx.tenant_id)
+                    .with_for_update(read=True)
+                    .execution_options(populate_existing=True)
+                )
+                await t2.execute(text(f"SET LOCAL lock_timeout = '{TENANT_ADMIN_GUARD_LOCK_TIMEOUT}'"))
+                await lock_policy_version(t2)
 
-        if membership_action == "created":
-            await tenants_service.delete_membership(
-                platform_session,
-                tenant_id=ctx.tenant_id,
-                account_id=account_id,
-            )
-            compensation = "deleted"
-        else:
-            await tenants_service.set_membership_status(
-                platform_session,
-                locked_membership,
-                status=TenantMembershipStatus.DISABLED,
-                now=read_clock(clock),
-            )
-            compensation = "restored_disabled"
+                locked_membership = await tenants_service.lock_membership(
+                    p2,
+                    tenant_id=ctx.tenant_id,
+                    account_id=account_id,
+                )
+                emp_exists = (
+                    await t2.execute(select(sa.literal(1)).where(Employee.account_id == account_id))
+                ).scalar_one_or_none() is not None
 
-        await record_platform_audit(
-            platform_session,
-            actor_type=AuditActorType.ACCOUNT,
-            actor_account_id=ctx.account_id,
-            action=AuditAction.MEMBERSHIP_CREATION_COMPENSATED,
-            target_type="tenant_membership",
-            target_id=account_id,
-            outcome=AuditOutcome.ALLOWED,
-            detail={
-                "tenant_id": str(ctx.tenant_id),
-                "account_id": str(account_id),
-                "membership_action": membership_action,
-                "compensation": compensation,
-            },
-        )
-        await tenant_session.rollback()
-        await platform_session.commit()
+                if (
+                    emp_exists
+                    or locked_membership is None
+                    or locked_membership.status is not TenantMembershipStatus.ACTIVE
+                    or membership_action == "reused"
+                ):
+                    await t2.rollback()
+                    await p2.rollback()
+                    return
+
+                if membership_action == "created":
+                    await tenants_service.delete_membership(
+                        p2,
+                        tenant_id=ctx.tenant_id,
+                        account_id=account_id,
+                    )
+                    compensation = "deleted"
+                else:
+                    await tenants_service.set_membership_status(
+                        p2,
+                        locked_membership,
+                        status=TenantMembershipStatus.DISABLED,
+                        now=read_clock(clock),
+                    )
+                    compensation = "restored_disabled"
+
+                await record_platform_audit(
+                    p2,
+                    actor_type=AuditActorType.ACCOUNT,
+                    actor_account_id=ctx.account_id,
+                    action=AuditAction.MEMBERSHIP_CREATION_COMPENSATED,
+                    target_type="tenant_membership",
+                    target_id=account_id,
+                    outcome=AuditOutcome.ALLOWED,
+                    detail={
+                        "tenant_id": str(ctx.tenant_id),
+                        "account_id": str(account_id),
+                        "membership_action": membership_action,
+                        "compensation": compensation,
+                    },
+                )
+                await t2.rollback()
+                await p2.commit()
+            except BaseException:
+                if t2.in_transaction():
+                    with contextlib.suppress(Exception):
+                        await t2.rollback()
+                if p2.in_transaction():
+                    with contextlib.suppress(Exception):
+                        await p2.rollback()
+                raise
     except Exception as comp_exc:
-        if tenant_session.in_transaction():
-            with contextlib.suppress(Exception):
-                await tenant_session.rollback()
-        if platform_session.in_transaction():
-            with contextlib.suppress(Exception):
-                await platform_session.rollback()
         logger.error(
             "新建员工跨库补偿执行失败，孤儿成员关系保留为缺少员工资料状态",
             extra={
@@ -1285,6 +1294,29 @@ async def _compensate_create_employee_membership(
         )
 
 
+async def _run_shielded_create_compensation(
+    ctx: TenantContext,
+    platform_session: AsyncSession,
+    tenant_session: AsyncSession,
+    *,
+    account_id: UUID,
+    membership_action: Literal["created", "reactivated", "reused"],
+    clock: UtcClock,
+) -> None:
+    comp_task = asyncio.create_task(
+        _compensate_create_employee_membership(
+            ctx,
+            platform_session,
+            tenant_session,
+            account_id=account_id,
+            membership_action=membership_action,
+            clock=clock,
+        ),
+        name=f"compensate-create-employee-{ctx.tenant_id}-{account_id}",
+    )
+    await asyncio.shield(comp_task)
+
+
 # 写入函数不注册为 AI 工具，签定表禁止 AI 执行员工写入与成员状态变更。
 async def create_employee(
     ctx: TenantContext,
@@ -1294,7 +1326,7 @@ async def create_employee(
     payload: CreateEmployeeRequest,
     clock: UtcClock = utc_now,
 ) -> EmployeeCreatedResponse:
-    """新建员工两库状态机（预锁哈希 -> 平台锁配额 -> 租户锁校验 -> 账号成员 -> 先提平台 -> 后提租户 / 失败补偿）。"""
+    """新建员工两库状态机（预锁哈希 -> 平台锁配额 -> 租户锁校验 -> 账号成员 -> 先提平台 -> 后提租户或补偿）。"""
     # S0：在获取任何数据库锁之前完成入参校验与一次性初始密码 Argon2id 哈希计算
     prepared = await _prepare_create_employee_input(payload)
 
@@ -1309,22 +1341,22 @@ async def create_employee(
     membership_action: Literal["created", "reactivated", "reused"] = "created"
     fresh_ctx = ctx
     dept_names: dict[UUID, str] = {}
+    s4_attempted = False
 
     try:
-        # S1：平台库可写 READ COMMITTED 事务获取 K_tenant -> Tenant FOR SHARE -> Plan FOR SHARE
-        await lock_tenant_membership_guard(platform_session, tenant_id=ctx.tenant_id)
-        quota_limit = await tenants_service.lock_tenant_plan_for_quota(
-            platform_session,
-            tenant_id=ctx.tenant_id,
-        )
-
-        # S2：租户库可写 READ COMMITTED 事务锁定策略版本行并校验主/兼职部门及新建授权
-        fresh_ctx = await _enter_tenant_write_critical_section(
+        # S1–S2：按 P -> T 全局锁序获取 K_tenant -> Tenant FOR SHARE -> Plan FOR SHARE -> policy_version 并实时复核
+        guard_res = await enter_tenant_write_guard(
             ctx,
+            platform_session,
             tenant_session,
-            platform_session=platform_session,
+            required_permission=USER_EMPLOYEE_CREATE,
+            clock=clock,
+            acquire_membership_guard=True,
+            lock_plan_for_quota=True,
         )
-        _ensure_route_permission_in_plan(fresh_ctx, USER_EMPLOYEE_CREATE)
+        fresh_ctx = guard_res.ctx
+        assert guard_res.quota_max_users is not None
+        quota_limit = guard_res.quota_max_users
 
         dept_names = await org_service.get_department_names(
             tenant_session,
@@ -1470,21 +1502,11 @@ async def create_employee(
             },
         )
 
-        # S4：先提交平台库事务（此时租户库仍持有策略版本锁）
+        # S4：先提交平台库事务（此时租户库仍持有策略版本锁）；一旦进入 commit 即视为需受保护复核补偿状态
+        s4_attempted = True
         await platform_session.commit()
-    except BaseException:
-        if tenant_session.in_transaction():
-            with contextlib.suppress(Exception):
-                await tenant_session.rollback()
-        if platform_session.in_transaction():
-            with contextlib.suppress(Exception):
-                await platform_session.rollback()
-        raise
 
-    assert account_id is not None
-
-    # S5：在同一租户库事务内写入员工资料、兼职部门与操作审计并提交；失败则触发 F5 加锁条件补偿
-    try:
+        # S5：在同一租户库事务内写入员工资料、兼职部门、操作审计与敏感访问审计并提交
         new_emp = Employee(
             id=uuid4(),
             account_id=account_id,
@@ -1527,14 +1549,52 @@ async def create_employee(
                 "has_phone": prepared.phone is not None,
             },
         )
-        new_emp_id = new_emp.id
+
+        emp_row_data = EmployeeRowData(
+            id=new_emp.id,
+            account_id=account_id,
+            employee_no=prepared.employee_no,
+            primary_department_id=payload.primary_department_id,
+            display_name=prepared.display_name,
+            position=prepared.position,
+            phone=prepared.phone,
+            version=1,
+        )
+        sorted_pt = tuple(
+            sorted(
+                (
+                    EmployeeDepartmentSummary(department_id=pt_id, name=dept_names[pt_id])
+                    for pt_id in payload.part_time_department_ids
+                ),
+                key=lambda item: (item.name, item.department_id),
+            )
+        )
+        enrichment = EmployeeRowEnrichment(
+            account=MemberAccountView(
+                username=account_username,
+                email=account_email,
+                last_login_at=account_last_login_at,
+                membership_status=TenantMembershipStatus.ACTIVE,
+            ),
+            primary_department_name=dept_names[payload.primary_department_id],
+            part_time_departments=sorted_pt,
+            roles=(),
+            role_assignments=(),
+        )
+        detail = _project_employee_detail(fresh_ctx, emp_row_data, enrichment)
+        if detail.phone_level is FieldPolicyLevel.PLAIN and detail.phone is not None:
+            await _write_sensitive_viewed_in_tx(
+                fresh_ctx,
+                tenant_session,
+                view="create",
+                plain_employee_ids=(detail.employee_id,),
+                target_id=detail.employee_id,
+            )
+
         await tenant_session.commit()
-    except BaseException as s5_exc:
-        if tenant_session.in_transaction():
-            with contextlib.suppress(Exception):
-                await tenant_session.rollback()
-        if isinstance(s5_exc, Exception):
-            await _compensate_create_employee_membership(
+    except BaseException as exc:
+        if s4_attempted and account_id is not None:
+            await _run_shielded_create_compensation(
                 fresh_ctx,
                 platform_session,
                 tenant_session,
@@ -1542,45 +1602,19 @@ async def create_employee(
                 membership_action=membership_action,
                 clock=clock,
             )
-        if isinstance(s5_exc, IntegrityError):
-            mapped = _map_employee_integrity_error(s5_exc)
-            if mapped is not None:
-                raise mapped from s5_exc
+            if isinstance(exc, IntegrityError):
+                mapped = _map_employee_integrity_error(exc)
+                if mapped is not None:
+                    raise mapped from exc
+            raise
+        if tenant_session.in_transaction():
+            with contextlib.suppress(Exception):
+                await tenant_session.rollback()
+        if platform_session.in_transaction():
+            with contextlib.suppress(Exception):
+                await platform_session.rollback()
         raise
 
-    # S6：按最新授权上下文执行显式白名单投影，仅在本次新建平台账号时返回一次性初始密码
-    emp_row_data = EmployeeRowData(
-        id=new_emp_id,
-        account_id=account_id,
-        employee_no=prepared.employee_no,
-        primary_department_id=payload.primary_department_id,
-        display_name=prepared.display_name,
-        position=prepared.position,
-        phone=prepared.phone,
-        version=1,
-    )
-    sorted_pt = tuple(
-        sorted(
-            (
-                EmployeeDepartmentSummary(department_id=pt_id, name=dept_names[pt_id])
-                for pt_id in payload.part_time_department_ids
-            ),
-            key=lambda item: (item.name, item.department_id),
-        )
-    )
-    enrichment = EmployeeRowEnrichment(
-        account=MemberAccountView(
-            username=account_username,
-            email=account_email,
-            last_login_at=account_last_login_at,
-            membership_status=TenantMembershipStatus.ACTIVE,
-        ),
-        primary_department_name=dept_names[payload.primary_department_id],
-        part_time_departments=sorted_pt,
-        roles=(),
-        role_assignments=(),
-    )
-    detail = _project_employee_detail(fresh_ctx, emp_row_data, enrichment)
     return _project_employee_created(
         detail,
         initial_password=prepared.initial_password if account_created else None,
@@ -1597,193 +1631,220 @@ async def update_employee(
     payload: UpdateEmployeeRequest,
     clock: UtcClock = utc_now,
 ) -> EmployeeDetail:
-    """编辑员工资料（可见性 -> 行权限 -> 手机号明文级别 -> 乐观锁版本 -> 字段与兼职校验 -> 无变更免审或更新审计）。"""
+    """编辑员工资料（P -> T 守卫锁序 -> 可见性与权限 -> 手机号明文级别 -> 乐观锁版本 -> 无变更或更新审计）。"""
     try:
-        async with tenant_session.begin():
-            fresh_ctx = await _enter_tenant_write_critical_section(
-                ctx,
-                tenant_session,
-                platform_session=platform_session,
-            )
-            _ensure_route_permission_in_plan(fresh_ctx, USER_EMPLOYEE_EDIT)
+        guard_res = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=USER_EMPLOYEE_EDIT,
+            clock=clock,
+        )
+        fresh_ctx = guard_res.ctx
 
-            emp_row = await _load_visible_member_employee(fresh_ctx, tenant_session, employee_id)
-            if not authorize_record(
+        emp_row = await _load_visible_member_employee(fresh_ctx, tenant_session, employee_id)
+        if not authorize_record(
+            fresh_ctx,
+            USER_EMPLOYEE_EDIT,
+            domain_id=emp_row.primary_department_id,
+            owner_employee_id=emp_row.id,
+        ):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "无权编辑该员工资料")
+
+        phone_provided = "phone" in payload.model_fields_set
+        if phone_provided:
+            current_phone_level = field_level(
                 fresh_ctx,
-                USER_EMPLOYEE_EDIT,
+                FIELD_EMPLOYEE_PHONE,
                 domain_id=emp_row.primary_department_id,
                 owner_employee_id=emp_row.id,
-            ):
-                raise AppError(ErrorCode.PERMISSION_DENIED, "无权编辑该员工资料")
+            )
+            if current_phone_level is not FieldPolicyLevel.PLAIN:
+                raise AppError(ErrorCode.PERMISSION_DENIED, "无权修改该员工的手机号")
 
-            phone_provided = "phone" in payload.model_fields_set
-            if phone_provided:
-                current_phone_level = field_level(
-                    fresh_ctx,
-                    FIELD_EMPLOYEE_PHONE,
-                    domain_id=emp_row.primary_department_id,
-                    owner_employee_id=emp_row.id,
-                )
-                if current_phone_level is not FieldPolicyLevel.PLAIN:
-                    raise AppError(ErrorCode.PERMISSION_DENIED, "无权修改该员工的手机号")
-
-            if emp_row.version != payload.version:
-                raise AppError(
-                    ErrorCode.OBJECT_VERSION_CONFLICT,
-                    _EMPLOYEE_CONFLICT_MESSAGE,
-                    detail={"current_version": emp_row.version},
-                )
-
-            clean_employee_no = _normalize_employee_no(payload.employee_no)
-            clean_display_name = _normalize_employee_display_name(payload.display_name)
-            next_phone = _normalize_phone(payload.phone) if phone_provided else emp_row.phone
-            next_position = (
-                _normalize_position(payload.position) if "position" in payload.model_fields_set else emp_row.position
+        if emp_row.version != payload.version:
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                _EMPLOYEE_CONFLICT_MESSAGE,
+                detail={"current_version": emp_row.version},
             )
 
-            if clean_employee_no != emp_row.employee_no:
-                dup_no = (
-                    await tenant_session.execute(
-                        select(Employee.id).where(
-                            Employee.employee_no == clean_employee_no,
-                            Employee.id != emp_row.id,
-                        )
-                    )
-                ).scalar_one_or_none()
-                if dup_no is not None:
-                    _raise_validation_error(
-                        ("body", "employee_no"),
-                        "duplicate_employee_no",
-                        _DUPLICATE_EMPLOYEE_NO_MESSAGE,
-                    )
+        clean_employee_no = _normalize_employee_no(payload.employee_no)
+        clean_display_name = _normalize_employee_display_name(payload.display_name)
+        next_phone = _normalize_phone(payload.phone) if phone_provided else emp_row.phone
+        next_position = (
+            _normalize_position(payload.position) if "position" in payload.model_fields_set else emp_row.position
+        )
 
-            await _validate_part_time_departments(
-                tenant_session,
-                primary_department_id=emp_row.primary_department_id,
-                part_time_department_ids=payload.part_time_department_ids,
-            )
-
-            old_pt_ids = frozenset(
-                (
-                    await tenant_session.execute(
-                        select(EmployeeDepartment.department_id).where(EmployeeDepartment.employee_id == emp_row.id)
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            new_pt_ids = frozenset(payload.part_time_department_ids)
-
-            if (
-                clean_employee_no == emp_row.employee_no
-                and clean_display_name == emp_row.display_name
-                and next_position == emp_row.position
-                and next_phone == emp_row.phone
-                and new_pt_ids == old_pt_ids
-            ):
-                enrichments = await _enrich_employee_rows(
-                    fresh_ctx,
-                    tenant_session,
-                    platform_session,
-                    (emp_row,),
-                    include_assignments=True,
-                )
-                return _project_employee_detail(fresh_ctx, emp_row, enrichments[emp_row.id])
-
-            now = read_clock(clock)
-            updated_ver = (
+        if clean_employee_no != emp_row.employee_no:
+            dup_no = (
                 await tenant_session.execute(
-                    sa.update(Employee)
-                    .where(Employee.id == emp_row.id, Employee.version == payload.version)
-                    .values(
-                        employee_no=clean_employee_no,
-                        display_name=clean_display_name,
-                        position=next_position,
-                        phone=next_phone,
-                        version=Employee.version + 1,
-                        updated_at=now,
+                    select(Employee.id).where(
+                        Employee.employee_no == clean_employee_no,
+                        Employee.id != emp_row.id,
                     )
-                    .returning(Employee.version)
                 )
             ).scalar_one_or_none()
-            if updated_ver is None:
-                latest_ver = (
-                    await tenant_session.execute(select(Employee.version).where(Employee.id == emp_row.id))
-                ).scalar_one_or_none()
-                raise AppError(
-                    ErrorCode.OBJECT_VERSION_CONFLICT,
-                    _EMPLOYEE_CONFLICT_MESSAGE,
-                    detail={"current_version": int(latest_ver) if latest_ver is not None else emp_row.version},
+            if dup_no is not None:
+                _raise_validation_error(
+                    ("body", "employee_no"),
+                    "duplicate_employee_no",
+                    _DUPLICATE_EMPLOYEE_NO_MESSAGE,
                 )
 
-            pt_changed = new_pt_ids != old_pt_ids
-            if pt_changed:
-                removed_pts = old_pt_ids - new_pt_ids
-                added_pts = new_pt_ids - old_pt_ids
-                if removed_pts:
-                    await tenant_session.execute(
-                        delete(EmployeeDepartment).where(
-                            EmployeeDepartment.employee_id == emp_row.id,
-                            EmployeeDepartment.department_id.in_(removed_pts),
-                        )
-                    )
-                for pt_id in added_pts:
-                    tenant_session.add(
-                        EmployeeDepartment(
-                            employee_id=emp_row.id,
-                            department_id=pt_id,
-                        )
-                    )
-                await tenant_session.flush()
+        await _validate_part_time_departments(
+            tenant_session,
+            primary_department_id=emp_row.primary_department_id,
+            part_time_department_ids=payload.part_time_department_ids,
+        )
 
-            await write_tenant_audit(
-                tenant_session,
-                action=TenantAuditAction.EMPLOYEE_UPDATED,
-                actor_type=TenantAuditActorType.ACCOUNT,
-                actor_account_id=fresh_ctx.account_id,
-                actor_employee_id=fresh_ctx.employee_id,
-                outcome=TenantAuditOutcome.ALLOWED,
-                target_type="employee",
-                target_id=emp_row.id,
-                detail={
-                    "employee_no_from": emp_row.employee_no,
-                    "employee_no_to": clean_employee_no,
-                    "display_name_from": emp_row.display_name,
-                    "display_name_to": clean_display_name,
-                    "position_from": emp_row.position,
-                    "position_to": next_position,
-                    "part_time_departments_changed": pt_changed,
-                    "phone_changed": next_phone != emp_row.phone,
-                },
+        old_pt_ids = frozenset(
+            (
+                await tenant_session.execute(
+                    select(EmployeeDepartment.department_id).where(EmployeeDepartment.employee_id == emp_row.id)
+                )
             )
+            .scalars()
+            .all()
+        )
+        new_pt_ids = frozenset(payload.part_time_department_ids)
 
-            updated_row = EmployeeRowData(
-                id=emp_row.id,
-                account_id=emp_row.account_id,
-                employee_no=clean_employee_no,
-                primary_department_id=emp_row.primary_department_id,
-                display_name=clean_display_name,
-                position=next_position,
-                phone=next_phone,
-                version=int(updated_ver),
-            )
+        if (
+            clean_employee_no == emp_row.employee_no
+            and clean_display_name == emp_row.display_name
+            and next_position == emp_row.position
+            and next_phone == emp_row.phone
+            and new_pt_ids == old_pt_ids
+        ):
             enrichments = await _enrich_employee_rows(
                 fresh_ctx,
                 tenant_session,
                 platform_session,
-                (updated_row,),
+                (emp_row,),
                 include_assignments=True,
             )
-            return _project_employee_detail(fresh_ctx, updated_row, enrichments[updated_row.id])
-    except IntegrityError as exc:
-        mapped = _map_employee_integrity_error(exc)
-        if mapped is not None:
-            raise mapped from exc
-        raise
-    finally:
+            detail = _project_employee_detail(fresh_ctx, emp_row, enrichments[emp_row.id])
+            await tenant_session.rollback()
+            await platform_session.rollback()
+            if detail.phone_level is FieldPolicyLevel.PLAIN and detail.phone is not None:
+                await _commit_sensitive_viewed_audit(
+                    fresh_ctx,
+                    platform_session,
+                    view="update",
+                    plain_employee_ids=(detail.employee_id,),
+                    target_id=detail.employee_id,
+                    clock=clock,
+                )
+            return detail
+
+        now = read_clock(clock)
+        updated_ver = (
+            await tenant_session.execute(
+                sa.update(Employee)
+                .where(Employee.id == emp_row.id, Employee.version == payload.version)
+                .values(
+                    employee_no=clean_employee_no,
+                    display_name=clean_display_name,
+                    position=next_position,
+                    phone=next_phone,
+                    version=Employee.version + 1,
+                    updated_at=now,
+                )
+                .returning(Employee.version)
+            )
+        ).scalar_one_or_none()
+        if updated_ver is None:
+            latest_ver = (
+                await tenant_session.execute(select(Employee.version).where(Employee.id == emp_row.id))
+            ).scalar_one_or_none()
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                _EMPLOYEE_CONFLICT_MESSAGE,
+                detail={"current_version": int(latest_ver) if latest_ver is not None else emp_row.version},
+            )
+
+        pt_changed = new_pt_ids != old_pt_ids
+        if pt_changed:
+            removed_pts = old_pt_ids - new_pt_ids
+            added_pts = new_pt_ids - old_pt_ids
+            if removed_pts:
+                await tenant_session.execute(
+                    delete(EmployeeDepartment).where(
+                        EmployeeDepartment.employee_id == emp_row.id,
+                        EmployeeDepartment.department_id.in_(removed_pts),
+                    )
+                )
+            for pt_id in added_pts:
+                tenant_session.add(
+                    EmployeeDepartment(
+                        employee_id=emp_row.id,
+                        department_id=pt_id,
+                    )
+                )
+            await tenant_session.flush()
+
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.EMPLOYEE_UPDATED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="employee",
+            target_id=emp_row.id,
+            detail={
+                "employee_no_from": emp_row.employee_no,
+                "employee_no_to": clean_employee_no,
+                "display_name_from": emp_row.display_name,
+                "display_name_to": clean_display_name,
+                "position_from": emp_row.position,
+                "position_to": next_position,
+                "part_time_departments_changed": pt_changed,
+                "phone_changed": next_phone != emp_row.phone,
+            },
+        )
+
+        updated_row = EmployeeRowData(
+            id=emp_row.id,
+            account_id=emp_row.account_id,
+            employee_no=clean_employee_no,
+            primary_department_id=emp_row.primary_department_id,
+            display_name=clean_display_name,
+            position=next_position,
+            phone=next_phone,
+            version=int(updated_ver),
+        )
+        enrichments = await _enrich_employee_rows(
+            fresh_ctx,
+            tenant_session,
+            platform_session,
+            (updated_row,),
+            include_assignments=True,
+        )
+        detail = _project_employee_detail(fresh_ctx, updated_row, enrichments[updated_row.id])
+        if detail.phone_level is FieldPolicyLevel.PLAIN and detail.phone is not None:
+            await _write_sensitive_viewed_in_tx(
+                fresh_ctx,
+                tenant_session,
+                view="update",
+                plain_employee_ids=(detail.employee_id,),
+                target_id=detail.employee_id,
+            )
+        await tenant_session.commit()
+        await platform_session.rollback()
+        return detail
+    except BaseException as exc:
+        if tenant_session.in_transaction():
+            with contextlib.suppress(Exception):
+                await tenant_session.rollback()
         if platform_session.in_transaction():
             with contextlib.suppress(Exception):
                 await platform_session.rollback()
+        if isinstance(exc, IntegrityError):
+            mapped = _map_employee_integrity_error(exc)
+            if mapped is not None:
+                raise mapped from exc
+        raise
 
 
 async def _validate_and_authorize_transfer(
@@ -1794,7 +1855,7 @@ async def _validate_and_authorize_transfer(
     to_department_id: UUID,
     expected_version: int | None,
 ) -> EmployeeRowData:
-    """统一执行调岗与调岗预览的 6 步前置校验顺序。"""
+    """统一执行调岗与调岗预览的前置校验顺序（含目标主部门域读权限复核）。"""
     emp_row = await _load_visible_member_employee(ctx, tenant_session, employee_id)
 
     if not authorize_record(
@@ -1819,6 +1880,14 @@ async def _validate_and_authorize_transfer(
         owner_employee_id=None,
     ):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无目标部门的员工编辑权限")
+
+    if not authorize_record(
+        ctx,
+        USER_EMPLOYEE_READ,
+        domain_id=to_department_id,
+        owner_employee_id=emp_row.id,
+    ):
+        raise AppError(ErrorCode.PERMISSION_DENIED, _TRANSFER_TARGET_READ_DENIED_MESSAGE)
 
     if expected_version is not None and emp_row.version != expected_version:
         raise AppError(
@@ -1845,66 +1914,73 @@ async def preview_employee_transfer(
     *,
     employee_id: UUID,
     payload: PreviewEmployeeTransferRequest,
+    clock: UtcClock = utc_now,
 ) -> PreviewEmployeeTransferResponse:
-    """预览员工跨部门调岗影响：校验原/目标部门域权限并返回原主部门域角色分配及默认回收配置。"""
+    """预览员工跨部门调岗影响：按 P -> T 锁序校验原/目标部门域读写权限并返回原主部门域角色分配及默认回收配置。"""
     try:
-        async with tenant_session.begin():
-            fresh_ctx = await _enter_tenant_write_critical_section(
-                ctx,
-                tenant_session,
-                platform_session=platform_session,
-            )
-            _ensure_route_permission_in_plan(fresh_ctx, USER_EMPLOYEE_EDIT)
+        guard_res = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=USER_EMPLOYEE_EDIT,
+            clock=clock,
+        )
+        fresh_ctx = guard_res.ctx
 
-            emp_row = await _validate_and_authorize_transfer(
-                fresh_ctx,
-                tenant_session,
-                employee_id=employee_id,
-                to_department_id=payload.to_department_id,
-                expected_version=None,
-            )
+        emp_row = await _validate_and_authorize_transfer(
+            fresh_ctx,
+            tenant_session,
+            employee_id=employee_id,
+            to_department_id=payload.to_department_id,
+            expected_version=None,
+        )
 
-            assign_rows = (
-                await tenant_session.execute(
-                    select(
-                        EmployeeRoleAssignment.id,
-                        EmployeeRoleAssignment.role_id,
-                        Role.name,
-                        EmployeeRoleAssignment.department_id,
-                        Department.name,
-                    )
-                    .join(Role, Role.id == EmployeeRoleAssignment.role_id)
-                    .join(Department, Department.id == EmployeeRoleAssignment.department_id)
-                    .where(
-                        EmployeeRoleAssignment.employee_id == emp_row.id,
-                        EmployeeRoleAssignment.department_id == emp_row.primary_department_id,
-                    )
+        assign_rows = (
+            await tenant_session.execute(
+                select(
+                    EmployeeRoleAssignment.id,
+                    EmployeeRoleAssignment.role_id,
+                    Role.name,
+                    EmployeeRoleAssignment.department_id,
+                    Department.name,
                 )
-            ).all()
-            roles_to_revoke = sorted(
-                (
-                    EmployeeRoleAssignmentItem(
-                        assignment_id=row[0],
-                        role=EmployeeRoleSummary(role_id=row[1], name=row[2]),
-                        department=EmployeeDepartmentSummary(department_id=row[3], name=row[4]),
-                    )
-                    for row in assign_rows
-                ),
-                key=lambda item: (item.role.name, item.department.name, item.assignment_id),
+                .join(Role, Role.id == EmployeeRoleAssignment.role_id)
+                .join(Department, Department.id == EmployeeRoleAssignment.department_id)
+                .where(
+                    EmployeeRoleAssignment.employee_id == emp_row.id,
+                    EmployeeRoleAssignment.department_id == emp_row.primary_department_id,
+                )
             )
-            revoke_default = get_config_value(USERS_TRANSFER_REVOKE_OLD_ROLES_KEY)
-            if not isinstance(revoke_default, bool):
-                raise TypeError(f"配置项 {USERS_TRANSFER_REVOKE_OLD_ROLES_KEY} 必须为布尔值")
+        ).all()
+        roles_to_revoke = sorted(
+            (
+                EmployeeRoleAssignmentItem(
+                    assignment_id=row[0],
+                    role=EmployeeRoleSummary(role_id=row[1], name=row[2]),
+                    department=EmployeeDepartmentSummary(department_id=row[3], name=row[4]),
+                )
+                for row in assign_rows
+            ),
+            key=lambda item: (item.role.name, item.department.name, item.assignment_id),
+        )
+        revoke_default = get_config_value(USERS_TRANSFER_REVOKE_OLD_ROLES_KEY)
+        if not isinstance(revoke_default, bool):
+            raise TypeError(f"配置项 {USERS_TRANSFER_REVOKE_OLD_ROLES_KEY} 必须为布尔值")
 
-            await tenant_session.rollback()
-            return PreviewEmployeeTransferResponse(
-                roles_to_revoke=roles_to_revoke,
-                revoke_by_default=revoke_default,
-            )
-    finally:
+        await tenant_session.rollback()
+        await platform_session.rollback()
+        return PreviewEmployeeTransferResponse(
+            roles_to_revoke=roles_to_revoke,
+            revoke_by_default=revoke_default,
+        )
+    except BaseException:
+        if tenant_session.in_transaction():
+            with contextlib.suppress(Exception):
+                await tenant_session.rollback()
         if platform_session.in_transaction():
             with contextlib.suppress(Exception):
                 await platform_session.rollback()
+        raise
 
 
 # 写入函数不注册为 AI 工具，签定表禁止 AI 执行员工写入与成员状态变更。
@@ -1922,28 +1998,29 @@ async def transfer_employee(
     if tenant_session.in_transaction():
         raise RuntimeError("员工调岗必须在租户库事务起点调用")
 
-    if payload.revoke_old_roles:
-        try:
-            available = await count_available_tenant_admins(
-                platform_session,
-                tenant_session,
-                tenant_id=ctx.tenant_id,
-            )
-            fresh_ctx = await refresh_tenant_grants(
-                ctx,
-                tenant_session,
-                platform_session=platform_session,
-            )
-            _ensure_route_permission_in_plan(fresh_ctx, USER_EMPLOYEE_EDIT)
+    try:
+        guard_res = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=USER_EMPLOYEE_EDIT,
+            clock=clock,
+            count_admins=payload.revoke_old_roles,
+        )
+        fresh_ctx = guard_res.ctx
 
-            emp_row = await _validate_and_authorize_transfer(
-                fresh_ctx,
-                tenant_session,
-                employee_id=employee_id,
-                to_department_id=payload.to_department_id,
-                expected_version=payload.version,
-            )
+        emp_row = await _validate_and_authorize_transfer(
+            fresh_ctx,
+            tenant_session,
+            employee_id=employee_id,
+            to_department_id=payload.to_department_id,
+            expected_version=payload.version,
+        )
 
+        revoked_assignment_count = 0
+        proj_ctx = fresh_ctx
+        if payload.revoke_old_roles:
+            assert guard_res.available_admins is not None
             old_primary_assignment_ids = frozenset(
                 (
                     await tenant_session.execute(
@@ -1957,210 +2034,135 @@ async def transfer_employee(
                 .all()
             )
             ensure_tenant_admin_remains(
-                available,
+                guard_res.available_admins,
                 excluded_assignment_ids=old_primary_assignment_ids,
             )
+            revoked_assignment_count = len(old_primary_assignment_ids)
 
             if old_primary_assignment_ids:
                 await tenant_session.execute(
                     delete(EmployeeRoleAssignment).where(EmployeeRoleAssignment.id.in_(old_primary_assignment_ids))
                 )
+                if emp_row.id == fresh_ctx.employee_id:
+                    proj_ctx = await refresh_tenant_grants(
+                        fresh_ctx,
+                        tenant_session,
+                        platform_session=platform_session,
+                    )
+                    if not authorize_record(
+                        proj_ctx,
+                        USER_EMPLOYEE_READ,
+                        domain_id=payload.to_department_id,
+                        owner_employee_id=emp_row.id,
+                    ):
+                        raise AppError(ErrorCode.PERMISSION_DENIED, _TRANSFER_TARGET_READ_DENIED_MESSAGE)
 
-            pt_exists = (
-                await tenant_session.execute(
-                    select(sa.literal(1)).where(
-                        EmployeeDepartment.employee_id == emp_row.id,
-                        EmployeeDepartment.department_id == payload.to_department_id,
-                    )
+        pt_exists = (
+            await tenant_session.execute(
+                select(sa.literal(1)).where(
+                    EmployeeDepartment.employee_id == emp_row.id,
+                    EmployeeDepartment.department_id == payload.to_department_id,
                 )
-            ).scalar_one_or_none() is not None
-            if pt_exists:
-                await tenant_session.execute(
-                    delete(EmployeeDepartment).where(
-                        EmployeeDepartment.employee_id == emp_row.id,
-                        EmployeeDepartment.department_id == payload.to_department_id,
-                    )
+            )
+        ).scalar_one_or_none() is not None
+        if pt_exists:
+            await tenant_session.execute(
+                delete(EmployeeDepartment).where(
+                    EmployeeDepartment.employee_id == emp_row.id,
+                    EmployeeDepartment.department_id == payload.to_department_id,
                 )
+            )
 
-            now = read_clock(clock)
-            updated_ver = (
-                await tenant_session.execute(
-                    sa.update(Employee)
-                    .where(Employee.id == emp_row.id, Employee.version == payload.version)
-                    .values(
-                        primary_department_id=payload.to_department_id,
-                        version=Employee.version + 1,
-                        updated_at=now,
-                    )
-                    .returning(Employee.version)
+        now = read_clock(clock)
+        updated_ver = (
+            await tenant_session.execute(
+                sa.update(Employee)
+                .where(Employee.id == emp_row.id, Employee.version == payload.version)
+                .values(
+                    primary_department_id=payload.to_department_id,
+                    version=Employee.version + 1,
+                    updated_at=now,
                 )
+                .returning(Employee.version)
+            )
+        ).scalar_one_or_none()
+        if updated_ver is None:
+            latest_ver = (
+                await tenant_session.execute(select(Employee.version).where(Employee.id == emp_row.id))
             ).scalar_one_or_none()
-            if updated_ver is None:
-                latest_ver = (
-                    await tenant_session.execute(select(Employee.version).where(Employee.id == emp_row.id))
-                ).scalar_one_or_none()
-                raise AppError(
-                    ErrorCode.OBJECT_VERSION_CONFLICT,
-                    _EMPLOYEE_CONFLICT_MESSAGE,
-                    detail={"current_version": int(latest_ver) if latest_ver is not None else emp_row.version},
-                )
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                _EMPLOYEE_CONFLICT_MESSAGE,
+                detail={"current_version": int(latest_ver) if latest_ver is not None else emp_row.version},
+            )
 
+        if payload.revoke_old_roles:
             await bump_policy_version(
                 tenant_session,
                 tenant_id=fresh_ctx.tenant_id,
                 publisher=publisher,
             )
-            await write_tenant_audit(
-                tenant_session,
-                action=TenantAuditAction.EMPLOYEE_TRANSFERRED,
-                actor_type=TenantAuditActorType.ACCOUNT,
-                actor_account_id=fresh_ctx.account_id,
-                actor_employee_id=fresh_ctx.employee_id,
-                outcome=TenantAuditOutcome.ALLOWED,
-                target_type="employee",
-                target_id=emp_row.id,
-                detail={
-                    "from_department_id": str(emp_row.primary_department_id),
-                    "to_department_id": str(payload.to_department_id),
-                    "revoke_old_roles": True,
-                    "revoked_assignment_count": len(old_primary_assignment_ids),
-                    "removed_from_part_time": pt_exists,
-                },
-            )
 
-            proj_ctx = (
-                await refresh_tenant_grants(fresh_ctx, tenant_session)
-                if emp_row.id == fresh_ctx.employee_id and old_primary_assignment_ids
-                else fresh_ctx
-            )
-            updated_row = EmployeeRowData(
-                id=emp_row.id,
-                account_id=emp_row.account_id,
-                employee_no=emp_row.employee_no,
-                primary_department_id=payload.to_department_id,
-                display_name=emp_row.display_name,
-                position=emp_row.position,
-                phone=emp_row.phone,
-                version=int(updated_ver),
-            )
-            enrichments = await _enrich_employee_rows(
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.EMPLOYEE_TRANSFERRED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="employee",
+            target_id=emp_row.id,
+            detail={
+                "from_department_id": str(emp_row.primary_department_id),
+                "to_department_id": str(payload.to_department_id),
+                "revoke_old_roles": payload.revoke_old_roles,
+                "revoked_assignment_count": revoked_assignment_count,
+                "removed_from_part_time": pt_exists,
+            },
+        )
+
+        updated_row = EmployeeRowData(
+            id=emp_row.id,
+            account_id=emp_row.account_id,
+            employee_no=emp_row.employee_no,
+            primary_department_id=payload.to_department_id,
+            display_name=emp_row.display_name,
+            position=emp_row.position,
+            phone=emp_row.phone,
+            version=int(updated_ver),
+        )
+        enrichments = await _enrich_employee_rows(
+            proj_ctx,
+            tenant_session,
+            platform_session,
+            (updated_row,),
+            include_assignments=True,
+        )
+        detail = _project_employee_detail(proj_ctx, updated_row, enrichments[updated_row.id])
+        if detail.phone_level is FieldPolicyLevel.PLAIN and detail.phone is not None:
+            await _write_sensitive_viewed_in_tx(
                 proj_ctx,
                 tenant_session,
-                platform_session,
-                (updated_row,),
-                include_assignments=True,
+                view="transfer",
+                plain_employee_ids=(detail.employee_id,),
+                target_id=detail.employee_id,
             )
-            detail = _project_employee_detail(proj_ctx, updated_row, enrichments[updated_row.id])
 
-            # 先提交租户库使分配删除可见，再提交平台库释放 K_tenant
-            await tenant_session.commit()
+        # 先提交租户库使变更可见，再提交/回滚平台库释放 K_tenant / Tenant FOR SHARE
+        await tenant_session.commit()
+        if payload.revoke_old_roles:
             await platform_session.commit()
-            return detail
-        except BaseException:
-            if tenant_session.in_transaction():
-                with contextlib.suppress(Exception):
-                    await tenant_session.rollback()
-            if platform_session.in_transaction():
-                with contextlib.suppress(Exception):
-                    await platform_session.rollback()
-            raise
-
-    try:
-        async with tenant_session.begin():
-            fresh_ctx = await _enter_tenant_write_critical_section(
-                ctx,
-                tenant_session,
-                platform_session=platform_session,
-            )
-            _ensure_route_permission_in_plan(fresh_ctx, USER_EMPLOYEE_EDIT)
-
-            emp_row = await _validate_and_authorize_transfer(
-                fresh_ctx,
-                tenant_session,
-                employee_id=employee_id,
-                to_department_id=payload.to_department_id,
-                expected_version=payload.version,
-            )
-
-            pt_exists = (
-                await tenant_session.execute(
-                    select(sa.literal(1)).where(
-                        EmployeeDepartment.employee_id == emp_row.id,
-                        EmployeeDepartment.department_id == payload.to_department_id,
-                    )
-                )
-            ).scalar_one_or_none() is not None
-            if pt_exists:
-                await tenant_session.execute(
-                    delete(EmployeeDepartment).where(
-                        EmployeeDepartment.employee_id == emp_row.id,
-                        EmployeeDepartment.department_id == payload.to_department_id,
-                    )
-                )
-
-            now = read_clock(clock)
-            updated_ver = (
-                await tenant_session.execute(
-                    sa.update(Employee)
-                    .where(Employee.id == emp_row.id, Employee.version == payload.version)
-                    .values(
-                        primary_department_id=payload.to_department_id,
-                        version=Employee.version + 1,
-                        updated_at=now,
-                    )
-                    .returning(Employee.version)
-                )
-            ).scalar_one_or_none()
-            if updated_ver is None:
-                latest_ver = (
-                    await tenant_session.execute(select(Employee.version).where(Employee.id == emp_row.id))
-                ).scalar_one_or_none()
-                raise AppError(
-                    ErrorCode.OBJECT_VERSION_CONFLICT,
-                    _EMPLOYEE_CONFLICT_MESSAGE,
-                    detail={"current_version": int(latest_ver) if latest_ver is not None else emp_row.version},
-                )
-
-            await write_tenant_audit(
-                tenant_session,
-                action=TenantAuditAction.EMPLOYEE_TRANSFERRED,
-                actor_type=TenantAuditActorType.ACCOUNT,
-                actor_account_id=fresh_ctx.account_id,
-                actor_employee_id=fresh_ctx.employee_id,
-                outcome=TenantAuditOutcome.ALLOWED,
-                target_type="employee",
-                target_id=emp_row.id,
-                detail={
-                    "from_department_id": str(emp_row.primary_department_id),
-                    "to_department_id": str(payload.to_department_id),
-                    "revoke_old_roles": False,
-                    "revoked_assignment_count": 0,
-                    "removed_from_part_time": pt_exists,
-                },
-            )
-
-            updated_row = EmployeeRowData(
-                id=emp_row.id,
-                account_id=emp_row.account_id,
-                employee_no=emp_row.employee_no,
-                primary_department_id=payload.to_department_id,
-                display_name=emp_row.display_name,
-                position=emp_row.position,
-                phone=emp_row.phone,
-                version=int(updated_ver),
-            )
-            enrichments = await _enrich_employee_rows(
-                fresh_ctx,
-                tenant_session,
-                platform_session,
-                (updated_row,),
-                include_assignments=True,
-            )
-            return _project_employee_detail(fresh_ctx, updated_row, enrichments[updated_row.id])
-    finally:
+        else:
+            await platform_session.rollback()
+        return detail
+    except BaseException:
+        if tenant_session.in_transaction():
+            with contextlib.suppress(Exception):
+                await tenant_session.rollback()
         if platform_session.in_transaction():
             with contextlib.suppress(Exception):
                 await platform_session.rollback()
+        raise
 
 
 # 写入函数不注册为 AI 工具，签定表禁止 AI 执行员工写入与成员状态变更。
@@ -2177,17 +2179,16 @@ async def disable_employee(
         raise RuntimeError("停用员工成员关系必须在租户库事务起点调用")
 
     try:
-        available = await count_available_tenant_admins(
+        guard_res = await enter_tenant_write_guard(
+            ctx,
             platform_session,
             tenant_session,
-            tenant_id=ctx.tenant_id,
+            required_permission=USER_EMPLOYEE_UPDATE_STATUS,
+            clock=clock,
+            count_admins=True,
         )
-        fresh_ctx = await refresh_tenant_grants(
-            ctx,
-            tenant_session,
-            platform_session=platform_session,
-        )
-        _ensure_route_permission_in_plan(fresh_ctx, USER_EMPLOYEE_UPDATE_STATUS)
+        fresh_ctx = guard_res.ctx
+        assert guard_res.available_admins is not None
 
         emp_row = await _load_visible_member_employee(fresh_ctx, tenant_session, employee_id)
         if not authorize_record(
@@ -2240,9 +2241,18 @@ async def disable_employee(
             item = project_employee_row(fresh_ctx, emp_row, enrichments[emp_row.id])
             await tenant_session.rollback()
             await platform_session.rollback()
+            if item.phone_level is FieldPolicyLevel.PLAIN and item.phone is not None:
+                await _commit_sensitive_viewed_audit(
+                    fresh_ctx,
+                    platform_session,
+                    view="status",
+                    plain_employee_ids=(item.employee_id,),
+                    target_id=item.employee_id,
+                    clock=clock,
+                )
             return item
 
-        ensure_tenant_admin_remains(available, removed_account_ids={emp_row.account_id})
+        ensure_tenant_admin_remains(guard_res.available_admins, removed_account_ids={emp_row.account_id})
 
         now = read_clock(clock)
         await tenants_service.set_membership_status(
@@ -2285,16 +2295,7 @@ async def disable_employee(
 
         # 先提交权威平台库事务（含成员状态停用、会话撤销与平台审计），杜绝虚假租户审计
         await platform_session.commit()
-    except BaseException:
-        if tenant_session.in_transaction():
-            with contextlib.suppress(Exception):
-                await tenant_session.rollback()
-        if platform_session.in_transaction():
-            with contextlib.suppress(Exception):
-                await platform_session.rollback()
-        raise
 
-    try:
         await write_tenant_audit(
             tenant_session,
             action=TenantAuditAction.EMPLOYEE_STATUS_CHANGED,
@@ -2311,22 +2312,24 @@ async def disable_employee(
                 "revoked_session_count": revoked_count,
             },
         )
+        if item.phone_level is FieldPolicyLevel.PLAIN and item.phone is not None:
+            await _write_sensitive_viewed_in_tx(
+                fresh_ctx,
+                tenant_session,
+                view="status",
+                plain_employee_ids=(item.employee_id,),
+                target_id=item.employee_id,
+            )
         await tenant_session.commit()
-    except Exception as audit_exc:
+        return item
+    except BaseException:
         if tenant_session.in_transaction():
             with contextlib.suppress(Exception):
                 await tenant_session.rollback()
-        logger.warning(
-            "成员停用平台库已提交，但租户操作审计提交失败",
-            extra={
-                "tenant_id": str(fresh_ctx.tenant_id),
-                "employee_id": str(emp_row.id),
-                "account_id": str(emp_row.account_id),
-                "exception_type": type(audit_exc).__qualname__,
-            },
-        )
-
-    return item
+        if platform_session.in_transaction():
+            with contextlib.suppress(Exception):
+                await platform_session.rollback()
+        raise
 
 
 # 写入函数不注册为 AI 工具，签定表禁止 AI 执行员工写入与成员状态变更。
@@ -2343,17 +2346,18 @@ async def enable_employee(
         raise RuntimeError("启用员工成员关系必须在租户库事务起点调用")
 
     try:
-        await lock_tenant_membership_guard(platform_session, tenant_id=ctx.tenant_id)
-        quota_limit = await tenants_service.lock_tenant_plan_for_quota(
-            platform_session,
-            tenant_id=ctx.tenant_id,
-        )
-        fresh_ctx = await _enter_tenant_write_critical_section(
+        guard_res = await enter_tenant_write_guard(
             ctx,
+            platform_session,
             tenant_session,
-            platform_session=platform_session,
+            required_permission=USER_EMPLOYEE_UPDATE_STATUS,
+            clock=clock,
+            acquire_membership_guard=True,
+            lock_plan_for_quota=True,
         )
-        _ensure_route_permission_in_plan(fresh_ctx, USER_EMPLOYEE_UPDATE_STATUS)
+        fresh_ctx = guard_res.ctx
+        assert guard_res.quota_max_users is not None
+        quota_limit = guard_res.quota_max_users
 
         emp_row = await _load_visible_member_employee(fresh_ctx, tenant_session, employee_id)
         if not authorize_record(
@@ -2385,6 +2389,15 @@ async def enable_employee(
             item = project_employee_row(fresh_ctx, emp_row, enrichments[emp_row.id])
             await tenant_session.rollback()
             await platform_session.rollback()
+            if item.phone_level is FieldPolicyLevel.PLAIN and item.phone is not None:
+                await _commit_sensitive_viewed_audit(
+                    fresh_ctx,
+                    platform_session,
+                    view="status",
+                    plain_employee_ids=(item.employee_id,),
+                    target_id=item.employee_id,
+                    clock=clock,
+                )
             return item
 
         current_active = await tenants_service.count_active_memberships(
@@ -2427,16 +2440,7 @@ async def enable_employee(
         item = project_employee_row(fresh_ctx, emp_row, enrichments[emp_row.id])
 
         await platform_session.commit()
-    except BaseException:
-        if tenant_session.in_transaction():
-            with contextlib.suppress(Exception):
-                await tenant_session.rollback()
-        if platform_session.in_transaction():
-            with contextlib.suppress(Exception):
-                await platform_session.rollback()
-        raise
 
-    try:
         await write_tenant_audit(
             tenant_session,
             action=TenantAuditAction.EMPLOYEE_STATUS_CHANGED,
@@ -2453,22 +2457,24 @@ async def enable_employee(
                 "revoked_session_count": 0,
             },
         )
+        if item.phone_level is FieldPolicyLevel.PLAIN and item.phone is not None:
+            await _write_sensitive_viewed_in_tx(
+                fresh_ctx,
+                tenant_session,
+                view="status",
+                plain_employee_ids=(item.employee_id,),
+                target_id=item.employee_id,
+            )
         await tenant_session.commit()
-    except Exception as audit_exc:
+        return item
+    except BaseException:
         if tenant_session.in_transaction():
             with contextlib.suppress(Exception):
                 await tenant_session.rollback()
-        logger.warning(
-            "成员启用平台库已提交，但租户操作审计提交失败",
-            extra={
-                "tenant_id": str(fresh_ctx.tenant_id),
-                "employee_id": str(emp_row.id),
-                "account_id": str(emp_row.account_id),
-                "exception_type": type(audit_exc).__qualname__,
-            },
-        )
-
-    return item
+        if platform_session.in_transaction():
+            with contextlib.suppress(Exception):
+                await platform_session.rollback()
+        raise
 
 
 __all__ = [

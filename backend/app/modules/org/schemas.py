@@ -5,8 +5,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
-SORT_ORDER_MIN: Final[int] = -1_000_000
-SORT_ORDER_MAX: Final[int] = 1_000_000
+SORT_ORDER_MIN: Final[int] = 0
+SORT_ORDER_MAX: Final[int] = 2_147_483_647
+MAX_DEPARTMENT_TREE_DEPTH: Final[int] = 64
 
 
 class DepartmentNode(BaseModel):
@@ -126,6 +127,7 @@ DepartmentTreeNode.model_rebuild()
 FilterDepartmentNode.model_rebuild()
 
 __all__ = [
+    "MAX_DEPARTMENT_TREE_DEPTH",
     "SORT_ORDER_MAX",
     "SORT_ORDER_MIN",
     "CreateDepartmentRequest",

@@ -322,7 +322,7 @@ def test_closure_matches_recompute_random_ops(platform_admin_url: str) -> None:
                     if op == "create":
                         parent_id = rng.choice(all_ids)
                         dept_name = f"随机部门_{step}"
-                        sort_val = rng.choice([None, rng.randint(-10, 30)])
+                        sort_val = rng.choice([None, rng.randint(0, 50)])
                         body: dict[str, object] = {"parent_id": str(parent_id), "name": dept_name}
                         if sort_val is not None:
                             body["sort_order"] = sort_val
@@ -1452,3 +1452,296 @@ def test_inv6_policy_version_bump_rules_immediate_visibility_shift_and_helpers(
         finally:
             asyncio.run(dispose_all_tenant_engines())
             asyncio.run(cleanup_golden_sample(sample, engine_pool=pool))
+
+
+def test_b8_c10_department_depth_64_iterative_tree_and_sort_order_update_compat(
+    platform_admin_url: str,
+) -> None:
+    """B8（C10）：同级默认排序超 1_000_000 后 PUT 兼容、INT4 上界溢出 422，以及 64 层深链迭代组装与 65 层拦截。"""
+    with temporary_platform_database(platform_admin_url) as (_p_db, p_url):
+        env = asyncio.run(_provision_org_tenant(p_url))
+        try:
+            app = create_app(
+                settings=Settings(
+                    platform_database_url=SecretStr(p_url),
+                    token_signing_key=SecretStr(env.signing_key),
+                    app_env=AppEnv.TEST,
+                ),
+                env_file=None,
+            )
+            with TestClient(app) as client:
+                token = _login_tenant(
+                    client,
+                    username=env.admin_username,
+                    password=_ADMIN_PW,
+                    tenant_id=env.tenant_id,
+                )
+
+                # 1) sort_order=1_000_000 -> 省略 sort_order 生成 1_000_001 -> PUT 改名传 1_000_001 成功 200
+                r_s1 = client.post(
+                    "/api/v1/tenant/org/departments",
+                    headers=_auth(token),
+                    json={"parent_id": str(env.root_department_id), "name": "百万排序基准", "sort_order": 1_000_000},
+                )
+                assert r_s1.status_code == 201, r_s1.text
+                assert r_s1.json()["sort_order"] == 1_000_000
+
+                r_s2 = client.post(
+                    "/api/v1/tenant/org/departments",
+                    headers=_auth(token),
+                    json={"parent_id": str(env.root_department_id), "name": "百万后默认排序"},
+                )
+                assert r_s2.status_code == 201, r_s2.text
+                assert r_s2.json()["sort_order"] == 1_000_001
+                s2_id = r_s2.json()["department_id"]
+
+                r_s2_put = client.put(
+                    f"/api/v1/tenant/org/departments/{s2_id}",
+                    headers=_auth(token),
+                    json={
+                        "name": "百万后改名兼容",
+                        "sort_order": 1_000_001,
+                        "dingtalk_dept_id": None,
+                        "version": 1,
+                    },
+                )
+                assert r_s2_put.status_code == 200, r_s2_put.text
+                assert r_s2_put.json()["sort_order"] == 1_000_001
+                assert r_s2_put.json()["version"] == 2
+
+                # 负数 sort_order 422；达到 INT4 上界 2_147_483_647 后省略 sort_order 报 sort_order_overflow 422
+                r_neg = client.post(
+                    "/api/v1/tenant/org/departments",
+                    headers=_auth(token),
+                    json={"parent_id": str(env.root_department_id), "name": "负数排序", "sort_order": -1},
+                )
+                assert r_neg.status_code == 422
+
+                r_max = client.post(
+                    "/api/v1/tenant/org/departments",
+                    headers=_auth(token),
+                    json={
+                        "parent_id": str(env.root_department_id),
+                        "name": "INT4上界部门",
+                        "sort_order": 2_147_483_647,
+                    },
+                )
+                assert r_max.status_code == 201, r_max.text
+                r_overflow = client.post(
+                    "/api/v1/tenant/org/departments",
+                    headers=_auth(token),
+                    json={"parent_id": str(env.root_department_id), "name": "溢出测试部门"},
+                )
+                assert r_overflow.status_code == 422
+                assert r_overflow.json()["detail"]["fields"][0]["loc"] == ["body", "sort_order"]
+                assert r_overflow.json()["detail"]["fields"][0]["code"] == "sort_order_overflow"
+
+                # 2) 构建深度 64 链（root 为 0，D_1..D_64 为 1..64）
+                chain_ids: list[UUID] = [env.root_department_id]
+                for depth in range(1, 65):
+                    r_c = client.post(
+                        "/api/v1/tenant/org/departments",
+                        headers=_auth(token),
+                        json={"parent_id": str(chain_ids[-1]), "name": f"深层部门_{depth}", "sort_order": 0},
+                    )
+                    assert r_c.status_code == 201, f"depth={depth}: {r_c.text}"
+                    chain_ids.append(UUID(str(r_c.json()["department_id"])))
+
+                # getDepartmentTree 与 listEmployeeFilterOptions 在 64 层深度下均稳定返回 200 OK
+                r_tree = client.get("/api/v1/tenant/org/departments", headers=_auth(token))
+                assert r_tree.status_code == 200, r_tree.text
+                curr_node = r_tree.json()["root"]
+                max_seen_depth = 0
+                stack: list[tuple[dict[str, object], int]] = [(curr_node, 0)]
+                while stack:
+                    nd, dp = stack.pop()
+                    max_seen_depth = max(max_seen_depth, dp)
+                    ch = nd["children"]
+                    assert isinstance(ch, list)
+                    for child in ch:
+                        assert isinstance(child, dict)
+                        stack.append((child, dp + 1))
+                assert max_seen_depth == 64
+
+                r_filter = client.get("/api/v1/tenant/users/filter-options", headers=_auth(token))
+                assert r_filter.status_code == 200, r_filter.text
+
+                # 在第 64 层节点下继续新增第 65 层 -> 422 max_depth_exceeded
+                r_d65 = client.post(
+                    "/api/v1/tenant/org/departments",
+                    headers=_auth(token),
+                    json={"parent_id": str(chain_ids[64]), "name": "超限第65层", "sort_order": 0},
+                )
+                assert r_d65.status_code == 422
+                assert r_d65.json()["detail"]["fields"][0]["loc"] == ["body", "parent_id"]
+                assert r_d65.json()["detail"]["fields"][0]["code"] == "max_depth_exceeded"
+
+                # 构建 2 层小子树 M_top -> M_leaf：移入 D_63 下（65）报 422；移入 D_62 下（64）返回 200
+                r_m_top = client.post(
+                    "/api/v1/tenant/org/departments",
+                    headers=_auth(token),
+                    json={"parent_id": str(env.root_department_id), "name": "待移子树根", "sort_order": 10},
+                )
+                assert r_m_top.status_code == 201
+                m_top_id = r_m_top.json()["department_id"]
+                r_m_leaf = client.post(
+                    "/api/v1/tenant/org/departments",
+                    headers=_auth(token),
+                    json={"parent_id": str(m_top_id), "name": "待移子树叶", "sort_order": 0},
+                )
+                assert r_m_leaf.status_code == 201
+
+                r_mv_bad = client.post(
+                    f"/api/v1/tenant/org/departments/{m_top_id}/move",
+                    headers=_auth(token),
+                    json={"new_parent_id": str(chain_ids[63]), "version": 1},
+                )
+                assert r_mv_bad.status_code == 422
+                assert r_mv_bad.json()["detail"]["fields"][0]["loc"] == ["body", "new_parent_id"]
+                assert r_mv_bad.json()["detail"]["fields"][0]["code"] == "max_depth_exceeded"
+
+                r_mv_ok = client.post(
+                    f"/api/v1/tenant/org/departments/{m_top_id}/move",
+                    headers=_auth(token),
+                    json={"new_parent_id": str(chain_ids[62]), "version": 1},
+                )
+                assert r_mv_ok.status_code == 200, r_mv_ok.text
+                assert client.get("/api/v1/tenant/org/departments", headers=_auth(token)).status_code == 200
+                assert client.get("/api/v1/tenant/users/filter-options", headers=_auth(token)).status_code == 200
+        finally:
+            asyncio.run(_cleanup_org_tenant(env))
+
+
+def test_b2_c2_inflight_org_create_after_caller_disabled_returns_session_revoked(
+    platform_admin_url: str,
+    monkeypatch: object,
+) -> None:
+    """B2（C2）：在途 org 写请求过 guard 后操作人被停用，进入写守卫时返回 AUTH_SESSION_REVOKED。"""
+    import pytest
+
+    assert isinstance(monkeypatch, pytest.MonkeyPatch)
+    with temporary_platform_database(platform_admin_url) as (_p_db, p_url):
+
+        async def _scenario() -> None:
+            pool = TenantEnginePool()
+            sample = await build_golden_sample(p_url, engine_pool=pool)
+            tenant_a = sample.tenants["A"]
+            east_id = tenant_a.departments["east"]
+            wf_emp_id = sample.accounts["王芳"].employee_ids_by_tenant["A"]
+            eng = create_platform_engine(p_url)
+            fac = create_platform_session_factory(eng)
+            try:
+                async with (
+                    fac() as p_sess,
+                    open_tenant_session(tenant_a.tenant_id, platform_session=p_sess, engine_pool=pool) as t_sess,
+                    t_sess.begin(),
+                ):
+                    sys_emp = (
+                        await t_sess.execute(
+                            select(Employee).where(Employee.employee_type == EmployeeType.SYSTEM.value)
+                        )
+                    ).scalar_one()
+                    adm_role = (await t_sess.execute(select(Role).where(Role.code == "tenant_admin"))).scalar_one()
+                    t_sess.add(
+                        EmployeeRoleAssignment(
+                            employee_id=wf_emp_id,
+                            role_id=adm_role.id,
+                            department_id=east_id,
+                            created_by_employee_id=sys_emp.id,
+                        )
+                    )
+                    await bump_policy_version(
+                        t_sess,
+                        tenant_id=tenant_a.tenant_id,
+                        publisher=PolicyChangePublisher(platform_engine=eng, cache=None),
+                    )
+            finally:
+                await eng.dispose()
+            try:
+                app = create_app(
+                    settings=Settings(
+                        platform_database_url=SecretStr(p_url),
+                        token_signing_key=SecretStr(secrets.token_hex(32)),
+                        app_env=AppEnv.TEST,
+                    ),
+                    env_file=None,
+                )
+                async with (
+                    app.router.lifespan_context(app),
+                    httpx.AsyncClient(
+                        transport=httpx.ASGITransport(app=app),
+                        base_url="http://testserver",
+                    ) as client,
+                ):
+
+                    async def _async_login(username: str) -> str:
+                        r1 = await client.post(
+                            "/api/v1/session/login",
+                            json={"login": username, "password": GOLDEN_ACCOUNT_PASSWORD},
+                        )
+                        assert r1.status_code == 200
+                        r2 = await client.post(
+                            "/api/v1/session/tenant",
+                            headers=_auth(str(r1.json()["access_token"])),
+                            json={"tenant_id": str(tenant_a.tenant_id)},
+                        )
+                        assert r2.status_code == 200
+                        return str(r2.json()["access_token"])
+
+                    tok_admin = await _async_login(tenant_a.initial_admin_username)
+                    tok_wf = await _async_login(sample.accounts["王芳"].username)
+
+                    passed_guard = asyncio.Event()
+                    allow_enter = asyncio.Event()
+                    orig_create = org_service.create_department
+
+                    async def _gated_create(
+                        ctx: org_service.TenantContext,
+                        tenant_session: AsyncSession,
+                        platform_session: AsyncSession,
+                        *,
+                        publisher: PolicyChangePublisher,
+                        payload: org_service.CreateDepartmentRequest,
+                        clock: org_service.UtcClock = org_service.utc_now,
+                    ) -> org_service.DepartmentNode:
+                        passed_guard.set()
+                        await allow_enter.wait()
+                        return await orig_create(
+                            ctx,
+                            tenant_session,
+                            platform_session,
+                            publisher=publisher,
+                            payload=payload,
+                            clock=clock,
+                        )
+
+                    monkeypatch.setattr(org_service, "create_department", _gated_create)
+
+                    inflight_create = asyncio.create_task(
+                        client.post(
+                            "/api/v1/tenant/org/departments",
+                            headers=_auth(tok_wf),
+                            json={"parent_id": str(east_id), "name": "被停用后不应落库"},
+                        )
+                    )
+                    await asyncio.wait_for(passed_guard.wait(), timeout=5.0)
+
+                    r_dis = await client.post(
+                        f"/api/v1/tenant/users/employees/{wf_emp_id}/disable",
+                        headers=_auth(tok_admin),
+                    )
+                    assert r_dis.status_code == 200, r_dis.text
+
+                    allow_enter.set()
+                    r_create = await inflight_create
+                    assert r_create.status_code == 401, r_create.text
+                    assert r_create.json()["code"] == ErrorCode.AUTH_SESSION_REVOKED
+
+                    r_tree = await client.get("/api/v1/tenant/org/departments", headers=_auth(tok_admin))
+                    assert r_tree.status_code == 200
+                    assert "被停用后不应落库" not in r_tree.text
+            finally:
+                await dispose_all_tenant_engines()
+                await cleanup_golden_sample(sample, engine_pool=pool)
+
+        asyncio.run(_scenario())
