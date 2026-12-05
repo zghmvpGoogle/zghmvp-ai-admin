@@ -1,0 +1,287 @@
+import { Alert, Button, CloseButton } from '@heroui/react'
+import { Plus, Shield, Trash2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { useStore } from 'zustand'
+
+import type { EmployeeRoleAssignmentItem } from '@/api/generated/model'
+import { Can, hasPermission, ProChip } from '@/components/common'
+import { flattenDepartmentTree } from '@/features/org'
+import { ROLE_PERMISSIONS } from '@/features/roles/constants'
+import {
+  useAssignableRolesQuery,
+  useCreateRoleAssignment,
+  useDeleteRoleAssignment,
+  useRolesDepartmentTreeQuery,
+} from '@/features/roles/hooks'
+import { resolveRoleAssignmentError } from '@/features/roles/utils/role-helpers'
+import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
+
+export interface AssignableDepartmentOption {
+  department_id: string
+  name: string
+  depth?: number
+  selectable?: boolean
+}
+
+export interface AssignableRoleOption {
+  role_id: string
+  name: string
+  code?: string
+}
+
+export interface EmployeeRoleAssignmentsSectionProps {
+  employeeId: string
+  assignments: readonly EmployeeRoleAssignmentItem[]
+  sessionManager?: SessionManager
+  fallbackDepartments?: readonly AssignableDepartmentOption[]
+  fallbackRoles?: readonly AssignableRoleOption[]
+  onChanged?: () => void
+}
+
+export function EmployeeRoleAssignmentsSection({
+  employeeId,
+  assignments,
+  sessionManager = defaultSessionManager,
+  fallbackDepartments = [],
+  fallbackRoles = [],
+  onChanged,
+}: EmployeeRoleAssignmentsSectionProps) {
+  const permissions = useStore(sessionManager.store, (state) => state.session?.permissions)
+  const canManage = hasPermission(permissions, ROLE_PERMISSIONS.assignmentUpdate)
+
+  const deptTreeQuery = useRolesDepartmentTreeQuery(sessionManager, { enabled: canManage })
+  const rolesQuery = useAssignableRolesQuery(sessionManager, { enabled: canManage })
+
+  const createAssignmentMutation = useCreateRoleAssignment()
+  const deleteAssignmentMutation = useDeleteRoleAssignment()
+
+  const [selectedDepartmentId, setSelectedDepartmentId] = useState('')
+  const [selectedRoleId, setSelectedRoleId] = useState('')
+  const [revokingId, setRevokingId] = useState<string | null>(null)
+  const [feedback, setFeedback] = useState<{ status: 'success' | 'danger'; message: string } | null>(null)
+
+  const departmentOptions = useMemo<readonly AssignableDepartmentOption[]>(() => {
+    const root = deptTreeQuery.data?.status === 200 ? deptTreeQuery.data.data.root : null
+    if (root) {
+      return flattenDepartmentTree(root).map((entry) => ({
+        department_id: entry.node.department_id,
+        name: entry.node.name,
+        depth: entry.depth,
+        selectable: true,
+      }))
+    }
+    return fallbackDepartments
+  }, [deptTreeQuery.data, fallbackDepartments])
+
+  const roleOptions = useMemo<readonly AssignableRoleOption[]>(() => {
+    const loaded = rolesQuery.data?.status === 200 ? rolesQuery.data.data.items : null
+    if (loaded && loaded.length > 0) {
+      return loaded.map((item) => ({
+        role_id: item.role_id,
+        code: item.code,
+        name: item.name,
+      }))
+    }
+    return fallbackRoles
+  }, [fallbackRoles, rolesQuery.data])
+
+  const isMutating = createAssignmentMutation.isPending || deleteAssignmentMutation.isPending
+
+  const handleAddAssignment = async () => {
+    if (!selectedDepartmentId || !selectedRoleId) {
+      setFeedback({ status: 'danger', message: '请先选择生效部门域与角色' })
+      return
+    }
+    setFeedback(null)
+
+    try {
+      const res = await createAssignmentMutation.mutateAsync({
+        data: {
+          employee_id: employeeId,
+          department_id: selectedDepartmentId,
+          role_id: selectedRoleId,
+        },
+      })
+      if (res.status === 201) {
+        setSelectedRoleId('')
+        setFeedback({
+          status: 'success',
+          message: `已为员工授予「${res.data.role.name}」（生效域：${res.data.department.name}）`,
+        })
+        onChanged?.()
+      }
+    } catch (error) {
+      const msg = resolveRoleAssignmentError(error)
+      if (msg !== null) {
+        setFeedback({ status: 'danger', message: msg })
+      }
+    }
+  }
+
+  const handleRevokeAssignment = async (assignment: EmployeeRoleAssignmentItem) => {
+    setFeedback(null)
+    setRevokingId(assignment.assignment_id)
+
+    try {
+      const res = await deleteAssignmentMutation.mutateAsync({
+        assignmentId: assignment.assignment_id,
+      })
+      if (res.status === 204) {
+        setFeedback({
+          status: 'success',
+          message: `已撤销角色「${assignment.role.name}」（原生效域：${assignment.department.name}）`,
+        })
+        onChanged?.()
+      }
+    } catch (error) {
+      const msg = resolveRoleAssignmentError(error)
+      if (msg !== null) {
+        setFeedback({ status: 'danger', message: msg })
+      }
+    } finally {
+      setRevokingId(null)
+    }
+  }
+
+  return (
+    <section aria-label="角色分配" className="flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+          <Shield className="size-4 text-accent" aria-hidden="true" />
+          角色分配与生效部门域
+        </h3>
+        <span className="text-xs text-muted tabular-nums">共 {String(assignments.length)} 条分配</span>
+      </div>
+
+      {feedback !== null ? (
+        <div role={feedback.status === 'danger' ? 'alert' : 'status'}>
+          <Alert status={feedback.status}>
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Description>{feedback.message}</Alert.Description>
+            </Alert.Content>
+            <CloseButton
+              aria-label="关闭角色分配提示"
+              onPress={() => {
+                setFeedback(null)
+              }}
+            />
+          </Alert>
+        </div>
+      ) : null}
+
+      {assignments.length === 0 ? (
+        <div className="rounded-md border border-separator bg-surface-secondary px-3 py-4 text-center text-xs text-muted">
+          该员工当前暂无已分配的角色记录
+        </div>
+      ) : (
+        <div className="flex flex-col divide-y divide-separator rounded-md border border-separator bg-surface">
+          {assignments.map((item) => (
+            <div
+              key={item.assignment_id}
+              data-testid={`role-assignment-row-${item.assignment_id}`}
+              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
+            >
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-foreground">{item.role.name}</span>
+                <ProChip tone="accent">{`部门域：${item.department.name}`}</ProChip>
+              </div>
+
+              <Can permission={ROLE_PERMISSIONS.assignmentUpdate}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  isDisabled={isMutating}
+                  isPending={revokingId === item.assignment_id}
+                  className="px-2 text-xs text-danger"
+                  aria-label={`撤销 ${item.role.name}（${item.department.name}）`}
+                  onPress={() => {
+                    void handleRevokeAssignment(item)
+                  }}
+                >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  撤销
+                </Button>
+              </Can>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <Can permission={ROLE_PERMISSIONS.assignmentUpdate}>
+        <div className="flex flex-col gap-2.5 rounded-md border border-separator bg-surface-secondary p-3">
+          <span className="text-xs font-medium text-foreground">新增角色分配</span>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="assign-department-select" className="text-[11px] text-muted">
+                生效部门域
+              </label>
+              <select
+                id="assign-department-select"
+                aria-label="选择生效部门域"
+                value={selectedDepartmentId}
+                disabled={isMutating}
+                onChange={(event) => {
+                  setSelectedDepartmentId(event.target.value)
+                }}
+                className="h-8 w-full rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
+              >
+                <option value="">请选择部门域</option>
+                {departmentOptions.map((dept) => {
+                  const prefix = dept.depth && dept.depth > 0 ? `${'　'.repeat(dept.depth)}└ ` : ''
+                  const isDisabled = dept.selectable === false
+                  return (
+                    <option key={dept.department_id} value={dept.department_id} disabled={isDisabled}>
+                      {prefix}
+                      {dept.name}
+                    </option>
+                  )
+                })}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor="assign-role-select" className="text-[11px] text-muted">
+                授予角色
+              </label>
+              <select
+                id="assign-role-select"
+                aria-label="选择授予角色"
+                value={selectedRoleId}
+                disabled={isMutating}
+                onChange={(event) => {
+                  setSelectedRoleId(event.target.value)
+                }}
+                className="h-8 w-full rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
+              >
+                <option value="">请选择角色</option>
+                {roleOptions.map((role) => (
+                  <option key={role.role_id} value={role.role_id}>
+                    {role.code ? `${role.name}（${role.code}）` : role.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              isDisabled={isMutating || !selectedDepartmentId || !selectedRoleId}
+              isPending={createAssignmentMutation.isPending}
+              onPress={() => {
+                void handleAddAssignment()
+              }}
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+              添加分配
+            </Button>
+          </div>
+        </div>
+      </Can>
+    </section>
+  )
+}
