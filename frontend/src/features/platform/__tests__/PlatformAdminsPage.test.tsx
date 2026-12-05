@@ -367,7 +367,7 @@ describe('PlatformAdminsPage 平台管理员管理页', () => {
     }
   })
 
-  test('重置本人密码（Q5 自操作）：撤销当前会话后不提前刷新列表、临时密码持续可见，关闭后清状态并跳转 /login', async () => {
+  test('重置本人密码（Q5 自操作）：POST 期间与弹窗展示期间发生 visibilitychange 与 offline→online 均不触发列表刷新，关闭后清状态跳 /login', async () => {
     const user = userEvent.setup()
     const writeTextMock = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', {
@@ -375,8 +375,27 @@ describe('PlatformAdminsPage 平台管理员管理页', () => {
       configurable: true,
     })
 
+    const originalVisibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    const setVisibilityState = (state: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', {
+        value: state,
+        configurable: true,
+      })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    const triggerFocusAndReconnect = () => {
+      act(() => {
+        setVisibilityState('hidden')
+        setVisibilityState('visible')
+        window.dispatchEvent(new Event('offline'))
+        window.dispatchEvent(new Event('online'))
+      })
+    }
+
     let listCalls = 0
     let sessionRevoked = false
+    let resolveResetPost: (() => void) | null = null
+    let resetPostStarted = false
 
     server.use(
       http.get('*/api/v1/platform/admins', () => {
@@ -389,8 +408,12 @@ describe('PlatformAdminsPage 平台管理员管理页', () => {
         }
         return HttpResponse.json({ items: [ADMIN_ALPHA], total: 1, page: 1, page_size: 20 }, { status: 200 })
       }),
-      http.post('*/api/v1/platform/admins/:account_id/reset-password', () => {
+      http.post('*/api/v1/platform/admins/:account_id/reset-password', async () => {
+        resetPostStarted = true
         sessionRevoked = true
+        await new Promise<void>((resolve) => {
+          resolveResetPost = resolve
+        })
         return HttpResponse.json(responseExamples.resetPlatformAdminPassword['200'], { status: 200 })
       }),
     )
@@ -406,15 +429,31 @@ describe('PlatformAdminsPage 平台管理员管理页', () => {
       const confirmDialog = await screen.findByRole('alertdialog')
       await user.click(within(confirmDialog).getByRole('button', { name: '确认重置' }))
 
-      // 弹窗展示临时密码且未触发列表刷新，即使窗口重新聚焦也不会触发请求导致被 401 踢出
+      await waitFor(() => {
+        expect(resetPostStarted).toBe(true)
+      })
+
+      // 自重置 POST 在途期间触发真实 visibilitychange（hidden→visible）与 offline→online：不会触发任何列表 GET
+      triggerFocusAndReconnect()
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(listCalls).toBe(1)
+      expect(router.state.location.pathname).toBe('/platform/admins')
+
+      // 完成自重置 POST，展示一次性临时密码弹窗
+      act(() => {
+        resolveResetPost?.()
+      })
       const tempDialog = await screen.findByRole('dialog')
       expect(within(tempDialog).getByTestId('temporary-password-value')).toHaveTextContent('Temp#Sample92Km!')
       expect(listCalls).toBe(1)
       expect(router.state.location.pathname).toBe('/platform/admins')
 
-      act(() => {
-        window.dispatchEvent(new Event('focus'))
-        window.dispatchEvent(new Event('online'))
+      // 弹窗展示期间再次触发真实 visibilitychange 与 offline→online：临时密码持续可见、不发请求、不跳 /login
+      triggerFocusAndReconnect()
+      await act(async () => {
+        await Promise.resolve()
       })
       expect(within(tempDialog).getByTestId('temporary-password-value')).toHaveTextContent('Temp#Sample92Km!')
       expect(listCalls).toBe(1)
@@ -434,6 +473,113 @@ describe('PlatformAdminsPage 平台管理员管理页', () => {
       expect(sessionStore.getState().accessToken).toBeNull()
       expect(await screen.findByText('您的密码已重置，请使用临时密码重新登录并修改密码')).toBeInTheDocument()
       expect(listCalls).toBe(1)
+    } finally {
+      if (originalVisibilityDescriptor) {
+        Object.defineProperty(document, 'visibilityState', originalVisibilityDescriptor)
+      } else {
+        Reflect.deleteProperty(document, 'visibilityState')
+      }
+      manager.dispose()
+    }
+  })
+
+  test('重置本人密码前存在在途列表 GET：POST 前主动 cancel/abort 在途请求，迟到 401 不会提前销毁临时密码弹窗；若 POST 失败则恢复刷新能力', async () => {
+    const user = userEvent.setup()
+    const timeline: string[] = []
+    let listCalls = 0
+    let resolveInFlightGet: (() => void) | null = null
+    let inFlightGetStarted = false
+    let inFlightAborted = false
+    let shouldFailResetPost = true
+
+    server.use(
+      http.get('*/api/v1/platform/admins', async ({ request }) => {
+        listCalls += 1
+        if (listCalls === 1) {
+          return HttpResponse.json({ items: [ADMIN_ALPHA], total: 1, page: 1, page_size: 20 }, { status: 200 })
+        }
+        if (listCalls === 2) {
+          inFlightGetStarted = true
+          request.signal.addEventListener('abort', () => {
+            inFlightAborted = true
+            timeline.push('in_flight_aborted')
+          })
+          await new Promise<void>((resolve) => {
+            resolveInFlightGet = resolve
+            request.signal.addEventListener('abort', () => {
+              resolve()
+            })
+          })
+          // 即使底层返回迟到 401，也已因 signal 中止而不会触发跳 /login
+          return HttpResponse.json(
+            { code: ErrorCode.AUTH_SESSION_REVOKED, message: '当前会话已失效，请重新登录', detail: null },
+            { status: 401 },
+          )
+        }
+        return HttpResponse.json({ items: [ADMIN_ALPHA], total: 1, page: 1, page_size: 20 }, { status: 200 })
+      }),
+      http.post('*/api/v1/platform/admins/:account_id/reset-password', () => {
+        timeline.push('reset_post_started')
+        if (shouldFailResetPost) {
+          return HttpResponse.json(
+            { code: ErrorCode.INTERNAL_ERROR, message: 'server error', detail: null },
+            { status: 500 },
+          )
+        }
+        return HttpResponse.json(responseExamples.resetPlatformAdminPassword['200'], { status: 200 })
+      }),
+    )
+
+    const { manager, router } = mountPlatformAdminsApp()
+
+    try {
+      const table = await screen.findByRole('grid', { name: '平台管理员列表' })
+      expect(listCalls).toBe(1)
+
+      // 先测试 POST 失败分支：恢复自重置保护态，页面仍可正常刷新
+      const selfRow = within(table).getByRole('row', { name: 'admin' })
+      await user.click(within(selfRow).getByRole('button', { name: '重置密码' }))
+      let confirmDialog = await screen.findByRole('alertdialog')
+      await user.click(within(confirmDialog).getByRole('button', { name: '确认重置' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('操作未能完成，请稍后重试')
+      expect(router.state.location.pathname).toBe('/platform/admins')
+
+      // 点击刷新制造一个挂起的在途列表 GET（listCalls === 2）
+      shouldFailResetPost = false
+      timeline.length = 0
+      await user.click(screen.getByRole('button', { name: '刷新' }))
+      await waitFor(() => {
+        expect(inFlightGetStarted).toBe(true)
+      })
+      expect(listCalls).toBe(2)
+
+      // 在该 GET 仍处于在途状态时触发本人重置密码
+      await user.click(within(selfRow).getByRole('button', { name: '重置密码' }))
+      confirmDialog = await screen.findByRole('alertdialog')
+      await user.click(within(confirmDialog).getByRole('button', { name: '确认重置' }))
+
+      // 断言：在途列表 GET 先被 cancel/abort，随后才发出 POST，且弹窗持续展示临时密码不被踢回 /login
+      const tempDialog = await screen.findByRole('dialog')
+      expect(inFlightAborted).toBe(true)
+      expect(timeline).toEqual(['in_flight_aborted', 'reset_post_started'])
+      expect(within(tempDialog).getByTestId('temporary-password-value')).toHaveTextContent('Temp#Sample92Km!')
+      expect(router.state.location.pathname).toBe('/platform/admins')
+
+      // 即使外部再手动触发迟到 resolve，弹窗仍然保持打开
+      act(() => {
+        resolveInFlightGet?.()
+      })
+      expect(within(tempDialog).getByTestId('temporary-password-value')).toHaveTextContent('Temp#Sample92Km!')
+      expect(router.state.location.pathname).toBe('/platform/admins')
+
+      // 用户主动点击“我已保存，关闭”才清空临时密码并跳转 /login
+      await user.click(within(tempDialog).getByRole('button', { name: '我已保存，关闭' }))
+      await waitFor(() => {
+        expect(router.state.location.pathname).toBe('/login')
+      })
+      expect(screen.queryByTestId('temporary-password-value')).not.toBeInTheDocument()
+      expect(sessionStore.getState().session).toBeNull()
+      expect(listCalls).toBe(2)
     } finally {
       manager.dispose()
     }

@@ -2,6 +2,7 @@ import { Alert, Button, Card, Chip, CloseButton, ListBox, Pagination, Select, Sp
 import { useQueryClient } from '@tanstack/react-query'
 import { RefreshCw, Users } from 'lucide-react'
 import { useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useStore } from 'zustand'
 
 import { PlatformAdminStatus, type PlatformAdminListItem } from '@/api/generated/model'
@@ -77,11 +78,13 @@ export function PlatformAdminsPage({
 
   const [pendingAction, setPendingAction] = useState<PlatformAdminConfirmAction | null>(null)
   const [tempPasswordResult, setTempPasswordResult] = useState<TemporaryPasswordResult | null>(null)
+  const [isSelfResetGuarded, setIsSelfResetGuarded] = useState(false)
+  const [isPreparingSelfReset, setIsPreparingSelfReset] = useState(false)
   const [isSessionEnding, setIsSessionEnding] = useState(false)
   const [feedback, setFeedback] = useState<PageFeedback | null>(null)
 
   const isHoldingSelfTempPassword = tempPasswordResult?.isSelfTarget === true
-  const isQueryPaused = isHoldingSelfTempPassword || isSessionEnding
+  const isQueryPaused = isSelfResetGuarded || isHoldingSelfTempPassword || isSessionEnding
 
   const listQuery = useListPlatformAdmins(
     { page, page_size: pageSize },
@@ -97,7 +100,11 @@ export function PlatformAdminsPage({
   const forceLogoutMutation = useForcePlatformAdminLogout()
   const updateStatusMutation = useUpdatePlatformAdminStatus()
 
-  const isMutating = resetPasswordMutation.isPending || forceLogoutMutation.isPending || updateStatusMutation.isPending
+  const isMutating =
+    isPreparingSelfReset ||
+    resetPasswordMutation.isPending ||
+    forceLogoutMutation.isPending ||
+    updateStatusMutation.isPending
 
   const listData = listQuery.data?.status === 200 ? listQuery.data.data : undefined
   const items: PlatformAdminListItem[] = listData?.items ?? []
@@ -152,9 +159,31 @@ export function PlatformAdminsPage({
 
     try {
       if (currentAction.type === 'reset_password') {
-        const response = await resetPasswordMutation.mutateAsync({
-          accountId: currentAction.admin.account_id,
-        })
+        if (isSelfTarget) {
+          // 在 POST 发出前即同步冻结列表查询（禁用聚焦/重连自动刷新）并中止所有在途列表 GET，防止迟到 401 提前踢出临时密码弹窗
+          flushSync(() => {
+            setIsSelfResetGuarded(true)
+            setIsPreparingSelfReset(true)
+          })
+          try {
+            await queryClient.cancelQueries({ queryKey: getListPlatformAdminsQueryKey() })
+          } finally {
+            setIsPreparingSelfReset(false)
+          }
+        }
+
+        let response: Awaited<ReturnType<typeof resetPasswordMutation.mutateAsync>>
+        try {
+          response = await resetPasswordMutation.mutateAsync({
+            accountId: currentAction.admin.account_id,
+          })
+        } catch (error) {
+          if (isSelfTarget) {
+            setIsSelfResetGuarded(false)
+          }
+          throw error
+        }
+
         setPendingAction(null)
         if (response.status === 200) {
           setTempPasswordResult({
@@ -171,6 +200,8 @@ export function PlatformAdminsPage({
           if (!isSelfTarget) {
             await refreshAdminsList()
           }
+        } else if (isSelfTarget) {
+          setIsSelfResetGuarded(false)
         }
         return
       }
