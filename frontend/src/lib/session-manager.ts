@@ -32,6 +32,7 @@ import {
   sessionStore,
   type SessionNotificationInput,
   type SessionStore,
+  type SessionStoreState,
   type TokenSessionMeta,
 } from '@/stores/session-store'
 
@@ -56,6 +57,7 @@ export interface SwitchSessionOptions {
   expiresIn: number
   targetRoute?: string
   broadcast?: boolean
+  tokenMeta?: TokenSessionMeta
 }
 
 export interface ClearAndResetSessionOptions {
@@ -102,19 +104,22 @@ export interface SessionManager {
   dispose: () => void
 }
 
-function hasServerWorkspaceChanged(
-  currentSession: CurrentSessionResponse | null,
-  refreshed: TokenSessionMeta,
-): boolean {
-  if (currentSession === null) {
-    return false
+function getKnownServerWorkspace(state: SessionStoreState): TokenSessionMeta | null {
+  if (state.session !== null) {
+    return {
+      sessionType: state.session.session_type,
+      sessionVersion: state.session.session_version,
+      tenantId: state.session.tenant?.tenant_id ?? null,
+    }
   }
-  const currentTenantId = currentSession.tenant?.tenant_id ?? null
-  return (
-    currentSession.session_type !== refreshed.sessionType ||
-    currentSession.session_version !== refreshed.sessionVersion ||
-    currentTenantId !== refreshed.tenantId
-  )
+  if (state.tokenSessionType !== null && state.tokenSessionVersion !== null) {
+    return {
+      sessionType: state.tokenSessionType,
+      sessionVersion: state.tokenSessionVersion,
+      tenantId: state.tokenTenantId,
+    }
+  }
+  return null
 }
 
 function resolveDefaultRouteForSession(session: CurrentSessionResponse): string {
@@ -192,6 +197,8 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
   let sessionAbortController = new AbortController()
   let inFlightInit: { epoch: number; promise: Promise<CurrentSessionResponse | null> } | null = null
   let inFlightStaleRecovery: { epoch: number; promise: Promise<void> } | null = null
+  let inFlightRefreshSwitch: { localVersion: number; promise: Promise<CurrentSessionResponse> } | null = null
+  let lastRefreshSwitchLocalVersion: number | null = null
 
   function rotateAbortController(): void {
     sessionAbortController.abort()
@@ -327,6 +334,9 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
         sessionEpoch: nextSyncClock,
         accessToken,
         expiresIn,
+        sessionType: tokenMeta?.sessionType,
+        sessionVersion: tokenMeta?.sessionVersion,
+        tenantId: tokenMeta?.tenantId,
         targetRoute,
       })
     }
@@ -420,20 +430,31 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       sentAt,
       fromBroadcast,
       localVersion,
-      skipWorkspaceSwitch,
     }) => {
       const currentState = store.getState()
       if (localVersion !== null && currentState.sessionVersion !== localVersion) {
-        return
+        return 'stale_ignored'
       }
       const tokenMeta: TokenSessionMeta = {
         sessionType,
         sessionVersion,
         tenantId,
       }
-      if (!skipWorkspaceSwitch && hasServerWorkspaceChanged(currentState.session, tokenMeta)) {
-        // 服务端工作区或会话版本已变化（含刷新降级为 pending_tenant 或他页已切换租户）：
-        // 立即同步触发统一切换（推进本地代次、中止在途旧请求、清空旧缓存），严禁在旧代次用新令牌重试旧请求
+      const knownWorkspace = getKnownServerWorkspace(currentState)
+      // 同会话单调版本防线：若本地已持有更高服务端 session_version，直接丢弃迟到的旧版本刷新结果，绝不回退覆盖
+      if (knownWorkspace !== null && sessionVersion < knownWorkspace.sessionVersion) {
+        return 'stale_ignored'
+      }
+
+      const workspaceOrVersionAdvanced =
+        knownWorkspace !== null &&
+        (sessionVersion > knownWorkspace.sessionVersion ||
+          sessionType !== knownWorkspace.sessionType ||
+          tenantId !== knownWorkspace.tenantId)
+
+      if (workspaceOrVersionAdvanced) {
+        // 服务端工作区或会话版本已推进（含刷新降级为 pending_tenant 或他页已切换租户）：
+        // 立即同步触发统一切换（推进本地代次、中止在途旧请求、清空旧缓存），严禁在旧代次写入新工作区令牌或重试旧请求
         const switchPromise = switchSessionInternal({
           accessToken,
           expiresIn,
@@ -443,6 +464,9 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
           skipStaleErrorHandling: true,
         })
         const switchedLocalVersion = store.getState().sessionVersion
+        lastRefreshSwitchLocalVersion = switchedLocalVersion
+        const switchEntry = { localVersion: switchedLocalVersion, promise: switchPromise }
+        inFlightRefreshSwitch = switchEntry
         void switchPromise
           .then((latestSession) => {
             if (store.getState().sessionVersion === switchedLocalVersion) {
@@ -464,9 +488,16 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
               })
             }
           })
-        return
+          .finally(() => {
+            if (inFlightRefreshSwitch === switchEntry) {
+              inFlightRefreshSwitch = null
+            }
+          })
+        return 'workspace_switched'
       }
+
       store.getState().setAccessToken(accessToken, expiresIn, sentAt, tokenMeta)
+      return 'applied'
     },
     onRefreshFailure: async (error, { silentOnAuthRequired, localVersion, skipFailureSideEffects }) => {
       if (skipFailureSideEffects || store.getState().sessionVersion !== localVersion) {
@@ -505,10 +536,23 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       }
     },
     onRemoteSessionSwitched: async (message) => {
+      const known = getKnownServerWorkspace(store.getState())
+      if (known !== null && message.sessionVersion !== undefined && message.sessionVersion < known.sessionVersion) {
+        return
+      }
+      const remoteTokenMeta: TokenSessionMeta | undefined =
+        message.sessionType !== undefined && message.sessionVersion !== undefined
+          ? {
+              sessionType: message.sessionType,
+              sessionVersion: message.sessionVersion,
+              tenantId: message.tenantId ?? null,
+            }
+          : undefined
       try {
         const latestSession = await switchSessionInternal({
           accessToken: message.accessToken,
           expiresIn: message.expiresIn,
+          tokenMeta: remoteTokenMeta,
           targetRoute: message.targetRoute,
           broadcast: false,
           fromRemote: true,
@@ -629,9 +673,26 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
         const refreshed = await refreshAccessToken({
           failedToken: currentFailedToken,
           originEpoch: expectedEpoch,
-          skipWorkspaceSwitch: true,
         })
-        if (store.getState().sessionVersion !== expectedEpoch) {
+        const currentEpochAfterRefresh = store.getState().sessionVersion
+        if (currentEpochAfterRefresh !== expectedEpoch) {
+          if (inFlightRefreshSwitch !== null && inFlightRefreshSwitch.localVersion === currentEpochAfterRefresh) {
+            try {
+              await inFlightRefreshSwitch.promise
+              return
+            } catch (error) {
+              if (
+                error instanceof ApiError &&
+                error.code === ErrorCode.AUTH_SESSION_STALE &&
+                attempt + 1 < MAX_STALE_RECOVERY_ATTEMPTS
+              ) {
+                currentFailedToken = refreshed.access_token
+                expectedEpoch = store.getState().sessionVersion
+                continue
+              }
+              throw error
+            }
+          }
           return
         }
 
@@ -689,6 +750,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
   const apiRuntime: ApiClientRuntime = {
     getAccessToken: () => store.getState().accessToken,
     getSessionVersion: () => store.getState().sessionVersion,
+    getServerWorkspace: () => getKnownServerWorkspace(store.getState()),
     getSessionAbortSignal: () => sessionAbortController.signal,
     refreshAccessToken: (refreshOptions) => refreshAccessToken(refreshOptions),
     onSessionRevoked: async (error, originEpoch) => {
@@ -831,7 +893,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
   async function logoutSession(): Promise<void> {
     coordinator.ensureConnected()
 
-    const logoutEpoch = store.getState().sessionVersion
+    let logoutEpoch = store.getState().sessionVersion
     const assertLogoutEpoch = () => {
       const currentEpoch = store.getState().sessionVersion
       if (currentEpoch !== logoutEpoch) {
@@ -856,9 +918,16 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
           failedToken,
           originEpoch: logoutEpoch,
           skipFailureSideEffects: true,
-          skipWorkspaceSwitch: true,
         })
-        assertLogoutEpoch()
+        const currentEpoch = store.getState().sessionVersion
+        if (currentEpoch !== logoutEpoch) {
+          // 本次刷新因服务端工作区/版本变化已同步完成切代与清旧缓存：退出流程可沿用该刷新触发的新代次继续 POST /logout
+          if (lastRefreshSwitchLocalVersion === currentEpoch) {
+            logoutEpoch = currentEpoch
+          } else {
+            throw new StaleSessionResponseError(logoutEpoch, currentEpoch)
+          }
+        }
         return { status: 'refreshed', token: refreshed.access_token }
       } catch (error) {
         if (isStaleSessionResponseError(error) || store.getState().sessionVersion !== logoutEpoch) {

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { ErrorCode, type ErrorResponse, type SessionTokenResponse } from '@/api/generated/model'
+import { ErrorCode, type ErrorResponse, type SessionTokenResponse, type SessionType } from '@/api/generated/model'
 import { operationContracts, type OperationContract } from '@/api/generated/response-schemas'
 import { compareOpenApiPaths } from '@/lib/contract-codegen'
 
@@ -125,9 +125,16 @@ export interface ApiFetchInit extends RequestInit {
   skipSessionVersionCheck?: boolean
 }
 
+export interface ServerWorkspaceSnapshot {
+  sessionType: SessionType
+  sessionVersion: number
+  tenantId: string | null
+}
+
 export interface ApiClientRuntime {
   getAccessToken: () => string | null
   getSessionVersion: () => number
+  getServerWorkspace?: () => ServerWorkspaceSnapshot | null
   getSessionAbortSignal: () => AbortSignal
   refreshAccessToken: (options?: { failedToken?: string | null; originEpoch?: number }) => Promise<SessionTokenResponse>
   onSessionRevoked: (error: ApiError, originEpoch: number | null) => Promise<void> | void
@@ -238,6 +245,7 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
 
     const executeAttempt = async (overrideToken: string | null, hasRetried: boolean): Promise<T> => {
       const requestSessionVersion = shouldCheckSessionVersion && runtime ? runtime.getSessionVersion() : null
+      const requestWorkspace = shouldCheckSessionVersion && runtime ? (runtime.getServerWorkspace?.() ?? null) : null
       const headers = new Headers(baseInit.headers)
 
       if (method === 'POST' && CSRF_PROTECTED_POST_PATHS.has(requestUrl.pathname) && !headers.has(CSRF_HEADER_NAME)) {
@@ -368,6 +376,17 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
 
             if (requestSessionVersion !== null && runtime.getSessionVersion() !== requestSessionVersion) {
               throw new StaleSessionResponseError(requestSessionVersion, runtime.getSessionVersion())
+            }
+
+            if (requestWorkspace !== null) {
+              const refreshedTenantId = refreshed.tenant_id ?? null
+              if (
+                refreshed.session_type !== requestWorkspace.sessionType ||
+                refreshed.session_version !== requestWorkspace.sessionVersion ||
+                refreshedTenantId !== requestWorkspace.tenantId
+              ) {
+                throw new StaleSessionResponseError(requestSessionVersion ?? 0, runtime.getSessionVersion())
+              }
             }
 
             return executeAttempt(refreshed.access_token, true)

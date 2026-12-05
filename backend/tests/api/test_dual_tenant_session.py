@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 import app.auth.permissions as auth_permissions
 import app.core.deps as core_deps
@@ -1594,6 +1594,275 @@ def test_b1_concurrent_enter_tenant_and_disable_tenant_serialization(
     asyncio.run(_run_b1())
 
 
+async def _wait_for_blocked_pids(
+    engine: AsyncEngine,
+    *,
+    blocker_pid: int,
+    expected_count: int,
+    timeout: float = 10.0,
+) -> list[int]:
+    """轮询 PostgreSQL pg_stat_activity / pg_blocking_pids，确定性等待指定数量事务真实进入目标行锁等待。"""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while True:
+        async with engine.connect() as obs_conn:
+            blocked_pids = list(
+                (
+                    await obs_conn.execute(
+                        text(
+                            "WITH RECURSIVE wait_tree(pid) AS ("
+                            "  SELECT pid FROM pg_stat_activity "
+                            "  WHERE datname = current_database() "
+                            "    AND :blocker_pid = ANY(pg_blocking_pids(pid)) "
+                            "  UNION "
+                            "  SELECT a.pid FROM pg_stat_activity a "
+                            "  JOIN wait_tree w ON w.pid = ANY(pg_blocking_pids(a.pid)) "
+                            "  WHERE a.datname = current_database()"
+                            ") SELECT pid FROM wait_tree"
+                        ),
+                        {"blocker_pid": blocker_pid},
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        if len(blocked_pids) >= expected_count:
+            return [int(pid) for pid in blocked_pids]
+        if asyncio.get_running_loop().time() >= deadline:
+            raise AssertionError(
+                f"在 {timeout}s 内未观察到至少 {expected_count} 条事务阻塞在 blocker_pid={blocker_pid} 上"
+                f"（当前阻塞：{blocked_pids}）"
+            )
+        await asyncio.sleep(0.02)
+
+
+def test_r2_b1_cross_layer_reentry_and_same_admin_concurrent_no_deadlock(
+    dual_tenant_env: _DualTenantEnv,
+) -> None:
+    """R2-B1 回归：真实 PG18 复现跨层重入（S_low 阻塞停用时 S_high 先进平台再进 A）与同账号并发停用/进租户零 40P01。"""
+    signing_key = dual_tenant_env.settings.token_signing_key.get_secret_value()
+    tenant_a_id = dual_tenant_env.tenant_a.tenant_id
+
+    async def _run_r2_b1() -> None:
+        engine = create_platform_engine(dual_tenant_env.platform_db_url)
+        factory = create_platform_session_factory(engine)
+        now = datetime.now(UTC)
+        try:
+            # --- 场景 1：跨层重入（S_low < S_high 同在 A；停用阻塞于 S_low；X 先 enterPlatform 再 enterTenant(A)） ---
+            async with factory() as seed_s:
+                op_y_sess = ServerSession(
+                    account_id=dual_tenant_env.operator_id,
+                    session_type=SessionType.PLATFORM,
+                    current_tenant_id=None,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=secrets.token_hex(32),
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                s_low = ServerSession(
+                    id=UUID("00000010-0000-4000-8000-000000000001"),
+                    account_id=dual_tenant_env.member_id,
+                    session_type=SessionType.TENANT,
+                    current_tenant_id=tenant_a_id,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=secrets.token_hex(32),
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                s_high = ServerSession(
+                    id=UUID("ffffffff-0000-4000-8000-000000000099"),
+                    account_id=dual_tenant_env.member_id,
+                    session_type=SessionType.TENANT,
+                    current_tenant_id=tenant_a_id,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=secrets.token_hex(32),
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                seed_s.add_all([op_y_sess, s_low, s_high])
+                await seed_s.commit()
+
+                op_y_auth = AuthenticatedSession(
+                    session_id=op_y_sess.id,
+                    account_id=dual_tenant_env.operator_id,
+                    session_type=SessionType.PLATFORM,
+                    session_version=1,
+                    username=dual_tenant_env.operator_username,
+                    display_name="平台运维",
+                    email=f"{dual_tenant_env.operator_username}@example.com",
+                    password_change_required=False,
+                    tenant_id=None,
+                )
+                s_high_tenant_auth = AuthenticatedSession(
+                    session_id=s_high.id,
+                    account_id=dual_tenant_env.member_id,
+                    session_type=SessionType.TENANT,
+                    session_version=1,
+                    username=dual_tenant_env.member_username,
+                    display_name="陈静",
+                    email=f"{dual_tenant_env.member_username}@example.com",
+                    password_change_required=False,
+                    tenant_id=tenant_a_id,
+                )
+
+            async with factory() as blocker_s:
+                blocker_pid = int((await blocker_s.execute(text("SELECT pg_backend_pid()"))).scalar_one())
+                await blocker_s.execute(select(ServerSession).where(ServerSession.id == s_low.id).with_for_update())
+
+                async def _disable_a() -> None:
+                    async with factory() as s:
+                        await tenants_service.disable_tenant(s, op_y_auth, tenant_id=tenant_a_id)
+
+                t_disable = asyncio.create_task(_disable_a())
+                # 确定性观测 disableTenant(A) 已持 Tenant(A) 锁并阻塞在 S_low 上
+                disable_pids = await _wait_for_blocked_pids(engine, blocker_pid=blocker_pid, expected_count=1)
+                disable_pid = disable_pids[0]
+
+                # 期间 X 对 S_high 执行 enterPlatform：不得被阻断且立即成功
+                async with factory() as ep_s:
+                    ep_resp = await session_service.enter_platform_workspace(
+                        ep_s,
+                        s_high_tenant_auth,
+                        signing_key=signing_key,
+                    )
+                assert ep_resp.session_type is SessionType.PLATFORM
+                assert ep_resp.session_version == 2
+                assert ep_resp.tenant_id is None
+
+                s_high_platform_auth = AuthenticatedSession(
+                    session_id=s_high.id,
+                    account_id=dual_tenant_env.member_id,
+                    session_type=SessionType.PLATFORM,
+                    session_version=2,
+                    username=dual_tenant_env.member_username,
+                    display_name="陈静",
+                    email=f"{dual_tenant_env.member_username}@example.com",
+                    password_change_required=False,
+                    tenant_id=None,
+                )
+
+                async def _reenter_a() -> AppError:
+                    async with factory() as s:
+                        with pytest.raises(AppError) as exc_info:
+                            await session_service.enter_tenant_workspace(
+                                s,
+                                s_high_platform_auth,
+                                tenant_id=tenant_a_id,
+                                signing_key=signing_key,
+                            )
+                        return exc_info.value
+
+                t_reenter = asyncio.create_task(_reenter_a())
+                # 确定性观测 enterTenant(A) 阻塞在 disableTenant(A) 持有的 Tenant(A) 锁上（未先持 S_high 锁）
+                await _wait_for_blocked_pids(engine, blocker_pid=disable_pid, expected_count=1)
+
+                # 放行 S_low：必须零 40P01，停用成功撤销 S_low 且绝不误撤已进平台的 S_high，重入清晰报 disabled
+                await blocker_s.rollback()
+                _, reenter_err = await asyncio.gather(t_disable, t_reenter)
+                assert reenter_err.code is ErrorCode.TENANT_UNAVAILABLE
+                assert reenter_err.detail == {"reason": "disabled"}
+
+            async with factory() as check_s:
+                row_low = await check_s.get(ServerSession, s_low.id)
+                row_high = await check_s.get(ServerSession, s_high.id)
+                assert row_low is not None
+                assert row_low.status is SessionStatus.REVOKED
+                assert row_low.revoked_reason == "tenant_disabled"
+                assert row_high is not None
+                assert row_high.status is SessionStatus.ACTIVE
+                assert row_high.session_type is SessionType.PLATFORM
+                assert row_high.current_tenant_id is None
+                assert row_high.session_version == 2
+
+            # --- 场景 2：同账号（X == Y）并发执行 disableTenant(A) 与 enterTenant(A)（独立会话与同会话均零 40P01） ---
+            async with factory() as en_s:
+                await tenants_service.enable_tenant(en_s, op_y_auth, tenant_id=tenant_a_id)
+
+            async with factory() as seed_same_s:
+                same_admin_plat_sess = ServerSession(
+                    account_id=dual_tenant_env.member_id,
+                    session_type=SessionType.PLATFORM,
+                    current_tenant_id=None,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=secrets.token_hex(32),
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                same_admin_pending_sess = ServerSession(
+                    account_id=dual_tenant_env.member_id,
+                    session_type=SessionType.PENDING_TENANT,
+                    current_tenant_id=None,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=secrets.token_hex(32),
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                seed_same_s.add_all([same_admin_plat_sess, same_admin_pending_sess])
+                await seed_same_s.commit()
+
+                same_admin_plat_auth = AuthenticatedSession(
+                    session_id=same_admin_plat_sess.id,
+                    account_id=dual_tenant_env.member_id,
+                    session_type=SessionType.PLATFORM,
+                    session_version=1,
+                    username=dual_tenant_env.member_username,
+                    display_name="陈静",
+                    email=f"{dual_tenant_env.member_username}@example.com",
+                    password_change_required=False,
+                    tenant_id=None,
+                )
+                same_admin_pending_auth = AuthenticatedSession(
+                    session_id=same_admin_pending_sess.id,
+                    account_id=dual_tenant_env.member_id,
+                    session_type=SessionType.PENDING_TENANT,
+                    session_version=1,
+                    username=dual_tenant_env.member_username,
+                    display_name="陈静",
+                    email=f"{dual_tenant_env.member_username}@example.com",
+                    password_change_required=False,
+                    tenant_id=None,
+                )
+
+            async def _same_admin_disable() -> None:
+                async with factory() as s:
+                    await tenants_service.disable_tenant(s, same_admin_plat_auth, tenant_id=tenant_a_id)
+
+            async def _same_admin_enter() -> None:
+                async with factory() as s:
+                    with contextlib.suppress(AppError):
+                        await session_service.enter_tenant_workspace(
+                            s,
+                            same_admin_pending_auth,
+                            tenant_id=tenant_a_id,
+                            signing_key=signing_key,
+                        )
+
+            await asyncio.gather(_same_admin_disable(), _same_admin_enter())
+            async with factory() as verify_same_s:
+                active_a_after = (
+                    (
+                        await verify_same_s.execute(
+                            select(ServerSession).where(
+                                ServerSession.current_tenant_id == tenant_a_id,
+                                ServerSession.status == SessionStatus.ACTIVE,
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                assert active_a_after == []
+        finally:
+            await dispose_all_tenant_engines()
+            await engine.dispose()
+
+    asyncio.run(_run_r2_b1())
+
+
 def test_b2_concurrent_disable_tenant_and_cli_password_reset_no_deadlock(
     dual_tenant_env: _DualTenantEnv,
 ) -> None:
@@ -1728,7 +1997,7 @@ def test_b2_concurrent_disable_tenant_and_cli_password_reset_no_deadlock(
                 seed_s2.add(s_high_2)
                 await seed_s2.commit()
                 s_low_2 = ServerSession(
-                    id=UUID("00000002-0000-4000-8000-000000000001"),
+                    id=UUID("00000000-0000-4000-8000-000000000001"),
                     account_id=dual_tenant_env.operator_id,
                     session_type=SessionType.TENANT,
                     current_tenant_id=tenant_a_id,
@@ -1741,8 +2010,9 @@ def test_b2_concurrent_disable_tenant_and_cli_password_reset_no_deadlock(
                 seed_s2.add(s_low_2)
                 await seed_s2.commit()
 
-            # 用第三连接先在 s_low_2 上持 FOR SHARE 锁，令两条并发事务在真实 PG 18 中同时进入锁等待后再同步放行
+            # 用第三连接先在最小 UUID 的 s_low_2 上持 FOR SHARE 锁，通过 pg_blocking_pids 确定性观测双事务行锁等待
             async with factory() as blocker_s:
+                blocker_pid = int((await blocker_s.execute(text("SELECT pg_backend_pid()"))).scalar_one())
                 await blocker_s.execute(
                     select(ServerSession).where(ServerSession.id == s_low_2.id).with_for_update(read=True)
                 )
@@ -1764,8 +2034,9 @@ def test_b2_concurrent_disable_tenant_and_cli_password_reset_no_deadlock(
                 t_dis = asyncio.create_task(_run_disable())
                 t_cli = asyncio.create_task(_run_cli_reset())
 
-                # 等待两条并发事务均真正阻塞在锁上（可观察锁等待）
-                await asyncio.sleep(0.25)
+                # 确定性等待两条事务（含 CLI 完成 Argon2 哈希后）均实际阻塞在 s_low_2 行锁上
+                blocked_pids = await _wait_for_blocked_pids(engine, blocker_pid=blocker_pid, expected_count=2)
+                assert len(blocked_pids) == 2
                 assert not t_dis.done()
                 assert not t_cli.done()
 

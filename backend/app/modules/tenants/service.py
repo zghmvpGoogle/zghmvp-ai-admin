@@ -910,10 +910,11 @@ async def disable_tenant(
         tenant.updated_at = now
         await session.flush()
 
-        # 同一写事务内撤销该租户全部活跃租户工作会话（仅更新目标租户工作会话，遵循全局无环锁序）
+        # 同一写事务内撤销该租户全部活跃租户工作会话（排除操作人平台会话，按不可变主键全序加锁）
         await revoke_tenant_sessions(
             session,
             tenant_id=tenant.id,
+            exclude_session_id=auth_session.session_id,
             reason=TENANT_DISABLED_REVOKED_REASON,
             revoked_at=now,
         )

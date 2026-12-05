@@ -7,9 +7,8 @@ from datetime import UTC, datetime
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import case, select, update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql.elements import ColumnElement
 
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
 
@@ -36,14 +35,6 @@ def _validate_revocation_args(reason: str, revoked_at: datetime | None) -> tuple
     return clean_reason, effective_revoked_at
 
 
-def session_lock_level_order() -> ColumnElement[int]:
-    """全局 3 层无环锁序中的会话层级键：Level 1（platform / pending_tenant）先于 Level 3（tenant）。"""
-    return case(
-        (ServerSession.session_type == SessionType.TENANT, 3),
-        else_=1,
-    )
-
-
 # 不注册为 AI 工具：鉴权与会话安全操作（撤销服务端会话）严禁开放给 AI 智能体调用。
 async def revoke_account_sessions(
     session: AsyncSession,
@@ -54,7 +45,7 @@ async def revoke_account_sessions(
     exclude_session_id: UUID | None = None,
     session_type: SessionType | None = None,
 ) -> int:
-    """按账号按全局无环锁序（Level 1 优先、再 Level 3，同层按 id 升序 FOR UPDATE）撤销活跃服务端会话。"""
+    """按账号按不可变主键全序（ServerSession.id ASC FOR UPDATE）撤销活跃服务端会话。"""
     clean_reason, effective_revoked_at = _validate_revocation_args(reason, revoked_at)
 
     select_stmt = (
@@ -63,7 +54,7 @@ async def revoke_account_sessions(
             ServerSession.account_id == account_id,
             ServerSession.status == SessionStatus.ACTIVE,
         )
-        .order_by(session_lock_level_order().asc(), ServerSession.id.asc())
+        .order_by(ServerSession.id.asc())
         .with_for_update()
         .execution_options(populate_existing=True)
     )

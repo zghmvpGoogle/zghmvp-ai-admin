@@ -30,7 +30,6 @@ from app.auth.sessions import (
     REFRESH_TOKEN_REUSED_REASON,
     REPLACED_BY_LOGIN_REASON,
     revoke_account_sessions,
-    session_lock_level_order,
 )
 from app.core.config_registry import (
     LOGIN_FAILURE_WINDOW_SECONDS_KEY,
@@ -1085,7 +1084,7 @@ async def change_current_password(
                         ServerSession.status == SessionStatus.ACTIVE,
                     ),
                 )
-                .order_by(session_lock_level_order().asc(), ServerSession.id.asc())
+                .order_by(ServerSession.id.asc())
                 .with_for_update()
                 .execution_options(populate_existing=True)
             )
@@ -1567,90 +1566,45 @@ async def enter_tenant_workspace(
             reason=TenantUnavailableReason.PROFILE_MISSING.value,
         )
 
-    # 阶段二（严格遵守全局 3 层无环锁序的平台库提交事务，与 disableTenant 串行化，零 40P01 死锁环）：
-    # - Level 0: PlatformAccount(FOR SHARE)
-    # - 若当前为 platform / pending_tenant（Level 1）：先锁 ServerSession(FOR UPDATE) -> 再锁 Tenant(FOR SHARE)
-    # - 若当前为 tenant（Level 3）：先锁 Tenant(FOR SHARE)（Level 2）-> 再锁 ServerSession(FOR UPDATE)（Level 3）
+    # 阶段二（不可变表全序锁：PlatformAccount(FOR UPDATE) -> Tenant(FOR SHARE) -> ServerSession(FOR UPDATE)）：
+    # 1) 不依赖易变字段 session_type / current_tenant_id 分类锁序，消除 PG READ COMMITTED 旧快照引发的 40P01 锁环；
+    # 2) PlatformAccount(FOR UPDATE) 与同账号并发 disableTenant 的 Account(FOR SHARE) 在第一步串行化；
+    # 3) 对异账号并发 disableTenant(A)，双方均严格遵守 Tenant(A) 先于 ServerSession，零死锁环。
     await session.rollback()
 
     locked_account = (
         await session.execute(
             select(PlatformAccount)
             .where(PlatformAccount.id == auth_session.account_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if locked_account is None or locked_account.status is not PlatformAccountStatus.ACTIVE:
+        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
+
+    locked_tenant = (
+        await session.execute(
+            select(Tenant)
+            .where(Tenant.id == tenant_id)
             .with_for_update(read=True)
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
 
-    if auth_session.session_type in {SessionType.PLATFORM, SessionType.PENDING_TENANT}:
-        locked_session_row = (
-            await session.execute(
-                select(ServerSession)
-                .where(
-                    ServerSession.id == auth_session.session_id,
-                    ServerSession.session_type.in_((SessionType.PLATFORM, SessionType.PENDING_TENANT)),
-                )
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        ).scalar_one_or_none()
-        if locked_session_row is None:
-            unlocked_row = (
-                await session.execute(
-                    select(ServerSession)
-                    .where(ServerSession.id == auth_session.session_id)
-                    .execution_options(populate_existing=True)
-                )
-            ).scalar_one_or_none()
-            _assert_locked_session_matches(unlocked_row, auth_session, now=now)
-            raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，请刷新会话")
-
-        locked_tenant = (
-            await session.execute(
-                select(Tenant)
-                .where(Tenant.id == tenant_id)
-                .with_for_update(read=True)
-                .execution_options(populate_existing=True)
-            )
-        ).scalar_one_or_none()
-    else:
-        locked_tenant = (
-            await session.execute(
-                select(Tenant)
-                .where(Tenant.id == tenant_id)
-                .with_for_update(read=True)
-                .execution_options(populate_existing=True)
-            )
-        ).scalar_one_or_none()
-        locked_session_row = (
-            await session.execute(
-                select(ServerSession)
-                .where(
-                    ServerSession.id == auth_session.session_id,
-                    ServerSession.session_type == SessionType.TENANT,
-                )
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        ).scalar_one_or_none()
-        if locked_session_row is None:
-            unlocked_row = (
-                await session.execute(
-                    select(ServerSession)
-                    .where(ServerSession.id == auth_session.session_id)
-                    .execution_options(populate_existing=True)
-                )
-            ).scalar_one_or_none()
-            _assert_locked_session_matches(unlocked_row, auth_session, now=now)
-            raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，请刷新会话")
+    locked_session_row = (
+        await session.execute(
+            select(ServerSession)
+            .where(ServerSession.id == auth_session.session_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
 
     # 锁后复核会话状态/类型/版本、账号状态、租户状态与成员资格
     locked_session = _assert_locked_session_matches(locked_session_row, auth_session, now=now)
     if locked_session.session_type is not auth_session.session_type:
         raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，请刷新会话")
-
-    if locked_account is None or locked_account.status is not PlatformAccountStatus.ACTIVE:
-        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
 
     if locked_account.password_change_required:
         raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
@@ -1776,10 +1730,11 @@ async def revoke_tenant_sessions(
     *,
     tenant_id: UUID,
     account_id: UUID | None = None,
+    exclude_session_id: UUID | None = None,
     reason: str,
     revoked_at: datetime | None = None,
 ) -> int:
-    """在调用方事务内撤销指定租户（可选限定账号）的全部活跃租户工作会话，不影响平台会话及其他租户会话。"""
+    """在调用方事务内撤销指定租户（可选限定账号/排除单条会话）的全部活跃租户工作会话，不影响平台及其他租户会话。"""
     clean_reason = reason.strip()
     if not clean_reason:
         raise ValueError("撤销会话原因不能为空")
@@ -1790,7 +1745,7 @@ async def revoke_tenant_sessions(
     if effective_revoked_at.tzinfo is None:
         raise ValueError("revoked_at 必须携带时区信息")
 
-    # 仅锁目标租户活跃工作会话（Level 3：ORDER BY id ASC, FOR UPDATE），与 revoke_account_sessions 完全同序
+    # 严格按不可变主键 ServerSession.id ASC 加 FOR UPDATE 锁，与 revoke_account_sessions 完全同序
     stmt = (
         select(ServerSession)
         .where(
@@ -1804,8 +1759,17 @@ async def revoke_tenant_sessions(
     )
     if account_id is not None:
         stmt = stmt.where(ServerSession.account_id == account_id)
+    if exclude_session_id is not None:
+        stmt = stmt.where(ServerSession.id != exclude_session_id)
 
-    target_sessions = list((await platform_session.execute(stmt)).scalars().all())
+    # 锁后二次复核，确保期间已切离目标租户（如 enterPlatform / enterTenant(B)）的会话绝不被误撤
+    target_sessions = [
+        item
+        for item in (await platform_session.execute(stmt)).scalars().all()
+        if item.status is SessionStatus.ACTIVE
+        and item.session_type is SessionType.TENANT
+        and item.current_tenant_id == tenant_id
+    ]
     for item in target_sessions:
         item.status = SessionStatus.REVOKED
         item.revoked_reason = clean_reason
