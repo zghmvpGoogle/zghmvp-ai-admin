@@ -29,6 +29,11 @@ from app.auth.permissions import (
     PLATFORM_PLAN_READ,
     PLATFORM_PLAN_UPDATE,
     PLATFORM_PLAN_UPDATE_STATUS,
+    PLATFORM_TENANT_CREATE,
+    PLATFORM_TENANT_READ,
+    PLATFORM_TENANT_UPDATE_EXPIRY,
+    PLATFORM_TENANT_UPDATE_PLAN,
+    PLATFORM_TENANT_UPDATE_STATUS,
     PlatformSubject,
 )
 from app.auth.routes import RouteCategory, route_policy
@@ -1375,6 +1380,11 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
                     "title": "功能套餐",
                     "path": "/platform/plans",
                 },
+                {
+                    "key": "platform.tenants",
+                    "title": "租户管理",
+                    "path": "/platform/tenants",
+                },
             ],
             "permissions": sorted(
                 [
@@ -1386,6 +1396,11 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
                     PLATFORM_PLAN_CREATE,
                     PLATFORM_PLAN_UPDATE,
                     PLATFORM_PLAN_UPDATE_STATUS,
+                    PLATFORM_TENANT_READ,
+                    PLATFORM_TENANT_CREATE,
+                    PLATFORM_TENANT_UPDATE_STATUS,
+                    PLATFORM_TENANT_UPDATE_PLAN,
+                    PLATFORM_TENANT_UPDATE_EXPIRY,
                 ]
             ),
         }
@@ -2713,7 +2728,7 @@ def test_refresh_session_rotates_token_preserves_last_login_and_tracks_platform_
         assert me_platform.status_code == 200
         assert me_platform.json()["session_type"] == "platform"
         assert me_platform.json()["session_version"] == 3
-        assert len(me_platform.json()["permissions"]) == 8
+        assert len(me_platform.json()["permissions"]) == 13
 
         db_sess_2, db_acc_2 = _run_db(platform_db_url, _inspect_db)
         assert db_sess_2 is not None

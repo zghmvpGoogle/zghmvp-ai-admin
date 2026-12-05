@@ -10,7 +10,8 @@ export const responseExamples = {
     },
     "401": {
       "code": "AUTH_REQUIRED",
-      "message": "请先登录"
+      "message": "请先登录",
+      "detail": null
     },
     "422": {
       "code": "VALIDATION_FAILED",
@@ -50,11 +51,13 @@ export const responseExamples = {
     },
     "401": {
       "code": "AUTH_REQUIRED",
-      "message": "请先登录"
+      "message": "请先登录",
+      "detail": null
     },
     "403": {
       "code": "PERMISSION_DENIED",
-      "message": "无权执行此操作"
+      "message": "无权执行此操作",
+      "detail": null
     },
     "422": {
       "code": "VALIDATION_FAILED",
@@ -73,6 +76,205 @@ export const responseExamples = {
       }
     }
   },
+  "createTenant": {
+    "202": {
+      "tenant": {
+        "tenant_id": "00000000-0000-4000-8000-000000000201",
+        "code": "alpha",
+        "name": "阿尔法事业部",
+        "plan": {
+          "plan_id": "00000000-0000-4000-8000-000000000101",
+          "code": "basic",
+          "name": "基础套餐"
+        },
+        "status": "provisioning",
+        "schema_revision": null,
+        "provisioning": {
+          "completed_steps": 0,
+          "total_steps": 6
+        },
+        "expires_at": "2027-12-04T12:00:00Z",
+        "created_at": "2026-12-04T12:00:00Z"
+      },
+      "provisioning": {
+        "task_id": "00000000-0000-4000-8000-000000000401",
+        "status": "provisioning",
+        "steps": [
+          {
+            "step": 1,
+            "key": "create_database",
+            "title": "创建租户数据库",
+            "status": "pending",
+            "attempts": 0,
+            "started_at": null,
+            "finished_at": null,
+            "error_message": null
+          },
+          {
+            "step": 2,
+            "key": "migrate_database",
+            "title": "执行租户库迁移",
+            "status": "pending",
+            "attempts": 0,
+            "started_at": null,
+            "finished_at": null,
+            "error_message": null
+          },
+          {
+            "step": 3,
+            "key": "initialize_tenant",
+            "title": "初始化租户数据",
+            "status": "pending",
+            "attempts": 0,
+            "started_at": null,
+            "finished_at": null,
+            "error_message": null
+          },
+          {
+            "step": 4,
+            "key": "initial_admin_account",
+            "title": "准备初始租户管理员账号",
+            "status": "pending",
+            "attempts": 0,
+            "started_at": null,
+            "finished_at": null,
+            "error_message": null
+          },
+          {
+            "step": 5,
+            "key": "membership",
+            "title": "建立租户成员关系与员工资料",
+            "status": "pending",
+            "attempts": 0,
+            "started_at": null,
+            "finished_at": null,
+            "error_message": null
+          },
+          {
+            "step": 6,
+            "key": "mark_ready",
+            "title": "标记租户已就绪",
+            "status": "pending",
+            "attempts": 0,
+            "started_at": null,
+            "finished_at": null,
+            "error_message": null
+          }
+        ]
+      },
+      "initial_admin_password": "SampleInit#2026Pass"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "租户编码「alpha」已存在",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "code"
+            ],
+            "code": "duplicate_tenant_code",
+            "message": "租户编码已存在"
+          }
+        ]
+      }
+    }
+  },
+  "disableTenant": {
+    "200": {
+      "tenant_id": "00000000-0000-4000-8000-000000000201",
+      "code": "alpha",
+      "name": "阿尔法事业部",
+      "plan": {
+        "plan_id": "00000000-0000-4000-8000-000000000101",
+        "code": "basic",
+        "name": "基础套餐"
+      },
+      "status": "disabled",
+      "schema_revision": "9c3a7e12d4b0",
+      "provisioning": {
+        "completed_steps": 6,
+        "total_steps": 6
+      },
+      "expires_at": "2027-12-04T12:00:00Z",
+      "created_at": "2026-12-04T12:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "租户不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "TENANT_STATE_CONFLICT",
+      "message": "租户尚未完成开通，当前状态不允许停用",
+      "detail": {
+        "status": "provisioning"
+      }
+    }
+  },
+  "enableTenant": {
+    "200": {
+      "tenant_id": "00000000-0000-4000-8000-000000000201",
+      "code": "alpha",
+      "name": "阿尔法事业部",
+      "plan": {
+        "plan_id": "00000000-0000-4000-8000-000000000101",
+        "code": "basic",
+        "name": "基础套餐"
+      },
+      "status": "ready",
+      "schema_revision": "9c3a7e12d4b0",
+      "provisioning": {
+        "completed_steps": 6,
+        "total_steps": 6
+      },
+      "expires_at": "2027-12-04T12:00:00Z",
+      "created_at": "2026-12-04T12:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "租户不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "TENANT_STATE_CONFLICT",
+      "message": "租户尚未完成开通，当前状态不允许启用",
+      "detail": {
+        "status": "failed"
+      }
+    }
+  },
   "enterPlatform": {
     "200": {
       "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6M30.signature",
@@ -80,29 +282,35 @@ export const responseExamples = {
     },
     "401": {
       "code": "AUTH_REQUIRED",
-      "message": "请先登录"
+      "message": "请先登录",
+      "detail": null
     },
     "403": {
       "code": "PERMISSION_DENIED",
-      "message": "当前账号不具备可用的平台管理员身份"
+      "message": "当前账号不具备可用的平台管理员身份",
+      "detail": null
     }
   },
   "forcePlatformAdminLogout": {
     "401": {
       "code": "AUTH_REQUIRED",
-      "message": "请先登录"
+      "message": "请先登录",
+      "detail": null
     },
     "403": {
       "code": "TENANT_SELECTION_REQUIRED",
-      "message": "请先进入平台管理工作区"
+      "message": "请先进入平台管理工作区",
+      "detail": null
     },
     "404": {
       "code": "NOT_FOUND",
-      "message": "未找到指定的平台管理员"
+      "message": "未找到指定的平台管理员",
+      "detail": null
     },
     "409": {
       "code": "LAST_PLATFORM_ADMIN",
-      "message": "至少需保留一名可用平台管理员，无法执行该操作"
+      "message": "至少需保留一名可用平台管理员，无法执行该操作",
+      "detail": null
     }
   },
   "getCurrentSession": {
@@ -122,7 +330,8 @@ export const responseExamples = {
     },
     "401": {
       "code": "AUTH_REQUIRED",
-      "message": "请先登录"
+      "message": "请先登录",
+      "detail": null
     }
   },
   "getHealth": {
@@ -151,26 +360,154 @@ export const responseExamples = {
     },
     "401": {
       "code": "AUTH_REQUIRED",
-      "message": "请先登录"
+      "message": "请先登录",
+      "detail": null
     },
     "403": {
       "code": "PERMISSION_DENIED",
-      "message": "无权执行此操作"
+      "message": "无权执行此操作",
+      "detail": null
     },
     "404": {
       "code": "NOT_FOUND",
-      "message": "功能套餐不存在"
+      "message": "功能套餐不存在",
+      "detail": null
+    }
+  },
+  "getTenant": {
+    "200": {
+      "tenant_id": "00000000-0000-4000-8000-000000000201",
+      "code": "alpha",
+      "name": "阿尔法事业部",
+      "plan": {
+        "plan_id": "00000000-0000-4000-8000-000000000101",
+        "code": "basic",
+        "name": "基础套餐"
+      },
+      "status": "ready",
+      "schema_revision": "9c3a7e12d4b0",
+      "provisioning": {
+        "completed_steps": 6,
+        "total_steps": 6
+      },
+      "expires_at": "2027-12-04T12:00:00Z",
+      "created_at": "2026-12-04T12:00:00Z",
+      "initial_admin": {
+        "account_id": "00000000-0000-4000-8000-000000000301",
+        "username": "alpha_admin",
+        "display_name": "张明"
+      }
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "租户不存在",
+      "detail": null
+    }
+  },
+  "getTenantProvisioning": {
+    "200": {
+      "task_id": "00000000-0000-4000-8000-000000000401",
+      "status": "provisioning",
+      "steps": [
+        {
+          "step": 1,
+          "key": "create_database",
+          "title": "创建租户数据库",
+          "status": "pending",
+          "attempts": 0,
+          "started_at": null,
+          "finished_at": null,
+          "error_message": null
+        },
+        {
+          "step": 2,
+          "key": "migrate_database",
+          "title": "执行租户库迁移",
+          "status": "pending",
+          "attempts": 0,
+          "started_at": null,
+          "finished_at": null,
+          "error_message": null
+        },
+        {
+          "step": 3,
+          "key": "initialize_tenant",
+          "title": "初始化租户数据",
+          "status": "pending",
+          "attempts": 0,
+          "started_at": null,
+          "finished_at": null,
+          "error_message": null
+        },
+        {
+          "step": 4,
+          "key": "initial_admin_account",
+          "title": "准备初始租户管理员账号",
+          "status": "pending",
+          "attempts": 0,
+          "started_at": null,
+          "finished_at": null,
+          "error_message": null
+        },
+        {
+          "step": 5,
+          "key": "membership",
+          "title": "建立租户成员关系与员工资料",
+          "status": "pending",
+          "attempts": 0,
+          "started_at": null,
+          "finished_at": null,
+          "error_message": null
+        },
+        {
+          "step": 6,
+          "key": "mark_ready",
+          "title": "标记租户已就绪",
+          "status": "pending",
+          "attempts": 0,
+          "started_at": null,
+          "finished_at": null,
+          "error_message": null
+        }
+      ]
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "租户不存在",
+      "detail": null
     }
   },
   "listPlanPermissionOptions": {
     "200": [],
     "401": {
       "code": "AUTH_REQUIRED",
-      "message": "请先登录"
+      "message": "请先登录",
+      "detail": null
     },
     "403": {
       "code": "PERMISSION_DENIED",
-      "message": "无权执行此操作"
+      "message": "无权执行此操作",
+      "detail": null
     }
   },
   "listPlans": {
@@ -199,11 +536,13 @@ export const responseExamples = {
     },
     "401": {
       "code": "AUTH_REQUIRED",
-      "message": "请先登录"
+      "message": "请先登录",
+      "detail": null
     },
     "403": {
       "code": "PERMISSION_DENIED",
-      "message": "无权执行此操作"
+      "message": "无权执行此操作",
+      "detail": null
     }
   },
   "listPlatformAdmins": {
@@ -224,11 +563,91 @@ export const responseExamples = {
     },
     "401": {
       "code": "AUTH_REQUIRED",
-      "message": "请先登录"
+      "message": "请先登录",
+      "detail": null
     },
     "403": {
       "code": "TENANT_SELECTION_REQUIRED",
-      "message": "请先进入平台管理工作区"
+      "message": "请先进入平台管理工作区",
+      "detail": null
+    }
+  },
+  "listTenantAdminCandidates": {
+    "200": {
+      "items": [
+        {
+          "account_id": "00000000-0000-4000-8000-000000000301",
+          "username": "alpha_admin",
+          "display_name": "张明",
+          "email": "alpha_admin@example.com"
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "搜索关键字去除首尾空白后长度须为 2–64 个字符",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "query",
+              "keyword"
+            ],
+            "code": "invalid_keyword",
+            "message": "搜索关键字去除首尾空白后长度须为 2–64 个字符"
+          }
+        ]
+      }
+    }
+  },
+  "listTenants": {
+    "200": {
+      "items": [
+        {
+          "tenant_id": "00000000-0000-4000-8000-000000000201",
+          "code": "alpha",
+          "name": "阿尔法事业部",
+          "plan": {
+            "plan_id": "00000000-0000-4000-8000-000000000101",
+            "code": "basic",
+            "name": "基础套餐"
+          },
+          "status": "ready",
+          "schema_revision": "9c3a7e12d4b0",
+          "provisioning": {
+            "completed_steps": 6,
+            "total_steps": 6
+          },
+          "expires_at": "2027-12-04T12:00:00Z",
+          "created_at": "2026-12-04T12:00:00Z"
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
     }
   },
   "login": {
@@ -239,7 +658,8 @@ export const responseExamples = {
     },
     "401": {
       "code": "AUTH_INVALID_CREDENTIALS",
-      "message": "账号或密码错误"
+      "message": "账号或密码错误",
+      "detail": null
     },
     "422": {
       "code": "VALIDATION_FAILED",
@@ -268,7 +688,8 @@ export const responseExamples = {
   "logout": {
     "401": {
       "code": "AUTH_REQUIRED",
-      "message": "请先登录"
+      "message": "请先登录",
+      "detail": null
     }
   },
   "refreshSession": {
@@ -283,15 +704,18 @@ export const responseExamples = {
     },
     "401": {
       "code": "AUTH_REQUIRED",
-      "message": "请先登录"
+      "message": "请先登录",
+      "detail": null
     },
     "403": {
       "code": "TENANT_SELECTION_REQUIRED",
-      "message": "请先进入平台管理工作区"
+      "message": "请先进入平台管理工作区",
+      "detail": null
     },
     "404": {
       "code": "NOT_FOUND",
-      "message": "未找到指定的平台管理员"
+      "message": "未找到指定的平台管理员",
+      "detail": null
     }
   },
   "updatePlan": {
@@ -315,15 +739,18 @@ export const responseExamples = {
     },
     "401": {
       "code": "AUTH_REQUIRED",
-      "message": "请先登录"
+      "message": "请先登录",
+      "detail": null
     },
     "403": {
       "code": "PERMISSION_DENIED",
-      "message": "无权执行此操作"
+      "message": "无权执行此操作",
+      "detail": null
     },
     "404": {
       "code": "NOT_FOUND",
-      "message": "功能套餐不存在"
+      "message": "功能套餐不存在",
+      "detail": null
     },
     "409": {
       "code": "OBJECT_VERSION_CONFLICT",
@@ -369,15 +796,18 @@ export const responseExamples = {
     },
     "401": {
       "code": "AUTH_REQUIRED",
-      "message": "请先登录"
+      "message": "请先登录",
+      "detail": null
     },
     "403": {
       "code": "PERMISSION_DENIED",
-      "message": "无权执行此操作"
+      "message": "无权执行此操作",
+      "detail": null
     },
     "404": {
       "code": "NOT_FOUND",
-      "message": "功能套餐不存在"
+      "message": "功能套餐不存在",
+      "detail": null
     }
   },
   "updatePlatformAdminStatus": {
@@ -391,19 +821,23 @@ export const responseExamples = {
     },
     "401": {
       "code": "AUTH_REQUIRED",
-      "message": "请先登录"
+      "message": "请先登录",
+      "detail": null
     },
     "403": {
       "code": "TENANT_SELECTION_REQUIRED",
-      "message": "请先进入平台管理工作区"
+      "message": "请先进入平台管理工作区",
+      "detail": null
     },
     "404": {
       "code": "NOT_FOUND",
-      "message": "未找到指定的平台管理员"
+      "message": "未找到指定的平台管理员",
+      "detail": null
     },
     "409": {
       "code": "LAST_PLATFORM_ADMIN",
-      "message": "至少需保留一名可用平台管理员，无法执行该操作"
+      "message": "至少需保留一名可用平台管理员，无法执行该操作",
+      "detail": null
     },
     "422": {
       "code": "VALIDATION_FAILED",
@@ -421,6 +855,108 @@ export const responseExamples = {
         ]
       }
     }
+  },
+  "updateTenantExpiry": {
+    "200": {
+      "tenant_id": "00000000-0000-4000-8000-000000000201",
+      "code": "alpha",
+      "name": "阿尔法事业部",
+      "plan": {
+        "plan_id": "00000000-0000-4000-8000-000000000101",
+        "code": "basic",
+        "name": "基础套餐"
+      },
+      "status": "ready",
+      "schema_revision": "9c3a7e12d4b0",
+      "provisioning": {
+        "completed_steps": 6,
+        "total_steps": 6
+      },
+      "expires_at": null,
+      "created_at": "2026-12-04T12:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "租户不存在",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "到期时间必须晚于当前时间",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "expires_at"
+            ],
+            "code": "expires_at_not_in_future",
+            "message": "到期时间必须晚于当前时间"
+          }
+        ]
+      }
+    }
+  },
+  "updateTenantPlan": {
+    "200": {
+      "tenant_id": "00000000-0000-4000-8000-000000000201",
+      "code": "alpha",
+      "name": "阿尔法事业部",
+      "plan": {
+        "plan_id": "00000000-0000-4000-8000-000000000102",
+        "code": "pro",
+        "name": "专业套餐"
+      },
+      "status": "ready",
+      "schema_revision": "9c3a7e12d4b0",
+      "provisioning": {
+        "completed_steps": 6,
+        "total_steps": 6
+      },
+      "expires_at": "2027-12-04T12:00:00Z",
+      "created_at": "2026-12-04T12:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "租户不存在",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "所选功能套餐已停用，请选择其他启用中的套餐",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "plan_id"
+            ],
+            "code": "plan_disabled",
+            "message": "所选功能套餐已停用"
+          }
+        ]
+      }
+    }
   }
 } as const
 
@@ -429,11 +965,13 @@ export const namedResponseExamples = {
     "401": {
       "auth_required": {
         "code": "AUTH_REQUIRED",
-        "message": "请先登录"
+        "message": "请先登录",
+        "detail": null
       },
       "auth_session_revoked": {
         "code": "AUTH_SESSION_REVOKED",
-        "message": "当前会话已失效，请重新登录"
+        "message": "当前会话已失效，请重新登录",
+        "detail": null
       }
     }
   }
@@ -448,6 +986,23 @@ export const errorHandlers = {
     "401": http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["403"], { status: 403 })),
     "422": http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["422"], { status: 422 })),
+  },
+  "createTenant": {
+    "401": http.post("*/api/v1/platform/tenants", () => HttpResponse.json(responseExamples["createTenant"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/platform/tenants", () => HttpResponse.json(responseExamples["createTenant"]["403"], { status: 403 })),
+    "422": http.post("*/api/v1/platform/tenants", () => HttpResponse.json(responseExamples["createTenant"]["422"], { status: 422 })),
+  },
+  "disableTenant": {
+    "401": http.post("*/api/v1/platform/tenants/:tenant_id/disable", () => HttpResponse.json(responseExamples["disableTenant"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/platform/tenants/:tenant_id/disable", () => HttpResponse.json(responseExamples["disableTenant"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/platform/tenants/:tenant_id/disable", () => HttpResponse.json(responseExamples["disableTenant"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/platform/tenants/:tenant_id/disable", () => HttpResponse.json(responseExamples["disableTenant"]["409"], { status: 409 })),
+  },
+  "enableTenant": {
+    "401": http.post("*/api/v1/platform/tenants/:tenant_id/enable", () => HttpResponse.json(responseExamples["enableTenant"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/platform/tenants/:tenant_id/enable", () => HttpResponse.json(responseExamples["enableTenant"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/platform/tenants/:tenant_id/enable", () => HttpResponse.json(responseExamples["enableTenant"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/platform/tenants/:tenant_id/enable", () => HttpResponse.json(responseExamples["enableTenant"]["409"], { status: 409 })),
   },
   "enterPlatform": {
     "401": http.post("*/api/v1/session/platform", () => HttpResponse.json(responseExamples["enterPlatform"]["401"], { status: 401 })),
@@ -467,6 +1022,16 @@ export const errorHandlers = {
     "403": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["404"], { status: 404 })),
   },
+  "getTenant": {
+    "401": http.get("*/api/v1/platform/tenants/:tenant_id", () => HttpResponse.json(responseExamples["getTenant"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/platform/tenants/:tenant_id", () => HttpResponse.json(responseExamples["getTenant"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/platform/tenants/:tenant_id", () => HttpResponse.json(responseExamples["getTenant"]["404"], { status: 404 })),
+  },
+  "getTenantProvisioning": {
+    "401": http.get("*/api/v1/platform/tenants/:tenant_id/provisioning", () => HttpResponse.json(responseExamples["getTenantProvisioning"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/platform/tenants/:tenant_id/provisioning", () => HttpResponse.json(responseExamples["getTenantProvisioning"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/platform/tenants/:tenant_id/provisioning", () => HttpResponse.json(responseExamples["getTenantProvisioning"]["404"], { status: 404 })),
+  },
   "listPlanPermissionOptions": {
     "401": http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["403"], { status: 403 })),
@@ -478,6 +1043,15 @@ export const errorHandlers = {
   "listPlatformAdmins": {
     "401": http.get("*/api/v1/platform/admins", () => HttpResponse.json(responseExamples["listPlatformAdmins"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/platform/admins", () => HttpResponse.json(responseExamples["listPlatformAdmins"]["403"], { status: 403 })),
+  },
+  "listTenantAdminCandidates": {
+    "401": http.get("*/api/v1/platform/tenants/admin-candidates", () => HttpResponse.json(responseExamples["listTenantAdminCandidates"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/platform/tenants/admin-candidates", () => HttpResponse.json(responseExamples["listTenantAdminCandidates"]["403"], { status: 403 })),
+    "422": http.get("*/api/v1/platform/tenants/admin-candidates", () => HttpResponse.json(responseExamples["listTenantAdminCandidates"]["422"], { status: 422 })),
+  },
+  "listTenants": {
+    "401": http.get("*/api/v1/platform/tenants", () => HttpResponse.json(responseExamples["listTenants"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/platform/tenants", () => HttpResponse.json(responseExamples["listTenants"]["403"], { status: 403 })),
   },
   "login": {
     "401": http.post("*/api/v1/session/login", () => HttpResponse.json(responseExamples["login"]["401"], { status: 401 })),
@@ -517,19 +1091,40 @@ export const errorHandlers = {
     "409": http.put("*/api/v1/platform/admins/:account_id/status", () => HttpResponse.json(responseExamples["updatePlatformAdminStatus"]["409"], { status: 409 })),
     "422": http.put("*/api/v1/platform/admins/:account_id/status", () => HttpResponse.json(responseExamples["updatePlatformAdminStatus"]["422"], { status: 422 })),
   },
+  "updateTenantExpiry": {
+    "401": http.put("*/api/v1/platform/tenants/:tenant_id/expiry", () => HttpResponse.json(responseExamples["updateTenantExpiry"]["401"], { status: 401 })),
+    "403": http.put("*/api/v1/platform/tenants/:tenant_id/expiry", () => HttpResponse.json(responseExamples["updateTenantExpiry"]["403"], { status: 403 })),
+    "404": http.put("*/api/v1/platform/tenants/:tenant_id/expiry", () => HttpResponse.json(responseExamples["updateTenantExpiry"]["404"], { status: 404 })),
+    "422": http.put("*/api/v1/platform/tenants/:tenant_id/expiry", () => HttpResponse.json(responseExamples["updateTenantExpiry"]["422"], { status: 422 })),
+  },
+  "updateTenantPlan": {
+    "401": http.put("*/api/v1/platform/tenants/:tenant_id/plan", () => HttpResponse.json(responseExamples["updateTenantPlan"]["401"], { status: 401 })),
+    "403": http.put("*/api/v1/platform/tenants/:tenant_id/plan", () => HttpResponse.json(responseExamples["updateTenantPlan"]["403"], { status: 403 })),
+    "404": http.put("*/api/v1/platform/tenants/:tenant_id/plan", () => HttpResponse.json(responseExamples["updateTenantPlan"]["404"], { status: 404 })),
+    "422": http.put("*/api/v1/platform/tenants/:tenant_id/plan", () => HttpResponse.json(responseExamples["updateTenantPlan"]["422"], { status: 422 })),
+  },
 } as const
 
 export const handlers = [
   http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["200"], { status: 200 })),
+  http.get("*/api/v1/platform/tenants/admin-candidates", () => HttpResponse.json(responseExamples["listTenantAdminCandidates"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/admins/:account_id/force-logout", () => new HttpResponse(null, { status: 204 })),
   http.post("*/api/v1/platform/admins/:account_id/reset-password", () => HttpResponse.json(responseExamples["resetPlatformAdminPassword"]["200"], { status: 200 })),
   http.put("*/api/v1/platform/admins/:account_id/status", () => HttpResponse.json(responseExamples["updatePlatformAdminStatus"]["200"], { status: 200 })),
   http.put("*/api/v1/platform/plans/:plan_id/status", () => HttpResponse.json(responseExamples["updatePlanStatus"]["200"], { status: 200 })),
+  http.post("*/api/v1/platform/tenants/:tenant_id/disable", () => HttpResponse.json(responseExamples["disableTenant"]["200"], { status: 200 })),
+  http.post("*/api/v1/platform/tenants/:tenant_id/enable", () => HttpResponse.json(responseExamples["enableTenant"]["200"], { status: 200 })),
+  http.put("*/api/v1/platform/tenants/:tenant_id/expiry", () => HttpResponse.json(responseExamples["updateTenantExpiry"]["200"], { status: 200 })),
+  http.put("*/api/v1/platform/tenants/:tenant_id/plan", () => HttpResponse.json(responseExamples["updateTenantPlan"]["200"], { status: 200 })),
+  http.get("*/api/v1/platform/tenants/:tenant_id/provisioning", () => HttpResponse.json(responseExamples["getTenantProvisioning"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["200"], { status: 200 })),
   http.put("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["updatePlan"]["200"], { status: 200 })),
+  http.get("*/api/v1/platform/tenants/:tenant_id", () => HttpResponse.json(responseExamples["getTenant"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/admins", () => HttpResponse.json(responseExamples["listPlatformAdmins"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["listPlans"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["201"], { status: 201 })),
+  http.get("*/api/v1/platform/tenants", () => HttpResponse.json(responseExamples["listTenants"]["200"], { status: 200 })),
+  http.post("*/api/v1/platform/tenants", () => HttpResponse.json(responseExamples["createTenant"]["202"], { status: 202 })),
   http.post("*/api/v1/session/login", () => HttpResponse.json(responseExamples["login"]["200"], { status: 200 })),
   http.post("*/api/v1/session/logout", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/v1/session/me", () => HttpResponse.json(responseExamples["getCurrentSession"]["200"], { status: 200 })),

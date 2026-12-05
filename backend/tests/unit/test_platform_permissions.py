@@ -17,6 +17,11 @@ from app.auth.permissions import (
     PLATFORM_PLAN_READ,
     PLATFORM_PLAN_UPDATE,
     PLATFORM_PLAN_UPDATE_STATUS,
+    PLATFORM_TENANT_CREATE,
+    PLATFORM_TENANT_READ,
+    PLATFORM_TENANT_UPDATE_EXPIRY,
+    PLATFORM_TENANT_UPDATE_PLAN,
+    PLATFORM_TENANT_UPDATE_STATUS,
     PermissionDescriptor,
     PermissionOptionGroup,
     PermissionOptionItem,
@@ -54,6 +59,13 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         PLATFORM_PLAN_UPDATE,
         PLATFORM_PLAN_UPDATE_STATUS,
     }
+    tenant_codes = {
+        PLATFORM_TENANT_READ,
+        PLATFORM_TENANT_CREATE,
+        PLATFORM_TENANT_UPDATE_STATUS,
+        PLATFORM_TENANT_UPDATE_PLAN,
+        PLATFORM_TENANT_UPDATE_EXPIRY,
+    }
     assert admin_codes == {
         "platform:admin:read",
         "platform:admin:reset_password",
@@ -66,7 +78,14 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         "platform:plan:update",
         "platform:plan:update_status",
     }
-    expected_codes = admin_codes | plan_codes
+    assert tenant_codes == {
+        "platform:tenant:read",
+        "platform:tenant:create",
+        "platform:tenant:update_status",
+        "platform:tenant:update_plan",
+        "platform:tenant:update_expiry",
+    }
+    expected_codes = admin_codes | plan_codes | tenant_codes
     assert expected_codes == PLATFORM_PERMISSION_CODES
     assert list_permission_codes(scope=PermissionScope.PLATFORM) == tuple(sorted(PLATFORM_PERMISSION_CODES))
     assert list_permission_codes(scope=PermissionScope.TENANT) == ()
@@ -86,6 +105,15 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         assert descriptor.scope is PermissionScope.PLATFORM
         assert descriptor.module == "plans"
         assert descriptor.module_title == "功能套餐"
+        assert descriptor.name.strip()
+        assert descriptor.description.strip()
+
+    for code in tenant_codes:
+        descriptor = get_permission_descriptor(code)
+        assert descriptor is PERMISSION_CATALOG[code]
+        assert descriptor.scope is PermissionScope.PLATFORM
+        assert descriptor.module == "tenants"
+        assert descriptor.module_title == "租户管理"
         assert descriptor.name.strip()
         assert descriptor.description.strip()
 
@@ -110,18 +138,33 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         and item.permission == PLATFORM_PLAN_READ
         for item in MENU_CATALOG
     )
+    assert any(
+        item.key == "platform.tenants"
+        and item.title == "租户管理"
+        and item.path == "/platform/tenants"
+        and item.session_type is SessionType.PLATFORM
+        and item.permission == PLATFORM_TENANT_READ
+        for item in MENU_CATALOG
+    )
 
-    # 平台会话 + 持有全部平台权限码 -> 返回“平台管理员”和“功能套餐”菜单
+    # 平台会话 + 持有全部平台权限码 -> 返回“平台管理员”“功能套餐”“租户管理”三项菜单
     visible = filter_menus_for_session(SessionType.PLATFORM, PLATFORM_PERMISSION_CODES)
     assert [(m.key, m.title, m.path) for m in visible] == [
         ("platform.admins", "平台管理员", "/platform/admins"),
         ("platform.plans", "功能套餐", "/platform/plans"),
+        ("platform.tenants", "租户管理", "/platform/tenants"),
     ]
 
     # 平台会话仅持有 platform:plan:read -> 仅返回“功能套餐”
     plan_only = filter_menus_for_session(SessionType.PLATFORM, {PLATFORM_PLAN_READ})
     assert [(m.key, m.title, m.path) for m in plan_only] == [
         ("platform.plans", "功能套餐", "/platform/plans"),
+    ]
+
+    # 平台会话仅持有 platform:tenant:read -> 仅返回“租户管理”
+    tenant_only = filter_menus_for_session(SessionType.PLATFORM, {PLATFORM_TENANT_READ})
+    assert [(m.key, m.title, m.path) for m in tenant_only] == [
+        ("platform.tenants", "租户管理", "/platform/tenants"),
     ]
 
     # 平台会话但缺少任何菜单读权限 -> 过滤后为空

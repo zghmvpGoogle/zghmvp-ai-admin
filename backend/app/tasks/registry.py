@@ -165,6 +165,79 @@ class PlatformRetryStrategy(BaseRetryStrategy):
 type TaskHandler = Callable[..., Awaitable[object]]
 
 
+def _validate_payload_models(
+    normalized_name: str,
+    payload_models: Mapping[int, type[TaskPayload]],
+) -> Mapping[int, type[TaskPayload]]:
+    if not payload_models:
+        raise ValueError(f"任务 {normalized_name} 必须至少登记一个参数结构版本模型")
+    validated_models: dict[int, type[TaskPayload]] = {}
+    for version, model_cls in payload_models.items():
+        if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+            raise ValueError(f"任务 {normalized_name} 参数结构版本号非法，必须为正整数")
+        if not (isinstance(model_cls, type) and issubclass(model_cls, TaskPayload)):
+            raise TypeError(f"任务 {normalized_name} 版本 v{version} 的模型必须继承 TaskPayload")
+        validated_models[version] = model_cls
+    return MappingProxyType(validated_models)
+
+
+def _parse_versioned_payload(
+    task_name: str,
+    payload_models: Mapping[int, type[TaskPayload]],
+    raw_payload: Mapping[str, object],
+) -> TaskPayload:
+    """按已登记版本映射解析参数；未登记版本或结构不符均立即以不含敏感入参的中文原因失败且不重试。"""
+    version = extract_payload_version(task_name, raw_payload)
+    model_cls = payload_models.get(version)
+    if model_cls is None:
+        registered_versions = "、".join(f"v{ver}" for ver in sorted(payload_models))
+        raise UnregisteredPayloadVersionError(
+            f"任务 {task_name} 收到未登记的参数结构版本（已登记版本：{registered_versions}）"
+        )
+    try:
+        parsed = model_cls.model_validate(raw_payload)
+    except ValidationError as exc:
+        declared_fields = set(model_cls.model_fields)
+        safe_fields = sorted(
+            {
+                str(err["loc"][0])
+                for err in exc.errors()
+                if err.get("type") != "extra_forbidden" and err.get("loc") and str(err["loc"][0]) in declared_fields
+            }
+        )
+        has_extra_fields = any(err.get("type") == "extra_forbidden" for err in exc.errors())
+        if safe_fields and has_extra_fields:
+            fields_display = "、".join(safe_fields)
+            raise InvalidTaskPayloadError(
+                f"任务 {task_name} 参数结构（v{version}）校验失败：包含未声明字段且字段 {fields_display} 非法"
+            ) from None
+        if has_extra_fields:
+            raise InvalidTaskPayloadError(
+                f"任务 {task_name} 参数结构（v{version}）校验失败：包含未声明的额外字段"
+            ) from None
+        if safe_fields:
+            raise InvalidTaskPayloadError(
+                f"任务 {task_name} 参数结构（v{version}）校验失败，非法字段：{'、'.join(safe_fields)}"
+            ) from None
+        raise InvalidTaskPayloadError(f"任务 {task_name} 参数结构（v{version}）校验失败") from None
+    if parsed.payload_version != version:
+        raise InvalidTaskPayloadError(f"任务 {task_name} 参数结构版本号与模型声明不一致")
+    return parsed
+
+
+@dataclass(frozen=True)
+class TaskContract:
+    """已登记任务契约（仅含任务名、参数版本映射与队列，供投递校验与后续任务实现共享）。"""
+
+    name: str
+    payload_models: Mapping[int, type[TaskPayload]]
+    queue: str = DEFAULT_QUEUE
+
+    def parse_payload(self, raw_payload: Mapping[str, object]) -> TaskPayload:
+        """按已登记版本映射校验参数，绝不在错误信息中暴露原始入参值。"""
+        return _parse_versioned_payload(self.name, self.payload_models, raw_payload)
+
+
 @dataclass(frozen=True)
 class RegisteredTask:
     """已登记任务元数据：绑定“参数版本号 -> 模型”、显式重试策略与异步执行体。"""
@@ -180,49 +253,59 @@ class RegisteredTask:
 
     def parse_payload(self, raw_payload: Mapping[str, object]) -> TaskPayload:
         """按已登记版本映射解析参数；未登记版本或结构不符均立即以不含敏感入参的中文原因失败且不重试。"""
-        version = extract_payload_version(self.name, raw_payload)
-        model_cls = self.payload_models.get(version)
-        if model_cls is None:
-            registered_versions = "、".join(f"v{ver}" for ver in sorted(self.payload_models))
-            raise UnregisteredPayloadVersionError(
-                f"任务 {self.name} 收到未登记的参数结构版本（已登记版本：{registered_versions}）"
-            )
-        try:
-            parsed = model_cls.model_validate(raw_payload)
-        except ValidationError as exc:
-            declared_fields = set(model_cls.model_fields)
-            safe_fields = sorted(
-                {
-                    str(err["loc"][0])
-                    for err in exc.errors()
-                    if err.get("type") != "extra_forbidden" and err.get("loc") and str(err["loc"][0]) in declared_fields
-                }
-            )
-            has_extra_fields = any(err.get("type") == "extra_forbidden" for err in exc.errors())
-            if safe_fields and has_extra_fields:
-                fields_display = "、".join(safe_fields)
-                raise InvalidTaskPayloadError(
-                    f"任务 {self.name} 参数结构（v{version}）校验失败：包含未声明字段且字段 {fields_display} 非法"
-                ) from None
-            if has_extra_fields:
-                raise InvalidTaskPayloadError(
-                    f"任务 {self.name} 参数结构（v{version}）校验失败：包含未声明的额外字段"
-                ) from None
-            if safe_fields:
-                raise InvalidTaskPayloadError(
-                    f"任务 {self.name} 参数结构（v{version}）校验失败，非法字段：{'、'.join(safe_fields)}"
-                ) from None
-            raise InvalidTaskPayloadError(f"任务 {self.name} 参数结构（v{version}）校验失败") from None
-        if parsed.payload_version != version:
-            raise InvalidTaskPayloadError(f"任务 {self.name} 参数结构版本号与模型声明不一致")
-        return parsed
+        return _parse_versioned_payload(self.name, self.payload_models, raw_payload)
 
 
 class TaskRegistry:
-    """任务登记表：集中登记任务名称、参数版本模型与重试策略。"""
+    """任务登记表：集中登记任务名称、参数版本模型与重试策略（契约与任务体登记顺序无关）。"""
 
     def __init__(self) -> None:
         self._tasks: dict[str, RegisteredTask] = {}
+        self._contracts: dict[str, TaskContract] = {}
+        self._explicit_contracts: set[str] = set()
+
+    def register_contract(
+        self,
+        *,
+        name: str,
+        payload_models: Mapping[int, type[TaskPayload]],
+        queue: str = DEFAULT_QUEUE,
+    ) -> TaskContract:
+        """登记任务契约（任务名、参数结构版本映射与队列），与 register() 导入顺序无关。
+
+        - 重复显式调用 register_contract(name, ...) 仍 Fail-Fast 抛 ValueError；
+        - 若同名任务体已先经 register() 登记，严格核对 queue 与全部版本号 payload_models 完全一致后，
+          幂等返回已登记的权威 TaskContract 对象，任一不一致立即抛 ValueError。
+        """
+        normalized_name = normalize_task_name(name)
+        if normalized_name in self._explicit_contracts:
+            raise ValueError(f"任务契约已登记：{normalized_name}")
+        validated_queue = validate_queue_name(queue)
+        validated_models = _validate_payload_models(normalized_name, payload_models)
+
+        existing_task = self._tasks.get(normalized_name)
+        if existing_task is not None:
+            if existing_task.queue != validated_queue:
+                raise ValueError(
+                    f"任务 {normalized_name} 契约队列与已登记任务不一致：{validated_queue!r} vs {existing_task.queue!r}"
+                )
+            if set(existing_task.payload_models) != set(validated_models):
+                raise ValueError(f"任务 {normalized_name} 契约参数版本集合与已登记任务不一致")
+            for ver, contract_model in validated_models.items():
+                if existing_task.payload_models.get(ver) is not contract_model:
+                    raise ValueError(f"任务 {normalized_name} 参数版本 v{ver} 与已登记任务不一致")
+            existing_contract = self._contracts[normalized_name]
+            self._explicit_contracts.add(normalized_name)
+            return existing_contract
+
+        contract = TaskContract(
+            name=normalized_name,
+            payload_models=validated_models,
+            queue=validated_queue,
+        )
+        self._contracts[normalized_name] = contract
+        self._explicit_contracts.add(normalized_name)
+        return contract
 
     def register(
         self,
@@ -240,24 +323,25 @@ class TaskRegistry:
         if normalized_name in self._tasks:
             raise ValueError(f"任务已登记：{normalized_name}")
         validated_queue = validate_queue_name(queue)
-        if not payload_models:
-            raise ValueError(f"任务 {normalized_name} 必须至少登记一个参数结构版本模型")
+        validated_models = _validate_payload_models(normalized_name, payload_models)
         if not isinstance(retry_policy, TaskRetryPolicy):
             raise TypeError(f"任务 {normalized_name} 必须显式提供 TaskRetryPolicy 重试声明")
         if not inspect.iscoroutinefunction(handler):
             raise TypeError(f"任务 {normalized_name} 执行函数必须为异步函数（async def）")
 
-        validated_models: dict[int, type[TaskPayload]] = {}
-        for version, model_cls in payload_models.items():
-            if isinstance(version, bool) or not isinstance(version, int) or version < 1:
-                raise ValueError(f"任务 {normalized_name} 参数结构版本号非法，必须为正整数")
-            if not (isinstance(model_cls, type) and issubclass(model_cls, TaskPayload)):
-                raise TypeError(f"任务 {normalized_name} 版本 v{version} 的模型必须继承 TaskPayload")
-            validated_models[version] = model_cls
+        existing_contract = self._contracts.get(normalized_name)
+        if existing_contract is not None:
+            if existing_contract.queue != validated_queue:
+                raise ValueError(
+                    f"任务 {normalized_name} 队列与已登记契约不一致：{validated_queue!r} vs {existing_contract.queue!r}"
+                )
+            for ver, contract_model in existing_contract.payload_models.items():
+                if validated_models.get(ver) is not contract_model:
+                    raise ValueError(f"任务 {normalized_name} 参数版本 v{ver} 与已登记契约不一致")
 
         registered = RegisteredTask(
             name=normalized_name,
-            payload_models=MappingProxyType(validated_models),
+            payload_models=validated_models,
             retry_policy=retry_policy,
             handler=handler,
             queue=validated_queue,
@@ -266,6 +350,14 @@ class TaskRegistry:
             pass_context=pass_context,
         )
         self._tasks[normalized_name] = registered
+        if existing_contract is not None and dict(existing_contract.payload_models) == dict(validated_models):
+            self._contracts[normalized_name] = existing_contract
+        else:
+            self._contracts[normalized_name] = TaskContract(
+                name=normalized_name,
+                payload_models=validated_models,
+                queue=validated_queue,
+            )
         return registered
 
     def get(self, name: str) -> RegisteredTask:
@@ -274,11 +366,17 @@ class TaskRegistry:
             raise UnknownTaskError(f"未登记的任务：{name}")
         return task
 
+    def get_contract(self, name: str) -> TaskContract | None:
+        return self._contracts.get(name)
+
     def validate_payload(self, name: str, raw_payload: Mapping[str, object]) -> TaskPayload:
         return self.get(name).parse_payload(raw_payload)
 
     def list_tasks(self) -> tuple[RegisteredTask, ...]:
         return tuple(self._tasks.values())
+
+    def list_contracts(self) -> tuple[TaskContract, ...]:
+        return tuple(self._contracts.values())
 
 
 DEFAULT_TASK_REGISTRY = TaskRegistry()

@@ -216,6 +216,52 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
                         },
                     ),
                     (
+                        AuditAction.TENANT_PROVISIONING_REQUESTED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "tenant_code": "demo_a",
+                            "tenant_name": "演示租户",
+                            "database_name": "tenant_demo_a",
+                            "plan_code": "basic",
+                            "attempt_id": str(uuid4()),
+                            "initial_admin_mode": "new",
+                            "initial_admin_account_id": None,
+                            "pending_admin_username": "demo_admin",
+                            "expires_at": None,
+                        },
+                    ),
+                    (
+                        AuditAction.TENANT_STATUS_CHANGED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "tenant_code": "demo_a",
+                            "from_lifecycle_status": "ready",
+                            "to_lifecycle_status": "disabled",
+                            "from_display_status": "ready",
+                            "to_display_status": "disabled",
+                        },
+                    ),
+                    (
+                        AuditAction.TENANT_PLAN_CHANGED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "tenant_code": "demo_a",
+                            "from_plan_id": str(uuid4()),
+                            "to_plan_id": str(uuid4()),
+                            "from_plan_code": "basic",
+                            "to_plan_code": "pro",
+                        },
+                    ),
+                    (
+                        AuditAction.TENANT_EXPIRY_CHANGED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "tenant_code": "demo_a",
+                            "from_expires_at": None,
+                            "to_expires_at": "2027-12-04T12:00:00+00:00",
+                        },
+                    ),
+                    (
                         AuditAction.PLAN_CREATED,
                         {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
                         {
@@ -408,6 +454,21 @@ def test_audit_writer_reads_only_http_context_and_forbids_override_params(
             AuditAction.TENANT_MIGRATION_RECOVERED,
             AuditActorType.SYSTEM,
             {"connection_string": "postgresql://u:p@localhost/db"},
+        ),
+        (
+            AuditAction.TENANT_PROVISIONING_REQUESTED,
+            AuditActorType.ACCOUNT,
+            {"tenant_code": "demo_a", "initial_admin_password": "Plain#Password123"},
+        ),
+        (
+            AuditAction.TENANT_PROVISIONING_REQUESTED,
+            AuditActorType.ACCOUNT,
+            {"tenant_code": "demo_a", "pending_admin_password_hash": "$argon2id$hash"},
+        ),
+        (
+            AuditAction.TENANT_PROVISIONING_REQUESTED,
+            AuditActorType.ACCOUNT,
+            {"tenant_code": "demo_a", "database_url": "postgresql+psycopg://u:p@localhost/tenant_demo_a"},
         ),
         # 跨动作字段也不允许混用
         (AuditAction.SESSION_LOGGED_OUT, AuditActorType.ACCOUNT, {"username": "admin"}),

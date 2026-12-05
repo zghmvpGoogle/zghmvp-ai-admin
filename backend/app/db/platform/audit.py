@@ -52,6 +52,10 @@ class AuditAction(StrEnum):
     PLATFORM_ADMIN_STATUS_CHANGED = "platform_admin.status_changed"
     TENANT_MIGRATION_FAILED = "tenant.migration_failed"
     TENANT_MIGRATION_RECOVERED = "tenant.migration_recovered"
+    TENANT_PROVISIONING_REQUESTED = "tenant.provisioning_requested"
+    TENANT_STATUS_CHANGED = "tenant.status_changed"
+    TENANT_PLAN_CHANGED = "tenant.plan_changed"
+    TENANT_EXPIRY_CHANGED = "tenant.expiry_changed"
     PLAN_CREATED = "plan.created"
     PLAN_UPDATED = "plan.updated"
     PLAN_STATUS_CHANGED = "plan.status_changed"
@@ -118,6 +122,18 @@ _ACTION_POLICIES: Final[Mapping[AuditAction, _AuditActionPolicy]] = MappingProxy
             cli_requires_reason=False,
             cli_required_detail_keys=frozenset({"os_user"}),
         ),
+        AuditAction.TENANT_PROVISIONING_REQUESTED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.TENANT_STATUS_CHANGED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.TENANT_PLAN_CHANGED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.TENANT_EXPIRY_CHANGED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
         AuditAction.PLAN_CREATED: _AuditActionPolicy(
             allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
         ),
@@ -179,6 +195,44 @@ AUDIT_DETAIL_WHITELIST: Final[Mapping[AuditAction, frozenset[str]]] = MappingPro
                 "schema_revision",
                 "os_user",
                 "hostname",
+            }
+        ),
+        AuditAction.TENANT_PROVISIONING_REQUESTED: frozenset(
+            {
+                "tenant_code",
+                "tenant_name",
+                "database_name",
+                "plan_code",
+                "attempt_id",
+                "initial_admin_mode",
+                "initial_admin_account_id",
+                "pending_admin_username",
+                "expires_at",
+            }
+        ),
+        AuditAction.TENANT_STATUS_CHANGED: frozenset(
+            {
+                "tenant_code",
+                "from_lifecycle_status",
+                "to_lifecycle_status",
+                "from_display_status",
+                "to_display_status",
+            }
+        ),
+        AuditAction.TENANT_PLAN_CHANGED: frozenset(
+            {
+                "tenant_code",
+                "from_plan_id",
+                "to_plan_id",
+                "from_plan_code",
+                "to_plan_code",
+            }
+        ),
+        AuditAction.TENANT_EXPIRY_CHANGED: frozenset(
+            {
+                "tenant_code",
+                "from_expires_at",
+                "to_expires_at",
             }
         ),
         AuditAction.PLAN_CREATED: frozenset(
