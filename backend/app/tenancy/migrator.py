@@ -267,12 +267,64 @@ async def _safe_dispose_tenant_engine(
         )
 
 
-class _TenantPermissionCatalogSyncError(RuntimeError):
-    """租户库权限目录同步或租户库提交/关闭阶段失败（隔离于平台库全局不可用故障）。"""
+class _TenantDatabaseOperationError(RuntimeError):
+    """租户库侧预检、DDL 或权限目录同步故障（隔离于平台库全局不可用故障）。"""
 
-    def __init__(self, safe_message: str) -> None:
+    def __init__(self, safe_message: str, *, failure_prefix: str) -> None:
         super().__init__(safe_message)
         self.safe_message = safe_message
+        self.failure_prefix = failure_prefix
+
+
+async def _precheck_tenant_database_connection(
+    *,
+    tenant_id: UUID,
+    expected_database_name: str,
+    session_factory: async_sessionmaker[AsyncSession],
+    engine_pool: TenantEnginePool | None,
+) -> None:
+    """前置核对租户库身份与物理库名：平台库侧异常原样上抛，租户库侧连接/查询异常封装隔离。"""
+    async with session_factory() as p_sess:
+        prov_cm = open_tenant_provisioning_session(
+            tenant_id,
+            platform_session=p_sess,
+            engine_pool=engine_pool,
+        )
+        # 平台库侧租户查询与 pg_shdescription 身份核对在此完成：真实平台库全局故障保持原样上抛
+        prov_sess = await prov_cm.__aenter__()
+        try:
+            if p_sess.in_transaction():
+                await p_sess.rollback()
+        except BaseException as plat_exc:
+            with contextlib.suppress(Exception):
+                await prov_cm.__aexit__(type(plat_exc), plat_exc, plat_exc.__traceback__)
+            raise
+
+        precheck_exc: BaseException | None = None
+        try:
+            actual_db = (await prov_sess.execute(text("SELECT current_database()"))).scalar_one()
+            if actual_db != expected_database_name:
+                raise TenantDatabaseIdentityMismatchError("租户库连接核对失败：当前连接的数据库与登记库名不一致")
+        except Exception as exc:
+            precheck_exc = exc
+            safe_msg = format_safe_database_error(exc, prefix="租户库迁移失败")
+            raise _TenantDatabaseOperationError(safe_msg, failure_prefix="租户库迁移失败") from exc
+        except BaseException as base_exc:
+            precheck_exc = base_exc
+            raise
+        finally:
+            try:
+                if precheck_exc is not None:
+                    await prov_cm.__aexit__(type(precheck_exc), precheck_exc, precheck_exc.__traceback__)
+                else:
+                    await prov_cm.__aexit__(None, None, None)
+            except Exception as close_exc:
+                if precheck_exc is None:
+                    safe_close_msg = format_safe_database_error(close_exc, prefix="租户库迁移失败")
+                    raise _TenantDatabaseOperationError(
+                        safe_close_msg,
+                        failure_prefix="租户库迁移失败",
+                    ) from close_exc
 
 
 async def _sync_permission_catalog_after_migration(
@@ -315,7 +367,10 @@ async def _sync_permission_catalog_after_migration(
         except Exception as exc:
             sync_exc_captured = exc
             safe_msg = format_safe_database_error(exc, prefix="租户权限目录同步失败")
-            raise _TenantPermissionCatalogSyncError(safe_msg) from exc
+            raise _TenantDatabaseOperationError(safe_msg, failure_prefix="租户权限目录同步失败") from exc
+        except BaseException as base_exc:
+            sync_exc_captured = base_exc
+            raise
         finally:
             try:
                 if sync_exc_captured is not None:
@@ -329,7 +384,10 @@ async def _sync_permission_catalog_after_migration(
             except Exception as close_exc:
                 if sync_exc_captured is None:
                     safe_close_msg = format_safe_database_error(close_exc, prefix="租户权限目录同步失败")
-                    raise _TenantPermissionCatalogSyncError(safe_close_msg) from close_exc
+                    raise _TenantDatabaseOperationError(
+                        safe_close_msg,
+                        failure_prefix="租户权限目录同步失败",
+                    ) from close_exc
 
 
 async def _release_lock_connection(
@@ -694,22 +752,21 @@ async def _migrate_tenant_impl(
                     raise deferred_cancels[0]
 
                 # 2. 前置库身份核对（S2-T4 专用连接）+ 同物理连接二次身份核对与真实 Alembic upgrade head
-                async with (
-                    session_factory() as p_sess,
-                    open_tenant_provisioning_session(
-                        tenant_id,
-                        platform_session=p_sess,
-                        engine_pool=engine_pool,
-                    ) as prov_sess,
-                ):
-                    actual_db = (await prov_sess.execute(text("SELECT current_database()"))).scalar_one()
-                    if actual_db != database_name:
-                        raise TenantDatabaseIdentityMismatchError(
-                            "租户库连接核对失败：当前连接的数据库与登记库名不一致"
-                        )
+                await _precheck_tenant_database_connection(
+                    tenant_id=tenant_id,
+                    expected_database_name=database_name,
+                    session_factory=session_factory,
+                    engine_pool=engine_pool,
+                )
 
                 # 执行 DDL 前排空释放缓存引擎，避免残留连接或旧元数据缓存影响迁移
-                await dispose_tenant_engine(tenant_id, engine_pool=engine_pool)
+                try:
+                    await dispose_tenant_engine(tenant_id, engine_pool=engine_pool)
+                except Exception as exc:
+                    raise _TenantDatabaseOperationError(
+                        format_safe_database_error(exc, prefix="租户库迁移失败"),
+                        failure_prefix="租户库迁移失败",
+                    ) from exc
 
                 tenant_url = build_tenant_database_url(platform_url, database_name)
                 loop = asyncio.get_running_loop()
@@ -723,7 +780,13 @@ async def _migrate_tenant_impl(
                     expected_head,
                     cancel_flag,
                 )
-                migrated_revision = await asyncio.shield(ddl_future)
+                try:
+                    migrated_revision = await asyncio.shield(ddl_future)
+                except Exception as exc:
+                    raise _TenantDatabaseOperationError(
+                        format_safe_database_error(exc, prefix="租户库迁移失败"),
+                        failure_prefix="租户库迁移失败",
+                    ) from exc
 
                 # 2b. 非开通期迁移成功后同步权限目录并补齐 tenant_admin（失败按迁移失败处理，不推进 schema_revision）
                 if not allow_provisioning:
@@ -777,11 +840,11 @@ async def _migrate_tenant_impl(
                                         ),
                                         cancel_sink=deferred_cancels,
                                     )
-                                except _TenantPermissionCatalogSyncError as sync_exc:
+                                except _TenantDatabaseOperationError as sync_exc:
                                     cause = sync_exc.__cause__ if sync_exc.__cause__ is not None else sync_exc
                                     sync_cancel_failure_error = sync_exc.safe_message
                                     logger.error(
-                                        "租户权限目录同步失败",
+                                        sync_exc.failure_prefix,
                                         extra={
                                             "tenant_id": str(tenant_id),
                                             "tenant_code": tenant_code,
@@ -863,11 +926,11 @@ async def _migrate_tenant_impl(
                         },
                     )
                 raise
-            except _TenantPermissionCatalogSyncError as sync_exc:
-                cause = sync_exc.__cause__ if sync_exc.__cause__ is not None else sync_exc
-                ddl_failure_error = sync_exc.safe_message
+            except _TenantDatabaseOperationError as step_exc:
+                cause = step_exc.__cause__ if step_exc.__cause__ is not None else step_exc
+                ddl_failure_error = step_exc.safe_message
                 logger.error(
-                    "租户权限目录同步失败",
+                    step_exc.failure_prefix,
                     extra={
                         "tenant_id": str(tenant_id),
                         "tenant_code": tenant_code,

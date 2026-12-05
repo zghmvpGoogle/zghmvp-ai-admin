@@ -236,7 +236,8 @@ class GrantsCache:
                 prev_known = self._known.get(tenant_id)
                 merged = max(prev_known, policy_version) if prev_known is not None else policy_version
                 self._known[tenant_id] = merged
-                if prev_known is None or policy_version >= prev_known:
+                # 仅在版本号严格推进（或新租户首次观测）时刷新校验时刻，杜绝迟到/重复旧通知延长已过期缓存 TTL
+                if prev_known is None or policy_version > prev_known:
                     self._verified_at[tenant_id] = self._clock()
                 self._evict_tenant_below_unlocked(tenant_id, merged)
             else:

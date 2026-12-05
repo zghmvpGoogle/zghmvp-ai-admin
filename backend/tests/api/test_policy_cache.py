@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import json
 import logging
 import secrets
 import time
@@ -1099,3 +1100,151 @@ def test_b2_and_b3_session_exit_failure_disjointness_and_slow_sibling_staleness_
         finally:
             asyncio.run(_cleanup_cache_env(env_a))
             asyncio.run(_cleanup_cache_env(env_b))
+
+
+def test_r2_b3_non_advancing_notify_does_not_extend_staleness_ttl(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R2-B3 回归：迟到/重复的同版本或低版本 NOTIFY 不刷新 _verified_at，丢通知撤权后到点仍严格旁路拒绝。"""
+    with temporary_platform_database(platform_admin_url) as (_p_db, p_url):
+        env_a = asyncio.run(_prepare_cache_env(p_url))
+        try:
+            # 缓存新鲜度上限设为 5s，后台周期扫描间隔拉长到 60s 以排除后台重扫干扰，单独检验同版本 NOTIFY 不续期
+            monkeypatch.setattr(auth_policy_cache, "get_policy_calibration_interval_seconds", lambda: 5)
+            monkeypatch.setattr(auth_policy_runtime, "get_policy_calibration_interval_seconds", lambda: 60)
+
+            mono_now = 100.0
+
+            def _fake_mono() -> float:
+                return mono_now
+
+            orig_rt_init = PolicyRuntime.__init__
+
+            def _clocked_rt_init(
+                self: PolicyRuntime,
+                *,
+                platform_engine: AsyncEngine,
+                engine_pool: TenantEnginePool | None = None,
+                instance_id: str | None = None,
+                clock: Callable[[], float] = time.monotonic,
+            ) -> None:
+                _ = clock
+                orig_rt_init(
+                    self,
+                    platform_engine=platform_engine,
+                    engine_pool=engine_pool,
+                    instance_id=instance_id,
+                    clock=_fake_mono,
+                )
+
+            monkeypatch.setattr(PolicyRuntime, "__init__", _clocked_rt_init)
+
+            settings = Settings(
+                app_env=AppEnv.TEST,
+                platform_database_url=SecretStr(p_url),
+                token_signing_key=SecretStr(env_a.signing_key),
+            )
+            app = _build_probe_app(settings)
+            with TestClient(app) as client:
+                rt = app.state.policy_runtime
+                assert isinstance(rt, PolicyRuntime)
+                _wait_until(lambda: rt.state is PolicyListenerState.CONNECTED, timeout=5.0)
+                calibrated_version = rt.cache.known(env_a.tenant_id)
+                assert calibrated_version == 4
+
+                tok_a = _login_and_enter_tenant(
+                    client,
+                    username=env_a.staff_username,
+                    password=env_a.staff_password,
+                    tenant_id=env_a.tenant_id,
+                )
+
+                # t=100.5：预热并确认命中缓存
+                mono_now = 100.5
+                assert client.get("/api/v1/tenant/probe/cache-read", headers=_auth_header(tok_a)).status_code == 200
+                hits_0 = rt.cache.stats.hits
+                assert client.get("/api/v1/tenant/probe/cache-read", headers=_auth_header(tok_a)).status_code == 200
+                assert rt.cache.stats.hits == hits_0 + 1
+
+                observed_notifies: list[tuple[UUID, int]] = []
+                real_observe = rt.cache.observe_committed_version
+
+                def _spy_observe(tid: UUID, ver: int) -> None:
+                    real_observe(tid, ver)
+                    observed_notifies.append((tid, ver))
+
+                monkeypatch.setattr(rt.cache, "observe_committed_version", _spy_observe)
+
+                # t=103.0：通过真实 pg_notify 投递同版本（v=4）及更旧版本（v=3）的迟到/重复通知
+                mono_now = 103.0
+
+                async def _emit_duplicate_and_older_notifies() -> None:
+                    eng = create_platform_engine(p_url)
+                    try:
+                        async with eng.begin() as conn:
+                            for ver in (calibrated_version, calibrated_version - 1):
+                                payload = json.dumps(
+                                    {"tenant_id": str(env_a.tenant_id), "policy_version": ver},
+                                    separators=(",", ":"),
+                                )
+                                await conn.execute(
+                                    text("SELECT pg_notify(:ch, :payload)"),
+                                    {"ch": AUTH_POLICY_CHANNEL, "payload": payload},
+                                )
+                    finally:
+                        await eng.dispose()
+
+                asyncio.run(_emit_duplicate_and_older_notifies())
+                _wait_until(
+                    lambda: (
+                        (env_a.tenant_id, calibrated_version) in observed_notifies
+                        and (env_a.tenant_id, calibrated_version - 1) in observed_notifies
+                    ),
+                    timeout=5.0,
+                )
+
+                # 数据库侧提交撤权（v=5）且抑制 NOTIFY
+                async def _revoke_without_notify() -> None:
+                    eng = create_platform_engine(p_url)
+                    fac = create_platform_session_factory(eng)
+                    pool = TenantEnginePool()
+                    try:
+                        async with (
+                            fac() as p_s,
+                            open_tenant_session(env_a.tenant_id, platform_session=p_s, engine_pool=pool) as t_s,
+                        ):
+                            sys_id = (
+                                await t_s.execute(
+                                    select(Employee.id).where(Employee.employee_type == EmployeeType.SYSTEM.value)
+                                )
+                            ).scalar_one()
+                            t_s.add(
+                                EmployeeDenyRule(
+                                    id=uuid4(),
+                                    employee_id=env_a.staff_employee_id,
+                                    department_id=None,
+                                    rule_type=TenantDenyRuleType.PERMISSION.value,
+                                    permission_code=USER_EMPLOYEE_READ,
+                                    created_by_employee_id=sys_id,
+                                )
+                            )
+                            await t_s.execute(
+                                text("UPDATE policy_version SET version = version + 1, updated_at = now() WHERE id = 1")
+                            )
+                            await t_s.commit()
+                    finally:
+                        await pool.dispose_all()
+                        await eng.dispose()
+
+                asyncio.run(_revoke_without_notify())
+
+                # t=105.2（距 t=100.0 已过 5.2s > 5s；若 t=103.0 重复通知错误续期则会延至 108.0）：立即旁路并拒绝
+                mono_now = 105.2
+                bypasses_before = rt.cache.stats.bypasses
+                r_denied = client.get("/api/v1/tenant/probe/cache-read", headers=_auth_header(tok_a))
+                assert r_denied.status_code == 403
+                assert r_denied.json()["code"] == ErrorCode.PERMISSION_DENIED
+                assert rt.cache.stats.bypasses >= bypasses_before + 1
+        finally:
+            asyncio.run(_cleanup_cache_env(env_a))

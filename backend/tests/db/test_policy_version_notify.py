@@ -304,6 +304,7 @@ def test_inv12_commit_rollback_savepoint_and_notify_failure_degradation(
                     assert len(cache) == 0
                     got_sp_only_commit = await _collect_notifies(raw_listen_conn, timeout=5.0, expected_count=1)
                     assert got_sp_only_commit == [{"tenant_id": str(tenant_id), "policy_version": 6}]
+                    assert await _collect_notifies(raw_listen_conn, timeout=0.2) == []
 
                     # === 5. NOTIFY 发送失败受控降级：已提交数据不回滚、不抛异常、本地缓存已推进且记录中文告警 ===
                     async def _broken_notify(_tid: UUID, _ver: int) -> None:
