@@ -121,7 +121,8 @@
               "application/json": {
                 "example": {
                   "code": "AUTH_REQUIRED",
-                  "message": "请先登录"
+                  "message": "请先登录",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -135,7 +136,8 @@
               "application/json": {
                 "example": {
                   "code": "TENANT_SELECTION_REQUIRED",
-                  "message": "请先进入平台管理工作区"
+                  "message": "请先进入平台管理工作区",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -204,7 +206,8 @@
               "application/json": {
                 "example": {
                   "code": "AUTH_REQUIRED",
-                  "message": "请先登录"
+                  "message": "请先登录",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -218,7 +221,8 @@
               "application/json": {
                 "example": {
                   "code": "TENANT_SELECTION_REQUIRED",
-                  "message": "请先进入平台管理工作区"
+                  "message": "请先进入平台管理工作区",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -232,7 +236,8 @@
               "application/json": {
                 "example": {
                   "code": "NOT_FOUND",
-                  "message": "未找到指定的平台管理员"
+                  "message": "未找到指定的平台管理员",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -291,7 +296,8 @@
               "application/json": {
                 "example": {
                   "code": "AUTH_REQUIRED",
-                  "message": "请先登录"
+                  "message": "请先登录",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -305,7 +311,8 @@
               "application/json": {
                 "example": {
                   "code": "TENANT_SELECTION_REQUIRED",
-                  "message": "请先进入平台管理工作区"
+                  "message": "请先进入平台管理工作区",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -319,7 +326,8 @@
               "application/json": {
                 "example": {
                   "code": "NOT_FOUND",
-                  "message": "未找到指定的平台管理员"
+                  "message": "未找到指定的平台管理员",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -333,7 +341,8 @@
               "application/json": {
                 "example": {
                   "code": "LAST_PLATFORM_ADMIN",
-                  "message": "至少需保留一名可用平台管理员，无法执行该操作"
+                  "message": "至少需保留一名可用平台管理员，无法执行该操作",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -417,7 +426,8 @@
               "application/json": {
                 "example": {
                   "code": "AUTH_REQUIRED",
-                  "message": "请先登录"
+                  "message": "请先登录",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -431,7 +441,8 @@
               "application/json": {
                 "example": {
                   "code": "TENANT_SELECTION_REQUIRED",
-                  "message": "请先进入平台管理工作区"
+                  "message": "请先进入平台管理工作区",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -445,7 +456,8 @@
               "application/json": {
                 "example": {
                   "code": "NOT_FOUND",
-                  "message": "未找到指定的平台管理员"
+                  "message": "未找到指定的平台管理员",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -459,7 +471,8 @@
               "application/json": {
                 "example": {
                   "code": "LAST_PLATFORM_ADMIN",
-                  "message": "至少需保留一名可用平台管理员，无法执行该操作"
+                  "message": "至少需保留一名可用平台管理员，无法执行该操作",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -551,7 +564,8 @@
                 },
                 "example": {
                   "code": "AUTH_INVALID_CREDENTIALS",
-                  "message": "账号或密码错误"
+                  "message": "账号或密码错误",
+                  "detail": null
                 }
               }
             }
@@ -643,14 +657,16 @@
                     "summary": "缺少有效刷新令牌、防跨站校验头或会话已过期",
                     "value": {
                       "code": "AUTH_REQUIRED",
-                      "message": "请先登录"
+                      "message": "请先登录",
+                      "detail": null
                     }
                   },
                   "auth_session_revoked": {
                     "summary": "会话已撤销、账号状态异常或检测到旧刷新令牌重放",
                     "value": {
                       "code": "AUTH_SESSION_REVOKED",
-                      "message": "当前会话已失效，请重新登录"
+                      "message": "当前会话已失效，请重新登录",
+                      "detail": null
                     }
                   }
                 },
@@ -740,7 +756,8 @@
                 },
                 "example": {
                   "code": "AUTH_REQUIRED",
-                  "message": "请先登录"
+                  "message": "请先登录",
+                  "detail": null
                 }
               }
             }
@@ -806,7 +823,8 @@
                 },
                 "example": {
                   "code": "AUTH_REQUIRED",
-                  "message": "请先登录"
+                  "message": "请先登录",
+                  "detail": null
                 }
               }
             }
@@ -887,7 +905,8 @@
                 },
                 "example": {
                   "code": "AUTH_REQUIRED",
-                  "message": "请先登录"
+                  "message": "请先登录",
+                  "detail": null
                 }
               }
             }
@@ -901,7 +920,8 @@
                 },
                 "example": {
                   "code": "PERMISSION_DENIED",
-                  "message": "当前账号不具备可用的平台管理员身份"
+                  "message": "当前账号不具备可用的平台管理员身份",
+                  "detail": null
                 }
               }
             }
@@ -946,7 +966,8 @@
               "application/json": {
                 "example": {
                   "code": "AUTH_REQUIRED",
-                  "message": "请先登录"
+                  "message": "请先登录",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -1081,7 +1102,8 @@
               "application/json": {
                 "example": {
                   "code": "AUTH_REQUIRED",
-                  "message": "请先登录"
+                  "message": "请先登录",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -1095,7 +1117,8 @@
               "application/json": {
                 "example": {
                   "code": "PERMISSION_DENIED",
-                  "message": "无权执行此操作"
+                  "message": "无权执行此操作",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -1173,7 +1196,8 @@
               "application/json": {
                 "example": {
                   "code": "AUTH_REQUIRED",
-                  "message": "请先登录"
+                  "message": "请先登录",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -1187,7 +1211,8 @@
               "application/json": {
                 "example": {
                   "code": "PERMISSION_DENIED",
-                  "message": "无权执行此操作"
+                  "message": "无权执行此操作",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -1269,7 +1294,8 @@
                 },
                 "example": {
                   "code": "AUTH_REQUIRED",
-                  "message": "请先登录"
+                  "message": "请先登录",
+                  "detail": null
                 }
               }
             }
@@ -1283,7 +1309,8 @@
                 },
                 "example": {
                   "code": "PERMISSION_DENIED",
-                  "message": "无权执行此操作"
+                  "message": "无权执行此操作",
+                  "detail": null
                 }
               }
             }
@@ -1366,7 +1393,8 @@
               "application/json": {
                 "example": {
                   "code": "AUTH_REQUIRED",
-                  "message": "请先登录"
+                  "message": "请先登录",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -1380,7 +1408,8 @@
               "application/json": {
                 "example": {
                   "code": "PERMISSION_DENIED",
-                  "message": "无权执行此操作"
+                  "message": "无权执行此操作",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -1394,7 +1423,8 @@
               "application/json": {
                 "example": {
                   "code": "NOT_FOUND",
-                  "message": "功能套餐不存在"
+                  "message": "功能套餐不存在",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -1484,7 +1514,8 @@
               "application/json": {
                 "example": {
                   "code": "AUTH_REQUIRED",
-                  "message": "请先登录"
+                  "message": "请先登录",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -1498,7 +1529,8 @@
               "application/json": {
                 "example": {
                   "code": "PERMISSION_DENIED",
-                  "message": "无权执行此操作"
+                  "message": "无权执行此操作",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -1512,7 +1544,8 @@
               "application/json": {
                 "example": {
                   "code": "NOT_FOUND",
-                  "message": "功能套餐不存在"
+                  "message": "功能套餐不存在",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -1646,7 +1679,8 @@
               "application/json": {
                 "example": {
                   "code": "AUTH_REQUIRED",
-                  "message": "请先登录"
+                  "message": "请先登录",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -1660,7 +1694,8 @@
               "application/json": {
                 "example": {
                   "code": "PERMISSION_DENIED",
-                  "message": "无权执行此操作"
+                  "message": "无权执行此操作",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -1674,7 +1709,8 @@
               "application/json": {
                 "example": {
                   "code": "NOT_FOUND",
-                  "message": "功能套餐不存在"
+                  "message": "功能套餐不存在",
+                  "detail": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
@@ -1686,6 +1722,1299 @@
         },
         "x-route-category": "platform",
         "x-permission": "platform:plan:update_status"
+      }
+    },
+    "/api/v1/platform/tenants": {
+      "get": {
+        "tags": [
+          "tenants"
+        ],
+        "summary": "查询租户列表",
+        "operationId": "listTenants",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码（从 1 开始）",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码（从 1 开始）"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "每页条数（默认 20，超出全站上限按上限截断）",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数（默认 20，超出全站上限按上限截断）"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "tenant_id": "00000000-0000-4000-8000-000000000201",
+                      "code": "alpha",
+                      "name": "阿尔法事业部",
+                      "plan": {
+                        "plan_id": "00000000-0000-4000-8000-000000000101",
+                        "code": "basic",
+                        "name": "基础套餐"
+                      },
+                      "status": "ready",
+                      "schema_revision": "9c3a7e12d4b0",
+                      "provisioning": {
+                        "completed_steps": 6,
+                        "total_steps": 6
+                      },
+                      "expires_at": "2027-12-04T12:00:00Z",
+                      "created_at": "2026-12-04T12:00:00Z"
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:tenant:read"
+      },
+      "post": {
+        "tags": [
+          "tenants"
+        ],
+        "summary": "登记租户并投递开通任务",
+        "operationId": "createTenant",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTenantRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateTenantResponse"
+                },
+                "example": {
+                  "tenant": {
+                    "tenant_id": "00000000-0000-4000-8000-000000000201",
+                    "code": "alpha",
+                    "name": "阿尔法事业部",
+                    "plan": {
+                      "plan_id": "00000000-0000-4000-8000-000000000101",
+                      "code": "basic",
+                      "name": "基础套餐"
+                    },
+                    "status": "provisioning",
+                    "schema_revision": null,
+                    "provisioning": {
+                      "completed_steps": 0,
+                      "total_steps": 6
+                    },
+                    "expires_at": "2027-12-04T12:00:00Z",
+                    "created_at": "2026-12-04T12:00:00Z"
+                  },
+                  "provisioning": {
+                    "task_id": "00000000-0000-4000-8000-000000000401",
+                    "status": "provisioning",
+                    "steps": [
+                      {
+                        "step": 1,
+                        "key": "create_database",
+                        "title": "创建租户数据库",
+                        "status": "pending",
+                        "attempts": 0,
+                        "started_at": null,
+                        "finished_at": null,
+                        "error_message": null
+                      },
+                      {
+                        "step": 2,
+                        "key": "migrate_database",
+                        "title": "执行租户库迁移",
+                        "status": "pending",
+                        "attempts": 0,
+                        "started_at": null,
+                        "finished_at": null,
+                        "error_message": null
+                      },
+                      {
+                        "step": 3,
+                        "key": "initialize_tenant",
+                        "title": "初始化租户数据",
+                        "status": "pending",
+                        "attempts": 0,
+                        "started_at": null,
+                        "finished_at": null,
+                        "error_message": null
+                      },
+                      {
+                        "step": 4,
+                        "key": "initial_admin_account",
+                        "title": "准备初始租户管理员账号",
+                        "status": "pending",
+                        "attempts": 0,
+                        "started_at": null,
+                        "finished_at": null,
+                        "error_message": null
+                      },
+                      {
+                        "step": 5,
+                        "key": "membership",
+                        "title": "建立租户成员关系与员工资料",
+                        "status": "pending",
+                        "attempts": 0,
+                        "started_at": null,
+                        "finished_at": null,
+                        "error_message": null
+                      },
+                      {
+                        "step": 6,
+                        "key": "mark_ready",
+                        "title": "标记租户已就绪",
+                        "status": "pending",
+                        "attempts": 0,
+                        "started_at": null,
+                        "finished_at": null,
+                        "error_message": null
+                      }
+                    ]
+                  },
+                  "initial_admin_password": "SampleInit#2026Pass"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "租户编码「alpha」已存在",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "code"
+                        ],
+                        "code": "duplicate_tenant_code",
+                        "message": "租户编码已存在"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:tenant:create"
+      }
+    },
+    "/api/v1/platform/tenants/admin-candidates": {
+      "get": {
+        "tags": [
+          "tenants"
+        ],
+        "summary": "搜索初始租户管理员候选平台账号",
+        "operationId": "listTenantAdminCandidates",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "搜索关键字（必填，去除首尾空白后 2–64 字，按用户名/姓名/邮箱子串匹配）",
+              "title": "Keyword"
+            },
+            "description": "搜索关键字（必填，去除首尾空白后 2–64 字，按用户名/姓名/邮箱子串匹配）"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码（从 1 开始）",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码（从 1 开始）"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "每页条数（默认 20，超出全站上限按上限截断）",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数（默认 20，超出全站上限按上限截断）"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAdminCandidateListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "account_id": "00000000-0000-4000-8000-000000000301",
+                      "username": "alpha_admin",
+                      "display_name": "张明",
+                      "email": "alpha_admin@example.com"
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "搜索关键字去除首尾空白后长度须为 2–64 个字符",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "query",
+                          "keyword"
+                        ],
+                        "code": "invalid_keyword",
+                        "message": "搜索关键字去除首尾空白后长度须为 2–64 个字符"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:tenant:create"
+      }
+    },
+    "/api/v1/platform/tenants/{tenant_id}": {
+      "get": {
+        "tags": [
+          "tenants"
+        ],
+        "summary": "查询租户详情",
+        "operationId": "getTenant",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantDetailResponse"
+                },
+                "example": {
+                  "tenant_id": "00000000-0000-4000-8000-000000000201",
+                  "code": "alpha",
+                  "name": "阿尔法事业部",
+                  "plan": {
+                    "plan_id": "00000000-0000-4000-8000-000000000101",
+                    "code": "basic",
+                    "name": "基础套餐"
+                  },
+                  "status": "ready",
+                  "schema_revision": "9c3a7e12d4b0",
+                  "provisioning": {
+                    "completed_steps": 6,
+                    "total_steps": 6
+                  },
+                  "expires_at": "2027-12-04T12:00:00Z",
+                  "created_at": "2026-12-04T12:00:00Z",
+                  "initial_admin": {
+                    "account_id": "00000000-0000-4000-8000-000000000301",
+                    "username": "alpha_admin",
+                    "display_name": "张明"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "租户不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:tenant:read"
+      }
+    },
+    "/api/v1/platform/tenants/{tenant_id}/provisioning": {
+      "get": {
+        "tags": [
+          "tenants"
+        ],
+        "summary": "查询租户 6 步开通进度",
+        "operationId": "getTenantProvisioning",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantProvisioningResponse"
+                },
+                "example": {
+                  "task_id": "00000000-0000-4000-8000-000000000401",
+                  "status": "provisioning",
+                  "steps": [
+                    {
+                      "step": 1,
+                      "key": "create_database",
+                      "title": "创建租户数据库",
+                      "status": "pending",
+                      "attempts": 0,
+                      "started_at": null,
+                      "finished_at": null,
+                      "error_message": null
+                    },
+                    {
+                      "step": 2,
+                      "key": "migrate_database",
+                      "title": "执行租户库迁移",
+                      "status": "pending",
+                      "attempts": 0,
+                      "started_at": null,
+                      "finished_at": null,
+                      "error_message": null
+                    },
+                    {
+                      "step": 3,
+                      "key": "initialize_tenant",
+                      "title": "初始化租户数据",
+                      "status": "pending",
+                      "attempts": 0,
+                      "started_at": null,
+                      "finished_at": null,
+                      "error_message": null
+                    },
+                    {
+                      "step": 4,
+                      "key": "initial_admin_account",
+                      "title": "准备初始租户管理员账号",
+                      "status": "pending",
+                      "attempts": 0,
+                      "started_at": null,
+                      "finished_at": null,
+                      "error_message": null
+                    },
+                    {
+                      "step": 5,
+                      "key": "membership",
+                      "title": "建立租户成员关系与员工资料",
+                      "status": "pending",
+                      "attempts": 0,
+                      "started_at": null,
+                      "finished_at": null,
+                      "error_message": null
+                    },
+                    {
+                      "step": 6,
+                      "key": "mark_ready",
+                      "title": "标记租户已就绪",
+                      "status": "pending",
+                      "attempts": 0,
+                      "started_at": null,
+                      "finished_at": null,
+                      "error_message": null
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "租户不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:tenant:read"
+      }
+    },
+    "/api/v1/platform/tenants/{tenant_id}/disable": {
+      "post": {
+        "tags": [
+          "tenants"
+        ],
+        "summary": "停用租户",
+        "operationId": "disableTenant",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantListItem"
+                },
+                "example": {
+                  "tenant_id": "00000000-0000-4000-8000-000000000201",
+                  "code": "alpha",
+                  "name": "阿尔法事业部",
+                  "plan": {
+                    "plan_id": "00000000-0000-4000-8000-000000000101",
+                    "code": "basic",
+                    "name": "基础套餐"
+                  },
+                  "status": "disabled",
+                  "schema_revision": "9c3a7e12d4b0",
+                  "provisioning": {
+                    "completed_steps": 6,
+                    "total_steps": 6
+                  },
+                  "expires_at": "2027-12-04T12:00:00Z",
+                  "created_at": "2026-12-04T12:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "租户不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "TENANT_STATE_CONFLICT",
+                  "message": "租户尚未完成开通，当前状态不允许停用",
+                  "detail": {
+                    "status": "provisioning"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:tenant:update_status"
+      }
+    },
+    "/api/v1/platform/tenants/{tenant_id}/enable": {
+      "post": {
+        "tags": [
+          "tenants"
+        ],
+        "summary": "启用租户",
+        "operationId": "enableTenant",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantListItem"
+                },
+                "example": {
+                  "tenant_id": "00000000-0000-4000-8000-000000000201",
+                  "code": "alpha",
+                  "name": "阿尔法事业部",
+                  "plan": {
+                    "plan_id": "00000000-0000-4000-8000-000000000101",
+                    "code": "basic",
+                    "name": "基础套餐"
+                  },
+                  "status": "ready",
+                  "schema_revision": "9c3a7e12d4b0",
+                  "provisioning": {
+                    "completed_steps": 6,
+                    "total_steps": 6
+                  },
+                  "expires_at": "2027-12-04T12:00:00Z",
+                  "created_at": "2026-12-04T12:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "租户不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "TENANT_STATE_CONFLICT",
+                  "message": "租户尚未完成开通，当前状态不允许启用",
+                  "detail": {
+                    "status": "failed"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:tenant:update_status"
+      }
+    },
+    "/api/v1/platform/tenants/{tenant_id}/plan": {
+      "put": {
+        "tags": [
+          "tenants"
+        ],
+        "summary": "修改租户绑定功能套餐",
+        "operationId": "updateTenantPlan",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTenantPlanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantListItem"
+                },
+                "example": {
+                  "tenant_id": "00000000-0000-4000-8000-000000000201",
+                  "code": "alpha",
+                  "name": "阿尔法事业部",
+                  "plan": {
+                    "plan_id": "00000000-0000-4000-8000-000000000102",
+                    "code": "pro",
+                    "name": "专业套餐"
+                  },
+                  "status": "ready",
+                  "schema_revision": "9c3a7e12d4b0",
+                  "provisioning": {
+                    "completed_steps": 6,
+                    "total_steps": 6
+                  },
+                  "expires_at": "2027-12-04T12:00:00Z",
+                  "created_at": "2026-12-04T12:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "租户不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "所选功能套餐已停用，请选择其他启用中的套餐",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "plan_id"
+                        ],
+                        "code": "plan_disabled",
+                        "message": "所选功能套餐已停用"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:tenant:update_plan"
+      }
+    },
+    "/api/v1/platform/tenants/{tenant_id}/expiry": {
+      "put": {
+        "tags": [
+          "tenants"
+        ],
+        "summary": "修改或清空租户到期时间",
+        "operationId": "updateTenantExpiry",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTenantExpiryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantListItem"
+                },
+                "example": {
+                  "tenant_id": "00000000-0000-4000-8000-000000000201",
+                  "code": "alpha",
+                  "name": "阿尔法事业部",
+                  "plan": {
+                    "plan_id": "00000000-0000-4000-8000-000000000101",
+                    "code": "basic",
+                    "name": "基础套餐"
+                  },
+                  "status": "ready",
+                  "schema_revision": "9c3a7e12d4b0",
+                  "provisioning": {
+                    "completed_steps": 6,
+                    "total_steps": 6
+                  },
+                  "expires_at": null,
+                  "created_at": "2026-12-04T12:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "租户不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "到期时间必须晚于当前时间",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "expires_at"
+                        ],
+                        "code": "expires_at_not_in_future",
+                        "message": "到期时间必须晚于当前时间"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:tenant:update_expiry"
       }
     }
   },
@@ -1790,6 +3119,90 @@
         "title": "CreatePlanRequest",
         "description": "新建功能套餐请求体。"
       },
+      "CreateTenantRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 30,
+            "minLength": 2,
+            "pattern": "^[a-z][a-z0-9_]{1,29}$",
+            "title": "Code",
+            "description": "租户编码（2–30 位小写字母、数字、下划线，以小写字母开头，全平台唯一且创建后不可修改）"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "description": "租户名称（1–64 字，去除首尾空白后非空）"
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Plan Id",
+            "description": "绑定功能套餐编号（须存在且处于启用状态）"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "租户到期时间（选填，必须带时区且严格晚于当前时间；为 null 表示永不到期）"
+          },
+          "initial_admin": {
+            "$ref": "#/components/schemas/InitialAdminInput",
+            "description": "初始租户管理员配置（选择已有账号或新建账号，二者互斥）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "plan_id",
+          "initial_admin"
+        ],
+        "title": "CreateTenantRequest",
+        "description": "登记并投递租户开通请求体。"
+      },
+      "CreateTenantResponse": {
+        "properties": {
+          "tenant": {
+            "$ref": "#/components/schemas/TenantListItem",
+            "description": "已登记的租户行（初始展示状态为 provisioning）"
+          },
+          "provisioning": {
+            "$ref": "#/components/schemas/TenantProvisioningResponse",
+            "description": "当前开通批次编号与 6 条待执行步骤"
+          },
+          "initial_admin_password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Admin Password",
+            "description": "一次性初始管理员密码（仅新建账号模式下返回这一次，已有账号模式为 null；不进日志、审计与任务参数）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tenant",
+          "provisioning",
+          "initial_admin_password"
+        ],
+        "title": "CreateTenantResponse",
+        "description": "发起租户开通 202 响应模型（initial_admin_password 仅在新建账号模式下返回一次）。"
+      },
       "CurrentSessionResponse": {
         "properties": {
           "session_type": {
@@ -1886,6 +3299,7 @@
           "AI_CONFIRMATION_INVALID",
           "OBJECT_VERSION_CONFLICT",
           "LAST_PLATFORM_ADMIN",
+          "TENANT_STATE_CONFLICT",
           "VALIDATION_FAILED",
           "RATE_LIMITED",
           "INTERNAL_ERROR"
@@ -1926,6 +3340,30 @@
         ],
         "title": "ErrorResponse"
       },
+      "ExistingInitialAdminInput": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "const": "existing",
+            "title": "Mode",
+            "description": "选择已有平台账号作为初始租户管理员"
+          },
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Account Id",
+            "description": "已有平台账号编号（须处于正常状态）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode",
+          "account_id"
+        ],
+        "title": "ExistingInitialAdminInput",
+        "description": "初始租户管理员入参：选择已有平台账号模式。"
+      },
       "HealthRead": {
         "properties": {
           "status": {
@@ -1940,6 +3378,23 @@
           "status"
         ],
         "title": "HealthRead"
+      },
+      "InitialAdminInput": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ExistingInitialAdminInput"
+          },
+          {
+            "$ref": "#/components/schemas/NewInitialAdminInput"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "mode",
+          "mapping": {
+            "existing": "#/components/schemas/ExistingInitialAdminInput",
+            "new": "#/components/schemas/NewInitialAdminInput"
+          }
+        }
       },
       "JsonValue": {},
       "LoginNextStep": {
@@ -2000,6 +3455,41 @@
           "next_step"
         ],
         "title": "LoginResponse"
+      },
+      "NewInitialAdminInput": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "const": "new",
+            "title": "Mode",
+            "description": "新建平台账号作为初始租户管理员"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username",
+            "description": "初始管理员用户名（3–32 位字母、数字、_、.、-）"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "初始管理员姓名（1–100 字，去除首尾空白后非空）"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email",
+            "description": "初始管理员邮箱"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode",
+          "username",
+          "display_name",
+          "email"
+        ],
+        "title": "NewInitialAdminInput",
+        "description": "初始租户管理员入参：新建平台账号模式。"
       },
       "PlanDetailResponse": {
         "properties": {
@@ -2432,6 +3922,30 @@
         "title": "PlatformAdminStatus",
         "description": "平台管理员身份状态：与平台账号状态分层（ADR 0002）。"
       },
+      "ProvisioningStepKey": {
+        "type": "string",
+        "enum": [
+          "create_database",
+          "migrate_database",
+          "initialize_tenant",
+          "initial_admin_account",
+          "membership",
+          "mark_ready"
+        ],
+        "title": "ProvisioningStepKey",
+        "description": "租户开通 6 步任务键。"
+      },
+      "ProvisioningStepStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "running",
+          "succeeded",
+          "failed"
+        ],
+        "title": "ProvisioningStepStatus",
+        "description": "单步开通任务执行状态。"
+      },
       "RefreshSessionResponse": {
         "properties": {
           "access_token": {
@@ -2536,6 +4050,489 @@
         "title": "SessionType",
         "description": "会话类型：本切片仅含待选租户与平台管理，租户工作随第 4 切片加入。"
       },
+      "TenantAdminCandidateItem": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Account Id",
+            "description": "平台账号编号"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username",
+            "description": "用户名"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "姓名"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email",
+            "description": "邮箱"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "username",
+          "display_name",
+          "email"
+        ],
+        "title": "TenantAdminCandidateItem",
+        "description": "初始租户管理员候选平台账号项。"
+      },
+      "TenantAdminCandidateListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TenantAdminCandidateItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前页候选平台账号列表（按用户名升序）"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "匹配条件的正常平台账号总数"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "当前页码（从 1 开始）"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "实际生效的每页条数（超出全站上限按上限截断）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "TenantAdminCandidateListResponse",
+        "description": "初始租户管理员候选账号分页列表响应模型。"
+      },
+      "TenantDetailResponse": {
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Tenant Id",
+            "description": "租户编号"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "租户编码（全平台唯一，创建后不可修改）"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "租户名称"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/TenantPlanSummary",
+            "description": "当前绑定的功能套餐摘要"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TenantDisplayStatus",
+            "description": "租户展示状态（provisioning / failed / ready / maintenance / disabled / expired）"
+          },
+          "schema_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Revision",
+            "description": "当前租户库 Alembic 迁移版本号（建库迁移前为 null）"
+          },
+          "provisioning": {
+            "$ref": "#/components/schemas/TenantProvisioningSummary",
+            "description": "6 步开通进度摘要"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "到期时间（UTC，null 表示永不到期）"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "创建时间（UTC）"
+          },
+          "initial_admin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TenantInitialAdminSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "初始租户管理员摘要（第 4 步 initial_admin_account 完成前为 null）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tenant_id",
+          "code",
+          "name",
+          "plan",
+          "status",
+          "schema_revision",
+          "provisioning",
+          "expires_at",
+          "created_at",
+          "initial_admin"
+        ],
+        "title": "TenantDetailResponse",
+        "description": "租户详情响应模型（在列表行基础上附带第 4 步完成后的初始管理员摘要）。"
+      },
+      "TenantDisplayStatus": {
+        "type": "string",
+        "enum": [
+          "provisioning",
+          "failed",
+          "disabled",
+          "maintenance",
+          "expired",
+          "ready"
+        ],
+        "title": "TenantDisplayStatus",
+        "description": "租户展示状态：含派生状态 expired（不入库存储）。"
+      },
+      "TenantInitialAdminSummary": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Account Id",
+            "description": "平台账号编号"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username",
+            "description": "用户名"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "姓名"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "username",
+          "display_name"
+        ],
+        "title": "TenantInitialAdminSummary",
+        "description": "初始租户管理员摘要（仅在第 4 步 initial_admin_account 完成后返回）。"
+      },
+      "TenantListItem": {
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Tenant Id",
+            "description": "租户编号"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "租户编码（全平台唯一，创建后不可修改）"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "租户名称"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/TenantPlanSummary",
+            "description": "当前绑定的功能套餐摘要"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TenantDisplayStatus",
+            "description": "租户展示状态（provisioning / failed / ready / maintenance / disabled / expired）"
+          },
+          "schema_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Revision",
+            "description": "当前租户库 Alembic 迁移版本号（建库迁移前为 null）"
+          },
+          "provisioning": {
+            "$ref": "#/components/schemas/TenantProvisioningSummary",
+            "description": "6 步开通进度摘要"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "到期时间（UTC，null 表示永不到期）"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "创建时间（UTC）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tenant_id",
+          "code",
+          "name",
+          "plan",
+          "status",
+          "schema_revision",
+          "provisioning",
+          "expires_at",
+          "created_at"
+        ],
+        "title": "TenantListItem",
+        "description": "租户管理列表行响应模型。"
+      },
+      "TenantListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TenantListItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前页租户列表（按创建时间倒序）"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "已登记租户总数"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "当前页码（从 1 开始）"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "实际生效的每页条数（超出全站上限按上限截断）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "TenantListResponse",
+        "description": "租户分页列表响应模型。"
+      },
+      "TenantPlanSummary": {
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Plan Id",
+            "description": "功能套餐编号"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "功能套餐编码"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "功能套餐名称"
+          }
+        },
+        "type": "object",
+        "required": [
+          "plan_id",
+          "code",
+          "name"
+        ],
+        "title": "TenantPlanSummary",
+        "description": "租户绑定功能套餐摘要。"
+      },
+      "TenantProvisioningResponse": {
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Task Id",
+            "description": "当前开通批次编号"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TenantDisplayStatus",
+            "description": "租户当前展示状态"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/TenantProvisioningStepItem"
+            },
+            "type": "array",
+            "title": "Steps",
+            "description": "按步骤序号 1–6 升序排列的 6 条开通步骤记录"
+          }
+        },
+        "type": "object",
+        "required": [
+          "task_id",
+          "status",
+          "steps"
+        ],
+        "title": "TenantProvisioningResponse",
+        "description": "租户 6 步开通进度详情响应模型。"
+      },
+      "TenantProvisioningStepItem": {
+        "properties": {
+          "step": {
+            "type": "integer",
+            "maximum": 6.0,
+            "minimum": 1.0,
+            "title": "Step",
+            "description": "步骤序号（1–6）"
+          },
+          "key": {
+            "$ref": "#/components/schemas/ProvisioningStepKey",
+            "description": "步骤固定键"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "步骤中文标题"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProvisioningStepStatus",
+            "description": "步骤执行状态（pending / running / succeeded / failed）"
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Attempts",
+            "description": "该步骤累计执行次数"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At",
+            "description": "最近一次开始执行时间（UTC）"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At",
+            "description": "最近一次结束时间（UTC）"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message",
+            "description": "失败时的中文原因（不含敏感信息）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "step",
+          "key",
+          "title",
+          "status",
+          "attempts",
+          "started_at",
+          "finished_at",
+          "error_message"
+        ],
+        "title": "TenantProvisioningStepItem",
+        "description": "单个租户开通步骤进度项。"
+      },
+      "TenantProvisioningSummary": {
+        "properties": {
+          "completed_steps": {
+            "type": "integer",
+            "maximum": 6.0,
+            "minimum": 0.0,
+            "title": "Completed Steps",
+            "description": "已成功完成的开通步骤数（0–6）"
+          },
+          "total_steps": {
+            "type": "integer",
+            "maximum": 6.0,
+            "minimum": 6.0,
+            "title": "Total Steps",
+            "description": "开通总步骤数（固定为 6）",
+            "default": 6
+          }
+        },
+        "type": "object",
+        "required": [
+          "completed_steps"
+        ],
+        "title": "TenantProvisioningSummary",
+        "description": "租户开通进度摘要（已完成步数 / 总步数 6）。"
+      },
       "UpdatePlanRequest": {
         "properties": {
           "name": {
@@ -2604,6 +4601,47 @@
         ],
         "title": "UpdatePlatformAdminStatusRequest",
         "description": "启用或禁用平台管理员请求体。"
+      },
+      "UpdateTenantExpiryRequest": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "新的到期时间（带时区且严格晚于当前时间；传 null 表示清空到期时间、永不到期）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expires_at"
+        ],
+        "title": "UpdateTenantExpiryRequest",
+        "description": "修改租户到期时间请求体。"
+      },
+      "UpdateTenantPlanRequest": {
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Plan Id",
+            "description": "目标功能套餐编号（须存在且处于启用状态）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plan_id"
+        ],
+        "title": "UpdateTenantPlanRequest",
+        "description": "修改租户绑定功能套餐请求体。"
       }
     },
     "securitySchemes": {

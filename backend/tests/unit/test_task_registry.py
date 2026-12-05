@@ -2,14 +2,17 @@
 
 from collections.abc import Awaitable
 from typing import Literal
+from uuid import uuid4
 
 import pytest
 from procrastinate.jobs import Job
 from pydantic import ValidationError
 
 from app.tasks.app import sqlalchemy_url_to_psycopg_conninfo
+from app.tasks.contracts import TENANT_PROVISION_CONTRACT, TENANT_PROVISION_TASK_NAME, TenantProvisionPayload
 from app.tasks.registry import (
     DEFAULT_QUEUE,
+    DEFAULT_TASK_REGISTRY,
     NO_RETRY,
     InvalidTaskPayloadError,
     PlatformRetryStrategy,
@@ -188,3 +191,76 @@ def test_sqlalchemy_url_to_psycopg_conninfo_hides_raw_url_on_error() -> None:
     with pytest.raises(ValueError, match="格式无效") as exc_info:
         sqlalchemy_url_to_psycopg_conninfo(f"postgresql+psycopg://user:{secret_pw}@host:badport/db")
     assert secret_pw not in str(exc_info.value)
+
+
+def test_task_contract_registration_and_tenant_provision_contract_validation() -> None:
+    contract = DEFAULT_TASK_REGISTRY.get_contract(TENANT_PROVISION_TASK_NAME)
+    assert contract is TENANT_PROVISION_CONTRACT
+    assert contract is not None
+    assert contract.name == "tenants.provision"
+    assert contract.queue == DEFAULT_QUEUE
+    assert set(contract.payload_models) == {1}
+
+    tenant_id = uuid4()
+    attempt_id = uuid4()
+    actor_id = uuid4()
+    parsed = contract.parse_payload(
+        {
+            "payload_version": 1,
+            "tenant_id": str(tenant_id),
+            "attempt_id": str(attempt_id),
+            "initiated_by_account_id": str(actor_id),
+        }
+    )
+    assert isinstance(parsed, TenantProvisionPayload)
+    assert parsed.tenant_id == tenant_id
+    assert parsed.attempt_id == attempt_id
+    assert parsed.initiated_by_account_id == actor_id
+
+    # 绝不允许夹带初始密码或哈希等未声明字段
+    with pytest.raises(InvalidTaskPayloadError, match="未声明") as exc_extra:
+        contract.parse_payload(
+            {
+                "payload_version": 1,
+                "tenant_id": str(tenant_id),
+                "attempt_id": str(attempt_id),
+                "initiated_by_account_id": str(actor_id),
+                "initial_admin_password": "SECRET_NEVER_LEAK",
+            }
+        )
+    assert "SECRET_NEVER_LEAK" not in str(exc_extra.value)
+
+    with pytest.raises(UnregisteredPayloadVersionError, match="未登记的参数结构版本"):
+        contract.parse_payload(
+            {
+                "payload_version": 2,
+                "tenant_id": str(tenant_id),
+                "attempt_id": str(attempt_id),
+                "initiated_by_account_id": str(actor_id),
+            }
+        )
+
+    # 本地登记表：先登记契约，后续挂载异步执行体（S2-T9 模式）必须与契约一致
+    local_registry = TaskRegistry()
+    local_registry.register_contract(name="demo.contract", payload_models={1: _SamplePayloadV1})
+    with pytest.raises(ValueError, match="已登记"):
+        local_registry.register_contract(name="demo.contract", payload_models={1: _SamplePayloadV1})
+
+    async def _handler(_payload: TaskPayload) -> None:
+        return None
+
+    with pytest.raises(ValueError, match="与已登记契约不一致"):
+        local_registry.register(
+            name="demo.contract",
+            payload_models={1: _SamplePayloadV2},
+            retry_policy=NO_RETRY,
+            handler=_handler,
+        )
+
+    bound = local_registry.register(
+        name="demo.contract",
+        payload_models={1: _SamplePayloadV1, 2: _SamplePayloadV2},
+        retry_policy=NO_RETRY,
+        handler=_handler,
+    )
+    assert bound.name == "demo.contract"

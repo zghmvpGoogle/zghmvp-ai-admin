@@ -10,6 +10,12 @@ import { errorHandlers, handlers, namedResponseExamples, responseExamples } from
 import { getHealth } from '@/api/generated/react-query/health/health'
 import { createPlan, listPlanPermissionOptions } from '@/api/generated/react-query/plans/plans'
 import { login, refreshSession } from '@/api/generated/react-query/session/session'
+import {
+  createTenant,
+  disableTenant,
+  listTenantAdminCandidates,
+  listTenants,
+} from '@/api/generated/react-query/tenants/tenants'
 import type { OperationContract } from '@/api/generated/response-schemas'
 import { ListPlansQueryParams } from '@/api/generated/zod/plans/plans.zod'
 import { ChangePassword200Response, Login200Response } from '@/api/generated/zod/session/session.zod'
@@ -242,6 +248,7 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
     expect(ErrorCode.NOT_FOUND).toBe('NOT_FOUND')
     expect(ErrorCode.METHOD_NOT_ALLOWED).toBe('METHOD_NOT_ALLOWED')
     expect(ErrorCode.LAST_PLATFORM_ADMIN).toBe('LAST_PLATFORM_ADMIN')
+    expect(ErrorCode.TENANT_STATE_CONFLICT).toBe('TENANT_STATE_CONFLICT')
     expect(ErrorCode.RATE_LIMITED).toBe('RATE_LIMITED')
     expect(ErrorCode.INTERNAL_ERROR).toBe('INTERNAL_ERROR')
 
@@ -479,5 +486,46 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
     }
     expect(created.data.tenant_count).toBe(0)
     expect(responseExamples.createPlan['201'].tenant_count).toBe(0)
+  })
+
+  test('tenants 契约与默认 MSW：createTenant 202 样例 completed_steps=0、静态路由优先于路径参数、409 TENANT_STATE_CONFLICT 转 ApiError', async () => {
+    // 1) createTenant 202 样例：completed_steps=0 且包含 6 步
+    const created = await createTenant({
+      code: 'alpha',
+      name: '阿尔法事业部',
+      plan_id: '00000000-0000-4000-8000-000000000101',
+      initial_admin: {
+        mode: 'existing',
+        account_id: '00000000-0000-4000-8000-000000000301',
+      },
+    })
+    expect(created.status).toBe(202)
+    if (created.status !== 202) {
+      throw new Error(`期望 202 响应，实际收到 ${String(created.status)}`)
+    }
+    expect(created.data.tenant.status).toBe('provisioning')
+    expect(created.data.tenant.provisioning).toEqual({ completed_steps: 0, total_steps: 6 })
+    expect(created.data.provisioning.steps).toHaveLength(6)
+    expect(responseExamples.createTenant['202'].tenant.provisioning.completed_steps).toBe(0)
+
+    // 2) listTenants 与静态子路由 /platform/tenants/admin-candidates 均通过 Zod 校验且不被 /{tenant_id} 抢占
+    const tenantList = await listTenants({ page: 1, page_size: 20 })
+    expect(tenantList.status).toBe(200)
+    expect(tenantList.data).toEqual(responseExamples.listTenants['200'])
+
+    const candidates = await listTenantAdminCandidates({ keyword: 'alpha' })
+    expect(candidates.status).toBe(200)
+    expect(candidates.data).toEqual(responseExamples.listTenantAdminCandidates['200'])
+
+    // 3) disableTenant 409 TENANT_STATE_CONFLICT 样例处理器正确转为 ApiError
+    server.use(errorHandlers.disableTenant['409'])
+    await expect(disableTenant('00000000-0000-4000-8000-000000000201')).rejects.toSatisfy((error: unknown) => {
+      return (
+        error instanceof ApiError &&
+        error.status === 409 &&
+        error.code === ErrorCode.TENANT_STATE_CONFLICT &&
+        error.response.detail?.status === 'provisioning'
+      )
+    })
   })
 })

@@ -1,5 +1,6 @@
 """稳定错误码与全局错误处理器：前后端共用，HTTP 状态由错误码表唯一推导。"""
 
+import copy
 import logging
 from collections.abc import Mapping
 from enum import StrEnum
@@ -10,6 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import validation_error_definition, validation_error_response_definition
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute, iter_route_contexts
 from pydantic import BaseModel, Field, JsonValue
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -42,6 +44,7 @@ class ErrorCode(StrEnum):
     AI_CONFIRMATION_INVALID = "AI_CONFIRMATION_INVALID"
     OBJECT_VERSION_CONFLICT = "OBJECT_VERSION_CONFLICT"
     LAST_PLATFORM_ADMIN = "LAST_PLATFORM_ADMIN"
+    TENANT_STATE_CONFLICT = "TENANT_STATE_CONFLICT"
     VALIDATION_FAILED = "VALIDATION_FAILED"
     RATE_LIMITED = "RATE_LIMITED"
     INTERNAL_ERROR = "INTERNAL_ERROR"
@@ -67,6 +70,7 @@ ERROR_CODE_STATUS: Final[Mapping[ErrorCode, int]] = MappingProxyType(
         ErrorCode.AI_CONFIRMATION_INVALID: 409,
         ErrorCode.OBJECT_VERSION_CONFLICT: 409,
         ErrorCode.LAST_PLATFORM_ADMIN: 409,
+        ErrorCode.TENANT_STATE_CONFLICT: 409,
         ErrorCode.VALIDATION_FAILED: 422,
         ErrorCode.RATE_LIMITED: 429,
         ErrorCode.INTERNAL_ERROR: 500,
@@ -288,6 +292,53 @@ def _rewrite_validation_error_schema(schema: dict[str, object]) -> dict[str, obj
     return schema
 
 
+def _preserve_response_example_nulls(app: FastAPI, schema: dict[str, object]) -> dict[str, object]:
+    """恢复被 FastAPI get_openapi(exclude_none=True) 递归裁掉的响应样例 null 字段，确保样例严格满足契约。"""
+    paths = schema.get("paths")
+    if not isinstance(paths, dict):
+        return schema
+
+    for ctx in iter_route_contexts(app.routes):
+        route = ctx.route
+        if not isinstance(route, APIRoute) or not route.responses:
+            continue
+        route_path = ctx.path_format or ctx.path or route.path
+        path_item = paths.get(route_path)
+        if not isinstance(path_item, dict):
+            continue
+        methods = ctx.methods or route.methods or set()
+        for method in methods:
+            operation = path_item.get(method.lower())
+            if not isinstance(operation, dict):
+                continue
+            out_responses = operation.get("responses")
+            if not isinstance(out_responses, dict):
+                continue
+            for status_key, resp_def in route.responses.items():
+                if not isinstance(resp_def, dict):
+                    continue
+                src_content = resp_def.get("content")
+                if not isinstance(src_content, dict):
+                    continue
+                out_resp = out_responses.get(str(status_key))
+                if not isinstance(out_resp, dict):
+                    continue
+                out_content = out_resp.get("content")
+                if not isinstance(out_content, dict):
+                    continue
+                for media_type, src_media in src_content.items():
+                    if not isinstance(src_media, dict):
+                        continue
+                    out_media = out_content.get(media_type)
+                    if not isinstance(out_media, dict):
+                        continue
+                    if "example" in src_media:
+                        out_media["example"] = copy.deepcopy(src_media["example"])
+                    if "examples" in src_media:
+                        out_media["examples"] = copy.deepcopy(src_media["examples"])
+    return schema
+
+
 def register_error_handlers(app: FastAPI) -> None:
     """注册统一错误响应处理器（业务错误、参数校验、401/404/405、未处理异常），并统一 OpenAPI 422 契约。"""
     app.add_middleware(_UnhandledExceptionMiddleware)
@@ -344,6 +395,6 @@ def register_error_handlers(app: FastAPI) -> None:
     original_openapi = app.openapi
 
     def _unified_openapi() -> dict[str, object]:
-        return _rewrite_validation_error_schema(original_openapi())
+        return _preserve_response_example_nulls(app, _rewrite_validation_error_schema(original_openapi()))
 
     app.openapi = _unified_openapi

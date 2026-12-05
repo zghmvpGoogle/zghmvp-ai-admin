@@ -80,6 +80,13 @@ PLATFORM_PLAN_CREATE: Final[str] = "platform:plan:create"
 PLATFORM_PLAN_UPDATE: Final[str] = "platform:plan:update"
 PLATFORM_PLAN_UPDATE_STATUS: Final[str] = "platform:plan:update_status"
 
+# 租户管理模块权限码（#26 / #34；续跑与放弃权限码随 S2-T9 #35 登记）
+PLATFORM_TENANT_READ: Final[str] = "platform:tenant:read"
+PLATFORM_TENANT_CREATE: Final[str] = "platform:tenant:create"
+PLATFORM_TENANT_UPDATE_STATUS: Final[str] = "platform:tenant:update_status"
+PLATFORM_TENANT_UPDATE_PLAN: Final[str] = "platform:tenant:update_plan"
+PLATFORM_TENANT_UPDATE_EXPIRY: Final[str] = "platform:tenant:update_expiry"
+
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
         code=PLATFORM_ADMIN_READ,
@@ -145,6 +152,46 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         name="停用或启用功能套餐",
         description="停用或启用功能套餐（不影响已绑定租户）",
     ),
+    PermissionDescriptor(
+        code=PLATFORM_TENANT_READ,
+        scope=PermissionScope.PLATFORM,
+        module="tenants",
+        module_title="租户管理",
+        name="查看租户",
+        description="查看租户列表、详情与开通进度",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_TENANT_CREATE,
+        scope=PermissionScope.PLATFORM,
+        module="tenants",
+        module_title="租户管理",
+        name="开通租户",
+        description="登记新租户、查询初始管理员候选账号并投递开通任务",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_TENANT_UPDATE_STATUS,
+        scope=PermissionScope.PLATFORM,
+        module="tenants",
+        module_title="租户管理",
+        name="停用或启用租户",
+        description="停用或启用租户",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_TENANT_UPDATE_PLAN,
+        scope=PermissionScope.PLATFORM,
+        module="tenants",
+        module_title="租户管理",
+        name="修改租户套餐",
+        description="将租户切换至其他启用中的功能套餐",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_TENANT_UPDATE_EXPIRY,
+        scope=PermissionScope.PLATFORM,
+        module="tenants",
+        module_title="租户管理",
+        name="修改租户到期时间",
+        description="设置或清空租户到期时间",
+    ),
 )
 
 
@@ -197,6 +244,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         session_type=SessionType.PLATFORM,
         permission=PLATFORM_PLAN_READ,
         order=20,
+    ),
+    MenuDescriptor(
+        key="platform.tenants",
+        title="租户管理",
+        path="/platform/tenants",
+        session_type=SessionType.PLATFORM,
+        permission=PLATFORM_TENANT_READ,
+        order=30,
     ),
 )
 
@@ -358,6 +413,11 @@ __all__ = [
     "PLATFORM_PLAN_READ",
     "PLATFORM_PLAN_UPDATE",
     "PLATFORM_PLAN_UPDATE_STATUS",
+    "PLATFORM_TENANT_CREATE",
+    "PLATFORM_TENANT_READ",
+    "PLATFORM_TENANT_UPDATE_EXPIRY",
+    "PLATFORM_TENANT_UPDATE_PLAN",
+    "PLATFORM_TENANT_UPDATE_STATUS",
     "MenuDescriptor",
     "PermissionDescriptor",
     "PermissionOptionGroup",

@@ -1,7 +1,7 @@
 // 由 scripts/gen-msw.ts 从 backend/openapi.json 生成，禁止手改
 import type { ZodType } from 'zod'
 
-import { ChangePassword200Response, CreatePlan201Response, EnterPlatform200Response, GetCurrentSession200Response, GetHealth200Response, GetPlan200Response, ListPlanPermissionOptions200Response, ListPlans200Response, ListPlatformAdmins200Response, Login200Response, RefreshSession200Response, ResetPlatformAdminPassword200Response, UpdatePlan200Response, UpdatePlanStatus200Response, UpdatePlatformAdminStatus200Response } from './zod/index.zod'
+import { ChangePassword200Response, CreatePlan201Response, CreateTenant202Response, DisableTenant200Response, EnableTenant200Response, EnterPlatform200Response, GetCurrentSession200Response, GetHealth200Response, GetPlan200Response, GetTenant200Response, GetTenantProvisioning200Response, ListPlanPermissionOptions200Response, ListPlans200Response, ListPlatformAdmins200Response, ListTenantAdminCandidates200Response, ListTenants200Response, Login200Response, RefreshSession200Response, ResetPlatformAdminPassword200Response, UpdatePlan200Response, UpdatePlanStatus200Response, UpdatePlatformAdminStatus200Response, UpdateTenantExpiry200Response, UpdateTenantPlan200Response } from './zod/index.zod'
 
 export type SuccessContract = 'no-content' | ZodType
 
@@ -15,15 +15,24 @@ export interface OperationContract {
 
 export const operationContracts: readonly OperationContract[] = [
   { operationId: "listPlanPermissionOptions", method: "GET", pathTemplate: "/api/v1/platform/plans/permission-options", pattern: /^\/api\/v1\/platform\/plans\/permission-options$/, statuses: { 200: ListPlanPermissionOptions200Response } },
+  { operationId: "listTenantAdminCandidates", method: "GET", pathTemplate: "/api/v1/platform/tenants/admin-candidates", pattern: /^\/api\/v1\/platform\/tenants\/admin-candidates$/, statuses: { 200: ListTenantAdminCandidates200Response } },
   { operationId: "forcePlatformAdminLogout", method: "POST", pathTemplate: "/api/v1/platform/admins/{account_id}/force-logout", pattern: /^\/api\/v1\/platform\/admins\/[^/]+\/force-logout$/, statuses: { 204: 'no-content' } },
   { operationId: "resetPlatformAdminPassword", method: "POST", pathTemplate: "/api/v1/platform/admins/{account_id}/reset-password", pattern: /^\/api\/v1\/platform\/admins\/[^/]+\/reset-password$/, statuses: { 200: ResetPlatformAdminPassword200Response } },
   { operationId: "updatePlatformAdminStatus", method: "PUT", pathTemplate: "/api/v1/platform/admins/{account_id}/status", pattern: /^\/api\/v1\/platform\/admins\/[^/]+\/status$/, statuses: { 200: UpdatePlatformAdminStatus200Response } },
   { operationId: "updatePlanStatus", method: "PUT", pathTemplate: "/api/v1/platform/plans/{plan_id}/status", pattern: /^\/api\/v1\/platform\/plans\/[^/]+\/status$/, statuses: { 200: UpdatePlanStatus200Response } },
+  { operationId: "disableTenant", method: "POST", pathTemplate: "/api/v1/platform/tenants/{tenant_id}/disable", pattern: /^\/api\/v1\/platform\/tenants\/[^/]+\/disable$/, statuses: { 200: DisableTenant200Response } },
+  { operationId: "enableTenant", method: "POST", pathTemplate: "/api/v1/platform/tenants/{tenant_id}/enable", pattern: /^\/api\/v1\/platform\/tenants\/[^/]+\/enable$/, statuses: { 200: EnableTenant200Response } },
+  { operationId: "updateTenantExpiry", method: "PUT", pathTemplate: "/api/v1/platform/tenants/{tenant_id}/expiry", pattern: /^\/api\/v1\/platform\/tenants\/[^/]+\/expiry$/, statuses: { 200: UpdateTenantExpiry200Response } },
+  { operationId: "updateTenantPlan", method: "PUT", pathTemplate: "/api/v1/platform/tenants/{tenant_id}/plan", pattern: /^\/api\/v1\/platform\/tenants\/[^/]+\/plan$/, statuses: { 200: UpdateTenantPlan200Response } },
+  { operationId: "getTenantProvisioning", method: "GET", pathTemplate: "/api/v1/platform/tenants/{tenant_id}/provisioning", pattern: /^\/api\/v1\/platform\/tenants\/[^/]+\/provisioning$/, statuses: { 200: GetTenantProvisioning200Response } },
   { operationId: "getPlan", method: "GET", pathTemplate: "/api/v1/platform/plans/{plan_id}", pattern: /^\/api\/v1\/platform\/plans\/[^/]+$/, statuses: { 200: GetPlan200Response } },
   { operationId: "updatePlan", method: "PUT", pathTemplate: "/api/v1/platform/plans/{plan_id}", pattern: /^\/api\/v1\/platform\/plans\/[^/]+$/, statuses: { 200: UpdatePlan200Response } },
+  { operationId: "getTenant", method: "GET", pathTemplate: "/api/v1/platform/tenants/{tenant_id}", pattern: /^\/api\/v1\/platform\/tenants\/[^/]+$/, statuses: { 200: GetTenant200Response } },
   { operationId: "listPlatformAdmins", method: "GET", pathTemplate: "/api/v1/platform/admins", pattern: /^\/api\/v1\/platform\/admins$/, statuses: { 200: ListPlatformAdmins200Response } },
   { operationId: "listPlans", method: "GET", pathTemplate: "/api/v1/platform/plans", pattern: /^\/api\/v1\/platform\/plans$/, statuses: { 200: ListPlans200Response } },
   { operationId: "createPlan", method: "POST", pathTemplate: "/api/v1/platform/plans", pattern: /^\/api\/v1\/platform\/plans$/, statuses: { 201: CreatePlan201Response } },
+  { operationId: "listTenants", method: "GET", pathTemplate: "/api/v1/platform/tenants", pattern: /^\/api\/v1\/platform\/tenants$/, statuses: { 200: ListTenants200Response } },
+  { operationId: "createTenant", method: "POST", pathTemplate: "/api/v1/platform/tenants", pattern: /^\/api\/v1\/platform\/tenants$/, statuses: { 202: CreateTenant202Response } },
   { operationId: "login", method: "POST", pathTemplate: "/api/v1/session/login", pattern: /^\/api\/v1\/session\/login$/, statuses: { 200: Login200Response } },
   { operationId: "logout", method: "POST", pathTemplate: "/api/v1/session/logout", pattern: /^\/api\/v1\/session\/logout$/, statuses: { 204: 'no-content' } },
   { operationId: "getCurrentSession", method: "GET", pathTemplate: "/api/v1/session/me", pattern: /^\/api\/v1\/session\/me$/, statuses: { 200: GetCurrentSession200Response } },

@@ -36,6 +36,19 @@ _EXPECTED_PLAN_OPERATIONS = frozenset(
         "updatePlanStatus",
     }
 )
+_EXPECTED_TENANT_OPERATIONS = frozenset(
+    {
+        "listTenants",
+        "getTenant",
+        "getTenantProvisioning",
+        "listTenantAdminCandidates",
+        "createTenant",
+        "disableTenant",
+        "enableTenant",
+        "updateTenantPlan",
+        "updateTenantExpiry",
+    }
+)
 
 
 def _run_db[T](db_url: str, fn: Callable[[AsyncSession], Awaitable[T]]) -> T:
@@ -101,6 +114,7 @@ def test_platform_permission_matrix_covers_all_platform_routes(
     platform_routes = _discover_platform_routes()
     discovered_ops = {op_id for _, _, op_id, _ in platform_routes}
     assert _EXPECTED_PLAN_OPERATIONS.issubset(discovered_ops)
+    assert _EXPECTED_TENANT_OPERATIONS.issubset(discovered_ops)
 
     created = _create_admin(platform_db_url, "plat_matrix")
     initial_pw = created.initial_password.get_secret_value()

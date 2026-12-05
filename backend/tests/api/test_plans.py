@@ -21,6 +21,11 @@ from app.auth.permissions import (
     PLATFORM_PLAN_READ,
     PLATFORM_PLAN_UPDATE,
     PLATFORM_PLAN_UPDATE_STATUS,
+    PLATFORM_TENANT_CREATE,
+    PLATFORM_TENANT_READ,
+    PLATFORM_TENANT_UPDATE_EXPIRY,
+    PLATFORM_TENANT_UPDATE_PLAN,
+    PLATFORM_TENANT_UPDATE_STATUS,
     PermissionDescriptor,
     PermissionScope,
 )
@@ -129,6 +134,7 @@ def test_platform_session_exposes_plans_menu_and_all_eight_platform_permissions(
     assert body["menus"] == [
         {"key": "platform.admins", "title": "平台管理员", "path": "/platform/admins"},
         {"key": "platform.plans", "title": "功能套餐", "path": "/platform/plans"},
+        {"key": "platform.tenants", "title": "租户管理", "path": "/platform/tenants"},
     ]
     assert body["permissions"] == sorted(
         [
@@ -140,6 +146,11 @@ def test_platform_session_exposes_plans_menu_and_all_eight_platform_permissions(
             PLATFORM_PLAN_CREATE,
             PLATFORM_PLAN_UPDATE,
             PLATFORM_PLAN_UPDATE_STATUS,
+            PLATFORM_TENANT_READ,
+            PLATFORM_TENANT_CREATE,
+            PLATFORM_TENANT_UPDATE_STATUS,
+            PLATFORM_TENANT_UPDATE_PLAN,
+            PLATFORM_TENANT_UPDATE_EXPIRY,
         ]
     )
 

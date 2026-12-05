@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.tasks.app import suppress_procrastinate_logging
 from app.tasks.registry import (
     DEFAULT_QUEUE,
+    DEFAULT_TASK_REGISTRY,
     RegisteredTask,
     TaskPayload,
     TenantTaskPayload,
@@ -177,6 +178,19 @@ async def defer_platform_task(
         if payload.tenant_id != tenant_id:
             raise ValueError("租户任务参数中的 tenant_id 与派发目标 tenant_id 不一致，已拒绝投递")
     serialized_payload = serialize_task_payload(task_name, payload)
+    # 延迟加载已登记任务契约，若目标任务已登记契约则在写库前按版本模型强校验载荷与队列
+    import app.tasks.contracts  # noqa: F401
+
+    contract = DEFAULT_TASK_REGISTRY.get_contract(task_name)
+    if contract is not None:
+        if resolved_queue != contract.queue:
+            raise ValueError(f"任务 {task_name} 必须投递到已登记队列 {contract.queue!r}")
+        parsed_contract_payload = contract.parse_payload(serialized_payload)
+        if isinstance(parsed_contract_payload, TenantTaskPayload):
+            if tenant_id is None:
+                raise ValueError("租户任务参数必须提供非空的派发 tenant_id，禁止传入 None")
+            if parsed_contract_payload.tenant_id != tenant_id:
+                raise ValueError("租户任务参数中的 tenant_id 与派发目标 tenant_id 不一致，已拒绝投递")
     driver_conn = await _get_driver_connection(platform_session)
 
     async with platform_session.begin_nested():

@@ -486,3 +486,33 @@ def test_route_guard_runs_r1g_on_204_routes_for_http_validation_and_dangling_ref
 
     violations_dangling = route_violations(probe_204_dangling, frozenset())
     assert any("[R1g]" in item and "悬空引用" in item and "MissingDeletedError" in item for item in violations_dangling)
+
+
+def test_unified_openapi_preserves_explicit_null_fields_in_response_examples() -> None:
+    class _NullableOut(BaseModel):
+        code: str
+        schema_revision: str | None
+        expires_at: str | None
+
+    probe = FastAPI()
+    register_error_handlers(probe)
+
+    def endpoint() -> _NullableOut:
+        return _NullableOut(code="alpha", schema_revision=None, expires_at=None)
+
+    _bind_module(endpoint)
+    probe.add_api_route(
+        "/api/v1/sample/nullable",
+        endpoint,
+        methods=["GET"],
+        operation_id="getNullableSample",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.PLATFORM, PLATFORM_ADMIN_READ),
+        responses=contract_examples(_NullableOut(code="alpha", schema_revision=None, expires_at=None)),
+    )
+
+    schema = probe.openapi()
+    example = schema["paths"]["/api/v1/sample/nullable"]["get"]["responses"]["200"]["content"]["application/json"][
+        "example"
+    ]
+    assert example == {"code": "alpha", "schema_revision": None, "expires_at": None}
