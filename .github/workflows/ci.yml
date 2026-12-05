@@ -152,15 +152,26 @@ jobs:
       - name: 执行端到端验收测试（真实后端 + PostgreSQL 18）
         working-directory: frontend
         env:
+          E2E_RUN_ID: ci-${{ github.run_id }}-${{ github.run_attempt }}
           TEST_POSTGRES_ADMIN_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
-        run: pnpm test:e2e
+        run: node e2e/support/run-with-diagnostics.ts -- pnpm test:e2e
+      - name: 兜底清理本轮残留 E2E 临时测试库
+        if: always()
+        working-directory: backend
+        env:
+          E2E_RUN_ID: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          TEST_POSTGRES_ADMIN_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
+        run: uv run python -m scripts.e2e_db cleanup --run-id "$E2E_RUN_ID" --prefix zghmvp_e2e_
       - name: 核验无残留 E2E 临时测试库
         if: always()
         working-directory: backend
         env:
+          E2E_RUN_ID: ci-${{ github.run_id }}-${{ github.run_attempt }}
           TEST_POSTGRES_ADMIN_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
-        run: uv run python -m scripts.e2e_db assert-clean --prefix e2e_
-      - name: 上传 Playwright 报告、Trace 与服务日志
+        run: |
+          uv run python -m scripts.e2e_db assert-clean --prefix zghmvp_e2e_ --run-id "$E2E_RUN_ID"
+          uv run python -m scripts.e2e_db assert-clean --prefix zghmvp_e2e_
+      - name: 上传 Playwright 报告、Trace 与启动/服务诊断日志
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -168,5 +179,5 @@ jobs:
           path: |
             frontend/playwright-report
             frontend/test-results
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7

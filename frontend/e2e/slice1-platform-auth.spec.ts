@@ -10,7 +10,7 @@ const test = base.extend<object, WorkerFixtures>({
   fullstack: [
     // eslint-disable-next-line no-empty-pattern
     async ({}, provide) => {
-      const env = await startFullstackEnv({ dbPrefix: 'e2e_slice1' })
+      const env = await startFullstackEnv({ dbPrefix: 'zghmvp_e2e_slice1' })
       try {
         await provide(env)
       } finally {

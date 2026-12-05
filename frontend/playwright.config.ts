@@ -39,5 +39,7 @@ export default defineConfig({
     command: `pnpm exec vite --host localhost --port ${brandThemePort} --strictPort`,
     url: `${brandThemeBaseURL}/e2e/brand-theme-harness.html`,
     reuseExistingServer: !process.env.CI,
+    stdout: 'pipe',
+    stderr: 'pipe',
   },
 })
