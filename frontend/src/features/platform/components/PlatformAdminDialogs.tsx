@@ -1,0 +1,241 @@
+import { Alert, AlertDialog, Button, Modal } from '@heroui/react'
+import { Check, Copy, KeyRound } from 'lucide-react'
+import { useState } from 'react'
+
+import { PlatformAdminStatus, type PlatformAdminListItem } from '@/api/generated/model'
+
+export type PlatformAdminConfirmAction =
+  | {
+      type: 'reset_password'
+      admin: PlatformAdminListItem
+    }
+  | {
+      type: 'force_logout'
+      admin: PlatformAdminListItem
+    }
+  | {
+      type: 'update_status'
+      admin: PlatformAdminListItem
+      nextStatus: PlatformAdminStatus
+    }
+
+export interface TemporaryPasswordResult {
+  username: string
+  displayName: string
+  temporaryPassword: string
+}
+
+export interface PlatformAdminConfirmDialogProps {
+  action: PlatformAdminConfirmAction | null
+  isSubmitting: boolean
+  onCancel: () => void
+  onConfirm: () => void
+}
+
+interface ConfirmDialogSpec {
+  title: string
+  description: string
+  confirmLabel: string
+  confirmVariant: 'primary' | 'danger'
+  iconStatus: 'accent' | 'warning' | 'danger'
+}
+
+function getConfirmDialogSpec(action: PlatformAdminConfirmAction): ConfirmDialogSpec {
+  const adminLabel = `${action.admin.display_name}（${action.admin.username}）`
+
+  switch (action.type) {
+    case 'reset_password':
+      return {
+        title: '确认重置密码',
+        description: `确定要重置管理员 ${adminLabel} 的登录密码吗？执行后将立即撤销该管理员的全部活跃会话，并强制其在下次登录时修改密码。`,
+        confirmLabel: '确认重置',
+        confirmVariant: 'primary',
+        iconStatus: 'warning',
+      }
+    case 'force_logout':
+      return {
+        title: '确认强制下线',
+        description: `确定要强制管理员 ${adminLabel} 下线吗？执行后将立即吊销该管理员的全部访问令牌与刷新令牌，对方需重新登录。`,
+        confirmLabel: '确认强制下线',
+        confirmVariant: 'danger',
+        iconStatus: 'warning',
+      }
+    case 'update_status':
+      if (action.nextStatus === PlatformAdminStatus.disabled) {
+        return {
+          title: '确认禁用平台管理员',
+          description: `确定要禁用管理员 ${adminLabel} 吗？禁用后将立即撤销其平台管理会话，且该账号无法再进入平台管理工作区。`,
+          confirmLabel: '确认禁用',
+          confirmVariant: 'danger',
+          iconStatus: 'danger',
+        }
+      }
+      return {
+        title: '确认启用平台管理员',
+        description: `确定要启用管理员 ${adminLabel} 吗？启用后该账号将恢复进入平台管理工作区的资格。`,
+        confirmLabel: '确认启用',
+        confirmVariant: 'primary',
+        iconStatus: 'accent',
+      }
+  }
+}
+
+export function PlatformAdminConfirmDialog({
+  action,
+  isSubmitting,
+  onCancel,
+  onConfirm,
+}: PlatformAdminConfirmDialogProps) {
+  const spec = action ? getConfirmDialogSpec(action) : null
+
+  return (
+    <AlertDialog.Backdrop
+      isOpen={action !== null}
+      isDismissable={false}
+      isKeyboardDismissDisabled={isSubmitting}
+      onOpenChange={(open) => {
+        if (!open && !isSubmitting) {
+          onCancel()
+        }
+      }}
+    >
+      <AlertDialog.Container>
+        <AlertDialog.Dialog className="sm:max-w-[440px]">
+          {spec !== null ? (
+            <>
+              <AlertDialog.Header>
+                <AlertDialog.Icon status={spec.iconStatus} />
+                <AlertDialog.Heading>{spec.title}</AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>
+                <p className="text-sm leading-6 text-foreground">{spec.description}</p>
+              </AlertDialog.Body>
+              <AlertDialog.Footer>
+                <Button variant="outline" isDisabled={isSubmitting} onPress={onCancel}>
+                  取消
+                </Button>
+                <Button variant={spec.confirmVariant} isPending={isSubmitting} onPress={onConfirm}>
+                  {spec.confirmLabel}
+                </Button>
+              </AlertDialog.Footer>
+            </>
+          ) : null}
+        </AlertDialog.Dialog>
+      </AlertDialog.Container>
+    </AlertDialog.Backdrop>
+  )
+}
+
+export interface TemporaryPasswordModalProps {
+  result: TemporaryPasswordResult | null
+  onClose: () => void
+}
+
+export function TemporaryPasswordModal({ result, onClose }: TemporaryPasswordModalProps) {
+  const [copied, setCopied] = useState(false)
+  const [copyError, setCopyError] = useState(false)
+
+  const handleClose = () => {
+    setCopied(false)
+    setCopyError(false)
+    onClose()
+  }
+
+  const handleCopy = async () => {
+    if (result === null) {
+      return
+    }
+    setCopyError(false)
+    try {
+      await navigator.clipboard.writeText(result.temporaryPassword)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+      setCopyError(true)
+    }
+  }
+
+  return (
+    <Modal.Backdrop
+      isOpen={result !== null}
+      isDismissable={false}
+      isKeyboardDismissDisabled={false}
+      onOpenChange={(open) => {
+        if (!open) {
+          handleClose()
+        }
+      }}
+    >
+      <Modal.Container>
+        <Modal.Dialog className="sm:max-w-[460px]">
+          {result !== null ? (
+            <>
+              <Modal.CloseTrigger aria-label="关闭临时密码弹窗" />
+              <Modal.Header>
+                <Modal.Icon className="bg-warning-soft text-warning-soft-foreground">
+                  <KeyRound className="size-5" aria-hidden="true" />
+                </Modal.Icon>
+                <Modal.Heading>临时密码已生成</Modal.Heading>
+              </Modal.Header>
+              <Modal.Body className="flex flex-col gap-3">
+                <p className="text-sm leading-6 text-foreground">
+                  已为平台管理员 <span className="font-medium">{result.displayName}</span>（{result.username}
+                  ）重置登录密码。
+                </p>
+
+                <Alert status="warning">
+                  <Alert.Indicator />
+                  <Alert.Content>
+                    <Alert.Title>临时密码仅显示这一次，关闭后无法再次查看</Alert.Title>
+                    <Alert.Description>
+                      请立即复制并通过安全渠道告知该管理员；对方下次登录时必须修改密码。
+                    </Alert.Description>
+                  </Alert.Content>
+                </Alert>
+
+                <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface-secondary px-3 py-2">
+                  <code
+                    data-testid="temporary-password-value"
+                    className="min-w-0 flex-1 font-mono text-sm font-semibold break-all text-foreground select-all"
+                  >
+                    {result.temporaryPassword}
+                  </code>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onPress={() => {
+                      void handleCopy()
+                    }}
+                  >
+                    {copied ? (
+                      <>
+                        <Check className="size-3.5" aria-hidden="true" />
+                        已复制
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="size-3.5" aria-hidden="true" />
+                        复制密码
+                      </>
+                    )}
+                  </Button>
+                </div>
+
+                {copyError ? (
+                  <p role="alert" className="text-xs text-danger">
+                    自动复制失败，请手动选中上方临时密码进行复制。
+                  </p>
+                ) : null}
+              </Modal.Body>
+              <Modal.Footer>
+                <Button variant="outline" onPress={handleClose}>
+                  我已保存，关闭
+                </Button>
+              </Modal.Footer>
+            </>
+          ) : null}
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
+  )
+}

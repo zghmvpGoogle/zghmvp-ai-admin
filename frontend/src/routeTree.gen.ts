@@ -13,6 +13,7 @@ import { Route as PlatformRouteRouteImport } from './routes/_platform/route'
 import { Route as PublicRouteRouteImport } from './routes/_public/route'
 import { Route as PublicIndexRouteImport } from './routes/_public/index'
 import { Route as PlatformPlatformIndexRouteImport } from './routes/_platform/platform/index'
+import { Route as PlatformPlatformAdminsRouteImport } from './routes/_platform/platform/admins'
 
 const PlatformRouteRoute = PlatformRouteRouteImport.update({
   id: '/_platform',
@@ -32,13 +33,20 @@ const PlatformPlatformIndexRoute = PlatformPlatformIndexRouteImport.update({
   path: '/platform/',
   getParentRoute: () => PlatformRouteRoute,
 } as any)
+const PlatformPlatformAdminsRoute = PlatformPlatformAdminsRouteImport.update({
+  id: '/platform/admins',
+  path: '/platform/admins',
+  getParentRoute: () => PlatformRouteRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof PublicIndexRoute
+  '/platform/admins': typeof PlatformPlatformAdminsRoute
   '/platform/': typeof PlatformPlatformIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof PublicIndexRoute
+  '/platform/admins': typeof PlatformPlatformAdminsRoute
   '/platform': typeof PlatformPlatformIndexRoute
 }
 export interface FileRoutesById {
@@ -46,18 +54,20 @@ export interface FileRoutesById {
   '/_platform': typeof PlatformRouteRouteWithChildren
   '/_public': typeof PublicRouteRouteWithChildren
   '/_public/': typeof PublicIndexRoute
+  '/_platform/platform/admins': typeof PlatformPlatformAdminsRoute
   '/_platform/platform/': typeof PlatformPlatformIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/platform/'
+  fullPaths: '/' | '/platform/admins' | '/platform/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/platform'
+  to: '/' | '/platform/admins' | '/platform'
   id:
     | '__root__'
     | '/_platform'
     | '/_public'
     | '/_public/'
+    | '/_platform/platform/admins'
     | '/_platform/platform/'
   fileRoutesById: FileRoutesById
 }
@@ -96,14 +106,23 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlatformPlatformIndexRouteImport
       parentRoute: typeof PlatformRouteRoute
     }
+    '/_platform/platform/admins': {
+      id: '/_platform/platform/admins'
+      path: '/platform/admins'
+      fullPath: '/platform/admins'
+      preLoaderRoute: typeof PlatformPlatformAdminsRouteImport
+      parentRoute: typeof PlatformRouteRoute
+    }
   }
 }
 
 interface PlatformRouteRouteChildren {
+  PlatformPlatformAdminsRoute: typeof PlatformPlatformAdminsRoute
   PlatformPlatformIndexRoute: typeof PlatformPlatformIndexRoute
 }
 
 const PlatformRouteRouteChildren: PlatformRouteRouteChildren = {
+  PlatformPlatformAdminsRoute: PlatformPlatformAdminsRoute,
   PlatformPlatformIndexRoute: PlatformPlatformIndexRoute,
 }
 
