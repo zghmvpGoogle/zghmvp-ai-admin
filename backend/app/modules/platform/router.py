@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Path, Query
 
-from app.auth.guard import CurrentSessionDep
+from app.auth.guard import ClockDep, CurrentSessionDep
 from app.auth.permissions import (
     PLATFORM_ADMIN_FORCE_LOGOUT,
     PLATFORM_ADMIN_READ,
@@ -136,11 +136,13 @@ async def reset_platform_admin_password(
     account_id: Annotated[UUID, Path(description="目标平台管理员账号编号")],
     auth_session: CurrentSessionDep,
     db_session: PlatformSessionDep,
+    clock: ClockDep,
 ) -> ResetPlatformAdminPasswordResponse:
     return await service.reset_platform_admin_password(
         db_session,
-        actor_account_id=auth_session.account_id,
+        auth_session,
         target_account_id=account_id,
+        clock=clock,
     )
 
 
@@ -173,11 +175,13 @@ async def force_platform_admin_logout(
     account_id: Annotated[UUID, Path(description="目标平台管理员账号编号")],
     auth_session: CurrentSessionDep,
     db_session: PlatformSessionDep,
+    clock: ClockDep,
 ) -> None:
     await service.force_platform_admin_logout(
         db_session,
-        actor_account_id=auth_session.account_id,
+        auth_session,
         target_account_id=account_id,
+        clock=clock,
     )
 
 
@@ -202,10 +206,12 @@ async def update_platform_admin_status(
     payload: UpdatePlatformAdminStatusRequest,
     auth_session: CurrentSessionDep,
     db_session: PlatformSessionDep,
+    clock: ClockDep,
 ) -> PlatformAdminListItem:
     return await service.update_platform_admin_status(
         db_session,
-        actor_account_id=auth_session.account_id,
+        auth_session,
         target_account_id=account_id,
         target_status=payload.status,
+        clock=clock,
     )

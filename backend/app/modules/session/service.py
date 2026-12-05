@@ -15,7 +15,11 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.guard import AuthenticatedSession, UtcClock, read_clock, utc_now
-from app.auth.permissions import filter_menus_for_session, resolve_platform_subject
+from app.auth.permissions import (
+    filter_menus_for_session,
+    is_available_platform_admin,
+    resolve_platform_subject,
+)
 from app.auth.sessions import (
     LOGOUT_REVOKED_REASON,
     PASSWORD_CHANGED_REVOKED_REASON,
@@ -48,7 +52,6 @@ from app.db.platform.accounts import (
     PlatformAccount,
     PlatformAccountStatus,
     PlatformAdmin,
-    PlatformAdminStatus,
 )
 from app.db.platform.audit import (
     AuditAction,
@@ -434,7 +437,7 @@ async def refresh_session_tokens(
     if account is None or account.status is not PlatformAccountStatus.ACTIVE:
         raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
 
-    # 平台管理会话同步核对平台管理员身份仍为启用，与 getCurrentSession / 平台路由第 5 步口径一致
+    # 平台管理会话同步核对平台管理员身份仍为可用，与 getCurrentSession / 平台路由第 5 步口径一致
     if locked_session.session_type is SessionType.PLATFORM:
         admin = (
             await session.execute(
@@ -443,7 +446,7 @@ async def refresh_session_tokens(
                 .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
-        if admin is None or admin.status is not PlatformAdminStatus.ENABLED:
+        if not is_available_platform_admin(account, admin):
             raise AppError(
                 ErrorCode.AUTH_SESSION_REVOKED,
                 "平台管理员身份已失效，请重新登录",
@@ -490,8 +493,15 @@ async def get_current_session_info(
     auth_session: AuthenticatedSession,
 ) -> CurrentSessionResponse:
     """返回当前会话元数据、账号信息、是否可进入平台管理以及按会话类型与权限过滤后的菜单与权限码。"""
-    admin = await session.get(PlatformAdmin, auth_session.account_id)
-    can_enter_platform = admin is not None and admin.status is PlatformAdminStatus.ENABLED
+    row = (
+        await session.execute(
+            select(PlatformAccount, PlatformAdmin)
+            .outerjoin(PlatformAdmin, PlatformAdmin.account_id == PlatformAccount.id)
+            .where(PlatformAccount.id == auth_session.account_id)
+        )
+    ).one_or_none()
+    account, admin = row if row is not None else (None, None)
+    can_enter_platform = is_available_platform_admin(account, admin)
 
     # 边界一致性保障：当前会话已是 platform 但账号不再是可用平台管理员时，与平台路由第 5 步口径一致拒绝放行
     if auth_session.session_type is SessionType.PLATFORM and not can_enter_platform:
@@ -807,7 +817,7 @@ async def enter_platform_workspace(
     if locked_account.password_change_required:
         raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
 
-    if locked_admin is None or locked_admin.status is not PlatformAdminStatus.ENABLED:
+    if not is_available_platform_admin(locked_account, locked_admin):
         denied_reason = "platform_admin_disabled" if locked_admin is not None else "not_platform_admin"
         await record_platform_audit(
             session,
