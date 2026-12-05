@@ -3,7 +3,7 @@
 不注册为 AI 工具：本模块为 HTTP 鉴权与会话核对底座，严禁开放给 AI 智能体调用。
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated
@@ -104,6 +104,98 @@ def get_clock() -> UtcClock:
 
 
 ClockDep = Annotated[UtcClock, Depends(get_clock)]
+
+
+def verify_locked_platform_actor(
+    *,
+    auth_session: AuthenticatedSession,
+    locked_account: PlatformAccount | None,
+    locked_admin: PlatformAdmin | None,
+    locked_session: ServerSession | None,
+    required_permission: str,
+    now: datetime,
+) -> None:
+    """在写事务行锁获取完成后，按 #9 第 2–6 步固定顺序复核操作人会话、账号、管理员身份与权限码。"""
+    if locked_session is None or locked_session.account_id != auth_session.account_id:
+        raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
+    if now >= locked_session.idle_expires_at or now >= locked_session.absolute_expires_at:
+        raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
+    if locked_session.status is not SessionStatus.ACTIVE:
+        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，请重新登录")
+    if locked_session.session_version != auth_session.session_version:
+        raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，请刷新会话")
+    if locked_account is None or locked_account.status is not PlatformAccountStatus.ACTIVE:
+        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
+    if locked_account.password_change_required:
+        raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
+    if locked_session.session_type is not SessionType.PLATFORM:
+        raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先进入平台管理工作区")
+    if not is_available_platform_admin(locked_account, locked_admin):
+        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "平台管理员身份已失效，请重新登录")
+    subject = resolve_platform_subject(locked_account.id, is_active_platform_admin=True)
+    authorize_platform_permission(subject, required_permission)
+
+
+async def lock_and_verify_platform_actor(
+    session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    *,
+    required_permission: str,
+    clock: UtcClock = utc_now,
+    extra_account_ids: Collection[UUID] = (),
+) -> tuple[datetime, dict[UUID, PlatformAccount]]:
+    """按全局无环锁序锁定操作人（及可选关联账号）并在锁后复核会话、可用管理员身份与权限码。
+
+    锁序与锁模式（与 platform/service.py、session/service.py 完全同序，杜绝 40P01 死锁）：
+    1. PlatformAccount (ORDER BY id ASC, FOR SHARE) — 合并操作人与 extra_account_ids 升序一次锁定；
+    2. PlatformAdmin (ORDER BY account_id ASC, FOR SHARE)；
+    3. ServerSession (ORDER BY id ASC, FOR SHARE)；
+    4. 全部行锁就位后读取可注入 UTC 时钟 now 并按 #9 第 2–6 步复核操作人。
+    """
+    account_ids = sorted({auth_session.account_id, *extra_account_ids})
+    locked_accounts = list(
+        (
+            await session.execute(
+                select(PlatformAccount)
+                .where(PlatformAccount.id.in_(account_ids))
+                .order_by(PlatformAccount.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    locked_admin = (
+        await session.execute(
+            select(PlatformAdmin)
+            .where(PlatformAdmin.account_id == auth_session.account_id)
+            .order_by(PlatformAdmin.account_id.asc())
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    locked_session = (
+        await session.execute(
+            select(ServerSession)
+            .where(ServerSession.id == auth_session.session_id)
+            .order_by(ServerSession.id.asc())
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+
+    accounts_by_id = {account.id: account for account in locked_accounts}
+    now = read_clock(clock)
+    verify_locked_platform_actor(
+        auth_session=auth_session,
+        locked_account=accounts_by_id.get(auth_session.account_id),
+        locked_admin=locked_admin,
+        locked_session=locked_session,
+        required_permission=required_permission,
+        now=now,
+    )
+    return now, accounts_by_id
 
 
 async def enforce_route_policy(
@@ -260,7 +352,9 @@ __all__ = [
     "enforce_route_policy",
     "get_clock",
     "get_current_session",
+    "lock_and_verify_platform_actor",
     "read_clock",
     "require_csrf_header",
     "utc_now",
+    "verify_locked_platform_actor",
 ]

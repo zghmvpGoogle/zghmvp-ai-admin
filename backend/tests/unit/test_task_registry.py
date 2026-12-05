@@ -264,3 +264,60 @@ def test_task_contract_registration_and_tenant_provision_contract_validation() -
         handler=_handler,
     )
     assert bound.name == "demo.contract"
+
+    # 反序场景：先 register() 登记任务体，再 register_contract() 登记契约（S2-T9 worker 导入顺序）
+    reverse_registry = TaskRegistry()
+    reverse_bound = reverse_registry.register(
+        name="demo.reverse",
+        payload_models={1: _SamplePayloadV1},
+        retry_policy=NO_RETRY,
+        handler=_handler,
+    )
+    contract_before = reverse_registry.get_contract("demo.reverse")
+    assert contract_before is not None
+
+    # 一致契约：幂等返回权威同一 TaskContract 对象，不抛错
+    contract_after = reverse_registry.register_contract(
+        name="demo.reverse",
+        payload_models={1: _SamplePayloadV1},
+    )
+    assert contract_after is contract_before
+    assert reverse_registry.get_contract("demo.reverse") is contract_after
+    assert reverse_registry.get("demo.reverse") is reverse_bound
+
+    # 重复显式调用 register_contract() 仍必须抛 ValueError
+    with pytest.raises(ValueError, match="任务契约已登记"):
+        reverse_registry.register_contract(
+            name="demo.reverse",
+            payload_models={1: _SamplePayloadV1},
+        )
+
+    # 先 register() 再 register_contract() 时模型或版本集合不一致 -> 立即 Fail-Fast 抛 ValueError
+    mismatch_registry = TaskRegistry()
+    mismatch_registry.register(
+        name="demo.mismatch",
+        payload_models={1: _SamplePayloadV1},
+        retry_policy=NO_RETRY,
+        handler=_handler,
+    )
+    with pytest.raises(ValueError, match="与已登记任务不一致"):
+        mismatch_registry.register_contract(
+            name="demo.mismatch",
+            payload_models={1: _SamplePayloadV2},
+        )
+    with pytest.raises(ValueError, match="参数版本集合与已登记任务不一致"):
+        mismatch_registry.register_contract(
+            name="demo.mismatch",
+            payload_models={1: _SamplePayloadV1, 2: _SamplePayloadV2},
+        )
+
+    # 同版本集合先契约后任务体：保持同一权威 TaskContract 对象不覆盖
+    same_ver_registry = TaskRegistry()
+    c_first = same_ver_registry.register_contract(name="demo.same", payload_models={1: _SamplePayloadV1})
+    same_ver_registry.register(
+        name="demo.same",
+        payload_models={1: _SamplePayloadV1},
+        retry_policy=NO_RETRY,
+        handler=_handler,
+    )
+    assert same_ver_registry.get_contract("demo.same") is c_first

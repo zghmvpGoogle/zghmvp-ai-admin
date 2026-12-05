@@ -1,5 +1,6 @@
 """租户管理领域接口入参、出参与开通任务参数契约模型。"""
 
+import re
 from collections.abc import Mapping
 from datetime import datetime
 from types import MappingProxyType
@@ -15,6 +16,9 @@ from app.tenancy import TenantDisplayStatus, validate_tenant_code
 TENANT_CODE_PATTERN_STR: Final[str] = r"^[a-z][a-z0-9_]{1,29}$"
 TENANT_PROVISION_TASK_NAME: Final[str] = "tenants.provision"
 PROVISIONING_TOTAL_STEPS: Final[int] = 6
+_ISO8601_AWARE_DATETIME_RE: Final[re.Pattern[str]] = re.compile(
+    r"\A\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:\d{2})\Z"
+)
 
 PROVISIONING_STEPS: Final[tuple[tuple[int, ProvisioningStepKey, str], ...]] = (
     (1, ProvisioningStepKey.CREATE_DATABASE, "创建租户数据库"),
@@ -46,12 +50,25 @@ def _validate_tenant_name(value: str) -> str:
     return stripped
 
 
-def _validate_aware_expires_at(value: datetime | None) -> datetime | None:
+def _validate_aware_expires_at(value: object) -> datetime | None:
+    """严格校验到期时间：仅接受 None、带时区 datetime 或带时区的 ISO-8601 字符串，拒绝数字/布尔/无时区字符串。"""
     if value is None:
         return None
-    if value.tzinfo is None or value.utcoffset() is None:
-        raise ValueError("到期时间必须包含时区信息")
-    return value
+    if isinstance(value, datetime):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("到期时间必须包含时区信息")
+        return value
+    if isinstance(value, str):
+        if _ISO8601_AWARE_DATETIME_RE.fullmatch(value) is None:
+            raise ValueError("到期时间必须为带时区的 ISO-8601 日期时间字符串（如 2027-01-01T00:00:00Z）")
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("到期时间格式无效，请输入合法的 ISO-8601 日期时间") from exc
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError("到期时间必须包含时区信息")
+        return parsed
+    raise ValueError("到期时间必须为带时区的 ISO-8601 日期时间字符串（如 2027-01-01T00:00:00Z）")
 
 
 class TenantProvisionPayload(TenantTaskPayload):
@@ -122,9 +139,9 @@ class CreateTenantRequest(BaseModel):
     def _validate_name(cls, value: str) -> str:
         return _validate_tenant_name(value)
 
-    @field_validator("expires_at")
+    @field_validator("expires_at", mode="before")
     @classmethod
-    def _validate_expires_at(cls, value: datetime | None) -> datetime | None:
+    def _validate_expires_at(cls, value: object) -> datetime | None:
         return _validate_aware_expires_at(value)
 
 
@@ -145,9 +162,9 @@ class UpdateTenantExpiryRequest(BaseModel):
         description="新的到期时间（带时区且严格晚于当前时间；传 null 表示清空到期时间、永不到期）",
     )
 
-    @field_validator("expires_at")
+    @field_validator("expires_at", mode="before")
     @classmethod
-    def _validate_expires_at(cls, value: datetime | None) -> datetime | None:
+    def _validate_expires_at(cls, value: object) -> datetime | None:
         return _validate_aware_expires_at(value)
 
 

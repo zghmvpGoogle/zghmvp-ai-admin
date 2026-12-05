@@ -257,11 +257,12 @@ class RegisteredTask:
 
 
 class TaskRegistry:
-    """任务登记表：集中登记任务名称、参数版本模型与重试策略。"""
+    """任务登记表：集中登记任务名称、参数版本模型与重试策略（契约与任务体登记顺序无关）。"""
 
     def __init__(self) -> None:
         self._tasks: dict[str, RegisteredTask] = {}
         self._contracts: dict[str, TaskContract] = {}
+        self._explicit_contracts: set[str] = set()
 
     def register_contract(
         self,
@@ -270,18 +271,40 @@ class TaskRegistry:
         payload_models: Mapping[int, type[TaskPayload]],
         queue: str = DEFAULT_QUEUE,
     ) -> TaskContract:
-        """仅登记任务契约（任务名、参数结构版本映射与队列），用于任务体尚未落地时的投递校验。"""
+        """登记任务契约（任务名、参数结构版本映射与队列），与 register() 导入顺序无关。
+
+        - 重复显式调用 register_contract(name, ...) 仍 Fail-Fast 抛 ValueError；
+        - 若同名任务体已先经 register() 登记，严格核对 queue 与全部版本号 payload_models 完全一致后，
+          幂等返回已登记的权威 TaskContract 对象，任一不一致立即抛 ValueError。
+        """
         normalized_name = normalize_task_name(name)
-        if normalized_name in self._contracts or normalized_name in self._tasks:
+        if normalized_name in self._explicit_contracts:
             raise ValueError(f"任务契约已登记：{normalized_name}")
         validated_queue = validate_queue_name(queue)
         validated_models = _validate_payload_models(normalized_name, payload_models)
+
+        existing_task = self._tasks.get(normalized_name)
+        if existing_task is not None:
+            if existing_task.queue != validated_queue:
+                raise ValueError(
+                    f"任务 {normalized_name} 契约队列与已登记任务不一致：{validated_queue!r} vs {existing_task.queue!r}"
+                )
+            if set(existing_task.payload_models) != set(validated_models):
+                raise ValueError(f"任务 {normalized_name} 契约参数版本集合与已登记任务不一致")
+            for ver, contract_model in validated_models.items():
+                if existing_task.payload_models.get(ver) is not contract_model:
+                    raise ValueError(f"任务 {normalized_name} 参数版本 v{ver} 与已登记任务不一致")
+            existing_contract = self._contracts[normalized_name]
+            self._explicit_contracts.add(normalized_name)
+            return existing_contract
+
         contract = TaskContract(
             name=normalized_name,
             payload_models=validated_models,
             queue=validated_queue,
         )
         self._contracts[normalized_name] = contract
+        self._explicit_contracts.add(normalized_name)
         return contract
 
     def register(
@@ -327,11 +350,14 @@ class TaskRegistry:
             pass_context=pass_context,
         )
         self._tasks[normalized_name] = registered
-        self._contracts[normalized_name] = TaskContract(
-            name=normalized_name,
-            payload_models=validated_models,
-            queue=validated_queue,
-        )
+        if existing_contract is not None and dict(existing_contract.payload_models) == dict(validated_models):
+            self._contracts[normalized_name] = existing_contract
+        else:
+            self._contracts[normalized_name] = TaskContract(
+                name=normalized_name,
+                payload_models=validated_models,
+                queue=validated_queue,
+            )
         return registered
 
     def get(self, name: str) -> RegisteredTask:

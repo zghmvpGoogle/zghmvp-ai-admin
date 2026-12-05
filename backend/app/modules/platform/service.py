@@ -6,7 +6,6 @@
 
 import re
 from collections.abc import Collection
-from datetime import datetime
 from typing import Final
 from uuid import UUID
 
@@ -16,14 +15,18 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.guard import AuthenticatedSession, UtcClock, read_clock, utc_now
+from app.auth.guard import (
+    AuthenticatedSession,
+    UtcClock,
+    read_clock,
+    utc_now,
+    verify_locked_platform_actor,
+)
 from app.auth.permissions import (
     PLATFORM_ADMIN_FORCE_LOGOUT,
     PLATFORM_ADMIN_RESET_PASSWORD,
     PLATFORM_ADMIN_UPDATE_STATUS,
-    authorize_platform_permission,
     is_available_platform_admin,
-    resolve_platform_subject,
 )
 from app.auth.sessions import CLI_PASSWORD_RESET_REASON, revoke_account_sessions
 from app.core.config_registry import (
@@ -107,7 +110,13 @@ def normalize_and_validate_username(raw_username: str) -> str:
 
 
 def normalize_and_validate_display_name(raw_display_name: str) -> str:
-    """规范化（去首尾空白）并校验姓名非空且不超过 100 字符。"""
+    """规范化（去首尾空白）并校验姓名不含空字符、非空且不超过 100 字符。"""
+    if "\x00" in raw_display_name:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "姓名不能包含非法空字符",
+            detail={"fields": [_field_error("display_name", "invalid_display_name", "姓名不能包含非法空字符")]},
+        )
     display_name = raw_display_name.strip()
     if not display_name:
         raise AppError(
@@ -526,36 +535,6 @@ async def _lock_actor_and_target_sessions(
     return next((item for item in locked_sessions if item.id == actor_session_id), None)
 
 
-def _verify_locked_platform_actor(
-    *,
-    auth_session: AuthenticatedSession,
-    locked_account: PlatformAccount | None,
-    locked_admin: PlatformAdmin | None,
-    locked_session: ServerSession | None,
-    required_permission: str,
-    now: datetime,
-) -> None:
-    """在写事务行锁获取完成后，按 #9 第 2–6 步固定顺序复核操作人会话、账号、管理员身份与权限码。"""
-    if locked_session is None or locked_session.account_id != auth_session.account_id:
-        raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
-    if now >= locked_session.idle_expires_at or now >= locked_session.absolute_expires_at:
-        raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
-    if locked_session.status is not SessionStatus.ACTIVE:
-        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，请重新登录")
-    if locked_session.session_version != auth_session.session_version:
-        raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，请刷新会话")
-    if locked_account is None or locked_account.status is not PlatformAccountStatus.ACTIVE:
-        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
-    if locked_account.password_change_required:
-        raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
-    if locked_session.session_type is not SessionType.PLATFORM:
-        raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先进入平台管理工作区")
-    if not is_available_platform_admin(locked_account, locked_admin):
-        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "平台管理员身份已失效，请重新登录")
-    subject = resolve_platform_subject(locked_account.id, is_active_platform_admin=True)
-    authorize_platform_permission(subject, required_permission)
-
-
 async def _lock_all_platform_admins(
     session: AsyncSession,
     *,
@@ -759,7 +738,7 @@ async def reset_platform_admin_password(
 
     # 全部行锁就位后再读取可注入 UTC 时钟，先复核操作人当前会话、账号、可用管理员身份与权限码
     now = read_clock(clock)
-    _verify_locked_platform_actor(
+    verify_locked_platform_actor(
         auth_session=auth_session,
         locked_account=accounts_by_id.get(auth_session.account_id),
         locked_admin=admins_by_id.get(auth_session.account_id),
@@ -840,7 +819,7 @@ async def force_platform_admin_logout(
 
     now = read_clock(clock)
     actor_pair = locked_pairs.get(auth_session.account_id)
-    _verify_locked_platform_actor(
+    verify_locked_platform_actor(
         auth_session=auth_session,
         locked_account=accounts_by_id.get(auth_session.account_id),
         locked_admin=actor_pair[1] if actor_pair is not None else None,
@@ -923,7 +902,7 @@ async def update_platform_admin_status(
 
     now = read_clock(clock)
     actor_pair = locked_pairs.get(auth_session.account_id)
-    _verify_locked_platform_actor(
+    verify_locked_platform_actor(
         auth_session=auth_session,
         locked_account=accounts_by_id.get(auth_session.account_id),
         locked_admin=actor_pair[1] if actor_pair is not None else None,

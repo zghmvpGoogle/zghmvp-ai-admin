@@ -325,8 +325,8 @@ async def create_tenant(
 ) -> CreateTenantResponse:
     return await service.create_tenant(
         db_session,
+        auth_session,
         payload=payload,
-        actor_account_id=auth_session.account_id,
         clock=clock,
     )
 
@@ -400,8 +400,8 @@ async def disable_tenant(
 ) -> TenantListItem:
     return await service.disable_tenant(
         db_session,
+        auth_session,
         tenant_id=tenant_id,
-        actor_account_id=auth_session.account_id,
         clock=clock,
     )
 
@@ -429,8 +429,8 @@ async def enable_tenant(
 ) -> TenantListItem:
     return await service.enable_tenant(
         db_session,
+        auth_session,
         tenant_id=tenant_id,
-        actor_account_id=auth_session.account_id,
         clock=clock,
     )
 
@@ -459,9 +459,9 @@ async def update_tenant_plan(
 ) -> TenantListItem:
     return await service.update_tenant_plan(
         db_session,
+        auth_session,
         tenant_id=tenant_id,
         payload=payload,
-        actor_account_id=auth_session.account_id,
         clock=clock,
     )
 
@@ -490,8 +490,8 @@ async def update_tenant_expiry(
 ) -> TenantListItem:
     return await service.update_tenant_expiry(
         db_session,
+        auth_session,
         tenant_id=tenant_id,
         payload=payload,
-        actor_account_id=auth_session.account_id,
         clock=clock,
     )

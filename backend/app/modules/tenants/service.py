@@ -16,7 +16,19 @@ from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.guard import UtcClock, read_clock, utc_now
+from app.auth.guard import (
+    AuthenticatedSession,
+    UtcClock,
+    lock_and_verify_platform_actor,
+    read_clock,
+    utc_now,
+)
+from app.auth.permissions import (
+    PLATFORM_TENANT_CREATE,
+    PLATFORM_TENANT_UPDATE_EXPIRY,
+    PLATFORM_TENANT_UPDATE_PLAN,
+    PLATFORM_TENANT_UPDATE_STATUS,
+)
 from app.core.config_registry import PAGE_SIZE_MAX_KEY, get_config_value
 from app.core.errors import AppError, ErrorCode
 from app.core.security import generate_temporary_password, hash_password_async
@@ -80,6 +92,11 @@ def _get_page_size_max() -> int:
     if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
         raise TypeError(f"配置项 {PAGE_SIZE_MAX_KEY} 必须为正整数")
     return value
+
+
+def _validate_positive_int_param(name: str, value: int) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{name} 必须为大于等于 1 的整数")
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -274,8 +291,8 @@ async def _load_tenant_plan_or_fail(session: AsyncSession, plan_id: UUID) -> Pla
     return plan
 
 
-async def _lock_tenant_for_update(session: AsyncSession, tenant_id: UUID) -> Tenant:
-    tenant = (
+async def _lock_tenant_for_update_or_none(session: AsyncSession, tenant_id: UUID) -> Tenant | None:
+    return (
         await session.execute(
             select(Tenant)
             .where(Tenant.id == tenant_id)
@@ -283,9 +300,6 @@ async def _lock_tenant_for_update(session: AsyncSession, tenant_id: UUID) -> Ten
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
-    if tenant is None:
-        raise AppError(ErrorCode.NOT_FOUND, "租户不存在")
-    return tenant
 
 
 # 不注册为 AI 工具：租户管理列表查询属于平台基础设施管理操作，按签定表禁止开放给 AI。
@@ -297,10 +311,8 @@ async def list_tenants(
     clock: UtcClock = utc_now,
 ) -> TenantListResponse:
     """分页查询租户列表（按创建时间倒序、编号倒序，不开放排序和筛选参数；无 N+1 查询）。"""
-    if page < 1:
-        raise ValueError("page 必须为大于等于 1 的整数")
-    if page_size < 1:
-        raise ValueError("page_size 必须为大于等于 1 的整数")
+    _validate_positive_int_param("page", page)
+    _validate_positive_int_param("page_size", page_size)
 
     effective_page_size = min(page_size, _get_page_size_max())
     total = int((await session.execute(select(func.count(Tenant.id)))).scalar_one())
@@ -383,7 +395,9 @@ async def get_tenant(
         for item in steps
     )
     initial_admin: TenantInitialAdminSummary | None = None
-    if step_4_succeeded and tenant.initial_admin_account_id is not None:
+    if step_4_succeeded:
+        if tenant.initial_admin_account_id is None:
+            raise RuntimeError(f"租户 {tenant.id} 第 4 步已成功但缺少初始管理员账号编号")
         admin_account = await session.get(PlatformAccount, tenant.initial_admin_account_id)
         if admin_account is None:
             raise RuntimeError(
@@ -451,10 +465,8 @@ async def list_tenant_admin_candidates(
     page_size: int = 20,
 ) -> TenantAdminCandidateListResponse:
     """按关键字（去首尾空白后 2–64 字）搜索状态为正常的平台账号，供开通租户时选择已有初始管理员。"""
-    if page < 1:
-        raise ValueError("page 必须为大于等于 1 的整数")
-    if page_size < 1:
-        raise ValueError("page_size 必须为大于等于 1 的整数")
+    _validate_positive_int_param("page", page)
+    _validate_positive_int_param("page_size", page_size)
 
     if "\x00" in keyword:
         _raise_validation_errors(
@@ -513,9 +525,9 @@ async def list_tenant_admin_candidates(
 # 不注册为 AI 工具：发起租户开通属于平台高敏基础设施写操作并涉及一次性初始密码，按签定表禁止开放给 AI。
 async def create_tenant(
     session: AsyncSession,
+    auth_session: AuthenticatedSession,
     *,
     payload: CreateTenantRequest,
-    actor_account_id: UUID,
     clock: UtcClock = utc_now,
 ) -> CreateTenantResponse:
     """登记新租户、初始化 6 条待执行步骤并在同一平台库事务内投递 tenants.provision 异步任务（202）。
@@ -570,13 +582,23 @@ async def create_tenant(
         assert isinstance(initial_admin, ExistingInitialAdminInput)
         existing_account_id = initial_admin.account_id
 
-    # 2. 同一平台库事务内执行行锁核对、登记写入、任务投递与平台审计；任一步失败整笔回滚
+    # 2. 同一平台库事务内按全局无环锁序执行操作人锁后复核、业务校验、登记写入、任务投递与平台审计；任一步失败整笔回滚
+    # 锁序：PlatformAccount(id ASC, FOR SHARE) -> PlatformAdmin(FOR SHARE) -> ServerSession(FOR SHARE)
+    # -> 复核操作人 -> Plan(FOR SHARE) -> pg_advisory_xact_lock(升序)
     try:
+        extra_accounts: tuple[UUID, ...] = (existing_account_id,) if existing_account_id is not None else ()
+        now, locked_accounts_by_id = await lock_and_verify_platform_actor(
+            session,
+            auth_session,
+            required_permission=PLATFORM_TENANT_CREATE,
+            clock=clock,
+            extra_account_ids=extra_accounts,
+        )
+
         # 锁定目标功能套餐（FOR SHARE），阻止并发停用导致绑定已停用套餐
         plan = await get_enabled_plan(session, payload.plan_id, for_share=True)
 
-        # 锁后重读时钟并核对到期时间严格晚于当前时间
-        now = read_clock(clock)
+        # 以锁后时钟复核到期时间严格晚于当前时间
         normalized_expires_at = _validate_future_expires_at(payload.expires_at, now=now)
 
         # 核对租户编码唯一性（最终仍由数据库唯一约束兜底并发竞态）
@@ -588,14 +610,8 @@ async def create_tenant(
 
         if is_existing_mode:
             assert existing_account_id is not None
-            account = (
-                await session.execute(
-                    select(PlatformAccount)
-                    .where(PlatformAccount.id == existing_account_id)
-                    .with_for_update(read=True)
-                    .execution_options(populate_existing=True)
-                )
-            ).scalar_one_or_none()
+            # 已在上方 lock_and_verify_platform_actor 中与操作人账号合并升序 FOR SHARE 一次锁定，绝不二次补锁
+            account = locked_accounts_by_id.get(existing_account_id)
             if account is None:
                 _raise_validation_errors(
                     [
@@ -700,7 +716,7 @@ async def create_tenant(
             pending_admin_email=clean_email,
             pending_admin_password_hash=password_hash,
             provisioning_attempt_id=attempt_id,
-            initiated_by_account_id=actor_account_id,
+            initiated_by_account_id=auth_session.account_id,
             ready_at=None,
             created_at=now,
             updated_at=now,
@@ -734,7 +750,7 @@ async def create_tenant(
         task_payload = TenantProvisionPayload(
             tenant_id=tenant.id,
             attempt_id=attempt_id,
-            initiated_by_account_id=actor_account_id,
+            initiated_by_account_id=auth_session.account_id,
         )
         dispatch_result = await defer_platform_task(
             session,
@@ -761,7 +777,7 @@ async def create_tenant(
         await record_platform_audit(
             session,
             actor_type=AuditActorType.ACCOUNT,
-            actor_account_id=actor_account_id,
+            actor_account_id=auth_session.account_id,
             action=AuditAction.TENANT_PROVISIONING_REQUESTED,
             target_type="tenant",
             target_id=tenant.id,
@@ -796,60 +812,73 @@ async def create_tenant(
 # 不注册为 AI 工具：停用租户属于平台高敏基础设施写操作，按签定表禁止开放给 AI。
 async def disable_tenant(
     session: AsyncSession,
+    auth_session: AuthenticatedSession,
     *,
     tenant_id: UUID,
-    actor_account_id: UUID,
     clock: UtcClock = utc_now,
 ) -> TenantListItem:
-    """停用租户：锁行后校验状态；已停用幂等返回不写审计，未完成开通报 409 TENANT_STATE_CONFLICT。"""
-    tenant = await _lock_tenant_for_update(session, tenant_id)
-    now = read_clock(clock)
-    expected_head = get_tenant_schema_head()
-    current_display_status = _compute_display_status(tenant, expected_head=expected_head, now=now)
-
-    if tenant.lifecycle_status in {TenantLifecycleStatus.PROVISIONING, TenantLifecycleStatus.FAILED}:
-        raise AppError(
-            ErrorCode.TENANT_STATE_CONFLICT,
-            "租户尚未完成开通，当前状态不允许停用",
-            detail={"status": current_display_status.value},
+    """停用租户：先锁租户行再锁后复核操作人；已停用幂等返回不写审计，未完成开通报 409 TENANT_STATE_CONFLICT。"""
+    try:
+        tenant = await _lock_tenant_for_update_or_none(session, tenant_id)
+        now, _ = await lock_and_verify_platform_actor(
+            session,
+            auth_session,
+            required_permission=PLATFORM_TENANT_UPDATE_STATUS,
+            clock=clock,
         )
+        if tenant is None:
+            raise AppError(ErrorCode.NOT_FOUND, "租户不存在")
 
-    plan = await _load_tenant_plan_or_fail(session, tenant.plan_id)
-    completed_steps = await _load_tenant_completed_steps(session, tenant.id)
+        expected_head = get_tenant_schema_head()
+        current_display_status = _compute_display_status(tenant, expected_head=expected_head, now=now)
 
-    if tenant.lifecycle_status is TenantLifecycleStatus.DISABLED:
-        return _to_tenant_list_item(
-            tenant,
-            plan,
-            completed_steps=completed_steps,
-            expected_head=expected_head,
-            now=now,
+        if tenant.lifecycle_status in {TenantLifecycleStatus.PROVISIONING, TenantLifecycleStatus.FAILED}:
+            raise AppError(
+                ErrorCode.TENANT_STATE_CONFLICT,
+                "租户尚未完成开通，当前状态不允许停用",
+                detail={"status": current_display_status.value},
+            )
+
+        plan = await _load_tenant_plan_or_fail(session, tenant.plan_id)
+        completed_steps = await _load_tenant_completed_steps(session, tenant.id)
+
+        if tenant.lifecycle_status is TenantLifecycleStatus.DISABLED:
+            return _to_tenant_list_item(
+                tenant,
+                plan,
+                completed_steps=completed_steps,
+                expected_head=expected_head,
+                now=now,
+            )
+
+        previous_lifecycle = tenant.lifecycle_status
+        tenant.lifecycle_status = TenantLifecycleStatus.DISABLED
+        tenant.updated_at = now
+        # S3A 落地租户工作会话时，在此同一函数、同一事务内补上撤销该租户全部活跃租户工作会话。
+        await session.flush()
+
+        new_display_status = _compute_display_status(tenant, expected_head=expected_head, now=now)
+        await record_platform_audit(
+            session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=auth_session.account_id,
+            action=AuditAction.TENANT_STATUS_CHANGED,
+            target_type="tenant",
+            target_id=tenant.id,
+            outcome=AuditOutcome.ALLOWED,
+            detail={
+                "tenant_code": tenant.code,
+                "from_lifecycle_status": previous_lifecycle.value,
+                "to_lifecycle_status": tenant.lifecycle_status.value,
+                "from_display_status": current_display_status.value,
+                "to_display_status": new_display_status.value,
+            },
         )
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
 
-    previous_lifecycle = tenant.lifecycle_status
-    tenant.lifecycle_status = TenantLifecycleStatus.DISABLED
-    tenant.updated_at = now
-    # S3A 落地租户工作会话时，在此同一函数、同一事务内补上撤销该租户全部活跃租户工作会话。
-    await session.flush()
-
-    new_display_status = _compute_display_status(tenant, expected_head=expected_head, now=now)
-    await record_platform_audit(
-        session,
-        actor_type=AuditActorType.ACCOUNT,
-        actor_account_id=actor_account_id,
-        action=AuditAction.TENANT_STATUS_CHANGED,
-        target_type="tenant",
-        target_id=tenant.id,
-        outcome=AuditOutcome.ALLOWED,
-        detail={
-            "tenant_code": tenant.code,
-            "from_lifecycle_status": previous_lifecycle.value,
-            "to_lifecycle_status": tenant.lifecycle_status.value,
-            "from_display_status": current_display_status.value,
-            "to_display_status": new_display_status.value,
-        },
-    )
-    await session.commit()
     return _to_tenant_list_item(
         tenant,
         plan,
@@ -862,65 +891,78 @@ async def disable_tenant(
 # 不注册为 AI 工具：启用租户属于平台高敏基础设施写操作，按签定表禁止开放给 AI。
 async def enable_tenant(
     session: AsyncSession,
+    auth_session: AuthenticatedSession,
     *,
     tenant_id: UUID,
-    actor_account_id: UUID,
     clock: UtcClock = utc_now,
 ) -> TenantListItem:
-    """启用租户：锁行后校验状态；已停用按迁移状态恢复为 maintenance 或 ready，已启用幂等返回不写审计。"""
-    tenant = await _lock_tenant_for_update(session, tenant_id)
-    now = read_clock(clock)
-    expected_head = get_tenant_schema_head()
-    current_display_status = _compute_display_status(tenant, expected_head=expected_head, now=now)
-
-    if tenant.lifecycle_status in {TenantLifecycleStatus.PROVISIONING, TenantLifecycleStatus.FAILED}:
-        raise AppError(
-            ErrorCode.TENANT_STATE_CONFLICT,
-            "租户尚未完成开通，当前状态不允许启用",
-            detail={"status": current_display_status.value},
+    """启用租户：先锁租户行再锁后复核操作人；已停用按迁移态恢复为 maintenance 或 ready，已启用幂等返回。"""
+    try:
+        tenant = await _lock_tenant_for_update_or_none(session, tenant_id)
+        now, _ = await lock_and_verify_platform_actor(
+            session,
+            auth_session,
+            required_permission=PLATFORM_TENANT_UPDATE_STATUS,
+            clock=clock,
         )
+        if tenant is None:
+            raise AppError(ErrorCode.NOT_FOUND, "租户不存在")
 
-    plan = await _load_tenant_plan_or_fail(session, tenant.plan_id)
-    completed_steps = await _load_tenant_completed_steps(session, tenant.id)
+        expected_head = get_tenant_schema_head()
+        current_display_status = _compute_display_status(tenant, expected_head=expected_head, now=now)
 
-    # 已处于启用态（ready / maintenance / expired）：幂等不变更、不写审计，返回当前行
-    if tenant.lifecycle_status in {TenantLifecycleStatus.READY, TenantLifecycleStatus.MAINTENANCE}:
-        return _to_tenant_list_item(
-            tenant,
-            plan,
-            completed_steps=completed_steps,
-            expected_head=expected_head,
-            now=now,
+        if tenant.lifecycle_status in {TenantLifecycleStatus.PROVISIONING, TenantLifecycleStatus.FAILED}:
+            raise AppError(
+                ErrorCode.TENANT_STATE_CONFLICT,
+                "租户尚未完成开通，当前状态不允许启用",
+                detail={"status": current_display_status.value},
+            )
+
+        plan = await _load_tenant_plan_or_fail(session, tenant.plan_id)
+        completed_steps = await _load_tenant_completed_steps(session, tenant.id)
+
+        # 已处于启用态（ready / maintenance / expired）：幂等不变更、不写审计，返回当前行
+        if tenant.lifecycle_status in {TenantLifecycleStatus.READY, TenantLifecycleStatus.MAINTENANCE}:
+            return _to_tenant_list_item(
+                tenant,
+                plan,
+                completed_steps=completed_steps,
+                expected_head=expected_head,
+                now=now,
+            )
+
+        previous_lifecycle = tenant.lifecycle_status
+        target_lifecycle = (
+            TenantLifecycleStatus.MAINTENANCE
+            if tenant.migration_status is TenantMigrationStatus.FAILED
+            else TenantLifecycleStatus.READY
         )
+        tenant.lifecycle_status = target_lifecycle
+        tenant.updated_at = now
+        await session.flush()
 
-    previous_lifecycle = tenant.lifecycle_status
-    target_lifecycle = (
-        TenantLifecycleStatus.MAINTENANCE
-        if tenant.migration_status is TenantMigrationStatus.FAILED
-        else TenantLifecycleStatus.READY
-    )
-    tenant.lifecycle_status = target_lifecycle
-    tenant.updated_at = now
-    await session.flush()
+        new_display_status = _compute_display_status(tenant, expected_head=expected_head, now=now)
+        await record_platform_audit(
+            session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=auth_session.account_id,
+            action=AuditAction.TENANT_STATUS_CHANGED,
+            target_type="tenant",
+            target_id=tenant.id,
+            outcome=AuditOutcome.ALLOWED,
+            detail={
+                "tenant_code": tenant.code,
+                "from_lifecycle_status": previous_lifecycle.value,
+                "to_lifecycle_status": tenant.lifecycle_status.value,
+                "from_display_status": current_display_status.value,
+                "to_display_status": new_display_status.value,
+            },
+        )
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
 
-    new_display_status = _compute_display_status(tenant, expected_head=expected_head, now=now)
-    await record_platform_audit(
-        session,
-        actor_type=AuditActorType.ACCOUNT,
-        actor_account_id=actor_account_id,
-        action=AuditAction.TENANT_STATUS_CHANGED,
-        target_type="tenant",
-        target_id=tenant.id,
-        outcome=AuditOutcome.ALLOWED,
-        detail={
-            "tenant_code": tenant.code,
-            "from_lifecycle_status": previous_lifecycle.value,
-            "to_lifecycle_status": tenant.lifecycle_status.value,
-            "from_display_status": current_display_status.value,
-            "to_display_status": new_display_status.value,
-        },
-    )
-    await session.commit()
     return _to_tenant_list_item(
         tenant,
         plan,
@@ -933,50 +975,63 @@ async def enable_tenant(
 # 不注册为 AI 工具：修改租户功能套餐属于平台高敏基础设施写操作，按签定表禁止开放给 AI。
 async def update_tenant_plan(
     session: AsyncSession,
+    auth_session: AuthenticatedSession,
     *,
     tenant_id: UUID,
     payload: UpdateTenantPlanRequest,
-    actor_account_id: UUID,
     clock: UtcClock = utc_now,
 ) -> TenantListItem:
-    """修改租户绑定功能套餐：锁租户行并 FOR SHARE 锁定目标启用套餐；相同套餐幂等返回不写审计。"""
-    tenant = await _lock_tenant_for_update(session, tenant_id)
-    target_plan = await get_enabled_plan(session, payload.plan_id, for_share=True)
-    now = read_clock(clock)
-    expected_head = get_tenant_schema_head()
-    completed_steps = await _load_tenant_completed_steps(session, tenant.id)
-
-    if tenant.plan_id == target_plan.id:
-        return _to_tenant_list_item(
-            tenant,
-            target_plan,
-            completed_steps=completed_steps,
-            expected_head=expected_head,
-            now=now,
+    """修改租户绑定功能套餐：先锁租户行、锁后复核操作人，再 FOR SHARE 锁定目标启用套餐；相同套餐幂等返回。"""
+    try:
+        tenant = await _lock_tenant_for_update_or_none(session, tenant_id)
+        now, _ = await lock_and_verify_platform_actor(
+            session,
+            auth_session,
+            required_permission=PLATFORM_TENANT_UPDATE_PLAN,
+            clock=clock,
         )
+        if tenant is None:
+            raise AppError(ErrorCode.NOT_FOUND, "租户不存在")
 
-    previous_plan = await _load_tenant_plan_or_fail(session, tenant.plan_id)
-    tenant.plan_id = target_plan.id
-    tenant.updated_at = now
-    await session.flush()
+        target_plan = await get_enabled_plan(session, payload.plan_id, for_share=True)
+        expected_head = get_tenant_schema_head()
+        completed_steps = await _load_tenant_completed_steps(session, tenant.id)
 
-    await record_platform_audit(
-        session,
-        actor_type=AuditActorType.ACCOUNT,
-        actor_account_id=actor_account_id,
-        action=AuditAction.TENANT_PLAN_CHANGED,
-        target_type="tenant",
-        target_id=tenant.id,
-        outcome=AuditOutcome.ALLOWED,
-        detail={
-            "tenant_code": tenant.code,
-            "from_plan_id": str(previous_plan.id),
-            "to_plan_id": str(target_plan.id),
-            "from_plan_code": previous_plan.code,
-            "to_plan_code": target_plan.code,
-        },
-    )
-    await session.commit()
+        if tenant.plan_id == target_plan.id:
+            return _to_tenant_list_item(
+                tenant,
+                target_plan,
+                completed_steps=completed_steps,
+                expected_head=expected_head,
+                now=now,
+            )
+
+        previous_plan = await _load_tenant_plan_or_fail(session, tenant.plan_id)
+        tenant.plan_id = target_plan.id
+        tenant.updated_at = now
+        await session.flush()
+
+        await record_platform_audit(
+            session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=auth_session.account_id,
+            action=AuditAction.TENANT_PLAN_CHANGED,
+            target_type="tenant",
+            target_id=tenant.id,
+            outcome=AuditOutcome.ALLOWED,
+            detail={
+                "tenant_code": tenant.code,
+                "from_plan_id": str(previous_plan.id),
+                "to_plan_id": str(target_plan.id),
+                "from_plan_code": previous_plan.code,
+                "to_plan_code": target_plan.code,
+            },
+        )
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
+
     return _to_tenant_list_item(
         tenant,
         target_plan,
@@ -989,50 +1044,63 @@ async def update_tenant_plan(
 # 不注册为 AI 工具：修改租户到期时间属于平台高敏基础设施写操作，按签定表禁止开放给 AI。
 async def update_tenant_expiry(
     session: AsyncSession,
+    auth_session: AuthenticatedSession,
     *,
     tenant_id: UUID,
     payload: UpdateTenantExpiryRequest,
-    actor_account_id: UUID,
     clock: UtcClock = utc_now,
 ) -> TenantListItem:
-    """修改或清空租户到期时间：锁行后以当前 UTC 时钟校验非空值严格晚于当前时间；未变化时不写审计。"""
-    tenant = await _lock_tenant_for_update(session, tenant_id)
-    now = read_clock(clock)
-    new_expires_at = _validate_future_expires_at(payload.expires_at, now=now)
-
-    plan = await _load_tenant_plan_or_fail(session, tenant.plan_id)
-    completed_steps = await _load_tenant_completed_steps(session, tenant.id)
-    expected_head = get_tenant_schema_head()
-
-    previous_expires_at = _as_utc_or_none(tenant.expires_at)
-    if previous_expires_at == new_expires_at:
-        return _to_tenant_list_item(
-            tenant,
-            plan,
-            completed_steps=completed_steps,
-            expected_head=expected_head,
-            now=now,
+    """修改或清空租户到期时间：先锁租户行再锁后复核操作人，以锁后 UTC 时钟校验非空值严格晚于当前时间。"""
+    try:
+        tenant = await _lock_tenant_for_update_or_none(session, tenant_id)
+        now, _ = await lock_and_verify_platform_actor(
+            session,
+            auth_session,
+            required_permission=PLATFORM_TENANT_UPDATE_EXPIRY,
+            clock=clock,
         )
+        if tenant is None:
+            raise AppError(ErrorCode.NOT_FOUND, "租户不存在")
 
-    tenant.expires_at = new_expires_at
-    tenant.updated_at = now
-    await session.flush()
+        new_expires_at = _validate_future_expires_at(payload.expires_at, now=now)
 
-    await record_platform_audit(
-        session,
-        actor_type=AuditActorType.ACCOUNT,
-        actor_account_id=actor_account_id,
-        action=AuditAction.TENANT_EXPIRY_CHANGED,
-        target_type="tenant",
-        target_id=tenant.id,
-        outcome=AuditOutcome.ALLOWED,
-        detail={
-            "tenant_code": tenant.code,
-            "from_expires_at": _iso_utc_or_none(previous_expires_at),
-            "to_expires_at": _iso_utc_or_none(new_expires_at),
-        },
-    )
-    await session.commit()
+        plan = await _load_tenant_plan_or_fail(session, tenant.plan_id)
+        completed_steps = await _load_tenant_completed_steps(session, tenant.id)
+        expected_head = get_tenant_schema_head()
+
+        previous_expires_at = _as_utc_or_none(tenant.expires_at)
+        if previous_expires_at == new_expires_at:
+            return _to_tenant_list_item(
+                tenant,
+                plan,
+                completed_steps=completed_steps,
+                expected_head=expected_head,
+                now=now,
+            )
+
+        tenant.expires_at = new_expires_at
+        tenant.updated_at = now
+        await session.flush()
+
+        await record_platform_audit(
+            session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=auth_session.account_id,
+            action=AuditAction.TENANT_EXPIRY_CHANGED,
+            target_type="tenant",
+            target_id=tenant.id,
+            outcome=AuditOutcome.ALLOWED,
+            detail={
+                "tenant_code": tenant.code,
+                "from_expires_at": _iso_utc_or_none(previous_expires_at),
+                "to_expires_at": _iso_utc_or_none(new_expires_at),
+            },
+        )
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
+
     return _to_tenant_list_item(
         tenant,
         plan,

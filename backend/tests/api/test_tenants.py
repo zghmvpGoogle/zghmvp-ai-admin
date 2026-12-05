@@ -3,17 +3,20 @@
 import asyncio
 import json
 import logging
+import subprocess
+import sys
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.modules.tenants.service as tenants_service
-from app.auth.guard import get_clock
+from app.auth.guard import AuthenticatedSession, get_clock
 from app.auth.permissions import (
     PLATFORM_ADMIN_FORCE_LOGOUT,
     PLATFORM_ADMIN_READ,
@@ -33,8 +36,11 @@ from app.core.errors import AppError, ErrorCode
 from app.core.request_id import REQUEST_ID_HEADER
 from app.core.security import verify_password
 from app.core.settings import Settings
+from app.core.tokens import ACCESS_TOKEN_ALGORITHM
+from app.db.platform.accounts import PlatformAccount, PlatformAdminStatus
 from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, PlatformAuditLog
-from app.db.platform.plans import PlanStatus
+from app.db.platform.auth_sessions import ServerSession
+from app.db.platform.plans import Plan, PlanStatus
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.platform.task_dispatches import TaskDispatch
 from app.db.platform.tenants import (
@@ -46,18 +52,28 @@ from app.db.platform.tenants import (
     TenantProvisioningStep,
 )
 from app.main import create_app
+from app.modules.plans.service import update_plan_status
 from app.modules.platform.schemas import CreatedPlatformAdmin
-from app.modules.platform.service import create_platform_admin
+from app.modules.platform.service import (
+    create_platform_admin,
+    force_platform_admin_logout,
+    reset_platform_admin_password,
+    update_platform_admin_status,
+)
 from app.modules.tenants.schemas import (
     PROVISIONING_STEPS,
     TENANT_PROVISION_TASK_NAME,
     CreateTenantRequest,
+    ExistingInitialAdminInput,
     NewInitialAdminInput,
+    UpdateTenantExpiryRequest,
+    UpdateTenantPlanRequest,
     tenant_provision_lock,
 )
 from app.tasks.dispatch import DispatchResult, TaskPayload, defer_platform_task
 from app.tasks.registry import InvalidTaskPayloadError, RegisteredTask, UnregisteredPayloadVersionError
 from app.tenancy import get_tenant_schema_head, tenant_database_name
+from tests.conftest import BACKEND_DIR
 
 
 def _run_db[T](db_url: str, fn: Callable[[AsyncSession], Awaitable[T]]) -> T:
@@ -92,6 +108,8 @@ def _login_and_enter_platform(client: TestClient, db_url: str, prefix: str) -> t
     init_pw = created.initial_password.get_secret_value()
     new_pw = f"TenantStrong#{uuid4().hex[:6]}!"
 
+    # 清空复用测试客户端 Cookie，避免同浏览器为第二个管理员登录时自动撤销上一个管理员会话
+    client.cookies.clear()
     login_resp = client.post("/api/v1/session/login", json={"login": created.username, "password": init_pw})
     assert login_resp.status_code == 200
     token_1 = login_resp.json()["access_token"]
@@ -107,6 +125,40 @@ def _login_and_enter_platform(client: TestClient, db_url: str, prefix: str) -> t
     enter_resp = client.post("/api/v1/session/platform", headers={"Authorization": f"Bearer {token_2}"})
     assert enter_resp.status_code == 200
     return created, enter_resp.json()["access_token"]
+
+
+def _authenticated_session_from_token(
+    db_url: str,
+    token: str,
+    settings: Settings,
+) -> AuthenticatedSession:
+    """从真实签发的访问令牌与服务端会话表构造 AuthenticatedSession，供直接服务层并发测试使用。"""
+    claims = jwt.decode(
+        token,
+        settings.token_signing_key.get_secret_value(),
+        algorithms=[ACCESS_TOKEN_ALGORITHM],
+        options={"verify_exp": False},
+    )
+    session_id = UUID(claims["sid"])
+    account_id = UUID(claims["sub"])
+
+    async def _load(session: AsyncSession) -> AuthenticatedSession:
+        server_session = await session.get(ServerSession, session_id)
+        account = await session.get(PlatformAccount, account_id)
+        assert server_session is not None
+        assert account is not None
+        return AuthenticatedSession(
+            session_id=server_session.id,
+            account_id=account.id,
+            session_type=server_session.session_type,
+            session_version=server_session.session_version,
+            username=account.username,
+            display_name=account.display_name,
+            email=account.email,
+            password_change_required=account.password_change_required,
+        )
+
+    return _run_db(db_url, _load)
 
 
 def _auth_headers(token: str, request_id: str | None = None) -> dict[str, str]:
@@ -787,9 +839,11 @@ def test_create_tenant_and_candidate_search_validation_errors_with_precise_locs(
 def test_concurrent_create_tenant_duplicate_code_maps_unique_violation_to_422(
     https_client: TestClient,
     platform_db_url: str,
+    test_settings: Settings,
 ) -> None:
     """并发创建同一租户编码时，底层 UniqueViolation 必须被准确映射为 422 VALIDATION_FAILED（loc=['body', 'code']）。"""
-    admin, token = _login_and_enter_platform(https_client, platform_db_url, "t_dup_race")
+    _admin, token = _login_and_enter_platform(https_client, platform_db_url, "t_dup_race")
+    auth_session = _authenticated_session_from_token(platform_db_url, token, test_settings)
     plan = _create_plan_via_api(https_client, token)
     plan_id = UUID(plan["plan_id"])
     shared_code = _unique_code("race")
@@ -805,6 +859,7 @@ def test_concurrent_create_tenant_duplicate_code_maps_unique_violation_to_422(
                 try:
                     await tenants_service.create_tenant(
                         session,
+                        auth_session,
                         payload=CreateTenantRequest(
                             code=shared_code,
                             name=f"并发租户_{idx}",
@@ -816,7 +871,6 @@ def test_concurrent_create_tenant_duplicate_code_maps_unique_violation_to_422(
                                 email=f"race_u_{idx}_{uuid4().hex[:6]}@example.com",
                             ),
                         ),
-                        actor_account_id=admin.account_id,
                     )
                 except AppError as exc:
                     return ("duplicate_422", exc)
@@ -1173,9 +1227,11 @@ def test_disable_enable_state_machine_and_plan_expiry_operations(
 def test_concurrent_disable_and_enable_serialize_cleanly_under_row_lock(
     https_client: TestClient,
     platform_db_url: str,
+    test_settings: Settings,
 ) -> None:
     """真实 PG 18 双连接并发停用与启用：验证 FOR NO KEY UPDATE 串行化、无死锁、最终状态与审计严格一致。"""
     admin, token = _login_and_enter_platform(https_client, platform_db_url, "t_conc")
+    auth_session = _authenticated_session_from_token(platform_db_url, token, test_settings)
     plan = _create_plan_via_api(https_client, token)
     tenant_head = get_tenant_schema_head()
 
@@ -1226,8 +1282,8 @@ def test_concurrent_disable_and_enable_serialize_cleanly_under_row_lock(
                     async with factory() as s_dis:
                         item = await tenants_service.disable_tenant(
                             s_dis,
+                            auth_session,
                             tenant_id=tenant_id,
-                            actor_account_id=admin.account_id,
                         )
                         return item.status.value
 
@@ -1235,8 +1291,8 @@ def test_concurrent_disable_and_enable_serialize_cleanly_under_row_lock(
                     async with factory() as s_en:
                         item = await tenants_service.enable_tenant(
                             s_en,
+                            auth_session,
                             tenant_id=tenant_id,
-                            actor_account_id=admin.account_id,
                         )
                         return item.status.value
 
@@ -1400,3 +1456,785 @@ def test_defer_platform_task_enforces_registered_tenant_provision_contract(platf
         assert dispatch_count == 0
 
     _run_db(platform_db_url, _exercise)
+
+
+def test_actor_revoked_during_create_tenant_argon2_window_returns_401_with_zero_leftovers(
+    https_client: TestClient,
+    platform_db_url: str,
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """【双审项 1 回归】createTenant(mode='new') 在 Argon2id 哈希期间操作人被禁用/下线 -> 401 且 5 表零残留。"""
+    actor, actor_token = _login_and_enter_platform(https_client, platform_db_url, "t_rev_actor")
+    operator, op_token = _login_and_enter_platform(https_client, platform_db_url, "t_rev_op")
+    op_session = _authenticated_session_from_token(platform_db_url, op_token, test_settings)
+    plan = _create_plan_via_api(https_client, op_token)
+    assert operator.account_id != actor.account_id
+
+    revoked_code = _unique_code("revnew")
+    original_hash = tenants_service.hash_password_async
+
+    async def _hash_with_concurrent_disable(password: str) -> str:
+        digest = await original_hash(password)
+        # 在锁外 Argon2id 窗口内，另一管理员提交禁用操作人（撤销其平台会话）
+        engine = create_platform_engine(platform_db_url)
+        factory = create_platform_session_factory(engine)
+        try:
+            async with factory() as other_session:
+                await update_platform_admin_status(
+                    other_session,
+                    op_session,
+                    target_account_id=actor.account_id,
+                    target_status=PlatformAdminStatus.DISABLED,
+                )
+        finally:
+            await engine.dispose()
+        return digest
+
+    monkeypatch.setattr(tenants_service, "hash_password_async", _hash_with_concurrent_disable)
+
+    resp = https_client.post(
+        "/api/v1/platform/tenants",
+        json={
+            "code": revoked_code,
+            "name": "操作人已撤权租户",
+            "plan_id": plan["plan_id"],
+            "initial_admin": {
+                "mode": "new",
+                "username": f"rev_adm_{uuid4().hex[:6]}",
+                "display_name": "撤权回归",
+                "email": f"rev_adm_{uuid4().hex[:6]}@example.com",
+            },
+        },
+        headers=_auth_headers(actor_token),
+    )
+    assert resp.status_code == 401
+    body = resp.json()
+    assert body["code"] == ErrorCode.AUTH_SESSION_REVOKED
+    assert "initial_admin_password" not in body
+
+    async def _assert_zero_leftovers(session: AsyncSession) -> None:
+        assert (await session.execute(select(Tenant).where(Tenant.code == revoked_code))).scalar_one_or_none() is None
+        assert (
+            int(
+                (
+                    await session.execute(
+                        select(func.count(TenantProvisioningStep.step_number)).where(
+                            TenantProvisioningStep.tenant_id.not_in(select(Tenant.id))
+                        )
+                    )
+                ).scalar_one()
+            )
+            == 0
+        )
+        assert (
+            int(
+                (
+                    await session.execute(
+                        select(func.count(TaskDispatch.id)).where(
+                            TaskDispatch.task_name == TENANT_PROVISION_TASK_NAME,
+                            TaskDispatch.tenant_id.not_in(select(Tenant.id)),
+                        )
+                    )
+                ).scalar_one()
+            )
+            == 0
+        )
+        assert (
+            int(
+                (
+                    await session.execute(
+                        text(
+                            "SELECT COUNT(*) FROM procrastinate_jobs "
+                            "WHERE task_name = :task_name "
+                            "AND (args->>'tenant_id')::uuid NOT IN (SELECT id FROM tenants)"
+                        ),
+                        {"task_name": TENANT_PROVISION_TASK_NAME},
+                    )
+                ).scalar_one()
+            )
+            == 0
+        )
+        assert (
+            await session.execute(
+                select(PlatformAuditLog).where(
+                    PlatformAuditLog.action == AuditAction.TENANT_PROVISIONING_REQUESTED.value,
+                    PlatformAuditLog.detail["tenant_code"].astext == revoked_code,
+                )
+            )
+        ).scalar_one_or_none() is None
+
+    _run_db(platform_db_url, _assert_zero_leftovers)
+
+
+@pytest.mark.parametrize("operation", ["disable", "update_plan", "update_expiry"])
+def test_actor_force_logged_out_while_waiting_on_tenant_row_lock_returns_401(
+    https_client: TestClient,
+    platform_db_url: str,
+    test_settings: Settings,
+    operation: str,
+) -> None:
+    """【双审项 1 回归】持 Tenant 行锁期间另一连接强退操作人 -> 释放行锁后返 401、租户未变、无 ALLOWED 审计。"""
+    actor, actor_token = _login_and_enter_platform(https_client, platform_db_url, f"t_wait_{operation[:4]}")
+    operator, op_token = _login_and_enter_platform(https_client, platform_db_url, f"t_kick_{operation[:4]}")
+    actor_session = _authenticated_session_from_token(platform_db_url, actor_token, test_settings)
+    op_session = _authenticated_session_from_token(platform_db_url, op_token, test_settings)
+    assert operator.account_id != actor.account_id
+
+    plan_a = _create_plan_via_api(https_client, op_token, name="原套餐")
+    plan_b = _create_plan_via_api(https_client, op_token, name="新套餐")
+    tenant_head = get_tenant_schema_head()
+
+    created_resp = https_client.post(
+        "/api/v1/platform/tenants",
+        json={
+            "code": _unique_code("wlk"),
+            "name": "等锁撤权租户",
+            "plan_id": plan_a["plan_id"],
+            "initial_admin": {"mode": "existing", "account_id": str(operator.account_id)},
+        },
+        headers=_auth_headers(op_token),
+    )
+    assert created_resp.status_code == 202
+    tenant_id = UUID(created_resp.json()["tenant"]["tenant_id"])
+
+    async def _mark_ready(session: AsyncSession) -> None:
+        await session.execute(
+            update(Tenant)
+            .where(Tenant.id == tenant_id)
+            .values(
+                lifecycle_status=TenantLifecycleStatus.READY,
+                migration_status=TenantMigrationStatus.COMPLETED,
+                schema_revision=tenant_head,
+            )
+        )
+        await session.commit()
+
+    _run_db(platform_db_url, _mark_ready)
+
+    async def _scenario() -> None:
+        engine = create_platform_engine(platform_db_url)
+        factory = create_platform_session_factory(engine)
+        try:
+            async with factory() as holder_session:
+                await holder_session.execute(
+                    select(Tenant)
+                    .where(Tenant.id == tenant_id)
+                    .with_for_update(key_share=True)
+                    .execution_options(populate_existing=True)
+                )
+
+                async def _actor_write() -> AppError:
+                    async with factory() as actor_db:
+                        try:
+                            if operation == "disable":
+                                await tenants_service.disable_tenant(
+                                    actor_db,
+                                    actor_session,
+                                    tenant_id=tenant_id,
+                                )
+                            elif operation == "update_plan":
+                                await tenants_service.update_tenant_plan(
+                                    actor_db,
+                                    actor_session,
+                                    tenant_id=tenant_id,
+                                    payload=UpdateTenantPlanRequest(plan_id=UUID(plan_b["plan_id"])),
+                                )
+                            else:
+                                await tenants_service.update_tenant_expiry(
+                                    actor_db,
+                                    actor_session,
+                                    tenant_id=tenant_id,
+                                    payload=UpdateTenantExpiryRequest(
+                                        expires_at=datetime.now(UTC) + timedelta(days=30),
+                                    ),
+                                )
+                        except AppError as exc:
+                            return exc
+                        raise AssertionError(f"{operation} 在操作人被强退后不应成功")
+
+                write_task = asyncio.create_task(_actor_write())
+
+                # 确认写事务已在真实 PostgreSQL 上排队等待 Tenant 行锁
+                deadline = datetime.now(UTC) + timedelta(seconds=5)
+                waited = False
+                while datetime.now(UTC) < deadline:
+                    await holder_session.execute(text("SELECT pg_stat_clear_snapshot()"))
+                    cnt = int(
+                        (
+                            await holder_session.execute(
+                                text(
+                                    "SELECT count(*) FROM pg_stat_activity "
+                                    "WHERE datname = current_database() "
+                                    "AND wait_event_type = 'Lock' "
+                                    "AND query LIKE '%tenants%'"
+                                )
+                            )
+                        ).scalar_one()
+                    )
+                    if cnt >= 1:
+                        waited = True
+                        break
+                    await asyncio.sleep(0.02)
+                assert waited, f"{operation} 未观测到真实 Tenant 行锁等待"
+
+                # 另一连接提交强制下线操作人（不能被等待中的租户写事务阻塞）
+                async with factory() as kick_session:
+                    await force_platform_admin_logout(
+                        kick_session,
+                        op_session,
+                        target_account_id=actor.account_id,
+                    )
+
+                # 释放 Tenant 行锁，让操作人写事务进入锁后复核
+                await holder_session.rollback()
+                caught_err = await write_task
+
+            assert caught_err.code is ErrorCode.AUTH_SESSION_REVOKED
+            assert caught_err.status_code == 401
+
+            # 核对租户原样未变且无对应 ALLOWED 审计
+            async with factory() as verify_session:
+                persisted = await verify_session.get(Tenant, tenant_id)
+                assert persisted is not None
+                assert persisted.lifecycle_status is TenantLifecycleStatus.READY
+                assert persisted.plan_id == UUID(plan_a["plan_id"])
+                assert persisted.expires_at is None
+                action_map = {
+                    "disable": AuditAction.TENANT_STATUS_CHANGED.value,
+                    "update_plan": AuditAction.TENANT_PLAN_CHANGED.value,
+                    "update_expiry": AuditAction.TENANT_EXPIRY_CHANGED.value,
+                }
+                audit_cnt = int(
+                    (
+                        await verify_session.execute(
+                            select(func.count(PlatformAuditLog.id)).where(
+                                PlatformAuditLog.action == action_map[operation],
+                                PlatformAuditLog.target_id == str(tenant_id),
+                            )
+                        )
+                    ).scalar_one()
+                )
+                assert audit_cnt == 0
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_scenario())
+
+
+def test_concurrent_create_tenant_existing_and_platform_admin_reset_no_deadlock(
+    https_client: TestClient,
+    platform_db_url: str,
+    test_settings: Settings,
+) -> None:
+    """【双审项 1 回归】createTenant(mode='existing') 与 platform/service 并发锁同组 PlatformAccount 无 40P01 死锁。"""
+    admin1, token1 = _login_and_enter_platform(https_client, platform_db_url, "t_dl_a1")
+    admin2, token2 = _login_and_enter_platform(https_client, platform_db_url, "t_dl_a2")
+    sess1 = _authenticated_session_from_token(platform_db_url, token1, test_settings)
+    sess2 = _authenticated_session_from_token(platform_db_url, token2, test_settings)
+    plan = _create_plan_via_api(https_client, token1)
+    plan_id = UUID(plan["plan_id"])
+
+    async def _race() -> tuple[str, AppError | None, str]:
+        engine = create_platform_engine(platform_db_url)
+        factory = create_platform_session_factory(engine)
+        barrier = asyncio.Barrier(2)
+
+        async def _create_existing() -> tuple[str, AppError | None]:
+            async with factory() as s1:
+                await barrier.wait()
+                try:
+                    await tenants_service.create_tenant(
+                        s1,
+                        sess1,
+                        payload=CreateTenantRequest(
+                            code=_unique_code("dlok"),
+                            name="无死锁测试租户",
+                            plan_id=plan_id,
+                            initial_admin=ExistingInitialAdminInput(mode="existing", account_id=admin2.account_id),
+                        ),
+                    )
+                except AppError as exc:
+                    return ("revoked", exc)
+                else:
+                    return ("created", None)
+
+        async def _reset_admin1() -> str:
+            async with factory() as s2:
+                await barrier.wait()
+                await reset_platform_admin_password(
+                    s2,
+                    sess2,
+                    target_account_id=admin1.account_id,
+                )
+                return "reset"
+
+        try:
+            (res_tag, res_err), r2 = await asyncio.gather(_create_existing(), _reset_admin1())
+            return res_tag, res_err, r2
+        finally:
+            await engine.dispose()
+
+    res_create, res_err, res_reset = asyncio.run(_race())
+    assert res_reset == "reset"
+    assert res_create in {"created", "revoked"}
+    if res_create == "revoked":
+        assert res_err is not None
+        assert res_err.code is ErrorCode.AUTH_SESSION_REVOKED
+
+
+def test_register_task_before_defer_platform_task_subprocess_succeeds(platform_db_url: str) -> None:
+    """【双审项 2 回归】独立子进程：先登记 tenants.provision 任务体，再连续两次 defer_platform_task 均正常成功。"""
+    script = """
+import asyncio
+from uuid import uuid4
+from app.db.platform.session import create_platform_engine, create_platform_session_factory
+from app.modules.tenants.schemas import TENANT_PROVISION_TASK_NAME, TenantProvisionPayload
+from app.tasks.dispatch import DispatchStatus, TaskPayload, defer_platform_task
+from app.tasks.registry import DEFAULT_TASK_REGISTRY, NO_RETRY
+
+
+class _OtherPayload(TaskPayload):
+    payload_version: int = 1
+    note: str
+
+
+async def _provision_handler(_payload: TenantProvisionPayload) -> None:
+    return None
+
+
+# 1) 模拟 S2-T9 worker 启动：先登记 tenants.provision 任务体（此时尚未导入 app.tasks.contracts）
+DEFAULT_TASK_REGISTRY.register(
+    name=TENANT_PROVISION_TASK_NAME,
+    payload_models={1: TenantProvisionPayload},
+    retry_policy=NO_RETRY,
+    handler=_provision_handler,
+)
+
+
+async def _main(db_url: str) -> None:
+    engine = create_platform_engine(db_url)
+    factory = create_platform_session_factory(engine)
+    try:
+        tenant_id = uuid4()
+        attempt_id = uuid4()
+        actor_id = uuid4()
+        async with factory() as session:
+            r1 = await defer_platform_task(
+                session,
+                TENANT_PROVISION_TASK_NAME,
+                TenantProvisionPayload(
+                    tenant_id=tenant_id,
+                    attempt_id=attempt_id,
+                    initiated_by_account_id=actor_id,
+                ),
+                tenant_id=tenant_id,
+                business_op_id=attempt_id,
+            )
+            assert r1.status is DispatchStatus.ENQUEUED
+
+            r2 = await defer_platform_task(
+                session,
+                "demo.other_after_provision",
+                _OtherPayload(note="ok"),
+                tenant_id=tenant_id,
+                business_op_id=uuid4(),
+            )
+            assert r2.status is DispatchStatus.ENQUEUED
+            await session.rollback()
+    finally:
+        await engine.dispose()
+
+
+asyncio.run(_main(__import__("sys").argv[1]))
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", script, platform_db_url],
+        cwd=BACKEND_DIR,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"子进程执行失败：\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+
+
+def test_strict_expires_at_display_name_nul_pagination_bool_and_step4_fail_fast(
+    https_client: TestClient,
+    platform_db_url: str,
+) -> None:
+    """【双审项 3 + 小修复】expires_at 禁强转、display_name 拦 \\x00、分页拒 bool、第 4 步缺 ID Fail-Fast。"""
+    admin, token = _login_and_enter_platform(https_client, platform_db_url, "t_strict")
+    plan = _create_plan_via_api(https_client, token)
+
+    # 1) 非法 expires_at（数字/小数/纯数字串/布尔/无时区/仅日期）在 createTenant 与 updateTenantExpiry 均返 422
+    created = https_client.post(
+        "/api/v1/platform/tenants",
+        json={
+            "code": _unique_code("expok"),
+            "name": "到期校验租户",
+            "plan_id": plan["plan_id"],
+            "expires_at": "2027-01-01T08:00:00+08:00",
+            "initial_admin": {"mode": "existing", "account_id": str(admin.account_id)},
+        },
+        headers=_auth_headers(token),
+    )
+    assert created.status_code == 202
+    tenant_id = created.json()["tenant"]["tenant_id"]
+
+    # ISO-8601 Z 格式同样合法通过
+    r_z_ok = https_client.put(
+        f"/api/v1/platform/tenants/{tenant_id}/expiry",
+        json={"expires_at": "2027-01-01T00:00:00Z"},
+        headers=_auth_headers(token),
+    )
+    assert r_z_ok.status_code == 200
+
+    bad_expires_values: list[object] = [
+        1893456000,
+        1893456000.25,
+        "1893456000",
+        "2027010100000",
+        True,
+        "2027-01-01T00:00:00",
+        "2027-01-01",
+    ]
+    for bad_val in bad_expires_values:
+        r_create = https_client.post(
+            "/api/v1/platform/tenants",
+            json={
+                "code": _unique_code("bx"),
+                "name": "非法到期",
+                "plan_id": plan["plan_id"],
+                "expires_at": bad_val,
+                "initial_admin": {"mode": "existing", "account_id": str(admin.account_id)},
+            },
+            headers=_auth_headers(token),
+        )
+        assert r_create.status_code == 422, f"createTenant 应拒绝 expires_at={bad_val!r}，实际 {r_create.status_code}"
+        assert r_create.json()["code"] == ErrorCode.VALIDATION_FAILED
+        assert r_create.json()["detail"]["fields"][0]["loc"] == ["body", "expires_at"]
+
+        r_upd = https_client.put(
+            f"/api/v1/platform/tenants/{tenant_id}/expiry",
+            json={"expires_at": bad_val},
+            headers=_auth_headers(token),
+        )
+        assert r_upd.status_code == 422, f"updateTenantExpiry 应拒绝 expires_at={bad_val!r}，实际 {r_upd.status_code}"
+        assert r_upd.json()["code"] == ErrorCode.VALIDATION_FAILED
+        assert r_upd.json()["detail"]["fields"][0]["loc"] == ["body", "expires_at"]
+
+    # 2) createTenant(mode="new") 传含 \x00 的 display_name -> 422 且库内零残留（绝不 500）
+    nul_code = _unique_code("nuldn")
+    r_nul = https_client.post(
+        "/api/v1/platform/tenants",
+        json={
+            "code": nul_code,
+            "name": "空字符姓名测试",
+            "plan_id": plan["plan_id"],
+            "initial_admin": {
+                "mode": "new",
+                "username": f"nul_{uuid4().hex[:6]}",
+                "display_name": "张\x00三",
+                "email": f"nul_{uuid4().hex[:6]}@example.com",
+            },
+        },
+        headers=_auth_headers(token),
+    )
+    assert r_nul.status_code == 422
+    assert r_nul.json()["code"] == ErrorCode.VALIDATION_FAILED
+    assert r_nul.json()["detail"]["fields"][0]["loc"] == ["body", "initial_admin", "display_name"]
+    assert _run_db(platform_db_url, lambda s: s.scalar(select(Tenant.id).where(Tenant.code == nul_code))) is None
+
+    # 3) list_tenants 与 list_tenant_admin_candidates 拒绝 bool 作为 page / page_size
+    async def _assert_bool_rejected(session: AsyncSession) -> None:
+        with pytest.raises(ValueError, match="整数"):
+            await tenants_service.list_tenants(session, page=True)
+        with pytest.raises(ValueError, match="整数"):
+            await tenants_service.list_tenants(session, page_size=True)
+        with pytest.raises(ValueError, match="整数"):
+            await tenants_service.list_tenant_admin_candidates(session, keyword="ab", page=True)
+        with pytest.raises(ValueError, match="整数"):
+            await tenants_service.list_tenant_admin_candidates(session, keyword="ab", page_size=True)
+
+    _run_db(platform_db_url, _assert_bool_rejected)
+
+    # 4) getTenant：第 4 步已成功但 initial_admin_account_id 为 None -> Fail-Fast 抛 RuntimeError
+    broken_resp = https_client.post(
+        "/api/v1/platform/tenants",
+        json={
+            "code": _unique_code("s4ff"),
+            "name": "第4步不变量测试",
+            "plan_id": plan["plan_id"],
+            "initial_admin": {
+                "mode": "new",
+                "username": f"s4ff_{uuid4().hex[:6]}",
+                "display_name": "不变量测试",
+                "email": f"s4ff_{uuid4().hex[:6]}@example.com",
+            },
+        },
+        headers=_auth_headers(token),
+    )
+    assert broken_resp.status_code == 202
+    broken_tenant_id = UUID(broken_resp.json()["tenant"]["tenant_id"])
+
+    async def _corrupt_step4_and_check(session: AsyncSession) -> None:
+        await session.execute(
+            update(TenantProvisioningStep)
+            .where(
+                TenantProvisioningStep.tenant_id == broken_tenant_id,
+                TenantProvisioningStep.step_key == ProvisioningStepKey.INITIAL_ADMIN_ACCOUNT,
+            )
+            .values(status=ProvisioningStepStatus.SUCCEEDED, attempts=1)
+        )
+        await session.commit()
+        with pytest.raises(RuntimeError, match="缺少初始管理员账号编号"):
+            await tenants_service.get_tenant(session, broken_tenant_id)
+
+    _run_db(platform_db_url, _corrupt_step4_and_check)
+
+
+def test_concurrent_create_tenant_new_mode_advisory_lock_serializes_username_and_email(
+    https_client: TestClient,
+    platform_db_url: str,
+    test_settings: Settings,
+) -> None:
+    """【双审项 4 回归】双连接同步屏障并发新建同用户名（含大小写）及同邮箱 -> 无死锁，严格 1 成功 1 返 422。"""
+    _admin, token = _login_and_enter_platform(https_client, platform_db_url, "t_adv")
+    auth_session = _authenticated_session_from_token(platform_db_url, token, test_settings)
+    plan = _create_plan_via_api(https_client, token)
+    plan_id = UUID(plan["plan_id"])
+
+    async def _run_pair(
+        *,
+        code_a: str,
+        code_b: str,
+        user_a: str,
+        email_a: str,
+        user_b: str,
+        email_b: str,
+    ) -> list[tuple[str, AppError | None]]:
+        engine = create_platform_engine(platform_db_url)
+        factory = create_platform_session_factory(engine)
+        barrier = asyncio.Barrier(2)
+
+        async def _worker(code: str, username: str, email: str) -> tuple[str, AppError | None]:
+            async with factory() as session:
+                await barrier.wait()
+                try:
+                    await tenants_service.create_tenant(
+                        session,
+                        auth_session,
+                        payload=CreateTenantRequest(
+                            code=code,
+                            name=f"并发新建_{code}",
+                            plan_id=plan_id,
+                            initial_admin=NewInitialAdminInput(
+                                mode="new",
+                                username=username,
+                                display_name="咨询锁并发测试",
+                                email=email,
+                            ),
+                        ),
+                    )
+                except AppError as exc:
+                    return ("rejected", exc)
+                else:
+                    return ("created", None)
+
+        try:
+            return list(
+                await asyncio.gather(
+                    _worker(code_a, user_a, email_a),
+                    _worker(code_b, user_b, email_b),
+                )
+            )
+        finally:
+            await engine.dispose()
+
+    # 1) 相同用户名（大小写变体），不同租户编码与不同邮箱
+    shared_user = f"adv_u_{uuid4().hex[:8]}"
+    u_code_a, u_code_b = _unique_code("au1"), _unique_code("au2")
+    u_results = asyncio.run(
+        _run_pair(
+            code_a=u_code_a,
+            code_b=u_code_b,
+            user_a=shared_user.lower(),
+            email_a=f"{u_code_a}@example.com",
+            user_b=shared_user.upper(),
+            email_b=f"{u_code_b}@example.com",
+        )
+    )
+    assert sorted(tag for tag, _ in u_results) == ["created", "rejected"]
+    u_err = next(err for tag, err in u_results if tag == "rejected")
+    assert u_err is not None
+    assert u_err.code is ErrorCode.VALIDATION_FAILED
+    assert u_err.detail is not None
+    u_fields = u_err.detail["fields"]
+    assert isinstance(u_fields, list)
+    assert any(isinstance(f, dict) and f.get("loc") == ["body", "initial_admin", "username"] for f in u_fields)
+    persisted_u = _run_db(
+        platform_db_url,
+        lambda s: s.scalar(select(func.count(Tenant.id)).where(Tenant.code.in_([u_code_a, u_code_b]))),
+    )
+    assert persisted_u == 1
+
+    # 2) 相同邮箱（大小写变体），不同租户编码与不同用户名
+    shared_email = f"adv_e_{uuid4().hex[:8]}@example.com"
+    e_code_a, e_code_b = _unique_code("ae1"), _unique_code("ae2")
+    e_results = asyncio.run(
+        _run_pair(
+            code_a=e_code_a,
+            code_b=e_code_b,
+            user_a=f"u_{e_code_a}",
+            email_a=shared_email.lower(),
+            user_b=f"u_{e_code_b}",
+            email_b=shared_email.upper(),
+        )
+    )
+    assert sorted(tag for tag, _ in e_results) == ["created", "rejected"]
+    e_err = next(err for tag, err in e_results if tag == "rejected")
+    assert e_err is not None
+    assert e_err.code is ErrorCode.VALIDATION_FAILED
+    assert e_err.detail is not None
+    e_fields = e_err.detail["fields"]
+    assert isinstance(e_fields, list)
+    assert any(isinstance(f, dict) and f.get("loc") == ["body", "initial_admin", "email"] for f in e_fields)
+    persisted_e = _run_db(
+        platform_db_url,
+        lambda s: s.scalar(select(func.count(Tenant.id)).where(Tenant.code.in_([e_code_a, e_code_b]))),
+    )
+    assert persisted_e == 1
+
+
+def test_concurrent_plan_disable_blocks_create_tenant_and_update_tenant_plan_via_for_share(
+    https_client: TestClient,
+    platform_db_url: str,
+    test_settings: Settings,
+) -> None:
+    """【双审项 4 回归】并发停用套餐时 FOR SHARE 串行化，createTenant 与 updateTenantPlan 必须读到停用态返 422。"""
+    admin, token = _login_and_enter_platform(https_client, platform_db_url, "t_planlock")
+    auth_session = _authenticated_session_from_token(platform_db_url, token, test_settings)
+    base_plan = _create_plan_via_api(https_client, token, name="基础套餐")
+    target_plan = _create_plan_via_api(https_client, token, name="将被停用套餐")
+    target_plan_id = UUID(target_plan["plan_id"])
+
+    existing_resp = https_client.post(
+        "/api/v1/platform/tenants",
+        json={
+            "code": _unique_code("plupd"),
+            "name": "待改套餐租户",
+            "plan_id": base_plan["plan_id"],
+            "initial_admin": {"mode": "existing", "account_id": str(admin.account_id)},
+        },
+        headers=_auth_headers(token),
+    )
+    assert existing_resp.status_code == 202
+    existing_tenant_id = UUID(existing_resp.json()["tenant"]["tenant_id"])
+    blocked_create_code = _unique_code("plcrt")
+
+    async def _scenario() -> None:
+        engine = create_platform_engine(platform_db_url)
+        factory = create_platform_session_factory(engine)
+        try:
+            async with factory() as disabler_session:
+                # 连接 A 持 Plan FOR NO KEY UPDATE 锁（与 update_plan_status 完全一致）
+                locked_plan = (
+                    await disabler_session.execute(
+                        select(Plan)
+                        .where(Plan.id == target_plan_id)
+                        .with_for_update(key_share=True)
+                        .execution_options(populate_existing=True)
+                    )
+                ).scalar_one()
+                assert locked_plan.status is PlanStatus.ENABLED
+
+                async def _concurrent_create() -> AppError:
+                    async with factory() as s_create:
+                        try:
+                            await tenants_service.create_tenant(
+                                s_create,
+                                auth_session,
+                                payload=CreateTenantRequest(
+                                    code=blocked_create_code,
+                                    name="并发绑停用套餐租户",
+                                    plan_id=target_plan_id,
+                                    initial_admin=ExistingInitialAdminInput(
+                                        mode="existing",
+                                        account_id=admin.account_id,
+                                    ),
+                                ),
+                            )
+                        except AppError as exc:
+                            return exc
+                        raise AssertionError("createTenant 在套餐并发停用后不应成功")
+
+                async def _concurrent_update_plan() -> AppError:
+                    async with factory() as s_upd:
+                        try:
+                            await tenants_service.update_tenant_plan(
+                                s_upd,
+                                auth_session,
+                                tenant_id=existing_tenant_id,
+                                payload=UpdateTenantPlanRequest(plan_id=target_plan_id),
+                            )
+                        except AppError as exc:
+                            return exc
+                        raise AssertionError("updateTenantPlan 在套餐并发停用后不应成功")
+
+                t_create = asyncio.create_task(_concurrent_create())
+                t_update = asyncio.create_task(_concurrent_update_plan())
+
+                # 确认两条连接均在真实 PostgreSQL 上等待 plans 行锁
+                deadline = datetime.now(UTC) + timedelta(seconds=5)
+                waiters = 0
+                while datetime.now(UTC) < deadline:
+                    await disabler_session.execute(text("SELECT pg_stat_clear_snapshot()"))
+                    waiters = int(
+                        (
+                            await disabler_session.execute(
+                                text(
+                                    "SELECT count(*) FROM pg_stat_activity "
+                                    "WHERE datname = current_database() "
+                                    "AND wait_event_type = 'Lock' "
+                                    "AND query LIKE '%plans%'"
+                                )
+                            )
+                        ).scalar_one()
+                    )
+                    if waiters >= 2:
+                        break
+                    await asyncio.sleep(0.02)
+                assert waiters >= 2, f"期望 2 条事务等待 plans 行锁，实际观测：{waiters}"
+
+                # 连接 A 调用正式服务提交停用套餐
+                await update_plan_status(
+                    disabler_session,
+                    plan_id=target_plan_id,
+                    status=PlanStatus.DISABLED,
+                    actor_account_id=admin.account_id,
+                )
+
+                err_create, err_update = await asyncio.gather(t_create, t_update)
+
+            for err in (err_create, err_update):
+                assert err.code is ErrorCode.VALIDATION_FAILED
+                assert err.detail is not None
+                fields = err.detail["fields"]
+                assert isinstance(fields, list)
+                first = fields[0]
+                assert isinstance(first, dict)
+                assert first["loc"] == ["body", "plan_id"]
+                assert first["code"] == "plan_disabled"
+
+            # 确认绝未落库绑定已停用套餐
+            async with factory() as verify_session:
+                assert (
+                    await verify_session.execute(select(Tenant.id).where(Tenant.code == blocked_create_code))
+                ).scalar_one_or_none() is None
+                persisted_existing = await verify_session.get(Tenant, existing_tenant_id)
+                assert persisted_existing is not None
+                assert persisted_existing.plan_id == UUID(base_plan["plan_id"])
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_scenario())
