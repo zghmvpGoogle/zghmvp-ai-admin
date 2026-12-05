@@ -383,6 +383,46 @@ async def run_worker_async(
             await platform_engine.dispose()
 
 
+async def drain_queued_tasks_once(
+    database_url: str,
+    *,
+    registry: TaskRegistry = DEFAULT_TASK_REGISTRY,
+    concurrency: int | None = None,
+) -> None:
+    """校验平台库版本后，通过 Procrastinate 官方 run_worker_async(wait=False) 同步消费当前队列中的全部任务。"""
+    effective_concurrency = get_worker_concurrency() if concurrency is None else concurrency
+    if isinstance(effective_concurrency, bool) or effective_concurrency < 1:
+        raise ValueError("worker 并发任务数必须为正整数")
+
+    platform_engine = create_platform_engine(database_url)
+    engine_pool = TenantEnginePool()
+    try:
+        await verify_platform_schema_head(platform_engine)
+        platform_session_factory = create_platform_session_factory(platform_engine)
+
+        suppress_procrastinate_logging()
+        import_task_modules()
+        proc_app = create_procrastinate_app(database_url, registry=registry)
+
+        runtime_ctx = TaskRuntimeContext(
+            platform_session_factory=platform_session_factory,
+            engine_pool=engine_pool,
+        )
+        with bind_task_runtime(runtime_ctx):
+            async with proc_app.open_async():
+                await proc_app.run_worker_async(
+                    queues=[DEFAULT_QUEUE],
+                    concurrency=effective_concurrency,
+                    wait=False,
+                    install_signal_handlers=False,
+                )
+    finally:
+        try:
+            await engine_pool.dispose_all()
+        finally:
+            await platform_engine.dispose()
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m app.tasks.worker",

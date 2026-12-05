@@ -20,11 +20,12 @@ import re
 import signal
 import sys
 from collections.abc import Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
 from typing import Final, TextIO
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 from alembic import command
@@ -34,6 +35,13 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.pool import NullPool
+
+from app.tenancy import (
+    TENANT_IDENTITY_COMMENT_PREFIX,
+    tenant_database_name,
+    tenant_identity_marker,
+    validate_tenant_code,
+)
 
 BACKEND_DIR: Final[Path] = Path(__file__).resolve().parent.parent
 ALEMBIC_INI: Final[Path] = BACKEND_DIR / "alembic.ini"
@@ -45,10 +53,14 @@ OWNER_MARKER_PREFIX: Final[str] = "zghmvp-ai-admin:e2e-temp-db:"
 _FORBIDDEN_QUERY_PARAMS: Final[frozenset[str]] = frozenset({"dbname", "database", "service"})
 _E2E_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^zghmvp_e2e_[a-z0-9_]{0,24}$")
 _E2E_DB_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^zghmvp_e2e_[a-z0-9_]{4,48}$")
+_E2E_TENANT_CODE_RE: Final[re.Pattern[str]] = re.compile(r"^e2e_[a-z0-9_]{2,26}$")
 _RUN_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 _OWNER_MARKER_RE: Final[re.Pattern[str]] = re.compile(
     r"^zghmvp-ai-admin:e2e-temp-db:run=([a-zA-Z0-9][a-zA-Z0-9._-]{0,63});db=(zghmvp_e2e_[a-z0-9_]{4,48})$"
 )
+_CONFLICT_SENTINEL_TABLE: Final[str] = "_e2e_conflict_sentinel"
+_STEP5_FAIL_TRIGGER_FN: Final[str] = "_e2e_block_step5_membership"
+_STEP5_FAIL_TRIGGER: Final[str] = "trg_e2e_block_step5_membership"
 
 
 class E2EDbError(RuntimeError):
@@ -118,6 +130,24 @@ def validate_run_id(run_id: str) -> str:
     if not _RUN_ID_RE.fullmatch(clean):
         raise E2EDbError("run_id 格式无效：须为 1–64 位，以字母或数字开头，仅允许字母、数字、.、_、-")
     return clean
+
+
+def validate_e2e_tenant_code(tenant_code: str) -> str:
+    """严格限定 E2E 租户库操作仅允许作用于 e2e_ 前缀的合法租户编码，防止误触碰开发或业务租户库。"""
+    clean = tenant_code.strip()
+    if not _E2E_TENANT_CODE_RE.fullmatch(clean):
+        raise E2EDbError(
+            f"拒绝操作非 E2E 专属租户编码「{clean}」：编码须以 e2e_ 开头且为 6–30 位小写字母、数字或下划线"
+        )
+    try:
+        return validate_tenant_code(clean)
+    except ValueError as exc:
+        raise E2EDbError(str(exc)) from None
+
+
+def _e2e_tenant_db_prefix() -> str:
+    """经唯一租户库命名来源推导 E2E 专属租户库前缀（不自行拼接前缀字面量）。"""
+    return tenant_database_name("e2e_aa").removesuffix("aa")
 
 
 def build_owner_marker(*, run_id: str, db_name: str) -> E2EOwnerMarker:
@@ -293,13 +323,48 @@ def create_temp_platform_database(
         signal.signal(signal.SIGINT, previous_sigint)
 
 
+def _drop_registered_tenant_databases_for_platform(
+    admin_conn: psycopg.Connection[tuple[object, ...]],
+    admin_url: URL,
+    *,
+    platform_db: str,
+) -> list[str]:
+    """删除临时平台库前，按其登记的 tenants 清单逐一核验物理库身份标记后级联清理本轮产生的租户测试库。"""
+    registered: list[tuple[UUID, str]] = []
+    platform_url = admin_url.set(database=platform_db)
+    with (
+        suppress(psycopg.Error),
+        psycopg.connect(_to_psycopg_dsn(platform_url), autocommit=True) as p_conn,
+        p_conn.cursor() as cur,
+    ):
+        cur.execute("SELECT to_regclass('public.tenants')")
+        row = cur.fetchone()
+        if row is not None and row[0] is not None:
+            cur.execute("SELECT id, database_name FROM public.tenants")
+            for raw_id, raw_db_name in cur.fetchall():
+                with suppress(ValueError):
+                    registered.append((UUID(str(raw_id)), str(raw_db_name)))
+
+    dropped_tenants: list[str] = []
+    for tenant_id, tenant_db_name in registered:
+        t_exists, t_comment = _lookup_database_and_comment(admin_conn, tenant_db_name)
+        if not t_exists:
+            continue
+        if t_comment != tenant_identity_marker(tenant_id):
+            continue
+        with admin_conn.cursor() as cur:
+            cur.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(tenant_db_name)))
+        dropped_tenants.append(tenant_db_name)
+    return dropped_tenants
+
+
 def drop_temp_platform_database(
     admin_url: URL,
     *,
     db_name: str,
     expected_run_id: str,
 ) -> bool:
-    """核验专属前缀、PostgreSQL 原生归属标记与精确 run_id 后强制删除临时库；若库已不存在则幂等返回 False。"""
+    """核验专属前缀、PostgreSQL 原生归属标记与精确 run_id 后，先清理其登记的已打标租户库再删除平台库。"""
     clean_db = validate_e2e_database_name(db_name)
     clean_run_id = validate_run_id(expected_run_id)
 
@@ -308,9 +373,249 @@ def drop_temp_platform_database(
         if not exists:
             return False
         _verify_database_ownership(db_name=clean_db, comment=comment, expected_run_id=clean_run_id)
+        _drop_registered_tenant_databases_for_platform(admin_conn, admin_url, platform_db=clean_db)
         with admin_conn.cursor() as cur:
             cur.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(clean_db)))
         return True
+
+
+def _read_conflict_sentinel_run_ids(admin_url: URL, db_name: str) -> list[str] | None:
+    """读取无标记冲突库中的哨兵 run_id；若无哨兵表则返回 None。"""
+    target_url = admin_url.set(database=db_name)
+    try:
+        with psycopg.connect(_to_psycopg_dsn(target_url), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT to_regclass(%s)",
+                (f"public.{_CONFLICT_SENTINEL_TABLE}",),
+            )
+            row = cur.fetchone()
+            if row is None or row[0] is None:
+                return None
+            cur.execute(sql.SQL("SELECT run_id FROM {}").format(sql.Identifier("public", _CONFLICT_SENTINEL_TABLE)))
+            return [str(item[0]) for item in cur.fetchall()]
+    except psycopg.Error:
+        return None
+
+
+def create_conflict_tenant_database(
+    admin_url: URL,
+    *,
+    tenant_code: str,
+    run_id: str,
+) -> str:
+    """在真实 PostgreSQL 18 上预置同名非空无标记冲突库（写入哨兵表记录 run_id，不写数据库 COMMENT）。"""
+    clean_code = validate_e2e_tenant_code(tenant_code)
+    clean_run_id = validate_run_id(run_id)
+    db_name = tenant_database_name(clean_code)
+
+    with psycopg.connect(_to_psycopg_dsn(admin_url), autocommit=True) as admin_conn:
+        _assert_postgres_18(admin_conn)
+        exists, _ = _lookup_database_and_comment(admin_conn, db_name)
+        if exists:
+            raise E2EDbError(f"预置冲突库失败：数据库「{db_name}」已存在")
+        with admin_conn.cursor() as cur:
+            cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
+
+    target_url = admin_url.set(database=db_name)
+    try:
+        with psycopg.connect(_to_psycopg_dsn(target_url), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute(
+                sql.SQL("CREATE TABLE {} (run_id TEXT PRIMARY KEY)").format(
+                    sql.Identifier("public", _CONFLICT_SENTINEL_TABLE)
+                )
+            )
+            cur.execute(
+                sql.SQL("INSERT INTO {} (run_id) VALUES (%s)").format(
+                    sql.Identifier("public", _CONFLICT_SENTINEL_TABLE)
+                ),
+                (clean_run_id,),
+            )
+    except Exception:
+        with psycopg.connect(_to_psycopg_dsn(admin_url), autocommit=True) as admin_conn, admin_conn.cursor() as cur:
+            cur.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(db_name)))
+        raise
+    return db_name
+
+
+def drop_conflict_tenant_database(
+    admin_url: URL,
+    *,
+    tenant_code: str,
+    expected_run_id: str,
+) -> bool:
+    """核验冲突库为无标记且哨兵表包含匹配 run_id 后强制删除；不存在时幂等返回 False。"""
+    clean_code = validate_e2e_tenant_code(tenant_code)
+    clean_run_id = validate_run_id(expected_run_id)
+    db_name = tenant_database_name(clean_code)
+
+    with psycopg.connect(_to_psycopg_dsn(admin_url), autocommit=True) as admin_conn:
+        exists, comment = _lookup_database_and_comment(admin_conn, db_name)
+        if not exists:
+            return False
+        if comment is not None:
+            raise E2EDbError(f"拒绝删除冲突库「{db_name}」：该库已携带数据库注释标记，不属于无标记冲突库")
+        sentinel_run_ids = _read_conflict_sentinel_run_ids(admin_url, db_name)
+        if sentinel_run_ids is None or clean_run_id not in sentinel_run_ids:
+            raise E2EDbError(f"拒绝删除冲突库「{db_name}」：缺少匹配 run_id={clean_run_id} 的 E2E 冲突哨兵记录")
+        with admin_conn.cursor() as cur:
+            cur.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(db_name)))
+        return True
+
+
+def inspect_tenant_database(admin_url: URL, *, tenant_code: str) -> dict[str, object]:
+    """直连 PostgreSQL 18 核验指定 E2E 租户物理库是否存在及其数据库注释标记。"""
+    clean_code = validate_e2e_tenant_code(tenant_code)
+    db_name = tenant_database_name(clean_code)
+    with psycopg.connect(_to_psycopg_dsn(admin_url), autocommit=True) as admin_conn:
+        exists, comment = _lookup_database_and_comment(admin_conn, db_name)
+    return {
+        "database": db_name,
+        "exists": exists,
+        "comment": comment,
+    }
+
+
+def inspect_platform_account(
+    admin_url: URL,
+    *,
+    platform_db: str,
+    expected_run_id: str,
+    username: str,
+) -> dict[str, object]:
+    """核验临时平台库归属后，直连查询指定平台账号是否存在及其状态。"""
+    clean_db = validate_e2e_database_name(platform_db)
+    clean_run_id = validate_run_id(expected_run_id)
+    clean_username = username.strip()
+    if not clean_username:
+        raise E2EDbError("待查询平台账号用户名不能为空")
+
+    with psycopg.connect(_to_psycopg_dsn(admin_url), autocommit=True) as admin_conn:
+        exists, comment = _lookup_database_and_comment(admin_conn, clean_db)
+        if not exists:
+            raise E2EDbError(f"临时平台库「{clean_db}」不存在")
+        _verify_database_ownership(db_name=clean_db, comment=comment, expected_run_id=clean_run_id)
+
+    target_url = admin_url.set(database=clean_db)
+    with psycopg.connect(_to_psycopg_dsn(target_url), autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, status FROM public.platform_accounts WHERE lower(username) = lower(%s)",
+            (clean_username,),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return {"exists": False, "account_id": None, "status": None}
+    return {"exists": True, "account_id": str(row[0]), "status": str(row[1])}
+
+
+def install_step5_failure_trigger(
+    admin_url: URL,
+    *,
+    platform_db: str,
+    expected_run_id: str,
+    tenant_code: str,
+) -> None:
+    """仅在已核验归属的 E2E 临时平台库上安装临时触发器，使指定 E2E 租户第 5 步写成员关系时稳定失败。"""
+    clean_db = validate_e2e_database_name(platform_db)
+    clean_run_id = validate_run_id(expected_run_id)
+    clean_code = validate_e2e_tenant_code(tenant_code)
+
+    with psycopg.connect(_to_psycopg_dsn(admin_url), autocommit=True) as admin_conn:
+        exists, comment = _lookup_database_and_comment(admin_conn, clean_db)
+        if not exists:
+            raise E2EDbError(f"临时平台库「{clean_db}」不存在")
+        _verify_database_ownership(db_name=clean_db, comment=comment, expected_run_id=clean_run_id)
+
+    target_url = admin_url.set(database=clean_db)
+    with psycopg.connect(_to_psycopg_dsn(target_url), autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            sql.SQL(
+                "CREATE OR REPLACE FUNCTION {}() RETURNS trigger LANGUAGE plpgsql AS $fn$ "
+                "BEGIN "
+                "  IF EXISTS (SELECT 1 FROM public.tenants WHERE id = NEW.tenant_id AND code = {}) THEN "
+                "    RAISE EXCEPTION 'e2e step5 membership fault injection' USING ERRCODE = '23514'; "
+                "  END IF; "
+                "  RETURN NEW; "
+                "END; "
+                "$fn$"
+            ).format(sql.Identifier("public", _STEP5_FAIL_TRIGGER_FN), sql.Literal(clean_code))
+        )
+        cur.execute(
+            sql.SQL("DROP TRIGGER IF EXISTS {} ON public.tenant_memberships").format(
+                sql.Identifier(_STEP5_FAIL_TRIGGER)
+            )
+        )
+        cur.execute(
+            sql.SQL(
+                "CREATE TRIGGER {} BEFORE INSERT ON public.tenant_memberships FOR EACH ROW EXECUTE FUNCTION {}()"
+            ).format(
+                sql.Identifier(_STEP5_FAIL_TRIGGER),
+                sql.Identifier("public", _STEP5_FAIL_TRIGGER_FN),
+            )
+        )
+
+
+def remove_step5_failure_trigger(
+    admin_url: URL,
+    *,
+    platform_db: str,
+    expected_run_id: str,
+) -> None:
+    """移除已核验归属的 E2E 临时平台库上的第 5 步测试触发器。"""
+    clean_db = validate_e2e_database_name(platform_db)
+    clean_run_id = validate_run_id(expected_run_id)
+
+    with psycopg.connect(_to_psycopg_dsn(admin_url), autocommit=True) as admin_conn:
+        exists, comment = _lookup_database_and_comment(admin_conn, clean_db)
+        if not exists:
+            return
+        _verify_database_ownership(db_name=clean_db, comment=comment, expected_run_id=clean_run_id)
+
+    target_url = admin_url.set(database=clean_db)
+    with psycopg.connect(_to_psycopg_dsn(target_url), autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            sql.SQL("DROP TRIGGER IF EXISTS {} ON public.tenant_memberships").format(
+                sql.Identifier(_STEP5_FAIL_TRIGGER)
+            )
+        )
+        cur.execute(sql.SQL("DROP FUNCTION IF EXISTS {}()").format(sql.Identifier("public", _STEP5_FAIL_TRIGGER_FN)))
+
+
+def list_lingering_e2e_tenant_databases(
+    admin_url: URL,
+    *,
+    run_id: str | None = None,
+    include_probes: bool = False,
+) -> list[str]:
+    """列出残留的 E2E 专属租户库（带哨兵表的冲突库；当不限 run_id 时同时核查带租户身份标记的 E2E 租户库）。"""
+    clean_run_id = validate_run_id(run_id) if run_id is not None else None
+    prefix = _e2e_tenant_db_prefix()
+    escaped_prefix = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+    with psycopg.connect(_to_psycopg_dsn(admin_url), autocommit=True) as admin_conn, admin_conn.cursor() as cur:
+        cur.execute(
+            "SELECT d.datname, pg_catalog.shobj_description(d.oid, 'pg_database') "
+            "FROM pg_catalog.pg_database AS d "
+            "WHERE d.datname LIKE %s ESCAPE '\\' "
+            "ORDER BY d.datname",
+            (f"{escaped_prefix}%",),
+        )
+        rows = cur.fetchall()
+
+    lingering: list[str] = []
+    for raw_name, raw_comment in rows:
+        db_name = str(raw_name)
+        comment = raw_comment if isinstance(raw_comment, str) else None
+        if comment is None:
+            sentinel_ids = _read_conflict_sentinel_run_ids(admin_url, db_name)
+            if sentinel_ids is None:
+                continue
+            if clean_run_id is None or any(
+                _matches_run_id_scope(sid, clean_run_id, include_probes=include_probes) for sid in sentinel_ids
+            ):
+                lingering.append(db_name)
+        elif clean_run_id is None and comment.startswith(TENANT_IDENTITY_COMMENT_PREFIX):
+            lingering.append(db_name)
+    return lingering
 
 
 def _list_owned_e2e_database_markers(
@@ -376,7 +681,7 @@ def cleanup_run_databases(
     run_id: str,
     prefix: str = DEFAULT_E2E_PREFIX,
 ) -> list[str]:
-    """按 run_id 及其 probe 命名空间（<run_id> 与 <run_id>-probe-*）兜底清理本轮已打归属标记的临时库。"""
+    """按 run_id 及其 probe 命名空间兜底清理本轮已打归属标记的临时平台库、其登记租户库与无标记冲突库。"""
     clean_run_id = validate_run_id(run_id)
     targets = _list_owned_e2e_database_markers(
         admin_url,
@@ -384,11 +689,23 @@ def cleanup_run_databases(
         run_id=clean_run_id,
         include_probes=True,
     )
-    return [
+    dropped = [
         marker.database
         for marker in targets
         if drop_temp_platform_database(admin_url, db_name=marker.database, expected_run_id=marker.run_id)
     ]
+
+    conflict_dbs = list_lingering_e2e_tenant_databases(
+        admin_url,
+        run_id=clean_run_id,
+        include_probes=True,
+    )
+    if conflict_dbs:
+        with psycopg.connect(_to_psycopg_dsn(admin_url), autocommit=True) as admin_conn, admin_conn.cursor() as cur:
+            for conflict_db in conflict_dbs:
+                cur.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(conflict_db)))
+                dropped.append(conflict_db)
+    return dropped
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -432,6 +749,57 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"待核验的临时库名称前缀（须以 {DEFAULT_E2E_PREFIX} 开头）",
     )
     clean_parser.add_argument("--run-id", default=None, help="可选：仅核验指定 run_id 无残留临时库")
+
+    create_conflict_parser = subparsers.add_parser(
+        "create-conflict-tenant-db",
+        help="预置同名非空无标记 E2E 租户冲突库（含哨兵表记录 run_id）",
+    )
+    create_conflict_parser.add_argument(
+        "--tenant-code",
+        required=True,
+        help="待预置冲突库的 E2E 租户编码（须以 e2e_ 开头）",
+    )
+    create_conflict_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
+
+    drop_conflict_parser = subparsers.add_parser(
+        "drop-conflict-tenant-db",
+        help="核验哨兵 run_id 后删除预置的 E2E 租户冲突库（不存在时幂等成功）",
+    )
+    drop_conflict_parser.add_argument(
+        "--tenant-code",
+        required=True,
+        help="待删除冲突库的 E2E 租户编码（须以 e2e_ 开头）",
+    )
+    drop_conflict_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
+
+    inspect_tenant_parser = subparsers.add_parser(
+        "inspect-tenant-db",
+        help="直连核验 E2E 租户物理库是否存在及其身份标记，输出 JSON",
+    )
+    inspect_tenant_parser.add_argument("--tenant-code", required=True, help="待核验的 E2E 租户编码（须以 e2e_ 开头）")
+
+    inspect_account_parser = subparsers.add_parser(
+        "inspect-platform-account",
+        help="直连 E2E 临时平台库核验平台账号是否存在及状态，输出 JSON",
+    )
+    inspect_account_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
+    inspect_account_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
+    inspect_account_parser.add_argument("--username", required=True, help="平台账号用户名")
+
+    install_trig_parser = subparsers.add_parser(
+        "install-step5-fail-trigger",
+        help="在已核验的 E2E 临时平台库上安装第 5 步成员关系测试故障触发器",
+    )
+    install_trig_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
+    install_trig_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
+    install_trig_parser.add_argument("--tenant-code", required=True, help="目标 E2E 租户编码（须以 e2e_ 开头）")
+
+    remove_trig_parser = subparsers.add_parser(
+        "remove-step5-fail-trigger",
+        help="移除已核验的 E2E 临时平台库上的第 5 步测试故障触发器",
+    )
+    remove_trig_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
+    remove_trig_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
 
     return parser
 
@@ -477,17 +845,72 @@ def main(
             out.write(f"已按 run_id={args.run_id} 清理 {len(dropped)} 个临时测试库\n")
             return 0
         if args.command == "assert-clean":
-            lingering = list_owned_e2e_databases(
+            lingering_platform = list_owned_e2e_databases(
                 admin_url,
                 prefix=args.prefix,
                 run_id=args.run_id,
                 include_probes=args.run_id is not None,
             )
+            lingering_tenants = list_lingering_e2e_tenant_databases(
+                admin_url,
+                run_id=args.run_id,
+                include_probes=args.run_id is not None,
+            )
+            lingering = [*lingering_platform, *lingering_tenants]
             if lingering:
                 err.write(f"发现残留 E2E 临时库：{', '.join(lingering)}\n")
                 return 1
             scope = f"{args.prefix}* (run_id={args.run_id})" if args.run_id else f"{args.prefix}*"
             out.write(f"已确认无 {scope} 残留测试库\n")
+            return 0
+        if args.command == "create-conflict-tenant-db":
+            db_name = create_conflict_tenant_database(
+                admin_url,
+                tenant_code=args.tenant_code,
+                run_id=args.run_id,
+            )
+            out.write(
+                json.dumps(
+                    {"database": db_name, "tenant_code": args.tenant_code, "run_id": args.run_id},
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+            return 0
+        if args.command == "drop-conflict-tenant-db":
+            drop_conflict_tenant_database(
+                admin_url,
+                tenant_code=args.tenant_code,
+                expected_run_id=args.run_id,
+            )
+            return 0
+        if args.command == "inspect-tenant-db":
+            info = inspect_tenant_database(admin_url, tenant_code=args.tenant_code)
+            out.write(json.dumps(info, ensure_ascii=False) + "\n")
+            return 0
+        if args.command == "inspect-platform-account":
+            info = inspect_platform_account(
+                admin_url,
+                platform_db=args.database,
+                expected_run_id=args.run_id,
+                username=args.username,
+            )
+            out.write(json.dumps(info, ensure_ascii=False) + "\n")
+            return 0
+        if args.command == "install-step5-fail-trigger":
+            install_step5_failure_trigger(
+                admin_url,
+                platform_db=args.database,
+                expected_run_id=args.run_id,
+                tenant_code=args.tenant_code,
+            )
+            return 0
+        if args.command == "remove-step5-fail-trigger":
+            remove_step5_failure_trigger(
+                admin_url,
+                platform_db=args.database,
+                expected_run_id=args.run_id,
+            )
             return 0
         raise E2EDbError(f"不支持的子命令：{args.command}")
     except TerminationSignalError as exc:

@@ -549,3 +549,95 @@ def test_b2_sigterm_during_migration_cleans_up_temp_database(
             proc.kill()
             proc.wait(timeout=5)
         _force_drop_test_db(platform_admin_url, db_name)
+
+
+def test_s2_conflict_tenant_db_and_platform_cascade_tenant_cleanup(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S2 回归：冲突库建/删与哨兵核验、cleanup 兜底清理冲突库与已登记租户库，且拒绝非 e2e_ 编码。"""
+    monkeypatch.setenv(e2e_db.TEST_PG_ADMIN_URL_ENV, platform_admin_url)
+
+    # 非 e2e_ 编码直接拒绝
+    with pytest.raises(e2e_db.E2EDbError, match="拒绝操作非 E2E 专属租户编码"):
+        e2e_db.validate_e2e_tenant_code("alpha")
+
+    run_id = f"s2-run-{uuid4().hex[:8]}"
+    other_run = f"s2-other-{uuid4().hex[:8]}"
+    conflict_code = f"e2e_cf_{uuid4().hex[:6]}"
+    conflict_db = f"tenant_{conflict_code}"
+
+    try:
+        out_create = io.StringIO()
+        assert (
+            e2e_db.main(
+                ["create-conflict-tenant-db", "--tenant-code", conflict_code, "--run-id", run_id],
+                stdout=out_create,
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+        created_info = json.loads(out_create.getvalue())
+        assert created_info == {"database": conflict_db, "tenant_code": conflict_code, "run_id": run_id}
+
+        # 无数据库 COMMENT 且 inspect 可检出
+        exists, comment = _db_exists_and_comment(platform_admin_url, conflict_db)
+        assert exists is True
+        assert comment is None
+
+        out_inspect = io.StringIO()
+        assert (
+            e2e_db.main(
+                ["inspect-tenant-db", "--tenant-code", conflict_code],
+                stdout=out_inspect,
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+        assert json.loads(out_inspect.getvalue()) == {"database": conflict_db, "exists": True, "comment": None}
+
+        # 错误 run_id 拒绝删除冲突库
+        err_wrong = io.StringIO()
+        assert (
+            e2e_db.main(
+                ["drop-conflict-tenant-db", "--tenant-code", conflict_code, "--run-id", other_run],
+                stdout=io.StringIO(),
+                stderr=err_wrong,
+            )
+            == 1
+        )
+        assert "拒绝删除冲突库" in err_wrong.getvalue()
+        assert _db_exists_and_comment(platform_admin_url, conflict_db)[0] is True
+
+        # assert-clean 必须检出残留冲突库
+        err_dirty = io.StringIO()
+        assert (
+            e2e_db.main(
+                ["assert-clean", "--prefix", "zghmvp_e2e_", "--run-id", run_id],
+                stdout=io.StringIO(),
+                stderr=err_dirty,
+            )
+            == 1
+        )
+        assert conflict_db in err_dirty.getvalue()
+
+        # cleanup --run-id 自动清除本轮冲突库
+        assert (
+            e2e_db.main(
+                ["cleanup", "--run-id", run_id, "--prefix", "zghmvp_e2e_"],
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+        assert _db_exists_and_comment(platform_admin_url, conflict_db)[0] is False
+        assert (
+            e2e_db.main(
+                ["assert-clean", "--prefix", "zghmvp_e2e_", "--run-id", run_id],
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+    finally:
+        _force_drop_test_db(platform_admin_url, conflict_db)

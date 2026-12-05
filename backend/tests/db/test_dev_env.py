@@ -31,12 +31,33 @@ from sqlalchemy import func, select
 from sqlalchemy.engine import URL, make_url
 
 import scripts.dev_env as dev_env
+from app.auth.permissions import PermissionScope, list_permission_codes
 from app.core.security import hash_password, validate_password_policy, verify_password
 from app.core.settings import AppEnv, Settings
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin, PlatformAdminStatus
-from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, PlatformAuditLog
+from app.db.platform.audit import AuditAction, AuditOutcome, PlatformAuditLog
+from app.db.platform.plans import (
+    DEFAULT_AI_MONTHLY_TOKEN_QUOTA,
+    DEFAULT_AI_REQUESTS_PER_USER_PER_MINUTE,
+    DEFAULT_MAX_CONCURRENT_TASKS,
+    DEFAULT_MAX_USERS,
+    DEFAULT_STORAGE_QUOTA_GB,
+    Plan,
+    PlanStatus,
+)
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
+from app.db.platform.tenants import (
+    ProvisioningStepStatus,
+    Tenant,
+    TenantLifecycleStatus,
+    TenantMembership,
+    TenantMembershipStatus,
+    TenantProvisioningStep,
+)
+from app.db.tenant.employees import Employee, EmployeeType
+from app.db.tenant.meta import TenantMeta
 from app.main import create_app
+from app.tenancy import get_tenant_schema_head, tenant_database_name, tenant_identity_marker
 
 _INITIAL_PWD_RE = re.compile(r"初始密码（仅显示一次，首次登录必须修改）：(\S+)")
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -271,15 +292,47 @@ def _make_test_worktree(tmp_path: Path, name: str) -> tuple[Path, Path]:
     return wt_dir, git_dir
 
 
+def _cleanup_registered_tenant_dbs_for_platform(raw_admin_url: str, platform_db_name: str) -> None:
+    """清理测试临时平台库中已登记且身份标记匹配的租户物理库，确保测试间零残留。"""
+    admin_dsn = _to_psycopg_dsn(raw_admin_url)
+    exists, _ = _read_database_comment(raw_admin_url, platform_db_name)
+    if not exists:
+        return
+
+    registered: list[tuple[str, str]] = []
+    platform_dsn = _to_psycopg_dsn(_db_url_for(raw_admin_url, platform_db_name))
+    with (
+        suppress(psycopg.Error),
+        psycopg.connect(platform_dsn, autocommit=True) as p_conn,
+        p_conn.cursor() as cur,
+    ):
+        cur.execute("SELECT to_regclass('public.tenants')")
+        row = cur.fetchone()
+        if row is not None and row[0] is not None:
+            cur.execute("SELECT id, database_name FROM public.tenants")
+            for raw_id, raw_db_name in cur.fetchall():
+                registered.append((str(raw_id), str(raw_db_name)))
+
+    if not registered:
+        return
+
+    with psycopg.connect(admin_dsn, autocommit=True) as conn, conn.cursor() as cur:
+        for raw_tid, t_db_name in registered:
+            t_exists, t_comment = _read_database_comment(raw_admin_url, t_db_name)
+            if t_exists and t_comment == f"zghmvp-tenant:{raw_tid}":
+                cur.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(t_db_name)))
+
+
 @contextmanager
 def _managed_temp_db_name(raw_admin_url: str) -> Generator[tuple[str, str]]:
-    """分配唯一测试临时库名（不预先建库），退出时彻底清理并断言在 pg_database 中残留为 0。"""
+    """分配唯一测试临时库名（不预先建库），退出时先清理其登记的已打标租户库再删平台库并断言残留为 0。"""
     db_name = f"test_dev_env_{uuid4().hex[:12]}"
     db_url = _db_url_for(raw_admin_url, db_name)
     admin_dsn = _to_psycopg_dsn(raw_admin_url)
     try:
         yield db_name, db_url
     finally:
+        _cleanup_registered_tenant_dbs_for_platform(raw_admin_url, db_name)
         with psycopg.connect(admin_dsn, autocommit=True) as conn:
             with conn.cursor() as cur:
                 cur.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(db_name)))
@@ -290,7 +343,7 @@ def _managed_temp_db_name(raw_admin_url: str) -> Generator[tuple[str, str]]:
 
 @contextmanager
 def _managed_temp_roles(raw_admin_url: str) -> Generator[tuple[str, str, str, str]]:
-    """创建一对临时分权角色（非超管 CREATEDB 管理角色 + 非超管 NOCREATEDB 普通应用角色），退出时清理并断言残留为 0。"""
+    """创建一对临时分权非超管 CREATEDB 角色（互不为对方库 owner），退出时清理并断言残留为 0。"""
     suffix = uuid4().hex[:10]
     admin_role = f"test_dev_adm_{suffix}"
     app_role = f"test_dev_app_{suffix}"
@@ -305,7 +358,7 @@ def _managed_temp_roles(raw_admin_url: str) -> Generator[tuple[str, str, str, st
             )
         )
         cur.execute(
-            sql.SQL("CREATE ROLE {} LOGIN NOCREATEDB NOSUPERUSER PASSWORD {}").format(
+            sql.SQL("CREATE ROLE {} LOGIN CREATEDB NOSUPERUSER PASSWORD {}").format(
                 sql.Identifier(app_role),
                 sql.Literal(app_pwd),
             )
@@ -392,10 +445,14 @@ def test_setup_first_run_creates_owned_db_migrates_seeds_and_allows_real_login(
         assert initial_pwd not in caplog.text
         validate_password_policy(initial_pwd, username="admin")
 
-        # 3. 核验数据库表、平台管理员身份与平台审计
-        async def _verify_db() -> None:
+        # 3. 核验数据库表、平台管理员、默认基础套餐 basic、双开发租户 alpha/beta、物理库与平台审计
+        expected_tenant_head = get_tenant_schema_head()
+        expected_tenant_perms = list(list_permission_codes(scope=PermissionScope.TENANT))
+
+        async def _verify_db() -> dict[str, tuple[str, str]]:
             engine = create_platform_engine(db_url)
             factory = create_platform_session_factory(engine)
+            tenant_db_info: dict[str, tuple[str, str]] = {}
             try:
                 async with factory() as session:
                     account = (
@@ -412,25 +469,96 @@ def test_setup_first_run_creates_owned_db_migrates_seeds_and_allows_real_login(
                     assert admin is not None
                     assert admin.status is PlatformAdminStatus.ENABLED
 
+                    basic_plan = (await session.execute(select(Plan).where(Plan.code == "basic"))).scalar_one()
+                    assert basic_plan.name == "基础套餐"
+                    assert basic_plan.status is PlanStatus.ENABLED
+                    assert basic_plan.permission_codes == expected_tenant_perms
+                    assert basic_plan.max_users == DEFAULT_MAX_USERS
+                    assert basic_plan.storage_quota_gb == DEFAULT_STORAGE_QUOTA_GB
+                    assert basic_plan.max_concurrent_tasks == DEFAULT_MAX_CONCURRENT_TASKS
+                    assert basic_plan.ai_monthly_token_quota == DEFAULT_AI_MONTHLY_TOKEN_QUOTA
+                    assert basic_plan.ai_requests_per_user_per_minute == DEFAULT_AI_REQUESTS_PER_USER_PER_MINUTE
+
+                    tenants = list((await session.execute(select(Tenant).order_by(Tenant.code.asc()))).scalars().all())
+                    assert [t.code for t in tenants] == ["alpha", "beta"]
+                    for tenant in tenants:
+                        assert tenant.plan_id == basic_plan.id
+                        assert tenant.lifecycle_status is TenantLifecycleStatus.READY
+                        assert tenant.schema_revision == expected_tenant_head
+                        assert tenant.database_name == tenant_database_name(tenant.code)
+                        assert tenant.initial_admin_account_id == account.id
+                        assert tenant.ready_at is not None
+
+                        steps = list(
+                            (
+                                await session.execute(
+                                    select(TenantProvisioningStep)
+                                    .where(TenantProvisioningStep.tenant_id == tenant.id)
+                                    .order_by(TenantProvisioningStep.step_number.asc())
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        assert len(steps) == 6
+                        assert all(step.status is ProvisioningStepStatus.SUCCEEDED for step in steps)
+
+                        membership = (
+                            await session.execute(
+                                select(TenantMembership).where(
+                                    TenantMembership.account_id == account.id,
+                                    TenantMembership.tenant_id == tenant.id,
+                                )
+                            )
+                        ).scalar_one()
+                        assert membership.status is TenantMembershipStatus.ACTIVE
+                        tenant_db_info[tenant.code] = (str(tenant.id), tenant.database_name)
+
                     audits = (await session.execute(select(PlatformAuditLog))).scalars().all()
-                    assert len(audits) == 1
-                    audit = audits[0]
-                    assert audit.actor_type is AuditActorType.CLI
-                    assert audit.action == AuditAction.PLATFORM_ADMIN_CREATED.value
-                    assert audit.outcome is AuditOutcome.ALLOWED
-                    serialized = json.dumps(
-                        {
-                            "actor_description": audit.actor_description,
-                            "detail": audit.detail,
-                            "reason": audit.reason,
-                        },
-                        ensure_ascii=False,
-                    )
-                    assert initial_pwd not in serialized
+                    audit_actions = {a.action for a in audits}
+                    assert AuditAction.PLATFORM_ADMIN_CREATED.value in audit_actions
+                    assert AuditAction.PLAN_CREATED.value in audit_actions
+                    assert AuditAction.TENANT_PROVISIONING_REQUESTED.value in audit_actions
+                    assert AuditAction.TENANT_PROVISIONING_STEP_SUCCEEDED.value in audit_actions
+                    assert AuditAction.TENANT_PROVISIONED.value in audit_actions
+                    for audit in audits:
+                        assert audit.outcome is AuditOutcome.ALLOWED
+                        serialized = json.dumps(
+                            {
+                                "actor_description": audit.actor_description,
+                                "detail": audit.detail,
+                                "reason": audit.reason,
+                            },
+                            ensure_ascii=False,
+                        )
+                        assert initial_pwd not in serialized
             finally:
                 await engine.dispose()
+            return tenant_db_info
 
-        asyncio.run(_verify_db())
+        tenant_db_info = asyncio.run(_verify_db())
+        for code_key, (raw_tid, t_db_name) in tenant_db_info.items():
+            t_exists, t_comment = _read_database_comment(platform_admin_url, t_db_name)
+            assert t_exists is True
+            assert t_comment == f"zghmvp-tenant:{raw_tid}"
+            t_url = _db_url_for(platform_admin_url, t_db_name)
+
+            async def _verify_tenant_db(target_t_url: str, expected_code: str, expected_tid: str) -> None:
+                t_engine = create_platform_engine(target_t_url)
+                t_factory = create_platform_session_factory(t_engine)
+                try:
+                    async with t_factory() as t_sess:
+                        meta = await t_sess.get(TenantMeta, 1)
+                        assert meta is not None
+                        assert str(meta.tenant_id) == expected_tid
+                        assert meta.tenant_code == expected_code
+                        emps = list((await t_sess.execute(select(Employee))).scalars().all())
+                        emp_types = sorted(e.employee_type for e in emps)
+                        assert emp_types == [EmployeeType.MEMBER.value, EmployeeType.SYSTEM.value]
+                finally:
+                    await t_engine.dispose()
+
+            asyncio.run(_verify_tenant_db(t_url, code_key, raw_tid))
 
         # 4. 用打印的一次性密码走真实后端登录接口验证可登录并要求首次改密
         app_settings = Settings(
@@ -485,11 +613,11 @@ def test_setup_repeat_preserves_changed_password_and_case_insensitive_seed_idemp
         assert m1 is not None
         initial_pwd = m1.group(1)
 
-        # 模拟开发者已修改密码并清除首次改密标记
+        # 记录首次 setup 后的审计总数、套餐编号与双租户编号，并模拟开发者已修改密码
         changed_pwd = f"Changed#{secrets.token_urlsafe(12)}9!"
         changed_hash = hash_password(changed_pwd)
 
-        async def _change_password() -> None:
+        async def _snapshot_and_change_password() -> tuple[int, str, dict[str, str]]:
             engine = create_platform_engine(db_url)
             factory = create_platform_session_factory(engine)
             try:
@@ -500,12 +628,20 @@ def test_setup_repeat_preserves_changed_password_and_case_insensitive_seed_idemp
                     account.password_hash = changed_hash
                     account.password_change_required = False
                     await session.commit()
+
+                    audit_count_before = int(
+                        (await session.execute(select(func.count(PlatformAuditLog.id)))).scalar_one()
+                    )
+                    basic_plan = (await session.execute(select(Plan).where(Plan.code == "basic"))).scalar_one()
+                    tenants = list((await session.execute(select(Tenant).order_by(Tenant.code.asc()))).scalars().all())
+                    return audit_count_before, str(basic_plan.id), {t.code: str(t.id) for t in tenants}
             finally:
                 await engine.dispose()
 
-        asyncio.run(_change_password())
+        audit_count_before, plan_id_before, tenant_ids_before = asyncio.run(_snapshot_and_change_password())
+        assert sorted(tenant_ids_before) == ["alpha", "beta"]
 
-        # 再次执行 setup（使用默认账号 admin，保留已改密码）
+        # 再次执行 setup（使用默认账号 admin，保留已改密码，跳过已存在的 basic 套餐与 alpha/beta 租户）
         out_2, err_2 = io.StringIO(), io.StringIO()
         code_2 = dev_env.main(
             ["setup"],
@@ -521,6 +657,8 @@ def test_setup_repeat_preserves_changed_password_and_case_insensitive_seed_idemp
         assert err_2.getvalue() == ""
         assert "用户名：admin" in out_2.getvalue()
         assert "保留原账号与当前密码" in out_2.getvalue()
+        assert "默认基础套餐已存在，已跳过" in out_2.getvalue()
+        assert "开发租户已存在，已跳过" in out_2.getvalue()
         assert _INITIAL_PWD_RE.search(out_2.getvalue()) is None
 
         # 直接验证 seed_first_platform_admin 对大小写不同的用户名 "ADMIN" 同样幂等保留
@@ -540,7 +678,7 @@ def test_setup_repeat_preserves_changed_password_and_case_insensitive_seed_idemp
         assert seed_upper.username == "admin"
         assert seed_upper.initial_password is None
 
-        # 验证数据库密码哈希未被覆盖，且仅存在 1 个管理员与 1 条创建审计
+        # 验证数据库密码哈希未被覆盖，且套餐、租户与审计数均无任何重复新增
         async def _verify_preserved() -> None:
             engine = create_platform_engine(db_url)
             factory = create_platform_session_factory(engine)
@@ -556,8 +694,17 @@ def test_setup_repeat_preserves_changed_password_and_case_insensitive_seed_idemp
                     assert verify_password(changed_pwd, account.password_hash) is True
                     assert verify_password(initial_pwd, account.password_hash) is False
 
-                    audit_count = (await session.execute(select(func.count(PlatformAuditLog.id)))).scalar_one()
-                    assert audit_count == 1
+                    plans = list((await session.execute(select(Plan))).scalars().all())
+                    assert len(plans) == 1
+                    assert str(plans[0].id) == plan_id_before
+
+                    tenants = list((await session.execute(select(Tenant).order_by(Tenant.code.asc()))).scalars().all())
+                    assert {t.code: str(t.id) for t in tenants} == tenant_ids_before
+
+                    audit_count_after = int(
+                        (await session.execute(select(func.count(PlatformAuditLog.id)))).scalar_one()
+                    )
+                    assert audit_count_after == audit_count_before
             finally:
                 await engine.dispose()
 
@@ -652,6 +799,189 @@ def test_reset_with_matching_worktree_marker_drops_recreates_and_reseeds(
                 await engine.dispose()
 
         asyncio.run(_verify_reseeded())
+
+
+def test_reset_two_phase_aborts_on_tenant_marker_mismatch_and_protects_unregistered_dbs(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """两阶段安全重置硬验收：任一登记租户库标记不符时一个库也不删（平台库与已过检租户库均完好），且绝不删未登记库。"""
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-two-phase")
+    explicit_admin = _explicit_pg_url(platform_admin_url)
+    unregistered_db = f"test_dev_unreg_{uuid4().hex[:10]}"
+
+    with _managed_temp_db_name(explicit_admin) as (_db_name, db_url):
+        env = _base_dev_env(explicit_admin, db_url)
+        out_setup, err_setup = io.StringIO(), io.StringIO()
+        assert (
+            dev_env.main(
+                ["setup"],
+                env=env,
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_dir,
+                worktree_git_dir=git_dir,
+                stdout=out_setup,
+                stderr=err_setup,
+            )
+            == 0
+        ), err_setup.getvalue()
+
+        # 读取 alpha / beta 租户编号与库名，并向三库写入哨兵表 + 创建一个未登记在平台库的外部库
+        async def _load_tenants() -> dict[str, tuple[str, str]]:
+            engine = create_platform_engine(db_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as session:
+                    rows = list((await session.execute(select(Tenant).order_by(Tenant.code.asc()))).scalars().all())
+                    return {row.code: (str(row.id), row.database_name) for row in rows}
+            finally:
+                await engine.dispose()
+
+        tenants_before = asyncio.run(_load_tenants())
+        alpha_tid, alpha_db = tenants_before["alpha"]
+        beta_tid, beta_db = tenants_before["beta"]
+        alpha_url = _db_url_for(explicit_admin, alpha_db)
+        beta_url = _db_url_for(explicit_admin, beta_db)
+        unreg_url = _db_url_for(explicit_admin, unregistered_db)
+
+        try:
+            with psycopg.connect(_to_psycopg_dsn(explicit_admin), autocommit=True) as conn, conn.cursor() as cur:
+                cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(unregistered_db)))
+
+            for target_url, label in (
+                (db_url, "platform-intact"),
+                (alpha_url, "alpha-intact"),
+                (beta_url, "beta-intact"),
+                (unreg_url, "unreg-intact"),
+            ):
+                with psycopg.connect(_to_psycopg_dsn(target_url), autocommit=True) as conn, conn.cursor() as cur:
+                    cur.execute("CREATE TABLE _two_phase_sentinel (tag TEXT NOT NULL)")
+                    cur.execute("INSERT INTO _two_phase_sentinel VALUES (%s)", (label,))
+
+            # 1. 篡改排在第 2 个的 beta 租户库身份标记（此时平台库与第 1 个 alpha 租户库标记均完全合法）
+            #    两阶段重置必须在阶段 1 中止，平台库、alpha、beta 与外部库均不得被删除！
+            for bad_beta_comment in (tenant_identity_marker(uuid4()), None, "other-marker"):
+                with psycopg.connect(_to_psycopg_dsn(explicit_admin), autocommit=True) as conn, conn.cursor() as cur:
+                    if bad_beta_comment is None:
+                        cur.execute(sql.SQL("COMMENT ON DATABASE {} IS NULL").format(sql.Identifier(beta_db)))
+                    else:
+                        cur.execute(
+                            sql.SQL("COMMENT ON DATABASE {} IS {}").format(
+                                sql.Identifier(beta_db),
+                                sql.Literal(bad_beta_comment),
+                            )
+                        )
+
+                out_fail, err_fail = io.StringIO(), io.StringIO()
+                code_fail = dev_env.main(
+                    ["reset"],
+                    env=env,
+                    app_env_files=None,
+                    local_env_files=None,
+                    worktree_path=wt_dir,
+                    worktree_git_dir=git_dir,
+                    stdout=out_fail,
+                    stderr=err_fail,
+                )
+                assert code_fail != 0
+                assert out_fail.getvalue() == ""
+                assert "身份标记不符" in err_fail.getvalue()
+                assert "未删除任何平台库或租户库" in err_fail.getvalue()
+
+                # 严格断言：平台库、第 1 个已过检租户库 alpha、第 2 个租户库 beta 与未登记外部库全部完好无损！
+                for check_url, expected_tag in (
+                    (db_url, "platform-intact"),
+                    (alpha_url, "alpha-intact"),
+                    (beta_url, "beta-intact"),
+                    (unreg_url, "unreg-intact"),
+                ):
+                    with psycopg.connect(_to_psycopg_dsn(check_url), autocommit=True) as conn, conn.cursor() as cur:
+                        cur.execute("SELECT tag FROM _two_phase_sentinel")
+                        assert cur.fetchall() == [(expected_tag,)]
+
+            # 2. 恢复 beta 标记并篡改第 1 个 alpha 租户库标记 -> 同样一个库都不删
+            with psycopg.connect(_to_psycopg_dsn(explicit_admin), autocommit=True) as conn, conn.cursor() as cur:
+                cur.execute(
+                    sql.SQL("COMMENT ON DATABASE {} IS {}").format(
+                        sql.Identifier(beta_db),
+                        sql.Literal(f"zghmvp-tenant:{beta_tid}"),
+                    )
+                )
+                cur.execute(
+                    sql.SQL("COMMENT ON DATABASE {} IS {}").format(
+                        sql.Identifier(alpha_db),
+                        sql.Literal(tenant_identity_marker(uuid4())),
+                    )
+                )
+
+            out_fail_a, err_fail_a = io.StringIO(), io.StringIO()
+            assert (
+                dev_env.main(
+                    ["reset"],
+                    env=env,
+                    app_env_files=None,
+                    local_env_files=None,
+                    worktree_path=wt_dir,
+                    worktree_git_dir=git_dir,
+                    stdout=out_fail_a,
+                    stderr=err_fail_a,
+                )
+                != 0
+            )
+            assert "身份标记不符" in err_fail_a.getvalue()
+            for check_url, expected_tag in (
+                (db_url, "platform-intact"),
+                (alpha_url, "alpha-intact"),
+                (beta_url, "beta-intact"),
+                (unreg_url, "unreg-intact"),
+            ):
+                with psycopg.connect(_to_psycopg_dsn(check_url), autocommit=True) as conn, conn.cursor() as cur:
+                    cur.execute("SELECT tag FROM _two_phase_sentinel")
+                    assert cur.fetchall() == [(expected_tag,)]
+
+            # 3. 恢复 alpha 正确标记后再次 reset -> 全部通过，删除旧平台库与旧租户库并重建，且未登记外部库仍完好
+            with psycopg.connect(_to_psycopg_dsn(explicit_admin), autocommit=True) as conn, conn.cursor() as cur:
+                cur.execute(
+                    sql.SQL("COMMENT ON DATABASE {} IS {}").format(
+                        sql.Identifier(alpha_db),
+                        sql.Literal(f"zghmvp-tenant:{alpha_tid}"),
+                    )
+                )
+
+            out_ok, err_ok = io.StringIO(), io.StringIO()
+            code_ok = dev_env.main(
+                ["reset"],
+                env=env,
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_dir,
+                worktree_git_dir=git_dir,
+                stdout=out_ok,
+                stderr=err_ok,
+            )
+            assert code_ok == 0, err_ok.getvalue()
+            assert "已核对租户库身份标记并删除 2 个已登记租户库" in out_ok.getvalue()
+
+            tenants_after = asyncio.run(_load_tenants())
+            assert tenants_after["alpha"][0] != alpha_tid
+            assert tenants_after["beta"][0] != beta_tid
+
+            # 旧哨兵表已随重建消失
+            for rebuilt_url in (db_url, alpha_url, beta_url):
+                with psycopg.connect(_to_psycopg_dsn(rebuilt_url), autocommit=True) as conn, conn.cursor() as cur:
+                    cur.execute("SELECT to_regclass('public._two_phase_sentinel')")
+                    assert cur.fetchone() == (None,)
+
+            # 未登记在平台库中的外部库必须完好无损
+            with psycopg.connect(_to_psycopg_dsn(unreg_url), autocommit=True) as conn, conn.cursor() as cur:
+                cur.execute("SELECT tag FROM _two_phase_sentinel")
+                assert cur.fetchall() == [("unreg-intact",)]
+        finally:
+            with psycopg.connect(_to_psycopg_dsn(explicit_admin), autocommit=True) as conn, conn.cursor() as cur:
+                cur.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(unregistered_db)))
+                cur.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(alpha_db)))
+                cur.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(beta_db)))
 
 
 def test_reset_and_setup_refuse_foreign_unmarked_recreated_same_path_and_copied_comment_dbs(
@@ -1187,7 +1517,8 @@ def test_concurrent_reset_and_foreign_setup_serialized_by_pg_advisory_lock(
                 assert t1.is_alive()
                 assert t2.is_alive()
 
-                # 在持锁状态下模拟外来 worktree wt_b 取代同名库并写入哨兵数据
+                # 在持锁状态下模拟外来 worktree wt_b 取代同名库并写入哨兵数据（先清理旧平台库登记的租户库避免残留）
+                _cleanup_registered_tenant_dbs_for_platform(explicit_admin, db_name)
                 wt_b_identity = dev_env.resolve_worktree_identity(wt_b, worktree_git_dir=git_b)
                 wt_b_marker = dev_env.build_worktree_marker(wt_b_identity, database=db_name)
                 with holder.cursor() as cur:
@@ -1981,7 +2312,8 @@ def test_static_guard_no_hardcoded_secrets_no_fstring_ddl_and_strict_env_whiteli
             for kw in ddl_keywords:
                 assert kw not in literal_text, f"禁止使用 f-string 拼接 DDL：{kw}"
 
-    # 3. 种子必须调用 T3 服务层 create_platform_admin，不得直接构造 PlatformAccount/PlatformAdmin 实例写入
+    # 3. 种子必须调用服务层（create_platform_admin / create_plan / create_tenant_by_platform_admin），
+    #    不得直接构造 ORM 模型实例绕过服务层写表
     called_names: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
@@ -1990,8 +2322,18 @@ def test_static_guard_no_hardcoded_secrets_no_fstring_ddl_and_strict_env_whiteli
             elif isinstance(node.func, ast.Attribute):
                 called_names.add(node.func.attr)
     assert "create_platform_admin" in called_names
-    assert "PlatformAccount" not in called_names
-    assert "PlatformAdmin" not in called_names
+    assert "create_plan" in called_names
+    assert "create_tenant_by_platform_admin" in called_names
+    assert "drain_queued_tasks_once" in called_names
+    for forbidden_orm in (
+        "PlatformAccount",
+        "PlatformAdmin",
+        "Plan",
+        "Tenant",
+        "TenantProvisioningStep",
+        "TenantMembership",
+    ):
+        assert forbidden_orm not in called_names, f"禁止绕过服务层直接构造 ORM 模型 {forbidden_orm}"
 
     # 4. 严格核对允许环境变量白名单仅含 3 项，且绝对不含 DEV_SEED_ADMIN_*
     assert set(dev_env._ALLOWED_ENV_KEYS) == {"APP_ENV", "PLATFORM_DATABASE_URL", "DEV_POSTGRES_ADMIN_URL"}

@@ -3,13 +3,14 @@ import { randomBytes } from 'node:crypto'
 import { createWriteStream, mkdirSync, readFileSync, type WriteStream } from 'node:fs'
 import { createServer } from 'node:net'
 import { dirname, resolve } from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath } from 'node:url'
 
 const SUPPORT_DIR = dirname(fileURLToPath(import.meta.url))
 const FRONTEND_DIR = resolve(SUPPORT_DIR, '..', '..')
 const REPO_ROOT = resolve(FRONTEND_DIR, '..')
 const BACKEND_DIR = resolve(REPO_ROOT, 'backend')
-const LOGS_DIR = resolve(FRONTEND_DIR, 'test-results', 'e2e-logs')
+const LOGS_DIR = resolve(FRONTEND_DIR, 'e2e-diagnostics', 'logs')
 
 const TEST_PG_ADMIN_URL_ENV = 'TEST_POSTGRES_ADMIN_URL'
 const E2E_RUN_ID_ENV = 'E2E_RUN_ID'
@@ -48,9 +49,23 @@ export interface ResetPlatformAdminPasswordCliResult {
   temporaryPassword: string
 }
 
+export interface TenantDatabaseInspection {
+  database: string
+  exists: boolean
+  comment: string | null
+}
+
+export interface PlatformAccountInspection {
+  exists: boolean
+  accountId: string | null
+  status: string | null
+}
+
 export interface StartFullstackEnvOptions {
   dbPrefix?: string
   runId?: string
+  /** 是否同时拉起真实 Procrastinate worker 进程（S2 及后续异步任务场景启用）。 */
+  startWorker?: boolean
   /** 仅用于中断清理韧性测试：在停止子进程组后、执行删库前挂起钩子。 */
   beforeDropDatabase?: () => Promise<void>
 }
@@ -62,11 +77,19 @@ export interface FullstackEnv {
   readonly runId: string
   readonly backendPid: number
   readonly frontendPid: number
+  readonly workerPid: number | null
   readonly backendLogPath: string
   readonly frontendLogPath: string
+  readonly workerLogPath: string | null
   readonly harnessLogPath: string
   createPlatformAdmin: (input: CreatePlatformAdminInput) => Promise<CreatedPlatformAdminCliResult>
   resetPlatformAdminPassword: (input: ResetPlatformAdminPasswordInput) => Promise<ResetPlatformAdminPasswordCliResult>
+  createConflictTenantDatabase: (tenantCode: string) => Promise<{ database: string }>
+  dropConflictTenantDatabase: (tenantCode: string) => Promise<void>
+  inspectTenantDatabase: (tenantCode: string) => Promise<TenantDatabaseInspection>
+  inspectPlatformAccount: (username: string) => Promise<PlatformAccountInspection>
+  installStep5FailureTrigger: (tenantCode: string) => Promise<void>
+  removeStep5FailureTrigger: () => Promise<void>
   stop: () => Promise<void>
 }
 
@@ -354,13 +377,91 @@ async function waitForHealthEndpoint(params: {
   throw new Error(`${params.label}启动超时（${String(params.timeoutMs)}ms），最后状态：${lastError}\n${tail}`)
 }
 
+async function waitForWorkerHealth(params: {
+  child: ChildProcess
+  env: NodeJS.ProcessEnv
+  logPath: string
+  timeoutMs: number
+}): Promise<void> {
+  const deadline = Date.now() + params.timeoutMs
+  let lastError = '尚未检测到活跃 worker 心跳'
+
+  while (Date.now() < deadline) {
+    if (params.child.exitCode !== null || params.child.signalCode !== null) {
+      const tail = readLogTail(params.logPath)
+      throw new Error(
+        `真实 Procrastinate worker 在就绪前异常退出（exitCode=${String(params.child.exitCode)}，signal=${String(params.child.signalCode)}）\n${tail}`,
+      )
+    }
+
+    const probe = await runCommand(
+      'uv',
+      ['run', '--directory', BACKEND_DIR, 'python', '-m', 'app.tasks.worker', 'healthcheck'],
+      { cwd: REPO_ROOT, env: params.env },
+    )
+    if (probe.exitCode === 0) {
+      return
+    }
+    lastError = redactSensitiveText(probe.stderr.trim() || probe.stdout.trim() || `exit=${String(probe.exitCode)}`)
+
+    await new Promise<void>((resolveDelay) => {
+      setTimeout(resolveDelay, HEALTH_POLL_INTERVAL_MS)
+    })
+  }
+
+  const tail = readLogTail(params.logPath)
+  throw new Error(
+    `真实 Procrastinate worker 启动超时（${String(params.timeoutMs)}ms），最后状态：${lastError}\n${tail}`,
+  )
+}
+
 function attachProcessLogs(child: ChildProcess, stream: WriteStream): void {
-  child.stdout?.on('data', (chunk: Buffer) => {
-    stream.write(redactSensitiveText(chunk.toString('utf8')))
-  })
-  child.stderr?.on('data', (chunk: Buffer) => {
-    stream.write(redactSensitiveText(chunk.toString('utf8')))
-  })
+  const pipeRedactedLines = (readable: NodeJS.ReadableStream | null): void => {
+    if (readable === null) {
+      return
+    }
+    const decoder = new StringDecoder('utf8')
+    let pending = ''
+    const emitLine = (line: string): void => {
+      if (!stream.writableEnded) {
+        stream.write(redactSensitiveText(line))
+      }
+    }
+    readable.on('data', (chunk: Buffer) => {
+      pending += decoder.write(chunk)
+      let newlineIndex = pending.indexOf('\n')
+      while (newlineIndex >= 0) {
+        emitLine(pending.slice(0, newlineIndex + 1))
+        pending = pending.slice(newlineIndex + 1)
+        newlineIndex = pending.indexOf('\n')
+      }
+    })
+    readable.once('end', () => {
+      pending += decoder.end()
+      if (pending.length > 0) {
+        emitLine(pending)
+        pending = ''
+      }
+    })
+  }
+  pipeRedactedLines(child.stdout)
+  pipeRedactedLines(child.stderr)
+}
+
+function parseLastJsonLine(stdout: string, label: string): Record<string, unknown> {
+  const lines = stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+  const lastLine = lines.at(-1)
+  if (!lastLine) {
+    throw new Error(`${label}未输出预期 JSON`)
+  }
+  const parsed: unknown = JSON.parse(lastLine)
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`${label}输出的 JSON 结构不符合预期`)
+  }
+  return parsed as Record<string, unknown>
 }
 
 function matchSingleLine(output: string, pattern: RegExp, label: string): string {
@@ -381,8 +482,10 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
 
   mkdirSync(LOGS_DIR, { recursive: true })
   const logTag = `${runId}-${randomBytes(3).toString('hex')}`
+  const startWorker = options?.startWorker === true
   const backendLogPath = resolve(LOGS_DIR, `backend-${logTag}.log`)
   const frontendLogPath = resolve(LOGS_DIR, `frontend-${logTag}.log`)
+  const workerLogPath = startWorker ? resolve(LOGS_DIR, `worker-${logTag}.log`) : null
   const harnessLogPath = resolve(LOGS_DIR, `harness-${logTag}.log`)
   const harnessLogStream = createWriteStream(harnessLogPath, { flags: 'a' })
 
@@ -399,8 +502,10 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
 
   let createDbPgid: number | null = null
   let backendPgid: number | null = null
+  let workerPgid: number | null = null
   let frontendPgid: number | null = null
   let backendLogStream: WriteStream | null = null
+  let workerLogStream: WriteStream | null = null
   let frontendLogStream: WriteStream | null = null
   let stopPromise: Promise<void> | null = null
   let databaseDropped = false
@@ -432,8 +537,29 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       const detail = redactSensitiveText(dropResult.stderr.trim() || dropResult.stdout.trim())
       throw new Error(`删除 E2E 临时测试库 ${databaseName} 失败（exit=${String(dropResult.exitCode)}）：${detail}`)
     }
+    const cleanupResult = await runCommand(
+      'uv',
+      [
+        'run',
+        '--directory',
+        BACKEND_DIR,
+        'python',
+        '-m',
+        'scripts.e2e_db',
+        'cleanup',
+        '--run-id',
+        runId,
+        '--prefix',
+        'zghmvp_e2e_',
+      ],
+      { cwd: REPO_ROOT, env: dbEnv },
+    )
+    if (cleanupResult.exitCode !== 0) {
+      const detail = redactSensitiveText(cleanupResult.stderr.trim() || cleanupResult.stdout.trim())
+      throw new Error(`兜底清理本轮 E2E 冲突/临时库失败（exit=${String(cleanupResult.exitCode)}）：${detail}`)
+    }
     databaseDropped = true
-    writeHarnessLog(`已完成临时库删除：database=${databaseName} run_id=${runId}`)
+    writeHarnessLog(`已完成临时库与关联租户库清理：database=${databaseName} run_id=${runId}`)
   }
 
   const emergencySyncCleanup = (): void => {
@@ -444,8 +570,9 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
     try {
       // B2-a：先向建库子进程组发 SIGTERM 等待其走完 CREATE+COMMENT 安全清理边界，超时再升级 SIGKILL
       stopProcessGroupSync(createDbPgid, PROCESS_STOP_TIMEOUT_MS)
-      // B2-b：按负进程组 ID（-pgid）终止并确认 uvicorn/Vite 全部子孙进程退出
+      // B2-b：按负进程组 ID（-pgid）终止并确认 Vite/worker/uvicorn 全部子孙进程退出
       stopProcessGroupSync(frontendPgid, 1_500)
+      stopProcessGroupSync(workerPgid, 1_500)
       stopProcessGroupSync(backendPgid, 1_500)
       if (!databaseDropped) {
         const dropRes = spawnSync(
@@ -532,6 +659,11 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         errors.push(error instanceof Error ? error : new Error(String(error)))
       }
       try {
+        await stopProcessGroup(workerPgid, PROCESS_STOP_TIMEOUT_MS)
+      } catch (error) {
+        errors.push(error instanceof Error ? error : new Error(String(error)))
+      }
+      try {
         await stopProcessGroup(backendPgid, PROCESS_STOP_TIMEOUT_MS)
       } catch (error) {
         errors.push(error instanceof Error ? error : new Error(String(error)))
@@ -550,6 +682,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       if (
         !isProcessGroupAlive(createDbPgid) &&
         !isProcessGroupAlive(frontendPgid) &&
+        !isProcessGroupAlive(workerPgid) &&
         !isProcessGroupAlive(backendPgid) &&
         databaseDropped
       ) {
@@ -557,6 +690,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       }
 
       frontendLogStream?.end()
+      workerLogStream?.end()
       backendLogStream?.end()
       harnessLogStream.end()
 
@@ -658,6 +792,27 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       timeoutMs: SERVER_STARTUP_TIMEOUT_MS,
     })
 
+    if (startWorker && workerLogPath !== null) {
+      writeHarnessLog('启动真实 Procrastinate worker 进程')
+      workerLogStream = createWriteStream(workerLogPath, { flags: 'a' })
+      const workerProcess = spawn('uv', ['run', '--directory', BACKEND_DIR, 'python', '-m', 'app.tasks.worker'], {
+        cwd: REPO_ROOT,
+        env: backendEnv,
+        detached: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      workerPgid = workerProcess.pid ?? null
+      attachProcessLogs(workerProcess, workerLogStream)
+
+      await waitForWorkerHealth({
+        child: workerProcess,
+        env: backendEnv,
+        logPath: workerLogPath,
+        timeoutMs: SERVER_STARTUP_TIMEOUT_MS,
+      })
+      writeHarnessLog(`真实 Procrastinate worker 已就绪：workerPgid=${String(workerPgid)}`)
+    }
+
     writeHarnessLog(`启动前端 Vite 同源代理服务：${baseURL} -> ${backendURL}`)
     frontendLogStream = createWriteStream(frontendLogPath, { flags: 'a' })
     const frontendProcess = spawn(
@@ -684,13 +839,15 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       timeoutMs: SERVER_STARTUP_TIMEOUT_MS,
     })
 
-    if (backendPgid === null || frontendPgid === null) {
-      throw new Error('未能获取后端或前端子进程组 PGID')
+    if (backendPgid === null || frontendPgid === null || (startWorker && workerPgid === null)) {
+      throw new Error('未能获取后端、worker 或前端子进程组 PGID')
     }
     const resolvedBackendPgid = backendPgid
     const resolvedFrontendPgid = frontendPgid
+    const resolvedWorkerPgid = workerPgid
     writeHarnessLog(
-      `全栈 E2E 环境就绪：baseURL=${baseURL} backendPgid=${String(resolvedBackendPgid)} frontendPgid=${String(resolvedFrontendPgid)}`,
+      `全栈 E2E 环境就绪：baseURL=${baseURL} backendPgid=${String(resolvedBackendPgid)} ` +
+        `workerPgid=${String(resolvedWorkerPgid)} frontendPgid=${String(resolvedFrontendPgid)}`,
     )
 
     return {
@@ -700,8 +857,10 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       runId,
       backendPid: resolvedBackendPgid,
       frontendPid: resolvedFrontendPgid,
+      workerPid: resolvedWorkerPgid,
       backendLogPath,
       frontendLogPath,
+      workerLogPath,
       harnessLogPath,
       async createPlatformAdmin(input) {
         const result = await runCommand(
@@ -778,6 +937,169 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
           email,
           revokedSessionCount: Number.parseInt(revokedRaw, 10),
           temporaryPassword,
+        }
+      },
+      async createConflictTenantDatabase(tenantCode) {
+        const result = await runCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'create-conflict-tenant-db',
+            '--tenant-code',
+            tenantCode,
+            '--run-id',
+            runId,
+          ],
+          { cwd: REPO_ROOT, env: dbEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`预置冲突租户库失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+        const parsed = parseLastJsonLine(result.stdout, 'create-conflict-tenant-db')
+        if (typeof parsed.database !== 'string') {
+          throw new Error('create-conflict-tenant-db 未返回 database 字段')
+        }
+        return { database: parsed.database }
+      },
+      async dropConflictTenantDatabase(tenantCode) {
+        const result = await runCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'drop-conflict-tenant-db',
+            '--tenant-code',
+            tenantCode,
+            '--run-id',
+            runId,
+          ],
+          { cwd: REPO_ROOT, env: dbEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`删除冲突租户库失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+      },
+      async inspectTenantDatabase(tenantCode) {
+        const result = await runCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'inspect-tenant-db',
+            '--tenant-code',
+            tenantCode,
+          ],
+          { cwd: REPO_ROOT, env: dbEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`直连核验租户物理库失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+        const parsed = parseLastJsonLine(result.stdout, 'inspect-tenant-db')
+        if (typeof parsed.database !== 'string' || typeof parsed.exists !== 'boolean') {
+          throw new Error('inspect-tenant-db 返回结构不符合预期')
+        }
+        return {
+          database: parsed.database,
+          exists: parsed.exists,
+          comment: typeof parsed.comment === 'string' ? parsed.comment : null,
+        }
+      },
+      async inspectPlatformAccount(username) {
+        const result = await runCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'inspect-platform-account',
+            '--database',
+            databaseName,
+            '--run-id',
+            runId,
+            '--username',
+            username,
+          ],
+          { cwd: REPO_ROOT, env: dbEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`直连核验平台账号失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+        const parsed = parseLastJsonLine(result.stdout, 'inspect-platform-account')
+        if (typeof parsed.exists !== 'boolean') {
+          throw new Error('inspect-platform-account 返回结构不符合预期')
+        }
+        return {
+          exists: parsed.exists,
+          accountId: typeof parsed.account_id === 'string' ? parsed.account_id : null,
+          status: typeof parsed.status === 'string' ? parsed.status : null,
+        }
+      },
+      async installStep5FailureTrigger(tenantCode) {
+        const result = await runCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'install-step5-fail-trigger',
+            '--database',
+            databaseName,
+            '--run-id',
+            runId,
+            '--tenant-code',
+            tenantCode,
+          ],
+          { cwd: REPO_ROOT, env: dbEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`安装第 5 步测试触发器失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+      },
+      async removeStep5FailureTrigger() {
+        const result = await runCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'remove-step5-fail-trigger',
+            '--database',
+            databaseName,
+            '--run-id',
+            runId,
+          ],
+          { cwd: REPO_ROOT, env: dbEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`移除第 5 步测试触发器失败（exit=${String(result.exitCode)}）：${detail}`)
         }
       },
       stop,
