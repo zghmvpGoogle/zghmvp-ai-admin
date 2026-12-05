@@ -1,16 +1,24 @@
-"""服务端会话撤销底座：供服务器命令、平台管理与改密流程共用。
+"""服务端会话撤销与版本递增唯一底座：供会话路由、服务器命令、平台管理与改密流程共用。
+
+所有会话撤销（status -> revoked）与会话版本递增（session_version + 1）均经由本模块统一入口执行，
+并在同一平台库事务内发出 pg_notify('session_changed', ...)（PostgreSQL 原生保证仅在事务提交后投递）。
 
 不注册为 AI 工具：会话撤销属于鉴权与账号安全操作，严禁开放给 AI 智能体调用。
 """
 
+import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import Final
+from typing import Final, Literal
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
+
+SESSION_CHANGED_CHANNEL: Final[str] = "session_changed"
+type SessionCloseReason = Literal["revoked", "stale", "tenant_unavailable"]
 
 CLI_PASSWORD_RESET_REASON: Final[str] = "cli_password_reset"
 LOGOUT_REVOKED_REASON: Final[str] = "logout"
@@ -37,6 +45,104 @@ def _validate_revocation_args(reason: str, revoked_at: datetime | None) -> tuple
     return clean_reason, effective_revoked_at
 
 
+def _resolve_notify_reason(revoked_reason: str, explicit: SessionCloseReason | None) -> SessionCloseReason:
+    if explicit is not None:
+        return explicit
+    if revoked_reason == TENANT_DISABLED_REVOKED_REASON:
+        return "tenant_unavailable"
+    return "revoked"
+
+
+async def emit_session_changed(
+    session: AsyncSession,
+    *,
+    session_id: UUID,
+    session_version: int,
+    reason: SessionCloseReason,
+) -> None:
+    """在当前平台库事务内发送 session_changed 通知（仅当外层事务 COMMIT 后由 PostgreSQL 投递）。"""
+    payload = json.dumps(
+        {
+            "session_id": str(session_id),
+            "session_version": int(session_version),
+            "reason": reason,
+        },
+        separators=(",", ":"),
+    )
+    await session.execute(
+        text("SELECT pg_notify(:channel, :payload)"),
+        {"channel": SESSION_CHANGED_CHANNEL, "payload": payload},
+    )
+
+
+# 不注册为 AI 工具：鉴权与会话安全操作严禁开放给 AI 智能体调用。
+async def revoke_loaded_sessions(
+    session: AsyncSession,
+    targets: Sequence[ServerSession],
+    *,
+    reason: str,
+    revoked_at: datetime | None = None,
+    notify_reason: SessionCloseReason | None = None,
+) -> list[UUID]:
+    """统一撤销已加锁/已加载的活跃会话对象集合，并在同一平台库事务内发出 session_changed 通知。"""
+    clean_reason, effective_revoked_at = _validate_revocation_args(reason, revoked_at)
+    close_reason = _resolve_notify_reason(clean_reason, notify_reason)
+    revoked_ids: list[UUID] = []
+    for item in targets:
+        item.status = SessionStatus.REVOKED
+        item.revoked_reason = clean_reason
+        item.revoked_at = effective_revoked_at
+        revoked_ids.append(item.id)
+    if targets:
+        await session.flush()
+        for item in targets:
+            await emit_session_changed(
+                session,
+                session_id=item.id,
+                session_version=item.session_version,
+                reason=close_reason,
+            )
+    return revoked_ids
+
+
+# 不注册为 AI 工具：鉴权与会话安全操作严禁开放给 AI 智能体调用。
+async def revoke_loaded_session(
+    session: AsyncSession,
+    target: ServerSession,
+    *,
+    reason: str,
+    revoked_at: datetime | None = None,
+    notify_reason: SessionCloseReason | None = None,
+) -> None:
+    """统一撤销单条已加载会话对象，并在同一平台库事务内发出 session_changed 通知。"""
+    await revoke_loaded_sessions(
+        session,
+        (target,),
+        reason=reason,
+        revoked_at=revoked_at,
+        notify_reason=notify_reason,
+    )
+
+
+# 不注册为 AI 工具：鉴权与会话安全操作严禁开放给 AI 智能体调用。
+async def bump_session_version(
+    session: AsyncSession,
+    target: ServerSession,
+    *,
+    notify_reason: SessionCloseReason = "stale",
+) -> int:
+    """统一递增会话版本号并在同一平台库事务内发出 session_changed 通知（旧 SSE 连接立即收到 stale 并关闭）。"""
+    target.session_version += 1
+    await session.flush()
+    await emit_session_changed(
+        session,
+        session_id=target.id,
+        session_version=target.session_version,
+        reason=notify_reason,
+    )
+    return target.session_version
+
+
 # 不注册为 AI 工具：鉴权与会话安全操作（撤销服务端会话）严禁开放给 AI 智能体调用。
 async def revoke_account_sessions(
     session: AsyncSession,
@@ -46,6 +152,7 @@ async def revoke_account_sessions(
     revoked_at: datetime | None = None,
     exclude_session_id: UUID | None = None,
     session_type: SessionType | None = None,
+    notify_reason: SessionCloseReason | None = None,
 ) -> int:
     """按账号按不可变主键全序（ServerSession.id ASC FOR UPDATE）撤销活跃服务端会话。
 
@@ -71,13 +178,13 @@ async def revoke_account_sessions(
         select_stmt = select_stmt.where(ServerSession.session_type == session_type)
 
     target_sessions = list((await session.execute(select_stmt)).scalars().all())
-    for item in target_sessions:
-        item.status = SessionStatus.REVOKED
-        item.revoked_reason = clean_reason
-        item.revoked_at = effective_revoked_at
-
-    if target_sessions:
-        await session.flush()
+    await revoke_loaded_sessions(
+        session,
+        target_sessions,
+        reason=clean_reason,
+        revoked_at=effective_revoked_at,
+        notify_reason=notify_reason,
+    )
     return len(target_sessions)
 
 
@@ -88,9 +195,11 @@ async def revoke_session_by_id(
     *,
     reason: str,
     revoked_at: datetime | None = None,
+    notify_reason: SessionCloseReason | None = None,
 ) -> bool:
-    """按会话编号原子撤销单条活跃服务端会话，写入撤销原因与时间，返回本次是否成功撤销。"""
+    """按会话编号原子撤销单条活跃服务端会话，写入撤销原因与时间并发送 session_changed 通知。"""
     clean_reason, effective_revoked_at = _validate_revocation_args(reason, revoked_at)
+    close_reason = _resolve_notify_reason(clean_reason, notify_reason)
 
     stmt = (
         update(ServerSession)
@@ -103,8 +212,16 @@ async def revoke_session_by_id(
             revoked_reason=clean_reason,
             revoked_at=effective_revoked_at,
         )
-        .returning(ServerSession.id)
+        .returning(ServerSession.id, ServerSession.session_version)
         .execution_options(synchronize_session="evaluate")
     )
-    result = await session.execute(stmt)
-    return result.scalar_one_or_none() is not None
+    row = (await session.execute(stmt)).one_or_none()
+    if row is None:
+        return False
+    await emit_session_changed(
+        session,
+        session_id=row[0],
+        session_version=int(row[1]),
+        reason=close_reason,
+    )
+    return True

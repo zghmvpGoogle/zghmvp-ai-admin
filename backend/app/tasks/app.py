@@ -23,7 +23,13 @@ from app.tasks.registry import (
     TaskRegistry,
     UnregisteredPayloadVersionError,
 )
-from app.tasks.tenant_context import resolve_controlled_failure_reason
+from app.tasks.task_center import (
+    SAFE_TECHNICAL_FAILURE_MESSAGE,
+    mark_failed_by_job_id,
+    mark_running_by_job_id,
+    mark_succeeded_by_job_id,
+)
+from app.tasks.tenant_context import get_current_task_runtime, resolve_controlled_failure_reason
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +79,59 @@ def import_task_modules(module_paths: Iterable[str] = TASK_MODULE_PATHS) -> None
         importlib.import_module(module_path)
 
 
+async def _sync_task_center_running(job_id: int | None) -> None:
+    if job_id is None:
+        return
+    runtime = get_current_task_runtime()
+    if runtime is None:
+        return
+    try:
+        async with runtime.platform_session_factory() as p_sess, p_sess.begin():
+            await mark_running_by_job_id(p_sess, procrastinate_job_id=job_id)
+    except Exception as exc:
+        logger.warning(
+            "更新任务中心 running 状态失败",
+            extra={"job_id": job_id, "error_type": type(exc).__name__},
+        )
+
+
+async def _sync_task_center_succeeded(job_id: int | None) -> None:
+    if job_id is None:
+        return
+    runtime = get_current_task_runtime()
+    if runtime is None:
+        return
+    try:
+        async with runtime.platform_session_factory() as p_sess, p_sess.begin():
+            await mark_succeeded_by_job_id(p_sess, procrastinate_job_id=job_id)
+    except Exception as exc:
+        logger.warning(
+            "更新任务中心 succeeded 状态失败",
+            extra={"job_id": job_id, "error_type": type(exc).__name__},
+        )
+
+
+async def _sync_task_center_failed(job_id: int | None, *, error_message: str, retryable: bool) -> None:
+    if job_id is None:
+        return
+    runtime = get_current_task_runtime()
+    if runtime is None:
+        return
+    try:
+        async with runtime.platform_session_factory() as p_sess, p_sess.begin():
+            await mark_failed_by_job_id(
+                p_sess,
+                procrastinate_job_id=job_id,
+                error_message=error_message,
+                retryable=retryable,
+            )
+    except Exception as exc:
+        logger.warning(
+            "更新任务中心 failed 状态失败",
+            extra={"job_id": job_id, "error_type": type(exc).__name__},
+        )
+
+
 def _bind_single_task(procrastinate_app: procrastinate.App, registered: RegisteredTask) -> None:
     strategy = PlatformRetryStrategy(registered.retry_policy)
 
@@ -85,6 +144,7 @@ def _bind_single_task(procrastinate_app: procrastinate.App, registered: Register
             "attempts": job.attempts + 1,
         }
         logger.info("开始执行任务", extra={**base_extra, "status": "doing"})
+        await _sync_task_center_running(job.id)
         try:
             payload = registered.parse_payload(raw_payload)
             payload_tenant_id = getattr(payload, "tenant_id", None)
@@ -103,6 +163,7 @@ def _bind_single_task(procrastinate_app: procrastinate.App, registered: Register
                     "exception_type": type(exc).__qualname__,
                 },
             )
+            await _sync_task_center_failed(job.id, error_message="任务参数版本不受支持", retryable=False)
             raise
         except InvalidTaskPayloadError as exc:
             logger.error(
@@ -113,6 +174,7 @@ def _bind_single_task(procrastinate_app: procrastinate.App, registered: Register
                     "exception_type": type(exc).__qualname__,
                 },
             )
+            await _sync_task_center_failed(job.id, error_message="任务参数校验未通过", retryable=False)
             raise
         except TaskNonRetryableError as exc:
             failure_reason = resolve_controlled_failure_reason(exc, will_retry=False)
@@ -128,6 +190,11 @@ def _bind_single_task(procrastinate_app: procrastinate.App, registered: Register
                 if failure_reason is not None
                 else "任务命中不可重试错误，已终止且不重试",
                 extra=extra,
+            )
+            await _sync_task_center_failed(
+                job.id,
+                error_message=failure_reason or "任务前置条件不满足，已终止执行",
+                retryable=False,
             )
             raise
         except Exception as exc:
@@ -161,8 +228,14 @@ def _bind_single_task(procrastinate_app: procrastinate.App, registered: Register
                     else "任务执行失败（重试已用尽或禁止重试）",
                     extra=failed_extra,
                 )
+                await _sync_task_center_failed(
+                    job.id,
+                    error_message=failure_reason or SAFE_TECHNICAL_FAILURE_MESSAGE,
+                    retryable=True,
+                )
             raise
 
+        await _sync_task_center_succeeded(job.id)
         logger.info("任务执行成功", extra={**base_extra, "status": "succeeded"})
         return result
 

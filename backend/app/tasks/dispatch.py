@@ -1,16 +1,16 @@
-"""统一任务投递入口（业务模块从 app.tasks 唯一允许导入的模块）。
+"""统一任务投递与任务中心门面（业务模块从 app.tasks 唯一允许导入的模块）。
 
-- 平台侧 defer_platform_task：前置校验全部参数后，在调用方平台库事务内的 SAVEPOINT 中原子执行
-  “写 task_dispatches → 在同一底层 psycopg 连接执行 Procrastinate defer_async → 回填 job_id”；
+- 平台侧 defer_platform_task：前置校验全部参数与必填 TaskCenterMeta 后，在调用方平台库事务内的 SAVEPOINT 中原子执行
+  “写/更新 task_dispatches → 同连接 Procrastinate defer_async → 回填 job_id → 事务内发出 task.updated”；
   绝不自行提交外层事务，也绝不残留 procrastinate_job_id IS NULL 的孤儿登记。
-- 租户侧 enqueue_tenant_task：仅在调用方租户库事务内写入 tenant_outbox 一行，
-  由 S2-T6 发件箱转交循环幂等投递到平台队列；绝不自行提交事务。
-- 模块公开命名空间严格限制为 __all__ 中的投递 API，不在模块顶层暴露 procrastinate 或 ORM 模型。
+- 租户侧 enqueue_tenant_task：在调用方租户库事务内写入 tenant_outbox（含 run_no 与 task_meta），
+  由发件箱转交循环幂等投递到平台队列；绝不自行提交事务。
+- 模块公开命名空间严格限制为 __all__ 中的门面 API，不在模块顶层暴露 procrastinate 或 ORM 模型。
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 from functools import lru_cache
 from typing import TYPE_CHECKING
@@ -21,6 +21,8 @@ from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import AppError, ErrorCode
+from app.db.platform.task_dispatches import TaskStatus, TaskVisibility
 from app.tasks.app import suppress_procrastinate_logging
 from app.tasks.registry import (
     DEFAULT_QUEUE,
@@ -32,20 +34,65 @@ from app.tasks.registry import (
     serialize_task_payload,
     validate_queue_name,
 )
+from app.tasks.task_center import (
+    SAFE_TECHNICAL_FAILURE_MESSAGE,
+    PreparedTenantRetry,
+    TaskCenterMeta,
+    TaskKindDescriptor,
+    TaskRecord,
+    TaskResultActionType,
+    TaskWorkspace,
+    assert_task_retryable,
+    emit_task_updated_after_commit,
+    get_my_task,
+    get_task_kind_descriptor,
+    list_my_tasks,
+    list_platform_tasks,
+    list_registered_task_kinds,
+    list_tenant_tasks,
+    mark_failed,
+    mark_running,
+    mark_succeeded,
+    prepare_tenant_task_retry,
+    register_task_kind,
+    report_progress,
+)
 
 if TYPE_CHECKING:
     from procrastinate import App as ProcrastinateApp
 
 __all__ = [
+    "SAFE_TECHNICAL_FAILURE_MESSAGE",
     "DispatchResult",
     "DispatchStatus",
     "OutboxEnqueueResult",
     "PlatformTaskJobState",
+    "PreparedTenantRetry",
+    "TaskCenterMeta",
+    "TaskKindDescriptor",
     "TaskPayload",
+    "TaskRecord",
+    "TaskResultActionType",
+    "TaskStatus",
+    "TaskVisibility",
+    "TaskWorkspace",
     "TenantTaskPayload",
     "defer_platform_task",
     "enqueue_tenant_task",
+    "get_my_task",
     "get_platform_task_job_state",
+    "get_task_kind_descriptor",
+    "list_my_tasks",
+    "list_platform_tasks",
+    "list_registered_task_kinds",
+    "list_tenant_tasks",
+    "manual_retry_platform_task",
+    "mark_failed",
+    "mark_running",
+    "mark_succeeded",
+    "prepare_tenant_task_retry",
+    "register_task_kind",
+    "report_progress",
 ]
 
 _TASK_DISPATCH_UNIQUE_CONSTRAINT = "uq_task_dispatches_tenant_business_op"
@@ -93,6 +140,7 @@ class DispatchResult:
     business_op_id: UUID
     dispatch_id: int | None
     procrastinate_job_id: int | None
+    run_no: int = 1
 
     @property
     def already_exists(self) -> bool:
@@ -106,6 +154,7 @@ class OutboxEnqueueResult:
     outbox_id: int
     task_name: str
     business_op_id: UUID
+    run_no: int = 1
 
 
 def _resolve_task_target(
@@ -138,7 +187,9 @@ def _resolve_task_target(
     return resolved_name, resolved_queue, resolved_lock, resolved_lock_mode
 
 
-def _validate_dispatch_options(*, priority: int | None, schedule_at: datetime | None) -> None:
+def _validate_dispatch_options(*, priority: int | None, schedule_at: datetime | None, run_no: int) -> None:
+    if isinstance(run_no, bool) or not isinstance(run_no, int) or run_no < 1:
+        raise ValueError("任务运行序号 run_no 必须为正整数")
     if priority is not None:
         if isinstance(priority, bool) or not isinstance(priority, int):
             raise ValueError("任务优先级 priority 必须为整数")
@@ -173,29 +224,31 @@ async def defer_platform_task(
     *,
     tenant_id: UUID | None,
     business_op_id: UUID,
+    meta: TaskCenterMeta,
+    run_no: int = 1,
     queue: str | None = None,
     lock: str | None = None,
     lock_mode: str | None = None,
     priority: int | None = None,
     schedule_at: datetime | None = None,
 ) -> DispatchResult:
-    """在调用方平台库事务内以 SAVEPOINT 原子登记并投递 Procrastinate 任务。
+    """在调用方平台库事务内以 SAVEPOINT 原子登记任务中心记录并投递 Procrastinate 任务。
 
-    - 所有参数与底层 psycopg 连接校验均在写库前完成；
-    - 通过 begin_nested() SAVEPOINT 包裹“插入 task_dispatches → 同连接 defer_async → 回填 job_id”，
-      任何一步失败均仅回滚该子事务，保留调用方外层事务写入且不残留空 job_id 孤儿行；
-    - 若 (tenant_id, business_op_id) 唯一键冲突（含并发冲突），返回 ALREADY_EXISTS 且不重复入队；
-    - 绝不自行提交或回滚调用方外层事务。
+    - 若 (tenant_id, business_op_id) 冲突且既有记录满足 run_no < 本次 run_no 且状态为 failed，
+      则在同一行上推进 run_no、复位状态为 queued 并重新投递 Procrastinate（支持租户发件箱重试幂等转交）；
+    - 否则返回 ALREADY_EXISTS 且绝不重复入队。
     """
     from app.db.platform.task_dispatches import TaskDispatch
 
+    if not isinstance(meta, TaskCenterMeta):
+        raise TypeError("meta 必须为 TaskCenterMeta 实例")
     task_name, resolved_queue, resolved_lock, resolved_lock_mode = _resolve_task_target(
         task,
         queue=queue,
         lock=lock,
         lock_mode=lock_mode,
     )
-    _validate_dispatch_options(priority=priority, schedule_at=schedule_at)
+    _validate_dispatch_options(priority=priority, schedule_at=schedule_at, run_no=run_no)
     if isinstance(payload, TaskPayload):
         _validate_payload_tenant_binding(payload, tenant_id)
     serialized_payload = serialize_task_payload(task_name, payload)
@@ -210,6 +263,9 @@ async def defer_platform_task(
         _validate_payload_tenant_binding(parsed_contract_payload, tenant_id)
     driver_conn = await _get_driver_connection(platform_session)
 
+    now = datetime.now(UTC)
+    resolved_visibility = meta.resolved_visibility().value
+
     async with platform_session.begin_nested():
         insert_stmt = (
             pg_insert(TaskDispatch)
@@ -217,8 +273,24 @@ async def defer_platform_task(
                 tenant_id=tenant_id,
                 business_op_id=business_op_id,
                 task_name=task_name,
-                kind=task_name,
-                title=task_name[:200],
+                run_no=run_no,
+                kind=meta.kind,
+                title=meta.title,
+                visibility=resolved_visibility,
+                initiator_account_id=meta.initiator_account_id,
+                initiator_employee_id=meta.initiator_employee_id,
+                subject_type=meta.subject_type,
+                subject_id=meta.subject_id,
+                status=TaskStatus.QUEUED.value,
+                progress_done=0,
+                progress_total=meta.progress_total,
+                stage_label=meta.stage_label,
+                error_message=None,
+                retryable=False,
+                attempts=0,
+                state_version=1,
+                created_at=now,
+                updated_at=now,
             )
             .on_conflict_do_nothing(constraint=_TASK_DISPATCH_UNIQUE_CONSTRAINT)
             .returning(TaskDispatch.id)
@@ -229,8 +301,54 @@ async def defer_platform_task(
                 TaskDispatch.tenant_id.is_(None) if tenant_id is None else TaskDispatch.tenant_id == tenant_id
             )
             existing = await platform_session.scalar(
-                select(TaskDispatch).where(tenant_filter, TaskDispatch.business_op_id == business_op_id)
+                select(TaskDispatch)
+                .where(tenant_filter, TaskDispatch.business_op_id == business_op_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
+            if (
+                existing is not None
+                and run_no > 1
+                and existing.run_no < run_no
+                and existing.status == TaskStatus.FAILED.value
+            ):
+                deferrer = _get_external_connection_app().configure_task(
+                    name=task_name,
+                    allow_unknown=True,
+                    queue=resolved_queue,
+                    lock=resolved_lock,
+                    lock_mode=resolved_lock_mode,
+                    priority=priority,
+                    schedule_at=schedule_at,
+                    task_kwargs=serialized_payload,
+                    connection=driver_conn,
+                )
+                job_id = await deferrer.defer_async()
+                existing.run_no = run_no
+                existing.procrastinate_job_id = job_id
+                existing.status = TaskStatus.QUEUED.value
+                existing.progress_done = 0
+                if meta.progress_total is not None:
+                    existing.progress_total = meta.progress_total
+                existing.stage_label = meta.stage_label
+                existing.error_message = None
+                existing.retryable = False
+                existing.started_at = None
+                existing.finished_at = None
+                existing.state_version += 1
+                existing.updated_at = now
+                await platform_session.flush()
+                await emit_task_updated_after_commit(platform_session, existing)
+                return DispatchResult(
+                    status=DispatchStatus.ENQUEUED,
+                    task_name=task_name,
+                    tenant_id=tenant_id,
+                    business_op_id=business_op_id,
+                    dispatch_id=existing.id,
+                    procrastinate_job_id=job_id,
+                    run_no=existing.run_no,
+                )
+
             return DispatchResult(
                 status=DispatchStatus.ALREADY_EXISTS,
                 task_name=task_name,
@@ -238,6 +356,7 @@ async def defer_platform_task(
                 business_op_id=business_op_id,
                 dispatch_id=existing.id if existing is not None else None,
                 procrastinate_job_id=existing.procrastinate_job_id if existing is not None else None,
+                run_no=existing.run_no if existing is not None else run_no,
             )
 
         deferrer = _get_external_connection_app().configure_task(
@@ -256,6 +375,9 @@ async def defer_platform_task(
         await platform_session.execute(
             update(TaskDispatch).where(TaskDispatch.id == dispatch_id).values(procrastinate_job_id=job_id)
         )
+        created_row = await platform_session.get(TaskDispatch, dispatch_id)
+        if created_row is not None:
+            await emit_task_updated_after_commit(platform_session, created_row)
         return DispatchResult(
             status=DispatchStatus.ENQUEUED,
             task_name=task_name,
@@ -263,7 +385,100 @@ async def defer_platform_task(
             business_op_id=business_op_id,
             dispatch_id=dispatch_id,
             procrastinate_job_id=job_id,
+            run_no=run_no,
         )
+
+
+async def manual_retry_platform_task(
+    platform_session: AsyncSession,
+    task: str | RegisteredTask,
+    payload: TaskPayload | Mapping[str, object],
+    *,
+    tenant_id: UUID | None,
+    business_op_id: UUID,
+    new_business_op_id: UUID | None = None,
+    stage_label: str | None = "已重新排队，等待执行",
+    queue: str | None = None,
+    lock: str | None = None,
+    lock_mode: str | None = None,
+    priority: int | None = None,
+    schedule_at: datetime | None = None,
+) -> DispatchResult:
+    """手动重试平台侧失败任务：仅允许 status=failed ∧ retryable=true，否则抛 TASK_NOT_RETRYABLE。
+
+    在同一平台库事务内将原任务记录 run_no + 1、状态复位为 queued、重新投递 Procrastinate 并回填作业编号。
+    """
+    from app.db.platform.task_dispatches import TaskDispatch
+
+    task_name, resolved_queue, resolved_lock, resolved_lock_mode = _resolve_task_target(
+        task,
+        queue=queue,
+        lock=lock,
+        lock_mode=lock_mode,
+    )
+    _validate_dispatch_options(priority=priority, schedule_at=schedule_at, run_no=1)
+    if isinstance(payload, TaskPayload):
+        _validate_payload_tenant_binding(payload, tenant_id)
+    serialized_payload = serialize_task_payload(task_name, payload)
+    import app.tasks.contracts  # noqa: F401
+
+    contract = DEFAULT_TASK_REGISTRY.get_contract(task_name)
+    if contract is not None:
+        if resolved_queue != contract.queue:
+            raise ValueError(f"任务 {task_name} 必须投递到已登记队列 {contract.queue!r}")
+        parsed_contract_payload = contract.parse_payload(serialized_payload)
+        _validate_payload_tenant_binding(parsed_contract_payload, tenant_id)
+
+    driver_conn = await _get_driver_connection(platform_session)
+    tenant_filter = TaskDispatch.tenant_id.is_(None) if tenant_id is None else TaskDispatch.tenant_id == tenant_id
+    dispatch = await platform_session.scalar(
+        select(TaskDispatch)
+        .where(tenant_filter, TaskDispatch.business_op_id == business_op_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if dispatch is None:
+        raise AppError(ErrorCode.NOT_FOUND, "任务记录不存在")
+    assert_task_retryable(dispatch)
+
+    now = datetime.now(UTC)
+    target_op_id = new_business_op_id or business_op_id
+    async with platform_session.begin_nested():
+        deferrer = _get_external_connection_app().configure_task(
+            name=task_name,
+            allow_unknown=True,
+            queue=resolved_queue,
+            lock=resolved_lock,
+            lock_mode=resolved_lock_mode,
+            priority=priority,
+            schedule_at=schedule_at,
+            task_kwargs=serialized_payload,
+            connection=driver_conn,
+        )
+        job_id = await deferrer.defer_async()
+        dispatch.run_no += 1
+        dispatch.business_op_id = target_op_id
+        dispatch.procrastinate_job_id = job_id
+        dispatch.status = TaskStatus.QUEUED.value
+        dispatch.error_message = None
+        dispatch.retryable = False
+        dispatch.finished_at = None
+        if stage_label is not None:
+            dispatch.stage_label = stage_label[:64]
+        dispatch.state_version += 1
+        dispatch.updated_at = now
+        await platform_session.flush()
+        await emit_task_updated_after_commit(platform_session, dispatch)
+
+    return DispatchResult(
+        status=DispatchStatus.ENQUEUED,
+        task_name=task_name,
+        tenant_id=tenant_id,
+        business_op_id=target_op_id,
+        dispatch_id=dispatch.id,
+        procrastinate_job_id=job_id,
+        run_no=dispatch.run_no,
+    )
 
 
 async def get_platform_task_job_state(
@@ -305,17 +520,26 @@ async def enqueue_tenant_task(
     payload: TaskPayload | Mapping[str, object],
     *,
     business_op_id: UUID,
+    meta: TaskCenterMeta,
+    run_no: int = 1,
 ) -> OutboxEnqueueResult:
-    """在调用方租户库事务内写入 tenant_outbox 一行，绝不自行提交。"""
+    """在调用方租户库事务内写入 tenant_outbox 一行（携带 run_no 与 task_meta），绝不自行提交。"""
     from app.db.tenant.outbox import TenantOutbox
+
+    if not isinstance(meta, TaskCenterMeta):
+        raise TypeError("meta 必须为 TaskCenterMeta 实例")
+    if isinstance(run_no, bool) or not isinstance(run_no, int) or run_no < 1:
+        raise ValueError("任务运行序号 run_no 必须为正整数")
 
     task_name, _queue, _lock, _lock_mode = _resolve_task_target(task)
     serialized_payload = serialize_task_payload(task_name, payload)
 
     entry = TenantOutbox(
         business_op_id=business_op_id,
+        run_no=run_no,
         task_name=task_name,
         payload=serialized_payload,
+        task_meta=meta.to_storage_dict(),
     )
     tenant_session.add(entry)
     await tenant_session.flush()
@@ -323,4 +547,5 @@ async def enqueue_tenant_task(
         outbox_id=entry.id,
         task_name=task_name,
         business_op_id=business_op_id,
+        run_no=run_no,
     )

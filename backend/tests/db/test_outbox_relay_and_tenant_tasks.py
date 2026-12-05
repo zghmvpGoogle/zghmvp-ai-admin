@@ -39,7 +39,13 @@ from app.db.tenant.meta import TenantMeta
 from app.db.tenant.outbox import TenantOutbox
 from app.tasks import worker as worker_module
 from app.tasks.app import create_procrastinate_app
-from app.tasks.dispatch import DispatchStatus, TenantTaskPayload, defer_platform_task, enqueue_tenant_task
+from app.tasks.dispatch import (
+    DispatchStatus,
+    TaskCenterMeta,
+    TenantTaskPayload,
+    defer_platform_task,
+    enqueue_tenant_task,
+)
 from app.tasks.outbox_relay import (
     mark_outbox_row_relayed,
     relay_all_ready_tenants_once,
@@ -70,6 +76,12 @@ from tests.support.pg import set_database_comment as _set_database_comment
 from tests.support.pg import temporary_tenant_database
 
 _PREVIOUS_PLATFORM_REVISION = "b576e8202ba1"
+
+
+_TEST_TASK_META = TaskCenterMeta(
+    kind="exports.generate",
+    title="测试队列任务",
+)
 
 
 class _TenantNotePayloadV1(TenantTaskPayload):
@@ -220,12 +232,14 @@ def test_crash_after_platform_commit_before_tenant_mark_deduplicates_and_execute
                         note_task,
                         _TenantNotePayloadV1(tenant_id=id_a, note="首条保留已标记"),
                         business_op_id=op_first,
+                        meta=_TEST_TASK_META,
                     )
                     await enqueue_tenant_task(
                         t_sess,
                         note_task,
                         _TenantNotePayloadV1(tenant_id=id_a, note="崩溃后补标记并执行"),
                         business_op_id=op_crash,
+                        meta=_TEST_TASK_META,
                     )
                     await t_sess.commit()
 
@@ -380,6 +394,7 @@ def test_concurrent_relay_coroutines_deduplicate_every_business_op(platform_admi
                             task,
                             _TenantNotePayloadV1(tenant_id=id_a, note=f"并发任务-{idx}"),
                             business_op_id=op_id,
+                            meta=_TEST_TASK_META,
                         )
                     await t_sess.commit()
 
@@ -390,6 +405,7 @@ def test_concurrent_relay_coroutines_deduplicate_every_business_op(platform_admi
                             task,
                             _TenantNotePayloadV1(tenant_id=id_a, note="重复业务操作"),
                             business_op_id=op_ids[0],
+                            meta=_TEST_TASK_META,
                         )
                     await t_sess.rollback()
 
@@ -539,6 +555,7 @@ def test_poison_rows_exceeding_batch_size_do_not_starve_valid_rows_in_single_rou
                         valid_task,
                         _TenantNotePayloadV1(tenant_id=id_a, note="毒行之后必须被同一轮转交"),
                         business_op_id=valid_op,
+                        meta=_TEST_TASK_META,
                     )
                     await t_sess.commit()
 
@@ -647,12 +664,20 @@ def test_maintenance_disabled_pause_resume_and_single_tenant_fault_isolation(
                 async with platform_factory() as p_sess:
                     async with open_tenant_session(id_a, platform_session=p_sess, engine_pool=pool) as sess_a:
                         await enqueue_tenant_task(
-                            sess_a, task, _TenantNotePayloadV1(tenant_id=id_a, note="租户A"), business_op_id=op_a
+                            sess_a,
+                            task,
+                            _TenantNotePayloadV1(tenant_id=id_a, note="租户A"),
+                            business_op_id=op_a,
+                            meta=_TEST_TASK_META,
                         )
                         await sess_a.commit()
                     async with open_tenant_session(id_b, platform_session=p_sess, engine_pool=pool) as sess_b:
                         await enqueue_tenant_task(
-                            sess_b, task, _TenantNotePayloadV1(tenant_id=id_b, note="租户B"), business_op_id=op_b
+                            sess_b,
+                            task,
+                            _TenantNotePayloadV1(tenant_id=id_b, note="租户B"),
+                            business_op_id=op_b,
+                            meta=_TEST_TASK_META,
                         )
                         await sess_b.commit()
 
@@ -837,6 +862,7 @@ def test_tenant_task_context_retries_on_maintenance_and_fails_immediately_on_una
                         _TenantNotePayloadV1(tenant_id=id_a, note="维护中先重试后恢复"),
                         tenant_id=id_a,
                         business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     await p_sess.commit()
                 assert j_delayed.status is DispatchStatus.ENQUEUED
@@ -915,6 +941,7 @@ def test_tenant_task_context_retries_on_maintenance_and_fails_immediately_on_una
                         _TenantNotePayloadV1(tenant_id=id_a, note="持续维护重试用尽"),
                         tenant_id=id_a,
                         business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     j_disabled = await defer_platform_task(
                         p_sess,
@@ -922,6 +949,7 @@ def test_tenant_task_context_retries_on_maintenance_and_fails_immediately_on_una
                         _TenantNotePayloadV1(tenant_id=id_b, note="停用租户立即失败"),
                         tenant_id=id_b,
                         business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     j_missing = await defer_platform_task(
                         p_sess,
@@ -929,6 +957,7 @@ def test_tenant_task_context_retries_on_maintenance_and_fails_immediately_on_una
                         _TenantNotePayloadV1(tenant_id=missing_id, note="不存在租户立即失败"),
                         tenant_id=missing_id,
                         business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     await p_sess.commit()
 
@@ -1202,6 +1231,7 @@ def test_worker_runs_procrastinate_and_outbox_relay_concurrently_end_to_end(
                         live_task,
                         _TenantNotePayloadV1(tenant_id=id_a, note="并发 worker 自动转交执行"),
                         business_op_id=op_id,
+                        meta=_TEST_TASK_META,
                     )
                     await t_sess.commit()
 
@@ -1311,6 +1341,7 @@ def test_cross_tenant_payload_and_non_tenant_payload_rejected_without_side_effec
                             _TenantNotePayloadV1(tenant_id=id_a, note="跨租户派发"),
                             tenant_id=id_b,
                             business_op_id=uuid4(),
+                            meta=_TEST_TASK_META,
                         )
                     with pytest.raises(ValueError, match="None"):
                         await defer_platform_task(
@@ -1319,6 +1350,7 @@ def test_cross_tenant_payload_and_non_tenant_payload_rejected_without_side_effec
                             _TenantNotePayloadV1(tenant_id=id_a, note="空租户派发"),
                             tenant_id=None,
                             business_op_id=uuid4(),
+                            meta=_TEST_TASK_META,
                         )
                     assert await p_sess.scalar(select(func.count()).select_from(TaskDispatch)) == 0
                     assert await p_sess.scalar(text("SELECT COUNT(*) FROM procrastinate_jobs")) == 0
@@ -1337,18 +1369,21 @@ def test_cross_tenant_payload_and_non_tenant_payload_rejected_without_side_effec
                         tenant_task,
                         _TenantNotePayloadV1(tenant_id=id_b, note="企图跨租户写B"),
                         business_op_id=op_cross,
+                        meta=_TEST_TASK_META,
                     )
                     await enqueue_tenant_task(
                         sess_a,
                         plain_task,
                         _PlainPlatformPayloadV1(note="非租户载荷"),
                         business_op_id=op_plain,
+                        meta=_TEST_TASK_META,
                     )
                     await enqueue_tenant_task(
                         sess_a,
                         tenant_task,
                         _TenantNotePayloadV1(tenant_id=id_a, note="A的合法行"),
                         business_op_id=op_valid,
+                        meta=_TEST_TASK_META,
                     )
                     await sess_a.commit()
 
@@ -1477,15 +1512,27 @@ def test_per_row_admission_recheck_stops_new_dispatches_mid_page_and_resumes_cle
                 async with platform_factory() as p_sess:
                     async with open_tenant_session(id_a, platform_session=p_sess, engine_pool=pool) as sess_a:
                         await enqueue_tenant_task(
-                            sess_a, task, _TenantNotePayloadV1(tenant_id=id_a, note="A-1"), business_op_id=op_a1
+                            sess_a,
+                            task,
+                            _TenantNotePayloadV1(tenant_id=id_a, note="A-1"),
+                            business_op_id=op_a1,
+                            meta=_TEST_TASK_META,
                         )
                         await enqueue_tenant_task(
-                            sess_a, task, _TenantNotePayloadV1(tenant_id=id_a, note="A-2"), business_op_id=op_a2
+                            sess_a,
+                            task,
+                            _TenantNotePayloadV1(tenant_id=id_a, note="A-2"),
+                            business_op_id=op_a2,
+                            meta=_TEST_TASK_META,
                         )
                         await sess_a.commit()
                     async with open_tenant_session(id_b, platform_session=p_sess, engine_pool=pool) as sess_b:
                         await enqueue_tenant_task(
-                            sess_b, task, _TenantNotePayloadV1(tenant_id=id_b, note="B-1"), business_op_id=op_b1
+                            sess_b,
+                            task,
+                            _TenantNotePayloadV1(tenant_id=id_b, note="B-1"),
+                            business_op_id=op_b1,
+                            meta=_TEST_TASK_META,
                         )
                         await sess_b.commit()
 
@@ -1629,11 +1676,16 @@ def test_finite_max_id_bound_prevents_continuous_writer_from_starving_other_tena
                                 task,
                                 _TenantNotePayloadV1(tenant_id=id_a, note=f"A初始-{idx}"),
                                 business_op_id=op_id,
+                                meta=_TEST_TASK_META,
                             )
                         await sess_a.commit()
                     async with open_tenant_session(id_b, platform_session=p_sess, engine_pool=pool) as sess_b:
                         await enqueue_tenant_task(
-                            sess_b, task, _TenantNotePayloadV1(tenant_id=id_b, note="B积压"), business_op_id=op_b
+                            sess_b,
+                            task,
+                            _TenantNotePayloadV1(tenant_id=id_b, note="B积压"),
+                            business_op_id=op_b,
+                            meta=_TEST_TASK_META,
                         )
                         await sess_b.commit()
 
@@ -1656,6 +1708,7 @@ def test_finite_max_id_bound_prevents_continuous_writer_from_starving_other_tena
                                 task,
                                 _TenantNotePayloadV1(tenant_id=id_a, note=f"A新增-{len(appended_a_ops)}"),
                                 business_op_id=new_op,
+                                meta=_TEST_TASK_META,
                             )
                             await s_append.commit()
 
@@ -1744,6 +1797,7 @@ def test_worker_fault_exit_bounds_inflight_job_drain_cancels_handler_and_exits_n
                         _PlainPlatformPayloadV1(note="阻塞在途作业"),
                         tenant_id=None,
                         business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     await p_sess.commit()
             finally:
@@ -1867,6 +1921,7 @@ def test_worker_normal_sigterm_allows_inflight_no_retry_job_to_finish_beyond_fau
                         _PlainPlatformPayloadV1(note="正常停机完整执行"),
                         tenant_id=None,
                         business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     await p_sess.commit()
                     assert res.procrastinate_job_id is not None
@@ -1997,6 +2052,7 @@ def test_worker_normal_sigterm_stops_claiming_new_jobs_while_relay_cleanup_is_pe
                         _PlainPlatformPayloadV1(note=note),
                         tenant_id=None,
                         business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     await p_sess.commit()
                     assert res.procrastinate_job_id is not None
@@ -2204,6 +2260,7 @@ def test_tenant_task_structured_logs_distinguish_all_four_failure_reasons_by_job
                         _TenantNotePayloadV1(tenant_id=id_maint, note=sentinels[0]),
                         tenant_id=id_maint,
                         business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     j_dis = await defer_platform_task(
                         p_sess,
@@ -2211,6 +2268,7 @@ def test_tenant_task_structured_logs_distinguish_all_four_failure_reasons_by_job
                         _TenantNotePayloadV1(tenant_id=id_dis, note=sentinels[1]),
                         tenant_id=id_dis,
                         business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     j_exp = await defer_platform_task(
                         p_sess,
@@ -2218,6 +2276,7 @@ def test_tenant_task_structured_logs_distinguish_all_four_failure_reasons_by_job
                         _TenantNotePayloadV1(tenant_id=id_exp, note=sentinels[2]),
                         tenant_id=id_exp,
                         business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     j_miss = await defer_platform_task(
                         p_sess,
@@ -2225,6 +2284,7 @@ def test_tenant_task_structured_logs_distinguish_all_four_failure_reasons_by_job
                         _TenantNotePayloadV1(tenant_id=id_missing, note=sentinels[3]),
                         tenant_id=id_missing,
                         business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     j_prov = await defer_platform_task(
                         p_sess,
@@ -2232,6 +2292,7 @@ def test_tenant_task_structured_logs_distinguish_all_four_failure_reasons_by_job
                         _TenantNotePayloadV1(tenant_id=id_prov, note=sentinels[4]),
                         tenant_id=id_prov,
                         business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     await p_sess.commit()
 

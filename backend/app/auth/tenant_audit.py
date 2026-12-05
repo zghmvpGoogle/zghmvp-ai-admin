@@ -89,6 +89,7 @@ class TenantAuditAction(StrEnum):
     EXPORT_FAILED = "export.failed"
     EXPORT_DOWNLOADED = "export.downloaded"
     EXPORT_DOWNLOAD_DENIED = "export.download_denied"
+    EXPORT_RETRIED = "export.retried"
     TENANT_SETTING_UPDATED = "tenant_setting.updated"
     DICTIONARY_TYPE_CREATED = "dictionary_type.created"
     DICTIONARY_TYPE_UPDATED = "dictionary_type.updated"
@@ -431,6 +432,18 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "source_key": str,
                     "scope": str,
                     "reason": str,
+                }
+            ),
+        ),
+        TenantAuditAction.EXPORT_RETRIED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "export_id": str,
+                    "run_no": int,
+                    "source_key": str,
+                    "scope": str,
                 }
             ),
         ),

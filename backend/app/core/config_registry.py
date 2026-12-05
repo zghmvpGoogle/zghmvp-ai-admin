@@ -42,6 +42,8 @@ UPLOAD_MAX_INLINE_IMAGE_MB_KEY: Final[str] = "upload.max_inline_image_mb"
 UPLOAD_ALLOWED_EXTENSIONS_KEY: Final[str] = "upload.allowed_extensions"
 RETENTION_DELETED_ATTACHMENT_DAYS_KEY: Final[str] = "retention.deleted_attachment_days"
 RETENTION_STAGED_UPLOAD_DAYS_KEY: Final[str] = "retention.staged_upload_days"
+SSE_HEARTBEAT_SECONDS_KEY: Final[str] = "sse.heartbeat_seconds"
+SSE_MAX_CONNECTIONS_PER_ACCOUNT_KEY: Final[str] = "sse.max_connections_per_account"
 
 ALLOWED_UPLOAD_EXTENSIONS_UNIVERSE: Final[frozenset[str]] = frozenset(
     {"jpg", "jpeg", "png", "webp", "gif", "pdf", "xlsx", "xls", "csv", "docx", "pptx", "txt"}
@@ -51,6 +53,12 @@ DEFAULT_UPLOAD_MAX_FILE_MB: Final[int] = 20
 DEFAULT_UPLOAD_MAX_INLINE_IMAGE_MB: Final[int] = 5
 DEFAULT_RETENTION_DELETED_ATTACHMENT_DAYS: Final[int] = 30
 DEFAULT_RETENTION_STAGED_UPLOAD_DAYS: Final[int] = 1
+DEFAULT_SSE_HEARTBEAT_SECONDS: Final[int] = 15
+MIN_SSE_HEARTBEAT_SECONDS: Final[int] = 5
+MAX_SSE_HEARTBEAT_SECONDS: Final[int] = 60
+DEFAULT_SSE_MAX_CONNECTIONS_PER_ACCOUNT: Final[int] = 10
+MIN_SSE_MAX_CONNECTIONS_PER_ACCOUNT: Final[int] = 1
+MAX_SSE_MAX_CONNECTIONS_PER_ACCOUNT: Final[int] = 50
 
 OUTBOX_RELAY_BATCH_SIZE_KEY: Final[str] = "tasks.outbox_relay_batch_size"
 
@@ -881,6 +889,34 @@ for _default_declaration in (
         unit=ConfigUnit.ENTRIES,
         minimum=MIN_OUTBOX_RELAY_BATCH_SIZE,
         maximum=MAX_OUTBOX_RELAY_BATCH_SIZE,
+    ),
+    ConfigDeclaration(
+        name=SSE_HEARTBEAT_SECONDS_KEY,
+        title="SSE 心跳间隔",
+        description="实时事件流服务端心跳发送与会话状态批量校准间隔（仅平台级配置）",
+        category=ConfigCategory.SYSTEM,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_SSE_HEARTBEAT_SECONDS,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=MIN_SSE_HEARTBEAT_SECONDS,
+        maximum=MAX_SSE_HEARTBEAT_SECONDS,
+    ),
+    ConfigDeclaration(
+        name=SSE_MAX_CONNECTIONS_PER_ACCOUNT_KEY,
+        title="单账号 SSE 最大并发连接数",
+        description="单个平台账号在本实例允许同时保持的 SSE 实时通道上限（仅平台级配置）",
+        category=ConfigCategory.SYSTEM,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_SSE_MAX_CONNECTIONS_PER_ACCOUNT,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.ENTRIES,
+        minimum=MIN_SSE_MAX_CONNECTIONS_PER_ACCOUNT,
+        maximum=MAX_SSE_MAX_CONNECTIONS_PER_ACCOUNT,
     ),
 ):
     CONFIG_REGISTRY.register(_default_declaration)

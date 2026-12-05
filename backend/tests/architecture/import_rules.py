@@ -21,15 +21,37 @@ BASE_LAYERS: tuple[str, ...] = (
 # app.tasks.dispatch 门面对外公开 API 白名单：业务模块及其他非 app.tasks 模块禁止经门面访问其余符号
 DISPATCH_FACADE_PUBLIC_API: frozenset[str] = frozenset(
     {
+        "SAFE_TECHNICAL_FAILURE_MESSAGE",
         "DispatchResult",
         "DispatchStatus",
         "OutboxEnqueueResult",
         "PlatformTaskJobState",
+        "PreparedTenantRetry",
+        "TaskCenterMeta",
+        "TaskKindDescriptor",
         "TaskPayload",
+        "TaskRecord",
+        "TaskResultActionType",
+        "TaskStatus",
+        "TaskVisibility",
+        "TaskWorkspace",
         "TenantTaskPayload",
         "defer_platform_task",
         "enqueue_tenant_task",
+        "get_my_task",
         "get_platform_task_job_state",
+        "get_task_kind_descriptor",
+        "list_my_tasks",
+        "list_platform_tasks",
+        "list_registered_task_kinds",
+        "list_tenant_tasks",
+        "manual_retry_platform_task",
+        "mark_failed",
+        "mark_running",
+        "mark_succeeded",
+        "prepare_tenant_task_retry",
+        "register_task_kind",
+        "report_progress",
     }
 )
 

@@ -29,6 +29,7 @@ from app.auth.permissions import (
     PLATFORM_PLAN_UPDATE_STATUS,
     PLATFORM_SETTING_READ,
     PLATFORM_SETTING_UPDATE,
+    PLATFORM_TASK_READ,
     PLATFORM_TENANT_ABANDON,
     PLATFORM_TENANT_CREATE,
     PLATFORM_TENANT_READ,
@@ -43,6 +44,7 @@ from app.auth.permissions import (
     ROLE_ROLE_UPDATE,
     SETTING_CONFIG_READ,
     SETTING_CONFIG_UPDATE,
+    TASK_ITEM_READ,
     USER_EMPLOYEE_CREATE,
     USER_EMPLOYEE_EDIT,
     USER_EMPLOYEE_EXPORT,
@@ -125,7 +127,9 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         "platform:setting:read",
         "platform:setting:update",
     }
-    expected_codes = admin_codes | plan_codes | tenant_codes | setting_codes
+    task_codes = {PLATFORM_TASK_READ}
+    assert task_codes == {"platform:task:read"}
+    expected_codes = admin_codes | plan_codes | tenant_codes | setting_codes | task_codes
     assert expected_codes == PLATFORM_PERMISSION_CODES
     assert list_permission_codes(scope=PermissionScope.PLATFORM) == tuple(sorted(PLATFORM_PERMISSION_CODES))
 
@@ -152,6 +156,7 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         FILE_ITEM_READ,
         SETTING_CONFIG_READ,
         SETTING_CONFIG_UPDATE,
+        TASK_ITEM_READ,
     }
     assert expected_tenant_scope_codes == {
         "org:department:read",
@@ -176,6 +181,7 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         "file:item:read",
         "setting:config:read",
         "setting:config:update",
+        "task:item:read",
     }
     assert list_permission_codes(scope=PermissionScope.TENANT) == tuple(sorted(expected_tenant_scope_codes))
 
@@ -345,6 +351,11 @@ def test_list_grouped_permission_options_filters_tenant_scope_and_sorts_determin
                 PermissionOptionItem(code="setting:config:read", title="查看租户系统参数"),
                 PermissionOptionItem(code="setting:config:update", title="修改租户系统参数"),
             ),
+        ),
+        PermissionOptionGroup(
+            module="tasks",
+            module_title="任务中心",
+            permissions=(PermissionOptionItem(code="task:item:read", title="查看租户全部任务"),),
         ),
         PermissionOptionGroup(
             module="users",

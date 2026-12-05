@@ -396,15 +396,21 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Downgrade tenant schema."""
     conn = op.get_bind()
+    conn.execute(
+        sa.text(
+            "CREATE TEMP TABLE _tenant_audit_events_bak ON COMMIT DROP AS "
+            "SELECT id, occurred_at, category, actor_type, actor_account_id, "
+            "actor_employee_id, action, target_type, target_id, "
+            "outcome, denied_reason, request_id, detail "
+            "FROM public.tenant_audit_events"
+        )
+    )
     with audit_owner_context(conn):
         conn.execute(sa.text(f"SET LOCAL ROLE {AUDIT_OWNER_ROLE}"))
         conn.execute(sa.text("DROP FUNCTION IF EXISTS public.audit_drop_partitions_before(text, timestamptz)"))
         conn.execute(sa.text("DROP FUNCTION IF EXISTS public.audit_ensure_partitions(text, integer)"))
-        conn.execute(
-            sa.text("DROP TRIGGER IF EXISTS trg_tenant_audit_events_append_only ON public.tenant_audit_events")
-        )
-        conn.execute(sa.text("ALTER TABLE public.tenant_audit_events RENAME TO _tenant_audit_events_part"))
         conn.execute(sa.text("RESET ROLE"))
+    conn.execute(sa.text("DROP TABLE public.tenant_audit_events CASCADE"))
 
     op.execute(
         """
@@ -446,13 +452,9 @@ def downgrade() -> None:
             id, occurred_at, category, actor_type, actor_account_id,
             actor_employee_id, action, target_type, target_id,
             outcome, denied_reason, request_id, detail
-        FROM public._tenant_audit_events_part
+        FROM _tenant_audit_events_bak
         """
     )
-    with audit_owner_context(conn):
-        conn.execute(sa.text(f"SET LOCAL ROLE {AUDIT_OWNER_ROLE}"))
-        conn.execute(sa.text("DROP TABLE public._tenant_audit_events_part CASCADE"))
-        conn.execute(sa.text("RESET ROLE"))
 
     op.execute("CREATE INDEX ix_tenant_audit_events_occurred_at ON public.tenant_audit_events (occurred_at)")
     op.execute(

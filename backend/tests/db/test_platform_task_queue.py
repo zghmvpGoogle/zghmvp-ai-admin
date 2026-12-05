@@ -25,10 +25,15 @@ from app.db.platform.session import create_platform_engine, create_platform_sess
 from app.db.platform.task_dispatches import TaskDispatch
 from app.db.tenant.outbox import TenantOutbox
 from app.tasks.app import create_procrastinate_app
-from app.tasks.dispatch import DispatchStatus, TaskPayload, defer_platform_task, enqueue_tenant_task
+from app.tasks.dispatch import DispatchStatus, TaskCenterMeta, TaskPayload, defer_platform_task, enqueue_tenant_task
 from app.tasks.registry import NO_RETRY, TaskRegistry, TaskRetryPolicy, UnregisteredPayloadVersionError
 from app.tasks.worker import check_worker_health
 from tests.conftest import BACKEND_DIR, temporary_platform_database, temporary_tenant_database
+
+_TEST_TASK_META = TaskCenterMeta(
+    kind="exports.generate",
+    title="测试队列任务",
+)
 
 
 class _EchoPayloadV1(TaskPayload):
@@ -69,6 +74,7 @@ def test_defer_platform_task_commit_and_rollback_share_caller_transaction(platfo
                         _EchoPayloadV1(note="将被回滚"),
                         tenant_id=tenant_id,
                         business_op_id=rollback_op_id,
+                        meta=_TEST_TASK_META,
                     )
                     assert result.status is DispatchStatus.ENQUEUED
                     assert not result.already_exists
@@ -92,6 +98,7 @@ def test_defer_platform_task_commit_and_rollback_share_caller_transaction(platfo
                         tenant_id=tenant_id,
                         business_op_id=commit_op_id,
                         lock=f"tenant:{tenant_id}",
+                        meta=_TEST_TASK_META,
                     )
                     assert result.status is DispatchStatus.ENQUEUED
                     assert result.procrastinate_job_id is not None
@@ -158,6 +165,7 @@ def test_defer_platform_task_savepoint_and_prevalidation_prevent_orphan_dispatch
                             tenant_id=tenant_id,
                             business_op_id=op_id,
                             lock_mode="invalid_mode",
+                            meta=_TEST_TASK_META,
                         )
 
                     with pytest.raises(ValueError, match="时区"):
@@ -168,6 +176,7 @@ def test_defer_platform_task_savepoint_and_prevalidation_prevent_orphan_dispatch
                             tenant_id=tenant_id,
                             business_op_id=op_id,
                             schedule_at=datetime(2026, 12, 4, 12, 0),
+                            meta=_TEST_TASK_META,
                         )
 
                     # 2. 模拟插入 task_dispatches 后 defer_async 抛出异常：SAVEPOINT 回滚，绝不残留空 job_id 孤儿行
@@ -184,6 +193,7 @@ def test_defer_platform_task_savepoint_and_prevalidation_prevent_orphan_dispatch
                                 _EchoPayloadV1(note="子事务回滚"),
                                 tenant_id=tenant_id,
                                 business_op_id=op_id,
+                                meta=_TEST_TASK_META,
                             )
 
                     orphan_count = await session.scalar(select(func.count()).select_from(TaskDispatch))
@@ -196,6 +206,7 @@ def test_defer_platform_task_savepoint_and_prevalidation_prevent_orphan_dispatch
                         _EchoPayloadV1(note="正确重投"),
                         tenant_id=tenant_id,
                         business_op_id=op_id,
+                        meta=_TEST_TASK_META,
                     )
                     assert res.status is DispatchStatus.ENQUEUED
                     assert res.procrastinate_job_id is not None
@@ -213,6 +224,7 @@ def test_defer_platform_task_savepoint_and_prevalidation_prevent_orphan_dispatch
                                     tenant_id=tenant_id,
                                     business_op_id=candidate_op_id,
                                     priority=bad_priority,
+                                    meta=_TEST_TASK_META,
                                 )
                         for bad_mapping in (
                             {"payload_version": 1, "bad": object()},
@@ -226,6 +238,7 @@ def test_defer_platform_task_savepoint_and_prevalidation_prevent_orphan_dispatch
                                     bad_mapping,
                                     tenant_id=tenant_id,
                                     business_op_id=candidate_op_id,
+                                    meta=_TEST_TASK_META,
                                 )
                     await validate_session.rollback()
 
@@ -263,6 +276,7 @@ def test_defer_platform_task_rejects_non_default_or_empty_queue_before_db_write(
                                 tenant_id=tenant_id,
                                 business_op_id=op_id,
                                 queue=bad_queue,
+                                meta=_TEST_TASK_META,
                             )
 
                     # 拒绝发生在写库前，同一去重键随后以 default 可正常入队
@@ -274,6 +288,7 @@ def test_defer_platform_task_rejects_non_default_or_empty_queue_before_db_write(
                         tenant_id=tenant_id,
                         business_op_id=op_id,
                         queue="default",
+                        meta=_TEST_TASK_META,
                     )
                     assert res.status is DispatchStatus.ENQUEUED
                     assert res.procrastinate_job_id is not None
@@ -305,6 +320,7 @@ def test_defer_platform_task_deduplicates_sequential_and_concurrent_calls(
                         _EchoPayloadV1(note="首次"),
                         tenant_id=tenant_id,
                         business_op_id=seq_op_id,
+                        meta=_TEST_TASK_META,
                     )
                     await session1.commit()
 
@@ -318,6 +334,7 @@ def test_defer_platform_task_deduplicates_sequential_and_concurrent_calls(
                         _EchoPayloadV1(note="重复"),
                         tenant_id=tenant_id,
                         business_op_id=seq_op_id,
+                        meta=_TEST_TASK_META,
                     )
                     assert second.status is DispatchStatus.ALREADY_EXISTS
                     assert second.already_exists is True
@@ -353,6 +370,7 @@ def test_defer_platform_task_deduplicates_sequential_and_concurrent_calls(
                             _EchoPayloadV1(note=label),
                             tenant_id=tenant_id,
                             business_op_id=concurrent_op_id,
+                            meta=_TEST_TASK_META,
                         )
                         if res.status is DispatchStatus.ENQUEUED:
                             await asyncio.sleep(0.05)
@@ -395,6 +413,7 @@ def test_enqueue_tenant_task_writes_outbox_in_caller_transaction(platform_admin_
                         "announcements.fanout",
                         _EchoPayloadV1(note="租户回滚"),
                         business_op_id=rollback_op_id,
+                        meta=_TEST_TASK_META,
                     )
                     assert enqueued.outbox_id > 0
                     assert session.in_transaction()
@@ -410,6 +429,7 @@ def test_enqueue_tenant_task_writes_outbox_in_caller_transaction(platform_admin_
                         "announcements.fanout",
                         _EchoPayloadV1(note="租户提交"),
                         business_op_id=commit_op_id,
+                        meta=_TEST_TASK_META,
                     )
                     await session.commit()
 
@@ -431,6 +451,7 @@ def test_enqueue_tenant_task_writes_outbox_in_caller_transaction(platform_admin_
                             "announcements.fanout",
                             _EchoPayloadV1(note="重复写入"),
                             business_op_id=commit_op_id,
+                            meta=_TEST_TASK_META,
                         )
                     await dup_session.rollback()
             finally:
@@ -488,10 +509,20 @@ def test_procrastinate_worker_runs_versioned_tasks_no_retry_unknown_version_and_
             try:
                 async with session_factory() as session:
                     j_v1 = await defer_platform_task(
-                        session, echo_task, _EchoPayloadV1(note="一"), tenant_id=None, business_op_id=uuid4()
+                        session,
+                        echo_task,
+                        _EchoPayloadV1(note="一"),
+                        tenant_id=None,
+                        business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     j_v2 = await defer_platform_task(
-                        session, echo_task, _EchoPayloadV2(note="二", repeat=2), tenant_id=None, business_op_id=uuid4()
+                        session,
+                        echo_task,
+                        _EchoPayloadV2(note="二", repeat=2),
+                        tenant_id=None,
+                        business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     j_bad_ver = await defer_platform_task(
                         session,
@@ -499,12 +530,23 @@ def test_procrastinate_worker_runs_versioned_tasks_no_retry_unknown_version_and_
                         {"payload_version": 99, "note": "未知版本"},
                         tenant_id=None,
                         business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     j_flaky = await defer_platform_task(
-                        session, flaky_task, _EchoPayloadV1(note="恢复"), tenant_id=None, business_op_id=uuid4()
+                        session,
+                        flaky_task,
+                        _EchoPayloadV1(note="恢复"),
+                        tenant_id=None,
+                        business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     j_no_retry = await defer_platform_task(
-                        session, no_retry_task, _EchoPayloadV1(note="即停"), tenant_id=None, business_op_id=uuid4()
+                        session,
+                        no_retry_task,
+                        _EchoPayloadV1(note="即停"),
+                        tenant_id=None,
+                        business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     await session.commit()
 
@@ -583,6 +625,7 @@ def test_task_payload_with_context_field_does_not_collide_with_framework_context
                         _ContextFieldPayloadV1(context="业务上下文字段值"),
                         tenant_id=None,
                         business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     j_bad_ver = await defer_platform_task(
                         session,
@@ -590,6 +633,7 @@ def test_task_payload_with_context_field_does_not_collide_with_framework_context
                         {"payload_version": 77, "context": "未登记版本上下文"},
                         tenant_id=None,
                         business_op_id=uuid4(),
+                        meta=_TEST_TASK_META,
                     )
                     await session.commit()
 
@@ -643,7 +687,7 @@ from app.core.logging import configure_logging
 from app.core.secret_box import generate_encryption_key
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.tasks.app import create_procrastinate_app, suppress_procrastinate_logging
-from app.tasks.dispatch import TaskPayload, defer_platform_task
+from app.tasks.dispatch import TaskCenterMeta, TaskPayload, defer_platform_task
 from app.tasks.registry import NO_RETRY, TaskNonRetryableError, TaskRegistry, TaskRetryPolicy
 
 class SecretPayloadV1(TaskPayload):
@@ -705,23 +749,24 @@ async def main() -> None:
 
     engine = create_platform_engine(db_url)
     session_factory = create_platform_session_factory(engine)
+    meta = TaskCenterMeta(kind="exports.generate", title="日志哨兵测试任务")
     try:
         async with session_factory() as session:
             await defer_platform_task(
                 session, ok_task, SecretPayloadV1(secret={payload_sentinel!r}),
-                tenant_id=None, business_op_id=uuid4(),
+                tenant_id=None, business_op_id=uuid4(), meta=meta,
             )
             await defer_platform_task(
                 session, retry_task, SecretPayloadV1(secret={payload_sentinel!r}),
-                tenant_id=None, business_op_id=uuid4(),
+                tenant_id=None, business_op_id=uuid4(), meta=meta,
             )
             await defer_platform_task(
                 session, fail_task, SecretPayloadV1(secret={payload_sentinel!r}),
-                tenant_id=None, business_op_id=uuid4(),
+                tenant_id=None, business_op_id=uuid4(), meta=meta,
             )
             j_non_retry = await defer_platform_task(
                 session, non_retry_task, SecretPayloadV1(secret={payload_sentinel!r}),
-                tenant_id=None, business_op_id=uuid4(),
+                tenant_id=None, business_op_id=uuid4(), meta=meta,
             )
             j_extra_key = await defer_platform_task(
                 session,
@@ -729,10 +774,11 @@ async def main() -> None:
                 {{"payload_version": 1, "secret": {payload_sentinel!r}, {extra_key_sentinel!r}: "v"}},
                 tenant_id=None,
                 business_op_id=uuid4(),
+                meta=meta,
             )
             await defer_platform_task(
                 session, ok_task, {{"payload_version": {unregistered_ver_num}, "secret": {payload_sentinel!r}}},
-                tenant_id=None, business_op_id=uuid4(),
+                tenant_id=None, business_op_id=uuid4(), meta=meta,
             )
             await session.execute(
                 text(

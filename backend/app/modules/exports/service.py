@@ -14,7 +14,7 @@ import contextlib
 import io
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -65,7 +65,15 @@ from app.modules.exports.schemas import (
 )
 from app.modules.files import service as files_service
 from app.modules.files.schemas import FileCategory
-from app.tasks.dispatch import enqueue_tenant_task
+from app.tasks.dispatch import (
+    SAFE_TECHNICAL_FAILURE_MESSAGE,
+    TaskCenterMeta,
+    enqueue_tenant_task,
+    mark_failed,
+    mark_succeeded,
+    prepare_tenant_task_retry,
+    report_progress,
+)
 from app.tenancy import TenantEnginePool, open_tenant_session
 
 logger = logging.getLogger(__name__)
@@ -325,6 +333,8 @@ async def _generate_export_into_job[Q](
     actor_type: TenantAuditActorType,
     now: datetime,
     async_max_rows: int,
+    on_progress: Callable[[int, int | None, str], Awaitable[None]] | None = None,
+    expected_total_rows: int | None = None,
 ) -> Path | None:
     """同步与异步共用的唯一导出生成函数：以 fresh_ctx 逐批取数、写逐行授权快照、生成水印 .xlsx 并记录哈希与过期时间。"""
     collected: list[ExportRowRecord] = []
@@ -338,6 +348,8 @@ async def _generate_export_into_job[Q](
             batch_offset=0,
             batch_limit=_EXPORT_BATCH_SIZE,
         )
+        if on_progress is not None:
+            await on_progress(len(collected), expected_total_rows or len(collected), "正在读取导出数据")
     else:
         offset = 0
         while True:
@@ -359,6 +371,8 @@ async def _generate_export_into_job[Q](
                     _EXPORT_ROW_LIMIT_REASON_CN,
                     detail={"row_count": len(collected), "limit": async_max_rows},
                 )
+            if on_progress is not None:
+                await on_progress(len(collected), expected_total_rows, "正在读取导出数据")
             if len(batch) < _EXPORT_BATCH_SIZE:
                 break
             offset += len(batch)
@@ -370,6 +384,9 @@ async def _generate_export_into_job[Q](
         job.finished_at = now
         await tenant_session.flush()
         return None
+
+    if on_progress is not None:
+        await on_progress(actual_count, actual_count, "正在生成水印文件")
 
     exporter_display_name, exporter_username = await _load_exporter_identity(
         tenant_session,
@@ -625,6 +642,16 @@ async def create_export[Q](
                 export_id=job.id,
             ),
             business_op_id=business_op_id,
+            meta=TaskCenterMeta(
+                kind=EXPORT_GENERATE_TASK_NAME,
+                title=f"导出{source.default_file_stem}",
+                initiator_account_id=fresh_ctx.account_id,
+                initiator_employee_id=fresh_ctx.employee_id,
+                subject_type="export_job",
+                subject_id=str(job.id),
+                progress_total=eligible_count,
+                stage_label="已排队，等待生成",
+            ),
         )
         await write_tenant_audit(
             tenant_session,
@@ -675,6 +702,92 @@ async def get_export_job(
     if job is None or job.initiator_account_id != ctx.account_id:
         raise AppError(ErrorCode.NOT_FOUND, _EXPORT_NOT_FOUND_MESSAGE)
     return _to_export_job_response(job)
+
+
+# 不注册为 AI 工具：手动重试异步导出任务需重新走发件箱与最新权限复核。
+async def retry_export_job(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    source_key: str,
+    export_id: UUID,
+) -> ExportJobResponse:
+    """手动重试失败且可重试的异步导出任务：本人 + 本租户归属校验 -> TASK_NOT_RETRYABLE 核对 -> 写发件箱 run_no+1。"""
+    try:
+        job = (
+            await tenant_session.execute(
+                select(ExportJob)
+                .where(
+                    ExportJob.id == export_id,
+                    ExportJob.source_key == source_key,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if job is None or job.initiator_account_id != ctx.account_id:
+            raise AppError(ErrorCode.NOT_FOUND, _EXPORT_NOT_FOUND_MESSAGE)
+
+        if job.status != ExportJobStatus.FAILED.value:
+            raise AppError(
+                ErrorCode.TASK_NOT_RETRYABLE,
+                "仅失败状态的导出任务允许手动重试",
+                detail={"status": job.status, "reason": "not_failed"},
+            )
+        if job.business_op_id is None:
+            raise AppError(
+                ErrorCode.TASK_NOT_RETRYABLE,
+                "该导出任务不支持手动重试",
+                detail={"status": job.status, "reason": "non_retryable"},
+            )
+
+        prepared = await prepare_tenant_task_retry(
+            platform_session,
+            tenant_id=ctx.tenant_id,
+            business_op_id=job.business_op_id,
+        )
+        await platform_session.rollback()
+
+        job.status = ExportJobStatus.QUEUED.value
+        job.error_message = None
+        job.finished_at = None
+        await tenant_session.flush()
+
+        await enqueue_tenant_task(
+            tenant_session,
+            task=EXPORT_GENERATE_TASK_NAME,
+            payload=ExportGeneratePayload(
+                payload_version=1,
+                tenant_id=ctx.tenant_id,
+                export_id=job.id,
+            ),
+            business_op_id=job.business_op_id,
+            meta=prepared.meta,
+            run_no=prepared.next_run_no,
+        )
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.EXPORT_RETRIED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=ctx.account_id,
+            actor_employee_id=ctx.employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="export_job",
+            target_id=job.id,
+            detail={
+                "export_id": str(job.id),
+                "run_no": prepared.next_run_no,
+                "source_key": job.source_key,
+                "scope": job.scope,
+            },
+        )
+        resp = _to_export_job_response(job)
+        await tenant_session.commit()
+        return resp
+    except BaseException:
+        await _rollback_sessions(tenant_session, platform_session)
+        raise
 
 
 # 不注册为 AI 工具：导出文件下载需经逐行实时授权复核并经文件模块统一下载出口返回。
@@ -1053,8 +1166,18 @@ async def execute_export_generate_task(
                         "reason": "authorization_changed",
                     },
                 )
+                business_op_id = job.business_op_id
                 await tenant_session.commit()
                 await platform_session.rollback()
+                if business_op_id is not None:
+                    async with platform_session_factory() as tc_sess, tc_sess.begin():
+                        await mark_failed(
+                            tc_sess,
+                            tenant_id=payload.tenant_id,
+                            business_op_id=business_op_id,
+                            error_message=_EXPORT_PERM_CHANGED_REASON_CN,
+                            retryable=False,
+                        )
                 return False
 
             parsed_query = source.parse_query(job.normalized_query)
@@ -1090,9 +1213,46 @@ async def execute_export_generate_task(
                         "reason": "row_limit_exceeded",
                     },
                 )
+                business_op_id = job.business_op_id
                 await tenant_session.commit()
                 await platform_session.rollback()
+                if business_op_id is not None:
+                    async with platform_session_factory() as tc_sess, tc_sess.begin():
+                        await mark_failed(
+                            tc_sess,
+                            tenant_id=payload.tenant_id,
+                            business_op_id=business_op_id,
+                            error_message=_EXPORT_ROW_LIMIT_REASON_CN,
+                            retryable=False,
+                        )
                 return False
+
+            business_op_id = job.business_op_id
+
+            async def _on_export_progress(done: int, total: int | None, stage: str) -> None:
+                if business_op_id is None:
+                    return
+                async with platform_session_factory() as tc_sess, tc_sess.begin():
+                    await report_progress(
+                        tc_sess,
+                        tenant_id=payload.tenant_id,
+                        business_op_id=business_op_id,
+                        done=done,
+                        total=total,
+                        stage_label=stage,
+                    )
+
+            if business_op_id is not None:
+                async with platform_session_factory() as tc_sess, tc_sess.begin():
+                    await report_progress(
+                        tc_sess,
+                        tenant_id=payload.tenant_id,
+                        business_op_id=business_op_id,
+                        done=0,
+                        total=live_count,
+                        stage_label="正在查询导出数据",
+                        force=True,
+                    )
 
             try:
                 written_file = await _generate_export_into_job(
@@ -1108,18 +1268,19 @@ async def execute_export_generate_task(
                     actor_type=TenantAuditActorType.ACCOUNT,
                     now=now,
                     async_max_rows=async_max,
+                    on_progress=_on_export_progress,
+                    expected_total_rows=live_count,
                 )
             except AppError as exc:
                 if exc.code in {ErrorCode.EXPORT_ROW_LIMIT_EXCEEDED, ErrorCode.PLAN_LIMIT_EXCEEDED}:
                     is_quota = exc.code is ErrorCode.PLAN_LIMIT_EXCEEDED
+                    reason_cn = _EXPORT_QUOTA_EXCEEDED_REASON_CN if is_quota else _EXPORT_ROW_LIMIT_REASON_CN
                     await tenant_session.rollback()
                     await platform_session.rollback()
                     reloaded = await tenant_session.get(ExportJob, payload.export_id)
                     if reloaded is not None:
                         reloaded.status = ExportJobStatus.FAILED.value
-                        reloaded.error_message = (
-                            _EXPORT_QUOTA_EXCEEDED_REASON_CN if is_quota else _EXPORT_ROW_LIMIT_REASON_CN
-                        )
+                        reloaded.error_message = reason_cn
                         reloaded.finished_at = now
                         await write_tenant_audit(
                             tenant_session,
@@ -1137,11 +1298,69 @@ async def execute_export_generate_task(
                             },
                         )
                         await tenant_session.commit()
+                    if business_op_id is not None:
+                        async with platform_session_factory() as tc_sess, tc_sess.begin():
+                            await mark_failed(
+                                tc_sess,
+                                tenant_id=payload.tenant_id,
+                                business_op_id=business_op_id,
+                                error_message=reason_cn,
+                                retryable=False,
+                            )
                     return False
                 raise
+            except Exception:
+                # 技术性故障（数据库/磁盘/未预期异常）：统一安全中文提示且允许手动重试（绝不外泄异常原文）
+                if written_file is not None:
+                    with contextlib.suppress(OSError):
+                        written_file.unlink()
+                    written_file = None
+                await _rollback_sessions(tenant_session, platform_session)
+                reloaded = await tenant_session.get(ExportJob, payload.export_id)
+                if reloaded is not None:
+                    reloaded.status = ExportJobStatus.FAILED.value
+                    reloaded.error_message = SAFE_TECHNICAL_FAILURE_MESSAGE
+                    reloaded.finished_at = now
+                    await write_tenant_audit(
+                        tenant_session,
+                        action=TenantAuditAction.EXPORT_FAILED,
+                        actor_type=TenantAuditActorType.ACCOUNT,
+                        actor_account_id=reloaded.initiator_account_id,
+                        actor_employee_id=reloaded.initiator_employee_id,
+                        outcome=TenantAuditOutcome.ALLOWED,
+                        target_type="export_job",
+                        target_id=reloaded.id,
+                        detail={
+                            "source_key": reloaded.source_key,
+                            "scope": reloaded.scope,
+                            "reason": "technical_error",
+                        },
+                    )
+                    await tenant_session.commit()
+                if business_op_id is not None:
+                    async with platform_session_factory() as tc_sess, tc_sess.begin():
+                        await mark_failed(
+                            tc_sess,
+                            tenant_id=payload.tenant_id,
+                            business_op_id=business_op_id,
+                            error_message=SAFE_TECHNICAL_FAILURE_MESSAGE,
+                            retryable=True,
+                        )
+                return False
 
+            final_count = job.row_count or 0
             await tenant_session.commit()
             await platform_session.rollback()
+            if business_op_id is not None:
+                async with platform_session_factory() as tc_sess, tc_sess.begin():
+                    await mark_succeeded(
+                        tc_sess,
+                        tenant_id=payload.tenant_id,
+                        business_op_id=business_op_id,
+                        stage_label="导出已完成",
+                        progress_done=final_count,
+                        progress_total=final_count,
+                    )
             return True
         except BaseException:
             if written_file is not None:
@@ -1167,4 +1386,5 @@ __all__ = [
     "get_export_sync_max_rows",
     "register_export_data_source",
     "render_xlsx_bytes",
+    "retry_export_job",
 ]

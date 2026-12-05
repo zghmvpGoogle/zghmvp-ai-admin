@@ -1,7 +1,6 @@
 """平台队列派发登记与任务中心 ORM 模型（平台库，ADR 0005 / #100）。"""
 
 from datetime import datetime
-from enum import StrEnum
 from uuid import UUID
 
 from sqlalchemy import (
@@ -20,23 +19,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.task_types import TaskStatus, TaskVisibility
 from app.db.platform.base import PlatformBase
-
-
-class TaskVisibility(StrEnum):
-    """任务中心可见性：listed 进任务列表，system 仅内部运维调度不进列表。"""
-
-    LISTED = "listed"
-    SYSTEM = "system"
-
-
-class TaskStatus(StrEnum):
-    """任务中心统一生命周期状态。"""
-
-    QUEUED = "queued"
-    RUNNING = "running"
-    SUCCEEDED = "succeeded"
-    FAILED = "failed"
 
 
 class TaskDispatch(PlatformBase):

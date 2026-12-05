@@ -93,6 +93,9 @@ PLATFORM_TENANT_UPDATE_EXPIRY: Final[str] = "platform:tenant:update_expiry"
 PLATFORM_SETTING_READ: Final[str] = "platform:setting:read"
 PLATFORM_SETTING_UPDATE: Final[str] = "platform:setting:update"
 
+# 平台任务中心权限码（#100 / #102）
+PLATFORM_TASK_READ: Final[str] = "platform:task:read"
+
 # 租户部门管理模块权限码（#46 / #50）
 ORG_DEPARTMENT_READ: Final[str] = "org:department:read"
 ORG_DEPARTMENT_CREATE: Final[str] = "org:department:create"
@@ -126,6 +129,9 @@ SETTING_CONFIG_UPDATE: Final[str] = "setting:config:update"
 
 # 租户文件管理模块权限码（#100 / #101）
 FILE_ITEM_READ: Final[str] = "file:item:read"
+
+# 租户任务中心模块权限码（#100 / #102）
+TASK_ITEM_READ: Final[str] = "task:item:read"
 
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
@@ -439,6 +445,22 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         module_title="文件管理",
         name="查看文件与存储用量",
         description="查看本租户存储空间用量分布与文件元数据清单（不含下载他人文件权限）",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_TASK_READ,
+        scope=PermissionScope.PLATFORM,
+        module="tasks",
+        module_title="任务中心",
+        name="查看平台任务",
+        description="查看平台级异步任务列表与执行进度",
+    ),
+    PermissionDescriptor(
+        code=TASK_ITEM_READ,
+        scope=PermissionScope.TENANT,
+        module="tasks",
+        module_title="任务中心",
+        name="查看租户全部任务",
+        description="查看本租户内全部业务异步任务列表与执行进度",
     ),
 )
 

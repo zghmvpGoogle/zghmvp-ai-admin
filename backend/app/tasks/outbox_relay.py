@@ -29,11 +29,11 @@ from app.core.config_registry import (
 )
 from app.core.config_store import get_config_value
 from app.core.errors import AppError, ErrorCode
-from app.db.platform.task_dispatches import TaskDispatch
+from app.db.platform.task_dispatches import TaskDispatch, TaskStatus
 from app.db.platform.tenants import Tenant, TenantLifecycleStatus
 from app.db.tenant.outbox import TenantOutbox
 from app.modules.tenants.schemas import TENANT_PROVISION_TASK_NAME
-from app.tasks.dispatch import DispatchResult, DispatchStatus, defer_platform_task
+from app.tasks.dispatch import DispatchResult, DispatchStatus, TaskCenterMeta, defer_platform_task
 from app.tasks.registry import (
     DEFAULT_TASK_REGISTRY,
     InvalidTaskPayloadError,
@@ -151,7 +151,7 @@ def _validate_outbox_row(
     row: TenantOutbox,
     *,
     source_tenant_id: UUID,
-) -> tuple[RegisteredTask, TenantTaskPayload]:
+) -> tuple[RegisteredTask, TenantTaskPayload, TaskCenterMeta]:
     if row.task_name in _PLATFORM_ONLY_TASK_NAMES:
         raise InvalidTaskPayloadError(f"任务 {row.task_name} 为纯平台系统任务，禁止经租户发件箱投递")
     registered = registry.get(row.task_name)
@@ -162,7 +162,11 @@ def _validate_outbox_row(
         raise InvalidTaskPayloadError(f"任务 {row.task_name} 参数模型未继承 TenantTaskPayload，禁止经租户发件箱投递")
     if parsed_payload.tenant_id != source_tenant_id:
         raise InvalidTaskPayloadError(f"任务 {row.task_name} 参数中的租户编号与发件箱来源租户不一致，已拒绝投递")
-    return registered, parsed_payload
+    try:
+        parsed_meta = TaskCenterMeta.from_storage_dict(row.task_meta)
+    except Exception as exc:
+        raise InvalidTaskPayloadError(f"任务 {row.task_name} 任务中心元数据非法：{exc}") from None
+    return registered, parsed_payload, parsed_meta
 
 
 async def _check_tenant_relay_admission(
@@ -294,7 +298,7 @@ async def relay_tenant_outbox(
                             continue
 
                         try:
-                            registered_task, parsed_payload = _validate_outbox_row(
+                            registered_task, parsed_payload, parsed_meta = _validate_outbox_row(
                                 registry,
                                 row,
                                 source_tenant_id=tenant_id,
@@ -312,14 +316,20 @@ async def relay_tenant_outbox(
                         else:
                             dispatch_result: DispatchResult | None = None
                             async with platform_session_factory() as dispatch_session, dispatch_session.begin():
-                                # 崩溃恢复补标场景：平台库已存在派发登记时直接幂等补标，不重复入队
+                                # 崩溃恢复补标 vs 手动重试（run_no 递增且平台记录为 failed）判定
                                 existing_dispatch = await dispatch_session.scalar(
                                     select(TaskDispatch).where(
                                         TaskDispatch.tenant_id == tenant_id,
                                         TaskDispatch.business_op_id == row.business_op_id,
                                     )
                                 )
-                                if existing_dispatch is not None:
+                                needs_retry_redispatch = (
+                                    existing_dispatch is not None
+                                    and row.run_no > 1
+                                    and existing_dispatch.run_no < row.run_no
+                                    and existing_dispatch.status == TaskStatus.FAILED.value
+                                )
+                                if existing_dispatch is not None and not needs_retry_redispatch:
                                     dispatch_result = DispatchResult(
                                         status=DispatchStatus.ALREADY_EXISTS,
                                         task_name=registered_task.name,
@@ -327,9 +337,10 @@ async def relay_tenant_outbox(
                                         business_op_id=row.business_op_id,
                                         dispatch_id=existing_dispatch.id,
                                         procrastinate_job_id=existing_dispatch.procrastinate_job_id,
+                                        run_no=existing_dispatch.run_no,
                                     )
                                 else:
-                                    # 新投递前实时复核平台库租户准入状态
+                                    # 新投递或重试再投递前实时复核平台库租户准入状态
                                     admission_pause = await _check_tenant_relay_admission(
                                         dispatch_session,
                                         tenant_id=tenant_id,
@@ -344,6 +355,8 @@ async def relay_tenant_outbox(
                                             parsed_payload,
                                             tenant_id=tenant_id,
                                             business_op_id=row.business_op_id,
+                                            meta=parsed_meta,
+                                            run_no=row.run_no,
                                         )
 
                             if dispatch_result is not None:

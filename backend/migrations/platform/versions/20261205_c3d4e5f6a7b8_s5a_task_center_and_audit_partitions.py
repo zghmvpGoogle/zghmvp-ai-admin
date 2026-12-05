@@ -315,18 +315,21 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Downgrade platform schema."""
     conn = op.get_bind()
+    conn.execute(
+        sa.text(
+            "CREATE TEMP TABLE _platform_audit_logs_bak ON COMMIT DROP AS "
+            "SELECT id, occurred_at, actor_type, actor_account_id, actor_description, "
+            "action, target_type, target_id, outcome, denied_reason, "
+            "reason, request_id, client_ip, detail "
+            "FROM public.platform_audit_logs"
+        )
+    )
     with audit_owner_context(conn):
         conn.execute(sa.text(f"SET LOCAL ROLE {AUDIT_OWNER_ROLE}"))
         conn.execute(sa.text("DROP FUNCTION IF EXISTS public.audit_drop_partitions_before(text, timestamptz)"))
         conn.execute(sa.text("DROP FUNCTION IF EXISTS public.audit_ensure_partitions(text, integer)"))
-        conn.execute(
-            sa.text("DROP TRIGGER IF EXISTS trg_platform_audit_logs_no_truncate ON public.platform_audit_logs")
-        )
-        conn.execute(
-            sa.text("DROP TRIGGER IF EXISTS trg_platform_audit_logs_append_only ON public.platform_audit_logs")
-        )
-        conn.execute(sa.text("ALTER TABLE public.platform_audit_logs RENAME TO _platform_audit_logs_part"))
         conn.execute(sa.text("RESET ROLE"))
+    conn.execute(sa.text("DROP TABLE public.platform_audit_logs CASCADE"))
 
     op.execute(
         """
@@ -364,13 +367,9 @@ def downgrade() -> None:
             id, occurred_at, actor_type, actor_account_id, actor_description,
             action, target_type, target_id, outcome, denied_reason,
             reason, request_id, client_ip, detail
-        FROM public._platform_audit_logs_part
+        FROM _platform_audit_logs_bak
         """
     )
-    with audit_owner_context(conn):
-        conn.execute(sa.text(f"SET LOCAL ROLE {AUDIT_OWNER_ROLE}"))
-        conn.execute(sa.text("DROP TABLE public._platform_audit_logs_part CASCADE"))
-        conn.execute(sa.text("RESET ROLE"))
 
     op.execute("CREATE INDEX ix_platform_audit_logs_occurred_at ON public.platform_audit_logs (occurred_at)")
     op.execute(

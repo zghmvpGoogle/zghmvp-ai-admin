@@ -1,0 +1,182 @@
+"""任务中心查询服务：经 app.tasks.dispatch 门面读取隔离后的任务视图并截断 page_size。"""
+
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.guard import AuthenticatedSession
+from app.core.config_registry import PAGE_SIZE_MAX_KEY
+from app.core.config_store import get_config_value
+from app.modules.tasks.schemas import (
+    TaskInitiatorSummary,
+    TaskItem,
+    TaskListResponse,
+    TaskProgressInfo,
+    TaskResultAction,
+)
+from app.tasks.dispatch import (
+    TaskRecord,
+    TaskStatus,
+)
+from app.tasks.dispatch import (
+    get_my_task as _get_my_task,
+)
+from app.tasks.dispatch import (
+    list_my_tasks as _list_my_tasks,
+)
+from app.tasks.dispatch import (
+    list_platform_tasks as _list_platform_tasks,
+)
+from app.tasks.dispatch import (
+    list_tenant_tasks as _list_tenant_tasks,
+)
+
+
+def _clamp_page_size(requested: int) -> int:
+    raw = get_config_value(PAGE_SIZE_MAX_KEY)
+    max_size = raw if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1 else 100
+    return max(1, min(requested, max_size))
+
+
+def _to_task_item(record: TaskRecord) -> TaskItem:
+    result_action = (
+        TaskResultAction(type=record.result_action_type, subject_id=record.subject_id)
+        if record.result_action_type is not None and record.subject_id is not None
+        else None
+    )
+    initiator = (
+        TaskInitiatorSummary(
+            account_id=record.initiator_account_id,
+            display_name=record.initiator_display_name or "未知用户",
+        )
+        if record.initiator_account_id is not None
+        else None
+    )
+    return TaskItem(
+        task_id=record.task_id,
+        kind=record.kind,
+        kind_label=record.kind_label,
+        title=record.title,
+        status=record.status,
+        progress=TaskProgressInfo(
+            done=record.progress_done,
+            total=record.progress_total,
+            percent=record.progress_percent,
+        ),
+        stage_label=record.stage_label,
+        error_message=record.error_message,
+        retryable=record.retryable,
+        retry_operation=record.retry_operation,
+        result_action=result_action,
+        subject_type=record.subject_type,
+        subject_id=record.subject_id,
+        initiator=initiator,
+        run_no=record.run_no,
+        attempts=record.attempts,
+        state_version=record.state_version,
+        created_at=record.created_at,
+        started_at=record.started_at,
+        finished_at=record.finished_at,
+    )
+
+
+async def list_my_tasks(
+    platform_session: AsyncSession,
+    *,
+    auth_session: AuthenticatedSession,
+    status: TaskStatus | None,
+    kind: str | None,
+    page: int,
+    page_size: int,
+) -> TaskListResponse:
+    """查询当前工作区下由本人发起的任务列表。"""
+    effective_page_size = _clamp_page_size(page_size)
+    records, total = await _list_my_tasks(
+        platform_session,
+        session_type=auth_session.session_type,
+        account_id=auth_session.account_id,
+        tenant_id=auth_session.tenant_id,
+        status=status,
+        kind=kind,
+        page=page,
+        page_size=effective_page_size,
+    )
+    return TaskListResponse(
+        items=[_to_task_item(r) for r in records],
+        total=total,
+        page=page,
+        page_size=effective_page_size,
+    )
+
+
+async def get_my_task(
+    platform_session: AsyncSession,
+    *,
+    auth_session: AuthenticatedSession,
+    task_id: UUID,
+) -> TaskItem:
+    """查询当前工作区下由本人发起的单条任务详情。"""
+    record = await _get_my_task(
+        platform_session,
+        session_type=auth_session.session_type,
+        account_id=auth_session.account_id,
+        tenant_id=auth_session.tenant_id,
+        task_id=task_id,
+    )
+    return _to_task_item(record)
+
+
+async def list_tenant_tasks(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    status: TaskStatus | None,
+    kind: str | None,
+    initiator_employee_id: UUID | None,
+    page: int,
+    page_size: int,
+) -> TaskListResponse:
+    """查询本租户全部业务任务（仅限当前租户的 listed 租户任务）。"""
+    effective_page_size = _clamp_page_size(page_size)
+    records, total = await _list_tenant_tasks(
+        platform_session,
+        tenant_id=tenant_id,
+        status=status,
+        kind=kind,
+        initiator_employee_id=initiator_employee_id,
+        page=page,
+        page_size=effective_page_size,
+    )
+    return TaskListResponse(
+        items=[_to_task_item(r) for r in records],
+        total=total,
+        page=page,
+        page_size=effective_page_size,
+    )
+
+
+async def list_platform_tasks(
+    platform_session: AsyncSession,
+    *,
+    status: TaskStatus | None,
+    kind: str | None,
+    initiator_account_id: UUID | None,
+    page: int,
+    page_size: int,
+) -> TaskListResponse:
+    """查询平台级全部任务（绝不包含任何租户业务任务或系统任务）。"""
+    effective_page_size = _clamp_page_size(page_size)
+    records, total = await _list_platform_tasks(
+        platform_session,
+        status=status,
+        kind=kind,
+        initiator_account_id=initiator_account_id,
+        page=page,
+        page_size=effective_page_size,
+    )
+    return TaskListResponse(
+        items=[_to_task_item(r) for r in records],
+        total=total,
+        page=page,
+        page_size=effective_page_size,
+    )

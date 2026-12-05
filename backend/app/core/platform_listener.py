@@ -89,6 +89,7 @@ class PlatformNotifyListener:
         self._application_name = f"{application_name_prefix}{self._instance_id}"
         self._clock = clock
         self._handlers: dict[str, ChannelHandler] = {}
+        self._observers: dict[str, list[Callable[[str], Awaitable[None] | None]]] = {}
 
         self._state: ListenerState = ListenerState.STOPPED
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -126,6 +127,13 @@ class PlatformNotifyListener:
         if clean_channel in self._handlers:
             raise ValueError(f"监听频道重复注册：{clean_channel}")
         self._handlers[clean_channel] = handler
+
+    def add_channel_observer(self, channel: str, callback: Callable[[str], Awaitable[None] | None]) -> None:
+        """为已注册频道追加只读观察者（如 SSE 转发 auth_policy_changed / config_changed），不干扰主校准状态机。"""
+        clean_channel = channel.strip()
+        if not clean_channel:
+            raise ValueError("监听频道名称不能为空")
+        self._observers.setdefault(clean_channel, []).append(callback)
 
     def list_channels(self) -> tuple[str, ...]:
         return tuple(self._handlers.keys())
@@ -178,9 +186,22 @@ class PlatformNotifyListener:
         if handler is None:
             return True
         result = handler.on_notify(payload)
-        if inspect.isawaitable(result):
-            return bool(await result)
-        return bool(result)
+        ok = bool(await result) if inspect.isawaitable(result) else bool(result)
+        for observer in self._observers.get(channel, ()):
+            try:
+                obs_result = observer(payload)
+                if inspect.isawaitable(obs_result):
+                    await obs_result
+            except Exception as exc:
+                logger.warning(
+                    "频道观察者回调异常",
+                    extra={
+                        "instance_id": self._instance_id,
+                        "channel": channel,
+                        "error_type": type(exc).__name__,
+                    },
+                )
+        return ok
 
     async def _drain_pending_notifies(self, driver_conn: psycopg.AsyncConnection) -> set[str]:
         """非阻塞排空当前监听连接缓冲区中的积压通知，返回请求重新校准的频道集合。"""

@@ -693,6 +693,11 @@ _EXPORT_STALE_EXAMPLE = ErrorResponse(
     message="您的访问或导出权限已变化，旧导出文件不可下载，请按当前权限重新生成",
     detail={"reason": "authorization_changed"},
 )
+_TASK_NOT_RETRYABLE_EXAMPLE = ErrorResponse(
+    code=ErrorCode.TASK_NOT_RETRYABLE,
+    message="该任务失败原因不可手动重试，请修正前置条件后重新发起",
+    detail={"status": "failed", "reason": "non_retryable"},
+)
 
 
 @router.post(
@@ -760,6 +765,37 @@ async def get_employee_export(
     return await service.get_employee_export(
         ctx,
         tenant_session,
+        export_id=export_id,
+    )
+
+
+@router.post(
+    "/exports/{export_id}/retry",
+    operation_id="retryEmployeeExport",
+    summary="手动重试失败且可重试的员工异步导出任务",
+    status_code=202,
+    openapi_extra=route_policy(RouteCategory.TENANT, USER_EMPLOYEE_EXPORT),
+    responses=contract_examples(
+        _EXPORT_QUEUED_EXAMPLE,
+        status_code=202,
+        errors={
+            401: _AUTH_REQUIRED_EXAMPLE,
+            403: _PERMISSION_DENIED_EXAMPLE,
+            404: _EXPORT_NOT_FOUND_EXAMPLE,
+            409: _TASK_NOT_RETRYABLE_EXAMPLE,
+        },
+    ),
+)
+async def retry_employee_export(
+    export_id: UUID,
+    ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
+    tenant_session: TenantWriteSession,
+) -> ExportJobResponse:
+    return await service.retry_employee_export(
+        ctx,
+        tenant_session,
+        platform_session,
         export_id=export_id,
     )
 

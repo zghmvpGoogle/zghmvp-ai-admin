@@ -79,6 +79,7 @@ class AuthenticatedSession:
     email: str
     password_change_required: bool
     tenant_id: UUID | None = None
+    access_token_expires_at: datetime | None = None
 
 
 def _extract_bearer_token(request: Request) -> str:
@@ -434,6 +435,65 @@ async def enter_tenant_write_guard(
         raise
 
 
+async def verify_tenant_workspace_access(
+    db_session: AsyncSession,
+    *,
+    account_id: UUID,
+    tenant_id: UUID,
+    now: datetime,
+) -> tuple[Tenant, Plan, TenantMembership, frozenset[str]]:
+    """租户工作会话准入公共核对（租户路由与 SSE 租户建连共用唯一函数）：核对成员关系、S2 租户状态与套餐。"""
+    tenant_row = (
+        await db_session.execute(
+            select(Tenant, Plan, TenantMembership)
+            .outerjoin(Plan, Plan.id == Tenant.plan_id)
+            .outerjoin(
+                TenantMembership,
+                (TenantMembership.tenant_id == Tenant.id) & (TenantMembership.account_id == account_id),
+            )
+            .where(Tenant.id == tenant_id)
+        )
+    ).one_or_none()
+    if tenant_row is None:
+        raise AppError(
+            ErrorCode.TENANT_UNAVAILABLE,
+            "租户不存在或不可用",
+            detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
+        )
+
+    tenant, plan, membership = tenant_row
+
+    # 核对成员关系存在且正常
+    if membership is None:
+        raise AppError(
+            ErrorCode.TENANT_UNAVAILABLE,
+            "您不是该租户的成员",
+            detail={"reason": TenantUnavailableReason.NOT_MEMBER.value},
+        )
+    if membership.status is not TenantMembershipStatus.ACTIVE:
+        raise AppError(
+            ErrorCode.TENANT_UNAVAILABLE,
+            "您在该租户的成员资格已停用",
+            detail={"reason": TenantUnavailableReason.MEMBERSHIP_DISABLED.value},
+        )
+
+    # 按 S2 租户判定表核对租户状态
+    decision = evaluate_tenant_access(
+        exists=True,
+        lifecycle_status=tenant.lifecycle_status,
+        schema_revision=tenant.schema_revision,
+        expected_schema_head=get_tenant_schema_head(),
+        expires_at=tenant.expires_at,
+        now=now,
+    )
+    if not decision.allowed:
+        raise decision_to_app_error(decision)
+
+    if plan is None:
+        raise RuntimeError(f"租户 {tenant.id} 绑定的功能套餐不存在")
+    return tenant, plan, membership, frozenset(plan.permission_codes)
+
+
 async def enforce_route_policy(
     request: Request,
     clock: ClockDep,
@@ -517,56 +577,14 @@ async def enforce_route_policy(
             if policy.permission is None:
                 raise RuntimeError("tenant 类路由缺少有效权限码")
 
-            tenant_row = (
-                await db_session.execute(
-                    select(Tenant, Plan, TenantMembership)
-                    .outerjoin(Plan, Plan.id == Tenant.plan_id)
-                    .outerjoin(
-                        TenantMembership,
-                        (TenantMembership.tenant_id == Tenant.id) & (TenantMembership.account_id == account.id),
-                    )
-                    .where(Tenant.id == server_session.current_tenant_id)
-                )
-            ).one_or_none()
-            if tenant_row is None:
-                raise AppError(
-                    ErrorCode.TENANT_UNAVAILABLE,
-                    "租户不存在或不可用",
-                    detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
-                )
-
-            tenant, plan, membership = tenant_row
-
-            # 第 6 步：核对成员关系存在且正常
-            if membership is None:
-                raise AppError(
-                    ErrorCode.TENANT_UNAVAILABLE,
-                    "您不是该租户的成员",
-                    detail={"reason": TenantUnavailableReason.NOT_MEMBER.value},
-                )
-            if membership.status is not TenantMembershipStatus.ACTIVE:
-                raise AppError(
-                    ErrorCode.TENANT_UNAVAILABLE,
-                    "您在该租户的成员资格已停用",
-                    detail={"reason": TenantUnavailableReason.MEMBERSHIP_DISABLED.value},
-                )
-
-            # 第 7 步：按 S2 租户判定表核对租户状态
-            decision = evaluate_tenant_access(
-                exists=True,
-                lifecycle_status=tenant.lifecycle_status,
-                schema_revision=tenant.schema_revision,
-                expected_schema_head=get_tenant_schema_head(),
-                expires_at=tenant.expires_at,
+            tenant, _plan, _membership, plan_permissions = await verify_tenant_workspace_access(
+                db_session,
+                account_id=account.id,
+                tenant_id=server_session.current_tenant_id,
                 now=now,
             )
-            if not decision.allowed:
-                raise decision_to_app_error(decision)
 
             # 第 8 步：核对接口声明的权限码在租户当前套餐内
-            if plan is None:
-                raise RuntimeError(f"租户 {tenant.id} 绑定的功能套餐不存在")
-            plan_permissions = frozenset(plan.permission_codes)
             if policy.permission not in plan_permissions:
                 raise AppError(
                     ErrorCode.PLAN_LIMIT_EXCEEDED,
@@ -630,6 +648,7 @@ async def enforce_route_policy(
         email=account.email,
         password_change_required=account.password_change_required,
         tenant_id=server_session.current_tenant_id,
+        access_token_expires_at=claims.expires_at,
     )
     request.state.auth_session = authenticated
     request.state.tenant_context = tenant_context

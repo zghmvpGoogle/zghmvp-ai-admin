@@ -2828,6 +2828,23 @@ async def get_employee_export(
 
 
 # 不注册为 AI 工具：导出文件下载需逐行实时复核权限并经文件模块统一下载出口返回二进制文件。
+async def retry_employee_export(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    export_id: UUID,
+) -> ExportJobResponse:
+    """手动重试失败且可重试的员工异步导出任务（仅本人 + 本租户，否则 NOT_FOUND）。"""
+    return await exports_service.retry_export_job(
+        ctx,
+        tenant_session,
+        platform_session,
+        source_key=EMPLOYEE_EXPORT_SOURCE_KEY,
+        export_id=export_id,
+    )
+
+
 async def download_employee_export(
     ctx: TenantContext,
     tenant_session: AsyncSession,

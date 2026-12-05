@@ -20,6 +20,7 @@ from app.db.platform.session import create_platform_engine, create_platform_sess
 from app.modules.dictionaries.router import router as dictionaries_router
 from app.modules.files.router import router as files_router
 from app.modules.health.router import router as health_router
+from app.modules.notifications.router import router as notifications_router
 from app.modules.org.router import router as org_router
 from app.modules.plans.router import router as plans_router
 from app.modules.platform.router import router as platform_router
@@ -27,8 +28,10 @@ from app.modules.profile.router import router as profile_router
 from app.modules.roles.router import router as roles_router
 from app.modules.session.router import router as session_router
 from app.modules.settings.router import router as settings_router
+from app.modules.tasks.router import router as tasks_router
 from app.modules.tenants.router import router as tenants_router
 from app.modules.users.router import router as users_router
+from app.notifications.sse import SseHub, merge_sse_event_into_openapi
 from app.tenancy import dispose_all_tenant_engines, verify_platform_schema_head
 
 api_router = APIRouter(prefix="/api/v1", dependencies=[Depends(enforce_route_policy)])
@@ -44,6 +47,8 @@ api_router.include_router(settings_router)
 api_router.include_router(profile_router)
 api_router.include_router(dictionaries_router)
 api_router.include_router(files_router)
+api_router.include_router(tasks_router)
+api_router.include_router(notifications_router)
 
 
 class _ConfigStoreContextMiddleware:
@@ -95,7 +100,14 @@ def create_app(
         with bind_config_store(config_store):
             policy_runtime = PolicyRuntime(platform_engine=engine, engine_pool=None)
             config_store.register_on_listener(policy_runtime.listener)
+            sse_hub = SseHub(
+                platform_engine=engine,
+                engine_pool=None,
+                grants_cache=policy_runtime.cache,
+            )
+            sse_hub.register_on_listener(policy_runtime.listener)
             await policy_runtime.start()
+            await sse_hub.start()
 
         application.state.settings = resolved
         application.state.platform_engine = engine
@@ -103,6 +115,7 @@ def create_app(
         application.state.platform_listener = policy_runtime.listener
         application.state.config_store = config_store
         application.state.policy_runtime = policy_runtime
+        application.state.sse_hub = sse_hub
         try:
             yield
         finally:
@@ -110,12 +123,15 @@ def create_app(
                 unsubscribe_monitoring()
             finally:
                 try:
-                    await policy_runtime.aclose()
+                    await sse_hub.aclose()
                 finally:
                     try:
-                        await dispose_all_tenant_engines()
+                        await policy_runtime.aclose()
                     finally:
-                        await engine.dispose()
+                        try:
+                            await dispose_all_tenant_engines()
+                        finally:
+                            await engine.dispose()
 
     application = FastAPI(
         title="数据分析后台",
@@ -127,6 +143,16 @@ def create_app(
     register_error_handlers(application)
     application.add_middleware(RequestIdMiddleware)
     application.include_router(api_router)
+    original_openapi = application.openapi
+
+    def _custom_openapi() -> dict[str, object]:
+        if application.openapi_schema is None:
+            schema = original_openapi()
+            merge_sse_event_into_openapi(schema)
+            application.openapi_schema = schema
+        return application.openapi_schema
+
+    application.openapi = _custom_openapi  # type: ignore[method-assign]
     return application
 
 
