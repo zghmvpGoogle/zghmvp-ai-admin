@@ -1,4 +1,4 @@
-"""E2E 临时 PostgreSQL 18 测试库生命周期脚本测试（覆盖 B1 归属防误删与 B2 中断自动清理）。"""
+"""E2E 临时 PostgreSQL 18 测试库生命周期脚本测试（覆盖 B1 强制 run_id 防误删与 B2 中断/probe 清理）。"""
 
 import io
 import json
@@ -71,21 +71,21 @@ def test_e2e_db_requires_valid_admin_url(monkeypatch: pytest.MonkeyPatch) -> Non
         e2e_db.require_admin_url("sqlite:///:memory:")
 
 
-def test_b1_refuses_to_drop_unmarked_or_wrong_marker_or_mismatched_run_id_databases(
+def test_b1_refuses_to_drop_unmarked_or_wrong_marker_or_missing_or_mismatched_run_id(
     platform_admin_url: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """B1 回归反例：同实例中命名匹配专属前缀但无归属标记/错误标记/不同 run_id 的库必须拒绝删除且数据完好。"""
+    """B1 回归反例：drop 强制要求 --run-id；无标记、错误标记、省略 --run-id、或跨 run_id 均拒删且数据与连接完好。"""
     monkeypatch.setenv(e2e_db.TEST_PG_ADMIN_URL_ENV, platform_admin_url)
 
     unmarked_db = f"zghmvp_e2e_foreign_{uuid4().hex[:10]}"
     wrong_marker_db = f"zghmvp_e2e_wrong_{uuid4().hex[:10]}"
-    owned_run_a = f"run-a-{uuid4().hex[:8]}"
-    owned_run_b = f"run-b-{uuid4().hex[:8]}"
-    owned_db: str | None = None
+    run_a = f"run-a-{uuid4().hex[:8]}"
+    run_b = f"run-b-{uuid4().hex[:8]}"
+    owned_db_b: str | None = None
 
     try:
-        # 1. 由同角色预先创建命名匹配但无归属标记的数据库及业务数据表
+        # 1. 由同角色预先创建命名匹配但无归属标记 / 错误标记的外部数据库及表数据
         with psycopg.connect(_psycopg_dsn(platform_admin_url), autocommit=True) as conn, conn.cursor() as cur:
             cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(unmarked_db)))
             cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(wrong_marker_db)))
@@ -101,9 +101,16 @@ def test_b1_refuses_to_drop_unmarked_or_wrong_marker_or_mismatched_run_id_databa
             cur.execute("CREATE TABLE sentinel (id integer PRIMARY KEY, label text NOT NULL)")
             cur.execute("INSERT INTO sentinel (id, label) VALUES (42, 'must-survive')")
 
-        # 2. 对无归属标记库调用 drop：必须拒绝并返回非 0，且数据完整存续
+        # 2. 对无归属标记库调用 drop（即使传入任意 run_id）：必须拒绝并返回非 0，且数据完整存续
         unmarked_err = io.StringIO()
-        assert e2e_db.main(["drop", "--database", unmarked_db], stdout=io.StringIO(), stderr=unmarked_err) == 1
+        assert (
+            e2e_db.main(
+                ["drop", "--database", unmarked_db, "--run-id", run_a],
+                stdout=io.StringIO(),
+                stderr=unmarked_err,
+            )
+            == 1
+        )
         assert "拒绝删除数据库" in unmarked_err.getvalue()
         assert _db_exists_and_comment(platform_admin_url, unmarked_db)[0] is True
 
@@ -113,97 +120,191 @@ def test_b1_refuses_to_drop_unmarked_or_wrong_marker_or_mismatched_run_id_databa
 
         # 3. 对错误归属标记库调用 drop：必须拒绝并返回非 0，库完整存续
         wrong_err = io.StringIO()
-        assert e2e_db.main(["drop", "--database", wrong_marker_db], stdout=io.StringIO(), stderr=wrong_err) == 1
+        assert (
+            e2e_db.main(
+                ["drop", "--database", wrong_marker_db, "--run-id", run_a],
+                stdout=io.StringIO(),
+                stderr=wrong_err,
+            )
+            == 1
+        )
         assert "拒绝删除数据库" in wrong_err.getvalue()
         assert _db_exists_and_comment(platform_admin_url, wrong_marker_db)[0] is True
 
-        # 4. 正常 create 创建的库写入权威归属标记；run_id 不匹配时 drop 与 cleanup 均不得删除
+        # 4. 合法创建 B 轮测试库并写入数据，保持活跃连接打开
         create_out = io.StringIO()
         create_err = io.StringIO()
         assert (
             e2e_db.main(
-                ["create", "--prefix", "zghmvp_e2e_owned", "--run-id", owned_run_a],
+                ["create", "--prefix", "zghmvp_e2e_owned", "--run-id", run_b],
                 stdout=create_out,
                 stderr=create_err,
             )
             == 0
         ), create_err.getvalue()
         payload = json.loads(create_out.getvalue())
-        owned_db = payload["database"]
-        assert payload["run_id"] == owned_run_a
-        assert owned_db is not None
+        owned_db_b = payload["database"]
+        owned_db_b_url = payload["platform_database_url"]
+        assert payload["run_id"] == run_b
+        assert owned_db_b is not None
 
-        exists, comment = _db_exists_and_comment(platform_admin_url, owned_db)
+        exists, comment = _db_exists_and_comment(platform_admin_url, owned_db_b)
         assert exists is True
-        assert comment == f"zghmvp-ai-admin:e2e-temp-db:run={owned_run_a};db={owned_db}"
+        assert comment == f"zghmvp-ai-admin:e2e-temp-db:run={run_b};db={owned_db_b}"
 
-        mismatch_err = io.StringIO()
-        assert (
-            e2e_db.main(
-                ["drop", "--database", owned_db, "--run-id", owned_run_b],
-                stdout=io.StringIO(),
-                stderr=mismatch_err,
+        with psycopg.connect(_psycopg_dsn(owned_db_b_url), autocommit=True) as active_b_conn:
+            with active_b_conn.cursor() as cur:
+                cur.execute("CREATE TABLE b_sentinel (id integer PRIMARY KEY, note text NOT NULL)")
+                cur.execute("INSERT INTO b_sentinel (id, note) VALUES (7, 'run-b-alive')")
+
+            # 4a. 省略 --run-id 调用 drop：argparse 立即非 0 拒绝（绝不放行）
+            with pytest.raises(SystemExit) as missing_run_id_exc:
+                e2e_db.main(["drop", "--database", owned_db_b], stdout=io.StringIO(), stderr=io.StringIO())
+            assert missing_run_id_exc.value.code == 2
+
+            # 4b. 传入空 --run-id：返回非 0 拒绝
+            empty_err = io.StringIO()
+            assert (
+                e2e_db.main(
+                    ["drop", "--database", owned_db_b, "--run-id", ""],
+                    stdout=io.StringIO(),
+                    stderr=empty_err,
+                )
+                == 1
             )
-            == 1
-        )
-        assert "不匹配" in mismatch_err.getvalue()
-        assert _db_exists_and_comment(platform_admin_url, owned_db)[0] is True
+            assert "run_id 格式无效" in empty_err.getvalue()
 
-        # cleanup --run-id run_b 绝不误伤 unmarked_db、wrong_marker_db 与 run_a 的库
-        cleanup_b_out = io.StringIO()
+            # 4c. 传入 A 轮的 --run-id 删除 B 库：返回非 0 拒绝
+            mismatch_err = io.StringIO()
+            assert (
+                e2e_db.main(
+                    ["drop", "--database", owned_db_b, "--run-id", run_a],
+                    stdout=io.StringIO(),
+                    stderr=mismatch_err,
+                )
+                == 1
+            )
+            assert "不匹配" in mismatch_err.getvalue()
+
+            # 验证 B 库的活跃连接未断、数据完好无损
+            with active_b_conn.cursor() as cur:
+                cur.execute("SELECT id, note FROM b_sentinel WHERE id = 7")
+                assert cur.fetchone() == (7, "run-b-alive")
+
+        # 5. 使用 B 轮正确的 --run-id 删除成功，重复删除幂等返回 0，assert-clean 零残留通过
         assert (
             e2e_db.main(
-                ["cleanup", "--run-id", owned_run_b, "--prefix", "zghmvp_e2e_"],
-                stdout=cleanup_b_out,
+                ["drop", "--database", owned_db_b, "--run-id", run_b],
+                stdout=io.StringIO(),
                 stderr=io.StringIO(),
             )
             == 0
         )
-        assert "清理 0 个" in cleanup_b_out.getvalue()
-        assert _db_exists_and_comment(platform_admin_url, unmarked_db)[0] is True
-        assert _db_exists_and_comment(platform_admin_url, wrong_marker_db)[0] is True
-        assert _db_exists_and_comment(platform_admin_url, owned_db)[0] is True
-
-        # 5. 使用正确 run_id 删除成功，重复删除幂等返回 0，assert-clean 零残留通过
+        assert _db_exists_and_comment(platform_admin_url, owned_db_b)[0] is False
         assert (
             e2e_db.main(
-                ["drop", "--database", owned_db, "--run-id", owned_run_a],
+                ["drop", "--database", owned_db_b, "--run-id", run_b],
                 stdout=io.StringIO(),
                 stderr=io.StringIO(),
             )
             == 0
         )
-        assert _db_exists_and_comment(platform_admin_url, owned_db)[0] is False
-
-        # 对不存在的库再次 drop 保持幂等安全返回 0
-        assert (
-            e2e_db.main(
-                ["drop", "--database", owned_db, "--run-id", owned_run_a],
-                stdout=io.StringIO(),
-                stderr=io.StringIO(),
-            )
-            == 0
-        )
-        owned_db = None
+        owned_db_b = None
 
         clean_out = io.StringIO()
         assert (
             e2e_db.main(
-                ["assert-clean", "--prefix", "zghmvp_e2e_", "--run-id", owned_run_a],
+                ["assert-clean", "--prefix", "zghmvp_e2e_", "--run-id", run_b],
                 stdout=clean_out,
                 stderr=io.StringIO(),
             )
             == 0
         )
         assert "已确认无" in clean_out.getvalue()
-        # 非本脚本标记的外部库仍在且未被破坏
+        # 外部库完整存续
         assert _db_exists_and_comment(platform_admin_url, unmarked_db)[0] is True
         assert _db_exists_and_comment(platform_admin_url, wrong_marker_db)[0] is True
     finally:
-        if owned_db is not None:
-            _force_drop_test_db(platform_admin_url, owned_db)
+        if owned_db_b is not None:
+            _force_drop_test_db(platform_admin_url, owned_db_b)
         _force_drop_test_db(platform_admin_url, unmarked_db)
         _force_drop_test_db(platform_admin_url, wrong_marker_db)
+
+
+def test_b2_cleanup_covers_run_id_and_probe_namespace_without_touching_others(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B2-b 回归：cleanup --run-id 同时清理本轮主库与 <run_id>-probe-* 探针库，绝不触碰其他 run_id 或无标记库。"""
+    monkeypatch.setenv(e2e_db.TEST_PG_ADMIN_URL_ENV, platform_admin_url)
+    base_run = f"ci-job-{uuid4().hex[:8]}"
+    probe_run = f"{base_run}-probe-td-{uuid4().hex[:6]}"
+    other_run = f"ci-other-{uuid4().hex[:8]}"
+    unmarked_db = f"zghmvp_e2e_ext_{uuid4().hex[:10]}"
+
+    main_db: str | None = None
+    probe_db: str | None = None
+    other_db: str | None = None
+
+    try:
+        with psycopg.connect(_psycopg_dsn(platform_admin_url), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(unmarked_db)))
+
+        out_main = io.StringIO()
+        assert e2e_db.main(["create", "--prefix", "zghmvp_e2e_main", "--run-id", base_run], stdout=out_main) == 0
+        main_db = json.loads(out_main.getvalue())["database"]
+
+        out_probe = io.StringIO()
+        assert e2e_db.main(["create", "--prefix", "zghmvp_e2e_probe", "--run-id", probe_run], stdout=out_probe) == 0
+        probe_db = json.loads(out_probe.getvalue())["database"]
+
+        out_other = io.StringIO()
+        assert e2e_db.main(["create", "--prefix", "zghmvp_e2e_other", "--run-id", other_run], stdout=out_other) == 0
+        other_db = json.loads(out_other.getvalue())["database"]
+
+        # assert-clean --run-id <base_run> 必须同时检出 main_db 与 probe_db
+        dirty_err = io.StringIO()
+        assert (
+            e2e_db.main(
+                ["assert-clean", "--prefix", "zghmvp_e2e_", "--run-id", base_run],
+                stdout=io.StringIO(),
+                stderr=dirty_err,
+            )
+            == 1
+        )
+        assert main_db in dirty_err.getvalue()
+        assert probe_db in dirty_err.getvalue()
+
+        # cleanup --run-id <base_run> 清理 main_db + probe_db，不动 other_db 和 unmarked_db
+        cleanup_out = io.StringIO()
+        assert (
+            e2e_db.main(
+                ["cleanup", "--run-id", base_run, "--prefix", "zghmvp_e2e_"],
+                stdout=cleanup_out,
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+        assert "清理 2 个" in cleanup_out.getvalue()
+        assert _db_exists_and_comment(platform_admin_url, main_db)[0] is False
+        assert _db_exists_and_comment(platform_admin_url, probe_db)[0] is False
+        assert _db_exists_and_comment(platform_admin_url, other_db)[0] is True
+        assert _db_exists_and_comment(platform_admin_url, unmarked_db)[0] is True
+        main_db = None
+        probe_db = None
+
+        assert (
+            e2e_db.main(
+                ["assert-clean", "--prefix", "zghmvp_e2e_", "--run-id", base_run],
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+    finally:
+        for db in (main_db, probe_db, other_db, unmarked_db):
+            if db is not None:
+                _force_drop_test_db(platform_admin_url, db)
 
 
 def test_e2e_db_cli_create_drop_and_assert_clean(
@@ -226,7 +327,6 @@ def test_e2e_db_cli_create_drop_and_assert_clean(
     assert payload["run_id"] == run_id
 
     try:
-        # 验证 platform 迁移已落表
         engine = create_engine(db_url, poolclass=NullPool)
         try:
             with engine.connect() as conn:
@@ -236,7 +336,6 @@ def test_e2e_db_cli_create_drop_and_assert_clean(
         finally:
             engine.dispose()
 
-        # 库存在时 assert-clean 必须报错返回 1
         dirty_err = io.StringIO()
         assert (
             e2e_db.main(
@@ -297,6 +396,100 @@ def test_b2_migration_failure_automatically_drops_temp_database(
     assert e2e_db.list_owned_e2e_databases(admin_url, prefix="zghmvp_e2e_", run_id=run_id) == []
 
 
+def test_b2_sigterm_between_create_and_comment_leaves_no_orphan_and_protects_external_db(
+    platform_admin_url: str,
+) -> None:
+    """B2-a 回归：SIGTERM 命中 CREATE DATABASE 与 COMMENT ON DATABASE 边界时，写完标记即自清且不动外部无标记库。"""
+    run_id = f"boundary-{uuid4().hex[:8]}"
+    target_db = f"zghmvp_e2e_bound_{uuid4().hex[:10]}"
+    external_unmarked_db = f"zghmvp_e2e_ext_{uuid4().hex[:10]}"
+
+    with psycopg.connect(_psycopg_dsn(platform_admin_url), autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(external_unmarked_db)))
+
+    child_script = textwrap.dedent(
+        """
+        import os
+        import signal
+        import sys
+        import psycopg
+        from scripts import e2e_db
+
+        orig_connect = psycopg.connect
+
+        class _SigtermAfterCreateCursor:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __enter__(self):
+                self._inner.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self._inner.__exit__(*args)
+
+            def execute(self, query, params=None):
+                res = self._inner.execute(query, params)
+                rendered = str(query)
+                if "CREATE DATABASE" in rendered:
+                    # 模拟 SIGTERM 精准打在 CREATE DATABASE 已提交、COMMENT ON DATABASE 尚未执行的窗口
+                    os.kill(os.getpid(), signal.SIGTERM)
+                return res
+
+            def fetchone(self):
+                return self._inner.fetchone()
+
+            def fetchall(self):
+                return self._inner.fetchall()
+
+        class _WrappedConn:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __enter__(self):
+                self._inner.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self._inner.__exit__(*args)
+
+            def cursor(self):
+                return _SigtermAfterCreateCursor(self._inner.cursor())
+
+        def _wrapped_connect(*args, **kwargs):
+            return _WrappedConn(orig_connect(*args, **kwargs))
+
+        e2e_db.psycopg.connect = _wrapped_connect
+        raise SystemExit(
+            e2e_db.main(
+                ["create", "--prefix", "zghmvp_e2e_bound", "--run-id", sys.argv[1], "--database", sys.argv[2]]
+            )
+        )
+        """
+    )
+
+    env = {
+        **os.environ,
+        e2e_db.TEST_PG_ADMIN_URL_ENV: platform_admin_url,
+    }
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", child_script, run_id, target_db],
+            cwd=BACKEND_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        assert proc.returncode == 128 + signal.SIGTERM
+        assert _db_exists_and_comment(platform_admin_url, target_db)[0] is False
+        assert _db_exists_and_comment(platform_admin_url, external_unmarked_db)[0] is True
+    finally:
+        _force_drop_test_db(platform_admin_url, target_db)
+        _force_drop_test_db(platform_admin_url, external_unmarked_db)
+
+
 def test_b2_sigterm_during_migration_cleans_up_temp_database(
     platform_admin_url: str,
 ) -> None:
@@ -340,7 +533,6 @@ def test_b2_sigterm_during_migration_cleans_up_temp_database(
         ready_line = proc.stdout.readline().strip()
         assert ready_line == "MIGRATION_STARTED"
 
-        # 此时 CREATE DATABASE 与归属标记已提交，迁移尚未完成
         exists, comment = _db_exists_and_comment(platform_admin_url, db_name)
         assert exists is True
         assert comment == f"zghmvp-ai-admin:e2e-temp-db:run={run_id};db={db_name}"
@@ -349,7 +541,6 @@ def test_b2_sigterm_during_migration_cleans_up_temp_database(
         exit_code = proc.wait(timeout=10)
         assert exit_code == 128 + signal.SIGTERM
 
-        # 子进程退出后临时库已彻底清除
         assert _db_exists_and_comment(platform_admin_url, db_name)[0] is False
         admin_url = e2e_db.require_admin_url(platform_admin_url)
         assert e2e_db.list_owned_e2e_databases(admin_url, prefix="zghmvp_e2e_", run_id=run_id) == []

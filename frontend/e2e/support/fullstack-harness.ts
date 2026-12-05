@@ -19,6 +19,8 @@ const RUN_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/
 const SERVER_STARTUP_TIMEOUT_MS = 30_000
 const HEALTH_POLL_INTERVAL_MS = 150
 const PROCESS_STOP_TIMEOUT_MS = 5_000
+const PROCESS_POLL_INTERVAL_MS = 50
+const SIGKILL_WAIT_TIMEOUT_MS = 1_500
 
 export interface CreatePlatformAdminInput {
   username: string
@@ -49,7 +51,7 @@ export interface ResetPlatformAdminPasswordCliResult {
 export interface StartFullstackEnvOptions {
   dbPrefix?: string
   runId?: string
-  /** 仅用于中断清理韧性测试：在停止子进程后、执行删库前挂起钩子。 */
+  /** 仅用于中断清理韧性测试：在停止子进程组后、执行删库前挂起钩子。 */
   beforeDropDatabase?: () => Promise<void>
 }
 
@@ -83,7 +85,8 @@ interface CreateDbPayload {
 function redactSensitiveText(input: string): string {
   return input
     .replaceAll(/(postgresql(?:\+psycopg)?:\/\/[^:/@\s]+:)[^@\s]+@/g, '$1***@')
-    .replaceAll(/(TOKEN_SIGNING_KEY|PASSWORD|初始密码[^：]*|临时密码[^：]*)[=:：][^\s]+/g, '$1=***')
+    .replaceAll(/(TOKEN_SIGNING_KEY|PASSWORD)\s*[=:]\s*[^\s]+/gi, '$1=***')
+    .replaceAll(/((?:初始密码|临时密码)[^：:\r\n]*[：:])\s*[^\s]+/g, '$1 ***')
 }
 
 function requireTestPostgresAdminUrl(): string {
@@ -111,6 +114,10 @@ function resolveRunId(rawRunId?: string): string {
     throw new Error(`无效的 E2E run_id：${candidate}（须为 1–64 位，以字母或数字开头，仅允许字母、数字、.、_、-）`)
   }
   return candidate
+}
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
 function allocateFreePort(host: string): Promise<number> {
@@ -211,23 +218,27 @@ function readLogTail(logPath: string, maxLines = 40): string {
   }
 }
 
-function isProcessAlive(pid: number): boolean {
+/** 按负进程组 ID（-pgid）核验整个进程组是否仍存在：仅返回 ESRCH 时视为全组彻底退出。 */
+export function isProcessGroupAlive(pgid: number | null | undefined): boolean {
+  if (pgid === null || pgid === undefined || pgid <= 0) {
+    return false
+  }
   try {
-    process.kill(pid, 0)
+    process.kill(-pgid, 0)
     return true
   } catch (error) {
     return (error as NodeJS.ErrnoException).code !== 'ESRCH'
   }
 }
 
-function killProcessGroup(pid: number, signal: NodeJS.Signals): void {
+function signalProcessGroup(pgid: number, signal: NodeJS.Signals): void {
   try {
-    process.kill(-pid, signal)
+    process.kill(-pgid, signal)
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
     if (code !== 'ESRCH') {
       try {
-        process.kill(pid, signal)
+        process.kill(pgid, signal)
       } catch {
         // 进程已退出时忽略
       }
@@ -235,34 +246,70 @@ function killProcessGroup(pid: number, signal: NodeJS.Signals): void {
   }
 }
 
-async function stopChildProcess(child: ChildProcess | null): Promise<void> {
-  if (child === null || child.pid === undefined) {
-    return
-  }
-  if (child.exitCode !== null || child.signalCode !== null) {
+/** 异步优雅终止整个进程组（先 SIGTERM 等待全组 -pgid 消失，超时再升级 SIGKILL 并等待退出）。 */
+export async function stopProcessGroup(
+  pgid: number | null | undefined,
+  graceTimeoutMs: number = PROCESS_STOP_TIMEOUT_MS,
+): Promise<void> {
+  if (pgid === null || pgid === undefined || pgid <= 0 || !isProcessGroupAlive(pgid)) {
     return
   }
 
-  const pid = child.pid
-  await new Promise<void>((resolveStop) => {
-    let settled = false
-    const finish = () => {
-      if (settled) {
-        return
-      }
-      settled = true
-      clearTimeout(forceKillTimer)
-      resolveStop()
+  signalProcessGroup(pgid, 'SIGTERM')
+  const graceDeadline = Date.now() + graceTimeoutMs
+  while (Date.now() < graceDeadline) {
+    if (!isProcessGroupAlive(pgid)) {
+      return
     }
+    await new Promise<void>((resolveDelay) => {
+      setTimeout(resolveDelay, PROCESS_POLL_INTERVAL_MS)
+    })
+  }
 
-    child.once('exit', finish)
-    killProcessGroup(pid, 'SIGTERM')
+  if (!isProcessGroupAlive(pgid)) {
+    return
+  }
+  signalProcessGroup(pgid, 'SIGKILL')
+  const killDeadline = Date.now() + SIGKILL_WAIT_TIMEOUT_MS
+  while (Date.now() < killDeadline) {
+    if (!isProcessGroupAlive(pgid)) {
+      return
+    }
+    await new Promise<void>((resolveDelay) => {
+      setTimeout(resolveDelay, PROCESS_POLL_INTERVAL_MS)
+    })
+  }
+}
 
-    const forceKillTimer = setTimeout(() => {
-      killProcessGroup(pid, 'SIGKILL')
-      finish()
-    }, PROCESS_STOP_TIMEOUT_MS)
-  })
+/** 同步优雅终止整个进程组（供信号/退出紧急清理路径使用：先 SIGTERM 限时等待，超时再 SIGKILL）。 */
+export function stopProcessGroupSync(
+  pgid: number | null | undefined,
+  graceTimeoutMs: number = PROCESS_STOP_TIMEOUT_MS,
+): void {
+  if (pgid === null || pgid === undefined || pgid <= 0 || !isProcessGroupAlive(pgid)) {
+    return
+  }
+
+  signalProcessGroup(pgid, 'SIGTERM')
+  const graceDeadline = Date.now() + graceTimeoutMs
+  while (Date.now() < graceDeadline) {
+    if (!isProcessGroupAlive(pgid)) {
+      return
+    }
+    sleepSync(PROCESS_POLL_INTERVAL_MS)
+  }
+
+  if (!isProcessGroupAlive(pgid)) {
+    return
+  }
+  signalProcessGroup(pgid, 'SIGKILL')
+  const killDeadline = Date.now() + SIGKILL_WAIT_TIMEOUT_MS
+  while (Date.now() < killDeadline) {
+    if (!isProcessGroupAlive(pgid)) {
+      return
+    }
+    sleepSync(PROCESS_POLL_INTERVAL_MS)
+  }
 }
 
 async function waitForHealthEndpoint(params: {
@@ -350,9 +397,9 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
     [TEST_PG_ADMIN_URL_ENV]: adminUrl,
   }
 
-  let createDbProcess: ChildProcess | null = null
-  let backendProcess: ChildProcess | null = null
-  let frontendProcess: ChildProcess | null = null
+  let createDbPgid: number | null = null
+  let backendPgid: number | null = null
+  let frontendPgid: number | null = null
   let backendLogStream: WriteStream | null = null
   let frontendLogStream: WriteStream | null = null
   let stopPromise: Promise<void> | null = null
@@ -395,15 +442,11 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
     }
     syncCleanupRunning = true
     try {
-      if (createDbProcess?.pid !== undefined && isProcessAlive(createDbProcess.pid)) {
-        killProcessGroup(createDbProcess.pid, 'SIGKILL')
-      }
-      if (frontendProcess?.pid !== undefined && isProcessAlive(frontendProcess.pid)) {
-        killProcessGroup(frontendProcess.pid, 'SIGKILL')
-      }
-      if (backendProcess?.pid !== undefined && isProcessAlive(backendProcess.pid)) {
-        killProcessGroup(backendProcess.pid, 'SIGKILL')
-      }
+      // B2-a：先向建库子进程组发 SIGTERM 等待其走完 CREATE+COMMENT 安全清理边界，超时再升级 SIGKILL
+      stopProcessGroupSync(createDbPgid, PROCESS_STOP_TIMEOUT_MS)
+      // B2-b：按负进程组 ID（-pgid）终止并确认 uvicorn/Vite 全部子孙进程退出
+      stopProcessGroupSync(frontendPgid, 1_500)
+      stopProcessGroupSync(backendPgid, 1_500)
       if (!databaseDropped) {
         const dropRes = spawnSync(
           'uv',
@@ -467,7 +510,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
     process.off('SIGTERM', onSigTerm)
   }
 
-  // 在调用建库前即注册清理钩子，且直到子进程组退出并删库完成后才解除注册
+  // 在调用建库前即注册清理钩子，且直到全部进程组（-pgid）消失并完成删库后才解除注册
   process.on('exit', emergencySyncCleanup)
   process.on('SIGINT', onSigInt)
   process.on('SIGTERM', onSigTerm)
@@ -479,17 +522,17 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
     stopPromise = (async () => {
       const errors: Error[] = []
       try {
-        await stopChildProcess(createDbProcess)
+        await stopProcessGroup(createDbPgid, PROCESS_STOP_TIMEOUT_MS)
       } catch (error) {
         errors.push(error instanceof Error ? error : new Error(String(error)))
       }
       try {
-        await stopChildProcess(frontendProcess)
+        await stopProcessGroup(frontendPgid, PROCESS_STOP_TIMEOUT_MS)
       } catch (error) {
         errors.push(error instanceof Error ? error : new Error(String(error)))
       }
       try {
-        await stopChildProcess(backendProcess)
+        await stopProcessGroup(backendPgid, PROCESS_STOP_TIMEOUT_MS)
       } catch (error) {
         errors.push(error instanceof Error ? error : new Error(String(error)))
       }
@@ -504,9 +547,12 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         errors.push(error instanceof Error ? error : new Error(String(error)))
       }
 
-      const frontendAlive = frontendProcess?.pid !== undefined && isProcessAlive(frontendProcess.pid)
-      const backendAlive = backendProcess?.pid !== undefined && isProcessAlive(backendProcess.pid)
-      if (!frontendAlive && !backendAlive && databaseDropped) {
+      if (
+        !isProcessGroupAlive(createDbPgid) &&
+        !isProcessGroupAlive(frontendPgid) &&
+        !isProcessGroupAlive(backendPgid) &&
+        databaseDropped
+      ) {
         detachCleanupHooks()
       }
 
@@ -545,11 +591,13 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         env: dbEnv,
         detached: true,
         onSpawn: (child) => {
-          createDbProcess = child
+          createDbPgid = child.pid ?? null
         },
       },
     )
-    createDbProcess = null
+    if (!isProcessGroupAlive(createDbPgid)) {
+      createDbPgid = null
+    }
 
     if (createResult.exitCode !== 0) {
       const detail = redactSensitiveText(createResult.stderr.trim() || createResult.stdout.trim())
@@ -579,7 +627,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
 
     writeHarnessLog(`启动真实 uvicorn 后端：${backendURL}`)
     backendLogStream = createWriteStream(backendLogPath, { flags: 'a' })
-    backendProcess = spawn(
+    const backendProcess = spawn(
       'uv',
       [
         'run',
@@ -599,6 +647,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     )
+    backendPgid = backendProcess.pid ?? null
     attachProcessLogs(backendProcess, backendLogStream)
 
     await waitForHealthEndpoint({
@@ -611,7 +660,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
 
     writeHarnessLog(`启动前端 Vite 同源代理服务：${baseURL} -> ${backendURL}`)
     frontendLogStream = createWriteStream(frontendLogPath, { flags: 'a' })
-    frontendProcess = spawn(
+    const frontendProcess = spawn(
       'pnpm',
       ['exec', 'vite', '--host', 'localhost', '--port', String(frontendPort), '--strictPort', '--bypass-lock'],
       {
@@ -624,6 +673,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     )
+    frontendPgid = frontendProcess.pid ?? null
     attachProcessLogs(frontendProcess, frontendLogStream)
 
     await waitForHealthEndpoint({
@@ -634,13 +684,13 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       timeoutMs: SERVER_STARTUP_TIMEOUT_MS,
     })
 
-    const backendPid = backendProcess.pid
-    const frontendPid = frontendProcess.pid
-    if (backendPid === undefined || frontendPid === undefined) {
-      throw new Error('未能获取后端或前端子进程 PID')
+    if (backendPgid === null || frontendPgid === null) {
+      throw new Error('未能获取后端或前端子进程组 PGID')
     }
+    const resolvedBackendPgid = backendPgid
+    const resolvedFrontendPgid = frontendPgid
     writeHarnessLog(
-      `全栈 E2E 环境就绪：baseURL=${baseURL} backendPid=${String(backendPid)} frontendPid=${String(frontendPid)}`,
+      `全栈 E2E 环境就绪：baseURL=${baseURL} backendPgid=${String(resolvedBackendPgid)} frontendPgid=${String(resolvedFrontendPgid)}`,
     )
 
     return {
@@ -648,8 +698,8 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       backendURL,
       databaseName,
       runId,
-      backendPid,
-      frontendPid,
+      backendPid: resolvedBackendPgid,
+      frontendPid: resolvedFrontendPgid,
       backendLogPath,
       frontendLogPath,
       harnessLogPath,

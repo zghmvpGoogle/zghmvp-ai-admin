@@ -37,3 +37,4 @@ yarn-debug.log*
 !.vscode/extensions.json
 playwright-report/
 test-results/
+e2e-diagnostics/

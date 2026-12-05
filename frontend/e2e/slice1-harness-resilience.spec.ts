@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url'
 
 import { expect, test } from '@playwright/test'
 
+import { isProcessGroupAlive, stopProcessGroup } from './support/fullstack-harness'
+
 const E2E_DIR = dirname(fileURLToPath(import.meta.url))
 const FRONTEND_DIR = resolve(E2E_DIR, '..')
 const REPO_ROOT = resolve(FRONTEND_DIR, '..')
@@ -22,13 +24,18 @@ interface ProbeEvent {
   frontendPid: number
 }
 
-function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ESRCH'
+function resolveBaseRunId(): string {
+  const fromEnv = process.env.E2E_RUN_ID?.trim()
+  if (fromEnv && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,39}$/.test(fromEnv)) {
+    return fromEnv
   }
+  return `local-${randomBytes(4).toString('hex')}`
+}
+
+function buildProbeRunId(baseRunId: string, tag: string): string {
+  const suffix = `-probe-${tag}-${randomBytes(3).toString('hex')}`
+  const maxBaseLength = Math.max(1, 64 - suffix.length)
+  return `${baseRunId.slice(0, maxBaseLength)}${suffix}`
 }
 
 function runE2EDbAssertClean(runId: string): { status: number; output: string } {
@@ -59,8 +66,8 @@ function runE2EDbAssertClean(runId: string): { status: number; output: string } 
   }
 }
 
-function runE2EDbFallbackCleanup(runId: string): void {
-  spawnSync(
+function runE2EDbCleanup(runId: string): { status: number; output: string } {
+  const result = spawnSync(
     'uv',
     [
       'run',
@@ -78,9 +85,13 @@ function runE2EDbFallbackCleanup(runId: string): void {
     {
       cwd: REPO_ROOT,
       env: process.env,
-      stdio: 'ignore',
+      encoding: 'utf8',
     },
   )
+  return {
+    status: result.status ?? 1,
+    output: `${result.stdout}${result.stderr}`.trim(),
+  }
 }
 
 function waitForProbeEvent(
@@ -166,12 +177,12 @@ function waitForProbeEvent(
   })
 }
 
-test.describe.serial('B2 回归：fullstack-harness 收到 SIGTERM 时可靠终止子进程组并清除临时库', () => {
+test.describe.serial('B2 回归：fullstack-harness 进程组清理、SIGTERM 韧性与 probe 命名空间兜底清理', () => {
   test('teardown 已开始但尚未删库时收到 SIGTERM：限时内退出并清除临时库与 uvicorn/Vite 进程组', async () => {
-    const runId = `sigterm-td-${randomBytes(4).toString('hex')}`
+    const baseRunId = resolveBaseRunId()
+    const runId = buildProbeRunId(baseRunId, 'td')
     const { child, event, exitPromise } = await waitForProbeEvent('teardown', runId, 'BEFORE_DROP')
     try {
-      // 此时 teardown 已开始、尚未执行删库，本轮临时库仍存在
       expect(runE2EDbAssertClean(runId).status).toBe(1)
 
       child.kill('SIGTERM')
@@ -185,8 +196,8 @@ test.describe.serial('B2 回归：fullstack-harness 收到 SIGTERM 时可靠终�
       ])
 
       expect(exitResult.signal === 'SIGTERM' || (exitResult.code !== null && exitResult.code !== 0)).toBe(true)
-      await expect.poll(() => isProcessAlive(event.backendPid), { timeout: 5_000 }).toBe(false)
-      await expect.poll(() => isProcessAlive(event.frontendPid), { timeout: 5_000 }).toBe(false)
+      await expect.poll(() => isProcessGroupAlive(event.backendPid), { timeout: 5_000 }).toBe(false)
+      await expect.poll(() => isProcessGroupAlive(event.frontendPid), { timeout: 5_000 }).toBe(false)
 
       const cleanCheck = runE2EDbAssertClean(runId)
       expect(cleanCheck.status, cleanCheck.output).toBe(0)
@@ -194,16 +205,17 @@ test.describe.serial('B2 回归：fullstack-harness 收到 SIGTERM 时可靠终�
       if (child.exitCode === null && child.signalCode === null) {
         child.kill('SIGKILL')
       }
-      runE2EDbFallbackCleanup(runId)
+      runE2EDbCleanup(baseRunId)
     }
   })
 
   test('服务运行期间收到 SIGTERM：限时内退出并清除临时库与活跃中的 uvicorn/Vite 进程组', async () => {
-    const runId = `sigterm-run-${randomBytes(4).toString('hex')}`
+    const baseRunId = resolveBaseRunId()
+    const runId = buildProbeRunId(baseRunId, 'run')
     const { child, event, exitPromise } = await waitForProbeEvent('running', runId, 'READY')
     try {
-      expect(isProcessAlive(event.backendPid)).toBe(true)
-      expect(isProcessAlive(event.frontendPid)).toBe(true)
+      expect(isProcessGroupAlive(event.backendPid)).toBe(true)
+      expect(isProcessGroupAlive(event.frontendPid)).toBe(true)
       expect(runE2EDbAssertClean(runId).status).toBe(1)
 
       child.kill('SIGTERM')
@@ -217,8 +229,8 @@ test.describe.serial('B2 回归：fullstack-harness 收到 SIGTERM 时可靠终�
       ])
 
       expect(exitResult.signal === 'SIGTERM' || (exitResult.code !== null && exitResult.code !== 0)).toBe(true)
-      await expect.poll(() => isProcessAlive(event.backendPid), { timeout: 5_000 }).toBe(false)
-      await expect.poll(() => isProcessAlive(event.frontendPid), { timeout: 5_000 }).toBe(false)
+      await expect.poll(() => isProcessGroupAlive(event.backendPid), { timeout: 5_000 }).toBe(false)
+      await expect.poll(() => isProcessGroupAlive(event.frontendPid), { timeout: 5_000 }).toBe(false)
 
       const cleanCheck = runE2EDbAssertClean(runId)
       expect(cleanCheck.status, cleanCheck.output).toBe(0)
@@ -226,57 +238,145 @@ test.describe.serial('B2 回归：fullstack-harness 收到 SIGTERM 时可靠终�
       if (child.exitCode === null && child.signalCode === null) {
         child.kill('SIGKILL')
       }
-      runE2EDbFallbackCleanup(runId)
+      runE2EDbCleanup(baseRunId)
+    }
+  })
+
+  test('B2-b 回归：进程组长先退出但同组子进程存活时，仍按 -pgid 识别并彻底清理子孙进程', async () => {
+    const leader = spawn(
+      process.execPath,
+      [
+        '-e',
+        [
+          "const { spawn } = require('node:child_process');",
+          "const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 10_000)'], { stdio: 'ignore' });",
+          'process.stdout.write(String(grandchild.pid) + "\\n");',
+          'process.exit(0);',
+        ].join(' '),
+      ],
+      {
+        detached: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
+    )
+
+    const pgid = leader.pid
+    expect(pgid).toBeDefined()
+    if (pgid === undefined) {
+      throw new Error('未能获取测试进程组 PGID')
+    }
+
+    try {
+      const grandchildPidRaw = await new Promise<string>((resolveOut) => {
+        let buf = ''
+        leader.stdout.on('data', (chunk: Buffer) => {
+          buf += chunk.toString('utf8')
+        })
+        leader.once('close', () => {
+          resolveOut(buf.trim())
+        })
+      })
+      const grandchildPid = Number.parseInt(grandchildPidRaw, 10)
+      expect(Number.isInteger(grandchildPid)).toBe(true)
+      expect(grandchildPid).toBeGreaterThan(0)
+
+      // 组长已退出，但同组子进程仍在运行，按 -pgid 判定必须为存活
+      expect(leader.exitCode).toBe(0)
+      expect(isProcessGroupAlive(pgid)).toBe(true)
+
+      await stopProcessGroup(pgid, 1_500)
+      expect(isProcessGroupAlive(pgid)).toBe(false)
+      expect(() => {
+        process.kill(grandchildPid, 0)
+      }).toThrow()
+    } finally {
+      await stopProcessGroup(pgid, 500)
+    }
+  })
+
+  test('B2-b 回归：probe 遭遇 SIGKILL 异常退出后，外层按 E2E_RUN_ID 执行 cleanup 可彻底清除遗留探针库', async () => {
+    const baseRunId = resolveBaseRunId()
+    const probeRunId = buildProbeRunId(baseRunId, 'kill')
+    const { child, event, exitPromise } = await waitForProbeEvent('running', probeRunId, 'READY')
+    try {
+      expect(runE2EDbAssertClean(baseRunId).status).toBe(1)
+
+      // 模拟极端 SIGKILL 导致 probe 无法执行自身清理，由外层进程组清理与 CI 级 cleanup 兜底
+      child.kill('SIGKILL')
+      await exitPromise
+      await stopProcessGroup(event.frontendPid, 1_500)
+      await stopProcessGroup(event.backendPid, 1_500)
+
+      expect(runE2EDbAssertClean(baseRunId).status).toBe(1)
+      const cleanupResult = runE2EDbCleanup(baseRunId)
+      expect(cleanupResult.status, cleanupResult.output).toBe(0)
+      expect(runE2EDbAssertClean(baseRunId).status).toBe(0)
+    } finally {
+      await stopProcessGroup(event.frontendPid, 500)
+      await stopProcessGroup(event.backendPid, 500)
+      runE2EDbCleanup(baseRunId)
     }
   })
 })
 
-test.describe('B3 回归：启动期失败与提前退出时保留非 0 退出码与脱敏诊断日志', () => {
-  test('模拟全局 Vite 启动失败与敏感凭据输出：保留原非 0 退出码、写入诊断日志并脱敏连接串/口令', () => {
-    const sandboxDir = mkdtempSync(resolve(tmpdir(), 'zghmvp-b3-vite-fail-'))
+test.describe('B3 回归：启动即流式按行落盘、跨 chunk 完整行脱敏与提前退出诊断留存', () => {
+  test('实时流式落盘：子命令退出前磁盘日志已可读到实时输出，且跨 chunk 敏感凭据完整脱敏零明文泄露', async () => {
+    const sandboxDir = mkdtempSync(resolve(tmpdir(), 'zghmvp-b3-stream-'))
+    const logPath = resolve(sandboxDir, 'e2e-diagnostics', 'e2e-run.log')
     const testResultsDir = resolve(sandboxDir, 'test-results')
     const reportDir = resolve(sandboxDir, 'playwright-report')
 
     try {
-      const result = spawnSync(
-        process.execPath,
-        [
-          RUNNER_SCRIPT,
-          '--',
-          process.execPath,
-          '-e',
-          [
-            "console.error('Error: Vite startup failed on port 5173')",
-            "console.error('postgresql+psycopg://postgres:SuperSecretPgPass@localhost:5432/postgres')",
-            "console.error('TOKEN_SIGNING_KEY=0123456789abcdef0123456789abcdef')",
-            "console.error('初始密码（仅显示一次，首次登录必须修改）：OneTimeSecret#99')",
-            'process.exit(17)',
-          ].join('; '),
-        ],
-        {
-          cwd: FRONTEND_DIR,
-          env: {
-            ...process.env,
-            E2E_TEST_RESULTS_DIR: testResultsDir,
-            E2E_REPORT_DIR: reportDir,
-          },
-          encoding: 'utf8',
+      const childScript = [
+        "process.stdout.write('STREAMING_LINE_BEFORE_EXIT\\n');",
+        // 将数据库密码与 TOKEN_SIGNING_KEY 分别拆成两个延迟 chunk 写入，验证按完整行脱敏
+        "process.stderr.write('postgresql+psycopg://postgres:Super');",
+        'setTimeout(() => {',
+        "  process.stderr.write('SecretSplitPass@localhost:5432/postgres\\n');",
+        "  process.stdout.write('TOKEN_SIGNING_');",
+        '  setTimeout(() => {',
+        "    process.stdout.write('KEY=0123456789abcdefSplitKey\\n');",
+        "    process.stderr.write('初始密码（仅显示一次）：SplitOneTime');",
+        '    setTimeout(() => {',
+        "      process.stderr.write('Secret#99\\n');",
+        '      process.exit(17);',
+        '    }, 150);',
+        '  }, 150);',
+        '}, 400);',
+      ].join(' ')
+
+      const runner = spawn(process.execPath, [RUNNER_SCRIPT, '--', process.execPath, '-e', childScript], {
+        cwd: FRONTEND_DIR,
+        env: {
+          ...process.env,
+          E2E_DIAGNOSTICS_LOG_PATH: logPath,
+          E2E_TEST_RESULTS_DIR: testResultsDir,
+          E2E_REPORT_DIR: reportDir,
         },
-      )
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
 
-      expect(result.status).toBe(17)
+      // 在子进程尚未退出时，磁盘日志文件已实时可读到第一行输出
+      await expect
+        .poll(() => (existsSync(logPath) ? readFileSync(logPath, 'utf8') : ''), { timeout: 3_000, intervals: [30] })
+        .toContain('STREAMING_LINE_BEFORE_EXIT')
+      expect(runner.exitCode).toBeNull()
 
-      const runnerLogPath = resolve(testResultsDir, 'e2e-logs', 'playwright-runner.log')
-      expect(existsSync(runnerLogPath)).toBe(true)
-      expect(existsSync(reportDir)).toBe(true)
+      const exitCode = await new Promise<number | null>((resolveExit) => {
+        runner.once('close', (code) => {
+          resolveExit(code)
+        })
+      })
+      expect(exitCode).toBe(17)
 
-      const logContent = readFileSync(runnerLogPath, 'utf8')
-      expect(logContent).toContain('Vite startup failed on port 5173')
-      expect(logContent).toContain('postgresql+psycopg://postgres:***@localhost:5432/postgres')
-      expect(logContent).toContain('TOKEN_SIGNING_KEY=***')
-      expect(logContent).not.toContain('SuperSecretPgPass')
-      expect(logContent).not.toContain('0123456789abcdef0123456789abcdef')
-      expect(logContent).not.toContain('OneTimeSecret#99')
+      const finalLog = readFileSync(logPath, 'utf8')
+      expect(finalLog).toContain('STREAMING_LINE_BEFORE_EXIT')
+      expect(finalLog).toContain('postgresql+psycopg://postgres:***@localhost:5432/postgres')
+      expect(finalLog).toContain('TOKEN_SIGNING_KEY=***')
+      expect(finalLog).toContain('初始密码（仅显示一次）： ***')
+      expect(finalLog).not.toContain('SuperSecretSplitPass')
+      expect(finalLog).not.toContain('0123456789abcdefSplitKey')
+      expect(finalLog).not.toContain('SplitOneTimeSecret#99')
     } finally {
       rmSync(sandboxDir, { recursive: true, force: true })
     }
@@ -284,6 +384,7 @@ test.describe('B3 回归：启动期失败与提前退出时保留非 0 退出�
 
   test('模拟 Playwright 提前退出（无效参数导致未生成报告）：仍保留非 0 退出码并产出诊断日志', () => {
     const sandboxDir = mkdtempSync(resolve(tmpdir(), 'zghmvp-b3-pw-exit-'))
+    const logPath = resolve(sandboxDir, 'e2e-diagnostics', 'e2e-run.log')
     const testResultsDir = resolve(sandboxDir, 'test-results')
     const reportDir = resolve(sandboxDir, 'playwright-report')
 
@@ -295,6 +396,7 @@ test.describe('B3 回归：启动期失败与提前退出时保留非 0 退出�
           cwd: FRONTEND_DIR,
           env: {
             ...process.env,
+            E2E_DIAGNOSTICS_LOG_PATH: logPath,
             E2E_TEST_RESULTS_DIR: testResultsDir,
             E2E_REPORT_DIR: reportDir,
           },
@@ -303,10 +405,8 @@ test.describe('B3 回归：启动期失败与提前退出时保留非 0 退出�
       )
 
       expect(result.status).not.toBe(0)
-
-      const runnerLogPath = resolve(testResultsDir, 'e2e-logs', 'playwright-runner.log')
-      expect(existsSync(runnerLogPath)).toBe(true)
-      const logContent = readFileSync(runnerLogPath, 'utf8')
+      expect(existsSync(logPath)).toBe(true)
+      const logContent = readFileSync(logPath, 'utf8')
       expect(logContent).toContain('unknown option')
     } finally {
       rmSync(sandboxDir, { recursive: true, force: true })

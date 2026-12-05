@@ -177,6 +177,7 @@ jobs:
         with:
           name: playwright-e2e-artifacts
           path: |
+            frontend/e2e-diagnostics
             frontend/playwright-report
             frontend/test-results
           if-no-files-found: error

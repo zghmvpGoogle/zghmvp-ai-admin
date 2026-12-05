@@ -18,8 +18,8 @@ export default defineConfig({
   },
   projects: [
     {
-      name: 'brand-theme',
-      testMatch: /\/brand-theme\.spec\.ts$/,
+      name: 'chromium',
+      testIgnore: /\/slice1-[^/]+\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         baseURL: brandThemeBaseURL,

@@ -141,7 +141,7 @@ def _verify_database_ownership(
     *,
     db_name: str,
     comment: str | None,
-    expected_run_id: str | None,
+    expected_run_id: str,
 ) -> E2EOwnerMarker:
     parsed = parse_owner_marker(comment)
     if parsed is None:
@@ -151,12 +151,18 @@ def _verify_database_ownership(
         )
     if parsed.database != db_name:
         raise E2EDbError(f"拒绝删除数据库「{db_name}」：归属标记绑定库名为「{parsed.database}」，与目标库名不一致")
-    if expected_run_id is not None and parsed.run_id != expected_run_id:
+    if parsed.run_id != expected_run_id:
         raise E2EDbError(
             f"拒绝删除数据库「{db_name}」：归属 run_id 为「{parsed.run_id}」，"
             f"与当前指定 run_id「{expected_run_id}」不匹配"
         )
     return parsed
+
+
+def _matches_run_id_scope(marker_run_id: str, target_run_id: str, *, include_probes: bool) -> bool:
+    if marker_run_id == target_run_id:
+        return True
+    return include_probes and marker_run_id.startswith(f"{target_run_id}-probe-")
 
 
 def _to_psycopg_dsn(url: URL) -> str:
@@ -291,11 +297,11 @@ def drop_temp_platform_database(
     admin_url: URL,
     *,
     db_name: str,
-    expected_run_id: str | None = None,
+    expected_run_id: str,
 ) -> bool:
-    """核验专属前缀与 PostgreSQL 原生归属标记后强制删除临时库；若库已不存在则幂等返回 False。"""
+    """核验专属前缀、PostgreSQL 原生归属标记与精确 run_id 后强制删除临时库；若库已不存在则幂等返回 False。"""
     clean_db = validate_e2e_database_name(db_name)
-    clean_run_id = validate_run_id(expected_run_id) if expected_run_id is not None else None
+    clean_run_id = validate_run_id(expected_run_id)
 
     with psycopg.connect(_to_psycopg_dsn(admin_url), autocommit=True) as admin_conn:
         exists, comment = _lookup_database_and_comment(admin_conn, clean_db)
@@ -307,13 +313,13 @@ def drop_temp_platform_database(
         return True
 
 
-def list_owned_e2e_databases(
+def _list_owned_e2e_database_markers(
     admin_url: URL,
     *,
     prefix: str = DEFAULT_E2E_PREFIX,
     run_id: str | None = None,
-) -> list[str]:
-    """仅列出同时满足专属前缀且具备有效本脚本归属标记（可选限定 run_id）的 E2E 临时库。"""
+    include_probes: bool = False,
+) -> list[E2EOwnerMarker]:
     clean_prefix = validate_e2e_prefix(prefix)
     clean_run_id = validate_run_id(run_id) if run_id is not None else None
     escaped_prefix = clean_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -328,17 +334,40 @@ def list_owned_e2e_databases(
         )
         rows = cur.fetchall()
 
-    matched_dbs: list[str] = []
+    matched: list[E2EOwnerMarker] = []
     for raw_name, raw_comment in rows:
         db_name = str(raw_name)
         comment = raw_comment if isinstance(raw_comment, str) else None
         marker = parse_owner_marker(comment)
         if marker is None or marker.database != db_name:
             continue
-        if clean_run_id is not None and marker.run_id != clean_run_id:
+        if clean_run_id is not None and not _matches_run_id_scope(
+            marker.run_id,
+            clean_run_id,
+            include_probes=include_probes,
+        ):
             continue
-        matched_dbs.append(db_name)
-    return matched_dbs
+        matched.append(marker)
+    return matched
+
+
+def list_owned_e2e_databases(
+    admin_url: URL,
+    *,
+    prefix: str = DEFAULT_E2E_PREFIX,
+    run_id: str | None = None,
+    include_probes: bool = False,
+) -> list[str]:
+    """仅列出同时满足专属前缀且具备有效本脚本归属标记（可选限定 run_id 及 probe 命名空间）的 E2E 临时库。"""
+    return [
+        marker.database
+        for marker in _list_owned_e2e_database_markers(
+            admin_url,
+            prefix=prefix,
+            run_id=run_id,
+            include_probes=include_probes,
+        )
+    ]
 
 
 def cleanup_run_databases(
@@ -347,13 +376,18 @@ def cleanup_run_databases(
     run_id: str,
     prefix: str = DEFAULT_E2E_PREFIX,
 ) -> list[str]:
-    """按 run_id 兜底清理全部本轮已打归属标记的临时库，绝不触碰无标记或其他 run_id 的库。"""
+    """按 run_id 及其 probe 命名空间（<run_id> 与 <run_id>-probe-*）兜底清理本轮已打归属标记的临时库。"""
     clean_run_id = validate_run_id(run_id)
-    targets = list_owned_e2e_databases(admin_url, prefix=prefix, run_id=clean_run_id)
+    targets = _list_owned_e2e_database_markers(
+        admin_url,
+        prefix=prefix,
+        run_id=clean_run_id,
+        include_probes=True,
+    )
     return [
-        db_name
-        for db_name in targets
-        if drop_temp_platform_database(admin_url, db_name=db_name, expected_run_id=clean_run_id)
+        marker.database
+        for marker in targets
+        if drop_temp_platform_database(admin_url, db_name=marker.database, expected_run_id=marker.run_id)
     ]
 
 
@@ -373,13 +407,15 @@ def build_parser() -> argparse.ArgumentParser:
     create_parser.add_argument("--run-id", default=None, help="本次 E2E 运行标识（未传时自动生成）")
     create_parser.add_argument("--database", default=None, help="预先约定的临时库名（须匹配前缀规则）")
 
-    drop_parser = subparsers.add_parser("drop", help="校验归属标记后强制删除指定临时平台库（不存在时幂等成功）")
+    drop_parser = subparsers.add_parser(
+        "drop", help="校验归属标记与 run_id 后强制删除指定临时平台库（不存在时幂等成功）"
+    )
     drop_parser.add_argument(
         "--database",
         required=True,
         help=f"待删除的 E2E 临时库名（须以 {DEFAULT_E2E_PREFIX} 开头且具备有效归属标记）",
     )
-    drop_parser.add_argument("--run-id", default=None, help="可选：额外要求库归属标记与指定 run_id 一致")
+    drop_parser.add_argument("--run-id", required=True, help="必填：目标库归属标记必须精确匹配该 run_id")
 
     cleanup_parser = subparsers.add_parser("cleanup", help="按 run_id 兜底清理本轮所有带归属标记的临时库")
     cleanup_parser.add_argument("--run-id", required=True, help="待清理的 E2E 运行标识")
@@ -441,7 +477,12 @@ def main(
             out.write(f"已按 run_id={args.run_id} 清理 {len(dropped)} 个临时测试库\n")
             return 0
         if args.command == "assert-clean":
-            lingering = list_owned_e2e_databases(admin_url, prefix=args.prefix, run_id=args.run_id)
+            lingering = list_owned_e2e_databases(
+                admin_url,
+                prefix=args.prefix,
+                run_id=args.run_id,
+                include_probes=args.run_id is not None,
+            )
             if lingering:
                 err.write(f"发现残留 E2E 临时库：{', '.join(lingering)}\n")
                 return 1
