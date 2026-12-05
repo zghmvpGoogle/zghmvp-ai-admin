@@ -39,6 +39,7 @@ export type RefreshWaveOutcome =
 export interface RefreshResultMessage {
   type: 'refresh_result'
   senderId: string
+  senderSeq?: number
   sentAt: number
   originEpoch: number
   previousToken: string | null
@@ -56,6 +57,7 @@ export interface RefreshSyncRequestMessage {
 export interface SessionSwitchedMessage {
   type: 'session_switched'
   senderId: string
+  senderSeq?: number
   sentAt: number
   sessionEpoch: number
   accessToken: string
@@ -66,13 +68,32 @@ export interface SessionSwitchedMessage {
 export interface SessionLoggedOutMessage {
   type: 'session_logged_out'
   senderId: string
+  senderSeq?: number
   sentAt: number
   sessionEpoch: number
   reasonMessage: string | null
 }
 
+export interface ClockSyncRequestMessage {
+  type: 'clock_sync_request'
+  senderId: string
+  sentAt: number
+}
+
+export interface ClockSyncReplyMessage {
+  type: 'clock_sync_reply'
+  senderId: string
+  sentAt: number
+  sessionEpoch: number
+}
+
 export type SessionBroadcastMessage =
-  RefreshResultMessage | RefreshSyncRequestMessage | SessionSwitchedMessage | SessionLoggedOutMessage
+  | RefreshResultMessage
+  | RefreshSyncRequestMessage
+  | SessionSwitchedMessage
+  | SessionLoggedOutMessage
+  | ClockSyncRequestMessage
+  | ClockSyncReplyMessage
 
 export interface SessionLockHandle {
   readonly name: string
@@ -135,6 +156,10 @@ function isRefreshWaveOutcome(value: unknown): value is RefreshWaveOutcome {
   return isSerializedRefreshFailure(value.failure)
 }
 
+function isOptionalSeq(value: unknown): boolean {
+  return value === undefined || (typeof value === 'number' && Number.isInteger(value) && value >= 1)
+}
+
 export function isSessionBroadcastMessage(value: unknown): value is SessionBroadcastMessage {
   if (!isRecord(value)) return false
   if (typeof value.type !== 'string' || typeof value.senderId !== 'string' || typeof value.sentAt !== 'number') {
@@ -144,6 +169,7 @@ export function isSessionBroadcastMessage(value: unknown): value is SessionBroad
   switch (value.type) {
     case 'refresh_result':
       return (
+        isOptionalSeq(value.senderSeq) &&
         typeof value.originEpoch === 'number' &&
         (value.previousToken === null || typeof value.previousToken === 'string') &&
         isRefreshWaveOutcome(value.outcome)
@@ -154,6 +180,7 @@ export function isSessionBroadcastMessage(value: unknown): value is SessionBroad
       )
     case 'session_switched':
       return (
+        isOptionalSeq(value.senderSeq) &&
         typeof value.sessionEpoch === 'number' &&
         typeof value.accessToken === 'string' &&
         typeof value.expiresIn === 'number' &&
@@ -161,9 +188,14 @@ export function isSessionBroadcastMessage(value: unknown): value is SessionBroad
       )
     case 'session_logged_out':
       return (
+        isOptionalSeq(value.senderSeq) &&
         typeof value.sessionEpoch === 'number' &&
         (value.reasonMessage === null || typeof value.reasonMessage === 'string')
       )
+    case 'clock_sync_request':
+      return true
+    case 'clock_sync_reply':
+      return typeof value.sessionEpoch === 'number'
     default:
       return false
   }
@@ -302,32 +334,35 @@ export interface SessionCoordinatorOptions {
   lockProvider?: SessionLockProvider
   broadcastChannel?: SessionBroadcastChannel
   peerHandoverTimeoutMs?: number
-  getSessionEpoch: () => number
+  /** 本标签页的本地单调会话代次（专用于本页在途请求/刷新隔离，不跨页直接比较） */
+  getLocalSessionVersion: () => number
   getTokenSnapshot: () => TokenSnapshot
   performRefreshRequest: () => Promise<RefreshSessionResponse>
   serializeRefreshError: (error: unknown) => SerializedRefreshFailure
   deserializeRefreshError: (failure: SerializedRefreshFailure) => Error
-  createStaleEpochError: (originEpoch: number, currentEpoch: number) => Error
+  createStaleEpochError: (originVersion: number, currentVersion: number) => Error
   onTokenRefreshed: (payload: {
     accessToken: string
     expiresIn: number
     sentAt: number
     fromBroadcast: boolean
-    originEpoch: number
+    localVersion: number | null
   }) => void
   onRefreshFailure: (
     error: unknown,
-    context: { silentOnAuthRequired: boolean; originEpoch: number; skipFailureSideEffects: boolean },
+    context: { silentOnAuthRequired: boolean; localVersion: number; skipFailureSideEffects: boolean },
   ) => Promise<void> | void
   onRemoteSessionSwitched: (message: SessionSwitchedMessage) => Promise<void> | void
   onRemoteSessionLoggedOut: (message: SessionLoggedOutMessage) => Promise<void> | void
-  onRemoteRefreshFailure: (failure: SerializedRefreshFailure, originEpoch: number) => Promise<void> | void
+  onRemoteRefreshFailure: (failure: SerializedRefreshFailure) => Promise<void> | void
   onRefreshingChange?: (isRefreshing: boolean) => void
 }
 
 export interface SessionCoordinator {
   readonly tabId: string
   ensureConnected: () => void
+  getSyncClock: () => number
+  advanceSyncClock: () => number
   refresh: (options?: RefreshTokenOptions) => Promise<RefreshSessionResponse>
   broadcastSessionSwitched: (payload: {
     sessionEpoch: number
@@ -336,7 +371,7 @@ export interface SessionCoordinator {
     targetRoute?: string
   }) => void
   broadcastSessionLoggedOut: (payload: { sessionEpoch: number; reasonMessage: string | null }) => void
-  notifyEpochChanged: (newEpoch: number) => void
+  notifyLocalVersionChanged: (newLocalVersion: number) => void
   dispose: () => void
 }
 
@@ -348,7 +383,8 @@ function computeRemainingSeconds(expiresAt: number | null, nowMs: number): numbe
 }
 
 interface PendingWaveWaiter {
-  readonly originEpoch: number
+  readonly localVersion: number
+  readonly failedToken: string | null
   capturedOutcome: RefreshWaveOutcome | null
   readonly promise: Promise<RefreshWaveOutcome>
   resolve: (outcome: RefreshWaveOutcome) => void
@@ -357,10 +393,53 @@ interface PendingWaveWaiter {
 }
 
 interface CompletedWaveRecord {
-  readonly originEpoch: number
   readonly failedToken: string | null
   readonly outcome: RefreshWaveOutcome
   readonly completedAt: number
+}
+
+function isWaveCompatibleForSyncRequest(
+  wave: CompletedWaveRecord,
+  requesterFailedToken: string | null,
+  currentNow: number,
+): boolean {
+  const tokenMatchesWave =
+    requesterFailedToken === null || wave.failedToken === null || wave.failedToken === requesterFailedToken
+  if (!tokenMatchesWave) {
+    return false
+  }
+
+  if (wave.outcome.ok) {
+    const notExpired = wave.completedAt + wave.outcome.expiresIn * 1000 > currentNow
+    const fresherThanFailed = requesterFailedToken === null || wave.outcome.accessToken !== requesterFailedToken
+    return notExpired && fresherThanFailed
+  }
+
+  return true
+}
+
+function isRefreshResultCompatibleForWaiter(
+  message: RefreshResultMessage,
+  waiter: PendingWaveWaiter,
+  currentSyncClock: number,
+  currentNow: number,
+): boolean {
+  const waveMatches =
+    waiter.failedToken === null ||
+    message.previousToken === null ||
+    message.previousToken === waiter.failedToken ||
+    message.originEpoch >= currentSyncClock
+  if (!waveMatches) {
+    return false
+  }
+
+  if (message.outcome.ok) {
+    const notExpired = message.sentAt + message.outcome.expiresIn * 1000 > currentNow
+    const fresherThanFailed = waiter.failedToken === null || message.outcome.accessToken !== waiter.failedToken
+    return notExpired && fresherThanFailed
+  }
+
+  return true
 }
 
 export function createSessionCoordinator(options: SessionCoordinatorOptions): SessionCoordinator {
@@ -374,8 +453,13 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
   let unsubscribeBroadcast: (() => void) | null = null
   let disposed = false
 
-  let inFlightRefresh: { epoch: number; promise: Promise<RefreshSessionResponse> } | null = null
-  let localLockHolderEpoch: number | null = null
+  // 跨标签页共享的 Lamport 因果时钟（与本页本地 sessionVersion 解耦，连接时向存量标签页同步）
+  let syncClock = 0
+  let outgoingSeq = 0
+  const lastSeenSeqBySender = new Map<string, number>()
+
+  let inFlightRefresh: { localVersion: number; promise: Promise<RefreshSessionResponse> } | null = null
+  let localLockHolderVersion: number | null = null
   let lastCompletedWave: CompletedWaveRecord | null = null
   const pendingWaveWaiters = new Set<PendingWaveWaiter>()
 
@@ -386,25 +470,66 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
     return resolvedTabId
   }
 
+  function nextSenderSeq(): number {
+    outgoingSeq += 1
+    return outgoingSeq
+  }
+
+  function checkAndRecordSenderSeq(senderId: string, senderSeq: number | undefined): boolean {
+    if (senderSeq === undefined) {
+      return true
+    }
+    const previous = lastSeenSeqBySender.get(senderId) ?? 0
+    if (senderSeq <= previous) {
+      return false
+    }
+    lastSeenSeqBySender.set(senderId, senderSeq)
+    return true
+  }
+
+  function requestClockSyncFromPeers(): void {
+    broadcastChannel?.postMessage({
+      type: 'clock_sync_request',
+      senderId: ensureTabId(),
+      sentAt: now(),
+    })
+  }
+
   function handleIncomingMessage(message: SessionBroadcastMessage): void {
     if (disposed || message.senderId === resolvedTabId) {
       return
     }
 
-    const currentEpoch = options.getSessionEpoch()
-
     switch (message.type) {
+      case 'clock_sync_request': {
+        if (syncClock > 0) {
+          broadcastChannel?.postMessage({
+            type: 'clock_sync_reply',
+            senderId: ensureTabId(),
+            sentAt: now(),
+            sessionEpoch: syncClock,
+          })
+        }
+        break
+      }
+      case 'clock_sync_reply': {
+        if (message.sessionEpoch > syncClock) {
+          syncClock = message.sessionEpoch
+        }
+        break
+      }
       case 'refresh_sync_request': {
+        // 跨页刷新交接不要求两页本地代次相等：按同波次令牌新鲜度匹配即刻回传内存结果
         if (
           lastCompletedWave !== null &&
-          lastCompletedWave.originEpoch === message.originEpoch &&
-          currentEpoch === message.originEpoch
+          isWaveCompatibleForSyncRequest(lastCompletedWave, message.failedToken, now())
         ) {
           broadcastChannel?.postMessage({
             type: 'refresh_result',
             senderId: ensureTabId(),
+            senderSeq: nextSenderSeq(),
             sentAt: now(),
-            originEpoch: lastCompletedWave.originEpoch,
+            originEpoch: syncClock,
             previousToken: lastCompletedWave.failedToken,
             outcome: lastCompletedWave.outcome,
           })
@@ -412,21 +537,20 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
         break
       }
       case 'refresh_result': {
-        // 严格代次隔离：仅接受与当前会话代次一致的刷新结果，丢弃所有乱序旧代次消息
-        if (message.originEpoch !== currentEpoch) {
+        if (!checkAndRecordSenderSeq(message.senderId, message.senderSeq)) {
           return
         }
 
-        lastCompletedWave = {
-          originEpoch: message.originEpoch,
-          failedToken: message.previousToken,
-          outcome: message.outcome,
-          completedAt: message.sentAt,
-        }
+        const currentNow = now()
+        const currentLocalVersion = options.getLocalSessionVersion()
 
+        // 优先投递给正在同波次竞争锁的本地等待者（不要求两页本地代次相等）
         let deliveredToActiveWaiter = false
         for (const waiter of pendingWaveWaiters) {
-          if (waiter.originEpoch === message.originEpoch) {
+          if (
+            waiter.localVersion === currentLocalVersion &&
+            isRefreshResultCompatibleForWaiter(message, waiter, syncClock, currentNow)
+          ) {
             deliveredToActiveWaiter = true
             waiter.capturedOutcome = message.outcome
             if (!waiter.settled) {
@@ -436,31 +560,76 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
           }
         }
 
+        if (deliveredToActiveWaiter) {
+          if (message.originEpoch > syncClock) {
+            syncClock = message.originEpoch
+          }
+          lastCompletedWave = {
+            failedToken: message.previousToken,
+            outcome: message.outcome,
+            completedAt: message.sentAt,
+          }
+          if (message.outcome.ok) {
+            options.onTokenRefreshed({
+              accessToken: message.outcome.accessToken,
+              expiresIn: message.outcome.expiresIn,
+              sentAt: message.sentAt,
+              fromBroadcast: true,
+              localVersion: currentLocalVersion,
+            })
+          }
+          return
+        }
+
+        // 空闲标签页收到非主动等待的刷新广播：严格过滤早于当前跨页因果时钟的乱序旧消息
+        if (message.originEpoch < syncClock) {
+          return
+        }
+        if (message.originEpoch > syncClock) {
+          syncClock = message.originEpoch
+        }
+
+        lastCompletedWave = {
+          failedToken: message.previousToken,
+          outcome: message.outcome,
+          completedAt: message.sentAt,
+        }
+
         if (message.outcome.ok) {
-          options.onTokenRefreshed({
-            accessToken: message.outcome.accessToken,
-            expiresIn: message.outcome.expiresIn,
-            sentAt: message.sentAt,
-            fromBroadcast: true,
-            originEpoch: message.originEpoch,
-          })
-        } else if (!deliveredToActiveWaiter) {
-          void options.onRemoteRefreshFailure(message.outcome.failure, message.originEpoch)
+          if (message.sentAt + message.outcome.expiresIn * 1000 > currentNow) {
+            options.onTokenRefreshed({
+              accessToken: message.outcome.accessToken,
+              expiresIn: message.outcome.expiresIn,
+              sentAt: message.sentAt,
+              fromBroadcast: true,
+              localVersion: null,
+            })
+          }
+        } else {
+          void options.onRemoteRefreshFailure(message.outcome.failure)
         }
         break
       }
       case 'session_switched': {
-        if (message.sessionEpoch <= currentEpoch) {
+        if (!checkAndRecordSenderSeq(message.senderId, message.senderSeq)) {
           return
         }
+        if (message.sessionEpoch <= syncClock) {
+          return
+        }
+        syncClock = message.sessionEpoch
         lastCompletedWave = null
         void options.onRemoteSessionSwitched(message)
         break
       }
       case 'session_logged_out': {
-        if (message.sessionEpoch <= currentEpoch) {
+        if (!checkAndRecordSenderSeq(message.senderId, message.senderSeq)) {
           return
         }
+        if (message.sessionEpoch <= syncClock) {
+          return
+        }
+        syncClock = message.sessionEpoch
         lastCompletedWave = null
         void options.onRemoteSessionLoggedOut(message)
         break
@@ -484,26 +653,30 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
     }
     if (unsubscribeBroadcast === null) {
       unsubscribeBroadcast = broadcastChannel.subscribe(handleIncomingMessage)
+      requestClockSyncFromPeers()
     }
   }
 
-  // 若调用方显式注入了广播通道与锁（如单测或自定义环境），立即订阅广播以便随时接收对端消息
+  // 若调用方显式注入了广播通道与锁（如单测或自定义环境），立即订阅广播并向对端同步跨页因果时钟
   if (options.broadcastChannel && options.lockProvider) {
     unsubscribeBroadcast = options.broadcastChannel.subscribe(handleIncomingMessage)
+    if (resolvedTabId !== null) {
+      requestClockSyncFromPeers()
+    }
   }
 
-  function createWaveWaiter(originEpoch: number): PendingWaveWaiter {
+  function createWaveWaiter(localVersion: number, failedToken: string | null): PendingWaveWaiter {
     let resolveFn!: (outcome: RefreshWaveOutcome) => void
     let rejectFn!: (error: Error) => void
     const promise = new Promise<RefreshWaveOutcome>((resolve, reject) => {
       resolveFn = resolve
       rejectFn = reject
     })
-    // 防止在调用方尚未 await waiter.promise 前因代次切换触发 unhandledRejection
     promise.catch(() => {})
 
     const waiter: PendingWaveWaiter = {
-      originEpoch,
+      localVersion,
+      failedToken,
       capturedOutcome: null,
       promise,
       resolve: resolveFn,
@@ -563,11 +736,11 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
 
   async function applySharedOutcome(
     outcome: RefreshWaveOutcome,
-    context: { originEpoch: number; silentOnAuthRequired: boolean; skipFailureSideEffects: boolean },
+    context: { localVersion: number; silentOnAuthRequired: boolean; skipFailureSideEffects: boolean },
   ): Promise<RefreshSessionResponse> {
-    const currentEpoch = options.getSessionEpoch()
-    if (currentEpoch !== context.originEpoch) {
-      throw options.createStaleEpochError(context.originEpoch, currentEpoch)
+    const currentLocalVersion = options.getLocalSessionVersion()
+    if (currentLocalVersion !== context.localVersion) {
+      throw options.createStaleEpochError(context.localVersion, currentLocalVersion)
     }
 
     if (outcome.ok) {
@@ -576,7 +749,7 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
         expiresIn: outcome.expiresIn,
         sentAt: now(),
         fromBroadcast: true,
-        originEpoch: context.originEpoch,
+        localVersion: context.localVersion,
       })
       return {
         access_token: outcome.accessToken,
@@ -587,41 +760,41 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
     const reconstructed = options.deserializeRefreshError(outcome.failure)
     await options.onRefreshFailure(reconstructed, {
       silentOnAuthRequired: context.silentOnAuthRequired,
-      originEpoch: context.originEpoch,
+      localVersion: context.localVersion,
       skipFailureSideEffects: context.skipFailureSideEffects,
     })
     throw reconstructed
   }
 
   async function executeUnderLock(params: {
-    originEpoch: number
+    localVersion: number
     failedToken: string | null
     silentOnAuthRequired: boolean
     skipFailureSideEffects: boolean
     wasContended: boolean
     waiter: PendingWaveWaiter
   }): Promise<RefreshSessionResponse> {
-    const { originEpoch, failedToken, silentOnAuthRequired, skipFailureSideEffects, wasContended, waiter } = params
+    const { localVersion, failedToken, silentOnAuthRequired, skipFailureSideEffects, wasContended, waiter } = params
 
-    const checkEpoch = () => {
-      const currentEpoch = options.getSessionEpoch()
-      if (currentEpoch !== originEpoch) {
-        throw options.createStaleEpochError(originEpoch, currentEpoch)
+    const checkLocalVersion = () => {
+      const currentLocalVersion = options.getLocalSessionVersion()
+      if (currentLocalVersion !== localVersion) {
+        throw options.createStaleEpochError(localVersion, currentLocalVersion)
       }
     }
 
-    checkEpoch()
+    checkLocalVersion()
 
-    // 1. 等待锁期间已收到同代刷新广播结果（无论成功或失败），直接共享
+    // 1. 等待锁期间已收到同波次刷新广播结果（无论成功或失败），直接共享
     if (waiter.capturedOutcome !== null) {
       return applySharedOutcome(waiter.capturedOutcome, {
-        originEpoch,
+        localVersion,
         silentOnAuthRequired,
         skipFailureSideEffects,
       })
     }
 
-    // 2. 内存已存在同代更新后的有效令牌（如先于本页完成刷新），直接复用
+    // 2. 内存已存在更新后的有效令牌（如先于本页完成刷新），直接复用
     const reusable = findReusableToken(failedToken)
     if (reusable !== null) {
       return reusable
@@ -633,15 +806,15 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
         type: 'refresh_sync_request',
         senderId: ensureTabId(),
         sentAt: now(),
-        originEpoch,
+        originEpoch: syncClock,
         failedToken,
       })
 
       const handedOver = await waitForPeerOutcome(waiter)
-      checkEpoch()
+      checkLocalVersion()
       if (handedOver !== null) {
         return applySharedOutcome(handedOver, {
-          originEpoch,
+          localVersion,
           silentOnAuthRequired,
           skipFailureSideEffects,
         })
@@ -654,10 +827,10 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
     }
 
     // 4. 实际向后端发起唯一一次刷新请求
-    checkEpoch()
+    checkLocalVersion()
     try {
       const refreshed = await options.performRefreshRequest()
-      checkEpoch()
+      checkLocalVersion()
 
       const refreshedAt = now()
       const outcome: RefreshWaveOutcome = {
@@ -666,7 +839,6 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
         expiresIn: refreshed.expires_in,
       }
       lastCompletedWave = {
-        originEpoch,
         failedToken,
         outcome,
         completedAt: refreshedAt,
@@ -677,19 +849,20 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
         expiresIn: refreshed.expires_in,
         sentAt: refreshedAt,
         fromBroadcast: false,
-        originEpoch,
+        localVersion,
       })
       broadcastChannel?.postMessage({
         type: 'refresh_result',
         senderId: ensureTabId(),
+        senderSeq: nextSenderSeq(),
         sentAt: refreshedAt,
-        originEpoch,
+        originEpoch: syncClock,
         previousToken: failedToken,
         outcome,
       })
       return refreshed
     } catch (error) {
-      checkEpoch()
+      checkLocalVersion()
 
       const failedAt = now()
       const failure = options.serializeRefreshError(error)
@@ -698,7 +871,6 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
         failure,
       }
       lastCompletedWave = {
-        originEpoch,
         failedToken,
         outcome,
         completedAt: failedAt,
@@ -707,14 +879,15 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
       broadcastChannel?.postMessage({
         type: 'refresh_result',
         senderId: ensureTabId(),
+        senderSeq: nextSenderSeq(),
         sentAt: failedAt,
-        originEpoch,
+        originEpoch: syncClock,
         previousToken: failedToken,
         outcome,
       })
       await options.onRefreshFailure(error, {
         silentOnAuthRequired,
-        originEpoch,
+        localVersion,
         skipFailureSideEffects,
       })
       throw error
@@ -724,14 +897,14 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
   async function refresh(refreshOptions?: RefreshTokenOptions): Promise<RefreshSessionResponse> {
     ensureConnected()
 
-    const originEpoch = refreshOptions?.originEpoch ?? options.getSessionEpoch()
-    const currentEpoch = options.getSessionEpoch()
-    if (originEpoch !== currentEpoch) {
-      throw options.createStaleEpochError(originEpoch, currentEpoch)
+    const localVersion = refreshOptions?.originEpoch ?? options.getLocalSessionVersion()
+    const currentLocalVersion = options.getLocalSessionVersion()
+    if (localVersion !== currentLocalVersion) {
+      throw options.createStaleEpochError(localVersion, currentLocalVersion)
     }
 
-    // 同标签页单飞严格绑定发起代次：新代次绝不复用旧代次的在途刷新 Promise
-    if (inFlightRefresh !== null && inFlightRefresh.epoch === originEpoch) {
+    // 同标签页单飞严格绑定发起时的本地代次：新代次绝不复用旧代次的在途刷新 Promise
+    if (inFlightRefresh !== null && inFlightRefresh.localVersion === localVersion) {
       return inFlightRefresh.promise
     }
 
@@ -741,7 +914,7 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
 
     options.onRefreshingChange?.(true)
 
-    const waiter = createWaveWaiter(originEpoch)
+    const waiter = createWaveWaiter(localVersion, failedToken)
     const activeLockProvider = lockProvider
     if (activeLockProvider === null) {
       throw new Error('会话锁提供器未初始化')
@@ -749,17 +922,17 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
 
     const execution = (async (): Promise<RefreshSessionResponse> => {
       try {
-        const contendedByOwnStaleEpoch = localLockHolderEpoch !== null && localLockHolderEpoch !== originEpoch
+        const contendedByOwnStaleVersion = localLockHolderVersion !== null && localLockHolderVersion !== localVersion
         const probe = await activeLockProvider.request<
           { acquired: true; result: RefreshSessionResponse } | { acquired: false }
         >(SESSION_REFRESH_LOCK_NAME, { ifAvailable: true }, async (lock) => {
           if (lock === null) {
             return { acquired: false }
           }
-          localLockHolderEpoch = originEpoch
+          localLockHolderVersion = localVersion
           try {
             const result = await executeUnderLock({
-              originEpoch,
+              localVersion,
               failedToken,
               silentOnAuthRequired,
               skipFailureSideEffects,
@@ -768,8 +941,8 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
             })
             return { acquired: true, result }
           } finally {
-            if (localLockHolderEpoch === originEpoch) {
-              localLockHolderEpoch = null
+            if (localLockHolderVersion === localVersion) {
+              localLockHolderVersion = null
             }
           }
         })
@@ -780,19 +953,19 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
 
         // 探测锁时锁正被其他标签页持有（非本页旧代次占位），排队获取锁并在锁内接收或同步本波结果
         return await activeLockProvider.request(SESSION_REFRESH_LOCK_NAME, async () => {
-          localLockHolderEpoch = originEpoch
+          localLockHolderVersion = localVersion
           try {
             return await executeUnderLock({
-              originEpoch,
+              localVersion,
               failedToken,
               silentOnAuthRequired,
               skipFailureSideEffects,
-              wasContended: !contendedByOwnStaleEpoch,
+              wasContended: !contendedByOwnStaleVersion,
               waiter,
             })
           } finally {
-            if (localLockHolderEpoch === originEpoch) {
-              localLockHolderEpoch = null
+            if (localLockHolderVersion === localVersion) {
+              localLockHolderVersion = null
             }
           }
         })
@@ -801,7 +974,7 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
       }
     })()
 
-    const entry = { epoch: originEpoch, promise: execution }
+    const entry = { localVersion, promise: execution }
     inFlightRefresh = entry
     try {
       return await execution
@@ -818,6 +991,13 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
       return ensureTabId()
     },
     ensureConnected,
+    getSyncClock() {
+      return syncClock
+    },
+    advanceSyncClock() {
+      syncClock += 1
+      return syncClock
+    },
     refresh,
     broadcastSessionSwitched(payload) {
       ensureConnected()
@@ -825,6 +1005,7 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
       broadcastChannel?.postMessage({
         type: 'session_switched',
         senderId: ensureTabId(),
+        senderSeq: nextSenderSeq(),
         sentAt: now(),
         sessionEpoch: payload.sessionEpoch,
         accessToken: payload.accessToken,
@@ -838,23 +1019,22 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
       broadcastChannel?.postMessage({
         type: 'session_logged_out',
         senderId: ensureTabId(),
+        senderSeq: nextSenderSeq(),
         sentAt: now(),
         sessionEpoch: payload.sessionEpoch,
         reasonMessage: payload.reasonMessage,
       })
     },
-    notifyEpochChanged(newEpoch) {
-      if (lastCompletedWave !== null && lastCompletedWave.originEpoch !== newEpoch) {
-        lastCompletedWave = null
-      }
-      if (inFlightRefresh !== null && inFlightRefresh.epoch !== newEpoch) {
+    notifyLocalVersionChanged(newLocalVersion) {
+      lastCompletedWave = null
+      if (inFlightRefresh !== null && inFlightRefresh.localVersion !== newLocalVersion) {
         inFlightRefresh = null
         options.onRefreshingChange?.(false)
       }
       for (const waiter of pendingWaveWaiters) {
-        if (waiter.originEpoch !== newEpoch && !waiter.settled) {
+        if (waiter.localVersion !== newLocalVersion && !waiter.settled) {
           waiter.settled = true
-          waiter.reject(options.createStaleEpochError(waiter.originEpoch, newEpoch))
+          waiter.reject(options.createStaleEpochError(waiter.localVersion, newLocalVersion))
         }
       }
     },
@@ -863,7 +1043,7 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
       for (const waiter of pendingWaveWaiters) {
         if (!waiter.settled) {
           waiter.settled = true
-          waiter.reject(options.createStaleEpochError(waiter.originEpoch, options.getSessionEpoch() + 1))
+          waiter.reject(options.createStaleEpochError(waiter.localVersion, options.getLocalSessionVersion() + 1))
         }
       }
       pendingWaveWaiters.clear()

@@ -233,33 +233,34 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
   }
 
   async function clearAndResetSessionInternal(
-    clearOptions?: ClearAndResetSessionOptions & { targetVersion?: number },
+    clearOptions?: ClearAndResetSessionOptions & { fromRemote?: boolean },
   ): Promise<void> {
     const revokedReasonMessage = clearOptions?.revokedReasonMessage ?? null
     const shouldBroadcast = Boolean(clearOptions?.broadcast)
     const shouldRedirect = clearOptions?.redirectToLogin ?? true
+    const fromRemote = Boolean(clearOptions?.fromRemote)
 
-    // 1. 同一同步步内立即中止旧请求、清空内存凭据并推进逻辑会话代次
+    // 1. 同一同步步内立即中止旧请求、清空内存凭据并推进本页会话代次
     rotateAbortController()
-    const nextEpoch = store.getState().clearSession({
+    const nextLocalVersion = store.getState().clearSession({
       revokedReasonMessage,
       bumpVersion: true,
-      targetVersion: clearOptions?.targetVersion,
       initialized: true,
     })
-    coordinator.notifyEpochChanged(nextEpoch)
+    coordinator.notifyLocalVersionChanged(nextLocalVersion)
 
-    // 2. 立即广播登出，避免等待本页 cancelQueries 期间其他标签页继续持有旧会话
+    // 2. 非远端触发的本地清空/登出推进跨页因果时钟，并立即广播其他标签页同步隔离
+    const nextSyncClock = fromRemote ? coordinator.getSyncClock() : coordinator.advanceSyncClock()
     if (shouldBroadcast) {
       coordinator.broadcastSessionLoggedOut({
-        sessionEpoch: nextEpoch,
+        sessionEpoch: nextSyncClock,
         reasonMessage: revokedReasonMessage,
       })
     }
 
-    // 3. 取消并清空 TanStack Query 缓存（先核对代次，防并发新会话被误清）
+    // 3. 取消并清空 TanStack Query 缓存（先核对本页代次，防并发新会话被误清）
     await queryClient.cancelQueries()
-    if (store.getState().sessionVersion !== nextEpoch) {
+    if (store.getState().sessionVersion !== nextLocalVersion) {
       return
     }
     queryClient.clear()
@@ -276,31 +277,31 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
   }
 
   async function switchSessionInternal(
-    switchOptions: SwitchSessionOptions & { targetVersion?: number; skipStaleErrorHandling?: boolean },
+    switchOptions: SwitchSessionOptions & { fromRemote?: boolean; skipStaleErrorHandling?: boolean },
   ): Promise<CurrentSessionResponse> {
     const {
       accessToken,
       expiresIn,
       targetRoute,
       broadcast = true,
-      targetVersion,
+      fromRemote = false,
       skipStaleErrorHandling,
     } = switchOptions
 
-    // 1. 同一同步步内完成旧请求中止、旧身份隔离、新代次暴露与新访问令牌写入，杜绝“新代次配旧令牌”窗口
+    // 1. 同一同步步内完成旧请求中止、旧身份隔离、本页新代次暴露与新访问令牌写入，杜绝“新代次配旧令牌”窗口
     rotateAbortController()
-    const nextEpoch = store.getState().beginSessionTransition({
+    const nextLocalVersion = store.getState().beginSessionTransition({
       accessToken,
       expiresInSeconds: expiresIn,
       nowMs: now(),
-      targetVersion,
     })
-    coordinator.notifyEpochChanged(nextEpoch)
+    coordinator.notifyLocalVersionChanged(nextLocalVersion)
 
-    // 2. 服务端切换已确认：不等本页 /me 完成即刻广播其他标签页同步隔离旧缓存与旧会话
+    // 2. 服务端切换已确认：非远端触发时推进跨页因果时钟，不等本页 /me 完成即刻广播其他标签页同步隔离
+    const nextSyncClock = fromRemote ? coordinator.getSyncClock() : coordinator.advanceSyncClock()
     if (broadcast) {
       coordinator.broadcastSessionSwitched({
-        sessionEpoch: nextEpoch,
+        sessionEpoch: nextSyncClock,
         accessToken,
         expiresIn,
         targetRoute,
@@ -309,16 +310,16 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
 
     // 3. 取消并清空 TanStack Query 缓存
     await queryClient.cancelQueries()
-    if (store.getState().sessionVersion !== nextEpoch) {
-      throw new StaleSessionResponseError(nextEpoch, store.getState().sessionVersion)
+    if (store.getState().sessionVersion !== nextLocalVersion) {
+      throw new StaleSessionResponseError(nextLocalVersion, store.getState().sessionVersion)
     }
     queryClient.clear()
 
     // 4. 在新会话代次下拉取最新当前会话；失败时保持 initialized=false 并暴露错误以便重试
     try {
       const response = await fetchCurrentSessionInternal({ skipStaleErrorHandling })
-      if (store.getState().sessionVersion !== nextEpoch) {
-        throw new StaleSessionResponseError(nextEpoch, store.getState().sessionVersion)
+      if (store.getState().sessionVersion !== nextLocalVersion) {
+        throw new StaleSessionResponseError(nextLocalVersion, store.getState().sessionVersion)
       }
 
       store.getState().setSession(response.data)
@@ -334,10 +335,10 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
 
       return response.data
     } catch (error) {
-      if (isStaleSessionResponseError(error) || store.getState().sessionVersion !== nextEpoch) {
+      if (isStaleSessionResponseError(error) || store.getState().sessionVersion !== nextLocalVersion) {
         throw isStaleSessionResponseError(error)
           ? error
-          : new StaleSessionResponseError(nextEpoch, store.getState().sessionVersion)
+          : new StaleSessionResponseError(nextLocalVersion, store.getState().sessionVersion)
       }
       store.getState().setInitialized(false)
       const isExpectedStaleRetry =
@@ -361,7 +362,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     lockProvider: options?.lockProvider,
     broadcastChannel: options?.broadcastChannel,
     peerHandoverTimeoutMs: options?.peerHandoverTimeoutMs,
-    getSessionEpoch: () => store.getState().sessionVersion,
+    getLocalSessionVersion: () => store.getState().sessionVersion,
     getTokenSnapshot: () => {
       const state = store.getState()
       return {
@@ -384,14 +385,14 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     serializeRefreshError,
     deserializeRefreshError,
     createStaleEpochError: (originEpoch, currentEpoch) => new StaleSessionResponseError(originEpoch, currentEpoch),
-    onTokenRefreshed: ({ accessToken, expiresIn, sentAt, originEpoch }) => {
-      if (store.getState().sessionVersion !== originEpoch) {
+    onTokenRefreshed: ({ accessToken, expiresIn, sentAt, localVersion }) => {
+      if (localVersion !== null && store.getState().sessionVersion !== localVersion) {
         return
       }
       store.getState().setAccessToken(accessToken, expiresIn, sentAt)
     },
-    onRefreshFailure: async (error, { silentOnAuthRequired, originEpoch, skipFailureSideEffects }) => {
-      if (skipFailureSideEffects || store.getState().sessionVersion !== originEpoch) {
+    onRefreshFailure: async (error, { silentOnAuthRequired, localVersion, skipFailureSideEffects }) => {
+      if (skipFailureSideEffects || store.getState().sessionVersion !== localVersion) {
         return
       }
 
@@ -427,18 +428,15 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       }
     },
     onRemoteSessionSwitched: async (message) => {
-      if (message.sessionEpoch <= store.getState().sessionVersion) {
-        return
-      }
       try {
         const latestSession = await switchSessionInternal({
           accessToken: message.accessToken,
           expiresIn: message.expiresIn,
           targetRoute: message.targetRoute,
           broadcast: false,
-          targetVersion: message.sessionEpoch,
+          fromRemote: true,
         })
-        if (message.targetRoute === undefined && store.getState().sessionVersion === message.sessionEpoch) {
+        if (message.targetRoute === undefined && coordinator.getSyncClock() === message.sessionEpoch) {
           navigateTo(resolveDefaultRouteForSession(latestSession))
         }
       } catch (error) {
@@ -459,18 +457,15 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       }
     },
     onRemoteSessionLoggedOut: async (message) => {
-      if (message.sessionEpoch <= store.getState().sessionVersion) {
-        return
-      }
       await clearAndResetSessionInternal({
         revokedReasonMessage: message.reasonMessage,
         redirectToLogin: true,
         broadcast: false,
-        targetVersion: message.sessionEpoch,
+        fromRemote: true,
       })
     },
-    onRemoteRefreshFailure: async (failure, originEpoch) => {
-      if (originEpoch !== store.getState().sessionVersion || failure.kind !== 'api_error') {
+    onRemoteRefreshFailure: async (failure) => {
+      if (failure.kind !== 'api_error') {
         return
       }
       const hadActiveSession = store.getState().accessToken !== null || store.getState().session !== null
@@ -480,6 +475,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
             revokedReasonMessage: failure.message || DEFAULT_REVOKED_MESSAGE,
             redirectToLogin: true,
             broadcast: false,
+            fromRemote: true,
           })
         } else {
           store.getState().clearSession({
@@ -496,6 +492,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
             revokedReasonMessage: null,
             redirectToLogin: true,
             broadcast: false,
+            fromRemote: true,
           })
         } else {
           store.getState().setInitialized(true)

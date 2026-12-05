@@ -9,10 +9,10 @@ import { createSessionManager, type SessionNotification } from '@/lib/session-ma
 import { createSessionStore } from '@/stores/session-store'
 
 const protectedResourceContract: OperationContract = {
-  operationId: 'listPlatformAdminsTest',
+  operationId: 'listPlatformTestItems',
   method: 'GET',
-  pathTemplate: '/api/v1/platform/admins',
-  pattern: /^\/api\/v1\/platform\/admins$/,
+  pathTemplate: '/api/v1/platform/test-items',
+  pattern: /^\/api\/v1\/platform\/test-items$/,
   statuses: {
     200: z.object({ items: z.array(z.string()) }),
   },
@@ -97,7 +97,7 @@ describe('请求客户端与稳定错误码统一处理', () => {
         body: JSON.stringify({ login: 'admin', password: 'Password!123' }),
       })
       await manager.initializeSession()
-      await manager.apiFetch('/api/v1/platform/admins', { method: 'GET' })
+      await manager.apiFetch('/api/v1/platform/test-items', { method: 'GET' })
       await manager.logoutSession()
 
       const loginCall = recorded.find((r) => r.pathname === '/api/v1/session/login')
@@ -109,7 +109,7 @@ describe('请求客户端与稳定错误码统一处理', () => {
       expect(refreshCall?.headers.get(CSRF_HEADER_NAME)).toBe(CSRF_HEADER_VALUE)
       expect(refreshCall?.headers.get('Authorization')).toBeNull()
 
-      const adminsCall = recorded.find((r) => r.pathname === '/api/v1/platform/admins')
+      const adminsCall = recorded.find((r) => r.pathname === '/api/v1/platform/test-items')
       expect(adminsCall?.credentials).toBe('include')
       expect(adminsCall?.headers.get('Authorization')).toBe('Bearer refreshed-token')
 
@@ -135,7 +135,7 @@ describe('请求客户端与稳定错误码统一处理', () => {
       const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
       const headers = new Headers(init?.headers)
 
-      if (url.pathname === '/api/v1/platform/admins') {
+      if (url.pathname === '/api/v1/platform/test-items') {
         adminsCalls += 1
         seenAuthHeaders.push(headers.get('Authorization'))
         if (adminsCalls === 1) {
@@ -171,7 +171,7 @@ describe('请求客户端与稳定错误码统一处理', () => {
     })
 
     try {
-      const res = await manager.apiFetch<{ data: { items: string[] }; status: number }>('/api/v1/platform/admins')
+      const res = await manager.apiFetch<{ data: { items: string[] }; status: number }>('/api/v1/platform/test-items')
       expect(res.status).toBe(200)
       expect(res.data).toEqual({ items: ['admin-1'] })
       expect(adminsCalls).toBe(2)
@@ -190,7 +190,7 @@ describe('请求客户端与稳定错误码统一处理', () => {
 
     const fetchMock: typeof fetch = (input) => {
       const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
-      if (url.pathname === '/api/v1/platform/admins') {
+      if (url.pathname === '/api/v1/platform/test-items') {
         adminsCalls += 1
         return Promise.resolve(
           jsonResponse({ code: ErrorCode.AUTH_TOKEN_EXPIRED, message: '访问令牌已过期', detail: null }, 401),
@@ -221,7 +221,7 @@ describe('请求客户端与稳定错误码统一处理', () => {
     })
 
     try {
-      await expect(manager.apiFetch('/api/v1/platform/admins')).rejects.toSatisfy(
+      await expect(manager.apiFetch('/api/v1/platform/test-items')).rejects.toSatisfy(
         (error: unknown) => error instanceof ApiError && error.code === ErrorCode.AUTH_TOKEN_EXPIRED,
       )
       expect(adminsCalls).toBe(2)
@@ -263,7 +263,7 @@ describe('请求客户端与稳定错误码统一处理', () => {
     })
 
     try {
-      await expect(manager.apiFetch('/api/v1/platform/admins')).rejects.toSatisfy(
+      await expect(manager.apiFetch('/api/v1/platform/test-items')).rejects.toSatisfy(
         (error: unknown) => error instanceof ApiError && error.code === ErrorCode.AUTH_SESSION_REVOKED,
       )
       expect(store.getState().accessToken).toBeNull()
@@ -300,7 +300,7 @@ describe('请求客户端与稳定错误码统一处理', () => {
     })
 
     try {
-      await expect(manager.apiFetch('/api/v1/platform/admins')).rejects.toSatisfy(
+      await expect(manager.apiFetch('/api/v1/platform/test-items')).rejects.toSatisfy(
         (error: unknown) => error instanceof ApiError && error.code === ErrorCode.AUTH_REQUIRED,
       )
       expect(store.getState().accessToken).toBeNull()
@@ -328,7 +328,7 @@ describe('请求客户端与稳定错误码统一处理', () => {
       const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
       const headers = new Headers(init?.headers)
 
-      if (url.pathname === '/api/v1/platform/admins') {
+      if (url.pathname === '/api/v1/platform/test-items') {
         return Promise.resolve(
           jsonResponse(
             { code: ErrorCode.AUTH_SESSION_STALE, message: '会话状态已变更，请刷新会话', detail: null },
@@ -368,7 +368,7 @@ describe('请求客户端与稳定错误码统一处理', () => {
     })
 
     try {
-      await expect(manager.apiFetch('/api/v1/platform/admins')).rejects.toSatisfy(
+      await expect(manager.apiFetch('/api/v1/platform/test-items')).rejects.toSatisfy(
         (error: unknown) => error instanceof ApiError && error.code === ErrorCode.AUTH_SESSION_STALE,
       )
       expect(refreshCalls).toBe(1)
@@ -404,13 +404,13 @@ describe('请求客户端与稳定错误码统一处理', () => {
     })
 
     try {
-      await expect(manager.apiFetch('/api/v1/platform/admins')).rejects.toSatisfy(
+      await expect(manager.apiFetch('/api/v1/platform/test-items')).rejects.toSatisfy(
         (error: unknown) => error instanceof ApiError && error.code === ErrorCode.PASSWORD_CHANGE_REQUIRED,
       )
       expect(navigated).toEqual(['/change-password'])
 
       nextCode = ErrorCode.TENANT_SELECTION_REQUIRED
-      await expect(manager.apiFetch('/api/v1/platform/admins')).rejects.toSatisfy(
+      await expect(manager.apiFetch('/api/v1/platform/test-items')).rejects.toSatisfy(
         (error: unknown) => error instanceof ApiError && error.code === ErrorCode.TENANT_SELECTION_REQUIRED,
       )
       expect(navigated).toEqual(['/change-password', '/'])
@@ -430,7 +430,7 @@ describe('请求客户端与稳定错误码统一处理', () => {
 
     const fetchMock: typeof fetch = (input) => {
       const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
-      if (url.pathname === '/api/v1/platform/admins') {
+      if (url.pathname === '/api/v1/platform/test-items') {
         return Promise.resolve(
           jsonResponse({ code: ErrorCode.PERMISSION_DENIED, message: '缺少所需权限', detail: null }, 403),
         )
@@ -460,7 +460,7 @@ describe('请求客户端与稳定错误码统一处理', () => {
     })
 
     try {
-      await expect(manager.apiFetch('/api/v1/platform/admins')).rejects.toSatisfy(
+      await expect(manager.apiFetch('/api/v1/platform/test-items')).rejects.toSatisfy(
         (error: unknown) =>
           error instanceof ApiError && error.code === ErrorCode.PERMISSION_DENIED && error.status === 403,
       )
@@ -540,7 +540,7 @@ describe('请求客户端与稳定错误码统一处理', () => {
     try {
       for (const item of cases) {
         activeCase = item
-        await expect(manager.apiFetch('/api/v1/platform/admins')).rejects.toSatisfy(
+        await expect(manager.apiFetch('/api/v1/platform/test-items')).rejects.toSatisfy(
           (error: unknown) =>
             error instanceof ApiError &&
             error.status === item.status &&
