@@ -927,6 +927,17 @@ def _grant_platform_role_privileges(
         )
         with target_admin_conn.cursor() as cur:
             cur.execute(sql.SQL("GRANT USAGE, CREATE ON SCHEMA public TO {}").format(sql.Identifier(platform_role)))
+            cur.execute(
+                """
+                DO $$
+                BEGIN
+                    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zghmvp_audit_owner') THEN
+                        GRANT USAGE, CREATE ON SCHEMA public TO zghmvp_audit_owner;
+                    END IF;
+                END
+                $$;
+                """
+            )
 
 
 def ensure_platform_database(

@@ -244,6 +244,38 @@ def upgrade() -> None:
     op.execute("CREATE INDEX ix_platform_audit_logs_actor_account_id ON public.platform_audit_logs (actor_account_id)")
 
     with audit_owner_context(conn):
+        # 先在父表建立行级 + 语句级 UPDATE/DELETE 触发器（自动克隆到后续创建的全部子分区）+ 父表语句级 TRUNCATE 触发器
+        conn.execute(
+            sa.text(
+                """
+                CREATE TRIGGER trg_platform_audit_logs_append_only
+                BEFORE UPDATE OR DELETE ON public.platform_audit_logs
+                FOR EACH ROW
+                EXECUTE FUNCTION public.prevent_platform_audit_logs_mutation()
+                """
+            )
+        )
+        conn.execute(
+            sa.text(
+                """
+                CREATE TRIGGER trg_platform_audit_logs_append_only_stmt
+                BEFORE UPDATE OR DELETE ON public.platform_audit_logs
+                FOR EACH STATEMENT
+                EXECUTE FUNCTION public.prevent_platform_audit_logs_mutation()
+                """
+            )
+        )
+        conn.execute(
+            sa.text(
+                """
+                CREATE TRIGGER trg_platform_audit_logs_no_truncate
+                BEFORE TRUNCATE ON public.platform_audit_logs
+                FOR EACH STATEMENT
+                EXECUTE FUNCTION public.prevent_platform_audit_logs_mutation()
+                """
+            )
+        )
+
         for year, month in iter_months(start_ym, end_ym):
             conn.execute(
                 sa.text(
@@ -275,35 +307,13 @@ def upgrade() -> None:
         )
         conn.execute(sa.text("DROP TABLE public._platform_audit_logs_legacy"))
 
-        # 父表行级 UPDATE/DELETE 触发器（自动克隆到所有分区）+ 父表语句级 TRUNCATE 触发器
-        conn.execute(
-            sa.text(
-                """
-                CREATE TRIGGER trg_platform_audit_logs_append_only
-                BEFORE UPDATE OR DELETE ON public.platform_audit_logs
-                FOR EACH ROW
-                EXECUTE FUNCTION public.prevent_platform_audit_logs_mutation()
-                """
-            )
-        )
-        conn.execute(
-            sa.text(
-                """
-                CREATE TRIGGER trg_platform_audit_logs_no_truncate
-                BEFORE TRUNCATE ON public.platform_audit_logs
-                FOR EACH STATEMENT
-                EXECUTE FUNCTION public.prevent_platform_audit_logs_mutation()
-                """
-            )
-        )
-
-        # 转移属主至 zghmvp_audit_owner，对 zghmvp_app_runtime 只授予 SELECT, INSERT
+        # 先调整权限再转移属主至 zghmvp_audit_owner（兼容非超管最小权限迁移角色）
+        conn.execute(sa.text("REVOKE ALL ON TABLE public.platform_audit_logs FROM PUBLIC"))
+        conn.execute(sa.text(f"GRANT SELECT, INSERT ON TABLE public.platform_audit_logs TO {APP_RUNTIME_ROLE}"))
         conn.execute(sa.text(f"ALTER TABLE public.platform_audit_logs OWNER TO {AUDIT_OWNER_ROLE}"))
         conn.execute(
             sa.text(f"ALTER FUNCTION public.prevent_platform_audit_logs_mutation() OWNER TO {AUDIT_OWNER_ROLE}")
         )
-        conn.execute(sa.text("REVOKE ALL ON TABLE public.platform_audit_logs FROM PUBLIC"))
-        conn.execute(sa.text(f"GRANT SELECT, INSERT ON TABLE public.platform_audit_logs TO {APP_RUNTIME_ROLE}"))
 
         install_audit_maintenance_functions(
             conn,
@@ -328,8 +338,8 @@ def downgrade() -> None:
         conn.execute(sa.text(f"SET LOCAL ROLE {AUDIT_OWNER_ROLE}"))
         conn.execute(sa.text("DROP FUNCTION IF EXISTS public.audit_drop_partitions_before(text, timestamptz)"))
         conn.execute(sa.text("DROP FUNCTION IF EXISTS public.audit_ensure_partitions(text, integer)"))
+        conn.execute(sa.text("DROP TABLE public.platform_audit_logs CASCADE"))
         conn.execute(sa.text("RESET ROLE"))
-    conn.execute(sa.text("DROP TABLE public.platform_audit_logs CASCADE"))
 
     op.execute(
         """
@@ -370,6 +380,7 @@ def downgrade() -> None:
         FROM _platform_audit_logs_bak
         """
     )
+    op.execute("DROP TABLE _platform_audit_logs_bak")
 
     op.execute("CREATE INDEX ix_platform_audit_logs_occurred_at ON public.platform_audit_logs (occurred_at)")
     op.execute(

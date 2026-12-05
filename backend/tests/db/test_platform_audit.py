@@ -477,6 +477,39 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
                             "session_ids": '["11111111-1111-4111-8111-111111111111"]',
                         },
                     ),
+                    (
+                        AuditAction.PLATFORM_AUDIT_EXPORTED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "occurred_from": "2026-01-01T00:00:00+00:00",
+                            "occurred_to": "2026-01-02T00:00:00+00:00",
+                            "row_count": 10,
+                        },
+                    ),
+                    (
+                        AuditAction.AUDIT_PARTITION_DROPPED,
+                        {"actor_type": AuditActorType.SYSTEM, "actor_description": "retention_worker"},
+                        {
+                            "parent_table": "platform_audit_logs",
+                            "partition_name": "platform_audit_logs_p202401",
+                            "partition_month": "202401",
+                            "row_count_before_drop": 0,
+                            "retention_days": 365,
+                            "effective_cutoff": "2025-01-01T00:00:00+00:00",
+                        },
+                    ),
+                    (
+                        AuditAction.RETENTION_CLI_RUN,
+                        {"actor_type": AuditActorType.CLI, "actor_description": "os_user=ops"},
+                        {
+                            "os_user": "ops",
+                            "hostname": "prod-01",
+                            "target_scope": "platform",
+                            "dropped_partition_count": 0,
+                            "purged_file_count": 0,
+                            "orphan_file_count": 0,
+                        },
+                    ),
                 ]
                 assert {action for action, _, _ in samples} == set(AuditAction)
 
@@ -507,7 +540,9 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
 
             async with factory() as session:
                 for row_id, action, expected_detail in written:
-                    persisted = await session.get(PlatformAuditLog, row_id)
+                    persisted = (
+                        await session.execute(select(PlatformAuditLog).where(PlatformAuditLog.id == row_id))
+                    ).scalar_one_or_none()
                     assert persisted is not None
                     assert persisted.action == action.value
                     assert persisted.detail == expected_detail
@@ -569,7 +604,11 @@ def test_audit_writer_reads_only_http_context_and_forbids_override_params(
         factory = create_platform_session_factory(engine)
         try:
             async with factory() as session:
-                row = await session.get(PlatformAuditLog, captured_audit_id[0])
+                row = (
+                    await session.execute(
+                        select(PlatformAuditLog).where(PlatformAuditLog.id == UUID(captured_audit_id[0]))
+                    )
+                ).scalar_one_or_none()
                 assert row is not None
                 assert row.request_id == custom_req_id
                 assert row.client_ip == "testclient"
@@ -584,7 +623,9 @@ def test_audit_writer_reads_only_http_context_and_forbids_override_params(
                     detail={"username": "cli_admin", "os_user": "ops"},
                 )
                 await session.commit()
-                persisted_cli = await session.get(PlatformAuditLog, cli_row.id)
+                persisted_cli = (
+                    await session.execute(select(PlatformAuditLog).where(PlatformAuditLog.id == cli_row.id))
+                ).scalar_one_or_none()
                 assert persisted_cli is not None
                 assert persisted_cli.actor_description == "os_user=ops"
                 assert persisted_cli.request_id is None

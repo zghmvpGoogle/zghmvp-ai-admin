@@ -325,6 +325,39 @@ def upgrade() -> None:
     )
 
     with audit_owner_context(conn):
+        # 先在顶层父表与两子父表建立行级 + 语句级 UPDATE/DELETE 及 TRUNCATE 触发器，再建子分区并转移属主
+        conn.execute(
+            sa.text(
+                """
+                CREATE TRIGGER trg_tenant_audit_events_append_only
+                BEFORE UPDATE OR DELETE ON public.tenant_audit_events
+                FOR EACH ROW
+                EXECUTE FUNCTION public.prevent_tenant_audit_events_mutation()
+                """
+            )
+        )
+        for tbl in ("tenant_audit_events", TENANT_AUDIT_OPS_PARENT, TENANT_AUDIT_ACCESS_PARENT):
+            conn.execute(
+                sa.text(
+                    f"""
+                    CREATE TRIGGER trg_{tbl}_append_only_stmt
+                    BEFORE UPDATE OR DELETE ON public.{tbl}
+                    FOR EACH STATEMENT
+                    EXECUTE FUNCTION public.prevent_tenant_audit_events_mutation()
+                    """
+                )
+            )
+            conn.execute(
+                sa.text(
+                    f"""
+                    CREATE TRIGGER trg_{tbl}_no_truncate
+                    BEFORE TRUNCATE ON public.{tbl}
+                    FOR EACH STATEMENT
+                    EXECUTE FUNCTION public.prevent_tenant_audit_events_mutation()
+                    """
+                )
+            )
+
         for subparent in (TENANT_AUDIT_OPS_PARENT, TENANT_AUDIT_ACCESS_PARENT):
             for year, month in iter_months(start_ym, end_ym):
                 conn.execute(
@@ -356,31 +389,10 @@ def upgrade() -> None:
         )
         conn.execute(sa.text("DROP TABLE public._tenant_audit_events_legacy"))
 
-        # 顶层父表行级 UPDATE/DELETE 触发器（自动克隆至两级所有分区）+ 顶层与两子父表语句级 TRUNCATE 触发器
-        conn.execute(
-            sa.text(
-                """
-                CREATE TRIGGER trg_tenant_audit_events_append_only
-                BEFORE UPDATE OR DELETE ON public.tenant_audit_events
-                FOR EACH ROW
-                EXECUTE FUNCTION public.prevent_tenant_audit_events_mutation()
-                """
-            )
-        )
         for tbl in ("tenant_audit_events", TENANT_AUDIT_OPS_PARENT, TENANT_AUDIT_ACCESS_PARENT):
-            conn.execute(
-                sa.text(
-                    f"""
-                    CREATE TRIGGER trg_{tbl}_no_truncate
-                    BEFORE TRUNCATE ON public.{tbl}
-                    FOR EACH STATEMENT
-                    EXECUTE FUNCTION public.prevent_tenant_audit_events_mutation()
-                    """
-                )
-            )
-            conn.execute(sa.text(f"ALTER TABLE public.{tbl} OWNER TO {AUDIT_OWNER_ROLE}"))
             conn.execute(sa.text(f"REVOKE ALL ON TABLE public.{tbl} FROM PUBLIC"))
             conn.execute(sa.text(f"GRANT SELECT, INSERT ON TABLE public.{tbl} TO {APP_RUNTIME_ROLE}"))
+            conn.execute(sa.text(f"ALTER TABLE public.{tbl} OWNER TO {AUDIT_OWNER_ROLE}"))
 
         conn.execute(
             sa.text(f"ALTER FUNCTION public.prevent_tenant_audit_events_mutation() OWNER TO {AUDIT_OWNER_ROLE}")
@@ -409,8 +421,8 @@ def downgrade() -> None:
         conn.execute(sa.text(f"SET LOCAL ROLE {AUDIT_OWNER_ROLE}"))
         conn.execute(sa.text("DROP FUNCTION IF EXISTS public.audit_drop_partitions_before(text, timestamptz)"))
         conn.execute(sa.text("DROP FUNCTION IF EXISTS public.audit_ensure_partitions(text, integer)"))
+        conn.execute(sa.text("DROP TABLE public.tenant_audit_events CASCADE"))
         conn.execute(sa.text("RESET ROLE"))
-    conn.execute(sa.text("DROP TABLE public.tenant_audit_events CASCADE"))
 
     op.execute(
         """
@@ -455,6 +467,7 @@ def downgrade() -> None:
         FROM _tenant_audit_events_bak
         """
     )
+    op.execute("DROP TABLE _tenant_audit_events_bak")
 
     op.execute("CREATE INDEX ix_tenant_audit_events_occurred_at ON public.tenant_audit_events (occurred_at)")
     op.execute(

@@ -477,7 +477,9 @@ def test_tenant_audit_events_is_append_only_for_update_delete_and_truncate(
                 session.rollback()
 
         with Session(engine) as session:
-            persisted = session.get(TenantAuditEvent, audit_id)
+            persisted = session.execute(
+                select(TenantAuditEvent).where(TenantAuditEvent.id == audit_id)
+            ).scalar_one_or_none()
             assert persisted is not None
             assert persisted.action == "role.created"
     finally:
@@ -505,7 +507,7 @@ def test_deleting_export_job_cascades_snapshot_rows(s3a_tenant_session: Session)
         normalized_query={"keyword": "张"},
         initiator_account_id=emp.account_id,
         initiator_employee_id=emp.id,
-        status=ExportJobStatus.READY.value,
+        status=ExportJobStatus.QUEUED.value,
         row_count=2,
     )
     s3a_tenant_session.add(job)

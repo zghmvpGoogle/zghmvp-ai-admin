@@ -16,6 +16,8 @@ export const ConfigCategory = {
   session: 'session',
   pagination: 'pagination',
   export: 'export',
+  upload: 'upload',
+  retention: 'retention',
   users: 'users',
   display: 'display',
   monitoring: 'monitoring',

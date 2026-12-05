@@ -158,3 +158,19 @@ _Avoid_: 脱敏密钥、半明文
 **内置字典**：
 由代码声明（如 `member_status`、`notification_level`）并在租户开通第 3 步与逐库迁移后幂等同步到各租户库的数据字典类型与字典项（`is_builtin=true`）；管理接口对其严格只读（禁止修改、停用、删除或重排），随版本升级按代码声明同步更新。
 _Avoid_: 系统枚举表、只读常量表
+
+**文件命名空间 / 存储键 / 统一下载出口**：
+按租户隔离的物理目录命名空间（`tenants/<tenant_id>/...`）及平台命名空间（`platform/...`）；每个落盘文件由系统按命名空间、文件类别、上海年月与文件 UUID 生成唯一**存储键**（`storage_key`，绝不拼接用户输入路径或原始文件名）；所有受权下载统一经过 `files.service.deliver` **统一下载出口**按 `FILE_DELIVERY_MODE`（`direct` 直出流或 `x_accel` 输出 `X-Accel-Redirect`）返回，附加 `Content-Disposition` 清洗、RFC 5987 文件名编码与 `X-Content-Type-Options: nosniff`。
+_Avoid_: 裸文件路径、静态目录直链
+
+**任务中心记录 / 运行序号**：
+存在平台库 `task_dispatches` 的统一后台任务状态视图（区分 `visibility=user/system`，按发起人或 `task:item:read` / `platform:task:read` 过滤）；同一业务操作编号在失败后手动重试时复用同一条任务中心记录并递增**运行序号**（`run_seq`），通过 `progress_current` / `progress_total` / `stage_label` 展示进度，同时保留 `result_ref` 与最近一次失败的中文原因。
+_Avoid_: 作业日志表、重跑次数
+
+**SSE 提示事件 / 重新认证事件**：
+经 `GET /api/v1/events/stream`（`text/event-stream`）推送、在 OpenAPI 中以 `SseEvent` 联合类型登记的实时事件信封（含 `tenant_id`、`session_version`、`emitted_at`、`type`、`data`）。除 `ready` 外，业务变化（如 `task.updated`、`policy.changed`、`config.changed`）仅为轻量的**提示事件**，不承载敏感明细，前端收到后按需重拉接口；当访问令牌即将到期、会话撤销或切换租户时，服务端推送 `reauth_required` **重新认证事件**并关闭连接。
+_Avoid_: 消息主通道、全量推送流
+
+**审计留存类 / 自然 6 个月保底**：
+按合规口径划分的三条独立审计留存通道——平台审计（`platform_audit_logs`）、租户操作与授权审计（`tenant_audit_events_ops`）、租户数据访问审计（`tenant_audit_events_access`），均按 `Asia/Shanghai` 自然月分区并由专用数据库属主角色 `zghmvp_audit_owner` 与 `SECURITY DEFINER` 函数维护。清理历史分区在应用侧与数据库函数侧双重强制**自然 6 个月保底**：仅当分区上界同时早于等于 `now - 配置留存天数`、`now - 180 天` 与 `Asia/Shanghai` 日历下的 `now - 6 months` 时才允许 `DROP`。
+_Avoid_: 审计归档表、半年删除窗口

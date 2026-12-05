@@ -292,6 +292,28 @@ def _ephemeral_second_pg18_instance(tmp_path: Path) -> Generator[tuple[str, int]
         )
 
 
+def _grant_audit_roles_to_non_superuser(cur: psycopg.Cursor[object], role_name: str) -> None:
+    """分权部署前提：向非超管迁移/运行角色授予 zghmvp_audit_owner(SET/NOINHERIT) 与 zghmvp_app_runtime。"""
+    cur.execute(
+        """
+        DO $$
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zghmvp_audit_owner') THEN
+                CREATE ROLE zghmvp_audit_owner NOLOGIN;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zghmvp_app_runtime') THEN
+                CREATE ROLE zghmvp_app_runtime NOLOGIN;
+            END IF;
+        END
+        $$;
+        """
+    )
+    cur.execute(
+        sql.SQL("GRANT zghmvp_audit_owner TO {} WITH SET TRUE, INHERIT FALSE").format(sql.Identifier(role_name))
+    )
+    cur.execute(sql.SQL("GRANT zghmvp_app_runtime TO {}").format(sql.Identifier(role_name)))
+
+
 @contextmanager
 def _managed_single_sentinel_role(raw_admin_url: str, *, password: str) -> Generator[str]:
     """创建带指定哨兵口令的临时非超管 CREATEDB 角色，退出时清理并断言残留为 0。"""
@@ -304,6 +326,7 @@ def _managed_single_sentinel_role(raw_admin_url: str, *, password: str) -> Gener
                 sql.Literal(password),
             )
         )
+        _grant_audit_roles_to_non_superuser(cur, role_name)
     try:
         yield role_name
     finally:
@@ -441,6 +464,8 @@ def _managed_temp_roles(raw_admin_url: str) -> Generator[tuple[str, str, str, st
                 sql.Literal(app_pwd),
             )
         )
+        _grant_audit_roles_to_non_superuser(cur, admin_role)
+        _grant_audit_roles_to_non_superuser(cur, app_role)
     try:
         yield admin_role, admin_pwd, app_role, app_pwd
     finally:

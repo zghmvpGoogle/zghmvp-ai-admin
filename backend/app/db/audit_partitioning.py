@@ -101,6 +101,19 @@ def audit_owner_context(conn: Connection) -> Generator[None]:
     quoted_user = '"' + current_role.replace('"', '""') + '"'
     if not already_member:
         conn.execute(text(f"GRANT {AUDIT_OWNER_ROLE} TO {quoted_user} WITH SET TRUE"))
+    conn.execute(
+        text(
+            f"""
+            DO $$
+            BEGIN
+                IF NOT has_schema_privilege('{AUDIT_OWNER_ROLE}', 'public', 'CREATE') THEN
+                    GRANT USAGE, CREATE ON SCHEMA public TO {AUDIT_OWNER_ROLE};
+                END IF;
+            END
+            $$;
+            """
+        )
+    )
     try:
         yield
     except BaseException:
@@ -153,7 +166,6 @@ def create_monthly_partition_sql(
         PARTITION OF public.{parent_table}
         FOR VALUES FROM (make_timestamptz({year}, {month}, 1, 0, 0, 0, '{AUDIT_TIMEZONE}'))
         TO (make_timestamptz({next_year}, {next_month}, 1, 0, 0, 0, '{AUDIT_TIMEZONE}'));
-    ALTER TABLE public.{part_name} OWNER TO {AUDIT_OWNER_ROLE};
     REVOKE ALL ON TABLE public.{part_name} FROM PUBLIC;
     GRANT SELECT, INSERT ON TABLE public.{part_name} TO {APP_RUNTIME_ROLE};
     DO $$
@@ -174,6 +186,7 @@ def create_monthly_partition_sql(
         END IF;
     END
     $$;
+    ALTER TABLE public.{part_name} OWNER TO {AUDIT_OWNER_ROLE};
     """
 
 
@@ -357,15 +370,15 @@ def install_audit_maintenance_functions(
         )
     )
 
-    conn.execute(text(f"ALTER FUNCTION public.audit_ensure_partitions(text, integer) OWNER TO {AUDIT_OWNER_ROLE}"))
-    conn.execute(
-        text(f"ALTER FUNCTION public.audit_drop_partitions_before(text, timestamptz) OWNER TO {AUDIT_OWNER_ROLE}")
-    )
     conn.execute(text("REVOKE ALL ON FUNCTION public.audit_ensure_partitions(text, integer) FROM PUBLIC"))
     conn.execute(text("REVOKE ALL ON FUNCTION public.audit_drop_partitions_before(text, timestamptz) FROM PUBLIC"))
     conn.execute(text(f"GRANT EXECUTE ON FUNCTION public.audit_ensure_partitions(text, integer) TO {APP_RUNTIME_ROLE}"))
     conn.execute(
         text(f"GRANT EXECUTE ON FUNCTION public.audit_drop_partitions_before(text, timestamptz) TO {APP_RUNTIME_ROLE}")
+    )
+    conn.execute(text(f"ALTER FUNCTION public.audit_ensure_partitions(text, integer) OWNER TO {AUDIT_OWNER_ROLE}"))
+    conn.execute(
+        text(f"ALTER FUNCTION public.audit_drop_partitions_before(text, timestamptz) OWNER TO {AUDIT_OWNER_ROLE}")
     )
 
 

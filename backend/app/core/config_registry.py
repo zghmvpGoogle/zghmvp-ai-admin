@@ -42,6 +42,10 @@ UPLOAD_MAX_INLINE_IMAGE_MB_KEY: Final[str] = "upload.max_inline_image_mb"
 UPLOAD_ALLOWED_EXTENSIONS_KEY: Final[str] = "upload.allowed_extensions"
 RETENTION_DELETED_ATTACHMENT_DAYS_KEY: Final[str] = "retention.deleted_attachment_days"
 RETENTION_STAGED_UPLOAD_DAYS_KEY: Final[str] = "retention.staged_upload_days"
+RETENTION_PLATFORM_AUDIT_DAYS_KEY: Final[str] = "retention.platform_audit_days"
+RETENTION_TENANT_AUDIT_DAYS_KEY: Final[str] = "retention.tenant_audit_days"
+RETENTION_DATA_ACCESS_AUDIT_DAYS_KEY: Final[str] = "retention.data_access_audit_days"
+AUDIT_EXPORT_MAX_ROWS_KEY: Final[str] = "audit.export_max_rows"
 SSE_HEARTBEAT_SECONDS_KEY: Final[str] = "sse.heartbeat_seconds"
 SSE_MAX_CONNECTIONS_PER_ACCOUNT_KEY: Final[str] = "sse.max_connections_per_account"
 
@@ -53,6 +57,12 @@ DEFAULT_UPLOAD_MAX_FILE_MB: Final[int] = 20
 DEFAULT_UPLOAD_MAX_INLINE_IMAGE_MB: Final[int] = 5
 DEFAULT_RETENTION_DELETED_ATTACHMENT_DAYS: Final[int] = 30
 DEFAULT_RETENTION_STAGED_UPLOAD_DAYS: Final[int] = 1
+DEFAULT_RETENTION_AUDIT_DAYS: Final[int] = 365
+MIN_RETENTION_AUDIT_DAYS: Final[int] = 180
+MAX_RETENTION_AUDIT_DAYS: Final[int] = 1095
+DEFAULT_AUDIT_EXPORT_MAX_ROWS: Final[int] = 10000
+MIN_AUDIT_EXPORT_MAX_ROWS: Final[int] = 1000
+MAX_AUDIT_EXPORT_MAX_ROWS: Final[int] = 50000
 DEFAULT_SSE_HEARTBEAT_SECONDS: Final[int] = 15
 MIN_SSE_HEARTBEAT_SECONDS: Final[int] = 5
 MAX_SSE_HEARTBEAT_SECONDS: Final[int] = 60
@@ -917,6 +927,62 @@ for _default_declaration in (
         unit=ConfigUnit.ENTRIES,
         minimum=MIN_SSE_MAX_CONNECTIONS_PER_ACCOUNT,
         maximum=MAX_SSE_MAX_CONNECTIONS_PER_ACCOUNT,
+    ),
+    ConfigDeclaration(
+        name=RETENTION_PLATFORM_AUDIT_DAYS_KEY,
+        title="平台审计留存天数",
+        description="平台审计按月分区最短保留天数，并始终受自然 6 个月保底约束（仅平台级配置）",
+        category=ConfigCategory.RETENTION,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_RETENTION_AUDIT_DAYS,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.DAYS,
+        minimum=MIN_RETENTION_AUDIT_DAYS,
+        maximum=MAX_RETENTION_AUDIT_DAYS,
+    ),
+    ConfigDeclaration(
+        name=RETENTION_TENANT_AUDIT_DAYS_KEY,
+        title="租户操作与授权审计留存天数",
+        description="租户操作与授权类审计分区留存天数（租户仅可调大，且受自然 6 个月保底约束）",
+        category=ConfigCategory.RETENTION,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_RETENTION_AUDIT_DAYS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.HIGHER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.DAYS,
+        minimum=MIN_RETENTION_AUDIT_DAYS,
+        maximum=MAX_RETENTION_AUDIT_DAYS,
+    ),
+    ConfigDeclaration(
+        name=RETENTION_DATA_ACCESS_AUDIT_DAYS_KEY,
+        title="租户数据访问审计留存天数",
+        description="租户数据访问类审计分区留存天数（租户仅可调大，且受自然 6 个月保底约束）",
+        category=ConfigCategory.RETENTION,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_RETENTION_AUDIT_DAYS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.HIGHER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.DAYS,
+        minimum=MIN_RETENTION_AUDIT_DAYS,
+        maximum=MAX_RETENTION_AUDIT_DAYS,
+    ),
+    ConfigDeclaration(
+        name=AUDIT_EXPORT_MAX_ROWS_KEY,
+        title="审计导出单次最大行数",
+        description="同步导出带水印审计 Excel 的单次最大行数上限（租户仅可调小）",
+        category=ConfigCategory.EXPORT,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_AUDIT_EXPORT_MAX_ROWS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.ROWS,
+        minimum=MIN_AUDIT_EXPORT_MAX_ROWS,
+        maximum=MAX_AUDIT_EXPORT_MAX_ROWS,
     ),
 ):
     CONFIG_REGISTRY.register(_default_declaration)

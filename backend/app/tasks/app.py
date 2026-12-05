@@ -34,7 +34,11 @@ from app.tasks.tenant_context import get_current_task_runtime, resolve_controlle
 logger = logging.getLogger(__name__)
 
 # 由 worker 入口显式导入的任务模块清单（后续切片新增任务模块时追加到此处；app/tasks/__init__.py 不导入它们）
-TASK_MODULE_PATHS: tuple[str, ...] = ("app.tasks.tenant_provisioning", "app.tasks.exports")
+TASK_MODULE_PATHS: tuple[str, ...] = (
+    "app.tasks.tenant_provisioning",
+    "app.tasks.exports",
+    "app.tasks.retention",
+)
 
 
 def suppress_procrastinate_logging() -> None:
@@ -240,7 +244,7 @@ def _bind_single_task(procrastinate_app: procrastinate.App, registered: Register
         return result
 
     _runner.__name__ = registered.name.replace(".", "_")
-    procrastinate_app.task(
+    bound_task = procrastinate_app.task(
         name=registered.name,
         queue=registered.queue,
         retry=strategy,
@@ -248,6 +252,12 @@ def _bind_single_task(procrastinate_app: procrastinate.App, registered: Register
         lock=registered.lock,
         lock_mode=registered.lock_mode,
     )(_runner)
+    if registered.periodic_cron is not None:
+        procrastinate_app.periodic(
+            cron=registered.periodic_cron,
+            tzinfo=registered.periodic_tz,
+            task_kwargs={"payload_version": 1},
+        )(bound_task)
 
 
 def bind_tasks_to_app(procrastinate_app: procrastinate.App, registry: TaskRegistry) -> None:

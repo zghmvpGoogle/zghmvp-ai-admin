@@ -18,4 +18,5 @@ export const ConfigUnit = {
   times: 'times',
   chars: 'chars',
   entries: 'entries',
+  mb: 'mb',
 } as const;

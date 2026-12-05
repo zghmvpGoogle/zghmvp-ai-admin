@@ -75,6 +75,9 @@ class AuditAction(StrEnum):
     PLATFORM_SETTING_SENSITIVE_VIEWED = "platform_setting.sensitive_viewed"
     ACCOUNT_PROFILE_UPDATED = "account.profile_updated"
     SESSION_SELF_REVOKED = "session.self_revoked"
+    PLATFORM_AUDIT_EXPORTED = "platform_audit.exported"
+    AUDIT_PARTITION_DROPPED = "audit.partition_dropped"
+    RETENTION_CLI_RUN = "retention.cli_run"
 
 
 @dataclass(frozen=True)
@@ -206,6 +209,18 @@ _ACTION_POLICIES: Final[Mapping[AuditAction, _AuditActionPolicy]] = MappingProxy
         ),
         AuditAction.SESSION_SELF_REVOKED: _AuditActionPolicy(
             allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLATFORM_AUDIT_EXPORTED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.AUDIT_PARTITION_DROPPED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.SYSTEM, AuditActorType.CLI}),
+            allow_empty_account_id=True,
+        ),
+        AuditAction.RETENTION_CLI_RUN: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.CLI}),
+            allow_empty_account_id=True,
+            cli_required_detail_keys=frozenset({"os_user", "hostname"}),
         ),
     }
 )
@@ -420,6 +435,37 @@ AUDIT_DETAIL_WHITELIST: Final[Mapping[AuditAction, frozenset[str]]] = MappingPro
         AuditAction.PLATFORM_SETTING_SENSITIVE_VIEWED: frozenset({"keys"}),
         AuditAction.ACCOUNT_PROFILE_UPDATED: frozenset({"display_name_from", "display_name_to", "email_changed"}),
         AuditAction.SESSION_SELF_REVOKED: frozenset({"scope", "revoked_count", "session_ids"}),
+        AuditAction.PLATFORM_AUDIT_EXPORTED: frozenset(
+            {
+                "occurred_from",
+                "occurred_to",
+                "action_filter",
+                "actor_type_filter",
+                "outcome_filter",
+                "row_count",
+            }
+        ),
+        AuditAction.AUDIT_PARTITION_DROPPED: frozenset(
+            {
+                "parent_table",
+                "partition_name",
+                "partition_month",
+                "row_count_before_drop",
+                "retention_days",
+                "effective_cutoff",
+            }
+        ),
+        AuditAction.RETENTION_CLI_RUN: frozenset(
+            {
+                "os_user",
+                "hostname",
+                "target_scope",
+                "tenant_code",
+                "dropped_partition_count",
+                "purged_file_count",
+                "orphan_file_count",
+            }
+        ),
     }
 )
 

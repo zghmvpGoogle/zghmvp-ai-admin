@@ -34,13 +34,14 @@ _SSE_READY_FRAME_EXAMPLE = service.build_ready_frame_example()
     "/events/stream",
     operation_id="openEventStream",
     summary="建立实时事件流（SSE），事件信封以 SseEvent 联合类型登记在 OpenAPI 组件中",
+    response_class=StreamingResponse,
     openapi_extra=route_policy(RouteCategory.LIMITED),
     responses={
         200: {
             "description": "实时事件流（text/event-stream；事件信封见 components.schemas.SseEvent）",
             "content": {
                 "text/event-stream": {
-                    "schema": {"type": "string", "format": "binary"},
+                    "schema": {"type": "string"},
                     "example": _SSE_READY_FRAME_EXAMPLE,
                 }
             },

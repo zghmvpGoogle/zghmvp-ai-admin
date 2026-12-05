@@ -96,6 +96,10 @@ PLATFORM_SETTING_UPDATE: Final[str] = "platform:setting:update"
 # 平台任务中心权限码（#100 / #102）
 PLATFORM_TASK_READ: Final[str] = "platform:task:read"
 
+# 平台审计日志模块权限码（#100 / #103）
+PLATFORM_AUDIT_READ: Final[str] = "platform:audit:read"
+PLATFORM_AUDIT_EXPORT: Final[str] = "platform:audit:export"
+
 # 租户部门管理模块权限码（#46 / #50）
 ORG_DEPARTMENT_READ: Final[str] = "org:department:read"
 ORG_DEPARTMENT_CREATE: Final[str] = "org:department:create"
@@ -132,6 +136,10 @@ FILE_ITEM_READ: Final[str] = "file:item:read"
 
 # 租户任务中心模块权限码（#100 / #102）
 TASK_ITEM_READ: Final[str] = "task:item:read"
+
+# 租户审计日志模块权限码（#100 / #103）
+AUDIT_LOG_READ: Final[str] = "audit:log:read"
+AUDIT_LOG_EXPORT: Final[str] = "audit:log:export"
 
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
@@ -462,6 +470,38 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         name="查看租户全部任务",
         description="查看本租户内全部业务异步任务列表与执行进度",
     ),
+    PermissionDescriptor(
+        code=PLATFORM_AUDIT_READ,
+        scope=PermissionScope.PLATFORM,
+        module="audit",
+        module_title="审计日志",
+        name="查看平台审计日志",
+        description="按时间范围与动作筛选查看平台级审计日志",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_AUDIT_EXPORT,
+        scope=PermissionScope.PLATFORM,
+        module="audit",
+        module_title="审计日志",
+        name="导出平台审计日志",
+        description="同步导出带水印的平台审计日志 Excel 文件（记入平台审计）",
+    ),
+    PermissionDescriptor(
+        code=AUDIT_LOG_READ,
+        scope=PermissionScope.TENANT,
+        module="audit",
+        module_title="审计日志",
+        name="查看租户审计日志",
+        description="按时间范围、类别与动作筛选查看本租户审计日志",
+    ),
+    PermissionDescriptor(
+        code=AUDIT_LOG_EXPORT,
+        scope=PermissionScope.TENANT,
+        module="audit",
+        module_title="审计日志",
+        name="导出租户审计日志",
+        description="同步导出带水印的本租户审计日志 Excel 文件（记入数据访问审计）",
+    ),
 )
 
 
@@ -532,6 +572,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         order=40,
     ),
     MenuDescriptor(
+        key="platform.audit",
+        title="审计日志",
+        path="/platform/audit",
+        session_type=SessionType.PLATFORM,
+        permission=PLATFORM_AUDIT_READ,
+        order=50,
+    ),
+    MenuDescriptor(
         key="tenant.org.departments",
         title="部门管理",
         path="/system/departments",
@@ -578,6 +626,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         session_type=SessionType.TENANT,
         permission=FILE_ITEM_READ,
         order=60,
+    ),
+    MenuDescriptor(
+        key="tenant.audit",
+        title="审计日志",
+        path="/system/audit",
+        session_type=SessionType.TENANT,
+        permission=AUDIT_LOG_READ,
+        order=70,
     ),
 )
 

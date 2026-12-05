@@ -1,5 +1,8 @@
+export * from './audit/audit.zod';
 export * from './dictionaries/dictionaries.zod';
+export * from './files/files.zod';
 export * from './health/health.zod';
+export * from './notifications/notifications.zod';
 export * from './org/org.zod';
 export * from './plans/plans.zod';
 export * from './platform/platform.zod';
@@ -7,5 +10,6 @@ export * from './profile/profile.zod';
 export * from './roles/roles.zod';
 export * from './session/session.zod';
 export * from './settings/settings.zod';
+export * from './tasks/tasks.zod';
 export * from './tenants/tenants.zod';
 export * from './users/users.zod';

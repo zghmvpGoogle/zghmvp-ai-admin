@@ -6,6 +6,8 @@ from uuid import uuid4
 import pytest
 
 from app.auth.permissions import (
+    AUDIT_LOG_EXPORT,
+    AUDIT_LOG_READ,
     DICTIONARY_ITEM_UPDATE,
     DICTIONARY_TYPE_CREATE,
     DICTIONARY_TYPE_DELETE,
@@ -22,6 +24,8 @@ from app.auth.permissions import (
     PLATFORM_ADMIN_READ,
     PLATFORM_ADMIN_RESET_PASSWORD,
     PLATFORM_ADMIN_UPDATE_STATUS,
+    PLATFORM_AUDIT_EXPORT,
+    PLATFORM_AUDIT_READ,
     PLATFORM_PERMISSION_CODES,
     PLATFORM_PLAN_CREATE,
     PLATFORM_PLAN_READ,
@@ -129,11 +133,15 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
     }
     task_codes = {PLATFORM_TASK_READ}
     assert task_codes == {"platform:task:read"}
-    expected_codes = admin_codes | plan_codes | tenant_codes | setting_codes | task_codes
+    audit_codes = {PLATFORM_AUDIT_READ, PLATFORM_AUDIT_EXPORT}
+    assert audit_codes == {"platform:audit:read", "platform:audit:export"}
+    expected_codes = admin_codes | plan_codes | tenant_codes | setting_codes | task_codes | audit_codes
     assert expected_codes == PLATFORM_PERMISSION_CODES
     assert list_permission_codes(scope=PermissionScope.PLATFORM) == tuple(sorted(PLATFORM_PERMISSION_CODES))
 
     expected_tenant_scope_codes = {
+        AUDIT_LOG_READ,
+        AUDIT_LOG_EXPORT,
         ORG_DEPARTMENT_READ,
         ORG_DEPARTMENT_CREATE,
         ORG_DEPARTMENT_UPDATE,
@@ -159,6 +167,8 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         TASK_ITEM_READ,
     }
     assert expected_tenant_scope_codes == {
+        "audit:log:read",
+        "audit:log:export",
         "org:department:read",
         "org:department:create",
         "org:department:update",
@@ -242,13 +252,14 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         for item in MENU_CATALOG
     )
 
-    # 平台会话 + 持有全部平台权限码 -> 返回 4 项平台菜单
+    # 平台会话 + 持有全部平台权限码 -> 返回 5 项平台菜单
     visible = filter_menus_for_session(SessionType.PLATFORM, PLATFORM_PERMISSION_CODES)
     assert [(m.key, m.title, m.path) for m in visible] == [
         ("platform.admins", "平台管理员", "/platform/admins"),
         ("platform.plans", "功能套餐", "/platform/plans"),
         ("platform.tenants", "租户管理", "/platform/tenants"),
         ("platform.settings", "系统参数", "/platform/settings"),
+        ("platform.audit", "审计日志", "/platform/audit"),
     ]
 
     # 平台会话仅持有 platform:plan:read -> 仅返回“功能套餐”
@@ -282,6 +293,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         ("tenant.dictionaries", "数据字典", "/system/dictionaries"),
         ("tenant.settings", "系统参数", "/system/settings"),
         ("tenant.files", "文件管理", "/system/files"),
+        ("tenant.audit", "审计日志", "/system/audit"),
     ]
     assert [(m.key, m.title, m.path) for m in filter_menus_for_session(SessionType.TENANT, {USER_EMPLOYEE_READ})] == [
         ("tenant.users.employees", "用户管理", "/system/users"),
@@ -307,6 +319,14 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
 def test_list_grouped_permission_options_filters_tenant_scope_and_sorts_deterministically() -> None:
     # S4 登记 21 项租户类权限码，按 dictionaries / org / roles / settings / users 稳定分组返回
     assert list_grouped_permission_options(scope=PermissionScope.TENANT) == (
+        PermissionOptionGroup(
+            module="audit",
+            module_title="审计日志",
+            permissions=(
+                PermissionOptionItem(code="audit:log:export", title="导出租户审计日志"),
+                PermissionOptionItem(code="audit:log:read", title="查看租户审计日志"),
+            ),
+        ),
         PermissionOptionGroup(
             module="dictionaries",
             module_title="数据字典",

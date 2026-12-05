@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import NullPool
 
@@ -328,7 +328,9 @@ def test_platform_audit_logs_is_append_only_for_update_delete_and_truncate(platf
 
             # 原记录完整无损
             async with factory() as session:
-                persisted: PlatformAuditLog | None = await session.get(PlatformAuditLog, audit_id)
+                persisted: PlatformAuditLog | None = (
+                    await session.execute(select(PlatformAuditLog).where(PlatformAuditLog.id == audit_id))
+                ).scalar_one_or_none()
                 assert persisted is not None
                 assert persisted.reason == "检测到旧刷新令牌重放"
                 assert persisted.detail == {"revoked_reason": "refresh_token_reuse"}
@@ -368,8 +370,12 @@ def test_platform_audit_occurred_at_uses_clock_timestamp_within_same_transaction
                 first_id, second_id = first.id, second.id
 
             async with factory() as session:
-                persisted_first = await session.get(PlatformAuditLog, first_id)
-                persisted_second = await session.get(PlatformAuditLog, second_id)
+                persisted_first = (
+                    await session.execute(select(PlatformAuditLog).where(PlatformAuditLog.id == first_id))
+                ).scalar_one_or_none()
+                persisted_second = (
+                    await session.execute(select(PlatformAuditLog).where(PlatformAuditLog.id == second_id))
+                ).scalar_one_or_none()
                 assert persisted_first is not None
                 assert persisted_second is not None
                 assert persisted_second.occurred_at > persisted_first.occurred_at

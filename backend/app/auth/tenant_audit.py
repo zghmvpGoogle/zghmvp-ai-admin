@@ -99,6 +99,8 @@ class TenantAuditAction(StrEnum):
     DICTIONARY_ITEM_UPDATED = "dictionary_item.updated"
     DICTIONARY_ITEM_DELETED = "dictionary_item.deleted"
     DICTIONARY_ITEM_REORDERED = "dictionary_item.reordered"
+    AUDIT_EXPORTED = "audit.exported"
+    RETENTION_SWEPT = "retention.swept"
 
 
 class TenantAuditDetailValidationError(ValueError):
@@ -555,6 +557,35 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                 }
             ),
         ),
+        TenantAuditAction.AUDIT_EXPORTED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "occurred_from": str,
+                    "occurred_to": str,
+                    "category_filter": (str, type(None)),
+                    "action_filter": (str, type(None)),
+                    "outcome_filter": (str, type(None)),
+                    "row_count": int,
+                }
+            ),
+        ),
+        TenantAuditAction.RETENTION_SWEPT: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.SYSTEM}),
+            detail_field_types=MappingProxyType(
+                {
+                    "ops_partitions_dropped": int,
+                    "access_partitions_dropped": int,
+                    "expired_exports_purged": int,
+                    "staged_files_purged": int,
+                    "deleted_files_purged": int,
+                    "orphan_files_deleted": int,
+                    "usage_drifted": bool,
+                }
+            ),
+        ),
     }
 )
 
@@ -726,6 +757,11 @@ async def write_tenant_audit(
     return event
 
 
+def get_tenant_audit_action_category(action: TenantAuditAction) -> TenantAuditCategory:
+    """返回指定租户审计动作所属的权威审计类别（operation / authorization / data_access）。"""
+    return _TENANT_AUDIT_POLICIES[action].category
+
+
 __all__ = [
     "TENANT_AUDIT_DETAIL_WHITELIST",
     "SensitiveViewedSource",
@@ -735,5 +771,6 @@ __all__ = [
     "TenantAuditDetailScalar",
     "TenantAuditDetailValidationError",
     "TenantAuditOutcome",
+    "get_tenant_audit_action_category",
     "write_tenant_audit",
 ]
