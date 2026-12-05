@@ -31,21 +31,45 @@ DISPATCH_FACADE_PUBLIC_API: frozenset[str] = frozenset(
     }
 )
 
-# 队列库与表模型导入边界（ADR 0012）
+
+# 受控表名字符串边界（ADR 0012 / S2 / S3A-T1）
+@dataclass(frozen=True, slots=True)
+class _TableLiteralRule:
+    tokens: tuple[str, ...]
+    allowed_prefixes: tuple[str, ...]
+    allowed_modules: frozenset[str]
+    scope_label: str
+
+
 FORBIDDEN_QUEUE_TABLE_TOKENS: tuple[str, ...] = (
     "procrastinate_",
     "task_dispatches",
     "tenant_outbox",
 )
-_TABLE_LITERAL_ALLOWED_PREFIXES: tuple[str, ...] = (
-    "app.tasks",
-    "migrations",
+FORBIDDEN_TENANT_CONTROLLED_TABLE_TOKENS: tuple[str, ...] = (
+    "tenant_audit_events",
+    "export_snapshot_rows",
+    "policy_version",
 )
-_TABLE_LITERAL_ALLOWED_MODULES: frozenset[str] = frozenset(
-    {
-        "app.db.platform.task_dispatches",
-        "app.db.tenant.outbox",
-    }
+_TABLE_LITERAL_RULES: tuple[_TableLiteralRule, ...] = (
+    _TableLiteralRule(
+        tokens=FORBIDDEN_QUEUE_TABLE_TOKENS,
+        allowed_prefixes=("app.tasks", "migrations"),
+        allowed_modules=frozenset({"app.db.platform.task_dispatches", "app.db.tenant.outbox"}),
+        scope_label="app.tasks、队列模型定义与迁移目录",
+    ),
+    _TableLiteralRule(
+        tokens=("tenant_audit_events", "policy_version"),
+        allowed_prefixes=("app.auth", "migrations"),
+        allowed_modules=frozenset({"app.db.tenant.audit", "app.db.tenant.rbac"}),
+        scope_label="app.auth、租户审计/策略模型定义与迁移目录",
+    ),
+    _TableLiteralRule(
+        tokens=("export_snapshot_rows",),
+        allowed_prefixes=("app.modules.exports", "migrations"),
+        allowed_modules=frozenset({"app.db.tenant.exports"}),
+        scope_label="app.modules.exports、导出模型定义与迁移目录",
+    ),
 )
 
 
@@ -573,18 +597,19 @@ def collect_dispatch_facade_violations(package_root: Path, package: str) -> list
     return violations
 
 
-def _is_allowed_table_literal_module(module: str) -> bool:
-    if module in _TABLE_LITERAL_ALLOWED_MODULES:
+def _is_allowed_for_rule(module: str, rule: _TableLiteralRule) -> bool:
+    if module in rule.allowed_modules:
         return True
-    return any(_matches_prefix(module, prefix) for prefix in _TABLE_LITERAL_ALLOWED_PREFIXES)
+    return any(_matches_prefix(module, prefix) for prefix in rule.allowed_prefixes)
 
 
 def collect_forbidden_table_string_violations(package_root: Path, package: str) -> list[str]:
-    """R7: 禁止在 app/tasks、队列 ORM 模型定义与迁移目录之外出现队列表名字符串。"""
+    """R7: 禁止在对应底座/领域与 ORM 模型、迁移目录之外出现受控表名字符串。"""
     violations: list[str] = []
     for file_path in sorted(package_root.rglob("*.py")):
         module_name, _is_pkg = _module_name_for_file(package_root, package, file_path)
-        if _is_allowed_table_literal_module(module_name):
+        active_rules = [rule for rule in _TABLE_LITERAL_RULES if not _is_allowed_for_rule(module_name, rule)]
+        if not active_rules:
             continue
         tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
         for node in ast.walk(tree):
@@ -597,10 +622,10 @@ def collect_forbidden_table_string_violations(package_root: Path, package: str) 
             else:
                 continue
             lowered = raw_text.lower()
-            violations.extend(
-                f"[R7] {module_name}:{node.lineno} 禁止在 app.tasks、队列模型定义与迁移目录之外"
-                f"出现队列表名字符串 {token!r}"
-                for token in FORBIDDEN_QUEUE_TABLE_TOKENS
-                if token in lowered
-            )
+            for rule in active_rules:
+                violations.extend(
+                    f"[R7] {module_name}:{node.lineno} 禁止在 {rule.scope_label} 之外出现受控表名字符串 {token!r}"
+                    for token in rule.tokens
+                    if token in lowered
+                )
     return violations

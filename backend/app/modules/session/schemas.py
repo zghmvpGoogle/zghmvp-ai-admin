@@ -16,6 +16,14 @@ class LoginNextStep(StrEnum):
     TENANT_SELECTION = "tenant_selection"
 
 
+class MyTenantStatus(StrEnum):
+    """我的租户列表允许返回的展示状态（仅 ready / maintenance / expired）。"""
+
+    READY = "ready"
+    MAINTENANCE = "maintenance"
+    EXPIRED = "expired"
+
+
 class LoginRequest(BaseModel):
     login: str = Field(min_length=1, max_length=320, description="登录标识（用户名或邮箱，不区分大小写）")
     password: str = Field(min_length=1, max_length=256, description="登录密码")
@@ -38,9 +46,17 @@ class LoginRequest(BaseModel):
         return value
 
 
-class LoginResponse(BaseModel):
+class SessionTokenResponse(BaseModel):
+    """统一的会话令牌签发响应（供前端跨标签同步与按租户/会话版本丢弃迟到响应）。"""
+
     access_token: str = Field(description="短有效期 JWT 访问令牌")
     expires_in: int = Field(gt=0, description="访问令牌有效期（秒）")
+    session_type: SessionType = Field(description="当前会话类型：pending_tenant、platform 或 tenant")
+    session_version: int = Field(ge=1, description="服务端会话版本号")
+    tenant_id: UUID | None = Field(default=None, description="当前租户编号（非租户工作会话为 null）")
+
+
+class LoginResponse(SessionTokenResponse):
     next_step: LoginNextStep = Field(description="登录后下一步：password_change 或 tenant_selection")
 
 
@@ -57,20 +73,41 @@ class ChangePasswordRequest(BaseModel):
         return value
 
 
-class ChangePasswordResponse(BaseModel):
-    access_token: str = Field(description="会话版本号递增后的新短有效期 JWT 访问令牌")
-    expires_in: int = Field(gt=0, description="访问令牌有效期（秒）")
+class ChangePasswordResponse(SessionTokenResponse):
     next_step: Literal["tenant_selection"] = Field(description="改密成功后的下一步：固定为 tenant_selection")
 
 
-class EnterPlatformResponse(BaseModel):
-    access_token: str = Field(description="切换为平台管理会话且版本号递增后的新访问令牌")
-    expires_in: int = Field(gt=0, description="访问令牌有效期（秒）")
+class EnterTenantRequest(BaseModel):
+    tenant_id: UUID = Field(description="目标租户编号")
 
 
-class RefreshSessionResponse(BaseModel):
-    access_token: str = Field(description="按当前会话版本号签发的新短有效期 JWT 访问令牌")
-    expires_in: int = Field(gt=0, description="访问令牌有效期（秒）")
+class MyTenantEmployeeSummary(BaseModel):
+    employee_id: UUID = Field(description="当前账号在该租户的员工编号")
+    display_name: str = Field(description="员工姓名")
+    primary_department_name: str | None = Field(default=None, description="主部门名称")
+
+
+class MyTenantItem(BaseModel):
+    tenant_id: UUID = Field(description="租户编号")
+    code: str = Field(description="租户编码")
+    name: str = Field(description="租户名称")
+    status: MyTenantStatus = Field(description="租户展示状态：ready、maintenance 或 expired")
+    can_enter: bool = Field(description="是否可进入（仅 ready 为真）")
+    unavailable_reason: str | None = Field(
+        default=None,
+        description="不可进入原因（仅 maintenance / expired 时提供中文提示）",
+    )
+    employee: MyTenantEmployeeSummary | None = Field(
+        default=None,
+        description="员工姓名与主部门名称（仅 ready 租户返回，其余为 null）",
+    )
+
+
+class MyTenantListResponse(BaseModel):
+    items: list[MyTenantItem] = Field(description="当前页可见租户列表（按租户编码升序）")
+    total: int = Field(ge=0, description="符合条件的租户总数")
+    page: int = Field(ge=1, description="当前页码")
+    page_size: int = Field(ge=1, description="当前每页条数")
 
 
 class SessionAccountInfo(BaseModel):
@@ -80,6 +117,24 @@ class SessionAccountInfo(BaseModel):
     email: str = Field(description="邮箱")
 
 
+class SessionTenantInfo(BaseModel):
+    tenant_id: UUID = Field(description="当前租户编号")
+    code: str = Field(description="租户编码")
+    name: str = Field(description="租户名称")
+
+
+class SessionDepartmentSummary(BaseModel):
+    department_id: UUID = Field(description="部门编号")
+    name: str = Field(description="部门名称")
+
+
+class SessionEmployeeInfo(BaseModel):
+    employee_id: UUID = Field(description="员工编号")
+    employee_no: str = Field(description="员工工号")
+    display_name: str = Field(description="员工姓名")
+    primary_department: SessionDepartmentSummary = Field(description="主部门信息")
+
+
 class SessionMenuItem(BaseModel):
     key: str = Field(description="菜单唯一标识")
     title: str = Field(description="菜单中文标题")
@@ -87,11 +142,13 @@ class SessionMenuItem(BaseModel):
 
 
 class CurrentSessionResponse(BaseModel):
-    session_type: SessionType = Field(description="当前会话类型：pending_tenant 或 platform")
+    session_type: SessionType = Field(description="当前会话类型：pending_tenant、platform 或 tenant")
     session_version: int = Field(ge=1, description="服务端会话版本号")
     password_change_required: bool = Field(description="是否需要完成首次强制改密")
     can_enter_platform: bool = Field(description="当前账号是否具备可用的平台管理员身份")
     account: SessionAccountInfo = Field(description="当前登录账号基本信息")
+    tenant: SessionTenantInfo | None = Field(default=None, description="当前租户信息（仅租户工作会话返回）")
+    employee: SessionEmployeeInfo | None = Field(default=None, description="当前租户员工资料（仅租户工作会话返回）")
     menus: list[SessionMenuItem] = Field(description="当前会话可见菜单列表")
     permissions: list[str] = Field(description="当前会话权限码列表")
 
@@ -100,12 +157,19 @@ __all__ = [
     "ChangePasswordRequest",
     "ChangePasswordResponse",
     "CurrentSessionResponse",
-    "EnterPlatformResponse",
+    "EnterTenantRequest",
     "LoginNextStep",
     "LoginRequest",
     "LoginResponse",
-    "RefreshSessionResponse",
+    "MyTenantEmployeeSummary",
+    "MyTenantItem",
+    "MyTenantListResponse",
+    "MyTenantStatus",
     "SessionAccountInfo",
+    "SessionDepartmentSummary",
+    "SessionEmployeeInfo",
     "SessionMenuItem",
+    "SessionTenantInfo",
+    "SessionTokenResponse",
     "SessionType",
 ]

@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
@@ -17,6 +17,8 @@ LOGOUT_REVOKED_REASON: Final[str] = "logout"
 PASSWORD_CHANGED_REVOKED_REASON: Final[str] = "password_changed"
 REFRESH_TOKEN_REUSED_REASON: Final[str] = "refresh_token_reused"
 REPLACED_BY_LOGIN_REASON: Final[str] = "replaced_by_login"
+TENANT_DISABLED_REVOKED_REASON: Final[str] = "tenant_disabled"
+MEMBERSHIP_DISABLED_REVOKED_REASON: Final[str] = "membership_disabled"
 _MAX_REVOKED_REASON_LENGTH: Final[int] = 128
 
 
@@ -43,29 +45,38 @@ async def revoke_account_sessions(
     exclude_session_id: UUID | None = None,
     session_type: SessionType | None = None,
 ) -> int:
-    """按账号原子撤销活跃服务端会话（可选排除单条会话或限定会话类型），写入撤销原因与时间，返回本次撤销数。"""
+    """按账号按不可变主键全序（ServerSession.id ASC FOR UPDATE）撤销活跃服务端会话。
+
+    锁序不变式：调用方若先锁账号行再调用本函数，被外键引用的 platform_accounts / plans 行禁止 FOR UPDATE
+    （含 DELETE、改主键），须使用 FOR NO KEY UPDATE 或 FOR SHARE，确保与并发写审计等外键 FOR KEY SHARE 相容；
+    tenants 仅允许叶子事务持 FOR UPDATE。
+    """
     clean_reason, effective_revoked_at = _validate_revocation_args(reason, revoked_at)
 
-    stmt = update(ServerSession).where(
-        ServerSession.account_id == account_id,
-        ServerSession.status == SessionStatus.ACTIVE,
+    select_stmt = (
+        select(ServerSession)
+        .where(
+            ServerSession.account_id == account_id,
+            ServerSession.status == SessionStatus.ACTIVE,
+        )
+        .order_by(ServerSession.id.asc())
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if exclude_session_id is not None:
-        stmt = stmt.where(ServerSession.id != exclude_session_id)
+        select_stmt = select_stmt.where(ServerSession.id != exclude_session_id)
     if session_type is not None:
-        stmt = stmt.where(ServerSession.session_type == session_type)
+        select_stmt = select_stmt.where(ServerSession.session_type == session_type)
 
-    stmt = (
-        stmt.values(
-            status=SessionStatus.REVOKED,
-            revoked_reason=clean_reason,
-            revoked_at=effective_revoked_at,
-        )
-        .returning(ServerSession.id)
-        .execution_options(synchronize_session="evaluate")
-    )
-    result = await session.execute(stmt)
-    return len(result.scalars().all())
+    target_sessions = list((await session.execute(select_stmt)).scalars().all())
+    for item in target_sessions:
+        item.status = SessionStatus.REVOKED
+        item.revoked_reason = clean_reason
+        item.revoked_at = effective_revoked_at
+
+    if target_sessions:
+        await session.flush()
+    return len(target_sessions)
 
 
 # 不注册为 AI 工具：鉴权与会话安全操作（撤销单条服务端会话）严禁开放给 AI 智能体调用。

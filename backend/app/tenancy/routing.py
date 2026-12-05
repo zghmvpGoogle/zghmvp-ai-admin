@@ -1,16 +1,15 @@
-"""按租户懒建连接池、库身份标记核对、会话打开入口与 FastAPI 依赖注入。"""
+"""按租户懒建连接池、库身份标记核对与租户库会话打开入口。"""
 
 import asyncio
 import logging
 import threading
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Annotated
+from datetime import datetime
 from uuid import UUID
 from weakref import WeakKeyDictionary
 
-from fastapi import Depends, Request
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
@@ -23,7 +22,6 @@ from app.core.config_registry import (
     get_config_value,
 )
 from app.core.errors import AppError, ErrorCode
-from app.db.platform.session import get_platform_session
 from app.db.platform.tenants import Tenant
 from app.tenancy.naming import (
     build_tenant_database_url,
@@ -366,12 +364,13 @@ async def open_tenant_session(
     *,
     platform_session: AsyncSession,
     engine_pool: TenantEnginePool | None = None,
+    now: datetime | None = None,
 ) -> AsyncGenerator[AsyncSession]:
-    """业务用途租户库会话入口：每次从平台库实时读取租户行，按代码迁移树 head 与当前时间核对状态及库身份。"""
+    """业务用途租户库会话入口：每次从平台库实时读取租户行，按代码迁移树 head 与请求时钟核对状态及库身份。"""
     tenant = await platform_session.get(Tenant, tenant_id, populate_existing=True)
     target_head = get_tenant_schema_head()
     if tenant is None:
-        decision = evaluate_tenant_access(exists=False, expected_schema_head=target_head)
+        decision = evaluate_tenant_access(exists=False, expected_schema_head=target_head, now=now)
         raise decision_to_app_error(decision)
 
     decision = evaluate_tenant_access(
@@ -380,6 +379,7 @@ async def open_tenant_session(
         schema_revision=tenant.schema_revision,
         expected_schema_head=target_head,
         expires_at=tenant.expires_at,
+        now=now,
     )
     if not decision.allowed:
         raise decision_to_app_error(decision)
@@ -421,23 +421,6 @@ async def open_tenant_provisioning_session(
         yield tenant_session
 
 
-def get_current_tenant_id(request: Request) -> UUID:
-    """为 S3A 预留的当前会话租户编号读取依赖：由租户工作会话鉴权层写入或覆盖。"""
-    tenant_id: object = getattr(request.state, "current_tenant_id", None)
-    if not isinstance(tenant_id, UUID):
-        raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先选择租户")
-    return tenant_id
-
-
-async def get_tenant_session(
-    tenant_id: Annotated[UUID, Depends(get_current_tenant_id)],
-    platform_session: Annotated[AsyncSession, Depends(get_platform_session)],
-) -> AsyncIterator[AsyncSession]:
-    """为 S3A 预留的 FastAPI 依赖：由会话给出的当前租户编号注入已核对的当前租户库 AsyncSession。"""
-    async with open_tenant_session(tenant_id, platform_session=platform_session) as tenant_session:
-        yield tenant_session
-
-
 __all__ = [
     "DEFAULT_TENANT_POOL_MAX_OVERFLOW",
     "DEFAULT_TENANT_POOL_SIZE",
@@ -448,9 +431,7 @@ __all__ = [
     "create_tenant_engine",
     "dispose_all_tenant_engines",
     "dispose_tenant_engine",
-    "get_current_tenant_id",
     "get_default_tenant_engine_pool",
-    "get_tenant_session",
     "open_tenant_provisioning_session",
     "open_tenant_session",
     "read_tenant_database_identity",

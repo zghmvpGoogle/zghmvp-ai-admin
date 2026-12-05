@@ -111,6 +111,55 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
                         {"session_id": "sess-1", "new_session_version": 2},
                     ),
                     (
+                        AuditAction.SESSION_TENANT_ENTERED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "session_id": "sess-1",
+                            "tenant_id": str(uuid4()),
+                            "tenant_code": "alpha",
+                            "new_session_version": 3,
+                            "previous_session_type": "pending_tenant",
+                            "previous_tenant_id": None,
+                        },
+                    ),
+                    (
+                        AuditAction.SESSION_TENANT_ENTER_DENIED,
+                        {
+                            "actor_type": AuditActorType.ACCOUNT,
+                            "actor_account_id": account_id,
+                            "outcome": AuditOutcome.DENIED,
+                            "denied_reason": "not_member",
+                        },
+                        {
+                            "session_id": "sess-1",
+                            "tenant_id": str(uuid4()),
+                            "reason": "not_member",
+                            "previous_session_type": "pending_tenant",
+                            "previous_tenant_id": None,
+                        },
+                    ),
+                    (
+                        AuditAction.SESSION_WORKSPACE_RESET,
+                        {"actor_type": AuditActorType.SYSTEM, "actor_account_id": None},
+                        {
+                            "session_id": "sess-1",
+                            "account_id": str(account_id),
+                            "previous_tenant_id": str(uuid4()),
+                            "new_session_version": 4,
+                            "reason": "expired",
+                        },
+                    ),
+                    (
+                        AuditAction.SESSION_TENANT_SESSIONS_REVOKED,
+                        {"actor_type": AuditActorType.SYSTEM, "actor_account_id": None},
+                        {
+                            "tenant_id": str(uuid4()),
+                            "account_id": None,
+                            "reason": "tenant_disabled",
+                            "revoked_count": 2,
+                        },
+                    ),
+                    (
                         AuditAction.SESSION_LOGGED_OUT,
                         {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
                         {"session_id": "sess-1"},

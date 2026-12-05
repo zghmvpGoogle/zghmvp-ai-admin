@@ -30,6 +30,9 @@ export const responseExamples = {
     "200": {
       "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6Mn0.signature",
       "expires_in": 900,
+      "session_type": "pending_tenant",
+      "session_version": 2,
+      "tenant_id": null,
       "next_step": "tenant_selection"
     },
     "401": {
@@ -302,7 +305,10 @@ export const responseExamples = {
   "enterPlatform": {
     "200": {
       "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6M30.signature",
-      "expires_in": 900
+      "expires_in": 900,
+      "session_type": "platform",
+      "session_version": 3,
+      "tenant_id": null
     },
     "401": {
       "code": "AUTH_REQUIRED",
@@ -312,6 +318,25 @@ export const responseExamples = {
     "403": {
       "code": "PERMISSION_DENIED",
       "message": "当前账号不具备可用的平台管理员身份",
+      "detail": null
+    }
+  },
+  "enterTenant": {
+    "200": {
+      "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6NH0.signature",
+      "expires_in": 900,
+      "session_type": "tenant",
+      "session_version": 4,
+      "tenant_id": "00000000-0000-4000-8000-000000000101"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "503": {
+      "code": "TENANT_MAINTENANCE",
+      "message": "租户正在维护中，请稍后再试",
       "detail": null
     }
   },
@@ -349,6 +374,8 @@ export const responseExamples = {
         "display_name": "平台管理员",
         "email": "admin@example.com"
       },
+      "tenant": null,
+      "employee": null,
       "menus": [],
       "permissions": []
     },
@@ -521,6 +548,38 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "listMyTenants": {
+    "200": {
+      "items": [
+        {
+          "tenant_id": "00000000-0000-4000-8000-000000000101",
+          "code": "alpha",
+          "name": "阿尔法集团",
+          "status": "ready",
+          "can_enter": true,
+          "unavailable_reason": null,
+          "employee": {
+            "employee_id": "00000000-0000-4000-8000-000000000201",
+            "display_name": "张明",
+            "primary_department_name": "阿尔法集团"
+          }
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PASSWORD_CHANGE_REQUIRED",
+      "message": "请先修改初始密码后再继续操作",
+      "detail": null
+    }
+  },
   "listPlanPermissionOptions": {
     "200": [],
     "401": {
@@ -678,6 +737,9 @@ export const responseExamples = {
     "200": {
       "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEifQ.signature",
       "expires_in": 900,
+      "session_type": "pending_tenant",
+      "session_version": 1,
+      "tenant_id": null,
       "next_step": "password_change"
     },
     "401": {
@@ -719,7 +781,10 @@ export const responseExamples = {
   "refreshSession": {
     "200": {
       "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6MX0.signature",
-      "expires_in": 900
+      "expires_in": 900,
+      "session_type": "pending_tenant",
+      "session_version": 1,
+      "tenant_id": null
     }
   },
   "resetPlatformAdminPassword": {
@@ -1075,6 +1140,22 @@ export const responseExamples = {
 } as const
 
 export const namedResponseExamples = {
+  "enterTenant": {
+    "403": {
+      "password_change_required": {
+        "code": "PASSWORD_CHANGE_REQUIRED",
+        "message": "请先修改初始密码后再继续操作",
+        "detail": null
+      },
+      "tenant_unavailable": {
+        "code": "TENANT_UNAVAILABLE",
+        "message": "您不是该租户的成员",
+        "detail": {
+          "reason": "not_member"
+        }
+      }
+    }
+  },
   "refreshSession": {
     "401": {
       "auth_required": {
@@ -1128,6 +1209,14 @@ export const errorHandlers = {
     "401": http.post("*/api/v1/session/platform", () => HttpResponse.json(responseExamples["enterPlatform"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/session/platform", () => HttpResponse.json(responseExamples["enterPlatform"]["403"], { status: 403 })),
   },
+  "enterTenant": {
+    "401": http.post("*/api/v1/session/tenant", () => HttpResponse.json(responseExamples["enterTenant"]["401"], { status: 401 })),
+    "403": {
+      "password_change_required": http.post("*/api/v1/session/tenant", () => HttpResponse.json(namedResponseExamples["enterTenant"]["403"]["password_change_required"], { status: 403 })),
+      "tenant_unavailable": http.post("*/api/v1/session/tenant", () => HttpResponse.json(namedResponseExamples["enterTenant"]["403"]["tenant_unavailable"], { status: 403 })),
+    },
+    "503": http.post("*/api/v1/session/tenant", () => HttpResponse.json(responseExamples["enterTenant"]["503"], { status: 503 })),
+  },
   "forcePlatformAdminLogout": {
     "401": http.post("*/api/v1/platform/admins/:account_id/force-logout", () => HttpResponse.json(responseExamples["forcePlatformAdminLogout"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/platform/admins/:account_id/force-logout", () => HttpResponse.json(responseExamples["forcePlatformAdminLogout"]["403"], { status: 403 })),
@@ -1151,6 +1240,10 @@ export const errorHandlers = {
     "401": http.get("*/api/v1/platform/tenants/:tenant_id/provisioning", () => HttpResponse.json(responseExamples["getTenantProvisioning"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/platform/tenants/:tenant_id/provisioning", () => HttpResponse.json(responseExamples["getTenantProvisioning"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/platform/tenants/:tenant_id/provisioning", () => HttpResponse.json(responseExamples["getTenantProvisioning"]["404"], { status: 404 })),
+  },
+  "listMyTenants": {
+    "401": http.get("*/api/v1/session/tenants", () => HttpResponse.json(responseExamples["listMyTenants"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/session/tenants", () => HttpResponse.json(responseExamples["listMyTenants"]["403"], { status: 403 })),
   },
   "listPlanPermissionOptions": {
     "401": http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["401"], { status: 401 })),
@@ -1259,5 +1352,7 @@ export const handlers = [
   http.post("*/api/v1/session/password", () => HttpResponse.json(responseExamples["changePassword"]["200"], { status: 200 })),
   http.post("*/api/v1/session/platform", () => HttpResponse.json(responseExamples["enterPlatform"]["200"], { status: 200 })),
   http.post("*/api/v1/session/refresh", () => HttpResponse.json(responseExamples["refreshSession"]["200"], { status: 200 })),
+  http.post("*/api/v1/session/tenant", () => HttpResponse.json(responseExamples["enterTenant"]["200"], { status: 200 })),
+  http.get("*/api/v1/session/tenants", () => HttpResponse.json(responseExamples["listMyTenants"]["200"], { status: 200 })),
   http.get("*/api/v1/health", () => HttpResponse.json(responseExamples["getHealth"]["200"], { status: 200 })),
 ]

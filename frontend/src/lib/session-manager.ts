@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 
-import { ErrorCode, SessionType, type CurrentSessionResponse, type RefreshSessionResponse } from '@/api/generated/model'
+import { ErrorCode, SessionType, type CurrentSessionResponse, type SessionTokenResponse } from '@/api/generated/model'
 import {
   getGetCurrentSessionQueryKey,
   getGetCurrentSessionUrl,
@@ -21,6 +21,7 @@ import {
 import { appQueryClient } from '@/lib/query-client'
 import {
   createSessionCoordinator,
+  type RefreshedAccessToken,
   type RefreshTokenOptions,
   type SerializedRefreshFailure,
   type SessionBroadcastChannel,
@@ -31,6 +32,8 @@ import {
   sessionStore,
   type SessionNotificationInput,
   type SessionStore,
+  type SessionStoreState,
+  type TokenSessionMeta,
 } from '@/stores/session-store'
 
 export const SESSION_ROUTES = {
@@ -54,6 +57,7 @@ export interface SwitchSessionOptions {
   expiresIn: number
   targetRoute?: string
   broadcast?: boolean
+  tokenMeta?: TokenSessionMeta
 }
 
 export interface ClearAndResetSessionOptions {
@@ -87,7 +91,7 @@ export interface SessionManager {
   readonly apiFetch: ApiFetchFn
   readonly apiRuntime: ApiClientRuntime
   initializeSession: () => Promise<CurrentSessionResponse | null>
-  refreshAccessToken: (options?: RefreshTokenOptions) => Promise<RefreshSessionResponse>
+  refreshAccessToken: (options?: RefreshTokenOptions) => Promise<RefreshedAccessToken>
   syncCurrentSession: () => Promise<CurrentSessionResponse>
   switchSession: (options: SwitchSessionOptions) => Promise<CurrentSessionResponse>
   clearAndResetSession: (options?: ClearAndResetSessionOptions) => Promise<void>
@@ -98,6 +102,24 @@ export interface SessionManager {
   setOnSyncError: (handler: SessionSyncErrorHandler | null) => void
   setGetCurrentPathname: (getter: (() => string) | null) => void
   dispose: () => void
+}
+
+function getKnownServerWorkspace(state: SessionStoreState): TokenSessionMeta | null {
+  if (state.session !== null) {
+    return {
+      sessionType: state.session.session_type,
+      sessionVersion: state.session.session_version,
+      tenantId: state.session.tenant?.tenant_id ?? null,
+    }
+  }
+  if (state.tokenSessionType !== null && state.tokenSessionVersion !== null) {
+    return {
+      sessionType: state.tokenSessionType,
+      sessionVersion: state.tokenSessionVersion,
+      tenantId: state.tokenTenantId,
+    }
+  }
+  return null
 }
 
 function resolveDefaultRouteForSession(session: CurrentSessionResponse): string {
@@ -175,6 +197,8 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
   let sessionAbortController = new AbortController()
   let inFlightInit: { epoch: number; promise: Promise<CurrentSessionResponse | null> } | null = null
   let inFlightStaleRecovery: { epoch: number; promise: Promise<void> } | null = null
+  let inFlightRefreshSwitch: { localVersion: number; promise: Promise<CurrentSessionResponse> } | null = null
+  let lastRefreshSwitchLocalVersion: number | null = null
 
   function rotateAbortController(): void {
     sessionAbortController.abort()
@@ -240,8 +264,10 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     const shouldRedirect = clearOptions?.redirectToLogin ?? true
     const fromRemote = Boolean(clearOptions?.fromRemote)
 
-    // 1. 同一同步步内立即中止旧请求、清空内存凭据并推进本页会话代次
+    // 1. 同一同步步内：中止旧请求、取消并清空旧工作区缓存后，才清空内存凭据并推进本页会话代次
     rotateAbortController()
+    const cancelledOldQueries = queryClient.cancelQueries()
+    queryClient.clear()
     const nextLocalVersion = store.getState().clearSession({
       revokedReasonMessage,
       bumpVersion: true,
@@ -258,12 +284,11 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       })
     }
 
-    // 3. 取消并清空 TanStack Query 缓存（先核对本页代次，防并发新会话被误清）
-    await queryClient.cancelQueries()
+    // 3. 等待旧请求取消落定后核对本页代次（缓存已在第 1 步同步清空，防并发新会话被误覆写）
+    await cancelledOldQueries
     if (store.getState().sessionVersion !== nextLocalVersion) {
       return
     }
-    queryClient.clear()
 
     onSessionSyncedFn?.(null)
 
@@ -277,7 +302,11 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
   }
 
   async function switchSessionInternal(
-    switchOptions: SwitchSessionOptions & { fromRemote?: boolean; skipStaleErrorHandling?: boolean },
+    switchOptions: SwitchSessionOptions & {
+      fromRemote?: boolean
+      skipStaleErrorHandling?: boolean
+      tokenMeta?: TokenSessionMeta
+    },
   ): Promise<CurrentSessionResponse> {
     const {
       accessToken,
@@ -286,14 +315,18 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       broadcast = true,
       fromRemote = false,
       skipStaleErrorHandling,
+      tokenMeta,
     } = switchOptions
 
-    // 1. 同一同步步内完成旧请求中止、旧身份隔离、本页新代次暴露与新访问令牌写入，杜绝“新代次配旧令牌”窗口
+    // 1. 同一同步步内：中止旧请求、取消并清空旧工作区缓存后，才暴露新代次与新令牌；订阅者观测到新令牌时旧租户缓存必已不存在
     rotateAbortController()
+    const cancelledOldQueries = queryClient.cancelQueries()
+    queryClient.clear()
     const nextLocalVersion = store.getState().beginSessionTransition({
       accessToken,
       expiresInSeconds: expiresIn,
       nowMs: now(),
+      tokenMeta,
     })
     coordinator.notifyLocalVersionChanged(nextLocalVersion)
 
@@ -304,16 +337,18 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
         sessionEpoch: nextSyncClock,
         accessToken,
         expiresIn,
+        sessionType: tokenMeta?.sessionType,
+        sessionVersion: tokenMeta?.sessionVersion,
+        tenantId: tokenMeta?.tenantId,
         targetRoute,
       })
     }
 
-    // 3. 取消并清空 TanStack Query 缓存
-    await queryClient.cancelQueries()
+    // 3. 等待旧请求取消落定后核对本页代次（缓存已在第 1 步同步清空）
+    await cancelledOldQueries
     if (store.getState().sessionVersion !== nextLocalVersion) {
       throw new StaleSessionResponseError(nextLocalVersion, store.getState().sessionVersion)
     }
-    queryClient.clear()
 
     // 4. 在新会话代次下拉取最新当前会话；失败时保持 initialized=false 并暴露错误以便重试
     try {
@@ -368,10 +403,13 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       return {
         accessToken: state.accessToken,
         tokenExpiresAt: state.tokenExpiresAt,
+        sessionType: state.tokenSessionType ?? state.session?.session_type ?? null,
+        sessionVersion: state.tokenSessionVersion ?? state.session?.session_version ?? null,
+        tenantId: state.tokenSessionType !== null ? state.tokenTenantId : (state.session?.tenant?.tenant_id ?? null),
       }
     },
     performRefreshRequest: async () => {
-      const result = await scopedApiFetch<{ data: RefreshSessionResponse; status: 200; headers: Headers }>(
+      const result = await scopedApiFetch<{ data: SessionTokenResponse; status: 200; headers: Headers }>(
         getRefreshSessionUrl(),
         {
           method: 'POST',
@@ -385,11 +423,83 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     serializeRefreshError,
     deserializeRefreshError,
     createStaleEpochError: (originEpoch, currentEpoch) => new StaleSessionResponseError(originEpoch, currentEpoch),
-    onTokenRefreshed: ({ accessToken, expiresIn, sentAt, localVersion }) => {
-      if (localVersion !== null && store.getState().sessionVersion !== localVersion) {
-        return
+    onTokenRefreshed: ({
+      accessToken,
+      expiresIn,
+      sessionType,
+      sessionVersion,
+      tenantId,
+      sentAt,
+      fromBroadcast,
+      localVersion,
+    }) => {
+      const currentState = store.getState()
+      if (localVersion !== null && currentState.sessionVersion !== localVersion) {
+        return 'stale_ignored'
       }
-      store.getState().setAccessToken(accessToken, expiresIn, sentAt)
+      const tokenMeta: TokenSessionMeta = {
+        sessionType,
+        sessionVersion,
+        tenantId,
+      }
+      const knownWorkspace = getKnownServerWorkspace(currentState)
+      // 同会话单调版本防线：若本地已持有更高服务端 session_version，直接丢弃迟到的旧版本刷新结果，绝不回退覆盖
+      if (knownWorkspace !== null && sessionVersion < knownWorkspace.sessionVersion) {
+        return 'stale_ignored'
+      }
+
+      const workspaceOrVersionAdvanced =
+        knownWorkspace !== null &&
+        (sessionVersion > knownWorkspace.sessionVersion ||
+          sessionType !== knownWorkspace.sessionType ||
+          tenantId !== knownWorkspace.tenantId)
+
+      if (workspaceOrVersionAdvanced) {
+        // 服务端工作区或会话版本已推进（含刷新降级为 pending_tenant 或他页已切换租户）：
+        // 立即同步触发统一切换（推进本地代次、中止在途旧请求、清空旧缓存），严禁在旧代次写入新工作区令牌或重试旧请求
+        const switchPromise = switchSessionInternal({
+          accessToken,
+          expiresIn,
+          tokenMeta,
+          broadcast: !fromBroadcast,
+          fromRemote: fromBroadcast,
+          skipStaleErrorHandling: true,
+        })
+        const switchedLocalVersion = store.getState().sessionVersion
+        lastRefreshSwitchLocalVersion = switchedLocalVersion
+        const switchEntry = { localVersion: switchedLocalVersion, promise: switchPromise }
+        inFlightRefreshSwitch = switchEntry
+        void switchPromise
+          .then((latestSession) => {
+            if (store.getState().sessionVersion === switchedLocalVersion) {
+              routeAfterStaleRecovery(latestSession)
+            }
+          })
+          .catch((error: unknown) => {
+            if (isStaleSessionResponseError(error)) {
+              return
+            }
+            if (!(
+              error instanceof ApiError &&
+              (error.code === ErrorCode.AUTH_REQUIRED || error.code === ErrorCode.AUTH_SESSION_REVOKED)
+            )) {
+              emitNotification({
+                level: 'error',
+                code: error instanceof ApiError ? error.code : ErrorCode.INTERNAL_ERROR,
+                message: '会话切换同步失败，请刷新或重试',
+              })
+            }
+          })
+          .finally(() => {
+            if (inFlightRefreshSwitch === switchEntry) {
+              inFlightRefreshSwitch = null
+            }
+          })
+        return 'workspace_switched'
+      }
+
+      store.getState().setAccessToken(accessToken, expiresIn, sentAt, tokenMeta)
+      return 'applied'
     },
     onRefreshFailure: async (error, { silentOnAuthRequired, localVersion, skipFailureSideEffects }) => {
       if (skipFailureSideEffects || store.getState().sessionVersion !== localVersion) {
@@ -428,10 +538,23 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       }
     },
     onRemoteSessionSwitched: async (message) => {
+      const known = getKnownServerWorkspace(store.getState())
+      if (known !== null && message.sessionVersion !== undefined && message.sessionVersion < known.sessionVersion) {
+        return
+      }
+      const remoteTokenMeta: TokenSessionMeta | undefined =
+        message.sessionType !== undefined && message.sessionVersion !== undefined
+          ? {
+              sessionType: message.sessionType,
+              sessionVersion: message.sessionVersion,
+              tenantId: message.tenantId ?? null,
+            }
+          : undefined
       try {
         const latestSession = await switchSessionInternal({
           accessToken: message.accessToken,
           expiresIn: message.expiresIn,
+          tokenMeta: remoteTokenMeta,
           targetRoute: message.targetRoute,
           broadcast: false,
           fromRemote: true,
@@ -504,7 +627,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     },
   })
 
-  async function refreshAccessToken(refreshOptions?: RefreshTokenOptions): Promise<RefreshSessionResponse> {
+  async function refreshAccessToken(refreshOptions?: RefreshTokenOptions): Promise<RefreshedAccessToken> {
     return coordinator.refresh(refreshOptions)
   }
 
@@ -517,9 +640,16 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       navigateTo(SESSION_ROUTES.landing)
       return
     }
+    if (latestSession.session_type === SessionType.platform) {
+      const currentPath = getCurrentPathname()
+      if (!currentPath.startsWith('/platform')) {
+        navigateTo(SESSION_ROUTES.platformDefault)
+      }
+      return
+    }
     const currentPath = getCurrentPathname()
-    if (!currentPath.startsWith('/platform')) {
-      navigateTo(SESSION_ROUTES.platformDefault)
+    if (currentPath.startsWith('/platform')) {
+      navigateTo(SESSION_ROUTES.landing)
     }
   }
 
@@ -546,7 +676,25 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
           failedToken: currentFailedToken,
           originEpoch: expectedEpoch,
         })
-        if (store.getState().sessionVersion !== expectedEpoch) {
+        const currentEpochAfterRefresh = store.getState().sessionVersion
+        if (currentEpochAfterRefresh !== expectedEpoch) {
+          if (inFlightRefreshSwitch !== null && inFlightRefreshSwitch.localVersion === currentEpochAfterRefresh) {
+            try {
+              await inFlightRefreshSwitch.promise
+              return
+            } catch (error) {
+              if (
+                error instanceof ApiError &&
+                error.code === ErrorCode.AUTH_SESSION_STALE &&
+                attempt + 1 < MAX_STALE_RECOVERY_ATTEMPTS
+              ) {
+                currentFailedToken = refreshed.access_token
+                expectedEpoch = store.getState().sessionVersion
+                continue
+              }
+              throw error
+            }
+          }
           return
         }
 
@@ -554,6 +702,11 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
           const latestSession = await switchSessionInternal({
             accessToken: refreshed.access_token,
             expiresIn: refreshed.expires_in,
+            tokenMeta: {
+              sessionType: refreshed.session_type,
+              sessionVersion: refreshed.session_version,
+              tenantId: refreshed.tenant_id ?? null,
+            },
             broadcast: true,
             skipStaleErrorHandling: true,
           })
@@ -599,6 +752,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
   const apiRuntime: ApiClientRuntime = {
     getAccessToken: () => store.getState().accessToken,
     getSessionVersion: () => store.getState().sessionVersion,
+    getServerWorkspace: () => getKnownServerWorkspace(store.getState()),
     getSessionAbortSignal: () => sessionAbortController.signal,
     refreshAccessToken: (refreshOptions) => refreshAccessToken(refreshOptions),
     onSessionRevoked: async (error, originEpoch) => {
@@ -741,7 +895,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
   async function logoutSession(): Promise<void> {
     coordinator.ensureConnected()
 
-    const logoutEpoch = store.getState().sessionVersion
+    let logoutEpoch = store.getState().sessionVersion
     const assertLogoutEpoch = () => {
       const currentEpoch = store.getState().sessionVersion
       if (currentEpoch !== logoutEpoch) {
@@ -767,7 +921,15 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
           originEpoch: logoutEpoch,
           skipFailureSideEffects: true,
         })
-        assertLogoutEpoch()
+        const currentEpoch = store.getState().sessionVersion
+        if (currentEpoch !== logoutEpoch) {
+          // 本次刷新因服务端工作区/版本变化已同步完成切代与清旧缓存：退出流程可沿用该刷新触发的新代次继续 POST /logout
+          if (lastRefreshSwitchLocalVersion === currentEpoch) {
+            logoutEpoch = currentEpoch
+          } else {
+            throw new StaleSessionResponseError(logoutEpoch, currentEpoch)
+          }
+        }
         return { status: 'refreshed', token: refreshed.access_token }
       } catch (error) {
         if (isStaleSessionResponseError(error) || store.getState().sessionVersion !== logoutEpoch) {

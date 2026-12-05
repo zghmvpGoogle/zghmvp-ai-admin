@@ -44,6 +44,10 @@ class AuditAction(StrEnum):
     SESSION_LOGIN_LOCKED = "session.login_locked"
     SESSION_PASSWORD_CHANGED = "session.password_changed"
     SESSION_PLATFORM_ENTERED = "session.platform_entered"
+    SESSION_TENANT_ENTERED = "session.tenant_entered"
+    SESSION_TENANT_ENTER_DENIED = "session.tenant_enter_denied"
+    SESSION_WORKSPACE_RESET = "session.workspace_reset"
+    SESSION_TENANT_SESSIONS_REVOKED = "session.tenant_sessions_revoked"
     SESSION_LOGGED_OUT = "session.logged_out"
     SESSION_REFRESH_REUSE_REVOKED = "session.refresh_reuse_revoked"
     PLATFORM_ADMIN_CREATED = "platform_admin.created"
@@ -94,6 +98,18 @@ _ACTION_POLICIES: Final[Mapping[AuditAction, _AuditActionPolicy]] = MappingProxy
         ),
         AuditAction.SESSION_PLATFORM_ENTERED: _AuditActionPolicy(
             allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.SESSION_TENANT_ENTERED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.SESSION_TENANT_ENTER_DENIED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.SESSION_WORKSPACE_RESET: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.SYSTEM}),
+        ),
+        AuditAction.SESSION_TENANT_SESSIONS_REVOKED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.SYSTEM}),
         ),
         AuditAction.SESSION_LOGGED_OUT: _AuditActionPolicy(
             allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
@@ -180,7 +196,45 @@ AUDIT_DETAIL_WHITELIST: Final[Mapping[AuditAction, frozenset[str]]] = MappingPro
         AuditAction.SESSION_PASSWORD_CHANGED: frozenset(
             {"session_id", "new_session_version", "revoked_other_session_count", "was_forced_change"}
         ),
-        AuditAction.SESSION_PLATFORM_ENTERED: frozenset({"session_id", "new_session_version"}),
+        AuditAction.SESSION_PLATFORM_ENTERED: frozenset(
+            {"session_id", "new_session_version", "previous_session_type", "previous_tenant_id"}
+        ),
+        AuditAction.SESSION_TENANT_ENTERED: frozenset(
+            {
+                "session_id",
+                "tenant_id",
+                "tenant_code",
+                "new_session_version",
+                "previous_session_type",
+                "previous_tenant_id",
+            }
+        ),
+        AuditAction.SESSION_TENANT_ENTER_DENIED: frozenset(
+            {
+                "session_id",
+                "tenant_id",
+                "reason",
+                "previous_session_type",
+                "previous_tenant_id",
+            }
+        ),
+        AuditAction.SESSION_WORKSPACE_RESET: frozenset(
+            {
+                "session_id",
+                "account_id",
+                "previous_tenant_id",
+                "new_session_version",
+                "reason",
+            }
+        ),
+        AuditAction.SESSION_TENANT_SESSIONS_REVOKED: frozenset(
+            {
+                "tenant_id",
+                "account_id",
+                "reason",
+                "revoked_count",
+            }
+        ),
         AuditAction.SESSION_LOGGED_OUT: frozenset({"session_id"}),
         AuditAction.SESSION_REFRESH_REUSE_REVOKED: frozenset({"session_id", "account_id", "revoked_reason"}),
         AuditAction.PLATFORM_ADMIN_CREATED: frozenset(

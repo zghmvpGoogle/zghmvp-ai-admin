@@ -40,7 +40,7 @@ def _run_async(coro: Coroutine[object, object, None]) -> None:
     asyncio.run(coro)
 
 
-def test_platform_migration_creates_expected_tables_enums_indexes_and_no_tenant_columns(
+def test_platform_migration_creates_expected_tables_enums_and_session_tenant_column(
     platform_db_url: str,
 ) -> None:
     engine = create_engine(platform_db_url, poolclass=NullPool)
@@ -56,8 +56,7 @@ def test_platform_migration_creates_expected_tables_enums_indexes_and_no_tenant_
         }.issubset(tables)
 
         session_columns = {col["name"] for col in inspector.get_columns("server_sessions")}
-        assert "current_tenant_id" not in session_columns
-        assert "tenant_id" not in session_columns
+        assert "current_tenant_id" in session_columns
 
         counter_columns = {col["name"] for col in inspector.get_columns("login_failure_counters")}
         assert "login_identifier_digest" in counter_columns
@@ -65,6 +64,7 @@ def test_platform_migration_creates_expected_tables_enums_indexes_and_no_tenant_
 
         session_indexes = {idx["name"] for idx in inspector.get_indexes("server_sessions")}
         assert "ix_server_sessions_account_id_active" in session_indexes
+        assert "ix_server_sessions_tenant_account_active" in session_indexes
 
         with engine.connect() as conn:
             account_statuses = [
@@ -86,7 +86,7 @@ def test_platform_migration_creates_expected_tables_enums_indexes_and_no_tenant_
                 ).all()
             ]
         assert account_statuses == ["active"]
-        assert session_types == ["pending_tenant", "platform"]
+        assert session_types == ["pending_tenant", "platform", "tenant"]
     finally:
         engine.dispose()
 

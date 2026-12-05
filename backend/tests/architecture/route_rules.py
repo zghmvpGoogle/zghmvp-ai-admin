@@ -3,10 +3,13 @@
 import re
 
 from fastapi import FastAPI
+from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.routing import Mount, Route
 
+from app.auth.guard import get_tenant_context
 from app.auth.routes import PERMISSION_KEY, ROUTE_CATEGORY_KEY, RouteCategory, validate_route_permission
+from app.core.deps import get_tenant_read_session, get_tenant_write_session
 from app.core.errors import is_fastapi_http_validation_error_schema, is_fastapi_validation_error_schema
 
 _VALID_CATEGORIES = frozenset(category.value for category in RouteCategory)
@@ -59,6 +62,13 @@ def _matches_builtin_doc_route(
         return False
     seen_builtin_paths.add(route_path)
     return True
+
+
+def _collect_dependant_calls(dependant: Dependant, seen: set[object]) -> None:
+    if dependant.call is not None:
+        seen.add(dependant.call)
+    for child in dependant.dependencies:
+        _collect_dependant_calls(child, seen)
 
 
 def _collect_schema_refs(node: object, refs: set[str]) -> None:
@@ -125,6 +135,13 @@ def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
         else:
             category = RouteCategory(raw_category)
 
+        # R1h 依赖集合（覆盖所有路由：tenant 必须挂载 TenantContextDep，非 tenant 严禁挂载租户上下文或租户库依赖）
+        dep_calls: set[object] = set()
+        ctx_deps = getattr(ctx, "dependencies", ()) or ()
+        for dep in ctx_deps:
+            dep_calls.add(dep.dependency)
+        _collect_dependant_calls(route.dependant, dep_calls)
+
         # R1c: 平台/租户类必须带已登记且作用域匹配的 x-permission；公开/限用途类不得带
         permission = extra.get(PERMISSION_KEY)
         if category in {RouteCategory.PLATFORM, RouteCategory.TENANT}:
@@ -135,6 +152,12 @@ def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
                     validate_route_permission(category, permission)
                 except ValueError as exc:
                     violations.append(f"[R1c] {category.value} 类路由 {route_label} 权限码非法：{exc}")
+            # R1h: 租户类路由必须声明并使用 app.auth 的租户权限依赖（TenantContextDep / get_tenant_context）
+            if category is RouteCategory.TENANT and get_tenant_context not in dep_calls:
+                violations.append(
+                    f"[R1h] tenant 类路由 {route_label} 必须声明并使用 app.auth 的租户权限依赖"
+                    "（TenantContextDep / get_tenant_context）"
+                )
         elif category in {RouteCategory.PUBLIC, RouteCategory.LIMITED}:
             if permission is not None:
                 violations.append(f"[R1c] {category.value} 类路由 {route_label} 不得声明权限码（{PERMISSION_KEY}）")
@@ -144,6 +167,20 @@ def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
                 observed_public_or_limited.add(op_id)
                 if op_id not in whitelist:
                     violations.append(f"[R1d] {category.value} 类路由 {route_label}（{op_id}）不在白名单中")
+
+        # R1h（非 tenant 隔离）：禁止非 RouteCategory.TENANT 路由挂载租户上下文或租户库依赖
+        if category is not RouteCategory.TENANT:
+            forbidden_tenant_deps = dep_calls & {
+                get_tenant_context,
+                get_tenant_read_session,
+                get_tenant_write_session,
+            }
+            if forbidden_tenant_deps:
+                dep_names = ", ".join(sorted(getattr(fn, "__name__", str(fn)) for fn in forbidden_tenant_deps))
+                violations.append(
+                    f"[R1h] 非 tenant 类路由 {route_label}（category={raw_category!r}）"
+                    f"禁止挂载租户上下文或租户库依赖：{dep_names}"
+                )
 
         # R1e: tags 恰好一个，且等于所在模块 app.modules.<领域>.router 的 <领域>
         endpoint_module = getattr(route.endpoint, "__module__", "")

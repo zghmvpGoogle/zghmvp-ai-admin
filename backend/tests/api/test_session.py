@@ -14,7 +14,8 @@ import pytest
 from fastapi import APIRouter, Depends
 from fastapi.testclient import TestClient
 from pydantic import JsonValue, ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.auth.guard as auth_guard
@@ -67,6 +68,7 @@ from app.main import create_app
 from app.modules.platform.schemas import CreatedPlatformAdmin
 from app.modules.platform.service import create_platform_admin, reset_platform_admin_password_cli
 from app.modules.session.schemas import ChangePasswordResponse, LoginResponse
+from tests.support.pg import wait_for_lock_waiters
 
 
 @pytest.fixture
@@ -142,26 +144,32 @@ class _MutableClock:
         return self.current
 
 
-async def _wait_for_session_row_lock_waiter(session: AsyncSession) -> bool:
-    from sqlalchemy import text
+def _get_single_session_lock_holder_pid(platform_db_url: str) -> int:
+    """读取当前测试库中唯一持有 server_sessions 锁的后端会话 PID（供双线程确定性阻塞观测）。"""
 
-    deadline = datetime.now(UTC) + timedelta(seconds=5)
-    while datetime.now(UTC) < deadline:
-        await session.execute(text("SELECT pg_stat_clear_snapshot()"))
-        waiting = (
-            await session.execute(
-                text(
-                    "SELECT count(*) FROM pg_stat_activity "
-                    "WHERE datname = current_database() "
-                    "AND wait_event_type = 'Lock' "
-                    "AND query LIKE '%server_sessions%'"
+    async def _query(session: AsyncSession) -> int:
+        pids = list(
+            (
+                await session.execute(
+                    text(
+                        "SELECT DISTINCT l.pid "
+                        "FROM pg_catalog.pg_locks AS l "
+                        "JOIN pg_catalog.pg_class AS c ON c.oid = l.relation "
+                        "JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace "
+                        "WHERE n.nspname = 'public' "
+                        "AND c.relname = 'server_sessions' "
+                        "AND l.granted "
+                        "AND l.pid <> pg_backend_pid()"
+                    )
                 )
             )
-        ).scalar_one()
-        if waiting > 0:
-            return True
-        await asyncio.sleep(0.02)
-    return False
+            .scalars()
+            .all()
+        )
+        assert len(pids) == 1, f"预期恰好 1 个 server_sessions 持锁会话，实际观测到：{pids}"
+        return int(pids[0])
+
+    return _run_db(platform_db_url, _query)
 
 
 def test_login_with_username_and_email_case_insensitive_sets_secure_cookie_and_persists_session(
@@ -384,6 +392,8 @@ def test_get_current_session_returns_full_fields_and_reflects_platform_admin_sta
             "display_name": created.display_name,
             "email": created.email,
         },
+        "tenant": None,
+        "employee": None,
         "menus": [],
         "permissions": [],
     }
@@ -1132,6 +1142,16 @@ def test_openapi_declares_accurate_session_auth_schemes_and_required_credentials
     assert enter_platform_op["x-route-category"] == "limited"
     assert enter_platform_op["security"] == [{"BearerAuth": []}]
 
+    list_tenants_op = schema["paths"]["/api/v1/session/tenants"]["get"]
+    assert list_tenants_op["operationId"] == "listMyTenants"
+    assert list_tenants_op["x-route-category"] == "limited"
+    assert list_tenants_op["security"] == [{"BearerAuth": []}]
+
+    enter_tenant_op = schema["paths"]["/api/v1/session/tenant"]["post"]
+    assert enter_tenant_op["operationId"] == "enterTenant"
+    assert enter_tenant_op["x-route-category"] == "limited"
+    assert enter_tenant_op["security"] == [{"BearerAuth": []}]
+
     refresh_op = schema["paths"]["/api/v1/session/refresh"]["post"]
     assert refresh_op["operationId"] == "refreshSession"
     assert refresh_op["x-route-category"] == "public"
@@ -1143,7 +1163,13 @@ def test_openapi_declares_accurate_session_auth_schemes_and_required_credentials
     refresh_cookie_param = refresh_params[("cookie", REFRESH_COOKIE_NAME)]
     assert refresh_cookie_param["required"] is True
     refresh_200_example = refresh_op["responses"]["200"]["content"]["application/json"]["example"]
-    assert set(refresh_200_example.keys()) == {"access_token", "expires_in"}
+    assert set(refresh_200_example.keys()) == {
+        "access_token",
+        "expires_in",
+        "session_type",
+        "session_version",
+        "tenant_id",
+    }
     refresh_401_examples = refresh_op["responses"]["401"]["content"]["application/json"]["examples"]
     assert {item["value"]["code"] for item in refresh_401_examples.values()} == {
         ErrorCode.AUTH_REQUIRED.value,
@@ -1298,6 +1324,8 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
                 "display_name": created.display_name,
                 "email": created.email,
             },
+            "tenant": None,
+            "employee": None,
             "menus": [],
             "permissions": [],
         }
@@ -1371,6 +1399,8 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
                 "display_name": created.display_name,
                 "email": created.email,
             },
+            "tenant": None,
+            "employee": None,
             "menus": [
                 {
                     "key": "platform.admins",
@@ -1452,6 +1482,8 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
     assert enter_audit.detail == {
         "session_id": str(session_a_id),
         "new_session_version": 3,
+        "previous_session_type": "pending_tenant",
+        "previous_tenant_id": None,
     }
 
     dumped = json.dumps(
@@ -2027,27 +2059,20 @@ def test_concurrent_reset_during_change_password_fails_under_lock_without_overwr
 
 def test_change_password_response_next_step_accepts_only_tenant_selection() -> None:
     """契约回归（#71 项 3）：ChangePasswordResponse 仅接受 tenant_selection，LoginResponse 接受双值。"""
-    ok = ChangePasswordResponse.model_validate(
-        {"access_token": "tok", "expires_in": 900, "next_step": "tenant_selection"}
-    )
+    base_token = {
+        "access_token": "tok",
+        "expires_in": 900,
+        "session_type": "pending_tenant",
+        "session_version": 2,
+        "tenant_id": None,
+    }
+    ok = ChangePasswordResponse.model_validate({**base_token, "next_step": "tenant_selection"})
     assert ok.next_step == "tenant_selection"
     with pytest.raises(ValidationError):
-        ChangePasswordResponse.model_validate(
-            {"access_token": "tok", "expires_in": 900, "next_step": "password_change"}
-        )
+        ChangePasswordResponse.model_validate({**base_token, "next_step": "password_change"})
 
-    assert (
-        LoginResponse.model_validate(
-            {"access_token": "tok", "expires_in": 900, "next_step": "password_change"}
-        ).next_step
-        == "password_change"
-    )
-    assert (
-        LoginResponse.model_validate(
-            {"access_token": "tok", "expires_in": 900, "next_step": "tenant_selection"}
-        ).next_step
-        == "tenant_selection"
-    )
+    assert LoginResponse.model_validate({**base_token, "next_step": "password_change"}).next_step == "password_change"
+    assert LoginResponse.model_validate({**base_token, "next_step": "tenant_selection"}).next_step == "tenant_selection"
 
 
 def test_change_password_merges_multi_field_errors_and_fails_fast_on_unexpected_errors(
@@ -2139,11 +2164,13 @@ def test_change_password_merges_multi_field_errors_and_fails_fast_on_unexpected_
 
 
 def test_concurrent_change_password_and_logout_have_no_deadlock_on_same_and_sibling_sessions(
+    platform_admin_url: str,
     platform_db_url: str,
     test_settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """并发锁环回归（#71 项 1）：改密持 PlatformAccount FOR NO KEY UPDATE 与退出写审计外键 FOR KEY SHARE 相容无死锁。"""
+    db_name = make_url(platform_db_url).database
 
     def _run_interleaving(*, same_session: bool) -> None:
         created = _create_admin(platform_db_url, "deadlock_same" if same_session else "deadlock_sib")
@@ -2199,6 +2226,7 @@ def test_concurrent_change_password_and_logout_have_no_deadlock_on_same_and_sibl
             #    若 PlatformAccount 用了 FOR UPDATE 将立即死锁 500，改用 FOR NO KEY UPDATE 后双向零死锁通过。
             logout_holds_session_lock = threading.Event()
             release_logout_audit = threading.Event()
+            logout_blocker_pid: int | None = None
             orig_record_audit = session_service.record_platform_audit
 
             async def _coordinated_record_audit(
@@ -2215,7 +2243,9 @@ def test_concurrent_change_password_and_logout_have_no_deadlock_on_same_and_sibl
                 reason: str | None = None,
                 detail: Mapping[str, AuditDetailScalar] | None = None,
             ) -> PlatformAuditLog:
+                nonlocal logout_blocker_pid
                 if action is AuditAction.SESSION_LOGGED_OUT:
+                    logout_blocker_pid = int((await session.execute(text("SELECT pg_backend_pid()"))).scalar_one())
                     logout_holds_session_lock.set()
                     await asyncio.to_thread(release_logout_audit.wait, 5.0)
                 return await orig_record_audit(
@@ -2268,32 +2298,16 @@ def test_concurrent_change_password_and_logout_have_no_deadlock_on_same_and_sibl
             try:
                 t_logout.start()
                 assert logout_holds_session_lock.wait(timeout=5.0)
+                assert logout_blocker_pid is not None
 
                 t_pw.start()
 
-                # PostgreSQL 行锁等待记在 transactionid 锁而非 relation 锁，经 pg_stat_activity 核对阻塞发生
-                async def _wait_for_pw_waiting_on_session(session: AsyncSession) -> bool:
-                    from sqlalchemy import text
-
-                    deadline = datetime.now(UTC) + timedelta(seconds=5)
-                    while datetime.now(UTC) < deadline:
-                        await session.execute(text("SELECT pg_stat_clear_snapshot()"))
-                        waiting = (
-                            await session.execute(
-                                text(
-                                    "SELECT count(*) FROM pg_stat_activity "
-                                    "WHERE datname = current_database() "
-                                    "AND wait_event_type = 'Lock' "
-                                    "AND query LIKE '%server_sessions%'"
-                                )
-                            )
-                        ).scalar_one()
-                        if waiting > 0:
-                            return True
-                        await asyncio.sleep(0.05)
-                    return False
-
-                assert _run_db(platform_db_url, _wait_for_pw_waiting_on_session)
+                # 基于 pg_blocking_pids 递归确定性核对 changePassword 已阻塞在 logout 所持有的行锁上
+                wait_for_lock_waiters(
+                    platform_admin_url,
+                    blocker_pid=logout_blocker_pid,
+                    db_name=db_name,
+                )
             finally:
                 release_logout_audit.set()
                 t_logout.join(timeout=10.0)
@@ -2639,8 +2653,17 @@ def test_refresh_session_rotates_token_preserves_last_login_and_tracks_platform_
         )
         assert refresh_1.status_code == 200
         body_1 = refresh_1.json()
-        assert set(body_1.keys()) == {"access_token", "expires_in"}
+        assert set(body_1.keys()) == {
+            "access_token",
+            "expires_in",
+            "session_type",
+            "session_version",
+            "tenant_id",
+        }
         assert body_1["expires_in"] == 900
+        assert body_1["session_type"] == "pending_tenant"
+        assert body_1["session_version"] == 1
+        assert body_1["tenant_id"] is None
         token_2 = body_1["access_token"]
         assert token_2 != token_1
         _assert_refresh_cookie_attributes(
@@ -3167,10 +3190,12 @@ def test_refresh_session_rejects_logged_out_session_and_disabled_platform_admin(
 
 
 def test_refresh_session_rechecks_expiry_after_acquiring_row_lock(
+    platform_admin_url: str,
     platform_db_url: str,
     test_settings: Settings,
 ) -> None:
     """并发锁后时序：等 ServerSession 行锁期间虚拟时钟跨过空闲到期点，拿锁后返回 AUTH_REQUIRED 且不轮换令牌。"""
+    db_name = make_url(platform_db_url).database
     created = _create_admin(platform_db_url, "refresh_lock_exp")
     t0 = datetime(2026, 12, 4, 15, 0, 0, tzinfo=UTC)
     clock = _MutableClock(t0)
@@ -3190,15 +3215,18 @@ def test_refresh_session_rechecks_expiry_after_acquiring_row_lock(
 
         lock_acquired = threading.Event()
         release_lock = threading.Event()
+        holder_pid: int | None = None
         holder_errors: list[Exception] = []
         refresh_result: dict[str, object] = {}
 
         def _hold_row_lock() -> None:
             async def _run() -> None:
+                nonlocal holder_pid
                 engine = create_platform_engine(platform_db_url)
                 factory = create_platform_session_factory(engine)
                 try:
                     async with factory() as holder_session:
+                        holder_pid = int((await holder_session.execute(text("SELECT pg_backend_pid()"))).scalar_one())
                         await holder_session.execute(
                             select(ServerSession).where(ServerSession.id == session_id).with_for_update()
                         )
@@ -3228,10 +3256,11 @@ def test_refresh_session_rechecks_expiry_after_acquiring_row_lock(
         try:
             t_holder.start()
             assert lock_acquired.wait(timeout=5.0)
+            assert holder_pid is not None
 
             # 发起刷新时仍处于 t0（尚未到期），在 PG 上阻塞等待 ServerSession 行锁
             t_refresh.start()
-            assert _run_db(platform_db_url, _wait_for_session_row_lock_waiter)
+            wait_for_lock_waiters(platform_admin_url, blocker_pid=holder_pid, db_name=db_name)
 
             # 在 refreshSession 等锁期间将可控时钟推进跨过 8 小时空闲到期点，再释放行锁
             clock.advance(timedelta(hours=8, seconds=1))
@@ -3254,11 +3283,13 @@ def test_refresh_session_rechecks_expiry_after_acquiring_row_lock(
 
 
 def test_concurrent_refresh_with_same_cookie_rotates_once_and_revokes_on_replay_without_deadlock(
+    platform_admin_url: str,
     platform_db_url: str,
     test_settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """并发重放验收（无宽限期）：同一有效 Cookie 并发两次刷新，首次轮换成功，次次比对失败触发重放撤销且无死锁。"""
+    db_name = make_url(platform_db_url).database
     created = _create_admin(platform_db_url, "refresh_race")
     t0 = datetime(2026, 12, 4, 16, 0, 0, tzinfo=UTC)
     clock = _MutableClock(t0)
@@ -3321,8 +3352,9 @@ def test_concurrent_refresh_with_same_cookie_rotates_once_and_revokes_on_replay_
         try:
             t1.start()
             assert first_holds_lock.wait(timeout=5.0)
+            first_blocker_pid = _get_single_session_lock_holder_pid(platform_db_url)
             t2.start()
-            assert _run_db(platform_db_url, _wait_for_session_row_lock_waiter)
+            wait_for_lock_waiters(platform_admin_url, blocker_pid=first_blocker_pid, db_name=db_name)
         finally:
             release_first.set()
             t1.join(timeout=10.0)
@@ -3382,11 +3414,13 @@ def test_concurrent_refresh_with_same_cookie_rotates_once_and_revokes_on_replay_
 
 
 def test_concurrent_refresh_and_change_password_have_no_deadlock(
+    platform_admin_url: str,
     platform_db_url: str,
     test_settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """锁环防死锁回归：refreshSession 持会话锁快照读账号，与 changePassword 持账号锁等会话锁并发零死锁。"""
+    db_name = make_url(platform_db_url).database
     created = _create_admin(platform_db_url, "refresh_pw_nodl")
     initial_pw = created.initial_password.get_secret_value()
     new_pw = "NoDeadlockRefresh#2026!"
@@ -3450,8 +3484,9 @@ def test_concurrent_refresh_and_change_password_have_no_deadlock(
         try:
             t_refresh.start()
             assert refresh_holds_session_lock.wait(timeout=5.0)
+            refresh_blocker_pid = _get_single_session_lock_holder_pid(platform_db_url)
             t_pw.start()
-            assert _run_db(platform_db_url, _wait_for_session_row_lock_waiter)
+            wait_for_lock_waiters(platform_admin_url, blocker_pid=refresh_blocker_pid, db_name=db_name)
         finally:
             release_refresh.set()
             t_refresh.join(timeout=10.0)

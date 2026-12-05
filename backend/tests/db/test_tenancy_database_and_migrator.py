@@ -26,8 +26,9 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from sqlalchemy.pool import NullPool
 
+from app.auth.guard import TenantContext, get_tenant_context
 from app.cli import main as cli_main
-from app.core.deps import TenantSessionDep, get_current_tenant_id
+from app.core.deps import TenantReadSession
 from app.core.errors import AppError, ErrorCode
 from app.core.settings import AppEnv, Settings
 from app.db.platform.accounts import PlatformAccount
@@ -355,13 +356,23 @@ def test_hard_acceptance_dual_tenant_fault_isolation_and_single_tenant_resume(
             # FastAPI 探针路由核对：A 正常 200，B 返回 503 TENANT_MAINTENANCE
             app = create_app(settings=settings)
 
-            def _tenant_from_header(x_test_tenant_id: str = Header()) -> UUID:
-                return UUID(x_test_tenant_id)
+            def _tenant_context_from_header(x_test_tenant_id: str = Header()) -> TenantContext:
+                return TenantContext(
+                    tenant_id=UUID(x_test_tenant_id),
+                    tenant_code="probe",
+                    tenant_name="Probe",
+                    account_id=uuid4(),
+                    employee_id=uuid4(),
+                    session_id=uuid4(),
+                    session_version=1,
+                    plan_permissions=frozenset(),
+                    request_id="probe",
+                )
 
-            app.dependency_overrides[get_current_tenant_id] = _tenant_from_header
+            app.dependency_overrides[get_tenant_context] = _tenant_context_from_header
 
             @app.get("/_probe/tenant-items")
-            async def _probe_items(tenant_session: TenantSessionDep) -> dict[str, object]:
+            async def _probe_items(tenant_session: TenantReadSession) -> dict[str, object]:
                 db_name = (await tenant_session.execute(text("SELECT current_database()"))).scalar_one()
                 count = (await tenant_session.execute(text("SELECT COUNT(*) FROM test_s2_t5_items"))).scalar_one()
                 return {"database": db_name, "count": int(count)}

@@ -4,15 +4,25 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { SessionType } from './sessionType';
 
 export interface ChangePasswordResponse {
-  /** 会话版本号递增后的新短有效期 JWT 访问令牌 */
+  /** 短有效期 JWT 访问令牌 */
   access_token: string;
   /**
      * 访问令牌有效期（秒）
      * @exclusiveMinimum 0
      */
   expires_in: number;
+  /** 当前会话类型：pending_tenant、platform 或 tenant */
+  session_type: SessionType;
+  /**
+     * 服务端会话版本号
+     * @minimum 1
+     */
+  session_version: number;
+  /** 当前租户编号（非租户工作会话为 null） */
+  tenant_id?: string | null;
   /** 改密成功后的下一步：固定为 tenant_selection */
   next_step: 'tenant_selection';
 }

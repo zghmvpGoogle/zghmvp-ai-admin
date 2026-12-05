@@ -22,6 +22,7 @@ from app.auth.permissions import (
 )
 from app.auth.routes import PASSWORD_CHANGE_ALLOWED_OPERATIONS, RouteCategory, parse_route_policy
 from app.core.errors import AppError, ErrorCode
+from app.core.request_id import get_request_id
 from app.core.settings import Settings
 from app.core.tokens import (
     CSRF_HEADER_NAME,
@@ -36,6 +37,16 @@ from app.db.platform.accounts import (
     PlatformAdmin,
 )
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
+from app.db.platform.plans import Plan
+from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
+from app.db.tenant.employees import Employee, EmployeeType
+from app.tenancy import (
+    TenantUnavailableReason,
+    decision_to_app_error,
+    evaluate_tenant_access,
+    get_tenant_schema_head,
+    open_tenant_session,
+)
 
 bearer_security = HTTPBearer(
     scheme_name="BearerAuth",
@@ -56,6 +67,22 @@ class AuthenticatedSession:
     display_name: str
     email: str
     password_change_required: bool
+    tenant_id: UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TenantContext:
+    """经第 1–9 步核对完成的当前租户工作上下文（供租户类路由与服务层使用）。"""
+
+    tenant_id: UUID
+    tenant_code: str
+    tenant_name: str
+    account_id: UUID
+    employee_id: UUID
+    session_id: UUID
+    session_version: int
+    plan_permissions: frozenset[str]
+    request_id: str | None
 
 
 def _extract_bearer_token(request: Request) -> str:
@@ -151,6 +178,8 @@ async def lock_and_verify_platform_actor(
     2. PlatformAdmin (ORDER BY account_id ASC, FOR SHARE)；
     3. ServerSession (ORDER BY id ASC, FOR SHARE)；
     4. 全部行锁就位后读取可注入 UTC 时钟 now 并按 #9 第 2–6 步复核操作人。
+    全局外键锁不变式：被外键引用的 platform_accounts / plans 行禁止 FOR UPDATE（含 DELETE、改主键），
+    tenants 仅允许叶子事务持 FOR UPDATE。
     """
     account_ids = sorted({auth_session.account_id, *extra_account_ids})
     locked_accounts = list(
@@ -202,7 +231,7 @@ async def enforce_route_policy(
     request: Request,
     clock: ClockDep,
 ) -> AuthenticatedSession | None:
-    """读取当前路由的 route_policy 声明并执行 #9 核对顺序（第 1–6 步）；公开路由放行返回 None。"""
+    """读取当前路由的 route_policy 声明并执行核对顺序（第 1–9 步）；公开路由放行返回 None。"""
     route = request.scope.get("route")
     if not isinstance(route, APIRoute):
         raise RuntimeError("会话核对底座仅允许绑定到 APIRoute")
@@ -210,6 +239,8 @@ async def enforce_route_policy(
     policy = parse_route_policy(route.openapi_extra)
     if policy.category is RouteCategory.PUBLIC:
         request.state.auth_session = None
+        request.state.tenant_context = None
+        request.state.request_now = None
         return None
 
     # 第 1 步：校验 Bearer 访问令牌签名、结构与有效期
@@ -222,8 +253,9 @@ async def enforce_route_policy(
         now=now,
     )
 
-    # 第 2–3 步：单次查询服务端会话记录、平台账号与平台管理员身份，按固定顺序核对状态、到期时间与版本号
+    # 第 2–9 步：在同一平台库会话内完成会话/账号/管理员核对，以及租户类路由的第 5–9 步核对
     factory = _get_platform_session_factory(request)
+    tenant_context: TenantContext | None = None
     async with factory() as db_session:
         row = (
             await db_session.execute(
@@ -234,46 +266,135 @@ async def enforce_route_policy(
             )
         ).one_or_none()
 
-    if row is None:
-        raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
+        if row is None:
+            raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
 
-    server_session, account, platform_admin = row
-    if server_session.account_id != claims.account_id:
-        raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
+        server_session, account, platform_admin = row
+        if server_session.account_id != claims.account_id:
+            raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
 
-    # 严格按 #9 第 2 步优先级：先查是否已过期（AUTH_REQUIRED），再查是否已撤销（AUTH_SESSION_REVOKED），最后查版本号
-    if now >= server_session.idle_expires_at or now >= server_session.absolute_expires_at:
-        raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
+        # 严格按 #9 第 2 步优先级：先查是否已过期（AUTH_REQUIRED），再查是否已撤销（AUTH_SESSION_REVOKED），最后查版本号
+        if now >= server_session.idle_expires_at or now >= server_session.absolute_expires_at:
+            raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
 
-    if server_session.status is not SessionStatus.ACTIVE:
-        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，请重新登录")
+        if server_session.status is not SessionStatus.ACTIVE:
+            raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，请重新登录")
 
-    if server_session.session_version != claims.session_version:
-        raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，请刷新会话")
+        if server_session.session_version != claims.session_version:
+            raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，请刷新会话")
 
-    # 第 3 步：核对账号存在且状态正常
-    if account is None or account.status is not PlatformAccountStatus.ACTIVE:
-        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
+        # 第 3 步：核对账号存在且状态正常
+        if account is None or account.status is not PlatformAccountStatus.ACTIVE:
+            raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
 
-    # 第 4 步：需改密时仅放行 getCurrentSession、changePassword、logout
-    operation_id = route.operation_id or ""
-    if account.password_change_required and operation_id not in PASSWORD_CHANGE_ALLOWED_OPERATIONS:
-        raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
+        # 第 4 步：需改密时仅放行 getCurrentSession、changePassword、logout
+        operation_id = route.operation_id or ""
+        if account.password_change_required and operation_id not in PASSWORD_CHANGE_ALLOWED_OPERATIONS:
+            raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
 
-    # 第 5–6 步：平台类接口核对会话类型、可用平台管理员身份与统一权限码判定
-    if policy.category is RouteCategory.PLATFORM:
-        if server_session.session_type is not SessionType.PLATFORM:
-            raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先进入平台管理工作区")
-        if not is_available_platform_admin(account, platform_admin):
-            raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "平台管理员身份已失效，请重新登录")
-        if policy.permission is None:
-            raise RuntimeError("platform 类路由缺少有效权限码")
-        subject = resolve_platform_subject(account.id, is_active_platform_admin=True)
-        authorize_platform_permission(subject, policy.permission)
+        # 第 5–6 步：平台类接口核对会话类型、可用平台管理员身份与统一权限码判定
+        if policy.category is RouteCategory.PLATFORM:
+            if server_session.session_type is not SessionType.PLATFORM:
+                raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先进入平台管理工作区")
+            if not is_available_platform_admin(account, platform_admin):
+                raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "平台管理员身份已失效，请重新登录")
+            if policy.permission is None:
+                raise RuntimeError("platform 类路由缺少有效权限码")
+            subject = resolve_platform_subject(account.id, is_active_platform_admin=True)
+            authorize_platform_permission(subject, policy.permission)
 
-    # 租户类接口的第 5–6 步核对随第 4 切片补全，未实现前 Fail-Fast 绝不放行
-    if policy.category is RouteCategory.TENANT:
-        raise NotImplementedError("tenant 类路由的会话类型与权限码核对尚未启用")
+        # 第 5–9 步：租户类接口核对会话类型、成员关系、S2 租户判定、套餐权限码与租户库员工资料
+        if policy.category is RouteCategory.TENANT:
+            if server_session.session_type is not SessionType.TENANT or server_session.current_tenant_id is None:
+                raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先选择租户")
+            if policy.permission is None:
+                raise RuntimeError("tenant 类路由缺少有效权限码")
+
+            tenant_row = (
+                await db_session.execute(
+                    select(Tenant, Plan, TenantMembership)
+                    .outerjoin(Plan, Plan.id == Tenant.plan_id)
+                    .outerjoin(
+                        TenantMembership,
+                        (TenantMembership.tenant_id == Tenant.id) & (TenantMembership.account_id == account.id),
+                    )
+                    .where(Tenant.id == server_session.current_tenant_id)
+                )
+            ).one_or_none()
+            if tenant_row is None:
+                raise AppError(
+                    ErrorCode.TENANT_UNAVAILABLE,
+                    "租户不存在或不可用",
+                    detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
+                )
+
+            tenant, plan, membership = tenant_row
+
+            # 第 6 步：核对成员关系存在且正常
+            if membership is None:
+                raise AppError(
+                    ErrorCode.TENANT_UNAVAILABLE,
+                    "您不是该租户的成员",
+                    detail={"reason": TenantUnavailableReason.NOT_MEMBER.value},
+                )
+            if membership.status is not TenantMembershipStatus.ACTIVE:
+                raise AppError(
+                    ErrorCode.TENANT_UNAVAILABLE,
+                    "您在该租户的成员资格已停用",
+                    detail={"reason": TenantUnavailableReason.MEMBERSHIP_DISABLED.value},
+                )
+
+            # 第 7 步：按 S2 租户判定表核对租户状态
+            decision = evaluate_tenant_access(
+                exists=True,
+                lifecycle_status=tenant.lifecycle_status,
+                schema_revision=tenant.schema_revision,
+                expected_schema_head=get_tenant_schema_head(),
+                expires_at=tenant.expires_at,
+                now=now,
+            )
+            if not decision.allowed:
+                raise decision_to_app_error(decision)
+
+            # 第 8 步：核对接口声明的权限码在租户当前套餐内
+            if plan is None:
+                raise RuntimeError(f"租户 {tenant.id} 绑定的功能套餐不存在")
+            plan_permissions = frozenset(plan.permission_codes)
+            if policy.permission not in plan_permissions:
+                raise AppError(
+                    ErrorCode.PLAN_LIMIT_EXCEEDED,
+                    "当前租户功能套餐未包含此功能权限",
+                    detail={"permission": policy.permission},
+                )
+
+            # 第 9 步：打开当前租户库会话核对员工资料存在（共享同一请求时钟 now）
+            async with open_tenant_session(tenant.id, platform_session=db_session, now=now) as tenant_session:
+                employee = (
+                    await tenant_session.execute(
+                        select(Employee).where(
+                            Employee.account_id == account.id,
+                            Employee.employee_type == EmployeeType.MEMBER.value,
+                        )
+                    )
+                ).scalar_one_or_none()
+            if employee is None:
+                raise AppError(
+                    ErrorCode.TENANT_UNAVAILABLE,
+                    "当前账号在该租户中缺少员工资料",
+                    detail={"reason": TenantUnavailableReason.PROFILE_MISSING.value},
+                )
+
+            tenant_context = TenantContext(
+                tenant_id=tenant.id,
+                tenant_code=tenant.code,
+                tenant_name=tenant.name,
+                account_id=account.id,
+                employee_id=employee.id,
+                session_id=server_session.id,
+                session_version=server_session.session_version,
+                plan_permissions=plan_permissions,
+                request_id=get_request_id(),
+            )
 
     authenticated = AuthenticatedSession(
         session_id=server_session.id,
@@ -284,8 +405,11 @@ async def enforce_route_policy(
         display_name=account.display_name,
         email=account.email,
         password_change_required=account.password_change_required,
+        tenant_id=server_session.current_tenant_id,
     )
     request.state.auth_session = authenticated
+    request.state.tenant_context = tenant_context
+    request.state.request_now = now
     return authenticated
 
 
@@ -297,6 +421,20 @@ def get_current_session(
     if auth_session is None:
         raise RuntimeError("公开路由不能注入 CurrentSessionDep")
     return auth_session
+
+
+def get_tenant_context(
+    _bearer: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_security)],
+    auth_session: Annotated[AuthenticatedSession | None, Depends(enforce_route_policy)],
+    request: Request,
+) -> TenantContext:
+    """获取经第 1–9 步核对后的当前租户上下文并向 OpenAPI 声明 BearerAuth；仅允许在租户类路由使用。"""
+    if auth_session is None or auth_session.session_type is not SessionType.TENANT:
+        raise RuntimeError("非租户类路由不能注入 TenantContextDep")
+    tenant_context: object = getattr(request.state, "tenant_context", None)
+    if not isinstance(tenant_context, TenantContext):
+        raise RuntimeError("当前请求缺少租户上下文，请确认路由已声明 RouteCategory.TENANT")
+    return tenant_context
 
 
 async def require_csrf_header(request: Request) -> None:
@@ -339,6 +477,7 @@ def csrf_and_refresh_cookie_openapi_parameters(
 
 
 CurrentSessionDep = Annotated[AuthenticatedSession, Depends(get_current_session)]
+TenantContextDep = Annotated[TenantContext, Depends(get_tenant_context)]
 CsrfHeaderDep = Annotated[None, Depends(require_csrf_header)]
 
 __all__ = [
@@ -346,12 +485,15 @@ __all__ = [
     "ClockDep",
     "CsrfHeaderDep",
     "CurrentSessionDep",
+    "TenantContext",
+    "TenantContextDep",
     "UtcClock",
     "bearer_security",
     "csrf_and_refresh_cookie_openapi_parameters",
     "enforce_route_policy",
     "get_clock",
     "get_current_session",
+    "get_tenant_context",
     "lock_and_verify_platform_actor",
     "read_clock",
     "require_csrf_header",

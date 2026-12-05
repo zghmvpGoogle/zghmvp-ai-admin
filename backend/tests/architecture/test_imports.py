@@ -401,3 +401,55 @@ def test_table_name_literal_guard_catches_raw_sql_outside_allowed_paths(tmp_path
     assert not any("app.tasks.worker" in item for item in violations)
     assert not any("app.db.platform.task_dispatches" in item for item in violations)
     assert not any("app.db.tenant.outbox" in item for item in violations)
+
+
+def test_table_name_literal_guard_catches_controlled_tenant_tables_outside_allowed_paths(tmp_path: Path) -> None:
+    app_root = _write_tree(
+        tmp_path,
+        {
+            "__init__.py": "",
+            "auth/__init__.py": "",
+            "auth/audit_writer.py": (
+                'SQL = "INSERT INTO tenant_audit_events ..."\nVER = "SELECT version FROM policy_version"\n'
+            ),
+            "db/__init__.py": "",
+            "db/tenant/__init__.py": "",
+            "db/tenant/audit.py": 'TABLE = "tenant_audit_events"\n',
+            "db/tenant/rbac.py": 'TABLE = "policy_version"\n',
+            "db/tenant/exports.py": 'TABLE = "export_snapshot_rows"\n',
+            "modules/__init__.py": "",
+            "modules/exports/__init__.py": "",
+            "modules/exports/service.py": 'SQL = "SELECT * FROM export_snapshot_rows"\n',
+            "modules/users/__init__.py": "",
+            "modules/users/service.py": (
+                'A = "DELETE FROM tenant_audit_events"\n'
+                'B = "UPDATE policy_version SET version = 1"\n'
+                'C = "SELECT * FROM export_snapshot_rows"\n'
+            ),
+            "modules/exports/bad_cross.py": 'X = "UPDATE policy_version SET version = 2"\n',
+            "auth/bad_export.py": 'Y = "SELECT * FROM export_snapshot_rows"\n',
+        },
+    )
+    violations = collect_forbidden_table_string_violations(app_root, "app")
+    assert any(
+        "[R7]" in item and "app.modules.users.service" in item and "tenant_audit_events" in item for item in violations
+    )
+    assert any(
+        "[R7]" in item and "app.modules.users.service" in item and "policy_version" in item for item in violations
+    )
+    assert any(
+        "[R7]" in item and "app.modules.users.service" in item and "export_snapshot_rows" in item for item in violations
+    )
+    assert any(
+        "[R7]" in item and "app.modules.exports.bad_cross" in item and "policy_version" in item for item in violations
+    )
+    assert any(
+        "[R7]" in item and "app.auth.bad_export" in item and "export_snapshot_rows" in item for item in violations
+    )
+
+    # 合法归属路径不报错
+    assert not any("app.auth.audit_writer" in item for item in violations)
+    assert not any("app.db.tenant.audit" in item for item in violations)
+    assert not any("app.db.tenant.rbac" in item for item in violations)
+    assert not any("app.db.tenant.exports" in item for item in violations)
+    assert not any("app.modules.exports.service" in item for item in violations)

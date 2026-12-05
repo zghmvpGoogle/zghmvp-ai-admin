@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { LoginNextStep } from './loginNextStep';
+import type { SessionType } from './sessionType';
 
 export interface LoginResponse {
   /** 短有效期 JWT 访问令牌 */
@@ -14,6 +15,15 @@ export interface LoginResponse {
      * @exclusiveMinimum 0
      */
   expires_in: number;
+  /** 当前会话类型：pending_tenant、platform 或 tenant */
+  session_type: SessionType;
+  /**
+     * 服务端会话版本号
+     * @minimum 1
+     */
+  session_version: number;
+  /** 当前租户编号（非租户工作会话为 null） */
+  tenant_id?: string | null;
   /** 登录后下一步：password_change 或 tenant_selection */
   next_step: LoginNextStep;
 }

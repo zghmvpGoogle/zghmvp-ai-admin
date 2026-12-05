@@ -1,7 +1,13 @@
 import { useStore } from 'zustand'
 import { createStore, type StoreApi } from 'zustand/vanilla'
 
-import type { CurrentSessionResponse, ErrorCode } from '@/api/generated/model'
+import type { CurrentSessionResponse, ErrorCode, SessionType } from '@/api/generated/model'
+
+export interface TokenSessionMeta {
+  sessionType: SessionType
+  sessionVersion: number
+  tenantId: string | null
+}
 
 export interface SessionNotificationInput {
   level: 'error' | 'warning' | 'info'
@@ -20,6 +26,12 @@ export interface SessionState {
   tokenExpiresAt: number | null
   /** 最近一次更新访问令牌的时间戳（毫秒） */
   tokenUpdatedAt: number | null
+  /** 当前访问令牌对应的服务端会话类型（由 refresh/me 同步，用于跨请求工作区一致性核对） */
+  tokenSessionType: SessionType | null
+  /** 当前访问令牌对应的服务端会话版本号 */
+  tokenSessionVersion: number | null
+  /** 当前访问令牌对应的租户编号（非租户工作会话为 null） */
+  tokenTenantId: string | null
   /** 当前已加载的服务端会话信息 */
   session: CurrentSessionResponse | null
   /** 单调递增的逻辑会话代次（Lamport 时钟）：每次切换/登出时递增，用于全链路代次隔离与迟到响应丢弃 */
@@ -41,6 +53,7 @@ export interface BeginSessionTransitionOptions {
   expiresInSeconds: number
   nowMs?: number
   targetVersion?: number
+  tokenMeta?: TokenSessionMeta
 }
 
 export interface ClearSessionOptions {
@@ -51,7 +64,7 @@ export interface ClearSessionOptions {
 }
 
 export interface SessionActions {
-  setAccessToken: (accessToken: string, expiresInSeconds: number, nowMs?: number) => void
+  setAccessToken: (accessToken: string, expiresInSeconds: number, nowMs?: number, tokenMeta?: TokenSessionMeta) => void
   setSession: (session: CurrentSessionResponse | null) => void
   bumpSessionVersion: (targetVersion?: number) => number
   beginSessionTransition: (options: BeginSessionTransitionOptions) => number
@@ -73,6 +86,9 @@ const INITIAL_SESSION_STATE: SessionState = {
   accessToken: null,
   tokenExpiresAt: null,
   tokenUpdatedAt: null,
+  tokenSessionType: null,
+  tokenSessionVersion: null,
+  tokenTenantId: null,
   session: null,
   sessionVersion: 0,
   initialized: false,
@@ -88,16 +104,24 @@ export function createSessionStore(): SessionStore {
   return createStore<SessionStoreState>()((set, get) => ({
     ...INITIAL_SESSION_STATE,
 
-    setAccessToken(accessToken, expiresInSeconds, nowMs = Date.now()) {
-      set({
+    setAccessToken(accessToken, expiresInSeconds, nowMs = Date.now(), tokenMeta) {
+      set((state) => ({
         accessToken,
         tokenExpiresAt: nowMs + Math.max(0, expiresInSeconds) * 1000,
         tokenUpdatedAt: nowMs,
-      })
+        tokenSessionType: tokenMeta ? tokenMeta.sessionType : state.tokenSessionType,
+        tokenSessionVersion: tokenMeta ? tokenMeta.sessionVersion : state.tokenSessionVersion,
+        tokenTenantId: tokenMeta ? tokenMeta.tenantId : state.tokenTenantId,
+      }))
     },
 
     setSession(session) {
-      set({ session })
+      set((state) => ({
+        session,
+        tokenSessionType: session ? session.session_type : state.tokenSessionType,
+        tokenSessionVersion: session ? session.session_version : state.tokenSessionVersion,
+        tokenTenantId: session ? (session.tenant?.tenant_id ?? null) : state.tokenTenantId,
+      }))
     },
 
     bumpSessionVersion(targetVersion) {
@@ -107,7 +131,7 @@ export function createSessionStore(): SessionStore {
       return nextVersion
     },
 
-    beginSessionTransition({ accessToken, expiresInSeconds, nowMs = Date.now(), targetVersion }) {
+    beginSessionTransition({ accessToken, expiresInSeconds, nowMs = Date.now(), targetVersion, tokenMeta }) {
       const current = get().sessionVersion
       const nextVersion = targetVersion !== undefined ? Math.max(current + 1, targetVersion) : current + 1
       set({
@@ -115,6 +139,9 @@ export function createSessionStore(): SessionStore {
         accessToken,
         tokenExpiresAt: nowMs + Math.max(0, expiresInSeconds) * 1000,
         tokenUpdatedAt: nowMs,
+        tokenSessionType: tokenMeta ? tokenMeta.sessionType : null,
+        tokenSessionVersion: tokenMeta ? tokenMeta.sessionVersion : null,
+        tokenTenantId: tokenMeta ? tokenMeta.tenantId : null,
         session: null,
         initialized: false,
         revokedReasonMessage: null,
@@ -140,6 +167,9 @@ export function createSessionStore(): SessionStore {
         accessToken: null,
         tokenExpiresAt: null,
         tokenUpdatedAt: null,
+        tokenSessionType: null,
+        tokenSessionVersion: null,
+        tokenTenantId: null,
         session: null,
         sessionVersion: nextVersion,
         initialized,

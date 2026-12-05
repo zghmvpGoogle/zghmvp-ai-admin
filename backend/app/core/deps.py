@@ -1,13 +1,17 @@
 """路由层共用依赖注入入口（遵守导入守卫 R3d：业务 router 只导入 app.core/app.auth）。"""
 
+from collections.abc import AsyncIterator
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import Depends, Request
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.guard import TenantContextDep
 from app.core.settings import Settings
 from app.db.platform.session import get_platform_session
-from app.tenancy.routing import get_current_tenant_id, get_tenant_session
+from app.tenancy.routing import open_tenant_session
 
 
 def get_settings(request: Request) -> Settings:
@@ -17,16 +21,57 @@ def get_settings(request: Request) -> Settings:
     return settings
 
 
+def _get_request_now(request: Request) -> datetime | None:
+    request_now: object = getattr(request.state, "request_now", None)
+    return request_now if isinstance(request_now, datetime) else None
+
+
+async def get_tenant_read_session(
+    tenant_context: TenantContextDep,
+    request: Request,
+    platform_session: Annotated[AsyncSession, Depends(get_platform_session, use_cache=False)],
+) -> AsyncIterator[AsyncSession]:
+    """只读租户库会话依赖：仅消费经第 5–9 步核对后的 TenantContext，释放短命平台会话后开启 PG READ ONLY 事务。"""
+    async with open_tenant_session(
+        tenant_context.tenant_id,
+        platform_session=platform_session,
+        now=_get_request_now(request),
+    ) as tenant_session:
+        await platform_session.rollback()
+        await platform_session.close()
+        async with tenant_session.begin():
+            await tenant_session.execute(text("SET TRANSACTION READ ONLY"))
+            yield tenant_session
+
+
+async def get_tenant_write_session(
+    tenant_context: TenantContextDep,
+    request: Request,
+    platform_session: Annotated[AsyncSession, Depends(get_platform_session, use_cache=False)],
+) -> AsyncIterator[AsyncSession]:
+    """读写租户库会话依赖：仅消费经第 5–9 步核对后的 TenantContext，核对完成后立即释放短命平台会话。"""
+    async with open_tenant_session(
+        tenant_context.tenant_id,
+        platform_session=platform_session,
+        now=_get_request_now(request),
+    ) as tenant_session:
+        await platform_session.rollback()
+        await platform_session.close()
+        yield tenant_session
+
+
 PlatformSessionDep = Annotated[AsyncSession, Depends(get_platform_session)]
-TenantSessionDep = Annotated[AsyncSession, Depends(get_tenant_session)]
+TenantReadSession = Annotated[AsyncSession, Depends(get_tenant_read_session)]
+TenantWriteSession = Annotated[AsyncSession, Depends(get_tenant_write_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 __all__ = [
     "PlatformSessionDep",
     "SettingsDep",
-    "TenantSessionDep",
-    "get_current_tenant_id",
+    "TenantReadSession",
+    "TenantWriteSession",
     "get_platform_session",
     "get_settings",
-    "get_tenant_session",
+    "get_tenant_read_session",
+    "get_tenant_write_session",
 ]

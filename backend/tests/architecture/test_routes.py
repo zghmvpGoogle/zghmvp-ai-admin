@@ -9,7 +9,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 import app.auth.permissions as auth_permissions
-from app.auth.guard import enforce_route_policy
+from app.auth.guard import TenantContextDep, enforce_route_policy
 from app.auth.permissions import PLATFORM_ADMIN_READ, PermissionDescriptor, PermissionScope
 from app.auth.routes import PERMISSION_KEY, ROUTE_CATEGORY_KEY, RouteCategory, parse_route_policy, route_policy
 from app.core.errors import register_error_handlers
@@ -24,6 +24,8 @@ PUBLIC_OR_LIMITED_OPERATIONS = frozenset(
         "login",
         "refreshSession",
         "getCurrentSession",
+        "listMyTenants",
+        "enterTenant",
         "changePassword",
         "enterPlatform",
         "logout",
@@ -516,3 +518,107 @@ def test_unified_openapi_preserves_explicit_null_fields_in_response_examples() -
         "example"
     ]
     assert example == {"code": "alpha", "schema_revision": None, "expires_at": None}
+
+
+def test_app_has_no_formal_tenant_business_routes_before_s3a_t4() -> None:
+    """S3A-T4 统一判定入口落地前，主应用不得挂载正式租户类业务路由。"""
+    tenant_routes = [
+        route
+        for ctx in iter_route_contexts(app.routes)
+        if isinstance((route := ctx.route), APIRoute)
+        and parse_route_policy(route.openapi_extra).category is RouteCategory.TENANT
+    ]
+    assert tenant_routes == []
+
+
+def test_route_guard_r1h_requires_tenant_context_dependency_on_tenant_routes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant_probe_code = "tenant:probe:read"
+    patched_catalog = MappingProxyType(
+        {
+            **auth_permissions.PERMISSION_CATALOG,
+            tenant_probe_code: PermissionDescriptor(
+                code=tenant_probe_code,
+                scope=PermissionScope.TENANT,
+                module="probe",
+                module_title="测试模块",
+                name="测试租户读权限",
+                description="仅用于验证 R1h 租户权限依赖守卫",
+            ),
+        }
+    )
+    monkeypatch.setattr(auth_permissions, "PERMISSION_CATALOG", patched_catalog)
+
+    # 反例：声明了 RouteCategory.TENANT 但未注入 app.auth 租户权限依赖 -> R1h 必须拦截
+    probe_bad = FastAPI()
+
+    def endpoint_without_tenant_dep() -> _SampleOut:
+        return _SampleOut(ok=True)
+
+    _bind_module(endpoint_without_tenant_dep)
+    probe_bad.add_api_route(
+        "/api/v1/sample/tenant-bad",
+        endpoint_without_tenant_dep,
+        methods=["GET"],
+        operation_id="getTenantBad",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, tenant_probe_code),
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+    bad_violations = route_violations(probe_bad, frozenset())
+    assert any("[R1h]" in item and "TenantContextDep" in item for item in bad_violations)
+
+    # 正例：声明 RouteCategory.TENANT 且注入 TenantContextDep -> 零违规
+    probe_ok = FastAPI()
+
+    def endpoint_with_tenant_dep(_tenant_ctx: TenantContextDep) -> _SampleOut:
+        return _SampleOut(ok=True)
+
+    _bind_module(endpoint_with_tenant_dep)
+    probe_ok.add_api_route(
+        "/api/v1/sample/tenant-ok",
+        endpoint_with_tenant_dep,
+        methods=["GET"],
+        operation_id="getTenantOk",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, tenant_probe_code),
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+    assert route_violations(probe_ok, frozenset()) == []
+
+
+def test_route_guard_r1h_forbids_tenant_db_or_context_deps_on_non_tenant_routes() -> None:
+    """B3 守卫：非 TENANT 路由严禁挂载租户库/租户上下文依赖，且废弃别名已彻底删除。"""
+    import app.core.deps as core_deps
+    import app.tenancy as tenancy_pkg
+    from app.core.deps import TenantReadSession, TenantWriteSession
+
+    assert not hasattr(core_deps, "TenantSessionDep")
+    assert not hasattr(core_deps, "get_tenant_session")
+    assert not hasattr(core_deps, "get_current_tenant_id")
+    assert not hasattr(tenancy_pkg, "get_tenant_session")
+    assert not hasattr(tenancy_pkg, "get_current_tenant_id")
+
+    for label, dep_type in (
+        ("read", TenantReadSession),
+        ("write", TenantWriteSession),
+        ("ctx", TenantContextDep),
+    ):
+        probe_limited = FastAPI()
+
+        def endpoint_limited(_dep: dep_type) -> _SampleOut:  # type: ignore[valid-type]
+            return _SampleOut(ok=True)
+
+        _bind_module(endpoint_limited)
+        probe_limited.add_api_route(
+            f"/api/v1/sample/limited-{label}",
+            endpoint_limited,
+            methods=["GET"],
+            operation_id=f"getLimited_{label}",
+            tags=["sample"],
+            openapi_extra=route_policy(RouteCategory.LIMITED),
+            responses=contract_examples(_SampleOut(ok=True)),
+        )
+        violations = route_violations(probe_limited, frozenset({f"getLimited_{label}"}))
+        assert any("[R1h]" in item for item in violations), f"expected [R1h] violation for {label}, got {violations}"

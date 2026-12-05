@@ -18,6 +18,7 @@ from sqlalchemy.pool import NullPool
 import tests.conftest as conftest_mod
 from app.db.platform.base import PlatformBase
 from app.db.tenant.base import TenantBase
+from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.meta import TenantMeta
 from app.db.tenant.models import load_tenant_models
@@ -46,7 +47,10 @@ def tenant_session(tenant_engine_url: str) -> Iterator[Session]:
             yield session
             session.rollback()
         with engine.begin() as conn:
-            conn.execute(text("TRUNCATE TABLE tenant_outbox, employees, tenant_meta RESTART IDENTITY"))
+            conn.execute(text("DELETE FROM tenant_outbox"))
+            conn.execute(text("DELETE FROM employees"))
+            conn.execute(text("DELETE FROM departments"))
+            conn.execute(text("DELETE FROM tenant_meta"))
     finally:
         engine.dispose()
 
@@ -67,9 +71,35 @@ def test_tenant_migration_has_single_head_and_no_drift(tenant_engine_url: str) -
 
 def test_platform_and_tenant_models_are_strictly_isolated() -> None:
     loaded = set(load_tenant_models())
-    assert {"app.db.tenant.meta", "app.db.tenant.employees", "app.db.tenant.outbox"} <= loaded
+    assert {
+        "app.db.tenant.meta",
+        "app.db.tenant.employees",
+        "app.db.tenant.outbox",
+        "app.db.tenant.departments",
+        "app.db.tenant.rbac",
+        "app.db.tenant.audit",
+        "app.db.tenant.exports",
+    } <= loaded
 
-    assert set(TenantBase.metadata.tables) == {"tenant_meta", "employees", "tenant_outbox"}
+    assert set(TenantBase.metadata.tables) == {
+        "tenant_meta",
+        "employees",
+        "employee_departments",
+        "departments",
+        "department_closure",
+        "permission_catalog",
+        "roles",
+        "role_permissions",
+        "role_scope_departments",
+        "role_field_policies",
+        "employee_role_assignments",
+        "employee_deny_rules",
+        "policy_version",
+        "tenant_audit_events",
+        "export_jobs",
+        "export_snapshot_rows",
+        "tenant_outbox",
+    }
     assert set(TenantBase.metadata.tables).isdisjoint(set(PlatformBase.metadata.tables))
 
     edges = collect_imports(BACKEND_DIR / "app" / "db", "app.db")
@@ -84,17 +114,48 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
     assert cross_imports == []
 
 
-def test_tenant_schema_contains_only_minimal_s2_columns(tenant_engine_url: str) -> None:
+def test_tenant_schema_contains_expected_s3a_columns(tenant_engine_url: str) -> None:
     engine = create_engine(tenant_engine_url, poolclass=NullPool)
     try:
         inspector = inspect(engine)
-        assert set(inspector.get_table_names()) >= {"tenant_meta", "employees", "tenant_outbox"}
+        assert set(inspector.get_table_names()) >= {
+            "tenant_meta",
+            "employees",
+            "employee_departments",
+            "departments",
+            "department_closure",
+            "permission_catalog",
+            "roles",
+            "role_permissions",
+            "role_scope_departments",
+            "role_field_policies",
+            "employee_role_assignments",
+            "employee_deny_rules",
+            "policy_version",
+            "tenant_audit_events",
+            "export_jobs",
+            "export_snapshot_rows",
+            "tenant_outbox",
+        }
 
         meta_cols = {col["name"] for col in inspector.get_columns("tenant_meta")}
         assert meta_cols == {"id", "tenant_id", "tenant_code", "initialized_at"}
 
         employee_cols = {col["name"] for col in inspector.get_columns("employees")}
-        assert employee_cols == {"id", "account_id", "employee_type", "display_name", "created_at", "updated_at"}
+        assert employee_cols == {
+            "id",
+            "account_id",
+            "employee_type",
+            "employee_no",
+            "primary_department_id",
+            "display_name",
+            "position",
+            "phone",
+            "dingtalk_user_id",
+            "version",
+            "created_at",
+            "updated_at",
+        }
 
         outbox_cols = {col["name"] for col in inspector.get_columns("tenant_outbox")}
         assert outbox_cols == {
@@ -159,8 +220,20 @@ def test_employees_enforces_single_system_user_and_unique_account_id(tenant_sess
     assert _constraint_name(exc_sys_acct) == "ck_employees_account_id_matches_type"
     tenant_session.rollback()
 
+    root_dept = Department(name="总公司", parent_id=None)
+    tenant_session.add(root_dept)
+    tenant_session.commit()
+
     # 成员必须绑定账号编号
-    tenant_session.add(Employee(account_id=None, employee_type=EmployeeType.MEMBER, display_name="无账号成员"))
+    tenant_session.add(
+        Employee(
+            account_id=None,
+            employee_type=EmployeeType.MEMBER,
+            employee_no="E000",
+            primary_department_id=root_dept.id,
+            display_name="无账号成员",
+        )
+    )
     with pytest.raises(IntegrityError) as exc_mem_acct:
         tenant_session.commit()
     assert _constraint_name(exc_mem_acct) == "ck_employees_account_id_matches_type"
@@ -171,14 +244,34 @@ def test_employees_enforces_single_system_user_and_unique_account_id(tenant_sess
     account_b = uuid4()
     tenant_session.add_all(
         [
-            Employee(account_id=account_a, employee_type=EmployeeType.MEMBER, display_name="张三"),
-            Employee(account_id=account_b, employee_type=EmployeeType.MEMBER, display_name="李四"),
+            Employee(
+                account_id=account_a,
+                employee_type=EmployeeType.MEMBER,
+                employee_no="E001",
+                primary_department_id=root_dept.id,
+                display_name="张三",
+            ),
+            Employee(
+                account_id=account_b,
+                employee_type=EmployeeType.MEMBER,
+                employee_no="E002",
+                primary_department_id=root_dept.id,
+                display_name="李四",
+            ),
         ]
     )
     tenant_session.commit()
 
     # 同一账号编号第二条必被唯一约束拒绝
-    tenant_session.add(Employee(account_id=account_a, employee_type=EmployeeType.MEMBER, display_name="张三重复"))
+    tenant_session.add(
+        Employee(
+            account_id=account_a,
+            employee_type=EmployeeType.MEMBER,
+            employee_no="E003",
+            primary_department_id=root_dept.id,
+            display_name="张三重复",
+        )
+    )
     with pytest.raises(IntegrityError) as exc_dup_acct:
         tenant_session.commit()
     assert _constraint_name(exc_dup_acct) == "uq_employees_account_id"

@@ -38,6 +38,11 @@ export function WorkspaceLandingPage({ session, sessionManager }: WorkspaceLandi
       await sessionManager.switchSession({
         accessToken: result.data.access_token,
         expiresIn: result.data.expires_in,
+        tokenMeta: {
+          sessionType: result.data.session_type,
+          sessionVersion: result.data.session_version,
+          tenantId: result.data.tenant_id ?? null,
+        },
         targetRoute: SESSION_ROUTES.platformDefault,
       })
     } catch (error) {
