@@ -5,26 +5,37 @@
  * OpenAPI spec version: 0.1.0
  */
 import {
+  useMutation,
   useQuery
 } from '@tanstack/react-query';
 import type {
   DataTag,
   DefinedInitialDataOptions,
   DefinedUseQueryResult,
+  MutationFunction,
   QueryClient,
   QueryFunction,
   QueryKey,
   UndefinedInitialDataOptions,
+  UseMutationOptions,
+  UseMutationResult,
   UseQueryOptions,
   UseQueryResult
 } from '@tanstack/react-query';
 
 import type {
+  CreateEmployeeRequest,
+  EmployeeCreatedResponse,
   EmployeeDetail,
   EmployeeFilterOptionsResponse,
+  EmployeeListItem,
   EmployeeListResponse,
   ErrorResponse,
-  ListEmployeesParams
+  ListEmployeesParams,
+  PreviewEmployeeTransferRequest,
+  PreviewEmployeeTransferResponse,
+  TransferEmployeeRequest,
+  UpdateEmployeeRequest
 } from '../../model';
 
 import { apiFetch } from '../../../../lib/api-client';
@@ -37,6 +48,26 @@ export type HTTPStatusCode5xx = 500 | 501 | 502 | 503 | 504 | 505 | 507 | 511;
 export type HTTPStatusCodes = HTTPStatusCode1xx | HTTPStatusCode2xx | HTTPStatusCode3xx | HTTPStatusCode4xx | HTTPStatusCode5xx;
 
 
+
+const getHeaders = (...sources: (RequestInit['headers'] | Record<string, string | number | boolean | bigint | readonly string[] | undefined>)[]) => {
+  const seen = new Set<string>();
+  const layers: [string, string | readonly string[]][][] = [];
+  for (const source of sources.reverse()) {
+    if (!source) continue;
+    const entries = source instanceof Headers
+      ? source.entries()
+      : Symbol.iterator in source
+        ? Array.from(source as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string])
+        : Object.entries<string | number | boolean | bigint | readonly string[] | undefined>(source);
+    const layer: [string, string | readonly string[]][] = [];
+    for (const [name, value] of entries) {
+      if (value !== undefined && !seen.has(name.toLowerCase())) layer.push([name, typeof value === 'object' ? value : String(value)]);
+    }
+    for (const [name] of layer) seen.add(name.toLowerCase());
+    layers.push(layer);
+  }
+  return Object.fromEntries(layers.reverse().flat()) as Extract<RequestInit['headers'], Record<string, unknown>>;
+};
 
 
 const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
@@ -195,7 +226,112 @@ export function useListEmployees<TData = Awaited<ReturnType<typeof listEmployees
 
 
 
-export type getEmployeeResponse200 = {
+export type createEmployeeResponse201 = {
+  data: EmployeeCreatedResponse
+  status: 201
+}
+
+export type createEmployeeResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type createEmployeeResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type createEmployeeResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type createEmployeeResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 201 | 401 | 403 | 422>
+}
+
+export type createEmployeeResponseSuccess = (createEmployeeResponse201) & {
+  headers: Headers;
+};
+export type createEmployeeResponseError = (createEmployeeResponse401 | createEmployeeResponse403 | createEmployeeResponse422 | createEmployeeResponseDefault) & {
+  headers: Headers;
+};
+
+export type createEmployeeResponse = (createEmployeeResponseSuccess | createEmployeeResponseError)
+
+export const getCreateEmployeeUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/users/employees`
+}
+
+/**
+ * @summary 新建租户正式成员员工
+ */
+export const createEmployee = async (createEmployeeRequest: CreateEmployeeRequest, options?: RequestInit): Promise<createEmployeeResponse> => {
+
+  return apiFetch<createEmployeeResponse>(getCreateEmployeeUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(createEmployeeRequest)
+  }
+);}
+
+
+
+
+
+export const getCreateEmployeeMutationKey = () => ['createEmployee'] as const;
+
+export const getCreateEmployeeMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createEmployee>>, TError,CreateEmployeeMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof createEmployee>>, TError,CreateEmployeeMutationVariables, TContext> => {
+
+const mutationKey = getCreateEmployeeMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createEmployee>>, CreateEmployeeMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createEmployee(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateEmployeeMutationResult = NonNullable<Awaited<ReturnType<typeof createEmployee>>>
+    export type CreateEmployeeMutationBody = CreateEmployeeRequest
+    export type CreateEmployeeMutationError = ErrorResponse
+    export type CreateEmployeeMutationVariables = {data: CreateEmployeeRequest}
+
+    /** @summary 新建租户正式成员员工 */
+export const useCreateEmployee = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createEmployee>>, TError,CreateEmployeeMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createEmployee>>,
+        TError,
+        CreateEmployeeMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateEmployeeMutationOptions(options), queryClient);
+    }
+    export type getEmployeeResponse200 = {
   data: EmployeeDetail
   status: 200
 }
@@ -329,7 +465,123 @@ export function useGetEmployee<TData = Awaited<ReturnType<typeof getEmployee>>, 
 
 
 
-export type listEmployeeFilterOptionsResponse200 = {
+export type updateEmployeeResponse200 = {
+  data: EmployeeDetail
+  status: 200
+}
+
+export type updateEmployeeResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type updateEmployeeResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type updateEmployeeResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type updateEmployeeResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type updateEmployeeResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type updateEmployeeResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404 | 409 | 422>
+}
+
+export type updateEmployeeResponseSuccess = (updateEmployeeResponse200) & {
+  headers: Headers;
+};
+export type updateEmployeeResponseError = (updateEmployeeResponse401 | updateEmployeeResponse403 | updateEmployeeResponse404 | updateEmployeeResponse409 | updateEmployeeResponse422 | updateEmployeeResponseDefault) & {
+  headers: Headers;
+};
+
+export type updateEmployeeResponse = (updateEmployeeResponseSuccess | updateEmployeeResponseError)
+
+export const getUpdateEmployeeUrl = (employeeId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/users/employees/${employeeId}`
+}
+
+/**
+ * @summary 编辑受限员工资料
+ */
+export const updateEmployee = async (employeeId: string,
+    updateEmployeeRequest: UpdateEmployeeRequest, options?: RequestInit): Promise<updateEmployeeResponse> => {
+
+  return apiFetch<updateEmployeeResponse>(getUpdateEmployeeUrl(employeeId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(updateEmployeeRequest)
+  }
+);}
+
+
+
+
+
+export const getUpdateEmployeeMutationKey = () => ['updateEmployee'] as const;
+
+export const getUpdateEmployeeMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateEmployee>>, TError,UpdateEmployeeMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof updateEmployee>>, TError,UpdateEmployeeMutationVariables, TContext> => {
+
+const mutationKey = getUpdateEmployeeMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateEmployee>>, UpdateEmployeeMutationVariables> = (props) => {
+          const {employeeId,data} = props ?? {};
+
+          return  updateEmployee(employeeId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateEmployeeMutationResult = NonNullable<Awaited<ReturnType<typeof updateEmployee>>>
+    export type UpdateEmployeeMutationBody = UpdateEmployeeRequest
+    export type UpdateEmployeeMutationError = ErrorResponse
+    export type UpdateEmployeeMutationVariables = {employeeId: string;data: UpdateEmployeeRequest}
+
+    /** @summary 编辑受限员工资料 */
+export const useUpdateEmployee = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateEmployee>>, TError,UpdateEmployeeMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateEmployee>>,
+        TError,
+        UpdateEmployeeMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateEmployeeMutationOptions(options), queryClient);
+    }
+    export type listEmployeeFilterOptionsResponse200 = {
   data: EmployeeFilterOptionsResponse
   status: 200
 }
@@ -458,3 +710,450 @@ export function useListEmployeeFilterOptions<TData = Awaited<ReturnType<typeof l
 
 
 
+export type previewEmployeeTransferResponse200 = {
+  data: PreviewEmployeeTransferResponse
+  status: 200
+}
+
+export type previewEmployeeTransferResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type previewEmployeeTransferResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type previewEmployeeTransferResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type previewEmployeeTransferResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type previewEmployeeTransferResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404 | 422>
+}
+
+export type previewEmployeeTransferResponseSuccess = (previewEmployeeTransferResponse200) & {
+  headers: Headers;
+};
+export type previewEmployeeTransferResponseError = (previewEmployeeTransferResponse401 | previewEmployeeTransferResponse403 | previewEmployeeTransferResponse404 | previewEmployeeTransferResponse422 | previewEmployeeTransferResponseDefault) & {
+  headers: Headers;
+};
+
+export type previewEmployeeTransferResponse = (previewEmployeeTransferResponseSuccess | previewEmployeeTransferResponseError)
+
+export const getPreviewEmployeeTransferUrl = (employeeId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/users/employees/${employeeId}/transfer/preview`
+}
+
+/**
+ * @summary 预览员工跨部门调岗影响
+ */
+export const previewEmployeeTransfer = async (employeeId: string,
+    previewEmployeeTransferRequest: PreviewEmployeeTransferRequest, options?: RequestInit): Promise<previewEmployeeTransferResponse> => {
+
+  return apiFetch<previewEmployeeTransferResponse>(getPreviewEmployeeTransferUrl(employeeId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(previewEmployeeTransferRequest)
+  }
+);}
+
+
+
+
+
+export const getPreviewEmployeeTransferMutationKey = () => ['previewEmployeeTransfer'] as const;
+
+export const getPreviewEmployeeTransferMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewEmployeeTransfer>>, TError,PreviewEmployeeTransferMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof previewEmployeeTransfer>>, TError,PreviewEmployeeTransferMutationVariables, TContext> => {
+
+const mutationKey = getPreviewEmployeeTransferMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewEmployeeTransfer>>, PreviewEmployeeTransferMutationVariables> = (props) => {
+          const {employeeId,data} = props ?? {};
+
+          return  previewEmployeeTransfer(employeeId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PreviewEmployeeTransferMutationResult = NonNullable<Awaited<ReturnType<typeof previewEmployeeTransfer>>>
+    export type PreviewEmployeeTransferMutationBody = PreviewEmployeeTransferRequest
+    export type PreviewEmployeeTransferMutationError = ErrorResponse
+    export type PreviewEmployeeTransferMutationVariables = {employeeId: string;data: PreviewEmployeeTransferRequest}
+
+    /** @summary 预览员工跨部门调岗影响 */
+export const usePreviewEmployeeTransfer = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewEmployeeTransfer>>, TError,PreviewEmployeeTransferMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof previewEmployeeTransfer>>,
+        TError,
+        PreviewEmployeeTransferMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPreviewEmployeeTransferMutationOptions(options), queryClient);
+    }
+    export type transferEmployeeResponse200 = {
+  data: EmployeeDetail
+  status: 200
+}
+
+export type transferEmployeeResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type transferEmployeeResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type transferEmployeeResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type transferEmployeeResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type transferEmployeeResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type transferEmployeeResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404 | 409 | 422>
+}
+
+export type transferEmployeeResponseSuccess = (transferEmployeeResponse200) & {
+  headers: Headers;
+};
+export type transferEmployeeResponseError = (transferEmployeeResponse401 | transferEmployeeResponse403 | transferEmployeeResponse404 | transferEmployeeResponse409 | transferEmployeeResponse422 | transferEmployeeResponseDefault) & {
+  headers: Headers;
+};
+
+export type transferEmployeeResponse = (transferEmployeeResponseSuccess | transferEmployeeResponseError)
+
+export const getTransferEmployeeUrl = (employeeId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/users/employees/${employeeId}/transfer`
+}
+
+/**
+ * @summary 执行员工跨部门调岗
+ */
+export const transferEmployee = async (employeeId: string,
+    transferEmployeeRequest: TransferEmployeeRequest, options?: RequestInit): Promise<transferEmployeeResponse> => {
+
+  return apiFetch<transferEmployeeResponse>(getTransferEmployeeUrl(employeeId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(transferEmployeeRequest)
+  }
+);}
+
+
+
+
+
+export const getTransferEmployeeMutationKey = () => ['transferEmployee'] as const;
+
+export const getTransferEmployeeMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof transferEmployee>>, TError,TransferEmployeeMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof transferEmployee>>, TError,TransferEmployeeMutationVariables, TContext> => {
+
+const mutationKey = getTransferEmployeeMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof transferEmployee>>, TransferEmployeeMutationVariables> = (props) => {
+          const {employeeId,data} = props ?? {};
+
+          return  transferEmployee(employeeId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TransferEmployeeMutationResult = NonNullable<Awaited<ReturnType<typeof transferEmployee>>>
+    export type TransferEmployeeMutationBody = TransferEmployeeRequest
+    export type TransferEmployeeMutationError = ErrorResponse
+    export type TransferEmployeeMutationVariables = {employeeId: string;data: TransferEmployeeRequest}
+
+    /** @summary 执行员工跨部门调岗 */
+export const useTransferEmployee = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof transferEmployee>>, TError,TransferEmployeeMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof transferEmployee>>,
+        TError,
+        TransferEmployeeMutationVariables,
+        TContext
+      > => {
+      return useMutation(getTransferEmployeeMutationOptions(options), queryClient);
+    }
+    export type disableEmployeeResponse200 = {
+  data: EmployeeListItem
+  status: 200
+}
+
+export type disableEmployeeResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type disableEmployeeResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type disableEmployeeResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type disableEmployeeResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type disableEmployeeResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type disableEmployeeResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404 | 409 | 422>
+}
+
+export type disableEmployeeResponseSuccess = (disableEmployeeResponse200) & {
+  headers: Headers;
+};
+export type disableEmployeeResponseError = (disableEmployeeResponse401 | disableEmployeeResponse403 | disableEmployeeResponse404 | disableEmployeeResponse409 | disableEmployeeResponse422 | disableEmployeeResponseDefault) & {
+  headers: Headers;
+};
+
+export type disableEmployeeResponse = (disableEmployeeResponseSuccess | disableEmployeeResponseError)
+
+export const getDisableEmployeeUrl = (employeeId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/users/employees/${employeeId}/disable`
+}
+
+/**
+ * @summary 停用员工在本租户的成员关系
+ */
+export const disableEmployee = async (employeeId: string, options?: RequestInit): Promise<disableEmployeeResponse> => {
+
+  return apiFetch<disableEmployeeResponse>(getDisableEmployeeUrl(employeeId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getDisableEmployeeMutationKey = () => ['disableEmployee'] as const;
+
+export const getDisableEmployeeMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof disableEmployee>>, TError,DisableEmployeeMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof disableEmployee>>, TError,DisableEmployeeMutationVariables, TContext> => {
+
+const mutationKey = getDisableEmployeeMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof disableEmployee>>, DisableEmployeeMutationVariables> = (props) => {
+          const {employeeId} = props ?? {};
+
+          return  disableEmployee(employeeId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DisableEmployeeMutationResult = NonNullable<Awaited<ReturnType<typeof disableEmployee>>>
+
+    export type DisableEmployeeMutationError = ErrorResponse
+    export type DisableEmployeeMutationVariables = {employeeId: string}
+
+    /** @summary 停用员工在本租户的成员关系 */
+export const useDisableEmployee = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof disableEmployee>>, TError,DisableEmployeeMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof disableEmployee>>,
+        TError,
+        DisableEmployeeMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDisableEmployeeMutationOptions(options), queryClient);
+    }
+    export type enableEmployeeResponse200 = {
+  data: EmployeeListItem
+  status: 200
+}
+
+export type enableEmployeeResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type enableEmployeeResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type enableEmployeeResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type enableEmployeeResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404>
+}
+
+export type enableEmployeeResponseSuccess = (enableEmployeeResponse200) & {
+  headers: Headers;
+};
+export type enableEmployeeResponseError = (enableEmployeeResponse401 | enableEmployeeResponse403 | enableEmployeeResponse404 | enableEmployeeResponseDefault) & {
+  headers: Headers;
+};
+
+export type enableEmployeeResponse = (enableEmployeeResponseSuccess | enableEmployeeResponseError)
+
+export const getEnableEmployeeUrl = (employeeId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/users/employees/${employeeId}/enable`
+}
+
+/**
+ * @summary 启用员工在本租户的成员关系
+ */
+export const enableEmployee = async (employeeId: string, options?: RequestInit): Promise<enableEmployeeResponse> => {
+
+  return apiFetch<enableEmployeeResponse>(getEnableEmployeeUrl(employeeId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getEnableEmployeeMutationKey = () => ['enableEmployee'] as const;
+
+export const getEnableEmployeeMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof enableEmployee>>, TError,EnableEmployeeMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof enableEmployee>>, TError,EnableEmployeeMutationVariables, TContext> => {
+
+const mutationKey = getEnableEmployeeMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof enableEmployee>>, EnableEmployeeMutationVariables> = (props) => {
+          const {employeeId} = props ?? {};
+
+          return  enableEmployee(employeeId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type EnableEmployeeMutationResult = NonNullable<Awaited<ReturnType<typeof enableEmployee>>>
+
+    export type EnableEmployeeMutationError = ErrorResponse
+    export type EnableEmployeeMutationVariables = {employeeId: string}
+
+    /** @summary 启用员工在本租户的成员关系 */
+export const useEnableEmployee = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof enableEmployee>>, TError,EnableEmployeeMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof enableEmployee>>,
+        TError,
+        EnableEmployeeMutationVariables,
+        TContext
+      > => {
+      return useMutation(getEnableEmployeeMutationOptions(options), queryClient);
+    }

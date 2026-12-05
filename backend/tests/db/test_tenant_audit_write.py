@@ -333,6 +333,42 @@ def test_inv9_write_tenant_audit_strict_whitelist_scalar_types_actor_and_outcome
                                     actor_employee_id=emp.id,
                                     detail=cast(Any, bad_tuple_detail),
                                 )
+
+                    # 9) 验证真实注册的 employee.updated 可空 position_from/position_to 及敏感字段拒绝
+                    ev_emp_upd = await write_tenant_audit(
+                        session,
+                        action=TenantAuditAction.EMPLOYEE_UPDATED,
+                        actor_type=TenantAuditActorType.ACCOUNT,
+                        outcome=TenantAuditOutcome.ALLOWED,
+                        target_type="employee",
+                        target_id=emp.id,
+                        actor_account_id=emp.account_id,
+                        actor_employee_id=emp.id,
+                        detail={
+                            "employee_no_from": "A01",
+                            "employee_no_to": "A02",
+                            "display_name_from": "审计测试员",
+                            "display_name_to": "审计测试员改",
+                            "position_from": None,
+                            "position_to": "高级主管",
+                            "part_time_departments_changed": False,
+                            "phone_changed": True,
+                        },
+                    )
+                    assert ev_emp_upd.detail["position_from"] is None
+                    assert ev_emp_upd.detail["position_to"] == "高级主管"
+                    with pytest.raises(TenantAuditDetailValidationError, match="phone"):
+                        await write_tenant_audit(
+                            session,
+                            action=TenantAuditAction.EMPLOYEE_UPDATED,
+                            actor_type=TenantAuditActorType.ACCOUNT,
+                            outcome=TenantAuditOutcome.ALLOWED,
+                            target_type="employee",
+                            target_id=emp.id,
+                            actor_account_id=emp.account_id,
+                            actor_employee_id=emp.id,
+                            detail={"phone": "13800138001"},
+                        )
                     await session.rollback()
             finally:
                 await engine.dispose()

@@ -2925,11 +2925,152 @@ async def load_member_accounts(
     }
 
 
+# 不注册为 AI 工具：供 users 模块在 K_tenant 互斥下统计本租户正常成员数量的内部服务函数。
+async def count_active_memberships(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+) -> int:
+    """统计指定租户当前状态为 active（正常）的成员关系数量。"""
+    count = (
+        await platform_session.execute(
+            select(func.count())
+            .select_from(TenantMembership)
+            .where(
+                TenantMembership.tenant_id == tenant_id,
+                TenantMembership.status == TenantMembershipStatus.ACTIVE,
+            )
+        )
+    ).scalar_one()
+    return int(count)
+
+
+# 不注册为 AI 工具：供 users 模块在 K_tenant 之后按 Tenant FOR SHARE -> Plan FOR SHARE 锁定读取用户数上限。
+async def lock_tenant_plan_for_quota(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+) -> int:
+    """按固定顺序对 Tenant 与绑定 Plan 加 FOR SHARE 锁并返回套餐用户数上限 max_users。"""
+    tenant = (
+        await platform_session.execute(
+            select(Tenant)
+            .where(Tenant.id == tenant_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if tenant is None:
+        raise AppError(
+            ErrorCode.TENANT_UNAVAILABLE,
+            "租户不存在或不可用",
+            detail={"reason": "not_found"},
+        )
+
+    plan = (
+        await platform_session.execute(
+            select(Plan)
+            .where(Plan.id == tenant.plan_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if plan is None:
+        raise RuntimeError(f"租户 {tenant_id} 绑定的功能套餐不存在：{tenant.plan_id}")
+    return int(plan.max_users)
+
+
+# 不注册为 AI 工具：供 users 模块在 K_tenant 互斥下以 FOR NO KEY UPDATE 锁定目标成员关系。
+async def lock_membership(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    account_id: UUID,
+) -> TenantMembership | None:
+    """以 FOR NO KEY UPDATE 锁定指定租户与平台账号的成员关系记录（不存在时返回 None）。"""
+    return (
+        await platform_session.execute(
+            select(TenantMembership)
+            .where(
+                TenantMembership.tenant_id == tenant_id,
+                TenantMembership.account_id == account_id,
+            )
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+
+
+# 不注册为 AI 工具：供 users 模块在 K_tenant 互斥下建立租户成员关系的内部写原语（审计由调用方写入）。
+async def create_membership(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    account_id: UUID,
+    status: TenantMembershipStatus = TenantMembershipStatus.ACTIVE,
+    now: datetime | None = None,
+) -> TenantMembership:
+    """在调用方平台库事务内插入一条租户成员关系记录并 flush（须先持有 K_tenant，不自行提交）。"""
+    effective_now = _as_utc(now) if now is not None else datetime.now(UTC)
+    membership = TenantMembership(
+        account_id=account_id,
+        tenant_id=tenant_id,
+        status=status,
+        created_at=effective_now,
+        status_changed_at=effective_now,
+    )
+    platform_session.add(membership)
+    await platform_session.flush()
+    return membership
+
+
+# 不注册为 AI 工具：供 users 模块在 K_tenant 互斥下变更租户成员状态的内部写原语（审计由调用方写入）。
+async def set_membership_status(
+    platform_session: AsyncSession,
+    membership: TenantMembership,
+    *,
+    status: TenantMembershipStatus,
+    now: datetime | None = None,
+) -> TenantMembership:
+    """在调用方平台库事务内更新已锁定的租户成员关系状态与变更时间并 flush（须先持有 K_tenant）。"""
+    effective_now = _as_utc(now) if now is not None else datetime.now(UTC)
+    membership.status = status
+    membership.status_changed_at = effective_now
+    await platform_session.flush()
+    return membership
+
+
+# 不注册为 AI 工具：供 users 模块跨库补偿时在 K_tenant 互斥下删除本次新建孤儿成员关系的内部写原语。
+async def delete_membership(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    account_id: UUID,
+) -> bool:
+    """在调用方平台库事务内删除指定租户成员关系记录并 flush（须先持有 K_tenant）。"""
+    existing = (
+        await platform_session.execute(
+            select(TenantMembership).where(
+                TenantMembership.tenant_id == tenant_id,
+                TenantMembership.account_id == account_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        return False
+    await platform_session.delete(existing)
+    await platform_session.flush()
+    return True
+
+
 __all__ = [
     "MemberAccountView",
     "abandon_tenant_provisioning",
+    "count_active_memberships",
+    "create_membership",
     "create_tenant",
     "create_tenant_by_platform_admin",
+    "delete_membership",
     "disable_tenant",
     "enable_tenant",
     "execute_tenant_provisioning",
@@ -2939,7 +3080,10 @@ __all__ = [
     "list_tenant_admin_candidates",
     "list_tenants",
     "load_member_accounts",
+    "lock_membership",
+    "lock_tenant_plan_for_quota",
     "retry_tenant_provisioning",
+    "set_membership_status",
     "tenant_provisioning_lock_key",
     "update_tenant_expiry",
     "update_tenant_plan",

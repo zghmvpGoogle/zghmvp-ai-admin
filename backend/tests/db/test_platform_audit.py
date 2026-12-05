@@ -414,6 +414,36 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
                         {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
                         {"code": "basic", "from_status": "enabled", "to_status": "disabled"},
                     ),
+                    (
+                        AuditAction.MEMBERSHIP_CREATED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "tenant_id": str(uuid4()),
+                            "account_id": str(account_id),
+                            "account_created": True,
+                            "membership_action": "created",
+                        },
+                    ),
+                    (
+                        AuditAction.MEMBERSHIP_CREATION_COMPENSATED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "tenant_id": str(uuid4()),
+                            "account_id": str(account_id),
+                            "membership_action": "created",
+                            "compensation": "deleted",
+                        },
+                    ),
+                    (
+                        AuditAction.MEMBERSHIP_STATUS_CHANGED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "tenant_id": str(uuid4()),
+                            "account_id": str(account_id),
+                            "from_status": "active",
+                            "to_status": "disabled",
+                        },
+                    ),
                 ]
                 assert {action for action, _, _ in samples} == set(AuditAction)
 
@@ -426,6 +456,8 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
                         target_type = "tenant"
                     elif action.value.startswith("plan."):
                         target_type = "plan"
+                    elif action.value.startswith("membership."):
+                        target_type = "tenant_membership"
                     else:
                         target_type = "session"
                     row = await record_platform_audit(
@@ -595,6 +627,21 @@ def test_audit_writer_reads_only_http_context_and_forbids_override_params(
             AuditAction.TENANT_PROVISIONING_ABANDONED,
             AuditActorType.ACCOUNT,
             {"tenant_code": "demo_a", "database_url": "postgresql://u:p@localhost/tenant_demo_a"},
+        ),
+        (
+            AuditAction.MEMBERSHIP_CREATED,
+            AuditActorType.ACCOUNT,
+            {"tenant_id": "t1", "initial_password": "Plain#Password123"},
+        ),
+        (
+            AuditAction.MEMBERSHIP_CREATED,
+            AuditActorType.ACCOUNT,
+            {"tenant_id": "t1", "phone": "13800138001"},
+        ),
+        (
+            AuditAction.MEMBERSHIP_STATUS_CHANGED,
+            AuditActorType.ACCOUNT,
+            {"tenant_id": "t1", "access_token": "jwt.payload.sig"},
         ),
         # 跨动作字段也不允许混用
         (AuditAction.SESSION_LOGGED_OUT, AuditActorType.ACCOUNT, {"username": "admin"}),

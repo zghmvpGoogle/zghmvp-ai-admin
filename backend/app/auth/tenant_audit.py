@@ -38,6 +38,10 @@ class TenantAuditAction(StrEnum):
     DEPARTMENT_UPDATED = "department.updated"
     DEPARTMENT_MOVED = "department.moved"
     DEPARTMENT_DELETED = "department.deleted"
+    EMPLOYEE_CREATED = "employee.created"
+    EMPLOYEE_UPDATED = "employee.updated"
+    EMPLOYEE_TRANSFERRED = "employee.transferred"
+    EMPLOYEE_STATUS_CHANGED = "employee.status_changed"
     EMPLOYEE_SENSITIVE_VIEWED = "employee.sensitive_viewed"
 
 
@@ -127,6 +131,61 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "name": str,
                     "parent_id": str,
                     "parent_name": str,
+                }
+            ),
+        ),
+        TenantAuditAction.EMPLOYEE_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "employee_no": str,
+                    "primary_department_id": str,
+                    "part_time_department_count": int,
+                    "account_mode": str,
+                    "account_created": bool,
+                    "has_phone": bool,
+                }
+            ),
+        ),
+        TenantAuditAction.EMPLOYEE_UPDATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "employee_no_from": str,
+                    "employee_no_to": str,
+                    "display_name_from": str,
+                    "display_name_to": str,
+                    "position_from": (str, type(None)),
+                    "position_to": (str, type(None)),
+                    "part_time_departments_changed": bool,
+                    "phone_changed": bool,
+                }
+            ),
+        ),
+        TenantAuditAction.EMPLOYEE_TRANSFERRED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "from_department_id": str,
+                    "to_department_id": str,
+                    "revoke_old_roles": bool,
+                    "revoked_assignment_count": int,
+                    "removed_from_part_time": bool,
+                }
+            ),
+        ),
+        TenantAuditAction.EMPLOYEE_STATUS_CHANGED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "account_id": str,
+                    "from_status": str,
+                    "to_status": str,
+                    "revoked_session_count": int,
                 }
             ),
         ),

@@ -20,6 +20,7 @@ from app.core.config_registry import (
     DEFAULT_POLICY_CALIBRATION_INTERVAL_SECONDS,
     DEFAULT_TENANT_POOL_MAX_OVERFLOW,
     DEFAULT_TENANT_POOL_SIZE,
+    DEFAULT_USERS_TRANSFER_REVOKE_OLD_ROLES,
     GRANTS_CACHE_MAX_ENTRIES_KEY,
     LOGIN_FAILURE_WINDOW_SECONDS_KEY,
     LOGIN_LOCKOUT_SECONDS_KEY,
@@ -46,6 +47,7 @@ from app.core.config_registry import (
     SESSION_IDLE_TIMEOUT_SECONDS_KEY,
     TENANT_POOL_MAX_OVERFLOW_KEY,
     TENANT_POOL_SIZE_KEY,
+    USERS_TRANSFER_REVOKE_OLD_ROLES_KEY,
     WORKER_CONCURRENCY_KEY,
     ConfigDeclaration,
     ConfigRegistry,
@@ -340,6 +342,21 @@ def test_auth_policy_cache_and_calibration_configs_and_range_getters(
         check=False,
     )
     assert probe.returncode == 0, probe.stderr
+
+
+def test_users_transfer_revoke_old_roles_config_is_registered_with_tenant_override() -> None:
+    assert USERS_TRANSFER_REVOKE_OLD_ROLES_KEY == "users.transfer_revoke_old_roles"
+    assert DEFAULT_USERS_TRANSFER_REVOKE_OLD_ROLES is True
+    decl = get_config_declaration(USERS_TRANSFER_REVOKE_OLD_ROLES_KEY)
+    assert decl.name == "users.transfer_revoke_old_roles"
+    assert decl.description == "员工调岗时是否默认回收原主部门域上的角色分配"
+    assert decl.value_type is ConfigValueType.BOOL
+    assert decl.default is True
+    assert decl.allow_tenant_override is True
+    assert decl.sensitive is False
+    assert decl.stricter_direction is StricterDirection.NONE
+    assert get_config_value(USERS_TRANSFER_REVOKE_OLD_ROLES_KEY) is True
+    assert decl in list_config_declarations()
 
 
 def test_reading_unregistered_config_raises_fail_fast() -> None:

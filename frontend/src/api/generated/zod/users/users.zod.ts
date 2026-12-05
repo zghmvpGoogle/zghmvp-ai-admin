@@ -96,6 +96,94 @@ export const ListEmployeesDefaultResponse = zod.object({
 })
 
 /**
+ * @summary 新建租户正式成员员工
+ */
+export const CreateEmployeeBody = zod.object({
+  "account": zod.union([zod.object({
+  "mode": zod.enum(['existing']).describe('关联已有平台账号模式'),
+  "login": zod.string().describe('已有平台账号的精确用户名或邮箱（不区分大小写，禁止模糊匹配）')
+}).describe('新建员工时关联已有平台账号入参。'),zod.object({
+  "mode": zod.enum(['new']).describe('新建平台账号模式'),
+  "username": zod.string().describe('平台账号用户名（3–32 位字母、数字、_、.、-）'),
+  "display_name": zod.string().describe('平台账号姓名（去除首尾空白后 1–100 个字符）'),
+  "email": zod.string().describe('平台账号邮箱')
+}).describe('新建员工时同步创建平台账号入参。')]).describe('平台账号关联或新建配置（existing 或 new 互斥）'),
+  "employee_no": zod.string().describe('工号（1–32 位字母、数字、_、-，本租户内唯一）'),
+  "display_name": zod.string().describe('员工姓名（去除首尾空白后 1–128 个字符）'),
+  "phone": zod.union([zod.string(),zod.null()]).optional().describe('11 位大陆手机号（选填，以 1 开头）'),
+  "primary_department_id": zod.uuid().describe('主部门编号（调用方须在该部门域具备新建员工权限）'),
+  "part_time_department_ids": zod.array(zod.uuid()).optional().describe('兼职部门编号列表（默认空列表，不得重复且不得与主部门相同）'),
+  "position": zod.union([zod.string(),zod.null()]).optional().describe('岗位（选填，去除首尾空白后 1–64 个字符）')
+}).describe('新建租户正式成员员工请求体。')
+
+export const createEmployee201ResponseVersionMin = 1;
+
+
+
+export const CreateEmployee201Response = zod.object({
+  "employee_id": zod.uuid().describe('员工编号（主键）'),
+  "employee_no": zod.string().describe('工号'),
+  "display_name": zod.string().describe('姓名'),
+  "username": zod.string().describe('登录账号（用户名）'),
+  "email": zod.string().describe('邮箱'),
+  "phone": zod.union([zod.string(),zod.null()]).describe('手机号（按记录所属主部门域逐行输出明文、138****8001 脱敏或隐藏 null；字段始终存在）'),
+  "phone_level": zod.enum(['plain', 'mask', 'hide']).describe('当前调用方对该行手机号的生效可见级别：plain / mask / hide'),
+  "primary_department": zod.object({
+  "department_id": zod.uuid().describe('部门编号'),
+  "name": zod.string().describe('部门名称')
+}).describe('主部门'),
+  "part_time_departments": zod.array(zod.object({
+  "department_id": zod.uuid().describe('部门编号'),
+  "name": zod.string().describe('部门名称')
+}).describe('员工归属或兼职部门摘要。')).describe('兼职部门列表'),
+  "position": zod.union([zod.string(),zod.null()]).describe('岗位（未填写时为 null）'),
+  "roles": zod.array(zod.object({
+  "role_id": zod.uuid().describe('角色编号'),
+  "name": zod.string().describe('角色名称')
+}).describe('员工已分配角色摘要。')).describe('已分配的去重角色列表（按角色名称升序）'),
+  "member_status": zod.enum(['active', 'disabled']).describe('本租户成员状态：active（正常）或 disabled（已停用）'),
+  "last_login_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).describe('平台账号最后登录时间（从未登录时为 null）'),
+  "allowed_actions": zod.array(zod.enum(['edit', 'transfer', 'update_status']).describe('当前调用方在该员工记录所属主部门域允许执行的行级操作枚举。')).describe('当前调用方在该行主部门域可执行的操作集合（edit / transfer / update_status）'),
+  "role_assignments": zod.array(zod.object({
+  "assignment_id": zod.uuid().describe('角色分配记录编号'),
+  "role": zod.object({
+  "role_id": zod.uuid().describe('角色编号'),
+  "name": zod.string().describe('角色名称')
+}).describe('分配的角色'),
+  "department": zod.object({
+  "department_id": zod.uuid().describe('部门编号'),
+  "name": zod.string().describe('部门名称')
+}).describe('角色生效的部门域')
+}).describe('员工单条角色分配及生效部门域明细。')).describe('该员工的全部角色分配明细（含生效部门域）'),
+  "version": zod.int().min(createEmployee201ResponseVersionMin).describe('员工资料乐观锁版本号'),
+  "initial_password": zod.union([zod.string(),zod.null()]).optional().describe('仅新建平台账号时返回一次，不得记录日志或审计')
+}).describe('新建员工成功响应（新建平台账号时一次性返回初始密码，关联已有账号时为 null）。')
+
+export const CreateEmployee401Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const CreateEmployee403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const CreateEmployee422Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const CreateEmployeeDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
  * @summary 查询受限员工详情
  */
 export const GetEmployeeParams = zod.object({
@@ -169,6 +257,104 @@ export const GetEmployeeDefaultResponse = zod.object({
 })
 
 /**
+ * @summary 编辑受限员工资料
+ */
+export const UpdateEmployeeParams = zod.object({
+  "employee_id": zod.uuid()
+})
+
+export const updateEmployeeBodyVersionMin = 1;
+
+
+
+export const UpdateEmployeeBody = zod.object({
+  "employee_no": zod.string().describe('工号（1–32 位字母、数字、_、-，本租户内唯一）'),
+  "display_name": zod.string().describe('员工姓名（去除首尾空白后 1–128 个字符）'),
+  "phone": zod.union([zod.string(),zod.null()]).optional().describe('11 位大陆手机号（不传表示不修改；提供即视为修改，须具备该行明文手机号权限，传 null 表示清空）'),
+  "part_time_department_ids": zod.array(zod.uuid()).describe('兼职部门编号列表（全量覆盖，不得重复且不得与主部门相同）'),
+  "position": zod.union([zod.string(),zod.null()]).optional().describe('岗位（传 null 表示清空；不传保持不变；非空时去除首尾空白后 1–64 个字符）'),
+  "version": zod.int().min(updateEmployeeBodyVersionMin).describe('当前员工资料乐观锁版本号（不匹配时返回 OBJECT_VERSION_CONFLICT）')
+}).describe('编辑员工资料请求体。')
+
+export const updateEmployee200ResponseVersionMin = 1;
+
+
+
+export const UpdateEmployee200Response = zod.object({
+  "employee_id": zod.uuid().describe('员工编号（主键）'),
+  "employee_no": zod.string().describe('工号'),
+  "display_name": zod.string().describe('姓名'),
+  "username": zod.string().describe('登录账号（用户名）'),
+  "email": zod.string().describe('邮箱'),
+  "phone": zod.union([zod.string(),zod.null()]).describe('手机号（按记录所属主部门域逐行输出明文、138****8001 脱敏或隐藏 null；字段始终存在）'),
+  "phone_level": zod.enum(['plain', 'mask', 'hide']).describe('当前调用方对该行手机号的生效可见级别：plain / mask / hide'),
+  "primary_department": zod.object({
+  "department_id": zod.uuid().describe('部门编号'),
+  "name": zod.string().describe('部门名称')
+}).describe('主部门'),
+  "part_time_departments": zod.array(zod.object({
+  "department_id": zod.uuid().describe('部门编号'),
+  "name": zod.string().describe('部门名称')
+}).describe('员工归属或兼职部门摘要。')).describe('兼职部门列表'),
+  "position": zod.union([zod.string(),zod.null()]).describe('岗位（未填写时为 null）'),
+  "roles": zod.array(zod.object({
+  "role_id": zod.uuid().describe('角色编号'),
+  "name": zod.string().describe('角色名称')
+}).describe('员工已分配角色摘要。')).describe('已分配的去重角色列表（按角色名称升序）'),
+  "member_status": zod.enum(['active', 'disabled']).describe('本租户成员状态：active（正常）或 disabled（已停用）'),
+  "last_login_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).describe('平台账号最后登录时间（从未登录时为 null）'),
+  "allowed_actions": zod.array(zod.enum(['edit', 'transfer', 'update_status']).describe('当前调用方在该员工记录所属主部门域允许执行的行级操作枚举。')).describe('当前调用方在该行主部门域可执行的操作集合（edit / transfer / update_status）'),
+  "role_assignments": zod.array(zod.object({
+  "assignment_id": zod.uuid().describe('角色分配记录编号'),
+  "role": zod.object({
+  "role_id": zod.uuid().describe('角色编号'),
+  "name": zod.string().describe('角色名称')
+}).describe('分配的角色'),
+  "department": zod.object({
+  "department_id": zod.uuid().describe('部门编号'),
+  "name": zod.string().describe('部门名称')
+}).describe('角色生效的部门域')
+}).describe('员工单条角色分配及生效部门域明细。')).describe('该员工的全部角色分配明细（含生效部门域）'),
+  "version": zod.int().min(updateEmployee200ResponseVersionMin).describe('员工资料乐观锁版本号')
+}).describe('受限员工详情响应（在列表行字段基础上附带角色分配明细与乐观锁版本号）。')
+
+export const UpdateEmployee401Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const UpdateEmployee403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const UpdateEmployee404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const UpdateEmployee409Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const UpdateEmployee422Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const UpdateEmployeeDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
  * @summary 查询员工筛选下拉选项
  */
 export const ListEmployeeFilterOptions200Response = zod.object({
@@ -197,6 +383,283 @@ export const ListEmployeeFilterOptions403Response = zod.object({
 })
 
 export const ListEmployeeFilterOptionsDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 预览员工跨部门调岗影响
+ */
+export const PreviewEmployeeTransferParams = zod.object({
+  "employee_id": zod.uuid()
+})
+
+export const PreviewEmployeeTransferBody = zod.object({
+  "to_department_id": zod.uuid().describe('拟调入的目标主部门编号')
+}).describe('跨部门调岗影响预览请求体。')
+
+export const PreviewEmployeeTransfer200Response = zod.object({
+  "roles_to_revoke": zod.array(zod.object({
+  "assignment_id": zod.uuid().describe('角色分配记录编号'),
+  "role": zod.object({
+  "role_id": zod.uuid().describe('角色编号'),
+  "name": zod.string().describe('角色名称')
+}).describe('分配的角色'),
+  "department": zod.object({
+  "department_id": zod.uuid().describe('部门编号'),
+  "name": zod.string().describe('部门名称')
+}).describe('角色生效的部门域')
+}).describe('员工单条角色分配及生效部门域明细。')).describe('该员工在当前原主部门域上的角色分配列表（勾选回收时将同事务删除）'),
+  "revoke_by_default": zod.boolean().describe('系统配置 users.transfer_revoke_old_roles 的默认开关值')
+}).describe('跨部门调岗影响预览响应（原主部门域角色分配列表与默认回收配置）。')
+
+export const PreviewEmployeeTransfer401Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const PreviewEmployeeTransfer403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const PreviewEmployeeTransfer404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const PreviewEmployeeTransfer422Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const PreviewEmployeeTransferDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 执行员工跨部门调岗
+ */
+export const TransferEmployeeParams = zod.object({
+  "employee_id": zod.uuid()
+})
+
+export const transferEmployeeBodyVersionMin = 1;
+
+
+
+export const TransferEmployeeBody = zod.object({
+  "to_department_id": zod.uuid().describe('调入的目标主部门编号'),
+  "revoke_old_roles": zod.boolean().describe('是否同事务回收该员工在原主部门域上的全部角色分配'),
+  "version": zod.int().min(transferEmployeeBodyVersionMin).describe('当前员工资料乐观锁版本号（不匹配时返回 OBJECT_VERSION_CONFLICT）')
+}).describe('执行跨部门调岗请求体。')
+
+export const transferEmployee200ResponseVersionMin = 1;
+
+
+
+export const TransferEmployee200Response = zod.object({
+  "employee_id": zod.uuid().describe('员工编号（主键）'),
+  "employee_no": zod.string().describe('工号'),
+  "display_name": zod.string().describe('姓名'),
+  "username": zod.string().describe('登录账号（用户名）'),
+  "email": zod.string().describe('邮箱'),
+  "phone": zod.union([zod.string(),zod.null()]).describe('手机号（按记录所属主部门域逐行输出明文、138****8001 脱敏或隐藏 null；字段始终存在）'),
+  "phone_level": zod.enum(['plain', 'mask', 'hide']).describe('当前调用方对该行手机号的生效可见级别：plain / mask / hide'),
+  "primary_department": zod.object({
+  "department_id": zod.uuid().describe('部门编号'),
+  "name": zod.string().describe('部门名称')
+}).describe('主部门'),
+  "part_time_departments": zod.array(zod.object({
+  "department_id": zod.uuid().describe('部门编号'),
+  "name": zod.string().describe('部门名称')
+}).describe('员工归属或兼职部门摘要。')).describe('兼职部门列表'),
+  "position": zod.union([zod.string(),zod.null()]).describe('岗位（未填写时为 null）'),
+  "roles": zod.array(zod.object({
+  "role_id": zod.uuid().describe('角色编号'),
+  "name": zod.string().describe('角色名称')
+}).describe('员工已分配角色摘要。')).describe('已分配的去重角色列表（按角色名称升序）'),
+  "member_status": zod.enum(['active', 'disabled']).describe('本租户成员状态：active（正常）或 disabled（已停用）'),
+  "last_login_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).describe('平台账号最后登录时间（从未登录时为 null）'),
+  "allowed_actions": zod.array(zod.enum(['edit', 'transfer', 'update_status']).describe('当前调用方在该员工记录所属主部门域允许执行的行级操作枚举。')).describe('当前调用方在该行主部门域可执行的操作集合（edit / transfer / update_status）'),
+  "role_assignments": zod.array(zod.object({
+  "assignment_id": zod.uuid().describe('角色分配记录编号'),
+  "role": zod.object({
+  "role_id": zod.uuid().describe('角色编号'),
+  "name": zod.string().describe('角色名称')
+}).describe('分配的角色'),
+  "department": zod.object({
+  "department_id": zod.uuid().describe('部门编号'),
+  "name": zod.string().describe('部门名称')
+}).describe('角色生效的部门域')
+}).describe('员工单条角色分配及生效部门域明细。')).describe('该员工的全部角色分配明细（含生效部门域）'),
+  "version": zod.int().min(transferEmployee200ResponseVersionMin).describe('员工资料乐观锁版本号')
+}).describe('受限员工详情响应（在列表行字段基础上附带角色分配明细与乐观锁版本号）。')
+
+export const TransferEmployee401Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const TransferEmployee403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const TransferEmployee404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const TransferEmployee409Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const TransferEmployee422Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const TransferEmployeeDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 停用员工在本租户的成员关系
+ */
+export const DisableEmployeeParams = zod.object({
+  "employee_id": zod.uuid()
+})
+
+export const DisableEmployee200Response = zod.object({
+  "employee_id": zod.uuid().describe('员工编号（主键）'),
+  "employee_no": zod.string().describe('工号'),
+  "display_name": zod.string().describe('姓名'),
+  "username": zod.string().describe('登录账号（用户名）'),
+  "email": zod.string().describe('邮箱'),
+  "phone": zod.union([zod.string(),zod.null()]).describe('手机号（按记录所属主部门域逐行输出明文、138****8001 脱敏或隐藏 null；字段始终存在）'),
+  "phone_level": zod.enum(['plain', 'mask', 'hide']).describe('当前调用方对该行手机号的生效可见级别：plain / mask / hide'),
+  "primary_department": zod.object({
+  "department_id": zod.uuid().describe('部门编号'),
+  "name": zod.string().describe('部门名称')
+}).describe('主部门'),
+  "part_time_departments": zod.array(zod.object({
+  "department_id": zod.uuid().describe('部门编号'),
+  "name": zod.string().describe('部门名称')
+}).describe('员工归属或兼职部门摘要。')).describe('兼职部门列表'),
+  "position": zod.union([zod.string(),zod.null()]).describe('岗位（未填写时为 null）'),
+  "roles": zod.array(zod.object({
+  "role_id": zod.uuid().describe('角色编号'),
+  "name": zod.string().describe('角色名称')
+}).describe('员工已分配角色摘要。')).describe('已分配的去重角色列表（按角色名称升序）'),
+  "member_status": zod.enum(['active', 'disabled']).describe('本租户成员状态：active（正常）或 disabled（已停用）'),
+  "last_login_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).describe('平台账号最后登录时间（从未登录时为 null）'),
+  "allowed_actions": zod.array(zod.enum(['edit', 'transfer', 'update_status']).describe('当前调用方在该员工记录所属主部门域允许执行的行级操作枚举。')).describe('当前调用方在该行主部门域可执行的操作集合（edit / transfer / update_status）')
+}).describe('受限员工列表单行响应（显式白名单投影，phone 字段必填可空且始终返回）。')
+
+export const DisableEmployee401Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const DisableEmployee403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const DisableEmployee404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const DisableEmployee409Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const DisableEmployee422Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const DisableEmployeeDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 启用员工在本租户的成员关系
+ */
+export const EnableEmployeeParams = zod.object({
+  "employee_id": zod.uuid()
+})
+
+export const EnableEmployee200Response = zod.object({
+  "employee_id": zod.uuid().describe('员工编号（主键）'),
+  "employee_no": zod.string().describe('工号'),
+  "display_name": zod.string().describe('姓名'),
+  "username": zod.string().describe('登录账号（用户名）'),
+  "email": zod.string().describe('邮箱'),
+  "phone": zod.union([zod.string(),zod.null()]).describe('手机号（按记录所属主部门域逐行输出明文、138****8001 脱敏或隐藏 null；字段始终存在）'),
+  "phone_level": zod.enum(['plain', 'mask', 'hide']).describe('当前调用方对该行手机号的生效可见级别：plain / mask / hide'),
+  "primary_department": zod.object({
+  "department_id": zod.uuid().describe('部门编号'),
+  "name": zod.string().describe('部门名称')
+}).describe('主部门'),
+  "part_time_departments": zod.array(zod.object({
+  "department_id": zod.uuid().describe('部门编号'),
+  "name": zod.string().describe('部门名称')
+}).describe('员工归属或兼职部门摘要。')).describe('兼职部门列表'),
+  "position": zod.union([zod.string(),zod.null()]).describe('岗位（未填写时为 null）'),
+  "roles": zod.array(zod.object({
+  "role_id": zod.uuid().describe('角色编号'),
+  "name": zod.string().describe('角色名称')
+}).describe('员工已分配角色摘要。')).describe('已分配的去重角色列表（按角色名称升序）'),
+  "member_status": zod.enum(['active', 'disabled']).describe('本租户成员状态：active（正常）或 disabled（已停用）'),
+  "last_login_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).describe('平台账号最后登录时间（从未登录时为 null）'),
+  "allowed_actions": zod.array(zod.enum(['edit', 'transfer', 'update_status']).describe('当前调用方在该员工记录所属主部门域允许执行的行级操作枚举。')).describe('当前调用方在该行主部门域可执行的操作集合（edit / transfer / update_status）')
+}).describe('受限员工列表单行响应（显式白名单投影，phone 字段必填可空且始终返回）。')
+
+export const EnableEmployee401Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const EnableEmployee403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const EnableEmployee404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const EnableEmployeeDefaultResponse = zod.object({
   "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'PERMISSION_DENIED', 'PLAN_LIMIT_EXCEEDED', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'TENANT_STATE_CONFLICT', 'VALIDATION_FAILED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
   "message": zod.string().describe('中文提示，可直接展示给用户'),
   "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')

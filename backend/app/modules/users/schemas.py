@@ -2,10 +2,10 @@
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Final
+from typing import Annotated, Final, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from app.auth.field_policy import FieldPolicyLevel
 from app.db.platform.tenants import TenantMembershipStatus
@@ -157,9 +157,120 @@ class EmployeeFilterOptionsResponse(BaseModel):
     )
 
 
+class ExistingEmployeeAccountInput(BaseModel):
+    """新建员工时关联已有平台账号入参。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["existing"] = Field(description="关联已有平台账号模式")
+    login: str = Field(description="已有平台账号的精确用户名或邮箱（不区分大小写，禁止模糊匹配）")
+
+
+class NewEmployeeAccountInput(BaseModel):
+    """新建员工时同步创建平台账号入参。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["new"] = Field(description="新建平台账号模式")
+    username: str = Field(description="平台账号用户名（3–32 位字母、数字、_、.、-）")
+    display_name: str = Field(description="平台账号姓名（去除首尾空白后 1–100 个字符）")
+    email: str = Field(description="平台账号邮箱")
+
+
+type EmployeeAccountInput = Annotated[
+    ExistingEmployeeAccountInput | NewEmployeeAccountInput,
+    Field(discriminator="mode"),
+]
+
+
+class CreateEmployeeRequest(BaseModel):
+    """新建租户正式成员员工请求体。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account: EmployeeAccountInput = Field(description="平台账号关联或新建配置（existing 或 new 互斥）")
+    employee_no: str = Field(description="工号（1–32 位字母、数字、_、-，本租户内唯一）")
+    display_name: str = Field(description="员工姓名（去除首尾空白后 1–128 个字符）")
+    phone: str | None = Field(default=None, description="11 位大陆手机号（选填，以 1 开头）")
+    primary_department_id: UUID = Field(description="主部门编号（调用方须在该部门域具备新建员工权限）")
+    part_time_department_ids: list[UUID] = Field(
+        default_factory=list,
+        description="兼职部门编号列表（默认空列表，不得重复且不得与主部门相同）",
+    )
+    position: str | None = Field(default=None, description="岗位（选填，去除首尾空白后 1–64 个字符）")
+
+
+class EmployeeCreatedResponse(EmployeeDetail):
+    """新建员工成功响应（新建平台账号时一次性返回初始密码，关联已有账号时为 null）。"""
+
+    initial_password: str | None = Field(
+        default=None,
+        description="仅新建平台账号时返回一次，不得记录日志或审计",
+    )
+
+
+class UpdateEmployeeRequest(BaseModel):
+    """编辑员工资料请求体。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    employee_no: str = Field(description="工号（1–32 位字母、数字、_、-，本租户内唯一）")
+    display_name: str = Field(description="员工姓名（去除首尾空白后 1–128 个字符）")
+    phone: str | None = Field(
+        default=None,
+        description="11 位大陆手机号（不传表示不修改；提供即视为修改，须具备该行明文手机号权限，传 null 表示清空）",
+    )
+    part_time_department_ids: list[UUID] = Field(
+        description="兼职部门编号列表（全量覆盖，不得重复且不得与主部门相同）",
+    )
+    position: str | None = Field(
+        default=None,
+        description="岗位（传 null 表示清空；不传保持不变；非空时去除首尾空白后 1–64 个字符）",
+    )
+    version: StrictInt = Field(
+        ge=1,
+        description="当前员工资料乐观锁版本号（不匹配时返回 OBJECT_VERSION_CONFLICT）",
+    )
+
+
+class PreviewEmployeeTransferRequest(BaseModel):
+    """跨部门调岗影响预览请求体。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    to_department_id: UUID = Field(description="拟调入的目标主部门编号")
+
+
+class PreviewEmployeeTransferResponse(BaseModel):
+    """跨部门调岗影响预览响应（原主部门域角色分配列表与默认回收配置）。"""
+
+    roles_to_revoke: list[EmployeeRoleAssignmentItem] = Field(
+        description="该员工在当前原主部门域上的角色分配列表（勾选回收时将同事务删除）",
+    )
+    revoke_by_default: bool = Field(
+        description="系统配置 users.transfer_revoke_old_roles 的默认开关值",
+    )
+
+
+class TransferEmployeeRequest(BaseModel):
+    """执行跨部门调岗请求体。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    to_department_id: UUID = Field(description="调入的目标主部门编号")
+    revoke_old_roles: bool = Field(description="是否同事务回收该员工在原主部门域上的全部角色分配")
+    version: StrictInt = Field(
+        ge=1,
+        description="当前员工资料乐观锁版本号（不匹配时返回 OBJECT_VERSION_CONFLICT）",
+    )
+
+
 __all__ = [
     "DEFAULT_EMPLOYEE_PAGE_SIZE",
+    "CreateEmployeeRequest",
+    "EmployeeAccountInput",
     "EmployeeAllowedAction",
+    "EmployeeCreatedResponse",
     "EmployeeDepartmentSummary",
     "EmployeeDetail",
     "EmployeeFilterOptionsResponse",
@@ -168,7 +279,13 @@ __all__ = [
     "EmployeeRoleAssignmentItem",
     "EmployeeRoleSummary",
     "EmployeeSortField",
+    "ExistingEmployeeAccountInput",
     "FilterDepartmentNode",
     "ListEmployeesQuery",
+    "NewEmployeeAccountInput",
+    "PreviewEmployeeTransferRequest",
+    "PreviewEmployeeTransferResponse",
     "TenantMembershipStatus",
+    "TransferEmployeeRequest",
+    "UpdateEmployeeRequest",
 ]
