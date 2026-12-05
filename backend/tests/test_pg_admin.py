@@ -2,18 +2,24 @@
 
 import ast
 import asyncio
+import sys
 import threading
+import time
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
 from pathlib import Path
+from urllib.parse import quote
 from uuid import uuid4
 
 import psycopg
 import pytest
 from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
-from scripts import _pg_admin
+from scripts import _pg_admin, check_migrations
 from scripts._pg_admin import to_psycopg_dsn
 from tests.conftest import temporary_platform_database
 from tests.support.pg import (
@@ -88,6 +94,41 @@ def test_pg_admin_quotes_funny_identifiers_and_is_idempotent_on_missing_db(platf
             drop_database_force(conn, funny_db)
 
 
+def test_to_psycopg_dsn_preserves_spaces_in_options_and_special_passwords_without_plus_corruption(
+    platform_admin_url: str,
+) -> None:
+    """回归反例（R1-B2）：携带 ?options=-c%20statement_timeout%3D5000 的管理连接不被编码为 +，真实 PG 18 正常生效。"""
+    raw_special = (
+        "postgresql+psycopg://u:"
+        f"{quote("p+ space'\\end", safe='')}"
+        "@127.0.0.1:5432/postgres?options=-c%20statement_timeout%3D5000"
+    )
+    parsed_conninfo = conninfo_to_dict(to_psycopg_dsn(raw_special))
+    assert parsed_conninfo["password"] == "p+ space'\\end"
+    assert parsed_conninfo["options"] == "-c statement_timeout=5000"
+
+    sep = "&" if "?" in platform_admin_url else "?"
+    options_admin_url = f"{platform_admin_url}{sep}options=-c%20statement_timeout%3D5000"
+    validated_url = check_migrations.validate_admin_url(options_admin_url)
+    options_dsn = to_psycopg_dsn(validated_url)
+    probe_db = f"test_pg_opt_{uuid4().hex[:8]}"
+
+    with psycopg.connect(options_dsn, autocommit=True) as conn:
+        timeout_row = conn.execute("SHOW statement_timeout").fetchone()
+        assert timeout_row is not None
+        assert str(timeout_row[0]) in {"5s", "5000ms"}
+
+        try:
+            with conn.cursor() as cur:
+                cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(probe_db)))
+            set_database_comment(options_admin_url, probe_db, "options-ok")
+            assert lookup_database_comment(options_admin_url, probe_db) == "options-ok"
+            drop_database_force(options_admin_url, probe_db)
+            assert lookup_database_and_comment(options_admin_url, probe_db) == (False, None)
+        finally:
+            drop_database_force(conn, probe_db)
+
+
 def test_temporary_tenant_database_supports_marked_migrated_and_unmarked_raw_modes(
     platform_admin_url: str,
 ) -> None:
@@ -119,83 +160,145 @@ def test_temporary_tenant_database_supports_marked_migrated_and_unmarked_raw_mod
     assert lookup_database_and_comment(platform_admin_url, raw_db) == (False, None)
 
 
-def test_lock_waiter_barriers_detect_transitive_chains_advisory_locks_and_dump_on_timeout(
+@contextmanager
+def _blocked_lock_chain(
+    dsn: str,
+    *,
+    hops: int,
+) -> Generator[tuple[int, list[int], list[threading.Thread]]]:
+    """构造 hops 跳行锁阻塞链；无论正常或超时异常退出，均严格从根锁向叶节点依次解锁汇合线程，杜绝死锁。"""
+    conns: list[psycopg.Connection[tuple[object, ...]]] = []
+    threads: list[threading.Thread] = []
+    try:
+        for _ in range(hops + 1):
+            opened = psycopg.connect(dsn, autocommit=False)
+            conns.append(opened)
+
+        pids: list[int] = []
+        for conn in conns:
+            row = conn.execute("SELECT pg_backend_pid()").fetchone()
+            assert row is not None
+            pids.append(int(str(row[0])))
+
+        # 第 k 个连接（k = 0..hops-1）持有行 k+1 的排他行锁
+        for idx in range(hops):
+            conns[idx].execute("SELECT val FROM _lock_probe WHERE id = %s FOR UPDATE", (idx + 1,))
+
+        # 第 k 个连接（k = 1..hops）在后台线程更新行 k，形成 conns[0] <- conns[1] <- ... <- conns[hops]
+        for idx in range(1, hops + 1):
+            waiter_conn = conns[idx]
+            locked_row_id = idx
+
+            def _wait_on_upstream(
+                c: psycopg.Connection[tuple[object, ...]] = waiter_conn,
+                rid: int = locked_row_id,
+            ) -> None:
+                with suppress(psycopg.Error):
+                    c.execute("UPDATE _lock_probe SET val = val + 1 WHERE id = %s", (rid,))
+
+            t = threading.Thread(target=_wait_on_upstream, daemon=True)
+            threads.append(t)
+            t.start()
+
+        yield pids[0], pids[1:], threads
+    finally:
+        active_exc = sys.exc_info()[0]
+        # 严格按根 -> 中间 -> 叶的拓扑顺序关闭连接：前驱关闭释放行锁后，当前跳线程立即返回再安全关闭其连接
+        for idx, conn in enumerate(conns):
+            if idx > 0 and idx - 1 < len(threads):
+                threads[idx - 1].join(timeout=5.0)
+                if threads[idx - 1].is_alive():
+                    with suppress(psycopg.Error):
+                        conn.cancel_safe()
+                    threads[idx - 1].join(timeout=2.0)
+            with suppress(psycopg.Error):
+                conn.close()
+        for t in threads:
+            t.join(timeout=2.0)
+        if active_exc is None:
+            hung = [t for t in threads if t.is_alive()]
+            assert not hung, f"锁链清理后仍存在未退出线程：{hung}"
+
+
+def test_lock_waiter_barriers_detect_deep_18_hop_chains_advisory_locks_and_clean_timeout_teardown(
     platform_admin_url: str,
 ) -> None:
-    """验证同步/异步 pg_blocking_pids 递归锁屏障、咨询锁计数及超时完整快照输出（INV-9）。"""
+    """验证（INV-9 & R1-B3）：
+    1. 18 跳（>= 17 跳）传递锁链经按 PID 去重的递归遍历完整返回全部 18 个阻塞会话；
+    2. 2 跳锁链真实阻塞时触发超时，在 < 2s 内抛 TimeoutError（附带快照）且根锁优先释放零悬挂线程；
+    3. 64 位咨询锁计数轮询与超时快照正常。
+    """
+    max_hops = 18
     with temporary_platform_database(platform_admin_url) as (db_name, db_url):
         eng = create_engine(db_url, poolclass=NullPool)
         dsn = to_psycopg_dsn(db_url)
         try:
             with eng.begin() as setup_conn:
                 setup_conn.execute(text("CREATE TABLE _lock_probe (id INT PRIMARY KEY, val INT NOT NULL)"))
-                setup_conn.execute(text("INSERT INTO _lock_probe (id, val) VALUES (1, 10), (2, 20)"))
+                for row_id in range(1, max_hops + 1):
+                    setup_conn.execute(
+                        text("INSERT INTO _lock_probe (id, val) VALUES (:id, :val)"),
+                        {"id": row_id, "val": row_id * 10},
+                    )
 
-            # 构造传递锁链：conn_blocker 锁住 id=1；conn_mid 持有 id=2 并等待 id=1；conn_leaf 等待 id=2
-            with (
-                psycopg.connect(dsn, autocommit=False) as conn_blocker,
-                psycopg.connect(dsn, autocommit=False) as conn_mid,
-                psycopg.connect(dsn, autocommit=False) as conn_leaf,
-            ):
-                blocker_row = conn_blocker.execute("SELECT pg_backend_pid()").fetchone()
-                mid_row = conn_mid.execute("SELECT pg_backend_pid()").fetchone()
-                leaf_row = conn_leaf.execute("SELECT pg_backend_pid()").fetchone()
-                assert blocker_row is not None
-                assert mid_row is not None
-                assert leaf_row is not None
-                blocker_pid = int(str(blocker_row[0]))
-                mid_pid = int(str(mid_row[0]))
-                leaf_pid = int(str(leaf_row[0]))
-
-                conn_blocker.execute("SELECT val FROM _lock_probe WHERE id = 1 FOR UPDATE")
-                conn_mid.execute("SELECT val FROM _lock_probe WHERE id = 2 FOR UPDATE")
-
-                t_mid = threading.Thread(
-                    target=lambda: conn_mid.execute("UPDATE _lock_probe SET val = 11 WHERE id = 1"),
-                    daemon=True,
-                )
-                t_mid.start()
-                direct_waiters = wait_for_lock_waiters(
+            # 1. 18 跳深度传递锁链（验证无 16 层截断且按 PID 精确去重）
+            with _blocked_lock_chain(dsn, hops=max_hops) as (blocker_pid_18, waiter_pids_18, threads_18):
+                sync_observed = wait_for_lock_waiters(
                     platform_admin_url,
-                    blocker_pid=blocker_pid,
-                    expected_count=1,
+                    blocker_pid=blocker_pid_18,
+                    expected_count=max_hops,
                     db_name=db_name,
                 )
-                assert direct_waiters == [mid_pid]
-
-                t_leaf = threading.Thread(
-                    target=lambda: conn_leaf.execute("UPDATE _lock_probe SET val = 22 WHERE id = 2"),
-                    daemon=True,
-                )
-                t_leaf.start()
-
-                all_waiters = asyncio.run(
+                async_observed = asyncio.run(
                     async_wait_for_lock_waiters(
                         platform_admin_url,
-                        blocker_pid=blocker_pid,
+                        blocker_pid=blocker_pid_18,
+                        expected_count=max_hops,
+                        db_name=db_name,
+                    )
+                )
+                assert len(sync_observed) == max_hops
+                assert set(sync_observed) == set(waiter_pids_18)
+                assert set(async_observed) == set(waiter_pids_18)
+            assert not any(t.is_alive() for t in threads_18)
+
+            # 2. 负向超时与无死锁清理：2 跳锁链阻塞下 expected_count=99 超时须在 < 2s 内抛 TimeoutError 并零残留收尾
+            captured_threads: list[threading.Thread] = []
+
+            def _run_timeout_while_chain_blocked() -> None:
+                nonlocal captured_threads
+                with _blocked_lock_chain(dsn, hops=2) as (blocker_pid_2, waiter_pids_2, threads_2):
+                    captured_threads = threads_2
+                    observed_2 = wait_for_lock_waiters(
+                        platform_admin_url,
+                        blocker_pid=blocker_pid_2,
                         expected_count=2,
                         db_name=db_name,
                     )
-                )
-                assert set(all_waiters) == {mid_pid, leaf_pid}
-
-                # 超时分支必须包含中文说明以及 pg_stat_activity 与 pg_locks 完整快照
-                with pytest.raises(AssertionError, match=r"pg_stat_activity 快照[\s\S]*pg_locks 快照"):
-                    wait_for_lock_waiters(
-                        platform_admin_url,
-                        blocker_pid=blocker_pid,
-                        expected_count=3,
-                        db_name=db_name,
-                        timeout_seconds=0.05,
+                    assert set(observed_2) == set(waiter_pids_2)
+                    asyncio.run(
+                        async_wait_for_lock_waiters(
+                            platform_admin_url,
+                            blocker_pid=blocker_pid_2,
+                            expected_count=99,
+                            db_name=db_name,
+                            timeout_seconds=0.15,
+                        )
                     )
 
-                conn_blocker.rollback()
-                conn_mid.rollback()
-                conn_leaf.rollback()
-                t_mid.join(timeout=5.0)
-                t_leaf.join(timeout=5.0)
+            t0 = time.monotonic()
+            with pytest.raises(TimeoutError, match=r"pg_stat_activity 快照[\s\S]*pg_locks 快照"):
+                _run_timeout_while_chain_blocked()
+            elapsed_timeout = time.monotonic() - t0
+            assert elapsed_timeout < 2.0, f"锁链超时及异常栈展开耗时过长（疑似清理阻塞）：{elapsed_timeout:.3f}s"
+            assert len(captured_threads) == 2
+            assert not any(t.is_alive() for t in captured_threads)
 
-            # 验证 64 位咨询锁计数轮询与超时快照
+            # 确认锁已彻底释放（NOWAIT 立即可获锁）
+            with psycopg.connect(dsn, autocommit=True) as verify_conn:
+                verify_conn.execute("SELECT id FROM _lock_probe WHERE id IN (1, 2) FOR UPDATE NOWAIT")
+
+            # 3. 验证 64 位咨询锁计数轮询与超时快照
             adv_key = -0x1234_5678_9ABC_DEF0
             with psycopg.connect(dsn, autocommit=True) as adv_holder:
                 adv_holder.execute("SELECT pg_advisory_lock(%s)", (adv_key,))
@@ -210,7 +313,7 @@ def test_lock_waiter_barriers_detect_transitive_chains_advisory_locks_and_dump_o
                         )
                         == 1
                     )
-                    with pytest.raises(AssertionError, match=r"等待咨询锁计数超时[\s\S]*pg_locks 快照"):
+                    with pytest.raises(TimeoutError, match=r"等待咨询锁计数超时[\s\S]*pg_locks 快照"):
                         wait_advisory_lock_count(
                             platform_admin_url,
                             lock_key=adv_key,

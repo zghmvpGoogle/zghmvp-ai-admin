@@ -23,23 +23,27 @@ type _AdminTarget = str | URL | _PgConn
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
 _ALEMBIC_INI = _BACKEND_DIR / "alembic.ini"
 
+
+class LockWaitTimeoutError(TimeoutError, AssertionError):
+    """等待数据库锁阻塞或咨询锁计数超时异常（兼具 TimeoutError 与 AssertionError 语义）。"""
+
+
 _RECURSIVE_LOCK_WAITERS_SQL = """
-WITH RECURSIVE blocked(pid, depth) AS (
-    SELECT a.pid, 1
+WITH RECURSIVE blocked(pid) AS (
+    SELECT a.pid
     FROM pg_catalog.pg_stat_activity AS a
     WHERE a.pid <> %(blocker_pid)s
       AND (%(db_name)s::text IS NULL OR a.datname = %(db_name)s)
       AND %(blocker_pid)s = ANY(pg_catalog.pg_blocking_pids(a.pid))
     UNION
-    SELECT a.pid, b.depth + 1
+    SELECT a.pid
     FROM pg_catalog.pg_stat_activity AS a
     JOIN blocked AS b
       ON b.pid = ANY(pg_catalog.pg_blocking_pids(a.pid))
     WHERE a.pid <> %(blocker_pid)s
       AND (%(db_name)s::text IS NULL OR a.datname = %(db_name)s)
-      AND b.depth < 16
 )
-SELECT DISTINCT pid FROM blocked ORDER BY pid
+SELECT pid FROM blocked ORDER BY pid
 """
 
 _PG_ACTIVITY_DUMP_SQL = """
@@ -223,7 +227,7 @@ def wait_for_lock_waiters(
                 return last_waiters
             if time.monotonic() >= deadline:
                 dump = _dump_lock_diagnostics_sync(conn, db_name=db_name, focal_pid=blocker_pid)
-                raise AssertionError(
+                raise LockWaitTimeoutError(
                     f"等待锁阻塞会话超时（blocker_pid={blocker_pid}, db_name={db_name!r}, "
                     f"预期至少 {expected_count} 个，最后观测到 {last_waiters}）：\n{dump}"
                 )
@@ -256,7 +260,7 @@ async def async_wait_for_lock_waiters(
                 return last_waiters
             if time.monotonic() >= deadline:
                 dump = await _dump_lock_diagnostics_async(conn, db_name=db_name, focal_pid=blocker_pid)
-                raise AssertionError(
+                raise LockWaitTimeoutError(
                     f"等待锁阻塞会话超时（blocker_pid={blocker_pid}, db_name={db_name!r}, "
                     f"预期至少 {expected_count} 个，最后观测到 {last_waiters}）：\n{dump}"
                 )
@@ -298,7 +302,7 @@ def wait_advisory_lock_count(
                 return last_count
             if time.monotonic() >= deadline:
                 dump = _dump_lock_diagnostics_sync(conn, db_name=db_name, focal_pid=None)
-                raise AssertionError(
+                raise LockWaitTimeoutError(
                     f"等待咨询锁计数超时（lock_key={lock_key}, db_name={db_name!r}, granted={granted!r}, "
                     f"预期 {expected_count}，最后观测到 {last_count}）：\n{dump}"
                 )

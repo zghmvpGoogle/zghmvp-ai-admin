@@ -763,6 +763,13 @@ def _install_complexity_probes(monkeypatch: pytest.MonkeyPatch) -> _ComplexityCo
     return counters
 
 
+def _ancestors_plus_self_sum(closure: DepartmentClosure) -> int:
+    return sum(
+        sum(1 for anc in closure.department_ids if dept_id in closure.subtree(anc))
+        for dept_id in closure.department_ids
+    )
+
+
 def _assert_linear_p_rules_bound(
     *,
     total_p_rules: int,
@@ -770,13 +777,21 @@ def _assert_linear_p_rules_bound(
     perms_per_role: int = 14,
 ) -> None:
     n_depts = len(closure.department_ids)
-    ancestors_plus_self_sum = sum(
-        sum(1 for anc in closure.department_ids if dept_id in closure.subtree(anc))
-        for dept_id in closure.department_ids
+    upper_bound = perms_per_role * _ancestors_plus_self_sum(closure) + 2 * n_depts
+    assert 1 <= total_p_rules <= upper_bound, (
+        f"逐域切片加载 p_rules 总行数超出线性复杂度区间：actual={total_p_rules}, bound=[1, {upper_bound}] (N={n_depts})"
     )
-    upper_bound = perms_per_role * ancestors_plus_self_sum + 2 * n_depts
-    assert total_p_rules <= upper_bound, (
-        f"逐域切片加载 p_rules 总行数超出线性复杂度上界：actual={total_p_rules} > bound={upper_bound} (N={n_depts})"
+
+
+def _assert_linear_g_rules_bound(
+    *,
+    total_g_rules: int,
+    closure: DepartmentClosure,
+) -> None:
+    n_depts = len(closure.department_ids)
+    upper_bound = _ancestors_plus_self_sum(closure) + n_depts
+    assert 1 <= total_g_rules <= upper_bound, (
+        f"逐域切片加载 g_rules 总行数超出线性复杂度区间：actual={total_g_rules}, bound=[1, {upper_bound}] (N={n_depts})"
     )
 
 
@@ -810,8 +825,8 @@ def test_large_tenant_performance_linear_under_budget(monkeypatch: pytest.Monkey
         assert grants_star.authorize_record("mod:res:act_0", domain_id="d1", owner_employee_id="x") is False
         assert grants_star.authorize_record("mod:res:act_0", domain_id="d0", owner_employee_id="x") is True
         assert grants_star.authorize_record("mod:res:act_1", domain_id="d1", owner_employee_id="x") is True
-        assert counters.slice_calls <= 3, f"{star_n} 部门共享签名未命中缓存：slice_calls={counters.slice_calls}"
-        assert counters.total_policy_rows <= 2 * star_n + 64
+        assert 1 <= counters.slice_calls <= 3, f"{star_n} 部门共享签名未命中缓存：slice_calls={counters.slice_calls}"
+        assert 1 <= counters.total_policy_rows <= 2 * star_n + 64
 
     for dept_count in (10, 20, 50, 100):
         parent_map: dict[str, str | None] = {"d0": None}
@@ -834,8 +849,8 @@ def test_large_tenant_performance_linear_under_budget(monkeypatch: pytest.Monkey
         )
         elapsed_a = time.perf_counter() - t0
         assert elapsed_a < 10.0, f"{dept_count} 部门场景 A 疑似挂起：{elapsed_a:.3f}s"
-        assert counters.slice_calls <= 3
-        assert counters.total_policy_rows <= 2 * dept_count + 64
+        assert 1 <= counters.slice_calls <= 3
+        assert 1 <= counters.total_policy_rows <= 2 * dept_count + 64
         assert grants_a.authorize_record("mod:res:act_0", domain_id="d1", owner_employee_id="x") is False
         assert grants_a.authorize_record("mod:res:act_0", domain_id="d0", owner_employee_id="x") is True
         assert grants_a.authorize_record("mod:res:act_1", domain_id="d1", owner_employee_id="x") is True
@@ -858,8 +873,9 @@ def test_large_tenant_performance_linear_under_budget(monkeypatch: pytest.Monkey
         elapsed_b = time.perf_counter() - t1
         assert elapsed_b < 10.0, f"{dept_count} 部门全异签名疑似挂起：{elapsed_b:.3f}s"
         assert counters.slice_calls == dept_count + 1
-        assert counters.enforce_calls <= 14 * (dept_count + 1)
+        assert 1 <= counters.enforce_calls <= 14 * (dept_count + 1)
         _assert_linear_p_rules_bound(total_p_rules=counters.total_p_rules, closure=closure, perms_per_role=14)
+        _assert_linear_g_rules_bound(total_g_rules=counters.total_g_rules, closure=closure)
         for i in range(dept_count):
             dom = f"d{i}"
             # 自身与全部祖先上拒绝的权限码在该域均被拒，其余权限码允许
@@ -871,7 +887,7 @@ def test_large_tenant_performance_linear_under_budget(monkeypatch: pytest.Monkey
 
 
 def test_linear_complexity_formula_rejects_unfiltered_scan(monkeypatch: pytest.MonkeyPatch) -> None:
-    """负向自检（INV-6）：若切片未过滤而加载全部 N=100 部门策略（模拟 O(N²) 退化），线性上界断言必失败。"""
+    """负向自检（INV-6 & R1-B4）：若切片未过滤而加载全租户 N=100 的 p_rules 或 g_rules，对应线性上界断言必失败。"""
     dept_count = 100
     perms_14 = frozenset(f"mod:res:act_{i}" for i in range(14))
     parent_map: dict[str, str | None] = {"d0": None}
@@ -891,10 +907,13 @@ def test_linear_complexity_formula_rejects_unfiltered_scan(monkeypatch: pytest.M
     unfiltered_global_p_rules = tuple(
         (f"role:r{i}", f"dom:d{i}", perm, "allow") for i in range(dept_count) for perm in sorted(perms_14)
     )
+    unfiltered_global_g_rules = tuple(("emp:u", f"role:r{i}", f"dom:d{i}") for i in range(dept_count))
+
     counters = _install_complexity_probes(monkeypatch)
     probed_adapter_init = _ReadOnlyPolicyAdapter.__init__
 
-    def _unfiltered_global_scan_adapter_init(
+    # 1. 仅注入未过滤全租户 p_rules -> p_rules 线性上界确定性失败
+    def _unfiltered_p_scan_adapter_init(
         self: _ReadOnlyPolicyAdapter,
         p_rules: Sequence[tuple[str, str, str, str]],
         g_rules: Sequence[tuple[str, str, str]],
@@ -902,12 +921,29 @@ def test_linear_complexity_formula_rejects_unfiltered_scan(monkeypatch: pytest.M
         bloated_p_rules = tuple({*p_rules, *unfiltered_global_p_rules})
         probed_adapter_init(self, bloated_p_rules, g_rules)
 
-    monkeypatch.setattr(_ReadOnlyPolicyAdapter, "__init__", _unfiltered_global_scan_adapter_init)
-
+    monkeypatch.setattr(_ReadOnlyPolicyAdapter, "__init__", _unfiltered_p_scan_adapter_init)
     _eval("u", closure, distinct_roles, distinct_assigns, distinct_denies, plan_permissions=perms_14)
     assert counters.slice_calls == dept_count + 1
-    with pytest.raises(AssertionError, match="超出线性复杂度上界"):
+    with pytest.raises(AssertionError, match="p_rules 总行数超出线性复杂度区间"):
         _assert_linear_p_rules_bound(total_p_rules=counters.total_p_rules, closure=closure, perms_per_role=14)
+
+    # 2. 仅注入未过滤全租户 g_rules -> g_rules 线性上界确定性失败
+    counters.reset()
+
+    def _unfiltered_g_scan_adapter_init(
+        self: _ReadOnlyPolicyAdapter,
+        p_rules: Sequence[tuple[str, str, str, str]],
+        g_rules: Sequence[tuple[str, str, str]],
+    ) -> None:
+        bloated_g_rules = tuple({*g_rules, *unfiltered_global_g_rules})
+        probed_adapter_init(self, p_rules, bloated_g_rules)
+
+    monkeypatch.setattr(_ReadOnlyPolicyAdapter, "__init__", _unfiltered_g_scan_adapter_init)
+    _eval("u", closure, distinct_roles, distinct_assigns, distinct_denies, plan_permissions=perms_14)
+    assert counters.slice_calls == dept_count + 1
+    _assert_linear_p_rules_bound(total_p_rules=counters.total_p_rules, closure=closure, perms_per_role=14)
+    with pytest.raises(AssertionError, match="g_rules 总行数超出线性复杂度区间"):
+        _assert_linear_g_rules_bound(total_g_rules=counters.total_g_rules, closure=closure)
 
 
 def test_property_random_trees_invariants_and_filter_equivalence() -> None:

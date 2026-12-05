@@ -6,15 +6,29 @@
 
 import psycopg
 from psycopg import sql
+from psycopg.conninfo import make_conninfo
 from sqlalchemy.engine import URL, make_url
 
 type _PgConn = psycopg.Connection[tuple[object, ...]]
 
 
-def to_psycopg_dsn(url: URL | str) -> str:
-    """将 SQLAlchemy 连接地址安全转换为 psycopg 原生连接串。"""
-    parsed = make_url(url) if isinstance(url, str) else url
-    return parsed.set(drivername="postgresql").render_as_string(hide_password=False)
+def to_psycopg_dsn(raw_url: URL | str) -> str:
+    """解析连接串并经 make_conninfo 构造无损 psycopg conninfo，防止查询参数空格被编码为 +。"""
+    parsed = make_url(raw_url) if isinstance(raw_url, str) else raw_url
+    conn_kwargs: dict[str, str | int] = {
+        key: " ".join(val) if isinstance(val, tuple) else val for key, val in parsed.query.items()
+    }
+    if parsed.host is not None:
+        conn_kwargs["host"] = parsed.host
+    if parsed.port is not None:
+        conn_kwargs["port"] = parsed.port
+    if parsed.username is not None:
+        conn_kwargs["user"] = parsed.username
+    if parsed.password is not None:
+        conn_kwargs["password"] = parsed.password
+    if parsed.database:
+        conn_kwargs["dbname"] = parsed.database
+    return make_conninfo("", **conn_kwargs)
 
 
 def lookup_database_and_comment(conn: _PgConn, db_name: str) -> tuple[bool, str | None]:

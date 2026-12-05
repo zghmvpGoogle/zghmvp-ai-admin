@@ -1,6 +1,5 @@
 """后端测试公共夹具：在真实 PostgreSQL 18 上自建临时平台库、迁移到 head、结束时删除。"""
 
-import hashlib
 import os
 import secrets
 import subprocess
@@ -62,11 +61,11 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     require_test_pg_admin_url()
 
 
-def _read_git_common_config_state(cwd: Path) -> tuple[Path, str, str | None] | None:
-    """解析当前工作目录所属 Git 公共目录的 config 路径、SHA-256 与 core.bare；非 Git 目录返回 None。"""
+def _read_git_common_config_state(cwd: Path) -> tuple[Path, tuple[str | None, str | None]] | None:
+    """解析当前工作目录所属 Git 公共目录的 config 路径及核心仓库键快照；真实非 Git 目录返回 None。"""
     git_env = sanitized_git_env(extra={"LC_ALL": "C"})
     probe = subprocess.run(
-        ["git", "rev-parse", "--git-common-dir"],
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
         cwd=cwd,
         env=git_env,
         capture_output=True,
@@ -78,68 +77,90 @@ def _read_git_common_config_state(cwd: Path) -> tuple[Path, str, str | None] | N
         if "not a git repository" in stderr_lower:
             return None
         raise RuntimeError(
-            f"无法通过 git rev-parse --git-common-dir 解析仓库公共目录（cwd={cwd}）："
+            f"无法通过 git rev-parse --path-format=absolute --git-common-dir 解析仓库公共目录（cwd={cwd}）："
             f"{(probe.stderr or probe.stdout).strip()}"
         )
 
     raw_common_dir = probe.stdout.strip()
     if not raw_common_dir:
-        raise RuntimeError(f"git rev-parse --git-common-dir 返回空路径（cwd={cwd}）")
+        raise RuntimeError(f"git rev-parse --path-format=absolute --git-common-dir 返回空路径（cwd={cwd}）")
 
-    common_dir = (cwd / raw_common_dir).resolve()
+    common_dir = Path(raw_common_dir).resolve()
     config_path = common_dir / "config"
     if not config_path.is_file():
         raise RuntimeError(f"Git 公共配置文件不存在：{config_path}")
 
-    return config_path, *_read_git_config_digest_and_bare(config_path, cwd=cwd, git_env=git_env)
+    return config_path, _read_git_config_core_keys(config_path, cwd=cwd, git_env=git_env)
 
 
-def _read_git_config_digest_and_bare(
+def _read_git_config_key(
     config_path: Path,
+    key: str,
     *,
     cwd: Path,
     git_env: dict[str, str],
-) -> tuple[str, str | None]:
-    if not config_path.is_file():
-        raise AssertionError(f"测试会话期间主仓库 Git 配置文件丢失：{config_path}")
-    sha256_hex = hashlib.sha256(config_path.read_bytes()).hexdigest()
-    bare_probe = subprocess.run(
-        ["git", "config", "--file", str(config_path), "--get", "core.bare"],
+    lowercase: bool = False,
+) -> str | None:
+    probe = subprocess.run(
+        ["git", "config", "--file", str(config_path), "--get", key],
         cwd=cwd,
         env=git_env,
         capture_output=True,
         text=True,
         check=False,
     )
-    if bare_probe.returncode not in (0, 1):
-        raise RuntimeError(
-            f"读取 Git 配置 core.bare 失败（{config_path}）：{(bare_probe.stderr or bare_probe.stdout).strip()}"
-        )
-    core_bare = bare_probe.stdout.strip() if bare_probe.returncode == 0 else None
-    return sha256_hex, core_bare
+    if probe.returncode not in (0, 1):
+        raise RuntimeError(f"读取 Git 配置 {key} 失败（{config_path}）：{(probe.stderr or probe.stdout).strip()}")
+    if probe.returncode != 0:
+        return None
+    val = probe.stdout.strip()
+    return val.lower() if lowercase else val
+
+
+def _read_git_config_core_keys(
+    config_path: Path,
+    *,
+    cwd: Path,
+    git_env: dict[str, str],
+) -> tuple[str | None, str | None]:
+    if not config_path.is_file():
+        raise AssertionError(f"测试会话期间主仓库 Git 配置文件丢失：{config_path}")
+    core_bare = _read_git_config_key(config_path, "core.bare", cwd=cwd, git_env=git_env, lowercase=True)
+    core_worktree = _read_git_config_key(config_path, "core.worktree", cwd=cwd, git_env=git_env, lowercase=False)
+    return core_bare, core_worktree
+
+
+def _assert_git_common_config_intact(
+    config_path: Path,
+    *,
+    before_keys: tuple[str | None, str | None],
+    cwd: Path,
+) -> None:
+    before_bare, before_worktree = before_keys
+    after_bare, after_worktree = _read_git_config_core_keys(
+        config_path,
+        cwd=cwd,
+        git_env=sanitized_git_env(extra={"LC_ALL": "C"}),
+    )
+    diag = (
+        "检测到测试会话期间主仓库 Git 核心配置被意外篡改（未自动改写 .git/config，请排查未隔离的 Git 子进程）："
+        f"路径={config_path}，core.bare: {before_bare!r} -> {after_bare!r}，"
+        f"core.worktree: {before_worktree!r} -> {after_worktree!r}"
+    )
+    assert after_bare == before_bare, diag
+    assert after_worktree == before_worktree, diag
 
 
 @pytest.fixture(scope="session", autouse=True)
 def guard_git_common_config_integrity() -> Iterator[None]:
-    """会话级守卫：核验主仓库 <common_dir>/config 的哈希与 core.bare 在测试前后零变更。"""
+    """会话级守卫：核验主仓库 <common_dir>/config 的 core.bare 与 core.worktree 在测试前后零变更。"""
     probe_cwd = Path.cwd().resolve()
     initial = _read_git_common_config_state(probe_cwd)
     yield
     if initial is None:
         return
-    config_path, before_sha256, before_bare = initial
-    after_sha256, after_bare = _read_git_config_digest_and_bare(
-        config_path,
-        cwd=probe_cwd,
-        git_env=sanitized_git_env(extra={"LC_ALL": "C"}),
-    )
-    diag = (
-        "检测到测试会话期间主仓库 Git 配置文件被意外篡改（未自动改写 .git/config，请排查未隔离的 Git 子进程）："
-        f"路径={config_path}，core.bare: {before_bare!r} -> {after_bare!r}，"
-        f"SHA-256: {before_sha256} -> {after_sha256}"
-    )
-    assert after_bare == before_bare, diag
-    assert after_sha256 == before_sha256, diag
+    config_path, before_keys = initial
+    _assert_git_common_config_intact(config_path, before_keys=before_keys, cwd=probe_cwd)
 
 
 @contextmanager

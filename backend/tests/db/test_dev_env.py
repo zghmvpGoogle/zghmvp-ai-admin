@@ -38,7 +38,7 @@ from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, Pla
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.main import create_app
 from scripts._git_env import REPO_LOCAL_GIT_ENV_VARS, sanitized_git_env
-from tests.conftest import _read_git_common_config_state, _read_git_config_digest_and_bare
+from tests.conftest import _assert_git_common_config_intact, _read_git_common_config_state
 from tests.support.pg import (
     drop_database_force,
     set_database_comment,
@@ -2002,19 +2002,51 @@ def test_static_guard_no_hardcoded_secrets_no_fstring_ddl_and_strict_env_whiteli
 
 
 def test_sanitized_git_env_strips_repo_local_and_all_git_vars() -> None:
-    """单测核验 sanitized_git_env 默认剥离全部仓库局部 GIT_*，isolate_all_git_vars 模式彻底隔离全部 GIT_*。"""
+    """核验 sanitized_git_env 剥离硬编码集合、git --local-env-vars 并集及 GIT_CEILING_DIRECTORIES/GIT_CONFIG。"""
+    independent_hardcoded = {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_GRAFT_FILE",
+        "GIT_SHALLOW_FILE",
+        "GIT_PREFIX",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_QUARANTINE_PATH",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_CEILING_DIRECTORIES",
+        "GIT_CONFIG",
+    }
+    git_reported_local_vars = {
+        line.strip()
+        for line in subprocess.run(
+            ["git", "rev-parse", "--local-env-vars"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.splitlines()
+        if line.strip()
+    }
+    must_strip_vars = independent_hardcoded | git_reported_local_vars | set(REPO_LOCAL_GIT_ENV_VARS)
+    assert independent_hardcoded.issubset(REPO_LOCAL_GIT_ENV_VARS)
+    assert git_reported_local_vars.issubset(REPO_LOCAL_GIT_ENV_VARS)
+
     poisoned: dict[str, str] = {
         "PATH": "/usr/bin:/bin",
         "HOME": "/tmp/home",
         "GIT_SSH_COMMAND": "ssh -F /dev/null",
         "GIT_CONFIG_KEY_0": "core.bare",
         "GIT_CONFIG_VALUE_0": "true",
-        **{key: f"/poison/{key.lower()}" for key in REPO_LOCAL_GIT_ENV_VARS},
+        **{key: f"/poison/{key.lower()}" for key in must_strip_vars},
     }
 
     default_cleaned = sanitized_git_env(poisoned)
-    for key in REPO_LOCAL_GIT_ENV_VARS:
-        assert key not in default_cleaned
+    for key in must_strip_vars:
+        assert key not in default_cleaned, f"sanitized_git_env 未剥离 {key}"
     assert "GIT_CONFIG_KEY_0" not in default_cleaned
     assert "GIT_CONFIG_VALUE_0" not in default_cleaned
     assert default_cleaned["GIT_SSH_COMMAND"] == "ssh -F /dev/null"
@@ -2030,6 +2062,7 @@ def test_sanitized_git_env_strips_repo_local_and_all_git_vars() -> None:
     )
     assert "GIT_SSH_COMMAND" not in isolated
     assert "GIT_DIR" not in isolated
+    assert "GIT_CONFIG" not in isolated
     assert "GIT_CONFIG_KEY_0" not in isolated
     assert isolated["GIT_TERMINAL_PROMPT"] == "0"
     assert isolated["GIT_CONFIG_NOSYSTEM"] == "1"
@@ -2163,15 +2196,29 @@ def test_linked_worktree_precommit_git_dir_inheritance_never_corrupts_outer_repo
     assert sorted(p.name for p in linked_wt_gitdir.iterdir()) == before_wt_gitdir_entries
 
 
-def test_session_git_common_config_guard_skips_outside_repo_and_detects_bare_flip(
+def test_session_git_common_config_guard_skips_outside_repo_and_handles_subdir_ceiling_and_concurrent_branch_push(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """验证 conftest Git 配置完整性守卫：非仓库目录优雅跳过，仓库内可精确检出 core.bare 或字节篡改。"""
+    """验证 conftest Git 配置完整性守卫与 dev_env 子目录发现（R1-B1）：
+    1. 真实非 Git 目录返回 None；
+    2. 在哨兵 linked worktree 子目录 .../backend/tests 下继承 GIT_CEILING_DIRECTORIES=.../backend 与 GIT_CONFIG 时，
+       dev_env 身份解析成功，守卫准确解析主仓 <common_dir>/config 而不误跳过；
+    3. 容忍并行兄弟 worktree git push -u 写入无关 [branch "other"] 配置；
+    4. core.bare 翻转为 true（或 core.worktree 被篡改）时立即失败报错。
+    """
     non_repo = tmp_path / "outside-git"
     non_repo.mkdir()
-    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
-    assert _read_git_common_config_state(non_repo) is None
+    outside_probe = subprocess.run(
+        ["git", "rev-parse", "--git-common-dir"],
+        cwd=non_repo,
+        env=sanitized_git_env(extra={"LC_ALL": "C"}),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if outside_probe.returncode != 0:
+        assert _read_git_common_config_state(non_repo) is None
 
     repo_root = tmp_path / "guarded-repo"
     main_repo = repo_root / "main"
@@ -2182,20 +2229,64 @@ def test_session_git_common_config_guard_skips_outside_repo_and_detects_bare_fli
         wt_branch="wt-guard",
         ceiling_dir=repo_root,
     )
+    wt_subdir = wt_repo / "backend" / "tests"
+    wt_subdir.mkdir(parents=True)
 
-    state = _read_git_common_config_state(wt_repo)
+    # 注入受限 GIT_CEILING_DIRECTORIES 与 GIT_CONFIG，模拟子目录受限遗传环境
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str((wt_repo / "backend").resolve()))
+    monkeypatch.setenv("GIT_CONFIG", str(tmp_path / "hijacked-git-config"))
+
+    identity = dev_env.resolve_worktree_identity(wt_subdir)
+    assert identity.worktree_path == str(wt_repo.resolve())
+
+    state = _read_git_common_config_state(wt_subdir)
     assert state is not None
-    config_path, before_sha256, before_bare = state
+    config_path, before_keys = state
     assert config_path == (main_repo / ".git" / "config").resolve()
-    assert before_bare == "false"
+    assert before_keys == ("false", None)
 
+    # 并行兄弟 worktree 执行 git push -u 新增 [branch "other"] 跟踪项：守卫必须正常通过，不误报
     subprocess.run(
-        ["git", "config", "--file", str(config_path), "core.bare", "true"],
-        cwd=wt_repo,
+        ["git", "config", "--file", str(config_path), "branch.other.remote", "origin"],
+        cwd=wt_subdir,
         env=git_env,
         check=True,
         capture_output=True,
     )
-    after_sha256, after_bare = _read_git_config_digest_and_bare(config_path, cwd=wt_repo, git_env=git_env)
-    assert after_bare == "true"
-    assert after_sha256 != before_sha256
+    subprocess.run(
+        ["git", "config", "--file", str(config_path), "branch.other.merge", "refs/heads/other"],
+        cwd=wt_subdir,
+        env=git_env,
+        check=True,
+        capture_output=True,
+    )
+    _assert_git_common_config_intact(config_path, before_keys=before_keys, cwd=wt_subdir)
+
+    # 篡改 core.bare -> true：守卫立即报错
+    subprocess.run(
+        ["git", "config", "--file", str(config_path), "core.bare", "true"],
+        cwd=wt_subdir,
+        env=git_env,
+        check=True,
+        capture_output=True,
+    )
+    with pytest.raises(AssertionError, match=r"core\.bare"):
+        _assert_git_common_config_intact(config_path, before_keys=before_keys, cwd=wt_subdir)
+
+    # 恢复 core.bare 并篡改 core.worktree：守卫同样立即报错
+    subprocess.run(
+        ["git", "config", "--file", str(config_path), "core.bare", "false"],
+        cwd=wt_subdir,
+        env=git_env,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "config", "--file", str(config_path), "core.worktree", "/tmp/unexpected"],
+        cwd=wt_subdir,
+        env=git_env,
+        check=True,
+        capture_output=True,
+    )
+    with pytest.raises(AssertionError, match=r"core\.worktree"):
+        _assert_git_common_config_intact(config_path, before_keys=before_keys, cwd=wt_subdir)
