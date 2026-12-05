@@ -1,0 +1,67 @@
+import { Button, Dropdown, Label } from '@heroui/react'
+import { ChevronDown, LogOut, User } from 'lucide-react'
+
+export interface HeaderAccountMenuProps {
+  displayName: string
+  subtitle?: string
+  avatarLabel: string
+  testId: string
+  isLoggingOut: boolean
+  onNavigateProfile: () => void
+  onLogout: () => void
+}
+
+export function HeaderAccountMenu({
+  displayName,
+  subtitle,
+  avatarLabel,
+  testId,
+  isLoggingOut,
+  onNavigateProfile,
+  onLogout,
+}: HeaderAccountMenuProps) {
+  return (
+    <Dropdown>
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label={`账号菜单：${displayName}`}
+        data-testid={testId}
+        className="h-auto min-h-8 gap-2 rounded-md border border-separator bg-surface-secondary px-2.5 py-1 text-left"
+      >
+        <span
+          aria-hidden="true"
+          className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-accent-soft text-xs font-semibold text-accent-soft-foreground"
+        >
+          {avatarLabel}
+        </span>
+        <span className="flex min-w-0 flex-col leading-tight">
+          <span className="max-w-32 truncate text-xs font-medium text-foreground">{displayName}</span>
+          {subtitle ? <span className="max-w-32 truncate text-[11px] text-muted">{subtitle}</span> : null}
+        </span>
+        <ChevronDown className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+      </Button>
+      <Dropdown.Popover placement="bottom end">
+        <Dropdown.Menu
+          aria-label="个人账号菜单"
+          onAction={(key) => {
+            if (key === 'profile') {
+              onNavigateProfile()
+            } else if (key === 'logout' && !isLoggingOut) {
+              onLogout()
+            }
+          }}
+        >
+          <Dropdown.Item id="profile" textValue="个人中心">
+            <User className="size-4 shrink-0 text-muted" aria-hidden="true" />
+            <Label>个人中心</Label>
+          </Dropdown.Item>
+          <Dropdown.Item id="logout" textValue="退出登录" variant="danger" isDisabled={isLoggingOut}>
+            <LogOut className="size-4 shrink-0" aria-hidden="true" />
+            <Label>{isLoggingOut ? '正在退出…' : '退出登录'}</Label>
+          </Dropdown.Item>
+        </Dropdown.Menu>
+      </Dropdown.Popover>
+    </Dropdown>
+  )
+}

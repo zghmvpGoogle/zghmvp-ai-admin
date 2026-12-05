@@ -1,15 +1,44 @@
-import { Alert, Button, CloseButton } from '@heroui/react'
+import { Alert, Button, Card, CloseButton } from '@heroui/react'
 import { useLocation, useRouter } from '@tanstack/react-router'
-import { LayoutGrid, LogOut, Moon, PanelLeftClose, PanelLeftOpen, ShieldCheck, Sun, Users } from 'lucide-react'
+import {
+  LayoutGrid,
+  Lock,
+  LogOut,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sun,
+  Users,
+} from 'lucide-react'
 import { type MouseEvent, type ReactNode, useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { SessionMenuItem } from '@/api/generated/model'
 import { ProChip } from '@/components/common'
 import { BRAND_THEMES, type BrandTheme } from '@/features/platform/constants'
-import { WorkspaceSwitcher } from '@/features/session'
+import { HeaderAccountMenu, WorkspaceSwitcher } from '@/features/session'
+import { PageWatermark } from '@/features/settings'
 import { isStaleSessionResponseError } from '@/lib/api-client'
 import type { SessionManager } from '@/lib/session-manager'
+
+const PLATFORM_ROUTE_PERMISSION_RULES: ReadonlyArray<{ prefix: string; permission: string }> = [
+  { prefix: '/platform/admins', permission: 'platform:admin:read' },
+  { prefix: '/platform/plans', permission: 'platform:plan:read' },
+  { prefix: '/platform/tenants', permission: 'platform:tenant:read' },
+  { prefix: '/platform/settings', permission: 'platform:setting:read' },
+]
+
+export function isPlatformPathAuthorized(pathname: string, permissions: readonly string[]): boolean {
+  const normalized = normalizePath(pathname)
+  for (const rule of PLATFORM_ROUTE_PERMISSION_RULES) {
+    if (normalized === rule.prefix || normalized.startsWith(`${rule.prefix}/`)) {
+      return permissions.includes(rule.permission)
+    }
+  }
+  return true
+}
 
 export interface PlatformLayoutProps {
   sessionManager: SessionManager
@@ -39,8 +68,11 @@ function isMenuPathActive(currentPathname: string, menuPath: string): boolean {
 }
 
 function renderMenuIcon(menuKey: string) {
-  if (menuKey === 'platform_admins') {
+  if (menuKey === 'platform_admins' || menuKey === 'platform.admins') {
     return <Users className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey === 'platform.settings' || menuKey.includes('setting')) {
+    return <SlidersHorizontal className="size-4 shrink-0" aria-hidden="true" />
   }
   return <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
 }
@@ -77,9 +109,11 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
   }, [])
 
   const menus: readonly SessionMenuItem[] = session?.menus ?? []
+  const permissions: readonly string[] = session?.permissions ?? []
   const account = session?.account
   const displayName = account?.display_name ?? '平台管理员'
   const username = account?.username ?? ''
+  const isAuthorized = session === null || isPlatformPathAuthorized(pathname, permissions)
 
   const handleToggleTheme = () => {
     const nextTheme: BrandTheme = theme === BRAND_THEMES.dark ? BRAND_THEMES.light : BRAND_THEMES.dark
@@ -113,6 +147,7 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
+      <PageWatermark sessionManager={sessionManager} />
       <header className="sticky top-0 z-20 flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-separator bg-surface px-4">
         <div className="flex min-w-0 items-center gap-3">
           <Button
@@ -166,21 +201,19 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
             )}
           </Button>
 
-          <div
-            className="flex items-center gap-2 rounded-md border border-separator bg-surface-secondary px-2.5 py-1"
-            data-testid="platform-current-account"
-          >
-            <span
-              aria-hidden="true"
-              className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-accent-soft text-xs font-semibold text-accent-soft-foreground"
-            >
-              {getAvatarLabel(displayName, username)}
-            </span>
-            <div className="flex min-w-0 flex-col leading-tight">
-              <span className="max-w-32 truncate text-xs font-medium text-foreground">{displayName}</span>
-              {username ? <span className="max-w-32 truncate text-[11px] text-muted">{username}</span> : null}
-            </div>
-          </div>
+          <HeaderAccountMenu
+            displayName={displayName}
+            subtitle={username}
+            avatarLabel={getAvatarLabel(displayName, username)}
+            testId="platform-current-account"
+            isLoggingOut={isLoggingOut}
+            onNavigateProfile={() => {
+              void router.navigate({ href: '/platform/profile' })
+            }}
+            onLogout={() => {
+              void handleLogout()
+            }}
+          />
 
           <Button
             size="sm"
@@ -256,7 +289,43 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
               </Alert>
             </div>
           ) : null}
-          {children}
+          {!isAuthorized ? (
+            <Card
+              role="region"
+              aria-label="无权限访问"
+              className="rounded-lg border border-separator bg-surface p-10 shadow-none"
+            >
+              <div className="mx-auto flex max-w-md flex-col items-center gap-3 text-center">
+                <span
+                  aria-hidden="true"
+                  className="flex size-11 items-center justify-center rounded-md border border-separator bg-surface-secondary text-muted"
+                >
+                  <Lock className="size-5" />
+                </span>
+                <h1 className="text-base font-semibold text-foreground">无权限访问</h1>
+                <p className="text-sm text-muted">
+                  当前平台账号缺少访问该页面的权限，请联系平台超级管理员确认权限配置。
+                </p>
+                {menus[0] ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    onPress={() => {
+                      const targetMenu = menus[0]
+                      if (targetMenu) {
+                        void router.navigate({ href: targetMenu.path })
+                      }
+                    }}
+                  >
+                    返回平台首页
+                  </Button>
+                ) : null}
+              </div>
+            </Card>
+          ) : (
+            children
+          )}
         </main>
       </div>
     </div>

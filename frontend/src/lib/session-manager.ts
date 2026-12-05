@@ -142,6 +142,8 @@ export interface SessionManager {
   setOnSessionSynced: (handler: SessionSyncedHandler | null) => void
   setOnSyncError: (handler: SessionSyncErrorHandler | null) => void
   setGetCurrentPathname: (getter: (() => string) | null) => void
+  pauseAutoRefresh: () => () => void
+  isAutoRefreshPaused: () => boolean
   dispose: () => void
 }
 
@@ -243,6 +245,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
   let inFlightStaleRecovery: { epoch: number; promise: Promise<void> } | null = null
   let inFlightRefreshSwitch: { localVersion: number; promise: Promise<CurrentSessionResponse> } | null = null
   let lastRefreshSwitchLocalVersion: number | null = null
+  let autoRefreshPauseCount = 0
 
   function rotateAbortController(): void {
     sessionAbortController.abort()
@@ -1149,6 +1152,19 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     },
     setGetCurrentPathname(getter) {
       getPathnameFn = getter
+    },
+    pauseAutoRefresh() {
+      autoRefreshPauseCount += 1
+      let released = false
+      return () => {
+        if (!released) {
+          released = true
+          autoRefreshPauseCount = Math.max(0, autoRefreshPauseCount - 1)
+        }
+      }
+    },
+    isAutoRefreshPaused() {
+      return autoRefreshPauseCount > 0
     },
     dispose() {
       sessionAbortController.abort()

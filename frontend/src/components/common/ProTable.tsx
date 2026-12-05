@@ -94,6 +94,8 @@ export interface ProTableProps<TRow extends RowData> {
   selectedRowIds?: readonly string[]
   onSelectedRowIdsChange?: (selectedIds: string[]) => void
   batchActions?: (selectedIds: string[], clearSelection: () => void) => ReactNode
+  activeRowId?: string | null
+  onRowClick?: (row: TRow) => void
   maxBodyHeightClassName?: string
 }
 
@@ -250,6 +252,8 @@ export function ProTable<TRow extends RowData>({
   selectedRowIds,
   onSelectedRowIdsChange,
   batchActions,
+  activeRowId = null,
+  onRowClick,
   maxBodyHeightClassName,
 }: ProTableProps<TRow>) {
   const tableInstanceId = useId()
@@ -658,23 +662,35 @@ export function ProTable<TRow extends RowData>({
                         }) ?? visibleCells[0]
                       const rowHeaderDomId = rowHeaderCell ? `${tableInstanceId}-rh-${row.id}` : undefined
                       const isSelected = Boolean(effectiveRowSelection[row.id])
+                      const isActive = activeRowId !== null && row.id === activeRowId
                       const rowTone = getRowTone?.(row.original) ?? 'default'
 
-                      const rowBgClass = isSelected
-                        ? 'bg-accent-soft'
-                        : rowTone === 'danger'
-                          ? 'bg-danger-soft hover:bg-danger-soft'
-                          : 'bg-surface hover:bg-surface-secondary'
+                      const rowBgClass =
+                        isSelected || isActive
+                          ? 'bg-accent-soft'
+                          : rowTone === 'danger'
+                            ? 'bg-danger-soft hover:bg-danger-soft'
+                            : 'bg-surface hover:bg-surface-secondary'
 
                       return (
                         <tr
                           key={row.id}
                           role="row"
                           aria-labelledby={rowHeaderDomId}
-                          data-selected={isSelected ? 'true' : undefined}
+                          aria-selected={isSelected || isActive ? true : undefined}
+                          data-selected={isSelected || isActive ? 'true' : undefined}
                           data-row-tone={rowTone === 'danger' ? 'danger' : undefined}
+                          onClick={
+                            onRowClick
+                              ? () => {
+                                  onRowClick(row.original)
+                                }
+                              : undefined
+                          }
                           style={{ minHeight: `${String(rowHeight)}px` }}
-                          className={`border-b border-separator transition-colors motion-reduce:transition-none ${rowBgClass}`}
+                          className={`border-b border-separator transition-colors motion-reduce:transition-none ${
+                            onRowClick ? 'cursor-pointer' : ''
+                          } ${rowBgClass}`}
                         >
                           {selectable ? (
                             <td role="gridcell" className={`w-10 px-3 ${cellPaddingClass}`}>
