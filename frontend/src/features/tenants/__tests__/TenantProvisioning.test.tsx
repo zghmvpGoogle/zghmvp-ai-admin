@@ -132,12 +132,100 @@ function makeSteps(
 function makeProvisioningResponse(
   status: TenantDisplayStatus,
   overrides?: Partial<Record<number, Partial<TenantProvisioningStepItem>>>,
+  taskId = '00000000-0000-4000-8000-000000000401',
 ): TenantProvisioningResponse {
   return {
-    task_id: '00000000-0000-4000-8000-000000000401',
+    task_id: taskId,
     status,
     steps: makeSteps(overrides),
   }
+}
+
+function containsSecretInObjectGraph(root: unknown, secret: string, visited = new Set<object>()): boolean {
+  if (typeof root === 'string') {
+    return root.includes(secret)
+  }
+  if (root === null || typeof root !== 'object') {
+    return false
+  }
+  if (visited.has(root)) {
+    return false
+  }
+  visited.add(root)
+
+  if (Array.isArray(root)) {
+    return root.some((item) => containsSecretInObjectGraph(item, secret, visited))
+  }
+
+  for (const key of Object.keys(root)) {
+    // 跳过浏览器全局/DOM 父节点环引用，仅检查 React Fiber 状态、属性与节点文本
+    if (key === 'return' || key === 'ownerDocument' || key === 'parentNode' || key === 'parentElement') {
+      continue
+    }
+    const value = (root as Record<string, unknown>)[key]
+    if (typeof value === 'string') {
+      if (value.includes(secret)) {
+        return true
+      }
+      continue
+    }
+    if (value !== null && typeof value === 'object') {
+      if (key === 'stateNode') {
+        const nodeText = (value as { textContent?: unknown }).textContent
+        if (typeof nodeText === 'string' && nodeText.includes(secret)) {
+          return true
+        }
+        continue
+      }
+      if (containsSecretInObjectGraph(value, secret, visited)) {
+        return true
+      }
+    }
+  }
+
+  return false
+}
+
+function containsSecretInReactFibers(container: Element, secret: string): boolean {
+  const fiberKey = Object.keys(container).find(
+    (key) => key.startsWith('__reactContainer$') || key.startsWith('__reactFiber$'),
+  )
+  if (!fiberKey) {
+    return false
+  }
+  const rootFiber = (container as unknown as Record<string, unknown>)[fiberKey]
+  const visitedFibers = new Set<object>()
+  const visitedValues = new Set<object>()
+  const stack: unknown[] = [rootFiber]
+
+  while (stack.length > 0) {
+    const fiber = stack.pop()
+    if (fiber === null || typeof fiber !== 'object' || visitedFibers.has(fiber)) {
+      continue
+    }
+    visitedFibers.add(fiber)
+
+    const record = fiber as Record<string, unknown>
+    for (const field of ['memoizedProps', 'pendingProps', 'memoizedState']) {
+      if (containsSecretInObjectGraph(record[field], secret, visitedValues)) {
+        return true
+      }
+    }
+    if (record.stateNode && typeof record.stateNode === 'object') {
+      const text = (record.stateNode as { textContent?: unknown }).textContent
+      if (typeof text === 'string' && text.includes(secret)) {
+        return true
+      }
+    }
+
+    for (const edge of ['child', 'sibling', 'alternate']) {
+      if (record[edge]) {
+        stack.push(record[edge])
+      }
+    }
+  }
+
+  return false
 }
 
 function makePlatformSession(permissions: string[]): CurrentSessionResponse {
@@ -183,8 +271,8 @@ function mountTenantsApp(permissions = ALL_TENANT_PERMISSIONS) {
     history: createMemoryHistory({ initialEntries: ['/platform/tenants'] }),
   })
 
-  render(<RouterProvider router={router} />)
-  return { manager, router }
+  const rendered = render(<RouterProvider router={router} />)
+  return { manager, router, container: rendered.container }
 }
 
 describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续跑/放弃', () => {
@@ -474,7 +562,7 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       }),
     )
 
-    const { manager } = mountTenantsApp()
+    const { manager, container } = mountTenantsApp()
 
     try {
       await screen.findByRole('grid', { name: '租户列表' })
@@ -517,16 +605,19 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       expect(writeTextMock).toHaveBeenCalledWith(ONE_TIME_SECRET)
       expect(await within(pwdDialog).findByRole('button', { name: '已复制' })).toBeInTheDocument()
 
-      // 关闭一次性密码对话框 → 立即销毁内存/DOM 密码并打开 6 步进度抽屉
+      // 关闭一次性密码对话框（紧接关闭提交，在无额外父组件重渲染前立刻校验 current & alternate Fiber）
       await user.click(within(pwdDialog).getByRole('button', { name: '我已保存，关闭' }))
+      expect(document.body.textContent).not.toContain(ONE_TIME_SECRET)
+      expect(containsSecretInReactFibers(container, ONE_TIME_SECRET)).toBe(false)
 
       await waitFor(() => {
         expect(screen.getByRole('heading', { name: '租户开通进度' })).toBeInTheDocument()
         expect(provisioningCalls).toBeGreaterThanOrEqual(1)
       })
 
-      // 硬性安全断言：DOM、QueryCache 与 MutationCache 中均彻底不存在该密码字符串
+      // B1 硬性安全断言：DOM、React current/alternate Fiber、QueryCache 与 MutationCache 均彻底不存在该密码字符串
       expect(document.body.textContent).not.toContain(ONE_TIME_SECRET)
+      expect(containsSecretInReactFibers(container, ONE_TIME_SECRET)).toBe(false)
       const queryCacheDump = JSON.stringify(
         manager.queryClient
           .getQueryCache()
@@ -1173,6 +1264,333 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
         expect(provisioningCalls).toBe(2)
         expect(listCalls).toBe(2)
       })
+    } finally {
+      manager.dispose()
+    }
+  })
+
+  test('B2 回归：failed 抽屉手动刷新挂起期间点击续跑返回新批次 202，放行旧批次 failed 响应不得覆盖新批次或停掉 2 秒轮询，终态 ready 后停止并刷新列表', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false })
+
+    const OLD_ATTEMPT_ID = '00000000-0000-4000-8000-000000000411'
+    const NEW_ATTEMPT_ID = '00000000-0000-4000-8000-000000000412'
+
+    let provisioningCalls = 0
+    let listCalls = 0
+    let retried = false
+    let releaseStaleGet: (() => void) | null = null
+    let staleGetAborted = false
+
+    server.use(
+      http.get('*/api/v1/platform/tenants', () => {
+        listCalls += 1
+        return HttpResponse.json(
+          {
+            items: [
+              provisioningCalls >= 3
+                ? {
+                    ...TENANT_FAILED,
+                    status: TenantDisplayStatus.ready,
+                    schema_revision: '9c3a7e12d4b0',
+                    provisioning: { completed_steps: 6, total_steps: 6 },
+                  }
+                : retried
+                  ? { ...TENANT_FAILED, status: TenantDisplayStatus.provisioning }
+                  : TENANT_FAILED,
+            ],
+            total: 1,
+            page: 1,
+            page_size: 20,
+          },
+          { status: 200 },
+        )
+      }),
+      http.get('*/api/v1/platform/tenants/:tenant_id/provisioning', async ({ request }) => {
+        provisioningCalls += 1
+        if (provisioningCalls === 1) {
+          return HttpResponse.json(
+            makeProvisioningResponse(
+              TenantDisplayStatus.failed,
+              { 1: { status: ProvisioningStepStatus.failed, attempts: 1, error_message: '旧批次失败原因' } },
+              OLD_ATTEMPT_ID,
+            ),
+            { status: 200 },
+          )
+        }
+        if (provisioningCalls === 2) {
+          await new Promise<void>((resolve) => {
+            releaseStaleGet = resolve
+            request.signal.addEventListener('abort', () => {
+              staleGetAborted = true
+            })
+          })
+          return HttpResponse.json(
+            makeProvisioningResponse(
+              TenantDisplayStatus.failed,
+              { 1: { status: ProvisioningStepStatus.failed, attempts: 1, error_message: '迟到的旧批次失败响应' } },
+              OLD_ATTEMPT_ID,
+            ),
+            { status: 200 },
+          )
+        }
+        return HttpResponse.json(
+          makeProvisioningResponse(
+            TenantDisplayStatus.ready,
+            {
+              1: { status: ProvisioningStepStatus.succeeded, attempts: 2 },
+              2: { status: ProvisioningStepStatus.succeeded, attempts: 1 },
+              3: { status: ProvisioningStepStatus.succeeded, attempts: 1 },
+              4: { status: ProvisioningStepStatus.succeeded, attempts: 1 },
+              5: { status: ProvisioningStepStatus.succeeded, attempts: 1 },
+              6: { status: ProvisioningStepStatus.succeeded, attempts: 1 },
+            },
+            NEW_ATTEMPT_ID,
+          ),
+          { status: 200 },
+        )
+      }),
+      http.post('*/api/v1/platform/tenants/:tenant_id/provisioning/retry', () => {
+        retried = true
+        return HttpResponse.json(
+          makeProvisioningResponse(
+            TenantDisplayStatus.provisioning,
+            { 1: { status: ProvisioningStepStatus.pending, attempts: 1 } },
+            NEW_ATTEMPT_ID,
+          ),
+          { status: 202 },
+        )
+      }),
+    )
+
+    const { manager } = mountTenantsApp()
+
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50)
+      })
+
+      const table = screen.getByRole('grid', { name: '租户列表' })
+      fireEvent.click(
+        within(within(table).getByRole('row', { name: 'zeta' })).getByRole('button', { name: '查看进度' }),
+      )
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50)
+      })
+
+      const drawer = screen.getByRole('dialog')
+      expect(provisioningCalls).toBe(1)
+      expect(within(drawer).getByText(OLD_ATTEMPT_ID)).toBeInTheDocument()
+
+      // 手动刷新挂起旧批次 GET #2
+      fireEvent.click(within(drawer).getByRole('button', { name: '刷新进度' }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20)
+      })
+      expect(provisioningCalls).toBe(2)
+      expect(releaseStaleGet).not.toBeNull()
+
+      // 在旧 GET #2 在途时点击“续跑” → 取消旧 GET 并返回新批次 202
+      fireEvent.click(within(drawer).getByRole('button', { name: '续跑' }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50)
+      })
+      expect(staleGetAborted).toBe(true)
+      expect(within(drawer).getByText(NEW_ATTEMPT_ID)).toBeInTheDocument()
+      expect(within(drawer).getByText('每 2 秒自动刷新')).toBeInTheDocument()
+
+      // 放行旧批次 failed 响应 → 不得覆盖新批次或停掉轮询
+      act(() => {
+        releaseStaleGet?.()
+      })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50)
+      })
+      expect(within(drawer).getByText(NEW_ATTEMPT_ID)).toBeInTheDocument()
+      expect(within(drawer).queryByText(/迟到的旧批次失败响应/)).not.toBeInTheDocument()
+      expect(within(drawer).getByText('每 2 秒自动刷新')).toBeInTheDocument()
+
+      const listCallsBeforeReadyPoll = listCalls
+
+      // 推进 2 秒 → 轮询仍正常运行，发起 GET #3 并变为 ready
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000)
+      })
+      expect(provisioningCalls).toBe(3)
+      expect(within(drawer).getByText('已完成 6 / 6 步')).toBeInTheDocument()
+      expect(within(drawer).queryByText('每 2 秒自动刷新')).not.toBeInTheDocument()
+      expect(listCalls).toBeGreaterThan(listCallsBeforeReadyPoll)
+      expect(
+        within(within(table).getByRole('row', { name: 'zeta', hidden: true })).getByText('已就绪'),
+      ).toBeInTheDocument()
+
+      // 终态后继续推进 10 秒 → 轮询已彻底停止
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000)
+      })
+      expect(provisioningCalls).toBe(3)
+    } finally {
+      manager.dispose()
+    }
+  })
+
+  test('B3 回归：提交瞬间时钟跨过到期截止点时字段报错并中止 POST，绝不静默传 null；有效未来时间保留 +08:00 ISO-8601', async () => {
+    const user = userEvent.setup()
+    const deadlineMs = Date.parse('2030-06-15T18:30:00+08:00')
+    let currentNowMs = deadlineMs - 1
+    vi.spyOn(Date, 'now').mockImplementation(() => currentNowMs)
+
+    const capturedBodies: Array<Record<string, unknown>> = []
+
+    const createdTenant: TenantListItem = {
+      tenant_id: '00000000-0000-4000-8000-000000000903',
+      code: 'omega_b3',
+      name: '欧米茄测试部',
+      plan: { plan_id: PLAN_BASIC.plan_id, code: PLAN_BASIC.code, name: PLAN_BASIC.name },
+      status: TenantDisplayStatus.provisioning,
+      schema_revision: null,
+      provisioning: { completed_steps: 0, total_steps: 6 },
+      expires_at: '2030-06-15T18:30:00+08:00',
+      created_at: '2026-12-04T12:30:00Z',
+    }
+
+    server.use(
+      http.get('*/api/v1/platform/tenants', () =>
+        HttpResponse.json({ items: [], total: 0, page: 1, page_size: 20 }, { status: 200 }),
+      ),
+      http.get('*/api/v1/platform/plans', () =>
+        HttpResponse.json({ items: [PLAN_BASIC], total: 1, page: 1, page_size: 100 }, { status: 200 }),
+      ),
+      http.post('*/api/v1/platform/tenants', async ({ request }) => {
+        capturedBodies.push((await request.json()) as Record<string, unknown>)
+        return HttpResponse.json(
+          {
+            tenant: createdTenant,
+            provisioning: makeProvisioningResponse(TenantDisplayStatus.provisioning),
+            initial_admin_password: null,
+          },
+          { status: 202 },
+        )
+      }),
+      http.get('*/api/v1/platform/tenants/:tenant_id/provisioning', () =>
+        HttpResponse.json(makeProvisioningResponse(TenantDisplayStatus.ready), { status: 200 }),
+      ),
+    )
+
+    const { manager } = mountTenantsApp()
+
+    try {
+      await screen.findByRole('grid', { name: '租户列表' })
+      await user.click(screen.getByRole('button', { name: '开通租户' }))
+      const drawer = await screen.findByRole('dialog')
+
+      await user.type(within(drawer).getByLabelText(/租户编码/), 'omega_b3')
+      await user.type(within(drawer).getByLabelText(/租户名称/), '欧米茄测试部')
+      await user.click(await within(drawer).findByRole('button', { name: /绑定套餐/ }))
+      await user.click(await screen.findByRole('option', { name: /基础套餐/ }))
+
+      await user.click(within(drawer).getByRole('radio', { name: '新建账号' }))
+      await user.type(within(drawer).getByLabelText(/^用户名/), 'omega_admin')
+      await user.type(within(drawer).getByLabelText(/^姓名/), '赵六')
+      await user.type(within(drawer).getByLabelText(/^邮箱/), 'omega_admin@example.com')
+
+      // 在截止点前 1ms 填入到期时间，此时合法无报错
+      const expiryInput = within(drawer).getByLabelText(/到期时间/)
+      fireEvent.change(expiryInput, { target: { value: '2030-06-15T18:30' } })
+      expect(within(drawer).queryByText('到期时间必须晚于当前时间')).not.toBeInTheDocument()
+
+      // 提交瞬间推进时钟跨过截止点 → 必须报错并拦截 POST，绝不静默降级为 null
+      currentNowMs = deadlineMs
+      await user.click(within(drawer).getByRole('button', { name: '提交开通' }))
+      expect(await within(drawer).findByText('到期时间必须晚于当前时间')).toBeInTheDocument()
+      expect(capturedBodies).toHaveLength(0)
+
+      // 调整为晚于当前时间的未来时刻 → 正常提交带 +08:00 时区的 ISO-8601 字符串
+      fireEvent.change(expiryInput, { target: { value: '2030-06-15T18:35' } })
+      await user.click(within(drawer).getByRole('button', { name: '提交开通' }))
+      await waitFor(() => {
+        expect(capturedBodies).toHaveLength(1)
+      })
+      expect(capturedBodies[0]?.expires_at).toBe('2030-06-15T18:35:00+08:00')
+    } finally {
+      manager.dispose()
+    }
+  })
+
+  test('B4 回归：首轮进度为 provisioning，后端在下一轮轮询前变为 ready 后关闭抽屉 → 立即停止进度请求并刷新列表为“已就绪”且移除“放弃开通”', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false })
+
+    let provisioningCalls = 0
+    let listCalls = 0
+    let backendReady = false
+
+    server.use(
+      http.get('*/api/v1/platform/tenants', () => {
+        listCalls += 1
+        return HttpResponse.json(
+          {
+            items: [
+              backendReady
+                ? {
+                    ...TENANT_PROVISIONING,
+                    status: TenantDisplayStatus.ready,
+                    schema_revision: '9c3a7e12d4b0',
+                    provisioning: { completed_steps: 6, total_steps: 6 },
+                  }
+                : TENANT_PROVISIONING,
+            ],
+            total: 1,
+            page: 1,
+            page_size: 20,
+          },
+          { status: 200 },
+        )
+      }),
+      http.get('*/api/v1/platform/tenants/:tenant_id/provisioning', () => {
+        provisioningCalls += 1
+        return HttpResponse.json(makeProvisioningResponse(TenantDisplayStatus.provisioning), { status: 200 })
+      }),
+    )
+
+    const { manager } = mountTenantsApp()
+
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50)
+      })
+      const table = screen.getByRole('grid', { name: '租户列表' })
+      expect(listCalls).toBe(1)
+      expect(
+        within(within(table).getByRole('row', { name: 'beta' })).getByRole('button', { name: '放弃开通' }),
+      ).toBeInTheDocument()
+
+      // 打开进度抽屉，首轮进度 GET 返回 provisioning
+      fireEvent.click(
+        within(within(table).getByRole('row', { name: 'beta' })).getByRole('button', { name: '查看进度' }),
+      )
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50)
+      })
+      expect(provisioningCalls).toBe(1)
+
+      // 在下一轮 2 秒轮询前，后端状态已变为 ready，此时用户直接关闭抽屉
+      backendReady = true
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭' }))
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100)
+      })
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(listCalls).toBe(2)
+
+      const updatedBetaRow = within(table).getByRole('row', { name: 'beta' })
+      expect(within(updatedBetaRow).getByText('已就绪')).toBeInTheDocument()
+      expect(within(updatedBetaRow).queryByRole('button', { name: '放弃开通' })).not.toBeInTheDocument()
+
+      // 继续推进 10 秒 → 不再发出任何进度 GET
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000)
+      })
+      expect(provisioningCalls).toBe(1)
     } finally {
       manager.dispose()
     }

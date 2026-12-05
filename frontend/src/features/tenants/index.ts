@@ -33,6 +33,7 @@ export {
   buildCreateTenantPayload,
   buildDefaultCreateTenantFormValues,
   createTenantFormResolver,
+  type BuildCreateTenantPayloadResult,
   type CreateTenantFormValues,
   type CreateTenantInitialAdminFormValues,
   type CreateTenantResolverOptions,

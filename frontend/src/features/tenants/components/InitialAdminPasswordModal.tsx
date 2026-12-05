@@ -1,6 +1,6 @@
 import { Alert, Button, Modal } from '@heroui/react'
 import { Check, Copy, KeyRound } from 'lucide-react'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import type { TenantListItem } from '@/api/generated/model'
 
@@ -8,32 +8,60 @@ export interface InitialAdminPasswordPayload {
   tenant: TenantListItem
   adminUsername: string
   adminDisplayName: string
-  initialPassword: string
 }
 
 export interface InitialAdminPasswordModalProps {
   payload: InitialAdminPasswordPayload | null
+  readPassword: () => string | null
   onClose: () => void
 }
 
 interface InitialAdminPasswordModalContentProps {
   payload: InitialAdminPasswordPayload
+  readPassword: () => string | null
   onClose: () => void
 }
 
-function InitialAdminPasswordModalContent({ payload, onClose }: InitialAdminPasswordModalContentProps) {
+function InitialAdminPasswordModalContent({ payload, readPassword, onClose }: InitialAdminPasswordModalContentProps) {
+  const passwordCodeRef = useRef<HTMLElement | null>(null)
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState(false)
 
+  // 通过命令式 DOM 写入展示一次性明文密码，避免明文进入 React props/state 或 current/alternate Fiber
+  useLayoutEffect(() => {
+    const node = passwordCodeRef.current
+    if (node !== null) {
+      node.textContent = readPassword() ?? ''
+    }
+    return () => {
+      if (node !== null) {
+        node.textContent = ''
+      }
+    }
+  }, [readPassword])
+
   const handleCopy = async () => {
+    const secret = readPassword()
+    if (!secret) {
+      setCopied(false)
+      setCopyError(true)
+      return
+    }
     setCopyError(false)
     try {
-      await navigator.clipboard.writeText(payload.initialPassword)
+      await navigator.clipboard.writeText(secret)
       setCopied(true)
     } catch {
       setCopied(false)
       setCopyError(true)
     }
+  }
+
+  const handleClose = () => {
+    if (passwordCodeRef.current !== null) {
+      passwordCodeRef.current.textContent = ''
+    }
+    onClose()
   }
 
   return (
@@ -65,11 +93,10 @@ function InitialAdminPasswordModalContent({ payload, onClose }: InitialAdminPass
 
         <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface-secondary px-3 py-2">
           <code
+            ref={passwordCodeRef}
             data-testid="initial-admin-password-value"
             className="min-w-0 flex-1 font-mono text-sm font-semibold break-all text-foreground select-all"
-          >
-            {payload.initialPassword}
-          </code>
+          />
           <Button
             size="sm"
             variant="primary"
@@ -99,7 +126,7 @@ function InitialAdminPasswordModalContent({ payload, onClose }: InitialAdminPass
       </Modal.Body>
 
       <Modal.Footer>
-        <Button variant="primary" onPress={onClose}>
+        <Button variant="primary" onPress={handleClose}>
           我已保存，关闭
         </Button>
       </Modal.Footer>
@@ -107,7 +134,7 @@ function InitialAdminPasswordModalContent({ payload, onClose }: InitialAdminPass
   )
 }
 
-export function InitialAdminPasswordModal({ payload, onClose }: InitialAdminPasswordModalProps) {
+export function InitialAdminPasswordModal({ payload, readPassword, onClose }: InitialAdminPasswordModalProps) {
   return (
     <Modal.Backdrop
       isOpen={payload !== null}
@@ -122,7 +149,12 @@ export function InitialAdminPasswordModal({ payload, onClose }: InitialAdminPass
       <Modal.Container>
         <Modal.Dialog className="sm:max-w-[480px]">
           {payload !== null ? (
-            <InitialAdminPasswordModalContent key={payload.tenant.tenant_id} payload={payload} onClose={onClose} />
+            <InitialAdminPasswordModalContent
+              key={payload.tenant.tenant_id}
+              payload={payload}
+              readPassword={readPassword}
+              onClose={onClose}
+            />
           ) : null}
         </Modal.Dialog>
       </Modal.Container>

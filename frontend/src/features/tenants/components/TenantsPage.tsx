@@ -1,7 +1,7 @@
 import { Alert, Button, Card, CloseButton, ListBox, Pagination, Select, Spinner, Table } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Building2, Plus, RefreshCw } from 'lucide-react'
-import { useCallback, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 
 import type { TenantDisplayStatus, TenantListItem } from '@/api/generated/model'
@@ -97,12 +97,51 @@ export function TenantsPage({
 
   const [isCreateDrawerOpen, setIsCreateDrawerOpen] = useState(false)
   const [oneTimePasswordPayload, setOneTimePasswordPayload] = useState<InitialAdminPasswordPayload | null>(null)
+  const oneTimePasswordBoxRef = useRef<{ password: string | null }>({ password: null })
+  const provisioningGenerationRef = useRef<Map<string, number>>(new Map())
+  const supersededTaskIdsRef = useRef<Map<string, Set<string>>>(new Map())
   const [provisioningTarget, setProvisioningTarget] = useState<TenantListItem | null>(null)
   const [drawerFeedback, setDrawerFeedback] = useState<ProvisioningDrawerFeedback | null>(null)
   const [confirmAction, setConfirmAction] = useState<TenantStatusConfirmAction | null>(null)
   const [planTarget, setPlanTarget] = useState<TenantListItem | null>(null)
   const [expiryTarget, setExpiryTarget] = useState<TenantListItem | null>(null)
   const [feedback, setFeedback] = useState<PageFeedback | null>(null)
+
+  useEffect(() => {
+    const passwordBox = oneTimePasswordBoxRef.current
+    return () => {
+      passwordBox.password = null
+    }
+  }, [])
+
+  const readOneTimePassword = useCallback(() => oneTimePasswordBoxRef.current.password, [])
+
+  const getProvisioningGeneration = useCallback(
+    (tenantId: string) => provisioningGenerationRef.current.get(tenantId) ?? 0,
+    [],
+  )
+
+  const isProvisioningTaskSuperseded = useCallback(
+    (tenantId: string, taskId: string) => supersededTaskIdsRef.current.get(tenantId)?.has(taskId) === true,
+    [],
+  )
+
+  const bumpProvisioningGeneration = useCallback(
+    (tenantId: string, options?: { supersededTaskId?: string | null; activeTaskId?: string | null }) => {
+      const next = (provisioningGenerationRef.current.get(tenantId) ?? 0) + 1
+      provisioningGenerationRef.current.set(tenantId, next)
+
+      const supersededSet = supersededTaskIdsRef.current.get(tenantId) ?? new Set<string>()
+      if (options?.supersededTaskId && options.supersededTaskId !== options.activeTaskId) {
+        supersededSet.add(options.supersededTaskId)
+        supersededTaskIdsRef.current.set(tenantId, supersededSet)
+      }
+      if (options?.activeTaskId) {
+        supersededSet.delete(options.activeTaskId)
+      }
+    },
+    [],
+  )
 
   const disableMutation = useDisableTenant()
   const enableMutation = useEnableTenant()
@@ -166,6 +205,13 @@ export function TenantsPage({
   const cancelInFlightListQueries = useCallback(async () => {
     await queryClient.cancelQueries({ queryKey: getListTenantsQueryKey() })
   }, [queryClient])
+
+  const cancelInFlightProvisioningQueries = useCallback(
+    async (tenantId: string) => {
+      await queryClient.cancelQueries({ queryKey: getGetTenantProvisioningQueryKey(tenantId) })
+    },
+    [queryClient],
+  )
 
   const patchTenantRow = useCallback(
     (updated: TenantListItem) => {
@@ -239,17 +285,19 @@ export function TenantsPage({
       message: `已提交租户「${result.tenant.name}」（${result.tenant.code}）的开通任务`,
     })
 
+    bumpProvisioningGeneration(result.tenant.tenant_id, { activeTaskId: result.provisioning.task_id })
     void (async () => {
+      await cancelInFlightProvisioningQueries(result.tenant.tenant_id)
       await cancelInFlightListQueries()
       await refreshTenantsList()
     })()
 
     if (result.initialAdminPassword !== null && result.newAdminInfo !== null) {
+      oneTimePasswordBoxRef.current.password = result.initialAdminPassword
       setOneTimePasswordPayload({
         tenant: result.tenant,
         adminUsername: result.newAdminInfo.username,
         adminDisplayName: result.newAdminInfo.displayName,
-        initialPassword: result.initialAdminPassword,
       })
       return
     }
@@ -259,11 +307,28 @@ export function TenantsPage({
 
   const handleCloseOneTimePasswordModal = () => {
     const nextTenant = oneTimePasswordPayload?.tenant ?? null
-    // 关闭时立即清空内存中的一次性密码状态，确保 DOM 与内存均不再保留密码
+    // 同步原地擦除可变 ref 盒中的明文密码，确保关闭后 DOM、current/alternate Fiber 均无残留
+    oneTimePasswordBoxRef.current.password = null
     setOneTimePasswordPayload(null)
     if (nextTenant !== null) {
       setDrawerFeedback(null)
       setProvisioningTarget(nextTenant)
+    }
+  }
+
+  const handleCloseProvisioningDrawer = () => {
+    const closedTenantId = provisioningTarget?.tenant_id ?? null
+    setProvisioningTarget(null)
+    setDrawerFeedback(null)
+
+    if (closedTenantId !== null) {
+      bumpProvisioningGeneration(closedTenantId)
+      void (async () => {
+        await cancelInFlightProvisioningQueries(closedTenantId)
+        queryClient.removeQueries({ queryKey: getGetTenantProvisioningQueryKey(closedTenantId) })
+        await cancelInFlightListQueries()
+        await refreshTenantsList()
+      })()
     }
   }
 
@@ -272,10 +337,22 @@ export function TenantsPage({
     setFeedback(null)
     setDrawerFeedback(null)
 
+    const previousCached = queryClient.getQueryData<getTenantProvisioningResponse>(
+      getGetTenantProvisioningQueryKey(tenant.tenant_id),
+    )
+    const previousTaskId = previousCached?.status === 200 ? previousCached.data.task_id : null
+
     try {
+      bumpProvisioningGeneration(tenant.tenant_id)
+      await cancelInFlightProvisioningQueries(tenant.tenant_id)
       const response = await runTenantWrite(() => retryProvisioningMutation.mutateAsync({ tenantId: tenant.tenant_id }))
 
       if (response.status === 202) {
+        bumpProvisioningGeneration(tenant.tenant_id, {
+          supersededTaskId: previousTaskId,
+          activeTaskId: response.data.task_id,
+        })
+        await cancelInFlightProvisioningQueries(tenant.tenant_id)
         const nextCompletedSteps = countCompletedProvisioningSteps(response.data.steps)
         const updatedSnapshot: TenantListItem = {
           ...tenant,
@@ -921,17 +998,20 @@ export function TenantsPage({
         onSuccess={handleCreateTenantSuccess}
       />
 
-      <InitialAdminPasswordModal payload={oneTimePasswordPayload} onClose={handleCloseOneTimePasswordModal} />
+      <InitialAdminPasswordModal
+        payload={oneTimePasswordPayload}
+        readPassword={readOneTimePassword}
+        onClose={handleCloseOneTimePasswordModal}
+      />
 
       <TenantProvisioningDrawer
         tenant={activeProvisioningTenant}
         actionFeedback={drawerFeedback}
         isRetrying={retryProvisioningMutation.isPending}
         isAbandoning={abandonProvisioningMutation.isPending}
-        onClose={() => {
-          setProvisioningTarget(null)
-          setDrawerFeedback(null)
-        }}
+        getRequestGeneration={getProvisioningGeneration}
+        isTaskSuperseded={isProvisioningTaskSuperseded}
+        onClose={handleCloseProvisioningDrawer}
         onClearActionFeedback={() => {
           setDrawerFeedback(null)
         }}

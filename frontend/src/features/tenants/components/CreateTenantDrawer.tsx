@@ -431,15 +431,19 @@ function CreateTenantFormInner({ onClose, onSuccess, onSubmittingChange }: Creat
       expiryInputRef.current !== null ? expiryInputRef.current.validity.badInput : hasExpiryBadInput
     if (effectiveBadInput) {
       setHasExpiryBadInput(true)
-      setError('expires_at', { type: 'validate', message: INCOMPLETE_EXPIRY_INPUT_ERROR })
+    }
+
+    const payloadResult = buildCreateTenantPayload(values, Date.now(), { badInput: effectiveBadInput })
+    if (!payloadResult.ok) {
+      setError('expires_at', { type: 'validate', message: payloadResult.expiryError })
       return
     }
 
+    const payload = payloadResult.payload
     setIsSubmittingRequest(true)
     onSubmittingChange(true)
 
     try {
-      const payload = buildCreateTenantPayload(values, Date.now(), { badInput: false })
       // 直接调用生成函数 createTenant，避免一次性 initial_admin_password 写入 React Query MutationCache
       const response = await createTenant(payload)
 

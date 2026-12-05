@@ -247,31 +247,49 @@ export function createTenantFormResolver(options?: CreateTenantResolverOptions):
   }
 }
 
+export type BuildCreateTenantPayloadResult =
+  | {
+      ok: true
+      payload: CreateTenantRequest
+    }
+  | {
+      ok: false
+      expiryError: string
+    }
+
 export function buildCreateTenantPayload(
   values: CreateTenantFormValues,
   nowMs: number = Date.now(),
   options?: { badInput?: boolean },
-): CreateTenantRequest {
+): BuildCreateTenantPayloadResult {
   const expiryResult = validateTenantExpiryInput(values.expires_at, nowMs, { badInput: options?.badInput })
-  const expiresAt = expiryResult.ok ? expiryResult.iso : null
+  if (!expiryResult.ok) {
+    return {
+      ok: false,
+      expiryError: expiryResult.error,
+    }
+  }
 
   return {
-    code: values.code,
-    name: values.name.trim(),
-    plan_id: values.plan_id.trim(),
-    expires_at: expiresAt,
-    initial_admin:
-      values.initial_admin.mode === 'existing'
-        ? {
-            mode: 'existing',
-            account_id: values.initial_admin.account_id.trim(),
-          }
-        : {
-            mode: 'new',
-            username: values.initial_admin.username.trim(),
-            display_name: values.initial_admin.display_name.trim(),
-            email: values.initial_admin.email.trim(),
-          },
+    ok: true,
+    payload: {
+      code: values.code,
+      name: values.name.trim(),
+      plan_id: values.plan_id.trim(),
+      expires_at: expiryResult.iso,
+      initial_admin:
+        values.initial_admin.mode === 'existing'
+          ? {
+              mode: 'existing',
+              account_id: values.initial_admin.account_id.trim(),
+            }
+          : {
+              mode: 'new',
+              username: values.initial_admin.username.trim(),
+              display_name: values.initial_admin.display_name.trim(),
+              email: values.initial_admin.email.trim(),
+            },
+    },
   }
 }
 

@@ -1,9 +1,11 @@
 import { ProvisioningStepKey, ProvisioningStepStatus, TenantDisplayStatus } from '@/api/generated/model'
 import {
   applyCreateTenantServerValidationErrors,
+  buildCreateTenantPayload,
   countCompletedProvisioningSteps,
   formatProvisioningDuration,
   getTenantLifecycleActionVisibility,
+  INCOMPLETE_EXPIRY_INPUT_ERROR,
   isProvisioningInProgress,
 } from '@/features/tenants'
 
@@ -101,5 +103,51 @@ describe('provisioning-helpers 与表单校验工具', () => {
       canDisable: true,
       canEnable: false,
     })
+  })
+
+  test('B3 回归：buildCreateTenantPayload 对过期/非法/badInput 到期时间返回错误，绝不静默降级为 null；显式留空才传 null', () => {
+    const baseValues = {
+      code: 'alpha',
+      name: '阿尔法',
+      plan_id: '00000000-0000-4000-8000-000000000101',
+      expires_at: '2026-12-05T10:00',
+      initial_admin: {
+        mode: 'existing' as const,
+        account_id: '00000000-0000-4000-8000-000000000301',
+        username: '',
+        display_name: '',
+        email: '',
+      },
+    }
+
+    const deadlineMs = Date.parse('2026-12-05T10:00:00+08:00')
+
+    // 截止点前 1ms：合法，保留带时区 ISO-8601
+    const beforeDeadline = buildCreateTenantPayload(baseValues, deadlineMs - 1)
+    expect(beforeDeadline.ok).toBe(true)
+    if (beforeDeadline.ok) {
+      expect(beforeDeadline.payload.expires_at).toBe('2026-12-05T10:00:00+08:00')
+    }
+
+    // 恰好到达截止点：必须报错中止，绝不降级为 null
+    const atDeadline = buildCreateTenantPayload(baseValues, deadlineMs)
+    expect(atDeadline).toEqual({
+      ok: false,
+      expiryError: '到期时间必须晚于当前时间',
+    })
+
+    // badInput=true 且值为空串：必须报错中止，绝不降级为 null
+    const badInputResult = buildCreateTenantPayload({ ...baseValues, expires_at: '' }, deadlineMs, { badInput: true })
+    expect(badInputResult).toEqual({
+      ok: false,
+      expiryError: INCOMPLETE_EXPIRY_INPUT_ERROR,
+    })
+
+    // 显式留空且非 badInput：允许传 null（永不到期）
+    const emptyResult = buildCreateTenantPayload({ ...baseValues, expires_at: '' }, deadlineMs, { badInput: false })
+    expect(emptyResult.ok).toBe(true)
+    if (emptyResult.ok) {
+      expect(emptyResult.payload.expires_at).toBeNull()
+    }
   })
 })

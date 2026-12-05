@@ -1,4 +1,5 @@
 import { Alert, Button, Chip, CloseButton, Drawer, Label, ProgressBar, Spinner } from '@heroui/react'
+import { useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, Clock, RefreshCw, RotateCcw, Trash2, XCircle } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 
@@ -8,7 +9,12 @@ import {
   type TenantListItem,
   type TenantProvisioningStepItem,
 } from '@/api/generated/model'
-import { useGetTenantProvisioning } from '@/api/generated/react-query/tenants/tenants'
+import {
+  getGetTenantProvisioningQueryKey,
+  getTenantProvisioning,
+  useGetTenantProvisioning,
+  type getTenantProvisioningResponse,
+} from '@/api/generated/react-query/tenants/tenants'
 import { Can } from '@/components/common'
 import { TenantStatusBadge } from '@/features/tenants/components/TenantStatusBadge'
 import {
@@ -36,6 +42,8 @@ export interface TenantProvisioningDrawerProps {
   actionFeedback: ProvisioningDrawerFeedback | null
   isRetrying: boolean
   isAbandoning: boolean
+  getRequestGeneration?: (tenantId: string) => number
+  isTaskSuperseded?: (tenantId: string, taskId: string) => boolean
   onClose: () => void
   onClearActionFeedback: () => void
   onRetry: (tenant: TenantListItem) => void
@@ -83,6 +91,8 @@ interface TenantProvisioningDrawerContentProps {
   actionFeedback: ProvisioningDrawerFeedback | null
   isRetrying: boolean
   isAbandoning: boolean
+  getRequestGeneration?: (tenantId: string) => number
+  isTaskSuperseded?: (tenantId: string, taskId: string) => boolean
   onClose: () => void
   onClearActionFeedback: () => void
   onRetry: (tenant: TenantListItem) => void
@@ -101,6 +111,8 @@ function TenantProvisioningDrawerContent({
   actionFeedback,
   isRetrying,
   isAbandoning,
+  getRequestGeneration,
+  isTaskSuperseded,
   onClose,
   onClearActionFeedback,
   onRetry,
@@ -108,15 +120,34 @@ function TenantProvisioningDrawerContent({
   onProgressSynced,
   onNotFound,
 }: TenantProvisioningDrawerContentProps) {
+  const queryClient = useQueryClient()
   const isActionPending = isRetrying || isAbandoning
   const lastSyncedRef = useRef<{ status: TenantDisplayStatus; completedSteps: number }>({
     status: tenant.status,
     completedSteps: tenant.provisioning.completed_steps,
   })
   const notFoundHandledRef = useRef(false)
+  const provisioningQueryKey = getGetTenantProvisioningQueryKey(tenant.tenant_id)
 
   const provisioningQuery = useGetTenantProvisioning(tenant.tenant_id, {
     query: {
+      queryFn: async ({ signal }) => {
+        const requestGeneration = getRequestGeneration?.(tenant.tenant_id) ?? 0
+        const response = await getTenantProvisioning(tenant.tenant_id, { signal })
+        if (signal.aborted) {
+          throw new DOMException('请求已取消', 'AbortError')
+        }
+        const isStaleGeneration = (getRequestGeneration?.(tenant.tenant_id) ?? 0) !== requestGeneration
+        const isSupersededBatch =
+          response.status === 200 && isTaskSuperseded?.(tenant.tenant_id, response.data.task_id) === true
+        if (isStaleGeneration || isSupersededBatch) {
+          const latestCached = queryClient.getQueryData<getTenantProvisioningResponse>(provisioningQueryKey)
+          if (latestCached !== undefined) {
+            return latestCached
+          }
+        }
+        return response
+      },
       staleTime: 0,
       gcTime: 0,
       refetchOnWindowFocus: false,
@@ -390,6 +421,8 @@ export function TenantProvisioningDrawer({
   actionFeedback,
   isRetrying,
   isAbandoning,
+  getRequestGeneration,
+  isTaskSuperseded,
   onClose,
   onClearActionFeedback,
   onRetry,
@@ -419,6 +452,8 @@ export function TenantProvisioningDrawer({
               actionFeedback={actionFeedback}
               isRetrying={isRetrying}
               isAbandoning={isAbandoning}
+              getRequestGeneration={getRequestGeneration}
+              isTaskSuperseded={isTaskSuperseded}
               onClose={onClose}
               onClearActionFeedback={onClearActionFeedback}
               onRetry={onRetry}
