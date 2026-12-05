@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 import psycopg
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,10 +40,12 @@ __all__ = [
     "DispatchResult",
     "DispatchStatus",
     "OutboxEnqueueResult",
+    "PlatformTaskJobState",
     "TaskPayload",
     "TenantTaskPayload",
     "defer_platform_task",
     "enqueue_tenant_task",
+    "get_platform_task_job_state",
 ]
 
 _TASK_DISPATCH_UNIQUE_CONSTRAINT = "uq_task_dispatches_tenant_business_op"
@@ -66,6 +68,19 @@ class DispatchStatus(StrEnum):
 
     ENQUEUED = "enqueued"
     ALREADY_EXISTS = "already_exists"
+
+
+class PlatformTaskJobState(StrEnum):
+    """平台已派发任务底层队列作业状态（经门面脱耦底层队列库，供业务层受控恢复判定）。"""
+
+    NOT_FOUND = "not_found"
+    TODO = "todo"
+    DOING = "doing"
+    ABORTING = "aborting"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    ABORTED = "aborted"
+    CANCELLED = "cancelled"
 
 
 @dataclass(frozen=True)
@@ -247,6 +262,39 @@ async def defer_platform_task(
             dispatch_id=dispatch_id,
             procrastinate_job_id=job_id,
         )
+
+
+async def get_platform_task_job_state(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID | None,
+    business_op_id: UUID,
+    task_name: str | None = None,
+) -> PlatformTaskJobState:
+    """按 (tenant_id, business_op_id) 查询平台派发登记对应的队列作业状态；无登记或无作业返回 NOT_FOUND。"""
+    from app.db.platform.task_dispatches import TaskDispatch
+
+    tenant_filter = TaskDispatch.tenant_id.is_(None) if tenant_id is None else TaskDispatch.tenant_id == tenant_id
+    stmt = select(TaskDispatch.procrastinate_job_id).where(
+        tenant_filter,
+        TaskDispatch.business_op_id == business_op_id,
+    )
+    if task_name is not None:
+        stmt = stmt.where(TaskDispatch.task_name == normalize_task_name(task_name))
+    job_id = await platform_session.scalar(stmt)
+    if job_id is None:
+        return PlatformTaskJobState.NOT_FOUND
+
+    raw_status = await platform_session.scalar(
+        text("SELECT status::text FROM procrastinate_jobs WHERE id = :job_id"),
+        {"job_id": job_id},
+    )
+    if not isinstance(raw_status, str):
+        return PlatformTaskJobState.NOT_FOUND
+    try:
+        return PlatformTaskJobState(raw_status)
+    except ValueError:
+        raise RuntimeError(f"未知的队列作业状态：{raw_status!r}") from None
 
 
 async def enqueue_tenant_task(

@@ -9,7 +9,9 @@ import hashlib
 import logging
 from collections.abc import AsyncGenerator, Coroutine, Mapping, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Final, NoReturn
 from uuid import UUID, uuid4
 
@@ -94,7 +96,12 @@ from app.modules.tenants.schemas import (
     UpdateTenantPlanRequest,
     tenant_provision_lock,
 )
-from app.tasks.dispatch import DispatchStatus, defer_platform_task
+from app.tasks.dispatch import (
+    DispatchStatus,
+    PlatformTaskJobState,
+    defer_platform_task,
+    get_platform_task_job_state,
+)
 from app.tenancy import (
     TenantEnginePool,
     TenantMigrationOutcome,
@@ -120,6 +127,13 @@ _PROVISIONING_ACTOR_DESCRIPTION: Final[str] = "平台开通任务"
 _SYSTEM_EMPLOYEE_DISPLAY_NAME: Final[str] = "系统"
 _FAILURE_PERSIST_MAX_ATTEMPTS: Final[int] = 3
 _FAILURE_PERSIST_RETRY_DELAYS: Final[tuple[float, ...]] = (0.05, 0.1)
+_TERMINAL_RECOVERY_JOB_STATES: Final[frozenset[PlatformTaskJobState]] = frozenset(
+    {
+        PlatformTaskJobState.FAILED,
+        PlatformTaskJobState.ABORTED,
+        PlatformTaskJobState.SUCCEEDED,
+    }
+)
 
 
 def _get_page_size_max() -> int:
@@ -1219,6 +1233,38 @@ async def _safe_dispose_provisioning_tenant_engine(
         )
 
 
+@dataclass
+class _ProvisioningAdvisoryLockLease:
+    """租户开通咨询锁租约：支持在原物理连接上核验咨询锁是否仍由本会话持有。"""
+
+    acquired: bool
+    lock_key: int
+    tenant_id: UUID
+    _conn: AsyncConnection | None
+
+    async def is_still_held(self) -> bool:
+        """在原咨询锁物理连接上查询 pg_locks，确认本后端会话仍持有该 64 位咨询锁。"""
+        if not self.acquired or self._conn is None or self._conn.closed:
+            return False
+        try:
+            result = await self._conn.execute(
+                text(
+                    "SELECT EXISTS ("
+                    "SELECT 1 FROM pg_locks "
+                    "WHERE locktype = 'advisory' "
+                    "AND pid = pg_backend_pid() "
+                    "AND granted "
+                    "AND objsubid = 1 "
+                    "AND ((classid::bigint << 32) | objid::bigint) = :key"
+                    ")"
+                ),
+                {"key": self.lock_key},
+            )
+            return bool(result.scalar_one())
+        except Exception:
+            return False
+
+
 async def _release_provisioning_lock_connection(
     lock_conn: AsyncConnection,
     *,
@@ -1226,7 +1272,7 @@ async def _release_provisioning_lock_connection(
     tenant_id: UUID,
 ) -> None:
     try:
-        if lock_key is not None:
+        if lock_key is not None and not lock_conn.closed:
             try:
                 await lock_conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": lock_key})
             except Exception as exc:
@@ -1235,7 +1281,14 @@ async def _release_provisioning_lock_connection(
                     extra={"tenant_id": str(tenant_id), "error_type": type(exc).__name__},
                 )
     finally:
-        await lock_conn.close()
+        if not lock_conn.closed:
+            try:
+                await lock_conn.close()
+            except Exception as exc:
+                logger.warning(
+                    "关闭租户开通咨询锁连接时遇到异常",
+                    extra={"tenant_id": str(tenant_id), "error_type": type(exc).__name__},
+                )
 
 
 @asynccontextmanager
@@ -1282,8 +1335,8 @@ async def _hold_provisioning_advisory_lock(
 async def _try_provisioning_advisory_lock(
     platform_url: URL,
     tenant_id: UUID,
-) -> AsyncGenerator[bool]:
-    """非阻塞尝试获取租户开通咨询锁（供放弃/续跑在持行锁后防死锁互斥，屏蔽反复取消确保释放并关闭连接）。"""
+) -> AsyncGenerator[_ProvisioningAdvisoryLockLease]:
+    """非阻塞尝试获取租户开通咨询锁（供放弃/续跑防死锁互斥与锁存活核验，屏蔽反复取消确保释放并关闭连接）。"""
     lock_key = tenant_provisioning_lock_key(tenant_id)
     lock_engine = create_async_engine(
         platform_url,
@@ -1300,7 +1353,12 @@ async def _try_provisioning_advisory_lock(
         acquired = bool(
             (await lock_conn.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": lock_key})).scalar_one()
         )
-        yield acquired
+        yield _ProvisioningAdvisoryLockLease(
+            acquired=acquired,
+            lock_key=lock_key,
+            tenant_id=tenant_id,
+            _conn=lock_conn if acquired else None,
+        )
     except BaseException as exc:
         unwinding_exc = exc
         raise
@@ -1866,6 +1924,14 @@ async def _commit_step_succeeded(
             raise
 
 
+class _FailurePersistOutcome(StrEnum):
+    """开通步骤失败态落库结果：显式区分已落库、旧批次/已成功跳过与平台库临时不可写耗尽。"""
+
+    PERSISTED = "persisted"
+    SKIPPED_STALE_OR_SUCCEEDED = "skipped_stale_or_succeeded"
+    TRANSIENT_PERSIST_FAILED = "transient_persist_failed"
+
+
 async def _persist_provisioning_step_failure(
     platform_session_factory: async_sessionmaker[AsyncSession],
     *,
@@ -1874,7 +1940,9 @@ async def _persist_provisioning_step_failure(
     step_key: ProvisioningStepKey,
     safe_error: str,
     clock: UtcClock,
-) -> bool:
+    fallback_to_next_unfinished: bool = False,
+    fallback_error_suffix: str | None = None,
+) -> _FailurePersistOutcome:
     """将当前批次未成功步骤与租户可靠落为 failed 并写失败审计（含有限次快速重试，严守 attempt_id 守卫）。"""
     last_exc: Exception | None = None
     for attempt_idx in range(_FAILURE_PERSIST_MAX_ATTEMPTS):
@@ -1888,15 +1956,45 @@ async def _persist_provisioning_step_failure(
                         or tenant.provisioning_attempt_id != payload.attempt_id
                     ):
                         await p_sess.rollback()
-                        return False
-                    step_row = await _lock_step_row_or_fail(p_sess, tenant_id=tenant.id, step_number=step_number)
-                    if _is_step_already_succeeded(tenant, step_row):
+                        return _FailurePersistOutcome.SKIPPED_STALE_OR_SUCCEEDED
+
+                    steps = list(
+                        (
+                            await p_sess.execute(
+                                select(TenantProvisioningStep)
+                                .where(TenantProvisioningStep.tenant_id == tenant.id)
+                                .order_by(TenantProvisioningStep.step_number.asc())
+                                .with_for_update(key_share=True)
+                                .execution_options(populate_existing=True)
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    step_by_number = {s.step_number: s for s in steps}
+                    current_step = step_by_number.get(step_number)
+                    if current_step is None:
+                        raise RuntimeError(f"租户 {tenant.id} 缺少第 {step_number} 步开通记录")
+
+                    if not _is_step_already_succeeded(tenant, current_step):
+                        target_step = current_step
+                        effective_error = safe_error
+                    elif fallback_to_next_unfinished:
+                        next_step = next((s for s in steps if not _is_step_already_succeeded(tenant, s)), None)
+                        if next_step is None:
+                            await p_sess.rollback()
+                            return _FailurePersistOutcome.SKIPPED_STALE_OR_SUCCEEDED
+                        target_step = next_step
+                        suffix = fallback_error_suffix or "开通任务被中断，请续跑"
+                        effective_error = f"执行步骤「{PROVISIONING_STEP_TITLES[target_step.step_key]}」前{suffix}"
+                    else:
                         await p_sess.rollback()
-                        return False
+                        return _FailurePersistOutcome.SKIPPED_STALE_OR_SUCCEEDED
+
                     failed_at = read_clock(clock)
-                    step_row.status = ProvisioningStepStatus.FAILED
-                    step_row.finished_at = failed_at
-                    step_row.error_message = safe_error
+                    target_step.status = ProvisioningStepStatus.FAILED
+                    target_step.finished_at = failed_at
+                    target_step.error_message = effective_error
                     tenant.lifecycle_status = TenantLifecycleStatus.FAILED
                     tenant.updated_at = failed_at
                     await p_sess.flush()
@@ -1912,14 +2010,14 @@ async def _persist_provisioning_step_failure(
                             "tenant_code": tenant.code,
                             "initiated_by_account_id": str(payload.initiated_by_account_id),
                             "attempt_id": str(payload.attempt_id),
-                            "step": step_row.step_number,
-                            "step_key": step_row.step_key.value,
-                            "attempts": step_row.attempts,
-                            "error_message": safe_error,
+                            "step": target_step.step_number,
+                            "step_key": target_step.step_key.value,
+                            "attempts": target_step.attempts,
+                            "error_message": effective_error,
                         },
                     )
                     await p_sess.commit()
-                    return True
+                    return _FailurePersistOutcome.PERSISTED
                 except BaseException:
                     await p_sess.rollback()
                     raise
@@ -1950,7 +2048,7 @@ async def _persist_provisioning_step_failure(
             "error_type": type(last_exc).__name__ if last_exc is not None else "Unknown",
         },
     )
-    return False
+    return _FailurePersistOutcome.TRANSIENT_PERSIST_FAILED
 
 
 # 不注册为 AI 工具：租户 6 步后台开通编排仅由平台队列任务调用，严禁开放给 AI 智能体。
@@ -1969,6 +2067,8 @@ async def execute_tenant_provisioning(
     for step_number, step_key, _title in PROVISIONING_STEPS:
         step_title = PROVISIONING_STEP_TITLES[step_key]
         cancel_error_msg = f"执行步骤「{step_title}」被中断（CancelledError）：后台任务已取消，可重新发起续跑"
+        cancel_already_handled = False
+        persist_error_handled = False
         try:
             async with _hold_provisioning_advisory_lock(platform_url, payload.tenant_id):
                 # 1) 每步开始前核对租户存在、生命周期为 provisioning、批次编号一致；已成功步骤直接跳过且 attempts 不变
@@ -2095,6 +2195,7 @@ async def execute_tenant_provisioning(
                             "step_key": step_key.value,
                         },
                     )
+                    nested_cancels: list[asyncio.CancelledError] = []
                     await _await_uninterruptible(
                         _persist_provisioning_step_failure(
                             platform_session_factory,
@@ -2103,8 +2204,12 @@ async def execute_tenant_provisioning(
                             step_key=step_key,
                             safe_error=cancel_error_msg,
                             clock=clock,
-                        )
+                            fallback_to_next_unfinished=True,
+                            fallback_error_suffix="开通任务被中断（CancelledError），请续跑",
+                        ),
+                        cancel_sink=nested_cancels,
                     )
+                    cancel_already_handled = True
                     raise
                 except Exception as exc:
                     safe_error = _format_safe_provisioning_error(exc, step_key=step_key)
@@ -2118,7 +2223,8 @@ async def execute_tenant_provisioning(
                             "error_type": type(exc).__name__,
                         },
                     )
-                    await _await_uninterruptible(
+                    deferred_cancels: list[asyncio.CancelledError] = []
+                    persist_outcome = await _await_uninterruptible(
                         _persist_provisioning_step_failure(
                             platform_session_factory,
                             payload=payload,
@@ -2126,23 +2232,39 @@ async def execute_tenant_provisioning(
                             step_key=step_key,
                             safe_error=safe_error,
                             clock=clock,
-                        )
+                        ),
+                        cancel_sink=deferred_cancels,
                     )
+                    cancel_already_handled = True
+                    if deferred_cancels:
+                        raise deferred_cancels[0] from exc
+                    if persist_outcome is _FailurePersistOutcome.TRANSIENT_PERSIST_FAILED:
+                        persist_error_handled = True
+                        raise RuntimeError(
+                            f"租户 {payload.tenant_id} 第 {step_number} 步失败态写回耗尽重试，平台库暂时不可写"
+                        ) from exc
                     return False
         except asyncio.CancelledError:
-            # 覆盖锁获取或 Phase A running 写库期间的取消，确保租户同样不会卡死在 provisioning
-            await _await_uninterruptible(
-                _persist_provisioning_step_failure(
-                    platform_session_factory,
-                    payload=payload,
-                    step_number=step_number,
-                    step_key=step_key,
-                    safe_error=cancel_error_msg,
-                    clock=clock,
+            # 覆盖锁获取、Phase A 写库与步骤成功提交后的解锁期延迟取消（已成功步自动落到下一个未成功步）
+            if not cancel_already_handled:
+                outer_nested_cancels: list[asyncio.CancelledError] = []
+                await _await_uninterruptible(
+                    _persist_provisioning_step_failure(
+                        platform_session_factory,
+                        payload=payload,
+                        step_number=step_number,
+                        step_key=step_key,
+                        safe_error=cancel_error_msg,
+                        clock=clock,
+                        fallback_to_next_unfinished=True,
+                        fallback_error_suffix="开通任务被中断（CancelledError），请续跑",
+                    ),
+                    cancel_sink=outer_nested_cancels,
                 )
-            )
             raise
         except Exception as exc:
+            if persist_error_handled:
+                raise
             safe_error = _format_safe_provisioning_error(exc, step_key=step_key)
             logger.error(
                 "租户开通步骤准备阶段发生异常",
@@ -2154,7 +2276,8 @@ async def execute_tenant_provisioning(
                     "error_type": type(exc).__name__,
                 },
             )
-            await _await_uninterruptible(
+            outer_cancels: list[asyncio.CancelledError] = []
+            persist_outcome = await _await_uninterruptible(
                 _persist_provisioning_step_failure(
                     platform_session_factory,
                     payload=payload,
@@ -2162,8 +2285,17 @@ async def execute_tenant_provisioning(
                     step_key=step_key,
                     safe_error=safe_error,
                     clock=clock,
-                )
+                    fallback_to_next_unfinished=True,
+                    fallback_error_suffix="开通任务步骤切换异常，请续跑",
+                ),
+                cancel_sink=outer_cancels,
             )
+            if outer_cancels:
+                raise outer_cancels[0] from exc
+            if persist_outcome is _FailurePersistOutcome.TRANSIENT_PERSIST_FAILED:
+                raise RuntimeError(
+                    f"租户 {payload.tenant_id} 第 {step_number} 步失败态写回耗尽重试，平台库暂时不可写"
+                ) from exc
             return False
 
     return True
@@ -2206,7 +2338,7 @@ async def retry_tenant_provisioning(
 
         expected_head = get_tenant_schema_head()
         current_display_status = _compute_display_status(tenant, expected_head=expected_head, now=now)
-        if tenant.lifecycle_status is not TenantLifecycleStatus.FAILED:
+        if tenant.lifecycle_status not in {TenantLifecycleStatus.FAILED, TenantLifecycleStatus.PROVISIONING}:
             raise AppError(
                 ErrorCode.TENANT_STATE_CONFLICT,
                 "仅开通失败状态的租户允许续跑",
@@ -2214,13 +2346,28 @@ async def retry_tenant_provisioning(
             )
 
         platform_url = _resolve_platform_url_from_session(session)
-        async with _try_provisioning_advisory_lock(platform_url, tenant.id) as lock_acquired:
-            if not lock_acquired:
+        async with _try_provisioning_advisory_lock(platform_url, tenant.id) as lock_lease:
+            if not lock_lease.acquired:
                 raise AppError(
                     ErrorCode.TENANT_STATE_CONFLICT,
                     "租户开通状态正在变更中，当前不允许续跑",
                     detail={"status": current_display_status.value},
                 )
+
+            if tenant.lifecycle_status is TenantLifecycleStatus.PROVISIONING:
+                # 受控恢复：仅当当前批次存在对应队列作业且已达终态（非 todo/doing/无作业的放弃围栏）时允许续跑
+                job_state = await get_platform_task_job_state(
+                    session,
+                    tenant_id=tenant.id,
+                    business_op_id=tenant.provisioning_attempt_id,
+                    task_name=TENANT_PROVISION_TASK_NAME,
+                )
+                if job_state not in _TERMINAL_RECOVERY_JOB_STATES:
+                    raise AppError(
+                        ErrorCode.TENANT_STATE_CONFLICT,
+                        "仅开通失败状态的租户允许续跑",
+                        detail={"status": current_display_status.value},
+                    )
 
             # 校验 6 条标准步骤完整性并找出首个未成功步骤作为续跑起点
             _to_provisioning_step_items(steps)
@@ -2236,6 +2383,12 @@ async def retry_tenant_provisioning(
                 step.error_message = None
 
             if retried_from_step is None:
+                if tenant.lifecycle_status is TenantLifecycleStatus.PROVISIONING:
+                    raise AppError(
+                        ErrorCode.TENANT_STATE_CONFLICT,
+                        "租户开通步骤已全部完成，不允许续跑",
+                        detail={"status": current_display_status.value},
+                    )
                 raise RuntimeError(f"租户 {tenant.id} 状态为开通失败但全部 6 步均为成功，无法确定续跑起点")
 
             previous_attempt_id = tenant.provisioning_attempt_id
@@ -2288,6 +2441,39 @@ async def retry_tenant_provisioning(
     )
 
 
+async def _verify_abandon_lock_and_fence(
+    session: AsyncSession,
+    *,
+    lock_lease: _ProvisioningAdvisoryLockLease,
+    tenant_id: UUID,
+    fence_attempt_id: UUID,
+) -> None:
+    """物理删库前在同一咨询锁连接上核验锁仍由本会话持有，且平台行仍处于本次放弃围栏态。"""
+    if not await lock_lease.is_still_held():
+        raise AppError(
+            ErrorCode.TENANT_STATE_CONFLICT,
+            "租户开通咨询锁已断开或失效，已中止放弃开通操作",
+            detail={"tenant_id": str(tenant_id)},
+        )
+
+    try:
+        current_tenant = await session.get(Tenant, tenant_id, populate_existing=True)
+        fence_valid = (
+            current_tenant is not None
+            and current_tenant.lifecycle_status is TenantLifecycleStatus.PROVISIONING
+            and current_tenant.provisioning_attempt_id == fence_attempt_id
+        )
+    finally:
+        await session.rollback()
+
+    if not fence_valid or not await lock_lease.is_still_held():
+        raise AppError(
+            ErrorCode.TENANT_STATE_CONFLICT,
+            "租户放弃开通围栏已失效或状态已变更，已中止物理删库",
+            detail={"tenant_id": str(tenant_id)},
+        )
+
+
 async def _finalize_abandon_platform_cleanup(
     session: AsyncSession,
     *,
@@ -2298,12 +2484,28 @@ async def _finalize_abandon_platform_cleanup(
     database_dropped: bool,
     original_attempt_id: UUID,
     original_lifecycle: TenantLifecycleStatus,
+    fence_attempt_id: UUID,
+    lock_lease: _ProvisioningAdvisoryLockLease,
 ) -> None:
-    """放弃开通第 3 阶段：在开通咨询锁内删除租户成员关系、开通步骤与登记（保留新建平台账号）并提交平台审计。"""
+    """放弃开通第 3 阶段：核对锁与围栏批次一致后删除租户成员关系、步骤与登记（保留平台账号）并提交审计。"""
+    if not await lock_lease.is_still_held():
+        raise AppError(
+            ErrorCode.TENANT_STATE_CONFLICT,
+            "租户开通咨询锁已断开或失效，已中止平台登记清理",
+            detail={"tenant_id": str(tenant_id)},
+        )
     tenant = await _lock_tenant_for_update_or_none(session, tenant_id)
-    if tenant is None:
+    if (
+        tenant is None
+        or tenant.lifecycle_status is not TenantLifecycleStatus.PROVISIONING
+        or tenant.provisioning_attempt_id != fence_attempt_id
+    ):
         await session.rollback()
-        return
+        raise AppError(
+            ErrorCode.TENANT_STATE_CONFLICT,
+            "租户放弃开通围栏已失效或状态已变更，已中止平台登记清理",
+            detail={"tenant_id": str(tenant_id)},
+        )
     await session.execute(delete(TenantMembership).where(TenantMembership.tenant_id == tenant_id))
     await session.execute(delete(TenantProvisioningStep).where(TenantProvisioningStep.tenant_id == tenant_id))
     await session.delete(tenant)
@@ -2337,7 +2539,7 @@ async def abandon_tenant_provisioning(
     engine_pool: TenantEnginePool | None = None,
     clock: UtcClock = utc_now,
 ) -> None:
-    """放弃未完成的租户开通（204）：先持锁提交围栏失效旧批次并重置步骤，再删库，最后提交平台清理并保留平台账号。"""
+    """放弃未完成的租户开通（204）：先持锁提交不可续跑的围栏批次并重置步骤，核锁删库，再核围栏清理平台登记。"""
     try:
         # 全局锁序：Account → Admin → ServerSession(FOR SHARE) → 复核操作人 → Tenant → Steps → 非阻塞开通锁
         now, _ = await lock_and_verify_platform_actor(
@@ -2374,8 +2576,8 @@ async def abandon_tenant_provisioning(
             )
 
         platform_url = _resolve_platform_url_from_session(session)
-        async with _try_provisioning_advisory_lock(platform_url, tenant.id) as lock_acquired:
-            if not lock_acquired:
+        async with _try_provisioning_advisory_lock(platform_url, tenant.id) as lock_lease:
+            if not lock_lease.acquired:
                 raise AppError(
                     ErrorCode.TENANT_STATE_CONFLICT,
                     "租户开通步骤正在执行中，当前不允许放弃开通",
@@ -2386,10 +2588,11 @@ async def abandon_tenant_provisioning(
             database_name = tenant.database_name
             original_attempt_id = tenant.provisioning_attempt_id
             original_lifecycle = tenant.lifecycle_status
+            fence_attempt_id = uuid4()
 
-            # 阶段 1（删库前围栏提交）：换发未派发批次号、置 failed 并重置全部步骤，杜绝旧 worker 将无库租户置 ready
-            tenant.provisioning_attempt_id = uuid4()
-            tenant.lifecycle_status = TenantLifecycleStatus.FAILED
+            # 阶段 1（删库前围栏提交）：换发未入队围栏批次号并置 provisioning，既挡旧 worker 也挡并发 retry
+            tenant.provisioning_attempt_id = fence_attempt_id
+            tenant.lifecycle_status = TenantLifecycleStatus.PROVISIONING
             tenant.updated_at = now
             for step in steps:
                 step.status = ProvisioningStepStatus.PENDING
@@ -2398,7 +2601,13 @@ async def abandon_tenant_provisioning(
                 step.error_message = None
             await session.commit()
 
-            # 阶段 2（仍持开通咨询锁）：核对库身份标记后物理删库并记录脱敏结构化日志
+            # 阶段 2（核验原锁连接与围栏仍有效）：若已丢锁或围栏失效则立即报错中止，绝不执行物理删库
+            await _verify_abandon_lock_and_fence(
+                session,
+                lock_lease=lock_lease,
+                tenant_id=tenant_id,
+                fence_attempt_id=fence_attempt_id,
+            )
             drop_result = await drop_tenant_database(
                 platform_url,
                 tenant_id=tenant_id,
@@ -2417,7 +2626,7 @@ async def abandon_tenant_provisioning(
                 },
             )
 
-            # 阶段 3（仍持开通咨询锁）：清理平台成员关系/步骤/登记（保留新建平台账号）并提交审计
+            # 阶段 3（核验锁与围栏一致）：清理平台成员关系/步骤/登记（保留新建平台账号）并提交审计
             await _finalize_abandon_platform_cleanup(
                 session,
                 auth_session=auth_session,
@@ -2427,6 +2636,8 @@ async def abandon_tenant_provisioning(
                 database_dropped=drop_result.deleted,
                 original_attempt_id=original_attempt_id,
                 original_lifecycle=original_lifecycle,
+                fence_attempt_id=fence_attempt_id,
+                lock_lease=lock_lease,
             )
     except BaseException:
         await session.rollback()
