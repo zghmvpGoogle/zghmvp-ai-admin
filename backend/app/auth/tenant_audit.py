@@ -6,15 +6,17 @@
 """
 
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Final
+from typing import Final, Literal
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.field_policy import mask_phone
 from app.core.request_id import get_request_id
 from app.db.tenant.audit import (
     TenantAuditActorType,
@@ -24,13 +26,52 @@ from app.db.tenant.audit import (
 )
 
 type TenantAuditDetailScalar = str | int | float | bool | None
-type _ScalarFieldType = type[int] | type[bool] | type[str] | type[float]
+type SensitiveViewedSource = Literal["list", "detail", "create", "update", "transfer", "status"]
+type _SingleFieldType = type[int] | type[bool] | type[str] | type[float] | type[None]
+type _DetailFieldTypeSpec = _SingleFieldType | tuple[_SingleFieldType, ...]
+
+_ALLOWED_SINGLE_FIELD_TYPES: Final[frozenset[type[object]]] = frozenset({int, bool, str, float, type(None)})
+_SENSITIVE_VIEWED_SOURCES: Final[frozenset[str]] = frozenset(
+    {"list", "detail", "create", "update", "transfer", "status"}
+)
+_EMBEDDED_PHONE_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)1\d{10}(?!\d)")
+# 仅对人工输入文本/标识字段脱敏内嵌手机号，严禁作用于 UUID 字符串字段（UUID 末段 12 位十六进制可匹配 [a-f]1\d{10}）
+_PHONE_REDACTABLE_DETAIL_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "name",
+        "parent_name",
+        "parent_name_from",
+        "parent_name_to",
+        "name_from",
+        "name_to",
+        "display_name_from",
+        "display_name_to",
+        "position_from",
+        "position_to",
+        "employee_no",
+        "employee_no_from",
+        "employee_no_to",
+    }
+)
+
+
+def _redact_embedded_phones(value: str) -> str:
+    return _EMBEDDED_PHONE_RE.sub(lambda m: mask_phone(m.group(0)), value)
 
 
 class TenantAuditAction(StrEnum):
     """租户审计固定动作枚举（随各切片按动作白名单增量登记）。"""
 
     PERMISSION_CATALOG_SYNCED = "auth.permission_catalog_synced"
+    DEPARTMENT_CREATED = "department.created"
+    DEPARTMENT_UPDATED = "department.updated"
+    DEPARTMENT_MOVED = "department.moved"
+    DEPARTMENT_DELETED = "department.deleted"
+    EMPLOYEE_CREATED = "employee.created"
+    EMPLOYEE_UPDATED = "employee.updated"
+    EMPLOYEE_TRANSFERRED = "employee.transferred"
+    EMPLOYEE_STATUS_CHANGED = "employee.status_changed"
+    EMPLOYEE_SENSITIVE_VIEWED = "employee.sensitive_viewed"
 
 
 class TenantAuditDetailValidationError(ValueError):
@@ -43,7 +84,15 @@ class _TenantAuditActionPolicy:
 
     category: TenantAuditCategory
     allowed_actor_types: frozenset[TenantAuditActorType]
-    detail_field_types: Mapping[str, _ScalarFieldType]
+    detail_field_types: Mapping[str, _DetailFieldTypeSpec]
+
+    def __post_init__(self) -> None:
+        for field_name, spec in self.detail_field_types.items():
+            if isinstance(spec, tuple):
+                if not spec or any(item not in _ALLOWED_SINGLE_FIELD_TYPES for item in spec):
+                    raise ValueError(f"租户审计明细字段 {field_name} 的元组类型声明非法：{spec!r}")
+            elif spec not in _ALLOWED_SINGLE_FIELD_TYPES:
+                raise ValueError(f"租户审计明细字段 {field_name} 的标量类型声明非法：{spec!r}")
 
 
 _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolicy]] = MappingProxyType(
@@ -63,6 +112,123 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                 }
             ),
         ),
+        TenantAuditAction.DEPARTMENT_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "name": str,
+                    "parent_id": str,
+                    "parent_name": str,
+                    "sort_order": int,
+                    "has_dingtalk_dept_id": bool,
+                }
+            ),
+        ),
+        TenantAuditAction.DEPARTMENT_UPDATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "name_from": str,
+                    "name_to": str,
+                    "sort_order_from": int,
+                    "sort_order_to": int,
+                    "dingtalk_dept_id_changed": bool,
+                }
+            ),
+        ),
+        TenantAuditAction.DEPARTMENT_MOVED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "name": str,
+                    "parent_id_from": str,
+                    "parent_id_to": str,
+                    "parent_name_from": str,
+                    "parent_name_to": str,
+                    "subtree_size": int,
+                }
+            ),
+        ),
+        TenantAuditAction.DEPARTMENT_DELETED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "name": str,
+                    "parent_id": str,
+                    "parent_name": str,
+                }
+            ),
+        ),
+        TenantAuditAction.EMPLOYEE_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "employee_no": str,
+                    "primary_department_id": str,
+                    "part_time_department_count": int,
+                    "account_mode": str,
+                    "account_created": bool,
+                    "has_phone": bool,
+                }
+            ),
+        ),
+        TenantAuditAction.EMPLOYEE_UPDATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "employee_no_from": str,
+                    "employee_no_to": str,
+                    "display_name_from": str,
+                    "display_name_to": str,
+                    "position_from": (str, type(None)),
+                    "position_to": (str, type(None)),
+                    "part_time_departments_changed": bool,
+                    "phone_changed": bool,
+                }
+            ),
+        ),
+        TenantAuditAction.EMPLOYEE_TRANSFERRED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "from_department_id": str,
+                    "to_department_id": str,
+                    "revoke_old_roles": bool,
+                    "revoked_assignment_count": int,
+                    "removed_from_part_time": bool,
+                }
+            ),
+        ),
+        TenantAuditAction.EMPLOYEE_STATUS_CHANGED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "account_id": str,
+                    "from_status": str,
+                    "to_status": str,
+                    "revoked_session_count": int,
+                }
+            ),
+        ),
+        TenantAuditAction.EMPLOYEE_SENSITIVE_VIEWED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "view": str,
+                    "plain_row_count": int,
+                    "employee_ids": str,
+                }
+            ),
+        ),
     }
 )
 
@@ -71,8 +237,10 @@ TENANT_AUDIT_DETAIL_WHITELIST: Final[Mapping[TenantAuditAction, frozenset[str]]]
 )
 
 
-def _matches_strict_scalar_type(value: object, expected_type: _ScalarFieldType) -> bool:
-    """严格匹配声明的标量类型（bool 不得冒充 int 或 float）。"""
+def _matches_single_scalar_type(value: object, expected_type: _SingleFieldType) -> bool:
+    """严格匹配单个声明标量类型（bool 不得冒充 int 或 float；None 仅匹配显式声明的 type(None)）。"""
+    if expected_type is type(None):
+        return value is None
     if expected_type is bool:
         return isinstance(value, bool)
     if expected_type is int:
@@ -82,6 +250,19 @@ def _matches_strict_scalar_type(value: object, expected_type: _ScalarFieldType) 
     if expected_type is str:
         return isinstance(value, str)
     return False
+
+
+def _matches_strict_scalar_type(value: object, expected_type: _DetailFieldTypeSpec) -> bool:
+    """严格匹配声明的标量类型或显式可空标量元组（bool 不得冒充 int 或 float）。"""
+    if isinstance(expected_type, tuple):
+        return bool(expected_type) and any(_matches_single_scalar_type(value, item) for item in expected_type)
+    return _matches_single_scalar_type(value, expected_type)
+
+
+def _format_expected_type(expected_type: _DetailFieldTypeSpec) -> str:
+    if isinstance(expected_type, tuple):
+        return " | ".join(item.__name__ for item in expected_type)
+    return expected_type.__name__
 
 
 def _validate_tenant_audit_detail(
@@ -110,11 +291,20 @@ def _validate_tenant_audit_detail(
             raise TenantAuditDetailValidationError(f"租户审计动作 {action.value} 明细字段 {key} 不允许 NaN 或无穷大")
         if not _matches_strict_scalar_type(value, expected_type):
             raise TenantAuditDetailValidationError(
-                f"租户审计动作 {action.value} 明细字段 {key} 要求类型为 {expected_type.__name__}，"
+                f"租户审计动作 {action.value} 明细字段 {key} 要求类型为 {_format_expected_type(expected_type)}，"
                 f"实际收到 {type(value).__name__}"
             )
-        assert isinstance(value, str | int | float | bool)
-        validated[key] = value
+        assert value is None or isinstance(value, str | int | float | bool)
+        if (
+            action is TenantAuditAction.EMPLOYEE_SENSITIVE_VIEWED
+            and key == "view"
+            and value not in _SENSITIVE_VIEWED_SOURCES
+        ):
+            raise TenantAuditDetailValidationError(f"租户审计动作 {action.value} 明细字段 view 取值非法：{value!r}")
+        if isinstance(value, str) and key in _PHONE_REDACTABLE_DETAIL_KEYS:
+            validated[key] = _redact_embedded_phones(value)
+        else:
+            validated[key] = value
 
     if unknown_keys:
         raise TenantAuditDetailValidationError(
@@ -212,6 +402,7 @@ async def write_tenant_audit(
 
 __all__ = [
     "TENANT_AUDIT_DETAIL_WHITELIST",
+    "SensitiveViewedSource",
     "TenantAuditAction",
     "TenantAuditActorType",
     "TenantAuditCategory",

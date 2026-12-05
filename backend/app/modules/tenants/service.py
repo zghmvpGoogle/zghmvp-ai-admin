@@ -7,7 +7,7 @@
 import asyncio
 import hashlib
 import logging
-from collections.abc import AsyncGenerator, Coroutine, Mapping, Sequence
+from collections.abc import AsyncGenerator, Collection, Coroutine, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -87,6 +87,7 @@ from app.modules.tenants.schemas import (
     CreateTenantRequest,
     CreateTenantResponse,
     ExistingInitialAdminInput,
+    MemberAccountView,
     NewInitialAdminInput,
     TenantAdminCandidateItem,
     TenantAdminCandidateListResponse,
@@ -2860,18 +2861,193 @@ async def abandon_tenant_provisioning(
         raise
 
 
+# 不注册为 AI 工具：供 users 模块跨库预筛本租户成员平台账号编号的内部只读服务函数。
+async def list_member_account_ids(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    status: TenantMembershipStatus | None = None,
+    keyword: str | None = None,
+) -> frozenset[UUID]:
+    """按租户编号（可选叠加成员状态与用户名/邮箱关键字）查询本租户成员的平台账号编号集合。"""
+    stmt = select(TenantMembership.account_id).where(TenantMembership.tenant_id == tenant_id)
+    if status is not None:
+        stmt = stmt.where(TenantMembership.status == status)
+    if keyword is not None:
+        clean_keyword = keyword.strip()
+        if clean_keyword:
+            pattern = f"%{_escape_like_pattern(clean_keyword.lower())}%"
+            stmt = stmt.join(PlatformAccount, PlatformAccount.id == TenantMembership.account_id).where(
+                or_(
+                    func.lower(PlatformAccount.username).like(pattern, escape="\\"),
+                    func.lower(PlatformAccount.email).like(pattern, escape="\\"),
+                )
+            )
+    rows = (await platform_session.execute(stmt)).scalars().all()
+    return frozenset(rows)
+
+
+# 不注册为 AI 工具：供 users 模块批量补齐成员平台账号信息与成员状态的内部只读服务函数。
+async def load_member_accounts(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    account_ids: Collection[UUID],
+) -> dict[UUID, MemberAccountView]:
+    """按本租户与给定平台账号编号集合批量读取账号用户名、邮箱、最后登录时间及租户成员状态。"""
+    target_ids = frozenset(account_ids)
+    if not target_ids:
+        return {}
+    rows = (
+        await platform_session.execute(
+            select(
+                TenantMembership.account_id,
+                TenantMembership.status,
+                PlatformAccount.username,
+                PlatformAccount.email,
+                PlatformAccount.last_login_at,
+            )
+            .join(PlatformAccount, PlatformAccount.id == TenantMembership.account_id)
+            .where(
+                TenantMembership.tenant_id == tenant_id,
+                TenantMembership.account_id.in_(target_ids),
+            )
+        )
+    ).all()
+    return {
+        row[0]: MemberAccountView(
+            username=row[2],
+            email=row[3],
+            last_login_at=_as_utc_or_none(row[4]),
+            membership_status=row[1],
+        )
+        for row in rows
+    }
+
+
+# 不注册为 AI 工具：供 users 模块在 K_tenant 互斥下统计本租户正常成员数量的内部服务函数。
+async def count_active_memberships(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+) -> int:
+    """统计指定租户当前状态为 active（正常）的成员关系数量。"""
+    count = (
+        await platform_session.execute(
+            select(func.count())
+            .select_from(TenantMembership)
+            .where(
+                TenantMembership.tenant_id == tenant_id,
+                TenantMembership.status == TenantMembershipStatus.ACTIVE,
+            )
+        )
+    ).scalar_one()
+    return int(count)
+
+
+# 不注册为 AI 工具：供 users 模块在 K_tenant 互斥下以 FOR NO KEY UPDATE 锁定目标成员关系。
+async def lock_membership(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    account_id: UUID,
+) -> TenantMembership | None:
+    """以 FOR NO KEY UPDATE 锁定指定租户与平台账号的成员关系记录（不存在时返回 None）。"""
+    return (
+        await platform_session.execute(
+            select(TenantMembership)
+            .where(
+                TenantMembership.tenant_id == tenant_id,
+                TenantMembership.account_id == account_id,
+            )
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+
+
+# 不注册为 AI 工具：供 users 模块在 K_tenant 互斥下建立租户成员关系的内部写原语（审计由调用方写入）。
+async def create_membership(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    account_id: UUID,
+    status: TenantMembershipStatus = TenantMembershipStatus.ACTIVE,
+    now: datetime | None = None,
+) -> TenantMembership:
+    """在调用方平台库事务内插入一条租户成员关系记录并 flush（须先持有 K_tenant，不自行提交）。"""
+    effective_now = _as_utc(now) if now is not None else datetime.now(UTC)
+    membership = TenantMembership(
+        account_id=account_id,
+        tenant_id=tenant_id,
+        status=status,
+        created_at=effective_now,
+        status_changed_at=effective_now,
+    )
+    platform_session.add(membership)
+    await platform_session.flush()
+    return membership
+
+
+# 不注册为 AI 工具：供 users 模块在 K_tenant 互斥下变更租户成员状态的内部写原语（审计由调用方写入）。
+async def set_membership_status(
+    platform_session: AsyncSession,
+    membership: TenantMembership,
+    *,
+    status: TenantMembershipStatus,
+    now: datetime | None = None,
+) -> TenantMembership:
+    """在调用方平台库事务内更新已锁定的租户成员关系状态与变更时间并 flush（须先持有 K_tenant）。"""
+    effective_now = _as_utc(now) if now is not None else datetime.now(UTC)
+    membership.status = status
+    membership.status_changed_at = effective_now
+    await platform_session.flush()
+    return membership
+
+
+# 不注册为 AI 工具：供 users 模块跨库补偿时在 K_tenant 互斥下删除本次新建孤儿成员关系的内部写原语。
+async def delete_membership(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    account_id: UUID,
+) -> bool:
+    """在调用方平台库事务内删除指定租户成员关系记录并 flush（须先持有 K_tenant）。"""
+    existing = (
+        await platform_session.execute(
+            select(TenantMembership).where(
+                TenantMembership.tenant_id == tenant_id,
+                TenantMembership.account_id == account_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        return False
+    await platform_session.delete(existing)
+    await platform_session.flush()
+    return True
+
+
 __all__ = [
+    "MemberAccountView",
     "abandon_tenant_provisioning",
+    "count_active_memberships",
+    "create_membership",
     "create_tenant",
     "create_tenant_by_platform_admin",
+    "delete_membership",
     "disable_tenant",
     "enable_tenant",
     "execute_tenant_provisioning",
     "get_tenant",
     "get_tenant_provisioning",
+    "list_member_account_ids",
     "list_tenant_admin_candidates",
     "list_tenants",
+    "load_member_accounts",
+    "lock_membership",
     "retry_tenant_provisioning",
+    "set_membership_status",
     "tenant_provisioning_lock_key",
     "update_tenant_expiry",
     "update_tenant_plan",

@@ -3,8 +3,9 @@
 不注册为 AI 工具：本模块为 HTTP 鉴权与会话核对底座，严禁开放给 AI 智能体调用。
 """
 
+import contextlib
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
@@ -22,7 +23,14 @@ from app.auth.permissions import (
     resolve_platform_subject,
 )
 from app.auth.policy_runtime import PolicyRuntime, get_policy_runtime
+from app.auth.policy_version import lock_policy_version
 from app.auth.routes import PASSWORD_CHANGE_ALLOWED_OPERATIONS, RouteCategory, parse_route_policy
+from app.auth.tenant_admins import (
+    TENANT_ADMIN_GUARD_LOCK_TIMEOUT,
+    AvailableTenantAdmins,
+    lock_tenant_membership_guard,
+    query_available_tenant_admins_under_locks,
+)
 from app.core.errors import AppError, ErrorCode
 from app.core.request_id import get_request_id
 from app.core.settings import Settings
@@ -216,6 +224,193 @@ async def lock_and_verify_platform_actor(
         now=now,
     )
     return now, accounts_by_id
+
+
+@dataclass(frozen=True, slots=True)
+class TenantWriteGuardResult:
+    """租户写入口守卫输出：持锁实时复核后的租户上下文、可选套餐用户上限与可用管理员计数快照。"""
+
+    ctx: TenantContext
+    quota_max_users: int | None = None
+    available_admins: AvailableTenantAdmins | None = None
+
+
+async def enter_tenant_write_guard(
+    ctx: TenantContext,
+    platform_session: AsyncSession,
+    tenant_session: AsyncSession,
+    *,
+    required_permission: str,
+    clock: UtcClock = utc_now,
+    acquire_membership_guard: bool = False,
+    lock_plan_for_quota: bool = False,
+    count_admins: bool = False,
+) -> TenantWriteGuardResult:
+    """统一租户写入口守卫：强制 P -> T 连接池与锁序，并在锁内复核实时会话、成员、租户、员工与授权。"""
+    if tenant_session.in_transaction():
+        raise RuntimeError("租户写守卫必须在租户库事务起点调用：禁止先持有租户库锁再取平台库锁")
+
+    try:
+        if acquire_membership_guard or count_admins:
+            await lock_tenant_membership_guard(platform_session, tenant_id=ctx.tenant_id)
+        else:
+            p_state = (
+                await platform_session.execute(
+                    text("SELECT current_setting('transaction_isolation'), current_setting('transaction_read_only')")
+                )
+            ).one()
+            if str(p_state[0]).strip().lower() != "read committed" or str(p_state[1]).strip().lower() == "on":
+                raise RuntimeError("租户写守卫要求平台库事务为可写 READ COMMITTED")
+            await platform_session.execute(text(f"SET LOCAL lock_timeout = '{TENANT_ADMIN_GUARD_LOCK_TIMEOUT}'"))
+
+        locked_tenant = (
+            await platform_session.execute(
+                select(Tenant)
+                .where(Tenant.id == ctx.tenant_id)
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+
+        plan: Plan | None = None
+        if locked_tenant is not None:
+            plan_stmt = select(Plan).where(Plan.id == locked_tenant.plan_id).execution_options(populate_existing=True)
+            if lock_plan_for_quota:
+                plan_stmt = plan_stmt.with_for_update(read=True)
+            plan = (await platform_session.execute(plan_stmt)).scalar_one_or_none()
+
+        t_state = (
+            await tenant_session.execute(
+                text("SELECT current_setting('transaction_isolation'), current_setting('transaction_read_only')")
+            )
+        ).one()
+        if str(t_state[0]).strip().lower() != "read committed" or str(t_state[1]).strip().lower() == "on":
+            raise RuntimeError("租户写守卫要求租户库事务为可写 READ COMMITTED")
+        await tenant_session.execute(text(f"SET LOCAL lock_timeout = '{TENANT_ADMIN_GUARD_LOCK_TIMEOUT}'"))
+        await lock_policy_version(tenant_session)
+
+        now = read_clock(clock)
+        actor_row = (
+            await platform_session.execute(
+                select(ServerSession, PlatformAccount, TenantMembership)
+                .outerjoin(PlatformAccount, PlatformAccount.id == ServerSession.account_id)
+                .outerjoin(
+                    TenantMembership,
+                    (TenantMembership.tenant_id == ctx.tenant_id) & (TenantMembership.account_id == ctx.account_id),
+                )
+                .where(ServerSession.id == ctx.session_id)
+                .execution_options(populate_existing=True)
+            )
+        ).one_or_none()
+
+        if actor_row is None:
+            raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
+        server_session, account, membership = actor_row
+        if server_session.account_id != ctx.account_id:
+            raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
+        if now >= server_session.idle_expires_at or now >= server_session.absolute_expires_at:
+            raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
+        if server_session.status is not SessionStatus.ACTIVE:
+            raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，请重新登录")
+        if server_session.session_version != ctx.session_version:
+            raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，请刷新会话")
+        if account is None or account.status is not PlatformAccountStatus.ACTIVE:
+            raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
+        if account.password_change_required:
+            raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
+        if server_session.session_type is not SessionType.TENANT or server_session.current_tenant_id != ctx.tenant_id:
+            raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先选择租户")
+
+        if locked_tenant is None:
+            raise AppError(
+                ErrorCode.TENANT_UNAVAILABLE,
+                "租户不存在或不可用",
+                detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
+            )
+        if membership is None:
+            raise AppError(
+                ErrorCode.TENANT_UNAVAILABLE,
+                "您不是该租户的成员",
+                detail={"reason": TenantUnavailableReason.NOT_MEMBER.value},
+            )
+        if membership.status is not TenantMembershipStatus.ACTIVE:
+            raise AppError(
+                ErrorCode.TENANT_UNAVAILABLE,
+                "您在该租户的成员资格已停用",
+                detail={"reason": TenantUnavailableReason.MEMBERSHIP_DISABLED.value},
+            )
+
+        decision = evaluate_tenant_access(
+            exists=True,
+            lifecycle_status=locked_tenant.lifecycle_status,
+            schema_revision=locked_tenant.schema_revision,
+            expected_schema_head=get_tenant_schema_head(),
+            expires_at=locked_tenant.expires_at,
+            now=now,
+        )
+        if not decision.allowed:
+            raise decision_to_app_error(decision)
+
+        if plan is None:
+            raise RuntimeError(f"租户 {locked_tenant.id} 绑定的功能套餐不存在")
+        live_plan_permissions = frozenset(plan.permission_codes)
+        if required_permission not in live_plan_permissions:
+            raise AppError(
+                ErrorCode.PLAN_LIMIT_EXCEEDED,
+                "当前租户功能套餐未包含此功能权限",
+                detail={"permission": required_permission},
+            )
+
+        caller_emp_exists = (
+            await tenant_session.execute(
+                select(Employee.id).where(
+                    Employee.id == ctx.employee_id,
+                    Employee.account_id == ctx.account_id,
+                    Employee.employee_type == EmployeeType.MEMBER.value,
+                )
+            )
+        ).scalar_one_or_none()
+        if caller_emp_exists is None:
+            raise AppError(
+                ErrorCode.TENANT_UNAVAILABLE,
+                "当前账号在该租户中缺少员工资料",
+                detail={"reason": TenantUnavailableReason.PROFILE_MISSING.value},
+            )
+
+        fresh_grants = await load_tenant_grants(
+            tenant_session,
+            tenant_id=ctx.tenant_id,
+            employee_id=ctx.employee_id,
+            plan_permissions=live_plan_permissions,
+            cache=None,
+            fresh=True,
+        )
+        if not fresh_grants.has_permission_anywhere(required_permission):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "无权执行此操作")
+
+        fresh_ctx = replace(ctx, plan_permissions=live_plan_permissions, grants=fresh_grants)
+        available_admins = (
+            await query_available_tenant_admins_under_locks(
+                platform_session,
+                tenant_session,
+                tenant_id=ctx.tenant_id,
+            )
+            if count_admins
+            else None
+        )
+        return TenantWriteGuardResult(
+            ctx=fresh_ctx,
+            quota_max_users=int(plan.max_users) if lock_plan_for_quota else None,
+            available_admins=available_admins,
+        )
+    except BaseException:
+        if tenant_session.in_transaction():
+            with contextlib.suppress(Exception):
+                await tenant_session.rollback()
+        if platform_session.in_transaction():
+            with contextlib.suppress(Exception):
+                await platform_session.rollback()
+        raise
 
 
 async def enforce_route_policy(
@@ -494,10 +689,12 @@ __all__ = [
     "CurrentSessionDep",
     "TenantContext",
     "TenantContextDep",
+    "TenantWriteGuardResult",
     "UtcClock",
     "bearer_security",
     "csrf_and_refresh_cookie_openapi_parameters",
     "enforce_route_policy",
+    "enter_tenant_write_guard",
     "get_clock",
     "get_current_session",
     "get_tenant_context",
