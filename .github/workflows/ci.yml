@@ -180,7 +180,7 @@ jobs:
             exit 1
           fi
       - name: 上传 Playwright 报告、Trace 与脱敏后端/worker 诊断日志
-        if: failure()
+        if: always() && !cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-e2e-artifacts
@@ -188,5 +188,5 @@ jobs:
             frontend/e2e-diagnostics
             frontend/playwright-report
             frontend/test-results
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7

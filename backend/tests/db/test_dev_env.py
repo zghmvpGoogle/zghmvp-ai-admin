@@ -54,8 +54,11 @@ from app.db.platform.tenants import (
     TenantMembershipStatus,
     TenantProvisioningStep,
 )
-from app.db.tenant.employees import Employee, EmployeeType
+from app.db.tenant.audit import TenantAuditEvent
+from app.db.tenant.departments import Department
+from app.db.tenant.employees import Employee, EmployeeDepartment, EmployeeType
 from app.db.tenant.meta import TenantMeta
+from app.db.tenant.rbac import EmployeeDenyRule, EmployeeRoleAssignment, Role
 from app.main import create_app
 from app.tenancy import get_tenant_schema_head, tenant_database_name, tenant_identity_marker
 from scripts._git_env import REPO_LOCAL_GIT_ENV_VARS, sanitized_git_env
@@ -624,8 +627,10 @@ def test_setup_first_run_creates_owned_db_migrates_seeds_and_allows_real_login(
                         assert str(meta.tenant_id) == expected_tid
                         assert meta.tenant_code == expected_code
                         emps = list((await t_sess.execute(select(Employee))).scalars().all())
-                        emp_types = sorted(e.employee_type for e in emps)
-                        assert emp_types == [EmployeeType.MEMBER.value, EmployeeType.SYSTEM.value]
+                        system_emps = [e for e in emps if e.employee_type == EmployeeType.SYSTEM.value]
+                        member_emps = [e for e in emps if e.employee_type == EmployeeType.MEMBER.value]
+                        assert len(system_emps) == 1
+                        assert len(member_emps) == (9 if expected_code == "alpha" else 3)
                 finally:
                     await t_engine.dispose()
 
@@ -757,7 +762,7 @@ def test_setup_repeat_preserves_changed_password_and_case_insensitive_seed_idemp
             try:
                 async with factory() as session:
                     account_count = (await session.execute(select(func.count(PlatformAccount.id)))).scalar_one()
-                    assert account_count == 1
+                    assert account_count == 10
                     account = (
                         await session.execute(select(PlatformAccount).where(PlatformAccount.username == "admin"))
                     ).scalar_one()
@@ -1889,7 +1894,7 @@ def test_concurrent_reset_and_foreign_setup_serialized_by_pg_advisory_lock(
                 try:
                     async with factory() as session:
                         count = (await session.execute(select(func.count(PlatformAccount.id)))).scalar_one()
-                        assert count == 1
+                        assert count == 10
                 finally:
                     await engine.dispose()
 
@@ -2024,7 +2029,7 @@ def test_dual_pg18_instances_same_db_name_rejects_omitted_port_pgport_and_routin
             cur.execute("CREATE TABLE _inst_a_sentinel (val TEXT NOT NULL)")
             cur.execute("INSERT INTO _inst_a_sentinel VALUES ('a-intact')")
             cur.execute("SELECT COUNT(*) FROM platform_accounts")
-            assert cur.fetchone() == (1,)
+            assert cur.fetchone() == (10,)
             cur.execute("SELECT version_num FROM alembic_version ORDER BY version_num")
             before_versions_a = [row[0] for row in cur.fetchall()]
             assert before_versions_a
@@ -2108,7 +2113,7 @@ def test_dual_pg18_instances_same_db_name_rejects_omitted_port_pgport_and_routin
             cur.execute("SELECT val FROM _inst_a_sentinel")
             assert cur.fetchall() == [("a-intact",)]
             cur.execute("SELECT COUNT(*) FROM platform_accounts")
-            assert cur.fetchone() == (1,)
+            assert cur.fetchone() == (10,)
             cur.execute("SELECT version_num FROM alembic_version ORDER BY version_num")
             after_versions_a = [row[0] for row in cur.fetchall()]
             assert after_versions_a == before_versions_a
@@ -2602,6 +2607,11 @@ def test_static_guard_no_hardcoded_secrets_no_fstring_ddl_and_strict_env_whiteli
     assert "create_plan" in called_names
     assert "create_tenant_by_platform_admin" in called_names
     assert "drain_queued_tasks_once" in called_names
+    assert "create_department" in called_names
+    assert "create_role" in called_names
+    assert "create_employee" in called_names
+    assert "create_role_assignment" in called_names
+    assert "create_deny_rule" in called_names
     for forbidden_orm in (
         "PlatformAccount",
         "PlatformAdmin",
@@ -2609,6 +2619,11 @@ def test_static_guard_no_hardcoded_secrets_no_fstring_ddl_and_strict_env_whiteli
         "Tenant",
         "TenantProvisioningStep",
         "TenantMembership",
+        "Department",
+        "Role",
+        "Employee",
+        "EmployeeRoleAssignment",
+        "EmployeeDenyRule",
     ):
         assert forbidden_orm not in called_names, f"禁止绕过服务层直接构造 ORM 模型 {forbidden_orm}"
 
@@ -3188,3 +3203,244 @@ def test_r2_b3_reset_restores_allow_connections_on_phase1_abort_and_fences_concu
             _drop_database_if_owned_comment(explicit_admin, tenant_database_name("alpha"), alpha_comments_seen)
             _drop_database_if_owned_comment(explicit_admin, tenant_database_name("beta"), beta_comments_seen)
             _drop_database_if_owned_comment(explicit_admin, gamma_db, owned_gamma)
+
+
+def test_setup_seeds_golden_sample_via_services_allows_subject_logins_and_repeat_is_idempotent(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """#63：setup 经服务层建立 alpha/beta 黄金样表、一次性打印各账号初始密码、不泄露审计明文且重复执行完全幂等。"""
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-golden-seed")
+
+    with _managed_temp_db_name(platform_admin_url) as (_db_name, db_url):
+        env = _base_dev_env(_explicit_pg_url(platform_admin_url), db_url)
+        out_1, err_1 = io.StringIO(), io.StringIO()
+        code_1 = dev_env.main(
+            ["setup"],
+            env=env,
+            app_env_files=None,
+            local_env_files=None,
+            worktree_path=wt_dir,
+            worktree_git_dir=git_dir,
+            stdout=out_1,
+            stderr=err_1,
+        )
+        assert code_1 == 0, err_1.getvalue()
+        assert err_1.getvalue() == ""
+        out_text = out_1.getvalue()
+
+        # 解析全部黄金样表新建账号一次性初始密码（共 9 个新建员工账号 + 1 个 admin）
+        golden_pwd_re = re.compile(r"黄金样表账号 (\S+)（[^）]+）初始密码（仅显示一次，首次登录必须修改）：(\S+)")
+        golden_pwds = dict(golden_pwd_re.findall(out_text))
+        assert set(golden_pwds) == {
+            "golden_r1",
+            "golden_r2",
+            "golden_r3",
+            "golden_r4",
+            "zhang_ming",
+            "li_hua",
+            "zhao_lei",
+            "wang_fang",
+            "chen_jing",
+        }
+        all_pwds = list(_INITIAL_PWD_RE.findall(out_text))
+        assert len(all_pwds) == 10
+
+        async def _verify_golden_structures() -> tuple[str, str, int, int, int]:
+            p_engine = create_platform_engine(db_url)
+            p_factory = create_platform_session_factory(p_engine)
+            try:
+                async with p_factory() as p_sess:
+                    tenants = {t.code: t for t in (await p_sess.execute(select(Tenant))).scalars().all()}
+                    p_audits = (await p_sess.execute(select(PlatformAuditLog))).scalars().all()
+                    for row in p_audits:
+                        blob = json.dumps({"detail": row.detail, "reason": row.reason}, ensure_ascii=False)
+                        for secret_pwd in all_pwds:
+                            assert secret_pwd not in blob
+                        for raw_phone in ("13800138001", "13800138002", "13800138003", "13900139004"):
+                            assert raw_phone not in blob
+                    p_audit_count = len(p_audits)
+
+                alpha_url = _db_url_for(platform_admin_url, tenants["alpha"].database_name)
+                beta_url = _db_url_for(platform_admin_url, tenants["beta"].database_name)
+
+                a_engine = create_platform_engine(alpha_url)
+                b_engine = create_platform_engine(beta_url)
+                a_factory = create_platform_session_factory(a_engine)
+                b_factory = create_platform_session_factory(b_engine)
+                try:
+                    async with a_factory() as a_sess:
+                        depts_a = {d.name: d for d in (await a_sess.execute(select(Department))).scalars().all()}
+                        assert set(depts_a) == {"开发租户 Alpha", "华东大区", "财务部", "销售一部", "销售二部"}
+                        roles_a = {r.code for r in (await a_sess.execute(select(Role))).scalars().all()}
+                        assert roles_a == {"tenant_admin", "dept_manager", "staff", "hidden_viewer"}
+                        emps_a = {
+                            str(e.employee_no): e
+                            for e in (await a_sess.execute(select(Employee))).scalars().all()
+                            if e.employee_type == EmployeeType.MEMBER.value
+                        }
+                        assert {"R1", "R2", "R3", "SUBJ_ZM", "SUBJ_LH", "SUBJ_ZL", "SUBJ_WF", "SUBJ_CJ"}.issubset(
+                            set(emps_a)
+                        )
+                        zm_pt = (
+                            (
+                                await a_sess.execute(
+                                    select(EmployeeDepartment.department_id).where(
+                                        EmployeeDepartment.employee_id == emps_a["SUBJ_ZM"].id
+                                    )
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        assert list(zm_pt) == [depts_a["销售二部"].id]
+                        lh_denies = (
+                            (
+                                await a_sess.execute(
+                                    select(EmployeeDenyRule).where(EmployeeDenyRule.employee_id == emps_a["SUBJ_LH"].id)
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        assert len(lh_denies) == 2
+                        a_audits = (await a_sess.execute(select(TenantAuditEvent))).scalars().all()
+                        for ev in a_audits:
+                            blob = json.dumps(ev.detail, ensure_ascii=False)
+                            for secret_pwd in all_pwds:
+                                assert secret_pwd not in blob
+                            for raw_phone in ("13800138001", "13800138002", "13800138003", "13900139004"):
+                                assert raw_phone not in blob
+                        a_audit_count = len(a_audits)
+
+                    async with b_factory() as b_sess:
+                        depts_b = {d.name for d in (await b_sess.execute(select(Department))).scalars().all()}
+                        assert depts_b == {"开发租户 Beta", "运营部"}
+                        roles_b = {r.code for r in (await b_sess.execute(select(Role))).scalars().all()}
+                        assert roles_b == {"tenant_admin", "hidden_viewer"}
+                        assigns_b = (await b_sess.execute(select(EmployeeRoleAssignment))).scalars().all()
+                        assert len(assigns_b) == 2  # initial tenant_admin + SUBJ_CJ_B hidden_viewer
+                        b_audits = (await b_sess.execute(select(TenantAuditEvent))).scalars().all()
+                        for ev in b_audits:
+                            blob = json.dumps(ev.detail, ensure_ascii=False)
+                            for secret_pwd in all_pwds:
+                                assert secret_pwd not in blob
+                            assert "13900139004" not in blob
+                        b_audit_count = len(b_audits)
+                finally:
+                    await a_engine.dispose()
+                    await b_engine.dispose()
+            finally:
+                await p_engine.dispose()
+            return str(tenants["alpha"].id), str(tenants["beta"].id), p_audit_count, a_audit_count, b_audit_count
+
+        alpha_tid, beta_tid, _p_cnt_1, a_cnt_1, b_cnt_1 = asyncio.run(_verify_golden_structures())
+
+        # 陈静用打印的初始密码完成首次改密并分别进入 alpha / beta 验证黄金样表可见行
+        app_settings = Settings(
+            platform_database_url=SecretStr(db_url),
+            token_signing_key=SecretStr(secrets.token_hex(32)),
+            app_env=AppEnv.DEVELOPMENT,
+            file_storage_root=TEST_STORAGE_ROOT,
+        )
+        cj_new_pwd = f"ChenJing#{secrets.token_urlsafe(10)}9!"
+        with TestClient(create_app(settings=app_settings)) as client:
+            r_login = client.post(
+                "/api/v1/session/login",
+                json={"login": "chen_jing", "password": golden_pwds["chen_jing"]},
+            )
+            assert r_login.status_code == 200
+            assert r_login.json()["next_step"] == "password_change"
+            tok_init = r_login.json()["access_token"]
+
+            r_pwd = client.post(
+                "/api/v1/session/password",
+                headers={"Authorization": f"Bearer {tok_init}"},
+                json={
+                    "current_password": golden_pwds["chen_jing"],
+                    "new_password": cj_new_pwd,
+                    "new_password_confirm": cj_new_pwd,
+                },
+            )
+            assert r_pwd.status_code == 200
+            tok_pending = r_pwd.json()["access_token"]
+
+            r_enter_a = client.post(
+                "/api/v1/session/tenant",
+                headers={"Authorization": f"Bearer {tok_pending}"},
+                json={"tenant_id": alpha_tid},
+            )
+            assert r_enter_a.status_code == 200
+            tok_a = r_enter_a.json()["access_token"]
+
+            r_list_a = client.get(
+                "/api/v1/tenant/users/employees",
+                headers={"Authorization": f"Bearer {tok_a}"},
+            )
+            assert r_list_a.status_code == 200
+            rows_a = {item["employee_no"]: item for item in r_list_a.json()["items"]}
+            assert "R1" in rows_a
+            assert rows_a["R1"]["phone"] == "13800138001"
+            assert "R2" not in rows_a
+            assert "R3" not in rows_a
+            assert "R4" not in rows_a
+
+            r_enter_b = client.post(
+                "/api/v1/session/tenant",
+                headers={"Authorization": f"Bearer {tok_a}"},
+                json={"tenant_id": beta_tid},
+            )
+            assert r_enter_b.status_code == 200
+            tok_b = r_enter_b.json()["access_token"]
+
+            r_list_b = client.get(
+                "/api/v1/tenant/users/employees",
+                headers={"Authorization": f"Bearer {tok_b}"},
+            )
+            assert r_list_b.status_code == 200
+            rows_b = {item["employee_no"]: item for item in r_list_b.json()["items"]}
+            assert "R4" in rows_b
+            assert rows_b["R4"]["phone"] is None
+            assert "R1" not in rows_b
+
+        # 重复执行 setup：不产生任何新增组织/角色/员工/分配/拒绝规则，且保留陈静已改密码
+        async def _counts_before_repeat() -> tuple[int, int]:
+            p_engine = create_platform_engine(db_url)
+            p_factory = create_platform_session_factory(p_engine)
+            try:
+                async with p_factory() as p_sess:
+                    p_cnt = int((await p_sess.execute(select(func.count(PlatformAuditLog.id)))).scalar_one())
+                    acc_cnt = int((await p_sess.execute(select(func.count(PlatformAccount.id)))).scalar_one())
+                    return p_cnt, acc_cnt
+            finally:
+                await p_engine.dispose()
+
+        p_before_repeat, acc_before_repeat = asyncio.run(_counts_before_repeat())
+        out_2, err_2 = io.StringIO(), io.StringIO()
+        code_2 = dev_env.main(
+            ["setup"],
+            env=env,
+            app_env_files=None,
+            local_env_files=None,
+            worktree_path=wt_dir,
+            worktree_git_dir=git_dir,
+            stdout=out_2,
+            stderr=err_2,
+        )
+        assert code_2 == 0, err_2.getvalue()
+        assert "跨部门权限黄金样表开发数据已存在，已跳过" in out_2.getvalue()
+        assert _INITIAL_PWD_RE.search(out_2.getvalue()) is None
+        p_after_repeat, acc_after_repeat = asyncio.run(_counts_before_repeat())
+        assert p_after_repeat == p_before_repeat
+        assert acc_after_repeat == acc_before_repeat
+        _, _, _, a_cnt_2, b_cnt_2 = asyncio.run(_verify_golden_structures())
+        assert a_cnt_2 >= a_cnt_1
+        assert b_cnt_2 == b_cnt_1
+
+        with TestClient(create_app(settings=app_settings)) as client2:
+            r_relogin = client2.post(
+                "/api/v1/session/login",
+                json={"login": "chen_jing", "password": cj_new_pwd},
+            )
+            assert r_relogin.status_code == 200
+            assert r_relogin.json()["next_step"] == "tenant_selection"

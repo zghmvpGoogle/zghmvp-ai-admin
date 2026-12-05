@@ -290,36 +290,56 @@ async def enter_tenant_write_guard(
         await lock_policy_version(tenant_session)
 
         now = read_clock(clock)
-        actor_row = (
-            await platform_session.execute(
-                select(ServerSession, PlatformAccount, TenantMembership)
-                .outerjoin(PlatformAccount, PlatformAccount.id == ServerSession.account_id)
-                .outerjoin(
-                    TenantMembership,
-                    (TenantMembership.tenant_id == ctx.tenant_id) & (TenantMembership.account_id == ctx.account_id),
+        if ctx.session_id is not None:
+            actor_row = (
+                await platform_session.execute(
+                    select(ServerSession, PlatformAccount, TenantMembership)
+                    .outerjoin(PlatformAccount, PlatformAccount.id == ServerSession.account_id)
+                    .outerjoin(
+                        TenantMembership,
+                        (TenantMembership.tenant_id == ctx.tenant_id) & (TenantMembership.account_id == ctx.account_id),
+                    )
+                    .where(ServerSession.id == ctx.session_id)
+                    .execution_options(populate_existing=True)
                 )
-                .where(ServerSession.id == ctx.session_id)
-                .execution_options(populate_existing=True)
-            )
-        ).one_or_none()
+            ).one_or_none()
 
-        if actor_row is None:
-            raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
-        server_session, account, membership = actor_row
-        if server_session.account_id != ctx.account_id:
-            raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
-        if now >= server_session.idle_expires_at or now >= server_session.absolute_expires_at:
-            raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
-        if server_session.status is not SessionStatus.ACTIVE:
-            raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，请重新登录")
-        if server_session.session_version != ctx.session_version:
-            raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，请刷新会话")
-        if account is None or account.status is not PlatformAccountStatus.ACTIVE:
-            raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
-        if account.password_change_required:
-            raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
-        if server_session.session_type is not SessionType.TENANT or server_session.current_tenant_id != ctx.tenant_id:
-            raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先选择租户")
+            if actor_row is None:
+                raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
+            server_session, account, membership = actor_row
+            if server_session.account_id != ctx.account_id:
+                raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
+            if now >= server_session.idle_expires_at or now >= server_session.absolute_expires_at:
+                raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
+            if server_session.status is not SessionStatus.ACTIVE:
+                raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，请重新登录")
+            if server_session.session_version != ctx.session_version:
+                raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，请刷新会话")
+            if account is None or account.status is not PlatformAccountStatus.ACTIVE:
+                raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
+            if account.password_change_required:
+                raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
+            if (
+                server_session.session_type is not SessionType.TENANT
+                or server_session.current_tenant_id != ctx.tenant_id
+            ):
+                raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先选择租户")
+        else:
+            cli_actor_row = (
+                await platform_session.execute(
+                    select(PlatformAccount, TenantMembership)
+                    .outerjoin(
+                        TenantMembership,
+                        (TenantMembership.tenant_id == ctx.tenant_id)
+                        & (TenantMembership.account_id == PlatformAccount.id),
+                    )
+                    .where(PlatformAccount.id == ctx.account_id)
+                    .execution_options(populate_existing=True)
+                )
+            ).one_or_none()
+            account, membership = cli_actor_row if cli_actor_row is not None else (None, None)
+            if account is None or account.status is not PlatformAccountStatus.ACTIVE:
+                raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，无法执行租户写操作")
 
         if locked_tenant is None:
             raise AppError(
@@ -636,7 +656,105 @@ def get_tenant_context(
     tenant_context: object = getattr(request.state, "tenant_context", None)
     if not isinstance(tenant_context, TenantContext):
         raise RuntimeError("当前请求缺少租户上下文，请确认路由已声明 RouteCategory.TENANT")
+    if tenant_context.session_id is None:
+        raise RuntimeError("HTTP 租户路由上下文必须绑定真实服务端会话")
     return tenant_context
+
+
+# 不注册为 AI 工具：仅供本地 CLI 与开发种子在无 HTTP 会话场景下构建经核验的租户操作人上下文，严禁暴露给 HTTP 或 AI。
+async def build_cli_tenant_context(
+    platform_session: AsyncSession,
+    tenant_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    actor_account_id: UUID,
+    clock: UtcClock = utc_now,
+) -> TenantContext:
+    """为内部 CLI/种子构建不伪造 HTTP ServerSession 的租户操作人上下文（核对账号、成员、租户、套餐与授权）。"""
+    now = read_clock(clock)
+    row = (
+        await platform_session.execute(
+            select(Tenant, Plan, PlatformAccount, TenantMembership)
+            .outerjoin(Plan, Plan.id == Tenant.plan_id)
+            .outerjoin(PlatformAccount, PlatformAccount.id == actor_account_id)
+            .outerjoin(
+                TenantMembership,
+                (TenantMembership.tenant_id == Tenant.id) & (TenantMembership.account_id == actor_account_id),
+            )
+            .where(Tenant.id == tenant_id)
+            .execution_options(populate_existing=True)
+        )
+    ).one_or_none()
+    if row is None:
+        raise AppError(
+            ErrorCode.TENANT_UNAVAILABLE,
+            "租户不存在或不可用",
+            detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
+        )
+    tenant, plan, account, membership = row
+    if account is None or account.status is not PlatformAccountStatus.ACTIVE:
+        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "指定的租户操作人账号不存在或状态不可用")
+    if membership is None or membership.status is not TenantMembershipStatus.ACTIVE:
+        raise AppError(
+            ErrorCode.TENANT_UNAVAILABLE,
+            "指定的租户操作人不是该租户的有效成员",
+            detail={
+                "reason": (
+                    TenantUnavailableReason.NOT_MEMBER.value
+                    if membership is None
+                    else TenantUnavailableReason.MEMBERSHIP_DISABLED.value
+                )
+            },
+        )
+    decision = evaluate_tenant_access(
+        exists=True,
+        lifecycle_status=tenant.lifecycle_status,
+        schema_revision=tenant.schema_revision,
+        expected_schema_head=get_tenant_schema_head(),
+        expires_at=tenant.expires_at,
+        now=now,
+    )
+    if not decision.allowed:
+        raise decision_to_app_error(decision)
+    if plan is None:
+        raise RuntimeError(f"租户 {tenant.id} 绑定的功能套餐不存在")
+
+    employee_id = (
+        await tenant_session.execute(
+            select(Employee.id).where(
+                Employee.account_id == actor_account_id,
+                Employee.employee_type == EmployeeType.MEMBER.value,
+            )
+        )
+    ).scalar_one_or_none()
+    if employee_id is None:
+        raise AppError(
+            ErrorCode.TENANT_UNAVAILABLE,
+            "指定的租户操作人在该租户中缺少员工资料",
+            detail={"reason": TenantUnavailableReason.PROFILE_MISSING.value},
+        )
+
+    plan_permissions = frozenset(plan.permission_codes)
+    grants = await load_tenant_grants(
+        tenant_session,
+        tenant_id=tenant.id,
+        employee_id=employee_id,
+        plan_permissions=plan_permissions,
+        cache=None,
+        fresh=True,
+    )
+    return TenantContext(
+        tenant_id=tenant.id,
+        tenant_code=tenant.code,
+        tenant_name=tenant.name,
+        account_id=actor_account_id,
+        employee_id=employee_id,
+        session_id=None,
+        session_version=0,
+        plan_permissions=plan_permissions,
+        request_id=None,
+        grants=grants,
+    )
 
 
 async def require_csrf_header(request: Request) -> None:
@@ -692,6 +810,7 @@ __all__ = [
     "TenantWriteGuardResult",
     "UtcClock",
     "bearer_security",
+    "build_cli_tenant_context",
     "csrf_and_refresh_cookie_openapi_parameters",
     "enforce_route_policy",
     "enter_tenant_write_guard",

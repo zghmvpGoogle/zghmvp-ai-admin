@@ -15,7 +15,7 @@ export function TenantStatusBadge({ status }: TenantStatusBadgeProps) {
       color={meta.chipColor}
       size="sm"
       variant={meta.chipVariant}
-      className="whitespace-nowrap"
+      className="rounded-sm whitespace-nowrap"
       data-tenant-status={status}
     >
       <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${meta.dotClassName}`} />

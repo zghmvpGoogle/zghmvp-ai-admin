@@ -1,11 +1,13 @@
-import { Alert, Button, Chip, CloseButton } from '@heroui/react'
+import { Alert, Button, CloseButton } from '@heroui/react'
 import { useLocation, useRouter } from '@tanstack/react-router'
 import { LayoutGrid, LogOut, Moon, PanelLeftClose, PanelLeftOpen, ShieldCheck, Sun, Users } from 'lucide-react'
 import { type MouseEvent, type ReactNode, useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { SessionMenuItem } from '@/api/generated/model'
+import { ProChip } from '@/components/common'
 import { BRAND_THEMES, type BrandTheme } from '@/features/platform/constants'
+import { WorkspaceSwitcher } from '@/features/session'
 import { isStaleSessionResponseError } from '@/lib/api-client'
 import type { SessionManager } from '@/lib/session-manager'
 
@@ -138,10 +140,10 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
             </span>
             <span className="truncate text-sm font-semibold tracking-tight text-foreground">数据分析后台</span>
             <span className="h-4 w-px shrink-0 bg-separator" aria-hidden="true" />
-            <Chip color="accent" size="sm" variant="soft">
-              平台管理
-            </Chip>
+            <ProChip tone="accent">平台管理</ProChip>
           </div>
+
+          <WorkspaceSwitcher sessionManager={sessionManager} />
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
@@ -170,7 +172,7 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
           >
             <span
               aria-hidden="true"
-              className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-accent-soft-foreground"
+              className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-accent-soft text-xs font-semibold text-accent-soft-foreground"
             >
               {getAvatarLabel(displayName, username)}
             </span>

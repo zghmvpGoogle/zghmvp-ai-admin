@@ -14,12 +14,16 @@
 """
 
 import argparse
+import asyncio
 import hashlib
 import json
 import os
 import re
+import secrets
 import signal
+import socket
 import sys
+import time
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -32,13 +36,48 @@ import psycopg
 from alembic import command
 from alembic.config import Config
 from psycopg import sql
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.pool import NullPool
 
+from app.auth import PolicyChangePublisher
+from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
+from app.auth.guard import build_cli_tenant_context
+from app.auth.permissions import (
+    ORG_DEPARTMENT_READ,
+    PermissionScope,
+    list_permission_codes,
+)
+from app.core.security import hash_password
+from app.db.platform.accounts import PlatformAccount
+from app.db.platform.session import create_platform_engine, create_platform_session_factory
+from app.db.platform.tenants import Tenant, TenantLifecycleStatus
+from app.db.tenant.departments import Department
+from app.db.tenant.rbac import TenantDataScopeType
+from app.modules.plans.schemas import CreatePlanRequest, PlanQuotasInput
+from app.modules.plans.service import create_plan
+from app.modules.platform.service import create_platform_admin
+from app.modules.roles.schemas import (
+    CreateRoleAssignmentRequest,
+    CreateRoleRequest,
+    RoleDataScopeConfig,
+    RoleFieldPolicyItem,
+)
+from app.modules.roles.service import create_role, create_role_assignment
+from app.modules.tenants.schemas import CreateTenantRequest, ExistingInitialAdminInput
+from app.modules.tenants.service import create_tenant_by_platform_admin
+from app.modules.users.schemas import (
+    CreateEmployeeRequest,
+    ExistingEmployeeAccountInput,
+    NewEmployeeAccountInput,
+)
+from app.modules.users.service import create_employee
 from app.tenancy import (
     TENANT_IDENTITY_COMMENT_PREFIX,
+    TenantEnginePool,
+    dispose_all_tenant_engines,
+    open_tenant_session,
     tenant_database_name,
     tenant_identity_marker,
     validate_tenant_code,
@@ -51,6 +90,14 @@ from scripts._pg_admin import (
 )
 from scripts._pg_admin import (
     lookup_database_and_comment as _lookup_database_and_comment,
+)
+from scripts.dev_env import (
+    _ALPHA_ASSIGNMENT_SPECS,
+    _ALPHA_EMPLOYEE_SPECS,
+    _ALPHA_ROLE_SPECS,
+    _BETA_ASSIGNMENT_SPECS,
+    _BETA_EMPLOYEE_SPECS,
+    _BETA_ROLE_SPECS,
 )
 
 BACKEND_DIR: Final[Path] = Path(__file__).resolve().parent.parent
@@ -828,6 +875,490 @@ def remove_step5_failure_trigger(
         cur.execute(sql.SQL("DROP FUNCTION IF EXISTS {}()").format(sql.Identifier("public", _STEP5_FAIL_TRIGGER_FN)))
 
 
+async def _seed_slice3a_golden_async(
+    platform_db_url: str,
+    *,
+    alpha_code: str,
+    beta_code: str,
+) -> dict[str, object]:
+    """在已核验归属的 E2E 临时平台库上经服务层开通双租户并写入 S3A 黄金样表与全路由扫描辅助账号。"""
+    from app.auth.permissions import USER_EMPLOYEE_EXPORT
+    from app.db.tenant.rbac import TenantDenyRuleType
+    from app.modules.org.schemas import CreateDepartmentRequest
+    from app.modules.org.service import create_department
+    from app.modules.roles.schemas import CreateDenyRuleInput
+    from app.modules.roles.service import create_deny_rule
+
+    engine = create_platform_engine(platform_db_url)
+    factory = create_platform_session_factory(engine)
+    local_pool = TenantEnginePool()
+    initial_passwords: dict[str, str] = {}
+
+    try:
+        async with factory() as p_sess:
+            admin = await create_platform_admin(
+                p_sess,
+                username="s3a_e2e_admin",
+                display_name="切片三验收管理员",
+                email="s3a_e2e_admin@example.com",
+                os_user="e2e",
+                hostname=socket.gethostname(),
+            )
+            initial_passwords[admin.username] = admin.initial_password.get_secret_value()
+
+            plan = await create_plan(
+                p_sess,
+                payload=CreatePlanRequest(
+                    code="s3a_e2e_plan",
+                    name="切片三全权限套餐",
+                    permission_codes=list(list_permission_codes(scope=PermissionScope.TENANT)),
+                    quotas=PlanQuotasInput(max_users=2500),
+                ),
+                actor_account_id=admin.account_id,
+            )
+
+            created_a = await create_tenant_by_platform_admin(
+                p_sess,
+                actor_account_id=admin.account_id,
+                payload=CreateTenantRequest(
+                    code=alpha_code,
+                    name="黄金验收租户甲",
+                    plan_id=plan.plan_id,
+                    initial_admin=ExistingInitialAdminInput(mode="existing", account_id=admin.account_id),
+                ),
+            )
+            created_b = await create_tenant_by_platform_admin(
+                p_sess,
+                actor_account_id=admin.account_id,
+                payload=CreateTenantRequest(
+                    code=beta_code,
+                    name="黄金验收租户乙",
+                    plan_id=plan.plan_id,
+                    initial_admin=ExistingInitialAdminInput(mode="existing", account_id=admin.account_id),
+                ),
+            )
+            tid_a = created_a.tenant.tenant_id
+            tid_b = created_b.tenant.tenant_id
+
+        # 等待后台真实 Procrastinate worker 完成两个租户的 6 步开通
+        deadline = time.monotonic() + 25.0
+        while True:
+            async with factory() as p_sess:
+                rows = {
+                    t.id: t.lifecycle_status
+                    for t in (await p_sess.execute(select(Tenant).where(Tenant.id.in_((tid_a, tid_b))))).scalars().all()
+                }
+            if rows.get(tid_a) is TenantLifecycleStatus.READY and rows.get(tid_b) is TenantLifecycleStatus.READY:
+                break
+            if any(st is TenantLifecycleStatus.FAILED for st in rows.values()):
+                raise E2EDbError(f"E2E 黄金样表租户开通失败：{rows}")
+            if time.monotonic() >= deadline:
+                raise E2EDbError(f"等待真实 Procrastinate worker 开通 E2E 租户超时：{rows}")
+            await asyncio.sleep(0.15)
+
+        async with PolicyChangePublisher(platform_engine=engine, cache=None) as publisher:
+            # 1) 租户甲（alpha_code）
+            async with (
+                factory() as p_sess,
+                open_tenant_session(tid_a, platform_session=p_sess, engine_pool=local_pool) as t_sess,
+            ):
+                ctx_a = await build_cli_tenant_context(
+                    p_sess,
+                    t_sess,
+                    tenant_id=tid_a,
+                    actor_account_id=admin.account_id,
+                )
+                root_a = (
+                    await t_sess.execute(select(Department.id).where(Department.parent_id.is_(None)))
+                ).scalar_one()
+                await t_sess.rollback()
+                await p_sess.rollback()
+
+                depts_a: dict[str, UUID] = {"root": root_a}
+                for key, parent_key, name, sort_order in (
+                    ("east", "root", "华东大区", 10),
+                    ("finance", "root", "财务部", 20),
+                    ("sales_1", "east", "销售一部", 10),
+                    ("sales_2", "east", "销售二部", 20),
+                ):
+                    d_node = await create_department(
+                        ctx_a,
+                        t_sess,
+                        p_sess,
+                        publisher=publisher,
+                        payload=CreateDepartmentRequest(
+                            parent_id=depts_a[parent_key],
+                            name=name,
+                            sort_order=sort_order,
+                        ),
+                    )
+                    depts_a[key] = d_node.department_id
+
+                roles_a: dict[str, UUID] = {}
+                for r_spec in _ALPHA_ROLE_SPECS:
+                    r_detail = await create_role(
+                        ctx_a,
+                        t_sess,
+                        p_sess,
+                        publisher=publisher,
+                        payload=CreateRoleRequest(
+                            code=r_spec.code,
+                            name=r_spec.name,
+                            permission_codes=list(r_spec.permission_codes),
+                            data_scope=RoleDataScopeConfig(type=r_spec.scope_type),
+                            field_policies=[
+                                RoleFieldPolicyItem(field_key=FIELD_EMPLOYEE_PHONE, level=r_spec.phone_level)
+                            ],
+                        ),
+                    )
+                    roles_a[r_spec.code] = r_detail.role_id
+
+                # 全路由扫描辅助角色：仅持有 org:department:read，用于校验缺失员工与角色菜单时隐藏并拦截直达 URL
+                org_only_role = await create_role(
+                    ctx_a,
+                    t_sess,
+                    p_sess,
+                    publisher=publisher,
+                    payload=CreateRoleRequest(
+                        code="org_only_reader",
+                        name="仅部门树查看员",
+                        permission_codes=[ORG_DEPARTMENT_READ],
+                        data_scope=RoleDataScopeConfig(type=TenantDataScopeType.DEPARTMENT),
+                        field_policies=[
+                            RoleFieldPolicyItem(field_key=FIELD_EMPLOYEE_PHONE, level=FieldPolicyLevel.HIDE)
+                        ],
+                    ),
+                )
+
+                emps_a: dict[str, UUID] = {}
+                for e_spec in _ALPHA_EMPLOYEE_SPECS:
+                    emp_res = await create_employee(
+                        ctx_a,
+                        t_sess,
+                        p_sess,
+                        payload=CreateEmployeeRequest(
+                            account=NewEmployeeAccountInput(
+                                mode="new",
+                                username=e_spec.username,
+                                display_name=e_spec.display_name,
+                                email=e_spec.email,
+                            ),
+                            employee_no=e_spec.employee_no,
+                            display_name=e_spec.display_name,
+                            phone=e_spec.phone,
+                            primary_department_id=depts_a[e_spec.primary_dept_key],
+                            part_time_department_ids=[depts_a[k] for k in e_spec.part_time_dept_keys],
+                        ),
+                    )
+                    emps_a[e_spec.employee_no] = emp_res.employee_id
+                    if emp_res.initial_password is not None:
+                        initial_passwords[emp_res.username] = emp_res.initial_password
+
+                org_viewer_emp = await create_employee(
+                    ctx_a,
+                    t_sess,
+                    p_sess,
+                    payload=CreateEmployeeRequest(
+                        account=NewEmployeeAccountInput(
+                            mode="new",
+                            username="org_only_viewer",
+                            display_name="部门只读员",
+                            email="org_only_viewer@example.com",
+                        ),
+                        employee_no="ORG_VIEWER_01",
+                        display_name="部门只读员",
+                        primary_department_id=root_a,
+                    ),
+                )
+                if org_viewer_emp.initial_password is not None:
+                    initial_passwords[org_viewer_emp.username] = org_viewer_emp.initial_password
+
+                zm_sales1_assignment_id: str | None = None
+                for emp_no, role_code, dept_key in _ALPHA_ASSIGNMENT_SPECS:
+                    assign_res = await create_role_assignment(
+                        ctx_a,
+                        t_sess,
+                        p_sess,
+                        publisher=publisher,
+                        payload=CreateRoleAssignmentRequest(
+                            employee_id=emps_a[emp_no],
+                            role_id=roles_a[role_code],
+                            department_id=depts_a[dept_key],
+                        ),
+                    )
+                    if emp_no == "SUBJ_ZM" and role_code == "dept_manager" and dept_key == "sales_1":
+                        zm_sales1_assignment_id = str(assign_res.assignment_id)
+
+                await create_role_assignment(
+                    ctx_a,
+                    t_sess,
+                    p_sess,
+                    publisher=publisher,
+                    payload=CreateRoleAssignmentRequest(
+                        employee_id=org_viewer_emp.employee_id,
+                        role_id=org_only_role.role_id,
+                        department_id=root_a,
+                    ),
+                )
+
+                await create_deny_rule(
+                    ctx_a,
+                    t_sess,
+                    p_sess,
+                    publisher=publisher,
+                    payload=CreateDenyRuleInput(
+                        employee_id=emps_a["SUBJ_LH"],
+                        department_id=depts_a["sales_1"],
+                        rule_type=TenantDenyRuleType.PERMISSION,
+                        permission_code=USER_EMPLOYEE_EXPORT,
+                    ),
+                )
+                await create_deny_rule(
+                    ctx_a,
+                    t_sess,
+                    p_sess,
+                    publisher=publisher,
+                    payload=CreateDenyRuleInput(
+                        employee_id=emps_a["SUBJ_LH"],
+                        department_id=depts_a["sales_1"],
+                        rule_type=TenantDenyRuleType.FIELD,
+                        field_key=FIELD_EMPLOYEE_PHONE,
+                        denied_level=FieldPolicyLevel.PLAIN,
+                    ),
+                )
+
+            # 2) 租户乙（beta_code）
+            async with (
+                factory() as p_sess,
+                open_tenant_session(tid_b, platform_session=p_sess, engine_pool=local_pool) as t_sess,
+            ):
+                ctx_b = await build_cli_tenant_context(
+                    p_sess,
+                    t_sess,
+                    tenant_id=tid_b,
+                    actor_account_id=admin.account_id,
+                )
+                root_b = (
+                    await t_sess.execute(select(Department.id).where(Department.parent_id.is_(None)))
+                ).scalar_one()
+                await t_sess.rollback()
+                await p_sess.rollback()
+
+                ops_node = await create_department(
+                    ctx_b,
+                    t_sess,
+                    p_sess,
+                    publisher=publisher,
+                    payload=CreateDepartmentRequest(parent_id=root_b, name="运营部", sort_order=10),
+                )
+                depts_b: dict[str, UUID] = {"root": root_b, "ops": ops_node.department_id}
+
+                roles_b: dict[str, UUID] = {}
+                for r_spec in _BETA_ROLE_SPECS:
+                    r_b = await create_role(
+                        ctx_b,
+                        t_sess,
+                        p_sess,
+                        publisher=publisher,
+                        payload=CreateRoleRequest(
+                            code=r_spec.code,
+                            name=r_spec.name,
+                            permission_codes=list(r_spec.permission_codes),
+                            data_scope=RoleDataScopeConfig(type=r_spec.scope_type),
+                            field_policies=[
+                                RoleFieldPolicyItem(field_key=FIELD_EMPLOYEE_PHONE, level=r_spec.phone_level)
+                            ],
+                        ),
+                    )
+                    roles_b[r_spec.code] = r_b.role_id
+
+                emps_b: dict[str, UUID] = {}
+                for e_spec in _BETA_EMPLOYEE_SPECS:
+                    acc_input = (
+                        ExistingEmployeeAccountInput(mode="existing", login=e_spec.username)
+                        if e_spec.username == "chen_jing"
+                        else NewEmployeeAccountInput(
+                            mode="new",
+                            username=e_spec.username,
+                            display_name=e_spec.display_name,
+                            email=e_spec.email,
+                        )
+                    )
+                    emp_b = await create_employee(
+                        ctx_b,
+                        t_sess,
+                        p_sess,
+                        payload=CreateEmployeeRequest(
+                            account=acc_input,
+                            employee_no=e_spec.employee_no,
+                            display_name=e_spec.display_name,
+                            phone=e_spec.phone,
+                            primary_department_id=depts_b[e_spec.primary_dept_key],
+                        ),
+                    )
+                    emps_b[e_spec.employee_no] = emp_b.employee_id
+                    if emp_b.initial_password is not None:
+                        initial_passwords[emp_b.username] = emp_b.initial_password
+
+                for emp_no, role_code, dept_key in _BETA_ASSIGNMENT_SPECS:
+                    await create_role_assignment(
+                        ctx_b,
+                        t_sess,
+                        p_sess,
+                        publisher=publisher,
+                        payload=CreateRoleAssignmentRequest(
+                            employee_id=emps_b[emp_no],
+                            role_id=roles_b[role_code],
+                            department_id=depts_b[dept_key],
+                        ),
+                    )
+
+        return {
+            "admin_username": admin.username,
+            "alpha_tenant_id": str(tid_a),
+            "alpha_code": alpha_code,
+            "alpha_name": "黄金验收租户甲",
+            "beta_tenant_id": str(tid_b),
+            "beta_code": beta_code,
+            "beta_name": "黄金验收租户乙",
+            "zm_employee_id": str(emps_a["SUBJ_ZM"]),
+            "zm_sales1_assignment_id": zm_sales1_assignment_id,
+            "initial_passwords": initial_passwords,
+        }
+    finally:
+        await local_pool.dispose_all()
+        await dispose_all_tenant_engines()
+        await engine.dispose()
+
+
+def seed_slice3a_golden(
+    admin_url: URL,
+    *,
+    platform_db: str,
+    expected_run_id: str,
+    alpha_code: str,
+    beta_code: str,
+) -> dict[str, object]:
+    clean_db = validate_e2e_database_name(platform_db)
+    clean_run_id = validate_run_id(expected_run_id)
+    clean_alpha = validate_e2e_tenant_code(alpha_code)
+    clean_beta = validate_e2e_tenant_code(beta_code)
+
+    with psycopg.connect(to_psycopg_dsn(admin_url), autocommit=True) as admin_conn:
+        exists, comment = _lookup_database_and_comment(admin_conn, clean_db)
+        if not exists:
+            raise E2EDbError(f"E2E 临时平台库不存在：{clean_db}")
+        _verify_database_ownership(db_name=clean_db, comment=comment, expected_run_id=clean_run_id)
+
+    target_url = admin_url.set(database=clean_db).render_as_string(hide_password=False)
+    return asyncio.run(_seed_slice3a_golden_async(target_url, alpha_code=clean_alpha, beta_code=clean_beta))
+
+
+async def _seed_slice3a_bulk_employees_async(
+    platform_db_url: str,
+    *,
+    tenant_code: str,
+    department_name: str,
+    count: int,
+) -> int:
+    """经服务层 users.service.create_employee 批量补足 > 2000 行员工记录以触发真实异步导出链路。"""
+    engine = create_platform_engine(platform_db_url)
+    factory = create_platform_session_factory(engine)
+    local_pool = TenantEnginePool()
+    precomputed_hash = hash_password(f"BulkSeed#{secrets.token_urlsafe(12)}9!")
+
+    try:
+        async with factory() as p_sess:
+            tenant_row = (await p_sess.execute(select(Tenant).where(Tenant.code == tenant_code))).scalar_one()
+            actor_id = tenant_row.initial_admin_account_id
+            if actor_id is None:
+                raise E2EDbError(f"租户 {tenant_code} 缺少初始管理员")
+
+            usernames: list[str] = []
+            accounts: list[PlatformAccount] = []
+            for idx in range(1, count + 1):
+                uname = f"bulk_e2e_{idx:04d}"
+                usernames.append(uname)
+                accounts.append(
+                    PlatformAccount(
+                        username=uname,
+                        display_name=f"批量员工{idx:04d}",
+                        email=f"{uname}@example.com",
+                        password_hash=precomputed_hash,
+                        password_change_required=False,
+                    )
+                )
+            p_sess.add_all(accounts)
+            await p_sess.commit()
+
+        async with (
+            factory() as p_sess,
+            open_tenant_session(tenant_row.id, platform_session=p_sess, engine_pool=local_pool) as t_sess,
+        ):
+            ctx = await build_cli_tenant_context(
+                p_sess,
+                t_sess,
+                tenant_id=tenant_row.id,
+                actor_account_id=actor_id,
+            )
+            dept_id = (
+                await t_sess.execute(select(Department.id).where(Department.name == department_name))
+            ).scalar_one()
+            await t_sess.rollback()
+            await p_sess.rollback()
+
+            for idx, uname in enumerate(usernames, start=1):
+                await create_employee(
+                    ctx,
+                    t_sess,
+                    p_sess,
+                    payload=CreateEmployeeRequest(
+                        account=ExistingEmployeeAccountInput(mode="existing", login=uname),
+                        employee_no=f"BULK_{idx:04d}",
+                        display_name=f"批量员工{idx:04d}",
+                        primary_department_id=dept_id,
+                    ),
+                )
+        return count
+    finally:
+        await local_pool.dispose_all()
+        await dispose_all_tenant_engines()
+        await engine.dispose()
+
+
+def seed_slice3a_bulk_employees(
+    admin_url: URL,
+    *,
+    platform_db: str,
+    expected_run_id: str,
+    tenant_code: str,
+    department_name: str,
+    count: int,
+) -> dict[str, object]:
+    clean_db = validate_e2e_database_name(platform_db)
+    clean_run_id = validate_run_id(expected_run_id)
+    clean_tenant = validate_e2e_tenant_code(tenant_code)
+    if count < 1 or count > 2400:
+        raise E2EDbError("count 须在 1–2400 范围内")
+
+    with psycopg.connect(to_psycopg_dsn(admin_url), autocommit=True) as admin_conn:
+        exists, comment = _lookup_database_and_comment(admin_conn, clean_db)
+        if not exists:
+            raise E2EDbError(f"E2E 临时平台库不存在：{clean_db}")
+        _verify_database_ownership(db_name=clean_db, comment=comment, expected_run_id=clean_run_id)
+
+    target_url = admin_url.set(database=clean_db).render_as_string(hide_password=False)
+    created = asyncio.run(
+        _seed_slice3a_bulk_employees_async(
+            target_url,
+            tenant_code=clean_tenant,
+            department_name=department_name,
+            count=count,
+        )
+    )
+    return {"created": created}
+
+
 def _list_lingering_conflict_databases(
     admin_url: URL,
     *,
@@ -1098,6 +1629,25 @@ def build_parser() -> argparse.ArgumentParser:
     remove_trig_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
     remove_trig_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
 
+    s3a_golden_parser = subparsers.add_parser(
+        "seed-slice3a-golden",
+        help="在已核验的 E2E 临时平台库上经服务层开通双租户并写入 S3A 黄金样表数据，输出 JSON",
+    )
+    s3a_golden_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
+    s3a_golden_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
+    s3a_golden_parser.add_argument("--alpha-code", required=True, help="租户甲编码（须以 e2e_ 开头）")
+    s3a_golden_parser.add_argument("--beta-code", required=True, help="租户乙编码（须以 e2e_ 开头）")
+
+    s3a_bulk_parser = subparsers.add_parser(
+        "seed-slice3a-bulk-employees",
+        help="经服务层在目标 E2E 租户中批量补足员工行以验证 >2000 行真实异步导出，输出 JSON",
+    )
+    s3a_bulk_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
+    s3a_bulk_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
+    s3a_bulk_parser.add_argument("--tenant-code", required=True, help="目标 E2E 租户编码（须以 e2e_ 开头）")
+    s3a_bulk_parser.add_argument("--department-name", default="销售一部", help="主部门名称")
+    s3a_bulk_parser.add_argument("--count", type=int, default=2005, help="补足员工数量")
+
     return parser
 
 
@@ -1209,6 +1759,27 @@ def main(
                 platform_db=args.database,
                 expected_run_id=args.run_id,
             )
+            return 0
+        if args.command == "seed-slice3a-golden":
+            seeded = seed_slice3a_golden(
+                admin_url,
+                platform_db=args.database,
+                expected_run_id=args.run_id,
+                alpha_code=args.alpha_code,
+                beta_code=args.beta_code,
+            )
+            out.write(json.dumps(seeded, ensure_ascii=False) + "\n")
+            return 0
+        if args.command == "seed-slice3a-bulk-employees":
+            bulk = seed_slice3a_bulk_employees(
+                admin_url,
+                platform_db=args.database,
+                expected_run_id=args.run_id,
+                tenant_code=args.tenant_code,
+                department_name=args.department_name,
+                count=args.count,
+            )
+            out.write(json.dumps(bulk, ensure_ascii=False) + "\n")
             return 0
         raise E2EDbError(f"不支持的子命令：{args.command}")
     except TerminationSignalError as exc:

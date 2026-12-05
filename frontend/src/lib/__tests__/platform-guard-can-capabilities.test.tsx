@@ -72,6 +72,9 @@ function createManagerForGuard(sessionResult: CurrentSessionResponse | null) {
       }
       return Promise.resolve(jsonResponse(sessionResult, 200))
     }
+    if (url.pathname === '/api/v1/session/tenants') {
+      return Promise.resolve(jsonResponse({ items: [], total: 0, page: 1, page_size: 100 }, 200))
+    }
     throw new Error(`Unexpected path: ${url.pathname}`)
   }
 
@@ -192,8 +195,8 @@ describe('_platform 路由守卫骨架', () => {
       })
 
       render(<RouterProvider router={router} />)
-      expect(await screen.findByText('数据分析后台')).toBeInTheDocument()
-      expect(router.state.location.pathname).toBe('/')
+      expect(await screen.findByText('选择工作区')).toBeInTheDocument()
+      expect(router.state.location.pathname).toBe('/select-tenant')
     } finally {
       manager.dispose()
     }

@@ -19,7 +19,7 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: /\/slice[12]-[^/]+\.spec\.ts$/,
+      testIgnore: /\/slice(?:1|2|3a)-[^/]+\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         baseURL: brandThemeBaseURL,
@@ -37,6 +37,14 @@ export default defineConfig({
     {
       name: 'slice2-e2e',
       testMatch: /\/slice2-[^/]+\.spec\.ts$/,
+      use: {
+        ...devices['Desktop Chrome'],
+        ...(channel ? { channel } : {}),
+      },
+    },
+    {
+      name: 'slice3a-e2e',
+      testMatch: /\/slice3a-[^/]+\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),

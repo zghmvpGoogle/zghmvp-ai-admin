@@ -1,11 +1,21 @@
 import type { QueryClient } from '@tanstack/react-query'
 
-import { ErrorCode, SessionType, type CurrentSessionResponse, type SessionTokenResponse } from '@/api/generated/model'
 import {
+  ErrorCode,
+  SessionType,
+  type CurrentSessionResponse,
+  type ErrorResponseDetail,
+  type SessionTokenResponse,
+} from '@/api/generated/model'
+import {
+  getEnterPlatformUrl,
+  getEnterTenantUrl,
   getGetCurrentSessionQueryKey,
   getGetCurrentSessionUrl,
   getLogoutUrl,
   getRefreshSessionUrl,
+  type enterPlatformResponseSuccess,
+  type enterTenantResponseSuccess,
 } from '@/api/generated/react-query/session/session'
 import { operationContracts, type OperationContract } from '@/api/generated/response-schemas'
 import {
@@ -40,8 +50,36 @@ export const SESSION_ROUTES = {
   login: '/login',
   changePassword: '/change-password',
   landing: '/',
+  selectTenant: '/select-tenant',
+  maintenance: '/maintenance',
   platformDefault: '/platform/admins',
+  tenantEmptyHome: '/workspace',
 } as const
+
+const TENANT_UNAVAILABLE_REASON_MESSAGES: Readonly<Record<string, string>> = {
+  not_found: '目标租户不存在或暂不可用，请重新选择工作区',
+  not_ready: '目标租户尚未开通完成，暂不可进入',
+  disabled: '目标租户已停用，暂不可进入',
+  expired: '目标租户已到期，暂不可进入',
+  not_member: '您不是该租户的成员，请重新选择工作区',
+  membership_disabled: '您在该租户的成员关系已停用，请重新选择工作区',
+  profile_missing: '您在该租户中缺少员工资料，请联系租户管理员',
+}
+
+export function resolveTenantUnavailableMessage(
+  detail: ErrorResponseDetail | null | undefined,
+  code: ErrorCode = ErrorCode.TENANT_UNAVAILABLE,
+): string {
+  const reason = detail !== null && detail !== undefined && typeof detail.reason === 'string' ? detail.reason : null
+  const mappedMessage = reason !== null ? TENANT_UNAVAILABLE_REASON_MESSAGES[reason] : undefined
+  if (mappedMessage !== undefined) {
+    return mappedMessage
+  }
+  if (code === ErrorCode.TENANT_SELECTION_REQUIRED) {
+    return '请先选择要进入的工作区'
+  }
+  return '当前工作区暂不可用，请重新选择工作区'
+}
 
 const DEFAULT_REVOKED_MESSAGE = '当前会话已失效，请重新登录'
 const MAX_STALE_RECOVERY_ATTEMPTS = 2
@@ -56,6 +94,7 @@ export interface SwitchSessionOptions {
   accessToken: string
   expiresIn: number
   targetRoute?: string
+  navigateToWorkspaceHome?: boolean
   broadcast?: boolean
   tokenMeta?: TokenSessionMeta
 }
@@ -94,6 +133,8 @@ export interface SessionManager {
   refreshAccessToken: (options?: RefreshTokenOptions) => Promise<RefreshedAccessToken>
   syncCurrentSession: () => Promise<CurrentSessionResponse>
   switchSession: (options: SwitchSessionOptions) => Promise<CurrentSessionResponse>
+  enterTenantWorkspace: (tenantId: string) => Promise<CurrentSessionResponse>
+  enterPlatformWorkspace: () => Promise<CurrentSessionResponse>
   clearAndResetSession: (options?: ClearAndResetSessionOptions) => Promise<void>
   logoutSession: () => Promise<void>
   setNavigator: (navigator: SessionNavigator | null) => void
@@ -122,14 +163,17 @@ function getKnownServerWorkspace(state: SessionStoreState): TokenSessionMeta | n
   return null
 }
 
-function resolveDefaultRouteForSession(session: CurrentSessionResponse): string {
+export function resolveDefaultRouteForSession(session: CurrentSessionResponse): string {
   if (session.password_change_required) {
     return SESSION_ROUTES.changePassword
   }
   if (session.session_type === SessionType.platform) {
-    return SESSION_ROUTES.platformDefault
+    return session.menus[0]?.path ?? SESSION_ROUTES.platformDefault
   }
-  return SESSION_ROUTES.landing
+  if (session.session_type === SessionType.tenant) {
+    return session.menus[0]?.path ?? SESSION_ROUTES.tenantEmptyHome
+  }
+  return SESSION_ROUTES.selectTenant
 }
 
 function serializeRefreshError(error: unknown): SerializedRefreshFailure {
@@ -312,6 +356,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       accessToken,
       expiresIn,
       targetRoute,
+      navigateToWorkspaceHome = false,
       broadcast = true,
       fromRemote = false,
       skipStaleErrorHandling,
@@ -366,6 +411,8 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
 
       if (targetRoute !== undefined) {
         navigateTo(targetRoute)
+      } else if (navigateToWorkspaceHome) {
+        navigateTo(resolveDefaultRouteForSession(response.data))
       }
 
       return response.data
@@ -389,6 +436,44 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
 
   async function switchSession(switchOptions: SwitchSessionOptions): Promise<CurrentSessionResponse> {
     return switchSessionInternal(switchOptions)
+  }
+
+  async function enterTenantWorkspace(tenantId: string): Promise<CurrentSessionResponse> {
+    coordinator.ensureConnected()
+    const response = await scopedApiFetch<enterTenantResponseSuccess>(getEnterTenantUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tenant_id: tenantId }),
+    })
+    return switchSessionInternal({
+      accessToken: response.data.access_token,
+      expiresIn: response.data.expires_in,
+      tokenMeta: {
+        sessionType: response.data.session_type,
+        sessionVersion: response.data.session_version,
+        tenantId: response.data.tenant_id ?? tenantId,
+      },
+      navigateToWorkspaceHome: true,
+      broadcast: true,
+    })
+  }
+
+  async function enterPlatformWorkspace(): Promise<CurrentSessionResponse> {
+    coordinator.ensureConnected()
+    const response = await scopedApiFetch<enterPlatformResponseSuccess>(getEnterPlatformUrl(), {
+      method: 'POST',
+    })
+    return switchSessionInternal({
+      accessToken: response.data.access_token,
+      expiresIn: response.data.expires_in,
+      tokenMeta: {
+        sessionType: response.data.session_type,
+        sessionVersion: response.data.session_version,
+        tenantId: response.data.tenant_id ?? null,
+      },
+      navigateToWorkspaceHome: true,
+      broadcast: true,
+    })
   }
 
   const coordinator = createSessionCoordinator({
@@ -637,20 +722,17 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       return
     }
     if (latestSession.session_type === SessionType.pending_tenant) {
-      navigateTo(SESSION_ROUTES.landing)
+      navigateTo(SESSION_ROUTES.selectTenant)
       return
     }
     if (latestSession.session_type === SessionType.platform) {
       const currentPath = getCurrentPathname()
       if (!currentPath.startsWith('/platform')) {
-        navigateTo(SESSION_ROUTES.platformDefault)
+        navigateTo(resolveDefaultRouteForSession(latestSession))
       }
       return
     }
-    const currentPath = getCurrentPathname()
-    if (currentPath.startsWith('/platform')) {
-      navigateTo(SESSION_ROUTES.landing)
-    }
+    navigateTo(resolveDefaultRouteForSession(latestSession))
   }
 
   async function handleSessionStale(context: {
@@ -782,11 +864,31 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       }
       navigateTo(SESSION_ROUTES.changePassword)
     },
-    onTenantSelectionRequired: (_error, originEpoch) => {
+    onTenantSelectionRequired: (error, originEpoch) => {
       if (originEpoch !== null && store.getState().sessionVersion !== originEpoch) {
         return
       }
-      navigateTo(SESSION_ROUTES.landing)
+      store
+        .getState()
+        .setWorkspaceUnavailableMessage(
+          resolveTenantUnavailableMessage(error.detail, ErrorCode.TENANT_SELECTION_REQUIRED),
+        )
+      navigateTo(SESSION_ROUTES.selectTenant)
+    },
+    onTenantUnavailable: (error, originEpoch) => {
+      if (originEpoch !== null && store.getState().sessionVersion !== originEpoch) {
+        return
+      }
+      store
+        .getState()
+        .setWorkspaceUnavailableMessage(resolveTenantUnavailableMessage(error.detail, ErrorCode.TENANT_UNAVAILABLE))
+      navigateTo(SESSION_ROUTES.selectTenant)
+    },
+    onTenantMaintenance: (_error, originEpoch) => {
+      if (originEpoch !== null && store.getState().sessionVersion !== originEpoch) {
+        return
+      }
+      navigateTo(SESSION_ROUTES.maintenance)
     },
     onPermissionDenied: async (error, originEpoch) => {
       if (originEpoch !== null && store.getState().sessionVersion !== originEpoch) {
@@ -1029,6 +1131,8 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     refreshAccessToken,
     syncCurrentSession,
     switchSession,
+    enterTenantWorkspace,
+    enterPlatformWorkspace,
     clearAndResetSession,
     logoutSession,
     setNavigator(navigator) {
