@@ -59,6 +59,7 @@ from app.db.platform.accounts import PlatformAccount, PlatformAdmin
 from app.db.platform.plans import Plan
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.platform.tenants import (
+    ProvisioningStepKey,
     ProvisioningStepStatus,
     Tenant,
     TenantLifecycleStatus,
@@ -71,6 +72,7 @@ from app.modules.tenants.schemas import CreateTenantRequest, ExistingInitialAdmi
 from app.modules.tenants.service import create_tenant_by_platform_admin
 from app.tasks.worker import drain_queued_tasks_once
 from app.tenancy import (
+    tenant_database_lock_key,
     tenant_database_name,
     tenant_identity_marker,
     validate_tenant_database_name,
@@ -78,7 +80,9 @@ from app.tenancy import (
 from scripts._git_env import sanitized_git_env
 from scripts._pg_admin import (
     drop_database_force,
+    lookup_database_comment,
     set_database_comment,
+    to_psycopg_dsn,
 )
 from scripts._pg_admin import (
     lookup_database_and_comment as _lookup_database_and_comment,
@@ -219,6 +223,9 @@ class SeedPlanResult:
     permission_count: int
 
 
+_SEED_TENANT_REMEDIATION: Final[str] = "请前往平台管理页续跑或放弃开通，或执行 reset 重建开发环境"
+
+
 @dataclass(frozen=True)
 class SeedTenantResult:
     """开发租户种子执行结果。"""
@@ -229,6 +236,7 @@ class SeedTenantResult:
     name: str
     database_name: str
     status: str
+    converged: bool = False
 
 
 @dataclass(frozen=True)
@@ -239,6 +247,7 @@ class VerifiedTenantDatabase:
     tenant_code: str
     database_name: str
     expected_marker: str
+    expected_oid: int | None = None
 
 
 @dataclass(frozen=True)
@@ -633,10 +642,6 @@ def advisory_lock_key_for_database(db_name: str) -> int:
     return int.from_bytes(digest[:8], byteorder="big", signed=True)
 
 
-def _to_psycopg_dsn(url: URL) -> str:
-    return url.set(drivername="postgresql").render_as_string(hide_password=False)
-
-
 def _verify_marker_matches_current(
     *,
     db_name: str,
@@ -778,7 +783,7 @@ def _locked_admin_connection(
     lock_key = advisory_lock_key_for_database(target_db)
     lock_url = admin_url.set(database=_LOCK_DATABASE_NAME)
 
-    with psycopg.connect(_to_psycopg_dsn(lock_url), autocommit=True) as lock_conn:
+    with psycopg.connect(to_psycopg_dsn(lock_url), autocommit=True) as lock_conn:
         lock_role = _verify_admin_connection_database(lock_conn, _LOCK_DATABASE_NAME)
         with lock_conn.cursor() as cur:
             cur.execute("SELECT pg_advisory_lock(%s)", (lock_key,))
@@ -786,7 +791,7 @@ def _locked_admin_connection(
             if expected_admin_db == _LOCK_DATABASE_NAME:
                 yield lock_conn, lock_role
             else:
-                with psycopg.connect(_to_psycopg_dsn(admin_url), autocommit=True) as admin_conn:
+                with psycopg.connect(to_psycopg_dsn(admin_url), autocommit=True) as admin_conn:
                     admin_role = _verify_admin_connection_database(admin_conn, expected_admin_db)
                     yield admin_conn, admin_role
         finally:
@@ -818,7 +823,7 @@ def _grant_platform_role_privileges(
             )
         )
     target_admin_url = admin_url.set(database=target_db)
-    with psycopg.connect(_to_psycopg_dsn(target_admin_url), autocommit=True) as target_admin_conn:
+    with psycopg.connect(to_psycopg_dsn(target_admin_url), autocommit=True) as target_admin_conn:
         _verify_psycopg_target_connection_ownership(
             target_admin_conn,
             expected_db=target_db,
@@ -934,16 +939,62 @@ def drop_owned_platform_database(
     return True
 
 
+def _lookup_database_oid_and_comment(
+    conn: psycopg.Connection[tuple[object, ...]],
+    db_name: str,
+) -> tuple[int | None, str | None]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT d.oid, pg_catalog.shobj_description(d.oid, 'pg_database') "
+            "FROM pg_catalog.pg_database AS d "
+            "WHERE d.datname = %s",
+            (db_name,),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return None, None
+    comment = row[1]
+    return int(str(row[0])), comment if isinstance(comment, str) else None
+
+
+def _verify_tenant_database_connectivity(
+    platform_url: URL,
+    *,
+    tenant_code: str,
+    database_name: str,
+    expected_marker: str,
+) -> None:
+    """阶段 1 只读连通性核验：确认已登记租户物理库可真实连接且当前库名与身份标记严格匹配。"""
+    tenant_url = platform_url.set(database=database_name)
+    try:
+        with psycopg.connect(to_psycopg_dsn(tenant_url), autocommit=True) as tenant_conn:
+            with tenant_conn.cursor() as cur:
+                cur.execute("SELECT current_database()")
+                row = cur.fetchone()
+            actual_comment = lookup_database_comment(tenant_conn, database_name)
+    except psycopg.Error as exc:
+        raise DevEnvError(
+            f"登记租户「{tenant_code}」对应的物理库「{database_name}」无法连接"
+            f"（{type(exc).__name__}），已中止重置，未删除任何平台库或租户库"
+        ) from None
+    if row is None or str(row[0]) != database_name or actual_comment != expected_marker:
+        raise DevEnvError(
+            f"登记租户「{tenant_code}」对应的物理库「{database_name}」连通性或身份标记核验失败，"
+            "已中止重置，未删除任何平台库或租户库"
+        )
+
+
 def _verify_all_databases_for_reset_phase1(
     admin_conn: psycopg.Connection[tuple[object, ...]],
     platform_url: URL,
     *,
     target_db: str,
     marker: WorktreeOwnerMarker,
+    platform_conn: psycopg.Connection[tuple[object, ...]] | None = None,
 ) -> tuple[bool, tuple[VerifiedTenantDatabase, ...]]:
-    """两阶段安全重置阶段 1（全量只读核验）：核对平台库归属标记与本平台库登记的全部租户库身份标记。
+    """两阶段安全重置阶段 1（全量只读核验）：核对平台库归属标记与本平台库登记的全部租户库存在性、连通性与身份标记。
 
-    任一平台库或已登记租户库标记不符立即抛出 DevEnvError，绝不执行任何删库 DDL。
+    任一平台库或已登记租户库缺失（非第 1 步前状态）、不可连接或标记不符立即抛出 DevEnvError，绝不执行任何删库 DDL。
     """
     validate_database_name(target_db)
     platform_exists, platform_comment = _lookup_database_and_comment(admin_conn, target_db)
@@ -957,31 +1008,75 @@ def _verify_all_databases_for_reset_phase1(
         action_label="重置",
     )
 
-    registered_tenants: list[tuple[UUID, str, str]] = []
-    with psycopg.connect(_to_psycopg_dsn(platform_url), autocommit=True) as platform_conn:
+    def _inspect_on_platform_conn(
+        p_conn: psycopg.Connection[tuple[object, ...]],
+    ) -> tuple[list[tuple[UUID, str, str, str]], bool, dict[UUID, str], set[UUID]]:
         _verify_psycopg_target_connection_ownership(
-            platform_conn,
+            p_conn,
             expected_db=target_db,
             expected_marker=marker,
             action_label="重置前核验已登记租户库",
         )
-        with platform_conn.cursor() as cur:
+        registered: list[tuple[UUID, str, str, str]] = []
+        has_steps_table = False
+        step1_status_by_tenant: dict[UUID, str] = {}
+        post_step1_tenants: set[UUID] = set()
+        with p_conn.cursor() as cur:
             cur.execute("SELECT to_regclass('public.tenants')")
             table_row = cur.fetchone()
             has_tenants_table = table_row is not None and table_row[0] is not None
             if has_tenants_table:
-                cur.execute("SELECT id, code, database_name FROM public.tenants ORDER BY code ASC, id ASC")
-                for raw_id, raw_code, raw_db_name in cur.fetchall():
+                if not p_conn.autocommit:
+                    cur.execute("LOCK TABLE public.tenants IN SHARE MODE")
+                cur.execute(
+                    "SELECT id, code, database_name, lifecycle_status "
+                    "FROM public.tenants ORDER BY database_name ASC, id ASC"
+                )
+                for raw_id, raw_code, raw_db_name, raw_status in cur.fetchall():
                     try:
                         parsed_tid = UUID(str(raw_id))
                     except ValueError:
                         raise DevEnvError(
                             f"平台库「{target_db}」登记的租户编号格式无效，已中止重置，未删除任何平台库或租户库"
                         ) from None
-                    registered_tenants.append((parsed_tid, str(raw_code), str(raw_db_name)))
+                    registered.append((parsed_tid, str(raw_code), str(raw_db_name), str(raw_status)))
 
-    verified_tenant_dbs: list[VerifiedTenantDatabase] = []
-    for tenant_id, tenant_code, database_name in registered_tenants:
+                cur.execute("SELECT to_regclass('public.tenant_provisioning_steps')")
+                steps_row = cur.fetchone()
+                has_steps_table = steps_row is not None and steps_row[0] is not None
+                if has_steps_table:
+                    if not p_conn.autocommit:
+                        cur.execute("LOCK TABLE public.tenant_provisioning_steps IN SHARE MODE")
+                    cur.execute("SELECT tenant_id, step_key, status FROM public.tenant_provisioning_steps")
+                    for raw_tid, raw_step_key, raw_step_status in cur.fetchall():
+                        with suppress(ValueError):
+                            tid_val = UUID(str(raw_tid))
+                            step_key_str = str(raw_step_key)
+                            step_status_str = str(raw_step_status)
+                            if step_key_str == ProvisioningStepKey.CREATE_DATABASE.value:
+                                step1_status_by_tenant[tid_val] = step_status_str
+                            elif step_status_str == ProvisioningStepStatus.SUCCEEDED.value:
+                                post_step1_tenants.add(tid_val)
+        return registered, has_steps_table, step1_status_by_tenant, post_step1_tenants
+
+    if platform_conn is not None:
+        (
+            registered_tenants,
+            has_steps_table,
+            step1_status_by_tenant,
+            post_step1_tenants,
+        ) = _inspect_on_platform_conn(platform_conn)
+    else:
+        with psycopg.connect(to_psycopg_dsn(platform_url), autocommit=True) as temp_platform_conn:
+            (
+                registered_tenants,
+                has_steps_table,
+                step1_status_by_tenant,
+                post_step1_tenants,
+            ) = _inspect_on_platform_conn(temp_platform_conn)
+
+    validated_rows: list[tuple[UUID, str, str, str]] = []
+    for tenant_id, tenant_code, database_name, lifecycle_status in registered_tenants:
         try:
             validate_database_name(database_name)
             validate_tenant_database_name(database_name)
@@ -995,10 +1090,35 @@ def _verify_all_databases_for_reset_phase1(
             raise DevEnvError(
                 f"登记租户「{tenant_code}」的库名「{database_name}」异常，已中止重置，未删除任何平台库或租户库"
             )
+        validated_rows.append((tenant_id, tenant_code, database_name, lifecycle_status))
 
-        tenant_db_exists, tenant_db_comment = _lookup_database_and_comment(admin_conn, database_name)
-        if not tenant_db_exists:
-            continue
+    if platform_conn is not None and not platform_conn.autocommit and validated_rows:
+        with platform_conn.cursor() as cur:
+            for _tid, _code, db_name, _status in sorted(validated_rows, key=lambda item: item[2]):
+                cur.execute("SELECT pg_advisory_xact_lock(%s)", (tenant_database_lock_key(db_name),))
+
+    pre_create_step_statuses = {
+        ProvisioningStepStatus.PENDING.value,
+        ProvisioningStepStatus.RUNNING.value,
+        ProvisioningStepStatus.FAILED.value,
+    }
+    verified_tenant_dbs: list[VerifiedTenantDatabase] = []
+    for tenant_id, tenant_code, database_name, lifecycle_status in validated_rows:
+        tenant_oid, tenant_db_comment = _lookup_database_oid_and_comment(admin_conn, database_name)
+        if tenant_oid is None:
+            step1_status = step1_status_by_tenant.get(tenant_id)
+            allowed_pre_create_missing = (
+                lifecycle_status in {TenantLifecycleStatus.PROVISIONING.value, TenantLifecycleStatus.FAILED.value}
+                and has_steps_table
+                and step1_status in pre_create_step_statuses
+                and tenant_id not in post_step1_tenants
+            )
+            if allowed_pre_create_missing:
+                continue
+            raise DevEnvError(
+                f"登记租户「{tenant_code}」对应的物理库「{database_name}」缺失（当前状态：{lifecycle_status}），"
+                "已中止重置，未删除任何平台库或租户库"
+            )
 
         expected_tenant_marker = tenant_identity_marker(tenant_id)
         if tenant_db_comment != expected_tenant_marker:
@@ -1006,12 +1126,19 @@ def _verify_all_databases_for_reset_phase1(
                 f"登记租户「{tenant_code}」对应的物理库「{database_name}」身份标记不符"
                 f"（预期归属租户 {tenant_id}），已中止重置，未删除任何平台库或租户库"
             )
+        _verify_tenant_database_connectivity(
+            platform_url,
+            tenant_code=tenant_code,
+            database_name=database_name,
+            expected_marker=expected_tenant_marker,
+        )
         verified_tenant_dbs.append(
             VerifiedTenantDatabase(
                 tenant_id=tenant_id,
                 tenant_code=tenant_code,
                 database_name=database_name,
                 expected_marker=expected_tenant_marker,
+                expected_oid=tenant_oid,
             )
         )
 
@@ -1027,12 +1154,17 @@ def _drop_verified_tenant_database(
     admin_role: str,
     platform_role: str,
 ) -> bool:
-    """在阶段 2 删库前再次复核物理库身份标记一致后删库；分权场景下回退由租户库 owner 角色删除。"""
-    exists, current_comment = _lookup_database_and_comment(admin_conn, verified.database_name)
-    if not exists:
+    """在阶段 2 删库前再次复核物理库 OID 与身份标记一致后删库；分权场景下回退由租户库 owner 角色删除。"""
+    current_oid, _ = _lookup_database_oid_and_comment(admin_conn, verified.database_name)
+    if current_oid is None:
         return False
-    if current_comment != verified.expected_marker:
-        raise DevEnvError(f"租户库「{verified.database_name}」身份标记在重置执行期间发生变更，已中止删除该库")
+    current_comment = lookup_database_comment(admin_conn, verified.database_name)
+    if (
+        verified.expected_oid is not None and current_oid != verified.expected_oid
+    ) or current_comment != verified.expected_marker:
+        raise DevEnvError(
+            f"租户库「{verified.database_name}」身份标记或物理库标识在重置执行期间发生变更，已中止删除该库"
+        )
 
     dropped = _drop_single_database_with_retry(
         admin_conn,
@@ -1046,12 +1178,17 @@ def _drop_verified_tenant_database(
     # 分权场景下非超管管理角色不是租户库 owner，切至租户库建库角色（platform_role）在维护库上执行删除
     maint_db = admin_url.database or _LOCK_DATABASE_NAME
     platform_maint_url = platform_url.set(database=maint_db)
-    with psycopg.connect(_to_psycopg_dsn(platform_maint_url), autocommit=True) as owner_conn:
-        exists_again, comment_again = _lookup_database_and_comment(owner_conn, verified.database_name)
-        if not exists_again:
+    with psycopg.connect(to_psycopg_dsn(platform_maint_url), autocommit=True) as owner_conn:
+        oid_again, _ = _lookup_database_oid_and_comment(owner_conn, verified.database_name)
+        if oid_again is None:
             return False
-        if comment_again != verified.expected_marker:
-            raise DevEnvError(f"租户库「{verified.database_name}」身份标记在重置执行期间发生变更，已中止删除该库")
+        comment_again = lookup_database_comment(owner_conn, verified.database_name)
+        if (
+            verified.expected_oid is not None and oid_again != verified.expected_oid
+        ) or comment_again != verified.expected_marker:
+            raise DevEnvError(
+                f"租户库「{verified.database_name}」身份标记或物理库标识在重置执行期间发生变更，已中止删除该库"
+            )
         _drop_single_database_with_retry(
             owner_conn,
             db_name=verified.database_name,
@@ -1059,6 +1196,18 @@ def _drop_verified_tenant_database(
             raise_on_owner_privilege_error=True,
         )
     return True
+
+
+def _read_current_registered_tenant_ids(
+    platform_conn: psycopg.Connection[tuple[object, ...]],
+) -> tuple[UUID, ...]:
+    with platform_conn.cursor() as cur:
+        cur.execute("SELECT to_regclass('public.tenants')")
+        row = cur.fetchone()
+        if row is None or row[0] is None:
+            return ()
+        cur.execute("SELECT id FROM public.tenants ORDER BY id ASC")
+        return tuple(UUID(str(item[0])) for item in cur.fetchall())
 
 
 def reset_owned_databases_two_phase(
@@ -1071,28 +1220,70 @@ def reset_owned_databases_two_phase(
     admin_role: str,
     platform_role: str,
 ) -> ResetDatabasesResult:
-    """两阶段安全重置：阶段 1 全量只读核验平台库与全部登记租户库，阶段 2 统一先删租户库再删平台库。"""
-    platform_exists, verified_tenant_dbs = _verify_all_databases_for_reset_phase1(
-        admin_conn,
-        platform_url,
-        target_db=target_db,
-        marker=marker,
-    )
+    """两阶段安全重置：在咨询锁与平台库表锁保护下，阶段 1 全量只读核验，阶段 2 复核租户集合后先删租户库再删平台库。"""
+    validate_database_name(target_db)
+    platform_exists, platform_comment = _lookup_database_and_comment(admin_conn, target_db)
     if not platform_exists:
         return ResetDatabasesResult(platform_dropped=False, dropped_tenant_databases=())
 
-    dropped_tenants = [
-        item.database_name
-        for item in verified_tenant_dbs
-        if _drop_verified_tenant_database(
+    _verify_marker_matches_current(
+        db_name=target_db,
+        comment=platform_comment,
+        expected_marker=marker,
+        action_label="重置",
+    )
+
+    dropped_tenants: list[str] = []
+    # 阶段 1 至阶段 2 租户删库期间全程持有平台库 tenants/tenant_provisioning_steps SHARE 锁与租户库咨询锁，
+    # 并在阶段 2 执行删库前再次核对已登记租户 ID 集合无任何变动。
+    with psycopg.connect(to_psycopg_dsn(platform_url), autocommit=False) as platform_conn:
+        expected_tenant_ids_phase1 = _read_current_registered_tenant_ids(platform_conn)
+        platform_exists_checked, verified_tenant_dbs = _verify_all_databases_for_reset_phase1(
             admin_conn,
-            admin_url,
             platform_url,
-            verified=item,
-            admin_role=admin_role,
-            platform_role=platform_role,
+            target_db=target_db,
+            marker=marker,
+            platform_conn=platform_conn,
         )
-    ]
+        if not platform_exists_checked:
+            return ResetDatabasesResult(platform_dropped=False, dropped_tenant_databases=())
+
+        tenant_pg_lock_keys = sorted(
+            {advisory_lock_key_for_database(item.database_name) for item in verified_tenant_dbs}
+        )
+        lock_url = admin_url.set(database=_LOCK_DATABASE_NAME)
+        acquired_keys: list[int] = []
+        with psycopg.connect(to_psycopg_dsn(lock_url), autocommit=True) as tenant_lock_conn:
+            try:
+                if tenant_pg_lock_keys:
+                    with tenant_lock_conn.cursor() as cur:
+                        for key in tenant_pg_lock_keys:
+                            cur.execute("SELECT pg_advisory_lock(%s)", (key,))
+                            acquired_keys.append(key)
+
+                current_tenant_ids_phase2 = _read_current_registered_tenant_ids(platform_conn)
+                if current_tenant_ids_phase2 != expected_tenant_ids_phase1:
+                    raise DevEnvError("平台库已登记租户集合在重置核验期间发生变动，已中止重置，未删除任何数据库")
+
+                dropped_tenants = [
+                    item.database_name
+                    for item in verified_tenant_dbs
+                    if _drop_verified_tenant_database(
+                        admin_conn,
+                        admin_url,
+                        platform_url,
+                        verified=item,
+                        admin_role=admin_role,
+                        platform_role=platform_role,
+                    )
+                ]
+            finally:
+                if acquired_keys and not tenant_lock_conn.closed:
+                    with suppress(psycopg.Error), tenant_lock_conn.cursor() as cur:
+                        for key in reversed(acquired_keys):
+                            cur.execute("SELECT pg_advisory_unlock(%s)", (key,))
+
+        platform_conn.rollback()
 
     platform_dropped = drop_owned_platform_database(
         admin_conn,
@@ -1264,6 +1455,31 @@ async def seed_default_plan(
         await engine.dispose()
 
 
+async def _load_provisioning_failure_reason(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    lifecycle_status: TenantLifecycleStatus,
+) -> str:
+    failed_steps = (
+        (
+            await session.execute(
+                select(TenantProvisioningStep)
+                .where(
+                    TenantProvisioningStep.tenant_id == tenant_id,
+                    TenantProvisioningStep.status == ProvisioningStepStatus.FAILED,
+                )
+                .order_by(TenantProvisioningStep.step_number.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if failed_steps and failed_steps[0].error_message:
+        return failed_steps[0].error_message
+    return f"当前状态为 {lifecycle_status.value}"
+
+
 async def seed_default_tenants(
     platform_db_url: str,
     *,
@@ -1273,11 +1489,16 @@ async def seed_default_tenants(
     plan_id: UUID,
     tenants: Sequence[tuple[str, str]] = DEFAULT_SEED_TENANTS,
 ) -> tuple[SeedTenantResult, ...]:
-    """幂等通过租户服务层发起默认开发租户（alpha、beta）开通，并同步运行真实开通任务直至全部就绪。"""
+    """幂等通过租户服务层发起默认开发租户（alpha、beta）开通并收敛至就绪：
+
+    - ready（含已到期）/ disabled / maintenance：幂等跳过，保留原 UUID、数据与管理员密码；
+    - provisioning：纳入本轮真实 worker 消费批次以收敛至 ready；
+    - failed（或 worker 消费后仍未达到 ready）：立即抛出 DevEnvError（非 0 退出）并输出中文原因与处置建议。
+    """
     engine = create_platform_engine(platform_db_url)
     session_factory = create_platform_session_factory(engine)
     existing_results: dict[str, SeedTenantResult] = {}
-    newly_created_codes: list[tuple[str, UUID]] = []
+    pending_drain: list[tuple[str, UUID, bool]] = []
     try:
         async with session_factory() as session:
             await _verify_async_target_connection_ownership(
@@ -1286,8 +1507,10 @@ async def seed_default_tenants(
                 expected_marker=marker,
                 action_label="发起默认开发租户开通",
             )
-            for code, name in tenants:
-                existing_row = (
+            seed_codes = [code for code, _ in tenants]
+            existing_rows_by_code = {
+                row.code: row
+                for row in (
                     await session.execute(
                         select(
                             Tenant.id,
@@ -1295,12 +1518,31 @@ async def seed_default_tenants(
                             Tenant.name,
                             Tenant.database_name,
                             Tenant.lifecycle_status,
-                        ).where(Tenant.code == code)
+                        ).where(Tenant.code.in_(seed_codes))
                     )
-                ).one_or_none()
+                ).all()
+            }
+
+            # 先全量核查是否已有处于 failed 的开发租户：一旦发现立即快速报错中止，不提前写入其余新租户
+            for code, _name in tenants:
+                existing_row = existing_rows_by_code.get(code)
+                if existing_row is not None and existing_row.lifecycle_status is TenantLifecycleStatus.FAILED:
+                    reason = await _load_provisioning_failure_reason(
+                        session,
+                        tenant_id=existing_row.id,
+                        lifecycle_status=existing_row.lifecycle_status,
+                    )
+                    raise DevEnvError(f"开发租户「{code}」处于开通失败状态：{reason}。{_SEED_TENANT_REMEDIATION}")
+
+            for code, name in tenants:
+                existing_row = existing_rows_by_code.get(code)
                 if existing_row is not None:
+                    if existing_row.lifecycle_status is TenantLifecycleStatus.PROVISIONING:
+                        pending_drain.append((code, existing_row.id, False))
+                        continue
                     existing_results[code] = SeedTenantResult(
                         created=False,
+                        converged=False,
                         tenant_id=existing_row.id,
                         code=existing_row.code,
                         name=existing_row.name,
@@ -1322,9 +1564,9 @@ async def seed_default_tenants(
                         ),
                     ),
                 )
-                newly_created_codes.append((code, created.tenant.tenant_id))
+                pending_drain.append((code, created.tenant.tenant_id, True))
 
-        if newly_created_codes:
+        if pending_drain:
             # 在命令内启动真实 Procrastinate worker（wait=False）同步执行 6 步开通任务直至队列清空
             await drain_queued_tasks_once(platform_db_url)
 
@@ -1335,33 +1577,20 @@ async def seed_default_tenants(
                     expected_marker=marker,
                     action_label="核验默认开发租户开通结果",
                 )
-                for code, tenant_id in newly_created_codes:
+                for code, tenant_id, created_now in pending_drain:
                     tenant_row = await verify_session.get(Tenant, tenant_id, populate_existing=True)
                     if tenant_row is None:
-                        raise DevEnvError(f"开发租户「{code}」开通记录丢失，请检查平台库状态")
+                        raise DevEnvError(f"开发租户「{code}」开通记录丢失。{_SEED_TENANT_REMEDIATION}")
                     if tenant_row.lifecycle_status is not TenantLifecycleStatus.READY:
-                        failed_steps = (
-                            (
-                                await verify_session.execute(
-                                    select(TenantProvisioningStep)
-                                    .where(
-                                        TenantProvisioningStep.tenant_id == tenant_id,
-                                        TenantProvisioningStep.status == ProvisioningStepStatus.FAILED,
-                                    )
-                                    .order_by(TenantProvisioningStep.step_number.asc())
-                                )
-                            )
-                            .scalars()
-                            .all()
+                        reason = await _load_provisioning_failure_reason(
+                            verify_session,
+                            tenant_id=tenant_id,
+                            lifecycle_status=tenant_row.lifecycle_status,
                         )
-                        reason = (
-                            failed_steps[0].error_message
-                            if failed_steps and failed_steps[0].error_message
-                            else f"当前状态为 {tenant_row.lifecycle_status.value}"
-                        )
-                        raise DevEnvError(f"开发租户「{code}」开通未达到就绪状态：{reason}")
+                        raise DevEnvError(f"开发租户「{code}」开通未达到就绪状态：{reason}。{_SEED_TENANT_REMEDIATION}")
                     existing_results[code] = SeedTenantResult(
-                        created=True,
+                        created=created_now,
+                        converged=not created_now,
                         tenant_id=tenant_row.id,
                         code=tenant_row.code,
                         name=tenant_row.name,
@@ -1470,6 +1699,11 @@ def _run_setup_pipeline(
         if tenant_item.created:
             stdout.write(
                 f"已开通开发租户并就绪：{tenant_item.name}（编码：{tenant_item.code}，"
+                f"数据库：{tenant_item.database_name}，状态：{tenant_item.status}）。\n"
+            )
+        elif tenant_item.converged:
+            stdout.write(
+                f"已收敛待完成开发租户并就绪：{tenant_item.name}（编码：{tenant_item.code}，"
                 f"数据库：{tenant_item.database_name}，状态：{tenant_item.status}）。\n"
             )
         else:

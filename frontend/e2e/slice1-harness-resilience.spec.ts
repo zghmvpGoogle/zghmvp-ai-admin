@@ -7,7 +7,12 @@ import { fileURLToPath } from 'node:url'
 
 import { expect, test } from '@playwright/test'
 
-import { isProcessGroupAlive, stopProcessGroup } from './support/fullstack-harness'
+import {
+  isProcessGroupAlive,
+  startFullstackEnv,
+  stopProcessGroup,
+  stopProcessGroupSync,
+} from './support/fullstack-harness'
 
 const E2E_DIR = dirname(fileURLToPath(import.meta.url))
 const FRONTEND_DIR = resolve(E2E_DIR, '..')
@@ -30,6 +35,26 @@ function resolveBaseRunId(): string {
     return fromEnv
   }
   return `local-${randomBytes(4).toString('hex')}`
+}
+
+function listMemberPidsInProcessGroup(targetPgid: number): number[] {
+  const result = spawnSync('ps', ['-ax', '-o', 'pid=,pgid='], { encoding: 'utf8' })
+  if (result.status !== 0) {
+    return []
+  }
+  const pids: number[] = []
+  for (const rawLine of result.stdout.split(/\r?\n/)) {
+    const parts = rawLine.trim().split(/\s+/)
+    if (parts.length < 2) {
+      continue
+    }
+    const pid = Number.parseInt(parts[0] ?? '', 10)
+    const pgid = Number.parseInt(parts[1] ?? '', 10)
+    if (Number.isInteger(pid) && pid > 0 && pgid === targetPgid) {
+      pids.push(pid)
+    }
+  }
+  return pids
 }
 
 function buildProbeRunId(baseRunId: string, tag: string): string {
@@ -314,6 +339,151 @@ test.describe.serial('B2 回归：fullstack-harness 进程组清理、SIGTERM �
     } finally {
       await stopProcessGroup(event.frontendPid, 500)
       await stopProcessGroup(event.backendPid, 500)
+      runE2EDbCleanup(baseRunId)
+    }
+  })
+
+  test('B4 回归：真实 uvicorn/Vite 进程组内子进程及忽略 SIGTERM 的同组子进程均按 -pgid 彻底清除', async () => {
+    // 1. 组长立即退出且同组子进程忽略 SIGTERM 时，stopProcessGroup 升级 SIGKILL(-pgid) 并确认返回 ESRCH
+    const leader = spawn(
+      process.execPath,
+      [
+        '-e',
+        [
+          "const { spawn } = require('node:child_process');",
+          'const stubborn = spawn(',
+          '  process.execPath,',
+          "  ['-e', \"process.on('SIGTERM', () => {}); setInterval(() => {}, 10_000);\"],",
+          "  { stdio: 'ignore' },",
+          ');',
+          'process.stdout.write(String(stubborn.pid) + "\\n");',
+          'process.exit(0);',
+        ].join(' '),
+      ],
+      {
+        detached: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
+    )
+    const stubbornPgid = leader.pid
+    expect(stubbornPgid).toBeDefined()
+    if (stubbornPgid === undefined) {
+      throw new Error('未能获取顽固子进程测试组 PGID')
+    }
+    try {
+      const stubbornPidRaw = await new Promise<string>((resolveOut) => {
+        let buf = ''
+        leader.stdout.on('data', (chunk: Buffer) => {
+          buf += chunk.toString('utf8')
+        })
+        leader.once('close', () => {
+          resolveOut(buf.trim())
+        })
+      })
+      const stubbornPid = Number.parseInt(stubbornPidRaw, 10)
+      expect(stubbornPid).toBeGreaterThan(0)
+      expect(isProcessGroupAlive(stubbornPgid)).toBe(true)
+
+      await stopProcessGroup(stubbornPgid, 150)
+      expect(isProcessGroupAlive(stubbornPgid)).toBe(false)
+      expect(() => {
+        process.kill(stubbornPid, 0)
+      }).toThrow()
+    } finally {
+      await stopProcessGroup(stubbornPgid, 100)
+    }
+
+    // 2. 启动真实全栈 uvicorn + Vite 环境，记录两组全部成员 PID（含 Vite 子进程）及在途冲突库辅助子进程，验证 stop() 零残留
+    const baseRunId = resolveBaseRunId()
+    const runId = buildProbeRunId(baseRunId, 'b4grp')
+    const env = await startFullstackEnv({
+      dbPrefix: 'zghmvp_e2e_probe',
+      runId,
+    })
+    const backendMemberPids = listMemberPidsInProcessGroup(env.backendPid)
+    const frontendMemberPids = listMemberPidsInProcessGroup(env.frontendPid)
+    try {
+      expect(backendMemberPids.length).toBeGreaterThan(0)
+      expect(frontendMemberPids.length).toBeGreaterThan(0)
+
+      // 并发发起在途冲突库辅助命令并立即调用 stop()：stop() 必须先终止/等待辅助子进程再删库，零残库零残进程
+      const inflightConflict = env
+        .createConflictTenantDatabase(`e2e_h_${randomBytes(3).toString('hex')}`)
+        .catch(() => undefined)
+      await env.stop()
+      await inflightConflict
+
+      expect(isProcessGroupAlive(env.backendPid)).toBe(false)
+      expect(isProcessGroupAlive(env.frontendPid)).toBe(false)
+      for (const pid of [...backendMemberPids, ...frontendMemberPids]) {
+        expect(() => {
+          process.kill(pid, 0)
+        }).toThrow()
+      }
+      const cleanCheck = runE2EDbAssertClean(runId)
+      expect(cleanCheck.status, cleanCheck.output).toBe(0)
+    } finally {
+      await stopProcessGroup(env.frontendPid, 500)
+      await stopProcessGroup(env.backendPid, 500)
+      runE2EDbCleanup(baseRunId)
+    }
+  })
+
+  test('B4 回归：模拟进程组在 SIGKILL 后仍未返回 ESRCH 时，stop() 与 stopProcessGroup 必须抛错告警', async () => {
+    // 1. 直接核验 stopProcessGroup 与 stopProcessGroupSync 在存活残留时抛出明确错误
+    await expect(
+      stopProcessGroup(999_991, 50, {
+        isAlive: () => true,
+        sendSignal: () => {},
+        sigkillWaitTimeoutMs: 60,
+      }),
+    ).rejects.toThrow(/未返回 ESRCH/)
+
+    expect(() => {
+      stopProcessGroupSync(999_992, 50, {
+        isAlive: () => true,
+        sendSignal: () => {},
+        sigkillWaitTimeoutMs: 60,
+      })
+    }).toThrow(/未返回 ESRCH/)
+
+    // 2. 在真实 startFullstackEnv teardown 中模拟 Vite 进程组经 SIGKILL 仍存活：env.stop() 必须抛出 AggregateError
+    const baseRunId = resolveBaseRunId()
+    const runId = buildProbeRunId(baseRunId, 'b4surv')
+    let targetUnkillablePgid: number | null = null
+
+    const env = await startFullstackEnv({
+      dbPrefix: 'zghmvp_e2e_probe',
+      runId,
+      processOps: {
+        isAlive: (pgid) => isProcessGroupAlive(pgid),
+        sendSignal: (pgid, sig) => {
+          if (targetUnkillablePgid !== null && pgid === targetUnkillablePgid) {
+            return
+          }
+          try {
+            process.kill(-pgid, sig)
+          } catch {
+            // 忽略已退出进程组
+          }
+        },
+        sigkillWaitTimeoutMs: 100,
+      },
+    })
+    targetUnkillablePgid = env.frontendPid
+
+    try {
+      await expect(env.stop()).rejects.toThrow(/停止 E2E 环境时发生错误[\s\S]*未返回 ESRCH/)
+      expect(isProcessGroupAlive(env.frontendPid)).toBe(true)
+      expect(isProcessGroupAlive(env.backendPid)).toBe(false)
+      // 即使单个进程组终止报错，临时数据库仍必须已完成删库清理
+      const cleanCheck = runE2EDbAssertClean(runId)
+      expect(cleanCheck.status, cleanCheck.output).toBe(0)
+    } finally {
+      targetUnkillablePgid = null
+      await stopProcessGroup(env.frontendPid, 1_500)
+      await stopProcessGroup(env.backendPid, 500)
+      expect(isProcessGroupAlive(env.frontendPid)).toBe(false)
       runE2EDbCleanup(baseRunId)
     }
   })

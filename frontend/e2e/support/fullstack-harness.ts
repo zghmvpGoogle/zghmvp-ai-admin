@@ -61,6 +61,12 @@ export interface PlatformAccountInspection {
   status: string | null
 }
 
+export interface ProcessGroupControlOps {
+  isAlive?: (pgid: number | null | undefined) => boolean
+  sendSignal?: (pgid: number, signal: NodeJS.Signals) => void
+  sigkillWaitTimeoutMs?: number
+}
+
 export interface StartFullstackEnvOptions {
   dbPrefix?: string
   runId?: string
@@ -68,6 +74,8 @@ export interface StartFullstackEnvOptions {
   startWorker?: boolean
   /** 仅用于中断清理韧性测试：在停止子进程组后、执行删库前挂起钩子。 */
   beforeDropDatabase?: () => Promise<void>
+  /** 仅用于进程组清理韧性测试：覆盖底层进程组信号发送或存活探针。 */
+  processOps?: ProcessGroupControlOps
 }
 
 export interface FullstackEnv {
@@ -269,19 +277,24 @@ function signalProcessGroup(pgid: number, signal: NodeJS.Signals): void {
   }
 }
 
-/** 异步优雅终止整个进程组（先 SIGTERM 等待全组 -pgid 消失，超时再升级 SIGKILL 并等待退出）。 */
+/** 异步优雅终止整个进程组（先 SIGTERM 等待全组 -pgid 消失，超时再升级 SIGKILL 并强制校验返回 ESRCH）。 */
 export async function stopProcessGroup(
   pgid: number | null | undefined,
   graceTimeoutMs: number = PROCESS_STOP_TIMEOUT_MS,
+  ops?: ProcessGroupControlOps,
 ): Promise<void> {
-  if (pgid === null || pgid === undefined || pgid <= 0 || !isProcessGroupAlive(pgid)) {
+  const checkAlive = ops?.isAlive ?? isProcessGroupAlive
+  const sendSig = ops?.sendSignal ?? signalProcessGroup
+  const killWaitMs = ops?.sigkillWaitTimeoutMs ?? SIGKILL_WAIT_TIMEOUT_MS
+
+  if (pgid === null || pgid === undefined || pgid <= 0 || !checkAlive(pgid)) {
     return
   }
 
-  signalProcessGroup(pgid, 'SIGTERM')
+  sendSig(pgid, 'SIGTERM')
   const graceDeadline = Date.now() + graceTimeoutMs
   while (Date.now() < graceDeadline) {
-    if (!isProcessGroupAlive(pgid)) {
+    if (!checkAlive(pgid)) {
       return
     }
     await new Promise<void>((resolveDelay) => {
@@ -289,49 +302,86 @@ export async function stopProcessGroup(
     })
   }
 
-  if (!isProcessGroupAlive(pgid)) {
+  if (!checkAlive(pgid)) {
     return
   }
-  signalProcessGroup(pgid, 'SIGKILL')
-  const killDeadline = Date.now() + SIGKILL_WAIT_TIMEOUT_MS
+  sendSig(pgid, 'SIGKILL')
+  const killDeadline = Date.now() + killWaitMs
   while (Date.now() < killDeadline) {
-    if (!isProcessGroupAlive(pgid)) {
+    if (!checkAlive(pgid)) {
       return
     }
     await new Promise<void>((resolveDelay) => {
       setTimeout(resolveDelay, PROCESS_POLL_INTERVAL_MS)
     })
+  }
+
+  if (checkAlive(pgid)) {
+    throw new Error(`进程组 -${String(pgid)} 在发送 SIGKILL 并等待 ${String(killWaitMs)}ms 后仍存活（未返回 ESRCH）`)
   }
 }
 
-/** 同步优雅终止整个进程组（供信号/退出紧急清理路径使用：先 SIGTERM 限时等待，超时再 SIGKILL）。 */
+function isProcessGroupAliveSync(pgid: number | null | undefined): boolean {
+  if (!isProcessGroupAlive(pgid)) {
+    return false
+  }
+  // 同步清理期间当前 Node 事件循环被阻塞、尚未调用 waitpid 回收直系子进程僵尸（Z 态）时，
+  // kill(-pgid, 0) 仍返回 0；通过 ps 核对进程组内是否仍存在任何非 Z 态存活进程。
+  const psRes = spawnSync('ps', ['-ax', '-o', 'pgid=,stat='], { encoding: 'utf8' })
+  if (psRes.status !== 0) {
+    return true
+  }
+  for (const rawLine of psRes.stdout.split(/\r?\n/)) {
+    const parts = rawLine.trim().split(/\s+/)
+    if (parts.length < 2) {
+      continue
+    }
+    const linePgid = Number.parseInt(parts[0] ?? '', 10)
+    const stat = parts[1] ?? ''
+    if (linePgid === pgid && !stat.startsWith('Z')) {
+      return true
+    }
+  }
+  return false
+}
+
+/** 同步优雅终止整个进程组（供信号/退出紧急清理路径使用：先 SIGTERM 限时等待，超时再 SIGKILL 并校验返回 ESRCH）。 */
 export function stopProcessGroupSync(
   pgid: number | null | undefined,
   graceTimeoutMs: number = PROCESS_STOP_TIMEOUT_MS,
+  ops?: ProcessGroupControlOps,
 ): void {
-  if (pgid === null || pgid === undefined || pgid <= 0 || !isProcessGroupAlive(pgid)) {
+  const checkAlive = ops?.isAlive ?? isProcessGroupAliveSync
+  const sendSig = ops?.sendSignal ?? signalProcessGroup
+  const killWaitMs = ops?.sigkillWaitTimeoutMs ?? SIGKILL_WAIT_TIMEOUT_MS
+
+  if (pgid === null || pgid === undefined || pgid <= 0 || !checkAlive(pgid)) {
     return
   }
 
-  signalProcessGroup(pgid, 'SIGTERM')
+  sendSig(pgid, 'SIGTERM')
   const graceDeadline = Date.now() + graceTimeoutMs
   while (Date.now() < graceDeadline) {
-    if (!isProcessGroupAlive(pgid)) {
+    if (!checkAlive(pgid)) {
       return
     }
     sleepSync(PROCESS_POLL_INTERVAL_MS)
   }
 
-  if (!isProcessGroupAlive(pgid)) {
+  if (!checkAlive(pgid)) {
     return
   }
-  signalProcessGroup(pgid, 'SIGKILL')
-  const killDeadline = Date.now() + SIGKILL_WAIT_TIMEOUT_MS
+  sendSig(pgid, 'SIGKILL')
+  const killDeadline = Date.now() + killWaitMs
   while (Date.now() < killDeadline) {
-    if (!isProcessGroupAlive(pgid)) {
+    if (!checkAlive(pgid)) {
       return
     }
     sleepSync(PROCESS_POLL_INTERVAL_MS)
+  }
+
+  if (checkAlive(pgid)) {
+    throw new Error(`进程组 -${String(pgid)} 在发送 SIGKILL 并等待 ${String(killWaitMs)}ms 后仍存活（未返回 ESRCH）`)
   }
 }
 
@@ -382,6 +432,11 @@ async function waitForWorkerHealth(params: {
   env: NodeJS.ProcessEnv
   logPath: string
   timeoutMs: number
+  runProbe: (
+    command: string,
+    args: readonly string[],
+    cmdOptions: { cwd: string; env: NodeJS.ProcessEnv },
+  ) => Promise<CommandOutput>
 }): Promise<void> {
   const deadline = Date.now() + params.timeoutMs
   let lastError = '尚未检测到活跃 worker 心跳'
@@ -394,7 +449,7 @@ async function waitForWorkerHealth(params: {
       )
     }
 
-    const probe = await runCommand(
+    const probe = await params.runProbe(
       'uv',
       ['run', '--directory', BACKEND_DIR, 'python', '-m', 'app.tasks.worker', 'healthcheck'],
       { cwd: REPO_ROOT, env: params.env },
@@ -500,16 +555,61 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
     [TEST_PG_ADMIN_URL_ENV]: adminUrl,
   }
 
+  const processOps = options?.processOps
+  const checkGroupAlive = processOps?.isAlive ?? isProcessGroupAlive
+
   let createDbPgid: number | null = null
   let backendPgid: number | null = null
   let workerPgid: number | null = null
   let frontendPgid: number | null = null
+  const activeHelperPgids = new Set<number>()
+  const activeHelperPromises = new Set<Promise<CommandOutput>>()
   let backendLogStream: WriteStream | null = null
   let workerLogStream: WriteStream | null = null
   let frontendLogStream: WriteStream | null = null
   let stopPromise: Promise<void> | null = null
   let databaseDropped = false
   let syncCleanupRunning = false
+
+  const runHelperCommand = (
+    command: string,
+    args: readonly string[],
+    cmdOptions: { cwd: string; env: NodeJS.ProcessEnv },
+  ): Promise<CommandOutput> => {
+    let helperPgid: number | null = null
+    const promise = runCommand(command, args, {
+      cwd: cmdOptions.cwd,
+      env: cmdOptions.env,
+      detached: true,
+      onSpawn: (child) => {
+        if (child.pid !== undefined) {
+          helperPgid = child.pid
+          activeHelperPgids.add(child.pid)
+        }
+      },
+    }).finally(() => {
+      activeHelperPromises.delete(promise)
+      if (helperPgid !== null && !checkGroupAlive(helperPgid)) {
+        activeHelperPgids.delete(helperPgid)
+      }
+    })
+    activeHelperPromises.add(promise)
+    return promise
+  }
+
+  const stopTrackedHelpersAsync = async (errors: Error[]): Promise<void> => {
+    for (const helperPgid of [...activeHelperPgids]) {
+      try {
+        await stopProcessGroup(helperPgid, PROCESS_STOP_TIMEOUT_MS, processOps)
+        activeHelperPgids.delete(helperPgid)
+      } catch (error) {
+        errors.push(error instanceof Error ? error : new Error(String(error)))
+      }
+    }
+    if (activeHelperPromises.size > 0) {
+      await Promise.allSettled([...activeHelperPromises])
+    }
+  }
 
   const dropDatabaseAsync = async (): Promise<void> => {
     if (databaseDropped) {
@@ -567,13 +667,29 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       return
     }
     syncCleanupRunning = true
+    const survivorErrors: Error[] = []
+    const tryStopSync = (pgid: number | null, timeoutMs: number): void => {
+      try {
+        stopProcessGroupSync(pgid, timeoutMs, processOps)
+      } catch (error) {
+        survivorErrors.push(error instanceof Error ? error : new Error(String(error)))
+      }
+    }
+    const checkSyncAlive = processOps?.isAlive ?? isProcessGroupAliveSync
     try {
+      // B1-3：先终止所有在途辅助子进程组（如 create-conflict-tenant-db），等待其走完信号延迟自清边界后再执行最终删库
+      for (const helperPgid of [...activeHelperPgids]) {
+        tryStopSync(helperPgid, PROCESS_STOP_TIMEOUT_MS)
+        if (!checkSyncAlive(helperPgid)) {
+          activeHelperPgids.delete(helperPgid)
+        }
+      }
       // B2-a：先向建库子进程组发 SIGTERM 等待其走完 CREATE+COMMENT 安全清理边界，超时再升级 SIGKILL
-      stopProcessGroupSync(createDbPgid, PROCESS_STOP_TIMEOUT_MS)
-      // B2-b：按负进程组 ID（-pgid）终止并确认 Vite/worker/uvicorn 全部子孙进程退出
-      stopProcessGroupSync(frontendPgid, 1_500)
-      stopProcessGroupSync(workerPgid, 1_500)
-      stopProcessGroupSync(backendPgid, 1_500)
+      tryStopSync(createDbPgid, PROCESS_STOP_TIMEOUT_MS)
+      // B2-b & B4：按负进程组 ID（-pgid）终止并校验 Vite/worker/uvicorn 全部子孙进程返回 ESRCH
+      tryStopSync(frontendPgid, 1_500)
+      tryStopSync(workerPgid, 1_500)
+      tryStopSync(backendPgid, 1_500)
       if (!databaseDropped) {
         const dropRes = spawnSync(
           'uv',
@@ -613,6 +729,12 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
           databaseDropped = true
         }
       }
+      if (survivorErrors.length > 0) {
+        const summary = survivorErrors.map((err) => err.message).join('；')
+        writeHarnessLog(`紧急清理发现未退出的残留进程组：${summary}`)
+        process.stderr.write(`[fullstack-harness] 紧急清理发现未退出的残留进程组：${summary}\n`)
+        process.exitCode = 1
+      }
     } finally {
       syncCleanupRunning = false
     }
@@ -648,23 +770,24 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
     }
     stopPromise = (async () => {
       const errors: Error[] = []
+      await stopTrackedHelpersAsync(errors)
       try {
-        await stopProcessGroup(createDbPgid, PROCESS_STOP_TIMEOUT_MS)
+        await stopProcessGroup(createDbPgid, PROCESS_STOP_TIMEOUT_MS, processOps)
       } catch (error) {
         errors.push(error instanceof Error ? error : new Error(String(error)))
       }
       try {
-        await stopProcessGroup(frontendPgid, PROCESS_STOP_TIMEOUT_MS)
+        await stopProcessGroup(frontendPgid, PROCESS_STOP_TIMEOUT_MS, processOps)
       } catch (error) {
         errors.push(error instanceof Error ? error : new Error(String(error)))
       }
       try {
-        await stopProcessGroup(workerPgid, PROCESS_STOP_TIMEOUT_MS)
+        await stopProcessGroup(workerPgid, PROCESS_STOP_TIMEOUT_MS, processOps)
       } catch (error) {
         errors.push(error instanceof Error ? error : new Error(String(error)))
       }
       try {
-        await stopProcessGroup(backendPgid, PROCESS_STOP_TIMEOUT_MS)
+        await stopProcessGroup(backendPgid, PROCESS_STOP_TIMEOUT_MS, processOps)
       } catch (error) {
         errors.push(error instanceof Error ? error : new Error(String(error)))
       }
@@ -673,6 +796,8 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         await options.beforeDropDatabase()
       }
 
+      await stopTrackedHelpersAsync(errors)
+
       try {
         await dropDatabaseAsync()
       } catch (error) {
@@ -680,10 +805,11 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       }
 
       if (
-        !isProcessGroupAlive(createDbPgid) &&
-        !isProcessGroupAlive(frontendPgid) &&
-        !isProcessGroupAlive(workerPgid) &&
-        !isProcessGroupAlive(backendPgid) &&
+        !checkGroupAlive(createDbPgid) &&
+        !checkGroupAlive(frontendPgid) &&
+        !checkGroupAlive(workerPgid) &&
+        !checkGroupAlive(backendPgid) &&
+        [...activeHelperPgids].every((pgid) => !checkGroupAlive(pgid)) &&
         databaseDropped
       ) {
         detachCleanupHooks()
@@ -809,6 +935,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         env: backendEnv,
         logPath: workerLogPath,
         timeoutMs: SERVER_STARTUP_TIMEOUT_MS,
+        runProbe: runHelperCommand,
       })
       writeHarnessLog(`真实 Procrastinate worker 已就绪：workerPgid=${String(workerPgid)}`)
     }
@@ -863,7 +990,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       workerLogPath,
       harnessLogPath,
       async createPlatformAdmin(input) {
-        const result = await runCommand(
+        const result = await runHelperCommand(
           'uv',
           [
             'run',
@@ -899,7 +1026,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         }
       },
       async resetPlatformAdminPassword(input) {
-        const result = await runCommand(
+        const result = await runHelperCommand(
           'uv',
           [
             'run',
@@ -940,7 +1067,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         }
       },
       async createConflictTenantDatabase(tenantCode) {
-        const result = await runCommand(
+        const result = await runHelperCommand(
           'uv',
           [
             'run',
@@ -968,7 +1095,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         return { database: parsed.database }
       },
       async dropConflictTenantDatabase(tenantCode) {
-        const result = await runCommand(
+        const result = await runHelperCommand(
           'uv',
           [
             'run',
@@ -991,7 +1118,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         }
       },
       async inspectTenantDatabase(tenantCode) {
-        const result = await runCommand(
+        const result = await runHelperCommand(
           'uv',
           [
             'run',
@@ -1021,7 +1148,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         }
       },
       async inspectPlatformAccount(username) {
-        const result = await runCommand(
+        const result = await runHelperCommand(
           'uv',
           [
             'run',
@@ -1055,7 +1182,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         }
       },
       async installStep5FailureTrigger(tenantCode) {
-        const result = await runCommand(
+        const result = await runHelperCommand(
           'uv',
           [
             'run',
@@ -1080,7 +1207,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         }
       },
       async removeStep5FailureTrigger() {
-        const result = await runCommand(
+        const result = await runHelperCommand(
           'uv',
           [
             'run',

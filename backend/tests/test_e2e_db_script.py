@@ -2,7 +2,6 @@
 
 import io
 import json
-import os
 import signal
 import subprocess
 import sys
@@ -18,6 +17,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
 from scripts import e2e_db
+from scripts._git_env import sanitized_git_env
 from tests.support.pg import (
     drop_database_force as _force_drop_test_db,
 )
@@ -27,12 +27,11 @@ from tests.support.pg import (
 from tests.support.pg import (
     set_database_comment,
 )
+from tests.support.pg import (
+    to_psycopg_dsn as _psycopg_dsn,
+)
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
-
-
-def _psycopg_dsn(raw_sqlalchemy_url: str) -> str:
-    return make_url(raw_sqlalchemy_url).set(drivername="postgresql").render_as_string(hide_password=False)
 
 
 def test_e2e_db_rejects_invalid_database_names_prefixes_and_run_ids() -> None:
@@ -454,10 +453,11 @@ def test_b2_sigterm_between_create_and_comment_leaves_no_orphan_and_protects_ext
         """
     )
 
-    env = {
-        **os.environ,
-        e2e_db.TEST_PG_ADMIN_URL_ENV: platform_admin_url,
-    }
+    env = sanitized_git_env(
+        extra={
+            e2e_db.TEST_PG_ADMIN_URL_ENV: platform_admin_url,
+        }
+    )
     try:
         proc = subprocess.run(
             [sys.executable, "-c", child_script, run_id, target_db],
@@ -485,13 +485,13 @@ def test_b2_sigterm_during_migration_cleans_up_temp_database(
 
     child_script = textwrap.dedent(
         """
+        import signal
         import sys
-        import time
         from scripts import e2e_db
 
         def _blocking_upgrade(_cfg, _revision):
             print("MIGRATION_STARTED", flush=True)
-            time.sleep(30)
+            signal.pause()
 
         e2e_db.command.upgrade = _blocking_upgrade
         raise SystemExit(
@@ -502,10 +502,11 @@ def test_b2_sigterm_during_migration_cleans_up_temp_database(
         """
     )
 
-    env = {
-        **os.environ,
-        e2e_db.TEST_PG_ADMIN_URL_ENV: platform_admin_url,
-    }
+    env = sanitized_git_env(
+        extra={
+            e2e_db.TEST_PG_ADMIN_URL_ENV: platform_admin_url,
+        }
+    )
     proc = subprocess.Popen(
         [sys.executable, "-c", child_script, run_id, db_name],
         cwd=BACKEND_DIR,
@@ -566,10 +567,11 @@ def test_s2_conflict_tenant_db_and_platform_cascade_tenant_cleanup(
         created_info = json.loads(out_create.getvalue())
         assert created_info == {"database": conflict_db, "tenant_code": conflict_code, "run_id": run_id}
 
-        # 无数据库 COMMENT 且 inspect 可检出
+        # 携带独立冲突库归属 COMMENT（非租户身份标记）且 inspect 可检出
+        expected_conflict_comment = f"zghmvp-ai-admin:e2e-conflict-db:run={run_id}"
         exists, comment = _db_exists_and_comment(platform_admin_url, conflict_db)
         assert exists is True
-        assert comment is None
+        assert comment == expected_conflict_comment
 
         out_inspect = io.StringIO()
         assert (
@@ -580,7 +582,11 @@ def test_s2_conflict_tenant_db_and_platform_cascade_tenant_cleanup(
             )
             == 0
         )
-        assert json.loads(out_inspect.getvalue()) == {"database": conflict_db, "exists": True, "comment": None}
+        assert json.loads(out_inspect.getvalue()) == {
+            "database": conflict_db,
+            "exists": True,
+            "comment": expected_conflict_comment,
+        }
 
         # 错误 run_id 拒绝删除冲突库
         err_wrong = io.StringIO()
@@ -627,3 +633,343 @@ def test_s2_conflict_tenant_db_and_platform_cascade_tenant_cleanup(
         )
     finally:
         _force_drop_test_db(platform_admin_url, conflict_db)
+
+
+def test_b1_conflict_cleanup_refuses_to_drop_db_replaced_by_provisioned_tenant_db(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B1 回归：候选冲突库在 cleanup 删库前被替换为已开通真实租户库时，必须拒删并完整保留其数据与身份标记。"""
+    monkeypatch.setenv(e2e_db.TEST_PG_ADMIN_URL_ENV, platform_admin_url)
+    admin_url = e2e_db.require_admin_url(platform_admin_url)
+
+    run_a = f"run-a-{uuid4().hex[:8]}"
+    shared_code = f"e2e_race_{uuid4().hex[:6]}"
+    shared_db = f"tenant_{shared_code}"
+    real_tenant_id = uuid4()
+    real_tenant_marker = f"zghmvp-tenant:{real_tenant_id}"
+
+    try:
+        assert e2e_db.create_conflict_tenant_database(admin_url, tenant_code=shared_code, run_id=run_a) == shared_db
+
+        orig_list_conflicts = e2e_db._list_lingering_conflict_databases
+
+        def _swap_with_provisioned_tenant_db(
+            url: e2e_db.URL,
+            *,
+            run_id: str | None = None,
+            include_probes: bool = False,
+        ) -> list[str]:
+            discovered = orig_list_conflicts(url, run_id=run_id, include_probes=include_probes)
+            assert shared_db in discovered
+            with psycopg.connect(_psycopg_dsn(platform_admin_url), autocommit=True) as conn:
+                _force_drop_test_db(conn, shared_db)
+                with conn.cursor() as cur:
+                    cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(shared_db)))
+                set_database_comment(conn, shared_db, real_tenant_marker)
+            tenant_url = make_url(platform_admin_url).set(database=shared_db).render_as_string(hide_password=False)
+            with psycopg.connect(_psycopg_dsn(tenant_url), autocommit=True) as t_conn, t_conn.cursor() as cur:
+                cur.execute("CREATE TABLE live_tenant_data (id INT PRIMARY KEY, payload TEXT NOT NULL)")
+                cur.execute("INSERT INTO live_tenant_data VALUES (1, 'real-tenant-intact')")
+            return discovered
+
+        monkeypatch.setattr(e2e_db, "_list_lingering_conflict_databases", _swap_with_provisioned_tenant_db)
+
+        dropped = e2e_db.cleanup_run_databases(admin_url, run_id=run_a, prefix="zghmvp_e2e_")
+        assert shared_db not in dropped
+
+        err_drop = io.StringIO()
+        assert (
+            e2e_db.main(
+                ["drop-conflict-tenant-db", "--tenant-code", shared_code, "--run-id", run_a],
+                stdout=io.StringIO(),
+                stderr=err_drop,
+            )
+            == 1
+        )
+        assert "租户身份标记" in err_drop.getvalue()
+
+        exists, comment = _db_exists_and_comment(platform_admin_url, shared_db)
+        assert exists is True
+        assert comment == real_tenant_marker
+        tenant_url = make_url(platform_admin_url).set(database=shared_db).render_as_string(hide_password=False)
+        with psycopg.connect(_psycopg_dsn(tenant_url), autocommit=True) as t_conn, t_conn.cursor() as cur:
+            cur.execute("SELECT id, payload FROM live_tenant_data WHERE id = 1")
+            assert cur.fetchone() == (1, "real-tenant-intact")
+    finally:
+        _force_drop_test_db(platform_admin_url, shared_db)
+
+
+def test_b1_sigterm_and_setup_failure_during_conflict_db_creation_leave_zero_orphan_and_protect_external(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B1 回归：冲突库 CREATE DATABASE 后遭遇 SIGTERM 或哨兵表建表失败时均自清零残库，且外部无标记库完好无损。"""
+    run_id = f"cf-sigterm-{uuid4().hex[:8]}"
+    conflict_code = f"e2e_st_{uuid4().hex[:6]}"
+    conflict_db = f"tenant_{conflict_code}"
+    fail_code = f"e2e_sf_{uuid4().hex[:6]}"
+    fail_db = f"tenant_{fail_code}"
+    external_db = f"zghmvp_e2e_cfext_{uuid4().hex[:8]}"
+
+    with psycopg.connect(_psycopg_dsn(platform_admin_url), autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(external_db)))
+
+    child_script = textwrap.dedent(
+        """
+        import os
+        import signal
+        import sys
+        import psycopg
+        from scripts import e2e_db
+
+        orig_connect = psycopg.connect
+
+        class _SigtermAfterCreateCursor:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __enter__(self):
+                self._inner.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self._inner.__exit__(*args)
+
+            def execute(self, query, params=None):
+                res = self._inner.execute(query, params)
+                if "CREATE DATABASE" in str(query):
+                    os.kill(os.getpid(), signal.SIGTERM)
+                return res
+
+            def fetchone(self):
+                return self._inner.fetchone()
+
+            def fetchall(self):
+                return self._inner.fetchall()
+
+        class _WrappedConn:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __enter__(self):
+                self._inner.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self._inner.__exit__(*args)
+
+            def cursor(self):
+                return _SigtermAfterCreateCursor(self._inner.cursor())
+
+            @property
+            def closed(self):
+                return self._inner.closed
+
+        def _wrapped_connect(*args, **kwargs):
+            return _WrappedConn(orig_connect(*args, **kwargs))
+
+        e2e_db.psycopg.connect = _wrapped_connect
+        raise SystemExit(
+            e2e_db.main(["create-conflict-tenant-db", "--tenant-code", sys.argv[1], "--run-id", sys.argv[2]])
+        )
+        """
+    )
+
+    env = sanitized_git_env(
+        extra={
+            e2e_db.TEST_PG_ADMIN_URL_ENV: platform_admin_url,
+        }
+    )
+    try:
+        # 1. 子进程在 CREATE DATABASE 提交后立即收到 SIGTERM -> 写完标记即自清，零残库
+        proc = subprocess.run(
+            [sys.executable, "-c", child_script, conflict_code, run_id],
+            cwd=BACKEND_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        assert proc.returncode == 128 + signal.SIGTERM
+        assert _db_exists_and_comment(platform_admin_url, conflict_db) == (False, None)
+        assert _db_exists_and_comment(platform_admin_url, external_db) == (True, None)
+
+        # 2. 进程内在 CREATE DATABASE + COMMENT 完成后连接冲突库建哨兵表失败 -> 自动删除冲突库，零无标记残库
+        admin_url = e2e_db.require_admin_url(platform_admin_url)
+        orig_connect = e2e_db.psycopg.connect
+
+        def _fail_sentinel_connect(
+            dsn: str = "",
+            *,
+            autocommit: bool = False,
+        ) -> psycopg.Connection[tuple[object, ...]]:
+            if f"dbname={fail_db}" in dsn or f"/{fail_db}" in dsn:
+                raise psycopg.OperationalError("simulated sentinel setup failure")
+            return orig_connect(dsn, autocommit=autocommit)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(e2e_db.psycopg, "connect", _fail_sentinel_connect)
+            with pytest.raises(psycopg.OperationalError, match="simulated sentinel setup failure"):
+                e2e_db.create_conflict_tenant_database(admin_url, tenant_code=fail_code, run_id=run_id)
+
+        assert _db_exists_and_comment(platform_admin_url, fail_db) == (False, None)
+        assert _db_exists_and_comment(platform_admin_url, external_db) == (True, None)
+    finally:
+        _force_drop_test_db(platform_admin_url, conflict_db)
+        _force_drop_test_db(platform_admin_url, fail_db)
+        _force_drop_test_db(platform_admin_url, external_db)
+
+
+def test_b2_cleanup_aborts_and_preserves_platform_db_on_registry_read_error_or_corrupted_tenant_marker(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B2 回归：读取 tenants 清单瞬态失败或登记租户库标记损坏时，cleanup 非 0 中止且保留平台库，修复后完整删净。"""
+    monkeypatch.setenv(e2e_db.TEST_PG_ADMIN_URL_ENV, platform_admin_url)
+
+    run_id = f"b2-reg-{uuid4().hex[:8]}"
+    plan_id = uuid4()
+    t1_id = uuid4()
+    t2_id = uuid4()
+    t1_code = f"e2e_t1_{uuid4().hex[:6]}"
+    t2_code = f"e2e_t2_{uuid4().hex[:6]}"
+    t1_db = f"tenant_{t1_code}"
+    t2_db = f"tenant_{t2_code}"
+    platform_db: str | None = None
+
+    try:
+        out_create = io.StringIO()
+        assert (
+            e2e_db.main(
+                ["create", "--prefix", "zghmvp_e2e_b2reg", "--run-id", run_id],
+                stdout=out_create,
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+        payload = json.loads(out_create.getvalue())
+        platform_db = payload["database"]
+        platform_db_url = payload["platform_database_url"]
+        assert isinstance(platform_db, str)
+
+        actor_id = uuid4()
+        with psycopg.connect(_psycopg_dsn(platform_db_url), autocommit=True) as p_conn, p_conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO public.platform_accounts ("
+                "id, username, display_name, email, password_hash, password_change_required, status"
+                ") VALUES (%s, %s, %s, %s, %s, false, 'active')",
+                (
+                    actor_id,
+                    f"b2_actor_{uuid4().hex[:6]}",
+                    "B2 测试人",
+                    f"b2_{uuid4().hex[:6]}@example.com",
+                    "$argon2id$x",
+                ),
+            )
+            cur.execute(
+                "INSERT INTO public.plans ("
+                "id, code, name, status, max_users, storage_quota_gb, max_concurrent_tasks, "
+                "ai_monthly_token_quota, ai_requests_per_user_per_minute, permission_codes"
+                ") VALUES (%s, %s, %s, 'enabled', 200, 10, 5, 5000000, 10, '[]'::jsonb)",
+                (plan_id, f"plan_{uuid4().hex[:6]}", "B2 测试套餐"),
+            )
+            for tid, tcode, tdb in ((t1_id, t1_code, t1_db), (t2_id, t2_code, t2_db)):
+                cur.execute(
+                    "INSERT INTO public.tenants ("
+                    "id, code, name, database_name, plan_id, lifecycle_status, migration_status, "
+                    "initiated_by_account_id"
+                    ") VALUES (%s, %s, %s, %s, %s, 'ready', 'completed', %s)",
+                    (tid, tcode, f"租户 {tcode}", tdb, plan_id, actor_id),
+                )
+
+        with psycopg.connect(_psycopg_dsn(platform_admin_url), autocommit=True) as a_conn:
+            for tid, tdb in ((t1_id, t1_db), (t2_id, t2_db)):
+                with a_conn.cursor() as cur:
+                    cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(tdb)))
+                set_database_comment(a_conn, tdb, f"zghmvp-tenant:{tid}")
+
+        # 1. 注入 tenants 查询瞬态故障：cleanup 必须退出非 0，且保留平台库与 2 个租户库供重试
+        orig_connect = e2e_db.psycopg.connect
+
+        def _failing_platform_connect(
+            dsn: str = "",
+            *,
+            autocommit: bool = False,
+        ) -> psycopg.Connection[tuple[object, ...]]:
+            if platform_db is not None and (f"dbname={platform_db}" in dsn or f"/{platform_db}" in dsn):
+                raise psycopg.OperationalError("simulated transient tenants query failure")
+            return orig_connect(dsn, autocommit=autocommit)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(e2e_db.psycopg, "connect", _failing_platform_connect)
+            err_fault = io.StringIO()
+            assert (
+                e2e_db.main(
+                    ["cleanup", "--run-id", run_id, "--prefix", "zghmvp_e2e_"],
+                    stdout=io.StringIO(),
+                    stderr=err_fault,
+                )
+                == 1
+            )
+            assert "租户登记清单失败" in err_fault.getvalue()
+
+        assert _db_exists_and_comment(platform_admin_url, platform_db)[0] is True
+        assert _db_exists_and_comment(platform_admin_url, t1_db)[0] is True
+        assert _db_exists_and_comment(platform_admin_url, t2_db)[0] is True
+
+        # 2. 移除查询故障后，先测试登记租户库标记缺失/损坏：cleanup 与 assert-clean 均必须失败且保留平台库与全部租户库
+        for bad_comment in (None, "corrupted-marker"):
+            set_database_comment(platform_admin_url, t2_db, bad_comment)
+            err_corrupt = io.StringIO()
+            assert (
+                e2e_db.main(
+                    ["cleanup", "--run-id", run_id, "--prefix", "zghmvp_e2e_"],
+                    stdout=io.StringIO(),
+                    stderr=err_corrupt,
+                )
+                == 1
+            )
+            assert "身份标记校验失败" in err_corrupt.getvalue()
+            assert _db_exists_and_comment(platform_admin_url, platform_db)[0] is True
+            assert _db_exists_and_comment(platform_admin_url, t1_db)[0] is True
+            assert _db_exists_and_comment(platform_admin_url, t2_db)[0] is True
+
+            for clean_args in (
+                ["assert-clean", "--prefix", "zghmvp_e2e_", "--run-id", run_id],
+                ["assert-clean", "--prefix", "zghmvp_e2e_"],
+            ):
+                err_clean = io.StringIO()
+                assert e2e_db.main(clean_args, stdout=io.StringIO(), stderr=err_clean) == 1
+                assert platform_db in err_clean.getvalue()
+                assert t2_db in err_clean.getvalue()
+
+        # 3. 恢复正确标记后重新执行 cleanup：2 个租户库与平台库均被干净删除，assert-clean 通过
+        set_database_comment(platform_admin_url, t2_db, f"zghmvp-tenant:{t2_id}")
+        err_ok = io.StringIO()
+        assert (
+            e2e_db.main(
+                ["cleanup", "--run-id", run_id, "--prefix", "zghmvp_e2e_"],
+                stdout=io.StringIO(),
+                stderr=err_ok,
+            )
+            == 0
+        ), err_ok.getvalue()
+        assert _db_exists_and_comment(platform_admin_url, t1_db)[0] is False
+        assert _db_exists_and_comment(platform_admin_url, t2_db)[0] is False
+        assert _db_exists_and_comment(platform_admin_url, platform_db)[0] is False
+        platform_db = None
+
+        assert (
+            e2e_db.main(
+                ["assert-clean", "--prefix", "zghmvp_e2e_", "--run-id", run_id],
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+    finally:
+        for db in (t1_db, t2_db, platform_db):
+            if db is not None:
+                _force_drop_test_db(platform_admin_url, db)
