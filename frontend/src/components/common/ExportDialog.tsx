@@ -29,7 +29,7 @@ type ExportUiState =
   | { phase: 'submitting' }
   | { phase: 'polling'; exportId: string; rowCount: number | null; pollTick: number; notice?: string }
   | { phase: 'downloading'; exportId: string }
-  | { phase: 'completed'; fileName: string; rowCount: number | null }
+  | { phase: 'completed'; exportId: string; fileName: string; rowCount: number | null }
   | { phase: 'empty' }
   | { phase: 'error'; message: string }
 
@@ -107,6 +107,21 @@ export function ExportDialog({
 
   const activeRunIdRef = useRef(0)
   const pollSeqRef = useRef(0)
+  const callbacksRef = useRef({
+    getExport,
+    downloadExport,
+    triggerBrowserDownload,
+    defaultFileName,
+  })
+
+  useEffect(() => {
+    callbacksRef.current = {
+      getExport,
+      downloadExport,
+      triggerBrowserDownload,
+      defaultFileName,
+    }
+  }, [defaultFileName, downloadExport, getExport, triggerBrowserDownload])
 
   const isRunActive = useCallback((runId: number) => activeRunIdRef.current === runId, [])
 
@@ -130,14 +145,15 @@ export function ExportDialog({
     async (runId: number, exportId: string, jobFileName: string | null, rowCount: number | null) => {
       setUiState({ phase: 'downloading', exportId })
       try {
-        const payload = await downloadExport(exportId)
+        const payload = await callbacksRef.current.downloadExport(exportId)
         if (!isRunActive(runId)) {
           return
         }
-        const resolvedFileName = payload.fileName?.trim() || jobFileName?.trim() || defaultFileName
-        triggerBrowserDownload(payload.blob, resolvedFileName)
+        const resolvedFileName = payload.fileName?.trim() || jobFileName?.trim() || callbacksRef.current.defaultFileName
+        callbacksRef.current.triggerBrowserDownload(payload.blob, resolvedFileName)
         setUiState({
           phase: 'completed',
+          exportId,
           fileName: resolvedFileName,
           rowCount,
         })
@@ -162,7 +178,7 @@ export function ExportDialog({
         setUiState({ phase: 'error', message: resolved.message })
       }
     },
-    [defaultFileName, downloadExport, isRunActive, triggerBrowserDownload],
+    [isRunActive],
   )
 
   const pollingExportId = uiState.phase === 'polling' ? uiState.exportId : null
@@ -185,7 +201,7 @@ export function ExportDialog({
           return
         }
         try {
-          const job = await getExport(pollingExportId)
+          const job = await callbacksRef.current.getExport(pollingExportId)
           if (!isCurrentPoll()) {
             return
           }
@@ -240,7 +256,7 @@ export function ExportDialog({
       pollSeqRef.current += 1
       clearTimeout(timer)
     }
-  }, [getExport, isOpen, isRunActive, performDownload, pollIntervalMs, pollingExportId, pollingRowCount, pollingTick])
+  }, [isOpen, isRunActive, performDownload, pollIntervalMs, pollingExportId, pollingRowCount, pollingTick])
 
   const handleStartExport = async () => {
     cancelActiveRun()
@@ -399,6 +415,22 @@ export function ExportDialog({
                     {uiState.rowCount !== null ? `（共 ${formatNumber(uiState.rowCount)} 条）` : ''}
                   </Alert.Description>
                 </Alert.Content>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onPress={() => {
+                    const completedState = uiState
+                    void performDownload(
+                      activeRunIdRef.current,
+                      completedState.exportId,
+                      completedState.fileName,
+                      completedState.rowCount,
+                    )
+                  }}
+                >
+                  再次下载
+                </Button>
               </Alert>
             ) : null}
 

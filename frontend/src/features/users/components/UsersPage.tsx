@@ -744,7 +744,7 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
               query: apiParams,
             },
           })
-          if (res.status !== 201) {
+          if (res.status !== 201 && res.status !== 202) {
             throw new Error('创建员工导出任务失败')
           }
           return res.data

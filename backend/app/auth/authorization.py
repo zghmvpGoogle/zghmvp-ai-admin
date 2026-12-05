@@ -115,14 +115,14 @@ class TenantGrants:
 
 @dataclass(frozen=True, slots=True)
 class TenantContext:
-    """经第 1–10 步核对完成的当前租户工作上下文（供租户类路由与服务层使用）。"""
+    """经第 1–10 步核对完成的当前租户工作上下文（HTTP 路由绑定 session_id，CLI/种子内部操作人为 None）。"""
 
     tenant_id: UUID
     tenant_code: str
     tenant_name: str
     account_id: UUID
     employee_id: UUID
-    session_id: UUID
+    session_id: UUID | None
     session_version: int
     plan_permissions: frozenset[str]
     request_id: str | None

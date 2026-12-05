@@ -46,7 +46,16 @@ from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.pool import NullPool
 
-from app.auth.permissions import PermissionScope, list_permission_codes
+from app.auth import PolicyChangePublisher
+from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
+from app.auth.guard import build_cli_tenant_context
+from app.auth.permissions import (
+    USER_EMPLOYEE_EDIT,
+    USER_EMPLOYEE_EXPORT,
+    USER_EMPLOYEE_READ,
+    PermissionScope,
+    list_permission_codes,
+)
 from app.core.errors import AppError
 from app.core.logging import configure_logging
 from app.core.settings import (
@@ -65,13 +74,41 @@ from app.db.platform.tenants import (
     TenantLifecycleStatus,
     TenantProvisioningStep,
 )
+from app.db.tenant.departments import Department
+from app.db.tenant.employees import Employee, EmployeeType
+from app.db.tenant.rbac import (
+    EmployeeDenyRule,
+    EmployeeRoleAssignment,
+    Role,
+    TenantDataScopeType,
+    TenantDenyRuleType,
+)
+from app.modules.org.schemas import CreateDepartmentRequest
+from app.modules.org.service import create_department
 from app.modules.plans.schemas import CreatePlanRequest
 from app.modules.plans.service import create_plan
 from app.modules.platform.service import create_platform_admin
+from app.modules.roles.schemas import (
+    CreateDenyRuleInput,
+    CreateRoleAssignmentRequest,
+    CreateRoleRequest,
+    RoleDataScopeConfig,
+    RoleFieldPolicyItem,
+)
+from app.modules.roles.service import create_deny_rule, create_role, create_role_assignment
 from app.modules.tenants.schemas import CreateTenantRequest, ExistingInitialAdminInput
 from app.modules.tenants.service import create_tenant_by_platform_admin
+from app.modules.users.schemas import (
+    CreateEmployeeRequest,
+    ExistingEmployeeAccountInput,
+    NewEmployeeAccountInput,
+)
+from app.modules.users.service import create_employee
 from app.tasks.worker import drain_queued_tasks_once
 from app.tenancy import (
+    TenantEnginePool,
+    dispose_all_tenant_engines,
+    open_tenant_session,
     tenant_database_lock_key,
     tenant_database_name,
     tenant_identity_marker,
@@ -237,6 +274,40 @@ class SeedTenantResult:
     database_name: str
     status: str
     converged: bool = False
+
+
+@dataclass(frozen=True)
+class SeedCreatedAccountCredential:
+    """黄金样表首次新建平台账号的一次性初始凭据。"""
+
+    username: str
+    display_name: str
+    email: str
+    tenant_code: str
+    employee_no: str
+    initial_credential: SecretStr
+
+
+@dataclass(frozen=True)
+class SeedGoldenSampleResult:
+    """跨部门权限黄金样表开发种子执行汇总。"""
+
+    created_departments: int
+    created_roles: int
+    created_employees: int
+    created_assignments: int
+    created_deny_rules: int
+    created_credentials: tuple[SeedCreatedAccountCredential, ...]
+
+    @property
+    def any_created(self) -> bool:
+        return (
+            self.created_departments
+            + self.created_roles
+            + self.created_employees
+            + self.created_assignments
+            + self.created_deny_rules
+        ) > 0
 
 
 @dataclass(frozen=True)
@@ -1746,6 +1817,613 @@ async def seed_default_tenants(
     return tuple(existing_results[code] for code, _ in tenants)
 
 
+@dataclass(frozen=True)
+class _GoldenRoleSpec:
+    code: str
+    name: str
+    scope_type: TenantDataScopeType
+    permission_codes: tuple[str, ...]
+    phone_level: FieldPolicyLevel
+
+
+@dataclass(frozen=True)
+class _GoldenEmployeeSpec:
+    employee_no: str
+    username: str
+    display_name: str
+    email: str
+    primary_dept_key: str
+    part_time_dept_keys: tuple[str, ...] = ()
+    phone: str | None = None
+
+
+_ALPHA_ROLE_SPECS: Final[tuple[_GoldenRoleSpec, ...]] = (
+    _GoldenRoleSpec(
+        code="dept_manager",
+        name="部门经理",
+        scope_type=TenantDataScopeType.DEPARTMENT_AND_BELOW,
+        permission_codes=(USER_EMPLOYEE_READ, USER_EMPLOYEE_EDIT, USER_EMPLOYEE_EXPORT),
+        phone_level=FieldPolicyLevel.PLAIN,
+    ),
+    _GoldenRoleSpec(
+        code="staff",
+        name="普通成员",
+        scope_type=TenantDataScopeType.DEPARTMENT,
+        permission_codes=(USER_EMPLOYEE_READ,),
+        phone_level=FieldPolicyLevel.MASK,
+    ),
+    _GoldenRoleSpec(
+        code="hidden_viewer",
+        name="隐藏手机号查看员",
+        scope_type=TenantDataScopeType.DEPARTMENT,
+        permission_codes=(USER_EMPLOYEE_READ,),
+        phone_level=FieldPolicyLevel.HIDE,
+    ),
+)
+
+_BETA_ROLE_SPECS: Final[tuple[_GoldenRoleSpec, ...]] = (
+    _GoldenRoleSpec(
+        code="hidden_viewer",
+        name="隐藏手机号查看员",
+        scope_type=TenantDataScopeType.DEPARTMENT,
+        permission_codes=(USER_EMPLOYEE_READ,),
+        phone_level=FieldPolicyLevel.HIDE,
+    ),
+)
+
+_ALPHA_EMPLOYEE_SPECS: Final[tuple[_GoldenEmployeeSpec, ...]] = (
+    _GoldenEmployeeSpec(
+        employee_no="R1",
+        username="golden_r1",
+        display_name="员工甲一",
+        email="golden_r1@example.com",
+        primary_dept_key="sales_1",
+        phone="13800138001",
+    ),
+    _GoldenEmployeeSpec(
+        employee_no="R2",
+        username="golden_r2",
+        display_name="员工甲二",
+        email="golden_r2@example.com",
+        primary_dept_key="sales_2",
+        phone="13800138002",
+    ),
+    _GoldenEmployeeSpec(
+        employee_no="R3",
+        username="golden_r3",
+        display_name="员工甲三",
+        email="golden_r3@example.com",
+        primary_dept_key="finance",
+        phone="13800138003",
+    ),
+    _GoldenEmployeeSpec(
+        employee_no="SUBJ_ZM",
+        username="zhang_ming",
+        display_name="张明",
+        email="zhang_ming@example.com",
+        primary_dept_key="sales_1",
+        part_time_dept_keys=("sales_2",),
+    ),
+    _GoldenEmployeeSpec(
+        employee_no="SUBJ_LH",
+        username="li_hua",
+        display_name="李华",
+        email="li_hua@example.com",
+        primary_dept_key="sales_1",
+    ),
+    _GoldenEmployeeSpec(
+        employee_no="SUBJ_ZL",
+        username="zhao_lei",
+        display_name="赵磊",
+        email="zhao_lei@example.com",
+        primary_dept_key="sales_2",
+    ),
+    _GoldenEmployeeSpec(
+        employee_no="SUBJ_WF",
+        username="wang_fang",
+        display_name="王芳",
+        email="wang_fang@example.com",
+        primary_dept_key="east",
+    ),
+    _GoldenEmployeeSpec(
+        employee_no="SUBJ_CJ",
+        username="chen_jing",
+        display_name="陈静",
+        email="chen_jing@example.com",
+        primary_dept_key="sales_1",
+    ),
+)
+
+_BETA_EMPLOYEE_SPECS: Final[tuple[_GoldenEmployeeSpec, ...]] = (
+    _GoldenEmployeeSpec(
+        employee_no="R4",
+        username="golden_r4",
+        display_name="员工乙四",
+        email="golden_r4@example.com",
+        primary_dept_key="ops",
+        phone="13900139004",
+    ),
+    _GoldenEmployeeSpec(
+        employee_no="SUBJ_CJ_B",
+        username="chen_jing",
+        display_name="陈静",
+        email="chen_jing@example.com",
+        primary_dept_key="ops",
+    ),
+)
+
+_ALPHA_ASSIGNMENT_SPECS: Final[tuple[tuple[str, str, str], ...]] = (
+    ("SUBJ_ZM", "dept_manager", "sales_1"),
+    ("SUBJ_ZM", "staff", "sales_2"),
+    ("SUBJ_LH", "dept_manager", "sales_1"),
+    ("SUBJ_ZL", "staff", "sales_2"),
+    ("SUBJ_WF", "dept_manager", "east"),
+    ("SUBJ_CJ", "dept_manager", "sales_1"),
+)
+
+_BETA_ASSIGNMENT_SPECS: Final[tuple[tuple[str, str, str], ...]] = (("SUBJ_CJ_B", "hidden_viewer", "ops"),)
+
+
+async def _reset_sessions(platform_session: AsyncSession, tenant_session: AsyncSession) -> None:
+    if tenant_session.in_transaction():
+        await tenant_session.rollback()
+    if platform_session.in_transaction():
+        await platform_session.rollback()
+
+
+async def seed_golden_sample_data(
+    platform_db_url: str,
+    *,
+    target_db: str,
+    marker: WorktreeOwnerMarker,
+    actor_account_id: UUID,
+    tenant_results: Sequence[SeedTenantResult],
+) -> SeedGoldenSampleResult:
+    """按 ADR 0014 §2.1 经服务层幂等扩充 alpha / beta 跨部门权限黄金样表开发种子。"""
+    tenant_by_code = {item.code: item for item in tenant_results}
+    engine = create_platform_engine(platform_db_url)
+    session_factory = create_platform_session_factory(engine)
+    local_pool = TenantEnginePool()
+
+    created_depts = 0
+    created_roles = 0
+    created_emps = 0
+    created_assigns = 0
+    created_denies = 0
+    credentials: list[SeedCreatedAccountCredential] = []
+
+    try:
+        async with PolicyChangePublisher(platform_engine=engine, cache=None) as publisher:
+            async with session_factory() as verify_session:
+                await _verify_async_target_connection_ownership(
+                    verify_session,
+                    expected_db=target_db,
+                    expected_marker=marker,
+                    action_label="创建跨部门权限黄金样表种子",
+                )
+
+            alpha_item = tenant_by_code.get("alpha")
+            if alpha_item is not None and alpha_item.status == TenantLifecycleStatus.READY.value:
+                async with (
+                    session_factory() as p_sess,
+                    open_tenant_session(
+                        alpha_item.tenant_id,
+                        platform_session=p_sess,
+                        engine_pool=local_pool,
+                    ) as t_sess,
+                ):
+                    ctx = await build_cli_tenant_context(
+                        p_sess,
+                        t_sess,
+                        tenant_id=alpha_item.tenant_id,
+                        actor_account_id=actor_account_id,
+                    )
+                    root_id = (
+                        await t_sess.execute(select(Department.id).where(Department.parent_id.is_(None)))
+                    ).scalar_one()
+                    dept_rows = (
+                        await t_sess.execute(select(Department.id, Department.parent_id, Department.name))
+                    ).all()
+                    await _reset_sessions(p_sess, t_sess)
+
+                    dept_by_parent_name: dict[tuple[UUID | None, str], UUID] = {
+                        (row.parent_id, row.name): row.id for row in dept_rows
+                    }
+                    depts_a: dict[str, UUID] = {"root": root_id}
+
+                    for key, parent_key, dept_name, sort_order in (
+                        ("east", "root", "华东大区", 10),
+                        ("finance", "root", "财务部", 20),
+                        ("sales_1", "east", "销售一部", 10),
+                        ("sales_2", "east", "销售二部", 20),
+                    ):
+                        parent_id = depts_a[parent_key]
+                        existing_dept_id = dept_by_parent_name.get((parent_id, dept_name))
+                        if existing_dept_id is None:
+                            created_dept = await create_department(
+                                ctx,
+                                t_sess,
+                                p_sess,
+                                publisher=publisher,
+                                payload=CreateDepartmentRequest(
+                                    parent_id=parent_id,
+                                    name=dept_name,
+                                    sort_order=sort_order,
+                                ),
+                            )
+                            await _reset_sessions(p_sess, t_sess)
+                            existing_dept_id = created_dept.department_id
+                            dept_by_parent_name[(parent_id, dept_name)] = existing_dept_id
+                            created_depts += 1
+                        depts_a[key] = existing_dept_id
+
+                    role_rows = (await t_sess.execute(select(Role.code, Role.id))).all()
+                    await _reset_sessions(p_sess, t_sess)
+                    roles_a: dict[str, UUID] = {row.code: row.id for row in role_rows}
+
+                    for r_spec in _ALPHA_ROLE_SPECS:
+                        if r_spec.code not in roles_a:
+                            created_role = await create_role(
+                                ctx,
+                                t_sess,
+                                p_sess,
+                                publisher=publisher,
+                                payload=CreateRoleRequest(
+                                    code=r_spec.code,
+                                    name=r_spec.name,
+                                    permission_codes=list(r_spec.permission_codes),
+                                    data_scope=RoleDataScopeConfig(type=r_spec.scope_type),
+                                    field_policies=[
+                                        RoleFieldPolicyItem(
+                                            field_key=FIELD_EMPLOYEE_PHONE,
+                                            level=r_spec.phone_level,
+                                        )
+                                    ],
+                                ),
+                            )
+                            await _reset_sessions(p_sess, t_sess)
+                            roles_a[r_spec.code] = created_role.role_id
+                            created_roles += 1
+
+                    emp_rows = (
+                        await t_sess.execute(
+                            select(Employee.employee_no, Employee.id).where(
+                                Employee.employee_type == EmployeeType.MEMBER.value
+                            )
+                        )
+                    ).all()
+                    await _reset_sessions(p_sess, t_sess)
+                    emps_a: dict[str, UUID] = {str(row.employee_no): row.id for row in emp_rows if row.employee_no}
+
+                    for e_spec in _ALPHA_EMPLOYEE_SPECS:
+                        if e_spec.employee_no in emps_a:
+                            continue
+                        acc_exists = (
+                            await p_sess.execute(
+                                select(PlatformAccount.id).where(
+                                    func.lower(PlatformAccount.username) == e_spec.username.lower()
+                                )
+                            )
+                        ).scalar_one_or_none() is not None
+                        await _reset_sessions(p_sess, t_sess)
+
+                        account_payload = (
+                            ExistingEmployeeAccountInput(mode="existing", login=e_spec.username)
+                            if acc_exists
+                            else NewEmployeeAccountInput(
+                                mode="new",
+                                username=e_spec.username,
+                                display_name=e_spec.display_name,
+                                email=e_spec.email,
+                            )
+                        )
+                        created_emp = await create_employee(
+                            ctx,
+                            t_sess,
+                            p_sess,
+                            payload=CreateEmployeeRequest(
+                                account=account_payload,
+                                employee_no=e_spec.employee_no,
+                                display_name=e_spec.display_name,
+                                phone=e_spec.phone,
+                                primary_department_id=depts_a[e_spec.primary_dept_key],
+                                part_time_department_ids=[depts_a[k] for k in e_spec.part_time_dept_keys],
+                            ),
+                        )
+                        await _reset_sessions(p_sess, t_sess)
+                        emps_a[e_spec.employee_no] = created_emp.employee_id
+                        created_emps += 1
+                        if created_emp.initial_password is not None:
+                            credentials.append(
+                                SeedCreatedAccountCredential(
+                                    username=created_emp.username,
+                                    display_name=created_emp.display_name,
+                                    email=created_emp.email,
+                                    tenant_code=alpha_item.code,
+                                    employee_no=created_emp.employee_no,
+                                    initial_credential=SecretStr(created_emp.initial_password),
+                                )
+                            )
+
+                    existing_assigns_a = {
+                        (row.employee_id, row.role_id, row.department_id)
+                        for row in (
+                            await t_sess.execute(
+                                select(
+                                    EmployeeRoleAssignment.employee_id,
+                                    EmployeeRoleAssignment.role_id,
+                                    EmployeeRoleAssignment.department_id,
+                                )
+                            )
+                        ).all()
+                    }
+                    await _reset_sessions(p_sess, t_sess)
+
+                    for emp_no, role_code, dept_key in _ALPHA_ASSIGNMENT_SPECS:
+                        emp_id = emps_a[emp_no]
+                        role_id = roles_a[role_code]
+                        dept_id = depts_a[dept_key]
+                        if (emp_id, role_id, dept_id) in existing_assigns_a:
+                            continue
+                        await create_role_assignment(
+                            ctx,
+                            t_sess,
+                            p_sess,
+                            publisher=publisher,
+                            payload=CreateRoleAssignmentRequest(
+                                employee_id=emp_id,
+                                role_id=role_id,
+                                department_id=dept_id,
+                            ),
+                        )
+                        await _reset_sessions(p_sess, t_sess)
+                        existing_assigns_a.add((emp_id, role_id, dept_id))
+                        created_assigns += 1
+
+                    lh_id = emps_a["SUBJ_LH"]
+                    sales1_id = depts_a["sales_1"]
+                    existing_denies = {
+                        (
+                            row.employee_id,
+                            row.department_id,
+                            row.rule_type,
+                            row.permission_code,
+                            row.field_key,
+                            row.denied_level,
+                        )
+                        for row in (
+                            await t_sess.execute(
+                                select(
+                                    EmployeeDenyRule.employee_id,
+                                    EmployeeDenyRule.department_id,
+                                    EmployeeDenyRule.rule_type,
+                                    EmployeeDenyRule.permission_code,
+                                    EmployeeDenyRule.field_key,
+                                    EmployeeDenyRule.denied_level,
+                                ).where(EmployeeDenyRule.employee_id == lh_id)
+                            )
+                        ).all()
+                    }
+                    await _reset_sessions(p_sess, t_sess)
+
+                    for deny_input in (
+                        CreateDenyRuleInput(
+                            employee_id=lh_id,
+                            department_id=sales1_id,
+                            rule_type=TenantDenyRuleType.PERMISSION,
+                            permission_code=USER_EMPLOYEE_EXPORT,
+                        ),
+                        CreateDenyRuleInput(
+                            employee_id=lh_id,
+                            department_id=sales1_id,
+                            rule_type=TenantDenyRuleType.FIELD,
+                            field_key=FIELD_EMPLOYEE_PHONE,
+                            denied_level=FieldPolicyLevel.PLAIN,
+                        ),
+                    ):
+                        deny_key = (
+                            deny_input.employee_id,
+                            deny_input.department_id,
+                            deny_input.rule_type.value,
+                            deny_input.permission_code,
+                            deny_input.field_key,
+                            deny_input.denied_level.value if deny_input.denied_level is not None else None,
+                        )
+                        if deny_key in existing_denies:
+                            continue
+                        await create_deny_rule(
+                            ctx,
+                            t_sess,
+                            p_sess,
+                            publisher=publisher,
+                            payload=deny_input,
+                        )
+                        await _reset_sessions(p_sess, t_sess)
+                        existing_denies.add(deny_key)
+                        created_denies += 1
+
+            beta_item = tenant_by_code.get("beta")
+            if beta_item is not None and beta_item.status == TenantLifecycleStatus.READY.value:
+                async with (
+                    session_factory() as p_sess,
+                    open_tenant_session(
+                        beta_item.tenant_id,
+                        platform_session=p_sess,
+                        engine_pool=local_pool,
+                    ) as t_sess,
+                ):
+                    ctx_b = await build_cli_tenant_context(
+                        p_sess,
+                        t_sess,
+                        tenant_id=beta_item.tenant_id,
+                        actor_account_id=actor_account_id,
+                    )
+                    root_b_id = (
+                        await t_sess.execute(select(Department.id).where(Department.parent_id.is_(None)))
+                    ).scalar_one()
+                    dept_rows_b = (
+                        await t_sess.execute(select(Department.id, Department.parent_id, Department.name))
+                    ).all()
+                    await _reset_sessions(p_sess, t_sess)
+
+                    dept_b_map: dict[tuple[UUID | None, str], UUID] = {
+                        (row.parent_id, row.name): row.id for row in dept_rows_b
+                    }
+                    ops_id = dept_b_map.get((root_b_id, "运营部"))
+                    if ops_id is None:
+                        created_ops = await create_department(
+                            ctx_b,
+                            t_sess,
+                            p_sess,
+                            publisher=publisher,
+                            payload=CreateDepartmentRequest(
+                                parent_id=root_b_id,
+                                name="运营部",
+                                sort_order=10,
+                            ),
+                        )
+                        await _reset_sessions(p_sess, t_sess)
+                        ops_id = created_ops.department_id
+                        created_depts += 1
+                    depts_b: dict[str, UUID] = {"root": root_b_id, "ops": ops_id}
+
+                    role_rows_b = (await t_sess.execute(select(Role.code, Role.id))).all()
+                    await _reset_sessions(p_sess, t_sess)
+                    roles_b: dict[str, UUID] = {row.code: row.id for row in role_rows_b}
+
+                    for r_spec in _BETA_ROLE_SPECS:
+                        if r_spec.code not in roles_b:
+                            created_role_b = await create_role(
+                                ctx_b,
+                                t_sess,
+                                p_sess,
+                                publisher=publisher,
+                                payload=CreateRoleRequest(
+                                    code=r_spec.code,
+                                    name=r_spec.name,
+                                    permission_codes=list(r_spec.permission_codes),
+                                    data_scope=RoleDataScopeConfig(type=r_spec.scope_type),
+                                    field_policies=[
+                                        RoleFieldPolicyItem(
+                                            field_key=FIELD_EMPLOYEE_PHONE,
+                                            level=r_spec.phone_level,
+                                        )
+                                    ],
+                                ),
+                            )
+                            await _reset_sessions(p_sess, t_sess)
+                            roles_b[r_spec.code] = created_role_b.role_id
+                            created_roles += 1
+
+                    emp_rows_b = (
+                        await t_sess.execute(
+                            select(Employee.employee_no, Employee.id).where(
+                                Employee.employee_type == EmployeeType.MEMBER.value
+                            )
+                        )
+                    ).all()
+                    await _reset_sessions(p_sess, t_sess)
+                    emps_b: dict[str, UUID] = {str(row.employee_no): row.id for row in emp_rows_b if row.employee_no}
+
+                    for e_spec in _BETA_EMPLOYEE_SPECS:
+                        if e_spec.employee_no in emps_b:
+                            continue
+                        acc_exists_b = (
+                            await p_sess.execute(
+                                select(PlatformAccount.id).where(
+                                    func.lower(PlatformAccount.username) == e_spec.username.lower()
+                                )
+                            )
+                        ).scalar_one_or_none() is not None
+                        await _reset_sessions(p_sess, t_sess)
+
+                        account_payload_b = (
+                            ExistingEmployeeAccountInput(mode="existing", login=e_spec.username)
+                            if acc_exists_b
+                            else NewEmployeeAccountInput(
+                                mode="new",
+                                username=e_spec.username,
+                                display_name=e_spec.display_name,
+                                email=e_spec.email,
+                            )
+                        )
+                        created_emp_b = await create_employee(
+                            ctx_b,
+                            t_sess,
+                            p_sess,
+                            payload=CreateEmployeeRequest(
+                                account=account_payload_b,
+                                employee_no=e_spec.employee_no,
+                                display_name=e_spec.display_name,
+                                phone=e_spec.phone,
+                                primary_department_id=depts_b[e_spec.primary_dept_key],
+                                part_time_department_ids=[depts_b[k] for k in e_spec.part_time_dept_keys],
+                            ),
+                        )
+                        await _reset_sessions(p_sess, t_sess)
+                        emps_b[e_spec.employee_no] = created_emp_b.employee_id
+                        created_emps += 1
+                        if created_emp_b.initial_password is not None:
+                            credentials.append(
+                                SeedCreatedAccountCredential(
+                                    username=created_emp_b.username,
+                                    display_name=created_emp_b.display_name,
+                                    email=created_emp_b.email,
+                                    tenant_code=beta_item.code,
+                                    employee_no=created_emp_b.employee_no,
+                                    initial_credential=SecretStr(created_emp_b.initial_password),
+                                )
+                            )
+
+                    existing_assigns_b = {
+                        (row.employee_id, row.role_id, row.department_id)
+                        for row in (
+                            await t_sess.execute(
+                                select(
+                                    EmployeeRoleAssignment.employee_id,
+                                    EmployeeRoleAssignment.role_id,
+                                    EmployeeRoleAssignment.department_id,
+                                )
+                            )
+                        ).all()
+                    }
+                    await _reset_sessions(p_sess, t_sess)
+
+                    for emp_no, role_code, dept_key in _BETA_ASSIGNMENT_SPECS:
+                        emp_id = emps_b[emp_no]
+                        role_id = roles_b[role_code]
+                        dept_id = depts_b[dept_key]
+                        if (emp_id, role_id, dept_id) in existing_assigns_b:
+                            continue
+                        await create_role_assignment(
+                            ctx_b,
+                            t_sess,
+                            p_sess,
+                            publisher=publisher,
+                            payload=CreateRoleAssignmentRequest(
+                                employee_id=emp_id,
+                                role_id=role_id,
+                                department_id=dept_id,
+                            ),
+                        )
+                        await _reset_sessions(p_sess, t_sess)
+                        existing_assigns_b.add((emp_id, role_id, dept_id))
+                        created_assigns += 1
+    finally:
+        await local_pool.dispose_all()
+        await dispose_all_tenant_engines()
+        await engine.dispose()
+
+    return SeedGoldenSampleResult(
+        created_departments=created_depts,
+        created_roles=created_roles,
+        created_employees=created_emps,
+        created_assignments=created_assigns,
+        created_deny_rules=created_denies,
+        created_credentials=tuple(credentials),
+    )
+
+
 def ensure_worktree_storage_dir(
     worktree_root: Path,
     *,
@@ -1895,6 +2573,33 @@ def _run_setup_pipeline(
                 f"开发租户已存在，已跳过：{tenant_item.name}（编码：{tenant_item.code}，"
                 f"数据库：{tenant_item.database_name}，状态：{tenant_item.status}）。\n"
             )
+
+    golden_result = asyncio.run(
+        seed_golden_sample_data(
+            config.platform_database_url.get_secret_value(),
+            target_db=config.target_database,
+            marker=marker,
+            actor_account_id=seed_result.account_id,
+            tenant_results=tenant_results,
+        )
+    )
+    if golden_result.any_created:
+        stdout.write(
+            "已初始化跨部门权限黄金样表开发数据："
+            f"新增部门 {golden_result.created_departments} 个、"
+            f"角色 {golden_result.created_roles} 个、"
+            f"员工 {golden_result.created_employees} 名、"
+            f"角色分配 {golden_result.created_assignments} 条、"
+            f"同域拒绝规则 {golden_result.created_deny_rules} 条。\n"
+        )
+        for cred in golden_result.created_credentials:
+            stdout.write(
+                f"  黄金样表账号 {cred.username}（{cred.display_name}，租户：{cred.tenant_code}，"
+                f"工号：{cred.employee_no}）初始密码（仅显示一次，首次登录必须修改）："
+                f"{cred.initial_credential.get_secret_value()}\n"
+            )
+    else:
+        stdout.write("跨部门权限黄金样表开发数据已存在，已跳过（保留现有账号与已改密码）。\n")
 
 
 def main(

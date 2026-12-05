@@ -2,12 +2,15 @@
 
 import asyncio
 import contextlib
+import json
 import re
 import secrets
 from collections.abc import Awaitable, Callable
 from uuid import UUID, uuid4
 
+import pytest
 from fastapi import APIRouter, Depends, FastAPI
+from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import select
@@ -16,11 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 import app.modules.tenants.service as tenants_service
 from app.auth.guard import TenantContextDep, enforce_route_policy
 from app.auth.permissions import PermissionScope, list_permission_codes
-from app.auth.routes import PERMISSION_KEY, ROUTE_CATEGORY_KEY, RouteCategory, route_policy
+from app.auth.routes import PERMISSION_KEY, ROUTE_CATEGORY_KEY, RouteCategory, parse_route_policy, route_policy
 from app.core.errors import ErrorCode
 from app.core.security import hash_password
 from app.core.settings import AppEnv, Settings
 from app.db.platform.accounts import PlatformAccount, PlatformAdmin, PlatformAdminStatus
+from app.db.platform.audit import PlatformAuditLog
 from app.db.platform.plans import Plan, PlanStatus
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.platform.tenants import (
@@ -32,6 +36,7 @@ from app.db.platform.tenants import (
     TenantMembershipStatus,
     TenantProvisioningStep,
 )
+from app.db.tenant.audit import TenantAuditEvent
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.main import app as main_app
@@ -45,10 +50,85 @@ from app.tenancy import (
     tenant_database_name,
 )
 from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
+from tests.fixtures.permission_matrix_sample import (
+    GOLDEN_ACCOUNT_PASSWORD,
+    build_golden_sample,
+    cleanup_golden_sample,
+)
 
 _PATH_PARAM_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
 _SAMPLE_UUID = "00000000-0000-4000-8000-000000000099"
 _METHODS_WITH_BODY = frozenset({"POST", "PUT", "PATCH"})
+_EXPECTED_S3A_ORG_OPS = frozenset(
+    {
+        "getDepartmentTree",
+        "createDepartment",
+        "updateDepartment",
+        "moveDepartment",
+        "deleteDepartment",
+    }
+)
+_EXPECTED_S3A_USERS_OPS = frozenset(
+    {
+        "listEmployees",
+        "listEmployeeFilterOptions",
+        "getEmployee",
+        "createEmployee",
+        "updateEmployee",
+        "previewEmployeeTransfer",
+        "transferEmployee",
+        "disableEmployee",
+        "enableEmployee",
+        "createEmployeeExport",
+        "getEmployeeExport",
+        "downloadEmployeeExport",
+    }
+)
+_EXPECTED_S3A_ROLES_OPS = frozenset(
+    {
+        "listRoles",
+        "getRole",
+        "createRole",
+        "updateRole",
+        "deleteRole",
+        "listPermissionCatalog",
+        "listFieldCatalog",
+        "createRoleAssignment",
+        "deleteRoleAssignment",
+    }
+)
+_EXPECTED_S3A_ALL_TENANT_OPS = _EXPECTED_S3A_ORG_OPS | _EXPECTED_S3A_USERS_OPS | _EXPECTED_S3A_ROLES_OPS
+
+
+def _verify_all_tenant_routes_declared_and_in_matrix(target_app: FastAPI) -> set[str]:
+    """扫描 FastAPI 全部 /api/v1/tenant/ 路由：未声明 RouteCategory.TENANT、缺权限码或未纳入矩阵立即断言失败。"""
+    declared_tenant_perms = set(list_permission_codes(scope=PermissionScope.TENANT))
+    openapi_ops = {
+        op_id: perm
+        for _m, _p, op_id, perm in _enumerate_openapi_ops_by_category(target_app, category=RouteCategory.TENANT)
+    }
+    route_op_ids: set[str] = set()
+
+    for ctx in iter_route_contexts(target_app.routes):
+        route = ctx.route
+        if not isinstance(route, APIRoute):
+            continue
+        path_template = ctx.path_format or ctx.path or route.path
+        is_tenant_prefix = path_template.startswith("/api/v1/tenant/")
+        policy = parse_route_policy(route.openapi_extra)
+        if is_tenant_prefix and policy.category is not RouteCategory.TENANT:
+            raise AssertionError(f"租户前缀路由 {route.operation_id or path_template} 未声明 RouteCategory.TENANT")
+        if policy.category is not RouteCategory.TENANT:
+            continue
+        if not route.operation_id:
+            raise AssertionError(f"租户路由 {path_template} 缺少 operationId")
+        if policy.permission is None or policy.permission not in declared_tenant_perms:
+            raise AssertionError(f"租户路由 {route.operation_id} 缺少合法租户权限码声明：{policy.permission!r}")
+        if route.operation_id not in openapi_ops:
+            raise AssertionError(f"租户路由 {route.operation_id} 未纳入 OpenAPI 权限矩阵枚举")
+        route_op_ids.add(route.operation_id)
+
+    return route_op_ids
 
 
 def _sample_param_from_openapi(operation: dict[str, object], param_name: str) -> str:
@@ -351,7 +431,14 @@ def test_inv7_tenant_permission_matrix_covers_all_6_cases_positive_control_and_p
 
         tenant_ops = _enumerate_openapi_ops_by_category(probe_app, category=RouteCategory.TENANT)
         main_tenant_ops = _enumerate_openapi_ops_by_category(main_app, category=RouteCategory.TENANT)
-        assert len(tenant_ops) >= len(declared_14) >= 1
+        verified_main_ops = _verify_all_tenant_routes_declared_and_in_matrix(main_app)
+        assert len(_EXPECTED_S3A_ORG_OPS) == 5
+        assert len(_EXPECTED_S3A_USERS_OPS) == 12
+        assert len(_EXPECTED_S3A_ROLES_OPS) == 9
+        assert len(_EXPECTED_S3A_ALL_TENANT_OPS) == 26
+        assert _EXPECTED_S3A_ALL_TENANT_OPS.issubset(verified_main_ops)
+        assert len(main_tenant_ops) >= 26
+        assert len(tenant_ops) >= len(main_tenant_ops) + len(declared_14)
         assert {op_id for _m, _p, op_id, _perm in tenant_ops} >= {op_id for _m, _p, op_id, _perm in main_tenant_ops}
 
         platform_ops = _enumerate_openapi_ops_by_category(main_app, category=RouteCategory.PLATFORM)
@@ -512,3 +599,331 @@ def test_inv7_tenant_permission_matrix_covers_all_6_cases_positive_control_and_p
                     await eng.dispose()
 
             asyncio.run(_cleanup())
+
+
+def test_undeclared_or_unregistered_tenant_route_fails_matrix_scanner() -> None:
+    """#63 负例回归：新增 /api/v1/tenant/* 接口未声明 RouteCategory.TENANT 或缺合法权限码时扫描立即失败。"""
+    bad_app_untagged = FastAPI()
+    untagged_router = APIRouter(prefix="/api/v1")
+
+    @untagged_router.get("/tenant/rogue", operation_id="rogueTenantOp")
+    async def _rogue() -> dict[str, bool]:
+        return {"ok": True}
+
+    bad_app_untagged.include_router(untagged_router)
+    with pytest.raises((AssertionError, RuntimeError)):
+        _verify_all_tenant_routes_declared_and_in_matrix(bad_app_untagged)
+
+    bad_app_invalid_perm = FastAPI()
+    bad_perm_router = APIRouter(prefix="/api/v1")
+
+    @bad_perm_router.get(
+        "/tenant/bad-perm",
+        operation_id="badPermTenantOp",
+        openapi_extra={ROUTE_CATEGORY_KEY: RouteCategory.TENANT.value, PERMISSION_KEY: "unknown:perm:code"},
+    )
+    async def _bad_perm() -> dict[str, bool]:
+        return {"ok": True}
+
+    bad_app_invalid_perm.include_router(bad_perm_router)
+    with pytest.raises((AssertionError, RuntimeError)):
+        _verify_all_tenant_routes_declared_and_in_matrix(bad_app_invalid_perm)
+
+
+def test_s3a_three_module_data_scope_and_full_audit_plaintext_scan(platform_admin_url: str) -> None:
+    """#63：验证 org / users / roles 三模块逐域数据范围隔离，并全表扫描平台审计与租户审计确保零明文敏感泄露。"""
+    with temporary_platform_database(platform_admin_url) as (_p_db, p_url):
+        sample = asyncio.run(build_golden_sample(p_url))
+        settings = Settings(
+            platform_database_url=SecretStr(p_url),
+            token_signing_key=SecretStr(secrets.token_hex(32)),
+            app_env=AppEnv.TEST,
+            file_storage_root=TEST_STORAGE_ROOT,
+        )
+        test_app = create_app(settings=settings)
+
+        tenant_a = sample.tenants["A"]
+        tenant_b = sample.tenants["B"]
+        sales1_id = str(tenant_a.departments["sales_1"])
+        finance_id = str(tenant_a.departments["finance"])
+        r1_id = str(tenant_a.records["R1"])
+        r3_id = str(tenant_a.records["R3"])
+        staff_role_id = str(tenant_a.roles["staff"])
+
+        sensitive_tokens: list[str] = [
+            "13800138001",
+            "13800138002",
+            "13800138003",
+            "13900139004",
+            "13700137099",
+            GOLDEN_ACCOUNT_PASSWORD,
+            str(TEST_STORAGE_ROOT),
+        ]
+
+        try:
+            with (
+                TestClient(test_app, base_url="https://testserver") as admin_c,
+                TestClient(test_app, base_url="https://testserver") as scoped_c,
+            ):
+                # 1. 租户初始管理员登录进入 alpha，创建仅在 sales_1 生效的跨三模块受限管理角色与操作员
+                adm_login = admin_c.post(
+                    "/api/v1/session/login",
+                    json={"login": tenant_a.initial_admin_username, "password": GOLDEN_ACCOUNT_PASSWORD},
+                )
+                assert adm_login.status_code == 200
+                adm_pending_tok = str(adm_login.json()["access_token"])
+                sensitive_tokens.append(adm_pending_tok)
+                sensitive_tokens.extend(cookie_val for cookie_val in admin_c.cookies.values() if cookie_val)
+
+                adm_enter = admin_c.post(
+                    "/api/v1/session/tenant",
+                    headers={"Authorization": f"Bearer {adm_pending_tok}"},
+                    json={"tenant_id": str(tenant_a.tenant_id)},
+                )
+                assert adm_enter.status_code == 200
+                tok_adm = str(adm_enter.json()["access_token"])
+                sensitive_tokens.append(tok_adm)
+                adm_headers = {"Authorization": f"Bearer {tok_adm}"}
+
+                r_role = admin_c.post(
+                    "/api/v1/tenant/roles",
+                    headers=adm_headers,
+                    json={
+                        "code": "sales1_tri_mgr",
+                        "name": "销售一部三模块主管",
+                        "permission_codes": [
+                            "org:department:read",
+                            "org:department:create",
+                            "org:department:update",
+                            "org:department:delete",
+                            "user:employee:read",
+                            "user:employee:create",
+                            "user:employee:edit",
+                            "user:employee:export",
+                            "role:role:read",
+                            "role:assignment:update",
+                        ],
+                        "data_scope": {"type": "department_and_below"},
+                        "field_policies": [{"field_key": "user.employee.phone", "level": "plain"}],
+                    },
+                )
+                assert r_role.status_code == 201, r_role.text
+                tri_role_id = str(r_role.json()["role_id"])
+
+                r_emp = admin_c.post(
+                    "/api/v1/tenant/users/employees",
+                    headers=adm_headers,
+                    json={
+                        "account": {
+                            "mode": "new",
+                            "username": "scoped_tri_mgr",
+                            "display_name": "域受限主管",
+                            "email": "scoped_tri_mgr@example.com",
+                        },
+                        "employee_no": "SCOPE_MGR_01",
+                        "display_name": "域受限主管",
+                        "phone": "13700137099",
+                        "primary_department_id": sales1_id,
+                    },
+                )
+                assert r_emp.status_code == 201, r_emp.text
+                scoped_emp_id = str(r_emp.json()["employee_id"])
+                scoped_init_pwd = str(r_emp.json()["initial_password"])
+                sensitive_tokens.append(scoped_init_pwd)
+
+                r_assign_mgr = admin_c.post(
+                    "/api/v1/tenant/roles/assignments",
+                    headers=adm_headers,
+                    json={
+                        "employee_id": scoped_emp_id,
+                        "role_id": tri_role_id,
+                        "department_id": sales1_id,
+                    },
+                )
+                assert r_assign_mgr.status_code == 201, r_assign_mgr.text
+
+                # 2. 受限主管登录并完成首次改密，进入租户 alpha
+                scoped_new_pwd = "ScopedMgr#2026New!"
+                sensitive_tokens.append(scoped_new_pwd)
+                sc_login = scoped_c.post(
+                    "/api/v1/session/login",
+                    json={"login": "scoped_tri_mgr", "password": scoped_init_pwd},
+                )
+                assert sc_login.status_code == 200
+                sc_pw_tok = str(sc_login.json()["access_token"])
+                sensitive_tokens.append(sc_pw_tok)
+
+                sc_chg = scoped_c.post(
+                    "/api/v1/session/password",
+                    headers={"Authorization": f"Bearer {sc_pw_tok}"},
+                    json={
+                        "current_password": scoped_init_pwd,
+                        "new_password": scoped_new_pwd,
+                        "new_password_confirm": scoped_new_pwd,
+                    },
+                )
+                assert sc_chg.status_code == 200
+                sc_pending = str(sc_chg.json()["access_token"])
+                sensitive_tokens.append(sc_pending)
+
+                sc_enter = scoped_c.post(
+                    "/api/v1/session/tenant",
+                    headers={"Authorization": f"Bearer {sc_pending}"},
+                    json={"tenant_id": str(tenant_a.tenant_id)},
+                )
+                assert sc_enter.status_code == 200
+                tok_scoped = str(sc_enter.json()["access_token"])
+                sensitive_tokens.append(tok_scoped)
+                sc_headers = {"Authorization": f"Bearer {tok_scoped}"}
+
+                # 3a. org 模块数据范围：允许在 sales_1 下新建/删除子部门，禁止在 finance 下新建或编辑 finance
+                r_org_ok = scoped_c.post(
+                    "/api/v1/tenant/org/departments",
+                    headers=sc_headers,
+                    json={"parent_id": sales1_id, "name": "销售一组", "sort_order": 10},
+                )
+                assert r_org_ok.status_code == 201, r_org_ok.text
+                sub_dept_id = str(r_org_ok.json()["department_id"])
+
+                r_org_deny = scoped_c.post(
+                    "/api/v1/tenant/org/departments",
+                    headers=sc_headers,
+                    json={"parent_id": finance_id, "name": "越权财务组", "sort_order": 10},
+                )
+                assert r_org_deny.status_code == 403
+                assert r_org_deny.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+                r_org_del = scoped_c.delete(
+                    f"/api/v1/tenant/org/departments/{sub_dept_id}",
+                    headers=sc_headers,
+                )
+                assert r_org_del.status_code == 204
+
+                # 3b. users 模块数据范围：可见 R1、不可见 R3（详情 404）；禁止在 finance 新建员工；导出并下载文件
+                r_users_list = scoped_c.get("/api/v1/tenant/users/employees", headers=sc_headers)
+                assert r_users_list.status_code == 200
+                seen_nos = {item["employee_no"] for item in r_users_list.json()["items"]}
+                assert "R1" in seen_nos
+                assert "R3" not in seen_nos
+
+                r_r3_detail = scoped_c.get(f"/api/v1/tenant/users/employees/{r3_id}", headers=sc_headers)
+                assert r_r3_detail.status_code == 404
+                assert r_r3_detail.json()["code"] == ErrorCode.NOT_FOUND
+
+                r_create_fin_deny = scoped_c.post(
+                    "/api/v1/tenant/users/employees",
+                    headers=sc_headers,
+                    json={
+                        "account": {
+                            "mode": "new",
+                            "username": "rogue_fin_emp",
+                            "display_name": "越权员工",
+                            "email": "rogue_fin_emp@example.com",
+                        },
+                        "employee_no": "ROGUE_FIN_01",
+                        "display_name": "越权员工",
+                        "primary_department_id": finance_id,
+                    },
+                )
+                assert r_create_fin_deny.status_code == 403
+                assert r_create_fin_deny.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+                r_exp = scoped_c.post(
+                    "/api/v1/tenant/users/exports",
+                    headers=sc_headers,
+                    json={"scope": "all_filtered"},
+                )
+                assert r_exp.status_code in {200, 201, 202}, r_exp.text
+                exp_id = str(r_exp.json()["export_id"])
+                r_dl = scoped_c.get(f"/api/v1/tenant/users/exports/{exp_id}/file", headers=sc_headers)
+                assert r_dl.status_code == 200
+
+                # 3c. roles 模块数据范围：允许在 sales_1 为 R1 分配/撤销 staff，禁止在 finance 分配或对 R3 分配
+                r_assign_ok = scoped_c.post(
+                    "/api/v1/tenant/roles/assignments",
+                    headers=sc_headers,
+                    json={"employee_id": r1_id, "role_id": staff_role_id, "department_id": sales1_id},
+                )
+                assert r_assign_ok.status_code == 201, r_assign_ok.text
+                assign_ok_id = str(r_assign_ok.json()["assignment_id"])
+
+                r_assign_fin_deny = scoped_c.post(
+                    "/api/v1/tenant/roles/assignments",
+                    headers=sc_headers,
+                    json={"employee_id": r1_id, "role_id": staff_role_id, "department_id": finance_id},
+                )
+                assert r_assign_fin_deny.status_code == 403
+                assert r_assign_fin_deny.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+                r_assign_r3_deny = scoped_c.post(
+                    "/api/v1/tenant/roles/assignments",
+                    headers=sc_headers,
+                    json={"employee_id": r3_id, "role_id": staff_role_id, "department_id": sales1_id},
+                )
+                assert r_assign_r3_deny.status_code == 404
+                assert r_assign_r3_deny.json()["code"] == ErrorCode.NOT_FOUND
+
+                r_revoke_ok = scoped_c.delete(
+                    f"/api/v1/tenant/roles/assignments/{assign_ok_id}",
+                    headers=sc_headers,
+                )
+                assert r_revoke_ok.status_code == 204
+
+            # 4. 全表扫描平台审计表与双租户审计表：严禁出现手机号原值、初始/修改密码、令牌或磁盘文件路径
+            async def _assert_zero_plaintext_in_audit_tables() -> None:
+                eng = create_platform_engine(p_url)
+                fac = create_platform_session_factory(eng)
+                pool = TenantEnginePool()
+                try:
+                    async with fac() as p_sess:
+                        p_rows = (await p_sess.execute(select(PlatformAuditLog))).scalars().all()
+                        assert len(p_rows) > 0
+                        for row in p_rows:
+                            serialized = json.dumps(
+                                {
+                                    "action": row.action,
+                                    "actor_description": row.actor_description,
+                                    "reason": row.reason,
+                                    "denied_reason": row.denied_reason,
+                                    "detail": row.detail,
+                                },
+                                ensure_ascii=False,
+                            )
+                            for needle in sensitive_tokens:
+                                assert needle not in serialized, f"平台审计表出现敏感明文片段（action={row.action}）"
+                            assert ".xlsx" not in serialized
+
+                    for t_sample in (tenant_a, tenant_b):
+                        async with (
+                            fac() as p_sess,
+                            open_tenant_session(
+                                t_sample.tenant_id,
+                                platform_session=p_sess,
+                                engine_pool=pool,
+                            ) as t_sess,
+                        ):
+                            t_rows = (await t_sess.execute(select(TenantAuditEvent))).scalars().all()
+                            if t_sample.key == "A":
+                                assert len(t_rows) > 0
+                            for ev in t_rows:
+                                serialized_t = json.dumps(
+                                    {
+                                        "action": ev.action,
+                                        "denied_reason": ev.denied_reason,
+                                        "detail": ev.detail,
+                                    },
+                                    ensure_ascii=False,
+                                )
+                                for needle in sensitive_tokens:
+                                    assert needle not in serialized_t, (
+                                        f"租户 {t_sample.code} 审计表出现敏感明文片段（action={ev.action}）"
+                                    )
+                                assert ".xlsx" not in serialized_t
+                finally:
+                    await pool.dispose_all()
+                    await eng.dispose()
+
+            asyncio.run(_assert_zero_plaintext_in_audit_tables())
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))

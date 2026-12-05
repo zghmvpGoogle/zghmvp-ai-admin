@@ -81,6 +81,19 @@ export interface StartFullstackEnvOptions {
   processOps?: ProcessGroupControlOps
 }
 
+export interface Slice3aGoldenSeedResult {
+  adminUsername: string
+  alphaTenantId: string
+  alphaCode: string
+  alphaName: string
+  betaTenantId: string
+  betaCode: string
+  betaName: string
+  zmEmployeeId: string
+  zmSales1AssignmentId: string
+  initialPasswords: Record<string, string>
+}
+
 export interface FullstackEnv {
   readonly baseURL: string
   readonly backendURL: string
@@ -101,6 +114,8 @@ export interface FullstackEnv {
   inspectPlatformAccount: (username: string) => Promise<PlatformAccountInspection>
   installStep5FailureTrigger: (tenantCode: string) => Promise<void>
   removeStep5FailureTrigger: () => Promise<void>
+  seedSlice3aGoldenSample: (input: { alphaCode: string; betaCode: string }) => Promise<Slice3aGoldenSeedResult>
+  seedSlice3aBulkEmployees: (input: { tenantCode: string; departmentName?: string; count?: number }) => Promise<number>
   /** 仅用于进程组清理韧性回归测试：经同一受追踪辅助进程组通道运行内联 Node 脚本。 */
   runTrackedHelperScript: (nodeScript: string) => Promise<CommandOutput>
   stop: () => Promise<void>
@@ -1325,6 +1340,77 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
           const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
           throw new Error(`移除第 5 步测试触发器失败（exit=${String(result.exitCode)}）：${detail}`)
         }
+      },
+      async seedSlice3aGoldenSample(input) {
+        const result = await runHelperCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'seed-slice3a-golden',
+            '--database',
+            databaseName,
+            '--run-id',
+            runId,
+            '--alpha-code',
+            input.alphaCode,
+            '--beta-code',
+            input.betaCode,
+          ],
+          { cwd: REPO_ROOT, env: backendEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`初始化 S3A 黄金样表失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+        const parsed = parseLastJsonLine(result.stdout, 'seed-slice3a-golden')
+        return {
+          adminUsername: String(parsed.admin_username),
+          alphaTenantId: String(parsed.alpha_tenant_id),
+          alphaCode: String(parsed.alpha_code),
+          alphaName: String(parsed.alpha_name),
+          betaTenantId: String(parsed.beta_tenant_id),
+          betaCode: String(parsed.beta_code),
+          betaName: String(parsed.beta_name),
+          zmEmployeeId: String(parsed.zm_employee_id),
+          zmSales1AssignmentId: String(parsed.zm_sales1_assignment_id),
+          initialPasswords: parsed.initial_passwords as Record<string, string>,
+        }
+      },
+      async seedSlice3aBulkEmployees(input) {
+        const result = await runHelperCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'seed-slice3a-bulk-employees',
+            '--database',
+            databaseName,
+            '--run-id',
+            runId,
+            '--tenant-code',
+            input.tenantCode,
+            '--department-name',
+            input.departmentName ?? '销售一部',
+            '--count',
+            String(input.count ?? 2005),
+          ],
+          { cwd: REPO_ROOT, env: backendEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`批量补足 S3A 异步导出员工失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+        const parsed = parseLastJsonLine(result.stdout, 'seed-slice3a-bulk-employees')
+        return Number(parsed.created)
       },
       async runTrackedHelperScript(nodeScript) {
         return runHelperCommand(process.execPath, ['-e', nodeScript], { cwd: FRONTEND_DIR, env: dbEnv })

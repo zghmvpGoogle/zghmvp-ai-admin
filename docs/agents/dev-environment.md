@@ -44,9 +44,13 @@
 
 > 首个开发平台管理员账号固定为 `admin` / `平台管理员` / `admin@example.com`（代码常量，无明文密码）；初始密码始终通过 T3 服务层 `create_platform_admin` 安全随机生成，仅在首次创建时于终端打印一次，且首次登录必须修改密码。
 >
-> 默认基础套餐与开发租户（全部通过服务层与真实开通任务幂等创建，不直接写表）：
+> 默认基础套餐、双开发租户与跨部门权限黄金样表（全部通过服务层与真实开通任务幂等创建，不直接写表）：
 > - 默认基础套餐：`code="basic"`、`name="基础套餐"`，采用套餐默认配额（用户数 200、存储 10 GB、并发任务 5、AI 月度 Token 500 万、单用户 AI 每分钟 10 次），权限码为当前权限目录中的全部租户类权限码；
-> - 双开发租户：`alpha`（`开发租户 Alpha`，物理库 `tenant_alpha`）与 `beta`（`开发租户 Beta`，物理库 `tenant_beta`），均绑定 `basic` 套餐并指定 `admin` 为初始管理员，命令内通过真实 Procrastinate worker 同步执行 6 步开通任务直至全部 `ready`。分权角色部署时，`PLATFORM_DATABASE_URL` 对应角色须具备 `CREATEDB` 权限以便运行期与种子执行租户建库/删库。
+> - 双开发租户：`alpha`（`开发租户 Alpha`，物理库 `tenant_alpha`）与 `beta`（`开发租户 Beta`，物理库 `tenant_beta`），均绑定 `basic` 套餐并指定 `admin` 为初始管理员，命令内通过真实 Procrastinate worker 同步执行 6 步开通任务直至全部 `ready`。分权角色部署时，`PLATFORM_DATABASE_URL` 对应角色须具备 `CREATEDB` 权限以便运行期与种子执行租户建库/删库；
+> - 跨部门权限黄金样表（对齐 ADR 0014 §2.1）：
+>   - `alpha`：5 节点部门树（根部门 → `华东大区` → `销售一部` / `销售二部`，同级 `财务部`）；3 个自定义角色（`dept_manager` 本部门及下级 + 手机号明文、`staff` 本部门 + 手机号脱敏、`hidden_viewer` 本部门 + 手机号隐藏）；目标记录 `R1`（`golden_r1`，`销售一部`）、`R2`（`golden_r2`，`销售二部`）、`R3`（`golden_r3`，`财务部`）及 5 名测试主体 `zhang_ming`（张明，主部门 `销售一部` + 兼职 `销售二部`，`dept_manager@销售一部` + `staff@销售二部`）、`li_hua`（李华，`dept_manager@销售一部` + 经 `roles.service.create_deny_rule` 建立同域拒绝导出与拒绝手机号明文）、`zhao_lei`（赵磊，`staff@销售二部`）、`wang_fang`（王芳，`dept_manager@华东大区`）、`chen_jing`（陈静，`dept_manager@销售一部`）；
+>   - `beta`：部门 `运营部`、自定义角色 `hidden_viewer`、目标记录 `R4`（`golden_r4`，`运营部`）及复用同一平台账号的跨租户主体 `chen_jing`（陈静，`hidden_viewer@运营部`）；
+>   - 所有新建黄金样表平台账号均由服务层随机生成一次性初始密码，仅在首次创建时于终端打印一次（首次登录必须修改密码）；重复执行 `setup` 自动跳过已存在的部门、角色、员工、角色分配与拒绝规则，绝不覆盖已改密码。
 
 ### 常用命令（在 `backend/` 目录下执行）
 
