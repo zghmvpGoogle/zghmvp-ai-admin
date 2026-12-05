@@ -45,12 +45,15 @@ from app.auth.permissions import (
     PLATFORM_TENANT_UPDATE_EXPIRY,
     PLATFORM_TENANT_UPDATE_PLAN,
     PLATFORM_TENANT_UPDATE_STATUS,
+    authorize_platform_permission,
+    is_available_platform_admin,
+    resolve_platform_subject,
 )
 from app.auth.sessions import TENANT_DISABLED_REVOKED_REASON
 from app.core.config_registry import PAGE_SIZE_MAX_KEY, get_config_value
 from app.core.errors import AppError, ErrorCode
 from app.core.security import generate_temporary_password, hash_password_async
-from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
+from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin
 from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, record_platform_audit
 from app.db.platform.plans import Plan
 from app.db.platform.tenants import (
@@ -575,25 +578,25 @@ async def list_tenant_admin_candidates(
     return TenantAdminCandidateListResponse(items=items, total=total, page=page, page_size=effective_page_size)
 
 
-# 不注册为 AI 工具：发起租户开通属于平台高敏基础设施写操作并涉及一次性初始密码，按签定表禁止开放给 AI。
-async def create_tenant(
-    session: AsyncSession,
-    auth_session: AuthenticatedSession,
-    *,
-    payload: CreateTenantRequest,
-    clock: UtcClock = utc_now,
-) -> CreateTenantResponse:
-    """登记新租户、初始化 6 条待执行步骤并在同一平台库事务内投递 tenants.provision 异步任务（202）。
+@dataclass(frozen=True, slots=True)
+class _PreparedCreateTenantInput:
+    validated_code: str
+    database_name: str
+    is_existing_mode: bool
+    existing_account_id: UUID | None
+    clean_username: str | None
+    clean_display_name: str | None
+    clean_email: str | None
+    initial_admin_password: str | None
+    password_hash: str | None
 
-    跨工单衔接说明（供 S2-T9 #35 第 4 步 initial_admin_account 消费）：
-    - mode="existing"：Tenant.initial_admin_account_id 写入所选已有平台账号编号，4 个 pending_admin_* 列均为 None；
-      第 4 步核对账号仍存在且正常后将该步标记为 succeeded。
-    - mode="new"：Tenant.initial_admin_account_id 为 None，4 个 pending_admin_* 列写入待创建账号信息
-      （仅存 Argon2id 哈希）；第 4 步创建 PlatformAccount（需首次改密）、回填 Tenant.initial_admin_account_id
-      并清空全部 pending_admin_* 列。
-    - 两种模式下，getTenant 均在第 4 步状态为 succeeded 前返回 initial_admin=None。
-    """
-    # 1. 纯入参校验（编码格式、到期时间时区与未来校验、初始管理员模式互斥与字段规范化）
+
+async def _prepare_create_tenant_input(
+    payload: CreateTenantRequest,
+    *,
+    clock: UtcClock,
+) -> _PreparedCreateTenantInput:
+    """在获取任何数据库锁之前完成纯入参校验与一次性密码 Argon2id 哈希预计算。"""
     try:
         validated_code = validate_tenant_code(payload.code)
     except ValueError as exc:
@@ -635,212 +638,223 @@ async def create_tenant(
         assert isinstance(initial_admin, ExistingInitialAdminInput)
         existing_account_id = initial_admin.account_id
 
-    # 2. 同一平台库事务内按全局无环锁序执行操作人锁后复核、业务校验、登记写入、任务投递与平台审计；任一步失败整笔回滚
-    # 锁序：PlatformAccount(id ASC, FOR SHARE) -> PlatformAdmin(FOR SHARE) -> ServerSession(FOR SHARE)
-    # -> 复核操作人 -> Plan(FOR SHARE) -> pg_advisory_xact_lock(升序)
-    try:
-        extra_accounts: tuple[UUID, ...] = (existing_account_id,) if existing_account_id is not None else ()
-        now, locked_accounts_by_id = await lock_and_verify_platform_actor(
-            session,
-            auth_session,
-            required_permission=PLATFORM_TENANT_CREATE,
-            clock=clock,
-            extra_account_ids=extra_accounts,
+    return _PreparedCreateTenantInput(
+        validated_code=validated_code,
+        database_name=database_name,
+        is_existing_mode=is_existing_mode,
+        existing_account_id=existing_account_id,
+        clean_username=clean_username,
+        clean_display_name=clean_display_name,
+        clean_email=clean_email,
+        initial_admin_password=initial_admin_password,
+        password_hash=password_hash,
+    )
+
+
+async def _create_tenant_in_locked_tx(
+    session: AsyncSession,
+    *,
+    actor_account_id: UUID,
+    now: datetime,
+    locked_accounts_by_id: Mapping[UUID, PlatformAccount],
+    payload: CreateTenantRequest,
+    prepared: _PreparedCreateTenantInput,
+) -> CreateTenantResponse:
+    """在操作人行锁与权限复核完成后，同事务校验套餐/编码/初始管理员、登记租户、投递开通任务并写审计。"""
+    # 锁定目标功能套餐（FOR SHARE），阻止并发停用导致绑定已停用套餐
+    plan = await get_enabled_plan(session, payload.plan_id, for_share=True)
+
+    # 以锁后时钟复核到期时间严格晚于当前时间
+    normalized_expires_at = _validate_future_expires_at(payload.expires_at, now=now)
+
+    # 核对租户编码唯一性（最终仍由数据库唯一约束兜底并发竞态）
+    existing_tenant_id = (
+        await session.execute(select(Tenant.id).where(Tenant.code == prepared.validated_code))
+    ).scalar_one_or_none()
+    if existing_tenant_id is not None:
+        raise _duplicate_tenant_code_error(prepared.validated_code)
+
+    if prepared.is_existing_mode:
+        assert prepared.existing_account_id is not None
+        # 已在调用方与操作人账号合并升序 FOR SHARE 一次锁定，绝不二次补锁
+        account = locked_accounts_by_id.get(prepared.existing_account_id)
+        if account is None:
+            _raise_validation_errors(
+                [
+                    _field_error(
+                        ("body", "initial_admin", "account_id"),
+                        "account_not_found",
+                        "所选初始租户管理员账号不存在",
+                    )
+                ],
+                "所选初始租户管理员账号不存在",
+            )
+        if account.status is not PlatformAccountStatus.ACTIVE:
+            _raise_validation_errors(
+                [
+                    _field_error(
+                        ("body", "initial_admin", "account_id"),
+                        "account_not_active",
+                        "所选初始租户管理员账号状态异常，无法指定为初始管理员",
+                    )
+                ],
+                "所选初始租户管理员账号状态异常",
+            )
+    else:
+        assert prepared.clean_username is not None
+        assert prepared.clean_display_name is not None
+        assert prepared.clean_email is not None
+        assert prepared.password_hash is not None
+
+        # 按固定顺序获取事务级咨询锁，串行化并发新建同名/同邮箱待创建管理员的竞态检查
+        lock_keys = sorted(
+            {
+                _advisory_lock_key("tenant_pending_admin_username", prepared.clean_username.lower()),
+                _advisory_lock_key("tenant_pending_admin_email", prepared.clean_email.lower()),
+            }
         )
+        for lock_key in lock_keys:
+            await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
 
-        # 锁定目标功能套餐（FOR SHARE），阻止并发停用导致绑定已停用套餐
-        plan = await get_enabled_plan(session, payload.plan_id, for_share=True)
-
-        # 以锁后时钟复核到期时间严格晚于当前时间
-        normalized_expires_at = _validate_future_expires_at(payload.expires_at, now=now)
-
-        # 核对租户编码唯一性（最终仍由数据库唯一约束兜底并发竞态）
-        existing_tenant_id = (
-            await session.execute(select(Tenant.id).where(Tenant.code == validated_code))
+        conflict_fields: list[JsonValue] = []
+        username_in_accounts = (
+            await session.execute(
+                select(PlatformAccount.id).where(
+                    func.lower(PlatformAccount.username) == prepared.clean_username.lower()
+                )
+            )
         ).scalar_one_or_none()
-        if existing_tenant_id is not None:
-            raise _duplicate_tenant_code_error(validated_code)
-
-        if is_existing_mode:
-            assert existing_account_id is not None
-            # 已在上方 lock_and_verify_platform_actor 中与操作人账号合并升序 FOR SHARE 一次锁定，绝不二次补锁
-            account = locked_accounts_by_id.get(existing_account_id)
-            if account is None:
-                _raise_validation_errors(
-                    [
-                        _field_error(
-                            ("body", "initial_admin", "account_id"),
-                            "account_not_found",
-                            "所选初始租户管理员账号不存在",
-                        )
-                    ],
-                    "所选初始租户管理员账号不存在",
+        username_in_pending = (
+            await session.execute(
+                select(Tenant.id).where(
+                    Tenant.pending_admin_username.is_not(None),
+                    func.lower(Tenant.pending_admin_username) == prepared.clean_username.lower(),
                 )
-            if account.status is not PlatformAccountStatus.ACTIVE:
-                _raise_validation_errors(
-                    [
-                        _field_error(
-                            ("body", "initial_admin", "account_id"),
-                            "account_not_active",
-                            "所选初始租户管理员账号状态异常，无法指定为初始管理员",
-                        )
-                    ],
-                    "所选初始租户管理员账号状态异常",
-                )
-        else:
-            assert clean_username is not None
-            assert clean_display_name is not None
-            assert clean_email is not None
-            assert password_hash is not None
-
-            # 按固定顺序获取事务级咨询锁，串行化并发新建同名/同邮箱待创建管理员的竞态检查
-            lock_keys = sorted(
-                {
-                    _advisory_lock_key("tenant_pending_admin_username", clean_username.lower()),
-                    _advisory_lock_key("tenant_pending_admin_email", clean_email.lower()),
-                }
             )
-            for lock_key in lock_keys:
-                await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
-
-            conflict_fields: list[JsonValue] = []
-            username_in_accounts = (
-                await session.execute(
-                    select(PlatformAccount.id).where(func.lower(PlatformAccount.username) == clean_username.lower())
+        ).scalar_one_or_none()
+        if username_in_accounts is not None or username_in_pending is not None:
+            conflict_fields.append(
+                _field_error(
+                    ("body", "initial_admin", "username"),
+                    "duplicate_username",
+                    "用户名已被其他账号或待开通租户占用（不区分大小写）",
                 )
-            ).scalar_one_or_none()
-            username_in_pending = (
-                await session.execute(
-                    select(Tenant.id).where(
-                        Tenant.pending_admin_username.is_not(None),
-                        func.lower(Tenant.pending_admin_username) == clean_username.lower(),
-                    )
-                )
-            ).scalar_one_or_none()
-            if username_in_accounts is not None or username_in_pending is not None:
-                conflict_fields.append(
-                    _field_error(
-                        ("body", "initial_admin", "username"),
-                        "duplicate_username",
-                        "用户名已被其他账号或待开通租户占用（不区分大小写）",
-                    )
-                )
-
-            email_in_accounts = (
-                await session.execute(
-                    select(PlatformAccount.id).where(func.lower(PlatformAccount.email) == clean_email.lower())
-                )
-            ).scalar_one_or_none()
-            email_in_pending = (
-                await session.execute(
-                    select(Tenant.id).where(
-                        Tenant.pending_admin_email.is_not(None),
-                        func.lower(Tenant.pending_admin_email) == clean_email.lower(),
-                    )
-                )
-            ).scalar_one_or_none()
-            if email_in_accounts is not None or email_in_pending is not None:
-                conflict_fields.append(
-                    _field_error(
-                        ("body", "initial_admin", "email"),
-                        "duplicate_email",
-                        "邮箱已被其他账号或待开通租户占用",
-                    )
-                )
-
-            if conflict_fields:
-                _raise_validation_errors(conflict_fields, "初始租户管理员用户名或邮箱已被占用")
-
-        attempt_id = uuid4()
-        tenant = Tenant(
-            code=validated_code,
-            name=payload.name,
-            plan_id=plan.id,
-            lifecycle_status=TenantLifecycleStatus.PROVISIONING,
-            expires_at=normalized_expires_at,
-            database_name=database_name,
-            schema_revision=None,
-            migration_status=TenantMigrationStatus.PENDING,
-            migration_error=None,
-            migration_status_changed_at=now,
-            initial_admin_account_id=existing_account_id,
-            pending_admin_username=clean_username,
-            pending_admin_display_name=clean_display_name,
-            pending_admin_email=clean_email,
-            pending_admin_password_hash=password_hash,
-            provisioning_attempt_id=attempt_id,
-            initiated_by_account_id=auth_session.account_id,
-            ready_at=None,
-            created_at=now,
-            updated_at=now,
-        )
-        session.add(tenant)
-        try:
-            await session.flush()
-        except IntegrityError as exc:
-            mapped = _map_tenant_unique_integrity_error(exc, validated_code)
-            if mapped is not None:
-                raise mapped from exc
-            raise
-
-        step_rows = [
-            TenantProvisioningStep(
-                tenant_id=tenant.id,
-                step_number=step_number,
-                step_key=step_key,
-                status=ProvisioningStepStatus.PENDING,
-                attempts=0,
-                started_at=None,
-                finished_at=None,
-                error_message=None,
             )
-            for step_number, step_key, _ in PROVISIONING_STEPS
-        ]
-        session.add_all(step_rows)
+
+        email_in_accounts = (
+            await session.execute(
+                select(PlatformAccount.id).where(func.lower(PlatformAccount.email) == prepared.clean_email.lower())
+            )
+        ).scalar_one_or_none()
+        email_in_pending = (
+            await session.execute(
+                select(Tenant.id).where(
+                    Tenant.pending_admin_email.is_not(None),
+                    func.lower(Tenant.pending_admin_email) == prepared.clean_email.lower(),
+                )
+            )
+        ).scalar_one_or_none()
+        if email_in_accounts is not None or email_in_pending is not None:
+            conflict_fields.append(
+                _field_error(
+                    ("body", "initial_admin", "email"),
+                    "duplicate_email",
+                    "邮箱已被其他账号或待开通租户占用",
+                )
+            )
+
+        if conflict_fields:
+            _raise_validation_errors(conflict_fields, "初始租户管理员用户名或邮箱已被占用")
+
+    attempt_id = uuid4()
+    tenant = Tenant(
+        code=prepared.validated_code,
+        name=payload.name,
+        plan_id=plan.id,
+        lifecycle_status=TenantLifecycleStatus.PROVISIONING,
+        expires_at=normalized_expires_at,
+        database_name=prepared.database_name,
+        schema_revision=None,
+        migration_status=TenantMigrationStatus.PENDING,
+        migration_error=None,
+        migration_status_changed_at=now,
+        initial_admin_account_id=prepared.existing_account_id,
+        pending_admin_username=prepared.clean_username,
+        pending_admin_display_name=prepared.clean_display_name,
+        pending_admin_email=prepared.clean_email,
+        pending_admin_password_hash=prepared.password_hash,
+        provisioning_attempt_id=attempt_id,
+        initiated_by_account_id=actor_account_id,
+        ready_at=None,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(tenant)
+    try:
         await session.flush()
-
-        # 同事务投递 tenants.provision：参数严格按 v1 契约，绝不含初始密码或密码哈希
-        task_payload = TenantProvisionPayload(
-            tenant_id=tenant.id,
-            attempt_id=attempt_id,
-            initiated_by_account_id=auth_session.account_id,
-        )
-        dispatch_result = await defer_platform_task(
-            session,
-            TENANT_PROVISION_TASK_NAME,
-            task_payload,
-            tenant_id=tenant.id,
-            business_op_id=attempt_id,
-            lock=tenant_provision_lock(tenant.id),
-        )
-        if dispatch_result.status is not DispatchStatus.ENQUEUED:
-            raise RuntimeError(f"新建租户 {tenant.id} 投递开通任务意外命中去重：{dispatch_result.status.value}")
-
-        audit_detail: Mapping[str, str | int | float | bool | None] = {
-            "tenant_code": tenant.code,
-            "tenant_name": tenant.name,
-            "database_name": tenant.database_name,
-            "plan_code": plan.code,
-            "attempt_id": str(attempt_id),
-            "initial_admin_mode": "existing" if is_existing_mode else "new",
-            "initial_admin_account_id": str(existing_account_id) if existing_account_id is not None else None,
-            "pending_admin_username": clean_username,
-            "expires_at": _iso_utc_or_none(normalized_expires_at),
-        }
-        await record_platform_audit(
-            session,
-            actor_type=AuditActorType.ACCOUNT,
-            actor_account_id=auth_session.account_id,
-            action=AuditAction.TENANT_PROVISIONING_REQUESTED,
-            target_type="tenant",
-            target_id=tenant.id,
-            outcome=AuditOutcome.ALLOWED,
-            detail=audit_detail,
-        )
-        await session.commit()
-    except Exception:
-        await session.rollback()
+    except IntegrityError as exc:
+        mapped = _map_tenant_unique_integrity_error(exc, prepared.validated_code)
+        if mapped is not None:
+            raise mapped from exc
         raise
+
+    step_rows = [
+        TenantProvisioningStep(
+            tenant_id=tenant.id,
+            step_number=step_number,
+            step_key=step_key,
+            status=ProvisioningStepStatus.PENDING,
+            attempts=0,
+            started_at=None,
+            finished_at=None,
+            error_message=None,
+        )
+        for step_number, step_key, _ in PROVISIONING_STEPS
+    ]
+    session.add_all(step_rows)
+    await session.flush()
+
+    # 同事务投递 tenants.provision：参数严格按 v1 契约，绝不含初始密码或密码哈希
+    task_payload = TenantProvisionPayload(
+        tenant_id=tenant.id,
+        attempt_id=attempt_id,
+        initiated_by_account_id=actor_account_id,
+    )
+    dispatch_result = await defer_platform_task(
+        session,
+        TENANT_PROVISION_TASK_NAME,
+        task_payload,
+        tenant_id=tenant.id,
+        business_op_id=attempt_id,
+        lock=tenant_provision_lock(tenant.id),
+    )
+    if dispatch_result.status is not DispatchStatus.ENQUEUED:
+        raise RuntimeError(f"新建租户 {tenant.id} 投递开通任务意外命中去重：{dispatch_result.status.value}")
+
+    audit_detail: Mapping[str, str | int | float | bool | None] = {
+        "tenant_code": tenant.code,
+        "tenant_name": tenant.name,
+        "database_name": tenant.database_name,
+        "plan_code": plan.code,
+        "attempt_id": str(attempt_id),
+        "initial_admin_mode": "existing" if prepared.is_existing_mode else "new",
+        "initial_admin_account_id": (
+            str(prepared.existing_account_id) if prepared.existing_account_id is not None else None
+        ),
+        "pending_admin_username": prepared.clean_username,
+        "expires_at": _iso_utc_or_none(normalized_expires_at),
+    }
+    await record_platform_audit(
+        session,
+        actor_type=AuditActorType.ACCOUNT,
+        actor_account_id=actor_account_id,
+        action=AuditAction.TENANT_PROVISIONING_REQUESTED,
+        target_type="tenant",
+        target_id=tenant.id,
+        outcome=AuditOutcome.ALLOWED,
+        detail=audit_detail,
+    )
+    await session.commit()
 
     expected_head = get_tenant_schema_head()
     tenant_item = _to_tenant_list_item(
@@ -858,8 +872,115 @@ async def create_tenant(
     return CreateTenantResponse(
         tenant=tenant_item,
         provisioning=provisioning,
-        initial_admin_password=initial_admin_password,
+        initial_admin_password=prepared.initial_admin_password,
     )
+
+
+# 不注册为 AI 工具：发起租户开通属于平台高敏基础设施写操作并涉及一次性初始密码，按签定表禁止开放给 AI。
+async def create_tenant(
+    session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    *,
+    payload: CreateTenantRequest,
+    clock: UtcClock = utc_now,
+) -> CreateTenantResponse:
+    """登记新租户、初始化 6 条待执行步骤并在同一平台库事务内投递 tenants.provision 异步任务（202）。
+
+    跨工单衔接说明（供 S2-T9 #35 第 4 步 initial_admin_account 消费）：
+    - mode="existing"：Tenant.initial_admin_account_id 写入所选已有平台账号编号，4 个 pending_admin_* 列均为 None；
+      第 4 步核对账号仍存在且正常后将该步标记为 succeeded。
+    - mode="new"：Tenant.initial_admin_account_id 为 None，4 个 pending_admin_* 列写入待创建账号信息
+      （仅存 Argon2id 哈希）；第 4 步创建 PlatformAccount（需首次改密）、回填 Tenant.initial_admin_account_id
+      并清空全部 pending_admin_* 列。
+    - 两种模式下，getTenant 均在第 4 步状态为 succeeded 前返回 initial_admin=None。
+    """
+    prepared = await _prepare_create_tenant_input(payload, clock=clock)
+
+    # 同一平台库事务内按全局无环锁序执行操作人锁后复核、业务校验、登记写入、任务投递与平台审计；任一步失败整笔回滚
+    # 锁序：PlatformAccount(id ASC, FOR SHARE) -> PlatformAdmin(FOR SHARE) -> ServerSession(FOR SHARE)
+    # -> 复核操作人 -> Plan(FOR SHARE) -> pg_advisory_xact_lock(升序)
+    try:
+        extra_accounts: tuple[UUID, ...] = (
+            (prepared.existing_account_id,) if prepared.existing_account_id is not None else ()
+        )
+        now, locked_accounts_by_id = await lock_and_verify_platform_actor(
+            session,
+            auth_session,
+            required_permission=PLATFORM_TENANT_CREATE,
+            clock=clock,
+            extra_account_ids=extra_accounts,
+        )
+        return await _create_tenant_in_locked_tx(
+            session,
+            actor_account_id=auth_session.account_id,
+            now=now,
+            locked_accounts_by_id=locked_accounts_by_id,
+            payload=payload,
+            prepared=prepared,
+        )
+    except Exception:
+        await session.rollback()
+        raise
+
+
+# 不注册为 AI 工具：供本地开发种子等服务器内部流程以可用平台管理员身份发起租户开通，严禁暴露给 AI 或 HTTP。
+async def create_tenant_by_platform_admin(
+    session: AsyncSession,
+    *,
+    actor_account_id: UUID,
+    payload: CreateTenantRequest,
+    clock: UtcClock = utc_now,
+) -> CreateTenantResponse:
+    """以指定可用平台管理员身份登记新租户并同事务投递开通任务（不构造伪造 HTTP 会话，校验完全复用主流程）。"""
+    prepared = await _prepare_create_tenant_input(payload, clock=clock)
+
+    try:
+        extra_accounts: tuple[UUID, ...] = (
+            (prepared.existing_account_id,) if prepared.existing_account_id is not None else ()
+        )
+        account_ids = sorted({actor_account_id, *extra_accounts})
+        locked_accounts = list(
+            (
+                await session.execute(
+                    select(PlatformAccount)
+                    .where(PlatformAccount.id.in_(account_ids))
+                    .order_by(PlatformAccount.id.asc())
+                    .with_for_update(read=True)
+                    .execution_options(populate_existing=True)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        locked_admin = (
+            await session.execute(
+                select(PlatformAdmin)
+                .where(PlatformAdmin.account_id == actor_account_id)
+                .order_by(PlatformAdmin.account_id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        locked_accounts_by_id = {account.id: account for account in locked_accounts}
+        actor_account = locked_accounts_by_id.get(actor_account_id)
+        if not is_available_platform_admin(actor_account, locked_admin):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "指定的平台管理员账号不存在或不可用")
+        authorize_platform_permission(
+            resolve_platform_subject(actor_account_id, is_active_platform_admin=True),
+            PLATFORM_TENANT_CREATE,
+        )
+        now = read_clock(clock)
+        return await _create_tenant_in_locked_tx(
+            session,
+            actor_account_id=actor_account_id,
+            now=now,
+            locked_accounts_by_id=locked_accounts_by_id,
+            payload=payload,
+            prepared=prepared,
+        )
+    except Exception:
+        await session.rollback()
+        raise
 
 
 # 不注册为 AI 工具：停用租户属于平台高敏基础设施写操作，按签定表禁止开放给 AI。
@@ -2714,6 +2835,7 @@ async def abandon_tenant_provisioning(
 __all__ = [
     "abandon_tenant_provisioning",
     "create_tenant",
+    "create_tenant_by_platform_admin",
     "disable_tenant",
     "enable_tenant",
     "execute_tenant_provisioning",
