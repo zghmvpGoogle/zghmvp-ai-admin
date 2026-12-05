@@ -1,11 +1,9 @@
 import { Alert, Button, Description, FieldError, Label, ListBox, Modal, Select, Spinner } from '@heroui/react'
-import { useQuery } from '@tanstack/react-query'
 import { Layers } from 'lucide-react'
 import { useState } from 'react'
 
-import { PlanStatus, type PlanListItem, type TenantListItem } from '@/api/generated/model'
-import { getListPlansQueryKey, listPlans } from '@/api/generated/react-query/plans/plans'
-import { ENABLED_PLANS_FETCH_PAGE_SIZE } from '@/features/tenants/constants'
+import type { PlanListItem, TenantListItem } from '@/api/generated/model'
+import { useAllEnabledPlans } from '@/features/tenants/utils/enabled-plans'
 import {
   extractTenantValidationErrors,
   resolveEnabledPlansLoadError,
@@ -23,50 +21,6 @@ export interface ChangeTenantPlanModalProps {
 
 const PLAN_FIELDS = ['plan_id'] as const
 
-async function fetchAllEnabledPlans(signal?: AbortSignal): Promise<PlanListItem[]> {
-  const allItems: PlanListItem[] = []
-  const seenPlanIds = new Set<string>()
-  let page = 1
-  let hasMorePages = true
-
-  while (hasMorePages) {
-    if (signal?.aborted) {
-      throw new DOMException('请求已取消', 'AbortError')
-    }
-
-    const response = await listPlans(
-      {
-        page,
-        page_size: ENABLED_PLANS_FETCH_PAGE_SIZE,
-        status: PlanStatus.enabled,
-      },
-      { signal },
-    )
-
-    if (response.status !== 200) {
-      throw new Error(`加载功能套餐列表失败（HTTP ${String(response.status)}）`)
-    }
-
-    const { items, total, page_size: effectivePageSize } = response.data
-    for (const item of items) {
-      if (!seenPlanIds.has(item.plan_id)) {
-        seenPlanIds.add(item.plan_id)
-        allItems.push(item)
-      }
-    }
-
-    const stepSize = Math.max(1, effectivePageSize)
-    const totalPages = Math.ceil(total / stepSize)
-    if (items.length === 0 || page >= totalPages || allItems.length >= total) {
-      hasMorePages = false
-    } else {
-      page += 1
-    }
-  }
-
-  return allItems
-}
-
 interface ChangeTenantPlanFormProps {
   tenant: TenantListItem
   isSubmitting: boolean
@@ -80,12 +34,7 @@ function ChangeTenantPlanForm({ tenant, isSubmitting, onClose, onSubmit, onFatal
   const [planFieldError, setPlanFieldError] = useState<string | null>(null)
   const [modalError, setModalError] = useState<string | null>(null)
 
-  const plansQuery = useQuery({
-    queryKey: [...getListPlansQueryKey({ status: PlanStatus.enabled }), 'all'] as const,
-    queryFn: ({ signal }) => fetchAllEnabledPlans(signal),
-    staleTime: 0,
-    gcTime: 0,
-  })
+  const plansQuery = useAllEnabledPlans()
 
   const enabledPlans: PlanListItem[] = plansQuery.data ?? []
   const isAllPagesLoaded = plansQuery.isSuccess

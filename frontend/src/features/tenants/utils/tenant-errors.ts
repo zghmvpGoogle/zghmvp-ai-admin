@@ -178,3 +178,64 @@ export function resolveEnabledPlansLoadError(error: unknown): string {
 
   return '网络连接异常，未能加载功能套餐列表，请点击重试'
 }
+
+export function resolveAdminCandidatesSearchError(error: unknown): string {
+  if (error instanceof ApiError) {
+    switch (error.code) {
+      case ErrorCode.VALIDATION_FAILED:
+        return '搜索关键字长度须为 2–64 个字符'
+      case ErrorCode.PERMISSION_DENIED:
+        return '当前账号无权搜索候选平台账号'
+      case ErrorCode.RATE_LIMITED:
+        return '搜索过于频繁，请稍后重试'
+      case ErrorCode.INTERNAL_ERROR:
+        return '搜索候选账号时服务异常，请点击重试'
+      default:
+        return '搜索候选账号失败，请点击重试'
+    }
+  }
+
+  return '网络连接异常，未能搜索候选账号，请点击重试'
+}
+
+export interface TenantProvisioningErrorResolution {
+  isNotFound: boolean
+  message: string
+}
+
+export function resolveTenantProvisioningError(error: unknown): TenantProvisioningErrorResolution {
+  if (error instanceof ApiError) {
+    switch (error.code) {
+      case ErrorCode.NOT_FOUND:
+        return {
+          isNotFound: true,
+          message: '该租户不存在或已被清理，已自动刷新列表',
+        }
+      case ErrorCode.PERMISSION_DENIED:
+        return {
+          isNotFound: false,
+          message: '当前账号无权查看租户开通进度',
+        }
+      case ErrorCode.RATE_LIMITED:
+        return {
+          isNotFound: false,
+          message: '请求过于频繁，请稍后点击刷新',
+        }
+      case ErrorCode.INTERNAL_ERROR:
+        return {
+          isNotFound: false,
+          message: '加载开通进度时服务异常，请点击重试',
+        }
+      default:
+        return {
+          isNotFound: false,
+          message: '加载开通进度失败，请点击重试',
+        }
+    }
+  }
+
+  return {
+    isNotFound: false,
+    message: '网络连接异常，未能加载开通进度，请点击重试',
+  }
+}
