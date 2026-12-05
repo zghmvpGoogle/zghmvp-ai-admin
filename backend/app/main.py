@@ -17,10 +17,12 @@ from app.core.request_id import RequestIdMiddleware
 from app.core.secret_box import SecretBox
 from app.core.settings import AUTO_ENV_FILE, Settings, load_settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
+from app.modules.dictionaries.router import router as dictionaries_router
 from app.modules.health.router import router as health_router
 from app.modules.org.router import router as org_router
 from app.modules.plans.router import router as plans_router
 from app.modules.platform.router import router as platform_router
+from app.modules.profile.router import router as profile_router
 from app.modules.roles.router import router as roles_router
 from app.modules.session.router import router as session_router
 from app.modules.settings.router import router as settings_router
@@ -38,6 +40,8 @@ api_router.include_router(org_router)
 api_router.include_router(users_router)
 api_router.include_router(roles_router)
 api_router.include_router(settings_router)
+api_router.include_router(profile_router)
+api_router.include_router(dictionaries_router)
 
 
 class _ConfigStoreContextMiddleware:

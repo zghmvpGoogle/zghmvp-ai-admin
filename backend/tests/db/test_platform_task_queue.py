@@ -638,6 +638,7 @@ import os
 from typing import Literal
 from uuid import uuid4
 from sqlalchemy import text
+from app.core.config_store import ConfigStore, set_default_config_store
 from app.core.logging import configure_logging
 from app.core.secret_box import generate_encryption_key
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
@@ -650,6 +651,7 @@ class SecretPayloadV1(TaskPayload):
     secret: str
 
 async def main() -> None:
+    set_default_config_store(ConfigStore.create_defaults_store())
     configure_logging()
     suppress_procrastinate_logging()
     db_url = os.environ["TEST_LOG_DB_URL"]

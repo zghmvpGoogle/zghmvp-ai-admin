@@ -79,6 +79,9 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "app.db.tenant.rbac",
         "app.db.tenant.audit",
         "app.db.tenant.exports",
+        "app.db.tenant.config",
+        "app.db.tenant.dictionaries",
+        "app.db.tenant.notification_preferences",
     } <= loaded
 
     assert set(TenantBase.metadata.tables) == {
@@ -99,6 +102,11 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "export_jobs",
         "export_snapshot_rows",
         "tenant_outbox",
+        "tenant_config_overrides",
+        "tenant_config_state",
+        "dictionary_types",
+        "dictionary_items",
+        "notification_preferences",
     }
     assert set(TenantBase.metadata.tables).isdisjoint(set(PlatformBase.metadata.tables))
 

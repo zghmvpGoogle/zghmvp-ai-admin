@@ -2848,6 +2848,107 @@ async def download_employee_export(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class MyEmployeeDepartmentSnapshot:
+    """个人中心员工所属部门摘要。"""
+
+    department_id: UUID
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class MyEmployeeRoleAssignmentSnapshot:
+    """个人中心员工角色与生效部门域摘要。"""
+
+    role_id: UUID
+    role_name: str
+    department_id: UUID
+    department_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class MyEmployeeProfileSnapshot:
+    """个人中心只读本人员工资料快照（本人手机号原文，不经他人字段策略、不写 sensitive_viewed）。"""
+
+    employee_no: str
+    display_name: str
+    primary_department: MyEmployeeDepartmentSnapshot | None
+    part_time_departments: list[MyEmployeeDepartmentSnapshot]
+    position: str | None
+    phone: str | None
+    role_assignments: list[MyEmployeeRoleAssignmentSnapshot]
+
+
+# 签定为禁止 AI 调用：仅用于个人中心读取本人租户员工资料（含本人手机号原文查阅权）。
+async def get_my_employee_profile(
+    tenant_session: AsyncSession,
+    *,
+    account_id: UUID,
+) -> MyEmployeeProfileSnapshot | None:
+    """读取当前登录账号在当前租户中的本人员工只读资料（本人手机号原文，不写 sensitive_viewed 审计）。"""
+    emp_row = (
+        await tenant_session.execute(
+            select(Employee, Department)
+            .outerjoin(Department, Department.id == Employee.primary_department_id)
+            .where(
+                Employee.account_id == account_id,
+                Employee.employee_type == EmployeeType.MEMBER.value,
+            )
+        )
+    ).one_or_none()
+    if emp_row is None:
+        return None
+
+    employee, primary_dept = emp_row
+    part_time_rows = (
+        await tenant_session.execute(
+            select(Department.id, Department.name)
+            .join(EmployeeDepartment, EmployeeDepartment.department_id == Department.id)
+            .where(EmployeeDepartment.employee_id == employee.id)
+            .order_by(Department.sort_order.asc(), Department.name.asc(), Department.id.asc())
+        )
+    ).all()
+
+    assignment_rows = (
+        await tenant_session.execute(
+            select(
+                Role.id,
+                Role.name,
+                Department.id,
+                Department.name,
+            )
+            .join(EmployeeRoleAssignment, EmployeeRoleAssignment.role_id == Role.id)
+            .join(Department, Department.id == EmployeeRoleAssignment.department_id)
+            .where(EmployeeRoleAssignment.employee_id == employee.id)
+            .order_by(Role.name.asc(), Department.name.asc(), Role.id.asc(), Department.id.asc())
+        )
+    ).all()
+
+    return MyEmployeeProfileSnapshot(
+        employee_no=employee.employee_no or "",
+        display_name=employee.display_name,
+        primary_department=(
+            MyEmployeeDepartmentSnapshot(department_id=primary_dept.id, name=primary_dept.name)
+            if primary_dept is not None
+            else None
+        ),
+        part_time_departments=[
+            MyEmployeeDepartmentSnapshot(department_id=dept_id, name=dept_name) for dept_id, dept_name in part_time_rows
+        ],
+        position=employee.position,
+        phone=employee.phone,
+        role_assignments=[
+            MyEmployeeRoleAssignmentSnapshot(
+                role_id=role_id,
+                role_name=role_name,
+                department_id=dept_id,
+                department_name=dept_name,
+            )
+            for role_id, role_name, dept_id, dept_name in assignment_rows
+        ],
+    )
+
+
 __all__ = [
     "EMPLOYEE_EXPORT_DATA_SOURCE",
     "EMPLOYEE_EXPORT_SOURCE_KEY",
@@ -2855,6 +2956,9 @@ __all__ = [
     "EmployeePlatformFilterHits",
     "EmployeeRowData",
     "EmployeeRowEnrichment",
+    "MyEmployeeDepartmentSnapshot",
+    "MyEmployeeProfileSnapshot",
+    "MyEmployeeRoleAssignmentSnapshot",
     "build_employee_filter_clause",
     "create_employee",
     "create_employee_export",
@@ -2864,6 +2968,7 @@ __all__ = [
     "fetch_employee_page",
     "get_employee",
     "get_employee_export",
+    "get_my_employee_profile",
     "list_employee_filter_options",
     "list_employees",
     "preview_employee_transfer",

@@ -125,6 +125,7 @@ from app.tenancy import (
     tenant_database_name,
     validate_tenant_code,
 )
+from app.tenancy.builtin_dictionaries import sync_builtin_dictionaries
 from app.tenancy.database import SafeTenancyError, format_safe_database_error
 
 logger = logging.getLogger(__name__)
@@ -1746,6 +1747,7 @@ async def _run_step_initialize_tenant(
                 publisher=publisher,
                 tenant_id=tenant_id,
             )
+            await sync_builtin_dictionaries(tenant_session, now=now)
             await tenant_session.commit()
     except BaseException as exc:
         unwinding_exc = exc

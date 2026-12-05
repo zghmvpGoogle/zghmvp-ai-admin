@@ -26,6 +26,8 @@ from app.auth.permissions import (
     PLATFORM_PLAN_READ,
     PLATFORM_PLAN_UPDATE,
     PLATFORM_PLAN_UPDATE_STATUS,
+    PLATFORM_SETTING_READ,
+    PLATFORM_SETTING_UPDATE,
     PLATFORM_TENANT_ABANDON,
     PLATFORM_TENANT_CREATE,
     PLATFORM_TENANT_READ,
@@ -216,6 +218,7 @@ def test_platform_session_exposes_tenants_menu_and_all_thirteen_permissions(
         {"key": "platform.admins", "title": "平台管理员", "path": "/platform/admins"},
         {"key": "platform.plans", "title": "功能套餐", "path": "/platform/plans"},
         {"key": "platform.tenants", "title": "租户管理", "path": "/platform/tenants"},
+        {"key": "platform.settings", "title": "系统参数", "path": "/platform/settings"},
     ]
     assert body["permissions"] == sorted(
         [
@@ -227,6 +230,8 @@ def test_platform_session_exposes_tenants_menu_and_all_thirteen_permissions(
             PLATFORM_PLAN_CREATE,
             PLATFORM_PLAN_UPDATE,
             PLATFORM_PLAN_UPDATE_STATUS,
+            PLATFORM_SETTING_READ,
+            PLATFORM_SETTING_UPDATE,
             PLATFORM_TENANT_READ,
             PLATFORM_TENANT_CREATE,
             PLATFORM_TENANT_RETRY_PROVISIONING,

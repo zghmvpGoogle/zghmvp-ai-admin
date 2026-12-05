@@ -21,6 +21,8 @@ from app.auth.permissions import (
     PLATFORM_PLAN_READ,
     PLATFORM_PLAN_UPDATE,
     PLATFORM_PLAN_UPDATE_STATUS,
+    PLATFORM_SETTING_READ,
+    PLATFORM_SETTING_UPDATE,
     PLATFORM_TENANT_ABANDON,
     PLATFORM_TENANT_CREATE,
     PLATFORM_TENANT_READ,
@@ -137,6 +139,7 @@ def test_platform_session_exposes_plans_menu_and_all_eight_platform_permissions(
         {"key": "platform.admins", "title": "平台管理员", "path": "/platform/admins"},
         {"key": "platform.plans", "title": "功能套餐", "path": "/platform/plans"},
         {"key": "platform.tenants", "title": "租户管理", "path": "/platform/tenants"},
+        {"key": "platform.settings", "title": "系统参数", "path": "/platform/settings"},
     ]
     assert body["permissions"] == sorted(
         [
@@ -148,6 +151,8 @@ def test_platform_session_exposes_plans_menu_and_all_eight_platform_permissions(
             PLATFORM_PLAN_CREATE,
             PLATFORM_PLAN_UPDATE,
             PLATFORM_PLAN_UPDATE_STATUS,
+            PLATFORM_SETTING_READ,
+            PLATFORM_SETTING_UPDATE,
             PLATFORM_TENANT_READ,
             PLATFORM_TENANT_CREATE,
             PLATFORM_TENANT_RETRY_PROVISIONING,
@@ -491,6 +496,17 @@ def test_list_get_and_permission_options_with_real_tenant_count_and_pagination(
     assert resp_opts_default.status_code == 200
     assert resp_opts_default.json() == [
         {
+            "module": "dictionaries",
+            "module_title": "数据字典",
+            "permissions": [
+                {"code": "dictionary:item:update", "title": "维护字典项"},
+                {"code": "dictionary:type:create", "title": "新建字典类型"},
+                {"code": "dictionary:type:delete", "title": "删除字典类型"},
+                {"code": "dictionary:type:read", "title": "查看数据字典"},
+                {"code": "dictionary:type:update", "title": "编辑 / 停用启用字典类型"},
+            ],
+        },
+        {
             "module": "org",
             "module_title": "部门管理",
             "permissions": [
@@ -509,6 +525,14 @@ def test_list_get_and_permission_options_with_real_tenant_count_and_pagination(
                 {"code": "role:role:delete", "title": "删除角色"},
                 {"code": "role:role:read", "title": "查看角色"},
                 {"code": "role:role:update", "title": "编辑角色"},
+            ],
+        },
+        {
+            "module": "settings",
+            "module_title": "系统参数",
+            "permissions": [
+                {"code": "setting:config:read", "title": "查看租户系统参数"},
+                {"code": "setting:config:update", "title": "修改租户系统参数"},
             ],
         },
         {
@@ -1119,8 +1143,8 @@ def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
         "content"
     ]["application/json"]["example"]
     assert perm_opts_example == [group.model_dump(mode="json") for group in service_list_plan_permission_options()]
-    assert [group["module"] for group in perm_opts_example] == ["org", "roles", "users"]
-    assert sum(len(group["permissions"]) for group in perm_opts_example) == 14
+    assert [group["module"] for group in perm_opts_example] == ["dictionaries", "org", "roles", "settings", "users"]
+    assert sum(len(group["permissions"]) for group in perm_opts_example) == 21
 
     create_example = openapi["paths"]["/api/v1/platform/plans"]["post"]["responses"]["201"]["content"][
         "application/json"

@@ -98,6 +98,99 @@ export const responseExamples = {
       }
     }
   },
+  "createDictionaryItem": {
+    "201": {
+      "item_id": "22222222-2222-4222-8222-222222222222",
+      "value": "active",
+      "label": "正常",
+      "color": "success",
+      "status": "enabled",
+      "remark": null,
+      "builtin": true,
+      "sort_order": 1,
+      "version": 1
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号缺少访问该资源所需的权限",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "指定的字典对象不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "字典类型已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "内置字典类型不允许修改或删除",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "path"
+            ],
+            "code": "builtin_readonly",
+            "message": "内置字典类型不允许修改或删除"
+          }
+        ]
+      }
+    }
+  },
+  "createDictionaryType": {
+    "201": {
+      "type_id": "11111111-1111-4111-8111-111111111111",
+      "code": "member_status",
+      "name": "成员状态",
+      "description": "租户成员在工作区内的启用与停用状态",
+      "status": "enabled",
+      "builtin": true,
+      "sort_order": 1,
+      "item_count": 1,
+      "updated_at": "2026-04-12T08:00:00Z",
+      "version": 1,
+      "items": [
+        {
+          "item_id": "22222222-2222-4222-8222-222222222222",
+          "value": "active",
+          "label": "正常",
+          "color": "success",
+          "status": "enabled",
+          "remark": null,
+          "builtin": true,
+          "sort_order": 1,
+          "version": 1
+        }
+      ]
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号缺少访问该资源所需的权限",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "字典类型编码或名称已存在",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "code"
+            ],
+            "code": "code_taken",
+            "message": "字典类型编码「order_status」已存在"
+          }
+        ]
+      }
+    }
+  },
   "createEmployee": {
     "201": {
       "employee_id": "00000000-0000-4000-8000-000000000301",
@@ -510,6 +603,69 @@ export const responseExamples = {
       }
     }
   },
+  "deleteDictionaryItem": {
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号缺少访问该资源所需的权限",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "指定的字典对象不存在",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "内置字典类型不允许修改或删除",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "path"
+            ],
+            "code": "builtin_readonly",
+            "message": "内置字典类型不允许修改或删除"
+          }
+        ]
+      }
+    }
+  },
+  "deleteDictionaryType": {
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号缺少访问该资源所需的权限",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "指定的字典对象不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_IN_USE",
+      "message": "该字典类型下仍有 2 个字典项，请先清空后再删除",
+      "detail": {
+        "references": {
+          "items": 2
+        }
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "内置字典类型不允许修改或删除",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "path"
+            ],
+            "code": "builtin_readonly",
+            "message": "内置字典类型不允许修改或删除"
+          }
+        ]
+      }
+    }
+  },
   "deleteRole": {
     "401": {
       "code": "AUTH_REQUIRED",
@@ -873,7 +1029,8 @@ export const responseExamples = {
       "tenant": null,
       "employee": null,
       "menus": [],
-      "permissions": []
+      "permissions": [],
+      "display": null
     },
     "401": {
       "code": "AUTH_REQUIRED",
@@ -921,6 +1078,43 @@ export const responseExamples = {
     "403": {
       "code": "PERMISSION_DENIED",
       "message": "无权执行此操作",
+      "detail": null
+    }
+  },
+  "getDictionaryType": {
+    "200": {
+      "type_id": "11111111-1111-4111-8111-111111111111",
+      "code": "member_status",
+      "name": "成员状态",
+      "description": "租户成员在工作区内的启用与停用状态",
+      "status": "enabled",
+      "builtin": true,
+      "sort_order": 1,
+      "item_count": 1,
+      "updated_at": "2026-04-12T08:00:00Z",
+      "version": 1,
+      "items": [
+        {
+          "item_id": "22222222-2222-4222-8222-222222222222",
+          "value": "active",
+          "label": "正常",
+          "color": "success",
+          "status": "enabled",
+          "remark": null,
+          "builtin": true,
+          "sort_order": 1,
+          "version": 1
+        }
+      ]
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号缺少访问该资源所需的权限",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "指定的字典对象不存在",
       "detail": null
     }
   },
@@ -1015,6 +1209,56 @@ export const responseExamples = {
       "status": "ok"
     }
   },
+  "getMyProfile": {
+    "200": {
+      "account": {
+        "account_id": "11111111-1111-4111-8111-111111111111",
+        "username": "zhangsan",
+        "display_name": "张三",
+        "email": "zhangsan@example.com",
+        "last_login_at": "2026-04-12T08:00:00Z",
+        "password_changed_at": "2026-04-12T08:00:00Z",
+        "created_at": "2026-04-12T08:00:00Z",
+        "is_platform_admin": false
+      },
+      "workspace": {
+        "session_type": "tenant",
+        "tenant": {
+          "code": "demo_corp",
+          "name": "示例科技"
+        }
+      },
+      "employee": {
+        "employee_no": "E0001",
+        "display_name": "张三",
+        "primary_department": {
+          "department_id": "22222222-2222-4222-8222-222222222222",
+          "name": "华东销售部"
+        },
+        "part_time_departments": [],
+        "position": "高级数据分析师",
+        "phone": "13800138000",
+        "role_assignments": [
+          {
+            "role_id": "33333333-3333-4333-8333-333333333333",
+            "role_name": "部门主管",
+            "department_id": "22222222-2222-4222-8222-222222222222",
+            "department_name": "华东销售部"
+          }
+        ]
+      }
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "登录凭据缺失或已失效，请重新登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PASSWORD_CHANGE_REQUIRED",
+      "message": "请先修改初始密码后再继续操作",
+      "detail": null
+    }
+  },
   "getPlan": {
     "200": {
       "plan_id": "00000000-0000-4000-8000-000000000101",
@@ -1048,6 +1292,68 @@ export const responseExamples = {
       "code": "NOT_FOUND",
       "message": "功能套餐不存在",
       "detail": null
+    }
+  },
+  "getPlatformSettings": {
+    "200": {
+      "config_version": 2,
+      "categories": [
+        {
+          "key": "session",
+          "title": "会话",
+          "order": 20
+        },
+        {
+          "key": "monitoring",
+          "title": "错误监控",
+          "order": 70
+        }
+      ],
+      "items": [
+        {
+          "key": "session.idle_timeout_seconds",
+          "title": "会话空闲超时",
+          "description": "服务端会话无刷新活动后的空闲失效时间（秒，租户覆盖仅可调短不可调长）",
+          "category": "session",
+          "value_type": "int",
+          "unit": "seconds",
+          "minimum": 900,
+          "maximum": 86400,
+          "pattern_hint": null,
+          "effect": "immediate",
+          "allow_tenant_override": true,
+          "stricter_direction": "lower",
+          "default_value": 28800,
+          "value": 28800,
+          "secret": null,
+          "is_default": true,
+          "updated_at": null,
+          "updated_by": null
+        },
+        {
+          "key": "monitoring.server_dsn",
+          "title": "后端错误监控上报地址",
+          "description": "后端错误监控服务（Sentry / GlitchTip）DSN 地址，加密存储且接口仅显示末四位",
+          "category": "monitoring",
+          "value_type": "secret",
+          "unit": null,
+          "minimum": 12,
+          "maximum": 512,
+          "pattern_hint": "须符合 http(s)://<密钥>@<主机>/<项目编号> 格式",
+          "effect": "immediate",
+          "allow_tenant_override": false,
+          "stricter_direction": "none",
+          "default_value": null,
+          "value": null,
+          "secret": {
+            "configured": true,
+            "last4": "/123"
+          },
+          "is_default": false,
+          "updated_at": "2026-12-05T10:00:00Z",
+          "updated_by": "平台管理员"
+        }
+      ]
     }
   },
   "getRole": {
@@ -1219,6 +1525,72 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "getTenantSettings": {
+    "200": {
+      "config_version": 2,
+      "categories": [
+        {
+          "key": "session",
+          "title": "会话",
+          "order": 20
+        }
+      ],
+      "items": [
+        {
+          "key": "session.idle_timeout_seconds",
+          "title": "会话空闲超时",
+          "description": "服务端会话无刷新活动后的空闲失效时间（秒，租户覆盖仅可调短不可调长）",
+          "category": "session",
+          "value_type": "int",
+          "unit": "seconds",
+          "minimum": 900,
+          "maximum": 86400,
+          "pattern_hint": null,
+          "effect": "immediate",
+          "allow_tenant_override": true,
+          "stricter_direction": "lower",
+          "default_value": 28800,
+          "platform_value": 28800,
+          "override_value": 7200,
+          "effective_value": 7200,
+          "override_effective": true,
+          "allowed_range": {
+            "minimum": 900,
+            "maximum": 28800
+          },
+          "locked": false,
+          "updated_at": "2026-12-05T10:00:00Z",
+          "updated_by": "租户管理员"
+        }
+      ]
+    }
+  },
+  "listDictionaryTypes": {
+    "200": {
+      "items": [
+        {
+          "type_id": "11111111-1111-4111-8111-111111111111",
+          "code": "member_status",
+          "name": "成员状态",
+          "description": "租户成员在工作区内的启用与停用状态",
+          "status": "enabled",
+          "builtin": true,
+          "sort_order": 1,
+          "item_count": 2,
+          "updated_at": "2026-04-12T08:00:00Z",
+          "version": 1
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号缺少访问该资源所需的权限",
+      "detail": null
+    }
+  },
   "listEmployeeFilterOptions": {
     "200": {
       "departments": [
@@ -1380,6 +1752,36 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "listMySessions": {
+    "200": {
+      "items": [
+        {
+          "session_id": "44444444-4444-4444-8444-444444444444",
+          "session_type": "tenant",
+          "tenant_name": "示例科技",
+          "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+          "client_ip": "127.0.0.1",
+          "created_at": "2026-04-12T08:00:00Z",
+          "last_refreshed_at": "2026-04-12T08:00:00Z",
+          "idle_expires_at": "2026-04-12T16:00:00Z",
+          "is_current": true
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "登录凭据缺失或已失效，请重新登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PASSWORD_CHANGE_REQUIRED",
+      "message": "请先修改初始密码后再继续操作",
+      "detail": null
+    }
+  },
   "listMyTenants": {
     "200": {
       "items": [
@@ -1447,6 +1849,32 @@ export const responseExamples = {
   "listPlanPermissionOptions": {
     "200": [
       {
+        "module": "dictionaries",
+        "module_title": "数据字典",
+        "permissions": [
+          {
+            "code": "dictionary:item:update",
+            "title": "维护字典项"
+          },
+          {
+            "code": "dictionary:type:create",
+            "title": "新建字典类型"
+          },
+          {
+            "code": "dictionary:type:delete",
+            "title": "删除字典类型"
+          },
+          {
+            "code": "dictionary:type:read",
+            "title": "查看数据字典"
+          },
+          {
+            "code": "dictionary:type:update",
+            "title": "编辑 / 停用启用字典类型"
+          }
+        ]
+      },
+      {
         "module": "org",
         "module_title": "部门管理",
         "permissions": [
@@ -1491,6 +1919,20 @@ export const responseExamples = {
           {
             "code": "role:role:update",
             "title": "编辑角色"
+          }
+        ]
+      },
+      {
+        "module": "settings",
+        "module_title": "系统参数",
+        "permissions": [
+          {
+            "code": "setting:config:read",
+            "title": "查看租户系统参数"
+          },
+          {
+            "code": "setting:config:update",
+            "title": "修改租户系统参数"
           }
         ]
       },
@@ -1882,6 +2324,66 @@ export const responseExamples = {
       "tenant_id": null
     }
   },
+  "reorderDictionaryItems": {
+    "200": {
+      "type_id": "11111111-1111-4111-8111-111111111111",
+      "code": "member_status",
+      "name": "成员状态",
+      "description": "租户成员在工作区内的启用与停用状态",
+      "status": "enabled",
+      "builtin": true,
+      "sort_order": 1,
+      "item_count": 1,
+      "updated_at": "2026-04-12T08:00:00Z",
+      "version": 1,
+      "items": [
+        {
+          "item_id": "22222222-2222-4222-8222-222222222222",
+          "value": "active",
+          "label": "正常",
+          "color": "success",
+          "status": "enabled",
+          "remark": null,
+          "builtin": true,
+          "sort_order": 1,
+          "version": 1
+        }
+      ]
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号缺少访问该资源所需的权限",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "指定的字典对象不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "字典类型已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "排序字典项列表必须与该类型当前全部字典项完全一致",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "item_ids"
+            ],
+            "code": "item_set_mismatch",
+            "message": "排序字典项列表必须与该类型当前全部字典项完全一致"
+          }
+        ]
+      }
+    }
+  },
   "resetPlatformAdminPassword": {
     "200": {
       "temporary_password": "Temp#Sample92Km!"
@@ -1989,6 +2491,54 @@ export const responseExamples = {
       "message": "仅开通失败状态的租户允许续跑",
       "detail": {
         "status": "provisioning"
+      }
+    }
+  },
+  "revokeMyOtherSessions": {
+    "200": {
+      "revoked_count": 2
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "登录凭据缺失或已失效，请重新登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PASSWORD_CHANGE_REQUIRED",
+      "message": "请先修改初始密码后再继续操作",
+      "detail": null
+    }
+  },
+  "revokeMySession": {
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "登录凭据缺失或已失效，请重新登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PASSWORD_CHANGE_REQUIRED",
+      "message": "请先修改初始密码后再继续操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "指定的登录会话不存在或已失效",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "当前会话请使用退出登录",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "path",
+              "session_id"
+            ],
+            "code": "current_session",
+            "message": "当前会话请使用退出登录"
+          }
+        ]
       }
     }
   },
@@ -2102,6 +2652,169 @@ export const responseExamples = {
       }
     }
   },
+  "updateDictionaryItem": {
+    "200": {
+      "item_id": "22222222-2222-4222-8222-222222222222",
+      "value": "active",
+      "label": "正常",
+      "color": "success",
+      "status": "enabled",
+      "remark": null,
+      "builtin": true,
+      "sort_order": 1,
+      "version": 1
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号缺少访问该资源所需的权限",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "指定的字典对象不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "字典类型已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "内置字典类型不允许修改或删除",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "path"
+            ],
+            "code": "builtin_readonly",
+            "message": "内置字典类型不允许修改或删除"
+          }
+        ]
+      }
+    }
+  },
+  "updateDictionaryType": {
+    "200": {
+      "type_id": "11111111-1111-4111-8111-111111111111",
+      "code": "member_status",
+      "name": "成员状态",
+      "description": "租户成员在工作区内的启用与停用状态",
+      "status": "enabled",
+      "builtin": true,
+      "sort_order": 1,
+      "item_count": 1,
+      "updated_at": "2026-04-12T08:00:00Z",
+      "version": 1,
+      "items": [
+        {
+          "item_id": "22222222-2222-4222-8222-222222222222",
+          "value": "active",
+          "label": "正常",
+          "color": "success",
+          "status": "enabled",
+          "remark": null,
+          "builtin": true,
+          "sort_order": 1,
+          "version": 1
+        }
+      ]
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号缺少访问该资源所需的权限",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "指定的字典对象不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "字典类型已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "内置字典类型不允许修改或删除",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "path"
+            ],
+            "code": "builtin_readonly",
+            "message": "内置字典类型不允许修改或删除"
+          }
+        ]
+      }
+    }
+  },
+  "updateDictionaryTypeStatus": {
+    "200": {
+      "type_id": "11111111-1111-4111-8111-111111111111",
+      "code": "member_status",
+      "name": "成员状态",
+      "description": "租户成员在工作区内的启用与停用状态",
+      "status": "enabled",
+      "builtin": true,
+      "sort_order": 1,
+      "item_count": 1,
+      "updated_at": "2026-04-12T08:00:00Z",
+      "version": 1,
+      "items": [
+        {
+          "item_id": "22222222-2222-4222-8222-222222222222",
+          "value": "active",
+          "label": "正常",
+          "color": "success",
+          "status": "enabled",
+          "remark": null,
+          "builtin": true,
+          "sort_order": 1,
+          "version": 1
+        }
+      ]
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号缺少访问该资源所需的权限",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "指定的字典对象不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "字典类型已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "内置字典类型不允许修改或删除",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "path"
+            ],
+            "code": "builtin_readonly",
+            "message": "内置字典类型不允许修改或删除"
+          }
+        ]
+      }
+    }
+  },
   "updateEmployee": {
     "200": {
       "employee_id": "00000000-0000-4000-8000-000000000301",
@@ -2178,6 +2891,72 @@ export const responseExamples = {
             ],
             "code": "duplicate_employee_no",
             "message": "工号已被其他员工使用"
+          }
+        ]
+      }
+    }
+  },
+  "updateMyProfile": {
+    "200": {
+      "account": {
+        "account_id": "11111111-1111-4111-8111-111111111111",
+        "username": "zhangsan",
+        "display_name": "张三",
+        "email": "zhangsan@example.com",
+        "last_login_at": "2026-04-12T08:00:00Z",
+        "password_changed_at": "2026-04-12T08:00:00Z",
+        "created_at": "2026-04-12T08:00:00Z",
+        "is_platform_admin": false
+      },
+      "workspace": {
+        "session_type": "tenant",
+        "tenant": {
+          "code": "demo_corp",
+          "name": "示例科技"
+        }
+      },
+      "employee": {
+        "employee_no": "E0001",
+        "display_name": "张三",
+        "primary_department": {
+          "department_id": "22222222-2222-4222-8222-222222222222",
+          "name": "华东销售部"
+        },
+        "part_time_departments": [],
+        "position": "高级数据分析师",
+        "phone": "13800138000",
+        "role_assignments": [
+          {
+            "role_id": "33333333-3333-4333-8333-333333333333",
+            "role_name": "部门主管",
+            "department_id": "22222222-2222-4222-8222-222222222222",
+            "department_name": "华东销售部"
+          }
+        ]
+      }
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "登录凭据缺失或已失效，请重新登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PASSWORD_CHANGE_REQUIRED",
+      "message": "请先修改初始密码后再继续操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "修改邮箱时必须输入当前密码",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "current_password"
+            ],
+            "code": "current_password_required",
+            "message": "修改邮箱时必须输入当前密码"
           }
         ]
       }
@@ -2316,6 +3095,93 @@ export const responseExamples = {
             ],
             "code": "enum",
             "message": "Input should be 'enabled' or 'disabled'"
+          }
+        ]
+      }
+    }
+  },
+  "updatePlatformSettings": {
+    "200": {
+      "config_version": 2,
+      "categories": [
+        {
+          "key": "session",
+          "title": "会话",
+          "order": 20
+        },
+        {
+          "key": "monitoring",
+          "title": "错误监控",
+          "order": 70
+        }
+      ],
+      "items": [
+        {
+          "key": "session.idle_timeout_seconds",
+          "title": "会话空闲超时",
+          "description": "服务端会话无刷新活动后的空闲失效时间（秒，租户覆盖仅可调短不可调长）",
+          "category": "session",
+          "value_type": "int",
+          "unit": "seconds",
+          "minimum": 900,
+          "maximum": 86400,
+          "pattern_hint": null,
+          "effect": "immediate",
+          "allow_tenant_override": true,
+          "stricter_direction": "lower",
+          "default_value": 28800,
+          "value": 28800,
+          "secret": null,
+          "is_default": true,
+          "updated_at": null,
+          "updated_by": null
+        },
+        {
+          "key": "monitoring.server_dsn",
+          "title": "后端错误监控上报地址",
+          "description": "后端错误监控服务（Sentry / GlitchTip）DSN 地址，加密存储且接口仅显示末四位",
+          "category": "monitoring",
+          "value_type": "secret",
+          "unit": null,
+          "minimum": 12,
+          "maximum": 512,
+          "pattern_hint": "须符合 http(s)://<密钥>@<主机>/<项目编号> 格式",
+          "effect": "immediate",
+          "allow_tenant_override": false,
+          "stricter_direction": "none",
+          "default_value": null,
+          "value": null,
+          "secret": {
+            "configured": true,
+            "last4": "/123"
+          },
+          "is_default": false,
+          "updated_at": "2026-12-05T10:00:00Z",
+          "updated_by": "平台管理员"
+        }
+      ]
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "参数已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 3
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "仅可调严：不得大于平台值 28800秒",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "changes",
+              0,
+              "value"
+            ],
+            "code": "config_not_stricter",
+            "message": "仅可调严：不得大于平台值 28800秒"
           }
         ]
       }
@@ -2490,6 +3356,71 @@ export const responseExamples = {
         ]
       }
     }
+  },
+  "updateTenantSettings": {
+    "200": {
+      "config_version": 2,
+      "categories": [
+        {
+          "key": "session",
+          "title": "会话",
+          "order": 20
+        }
+      ],
+      "items": [
+        {
+          "key": "session.idle_timeout_seconds",
+          "title": "会话空闲超时",
+          "description": "服务端会话无刷新活动后的空闲失效时间（秒，租户覆盖仅可调短不可调长）",
+          "category": "session",
+          "value_type": "int",
+          "unit": "seconds",
+          "minimum": 900,
+          "maximum": 86400,
+          "pattern_hint": null,
+          "effect": "immediate",
+          "allow_tenant_override": true,
+          "stricter_direction": "lower",
+          "default_value": 28800,
+          "platform_value": 28800,
+          "override_value": 7200,
+          "effective_value": 7200,
+          "override_effective": true,
+          "allowed_range": {
+            "minimum": 900,
+            "maximum": 28800
+          },
+          "locked": false,
+          "updated_at": "2026-12-05T10:00:00Z",
+          "updated_by": "租户管理员"
+        }
+      ]
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "参数已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 3
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "仅可调严：不得大于平台值 28800秒",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "changes",
+              0,
+              "value"
+            ],
+            "code": "config_not_stricter",
+            "message": "仅可调严：不得大于平台值 28800秒"
+          }
+        ]
+      }
+    }
   }
 } as const
 
@@ -2543,6 +3474,16 @@ export const errorHandlers = {
     "404": http.post("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["createDepartment"]["404"], { status: 404 })),
     "422": http.post("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["createDepartment"]["422"], { status: 422 })),
   },
+  "createDictionaryItem": {
+    "403": http.post("*/api/v1/tenant/dictionaries/types/:type_id/items", () => HttpResponse.json(responseExamples["createDictionaryItem"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/dictionaries/types/:type_id/items", () => HttpResponse.json(responseExamples["createDictionaryItem"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/dictionaries/types/:type_id/items", () => HttpResponse.json(responseExamples["createDictionaryItem"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/tenant/dictionaries/types/:type_id/items", () => HttpResponse.json(responseExamples["createDictionaryItem"]["422"], { status: 422 })),
+  },
+  "createDictionaryType": {
+    "403": http.post("*/api/v1/tenant/dictionaries/types", () => HttpResponse.json(responseExamples["createDictionaryType"]["403"], { status: 403 })),
+    "422": http.post("*/api/v1/tenant/dictionaries/types", () => HttpResponse.json(responseExamples["createDictionaryType"]["422"], { status: 422 })),
+  },
   "createEmployee": {
     "401": http.post("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["createEmployee"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["createEmployee"]["403"], { status: 403 })),
@@ -2580,6 +3521,17 @@ export const errorHandlers = {
     "404": http.delete("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["deleteDepartment"]["404"], { status: 404 })),
     "409": http.delete("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["deleteDepartment"]["409"], { status: 409 })),
     "422": http.delete("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["deleteDepartment"]["422"], { status: 422 })),
+  },
+  "deleteDictionaryItem": {
+    "403": http.delete("*/api/v1/tenant/dictionaries/items/:item_id", () => HttpResponse.json(responseExamples["deleteDictionaryItem"]["403"], { status: 403 })),
+    "404": http.delete("*/api/v1/tenant/dictionaries/items/:item_id", () => HttpResponse.json(responseExamples["deleteDictionaryItem"]["404"], { status: 404 })),
+    "422": http.delete("*/api/v1/tenant/dictionaries/items/:item_id", () => HttpResponse.json(responseExamples["deleteDictionaryItem"]["422"], { status: 422 })),
+  },
+  "deleteDictionaryType": {
+    "403": http.delete("*/api/v1/tenant/dictionaries/types/:type_id", () => HttpResponse.json(responseExamples["deleteDictionaryType"]["403"], { status: 403 })),
+    "404": http.delete("*/api/v1/tenant/dictionaries/types/:type_id", () => HttpResponse.json(responseExamples["deleteDictionaryType"]["404"], { status: 404 })),
+    "409": http.delete("*/api/v1/tenant/dictionaries/types/:type_id", () => HttpResponse.json(responseExamples["deleteDictionaryType"]["409"], { status: 409 })),
+    "422": http.delete("*/api/v1/tenant/dictionaries/types/:type_id", () => HttpResponse.json(responseExamples["deleteDictionaryType"]["422"], { status: 422 })),
   },
   "deleteRole": {
     "401": http.delete("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["deleteRole"]["401"], { status: 401 })),
@@ -2649,6 +3601,10 @@ export const errorHandlers = {
     "401": http.get("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["getDepartmentTree"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["getDepartmentTree"]["403"], { status: 403 })),
   },
+  "getDictionaryType": {
+    "403": http.get("*/api/v1/tenant/dictionaries/types/:type_id", () => HttpResponse.json(responseExamples["getDictionaryType"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/dictionaries/types/:type_id", () => HttpResponse.json(responseExamples["getDictionaryType"]["404"], { status: 404 })),
+  },
   "getEmployee": {
     "401": http.get("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["getEmployee"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["getEmployee"]["403"], { status: 403 })),
@@ -2658,6 +3614,10 @@ export const errorHandlers = {
     "401": http.get("*/api/v1/tenant/users/exports/:export_id", () => HttpResponse.json(responseExamples["getEmployeeExport"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/users/exports/:export_id", () => HttpResponse.json(responseExamples["getEmployeeExport"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/tenant/users/exports/:export_id", () => HttpResponse.json(responseExamples["getEmployeeExport"]["404"], { status: 404 })),
+  },
+  "getMyProfile": {
+    "401": http.get("*/api/v1/profile/me", () => HttpResponse.json(responseExamples["getMyProfile"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/profile/me", () => HttpResponse.json(responseExamples["getMyProfile"]["403"], { status: 403 })),
   },
   "getPlan": {
     "401": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["401"], { status: 401 })),
@@ -2679,6 +3639,9 @@ export const errorHandlers = {
     "403": http.get("*/api/v1/platform/tenants/:tenant_id/provisioning", () => HttpResponse.json(responseExamples["getTenantProvisioning"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/platform/tenants/:tenant_id/provisioning", () => HttpResponse.json(responseExamples["getTenantProvisioning"]["404"], { status: 404 })),
   },
+  "listDictionaryTypes": {
+    "403": http.get("*/api/v1/tenant/dictionaries/types", () => HttpResponse.json(responseExamples["listDictionaryTypes"]["403"], { status: 403 })),
+  },
   "listEmployeeFilterOptions": {
     "401": http.get("*/api/v1/tenant/users/filter-options", () => HttpResponse.json(responseExamples["listEmployeeFilterOptions"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/users/filter-options", () => HttpResponse.json(responseExamples["listEmployeeFilterOptions"]["403"], { status: 403 })),
@@ -2691,6 +3654,10 @@ export const errorHandlers = {
   "listFieldCatalog": {
     "401": http.get("*/api/v1/tenant/roles/field-catalog", () => HttpResponse.json(responseExamples["listFieldCatalog"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/roles/field-catalog", () => HttpResponse.json(responseExamples["listFieldCatalog"]["403"], { status: 403 })),
+  },
+  "listMySessions": {
+    "401": http.get("*/api/v1/profile/sessions", () => HttpResponse.json(responseExamples["listMySessions"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/profile/sessions", () => HttpResponse.json(responseExamples["listMySessions"]["403"], { status: 403 })),
   },
   "listMyTenants": {
     "401": http.get("*/api/v1/session/tenants", () => HttpResponse.json(responseExamples["listMyTenants"]["401"], { status: 401 })),
@@ -2753,6 +3720,12 @@ export const errorHandlers = {
       "auth_session_revoked": http.post("*/api/v1/session/refresh", () => HttpResponse.json(namedResponseExamples["refreshSession"]["401"]["auth_session_revoked"], { status: 401 })),
     },
   },
+  "reorderDictionaryItems": {
+    "403": http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["403"], { status: 403 })),
+    "404": http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["404"], { status: 404 })),
+    "409": http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["409"], { status: 409 })),
+    "422": http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["422"], { status: 422 })),
+  },
   "resetPlatformAdminPassword": {
     "401": http.post("*/api/v1/platform/admins/:account_id/reset-password", () => HttpResponse.json(responseExamples["resetPlatformAdminPassword"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/platform/admins/:account_id/reset-password", () => HttpResponse.json(responseExamples["resetPlatformAdminPassword"]["403"], { status: 403 })),
@@ -2763,6 +3736,16 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["409"], { status: 409 })),
+  },
+  "revokeMyOtherSessions": {
+    "401": http.post("*/api/v1/profile/sessions/revoke-others", () => HttpResponse.json(responseExamples["revokeMyOtherSessions"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/profile/sessions/revoke-others", () => HttpResponse.json(responseExamples["revokeMyOtherSessions"]["403"], { status: 403 })),
+  },
+  "revokeMySession": {
+    "401": http.post("*/api/v1/profile/sessions/:session_id/revoke", () => HttpResponse.json(responseExamples["revokeMySession"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/profile/sessions/:session_id/revoke", () => HttpResponse.json(responseExamples["revokeMySession"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/profile/sessions/:session_id/revoke", () => HttpResponse.json(responseExamples["revokeMySession"]["404"], { status: 404 })),
+    "422": http.post("*/api/v1/profile/sessions/:session_id/revoke", () => HttpResponse.json(responseExamples["revokeMySession"]["422"], { status: 422 })),
   },
   "transferEmployee": {
     "401": http.post("*/api/v1/tenant/users/employees/:employee_id/transfer", () => HttpResponse.json(responseExamples["transferEmployee"]["401"], { status: 401 })),
@@ -2778,12 +3761,35 @@ export const errorHandlers = {
     "409": http.put("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["updateDepartment"]["409"], { status: 409 })),
     "422": http.put("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["updateDepartment"]["422"], { status: 422 })),
   },
+  "updateDictionaryItem": {
+    "403": http.put("*/api/v1/tenant/dictionaries/items/:item_id", () => HttpResponse.json(responseExamples["updateDictionaryItem"]["403"], { status: 403 })),
+    "404": http.put("*/api/v1/tenant/dictionaries/items/:item_id", () => HttpResponse.json(responseExamples["updateDictionaryItem"]["404"], { status: 404 })),
+    "409": http.put("*/api/v1/tenant/dictionaries/items/:item_id", () => HttpResponse.json(responseExamples["updateDictionaryItem"]["409"], { status: 409 })),
+    "422": http.put("*/api/v1/tenant/dictionaries/items/:item_id", () => HttpResponse.json(responseExamples["updateDictionaryItem"]["422"], { status: 422 })),
+  },
+  "updateDictionaryType": {
+    "403": http.put("*/api/v1/tenant/dictionaries/types/:type_id", () => HttpResponse.json(responseExamples["updateDictionaryType"]["403"], { status: 403 })),
+    "404": http.put("*/api/v1/tenant/dictionaries/types/:type_id", () => HttpResponse.json(responseExamples["updateDictionaryType"]["404"], { status: 404 })),
+    "409": http.put("*/api/v1/tenant/dictionaries/types/:type_id", () => HttpResponse.json(responseExamples["updateDictionaryType"]["409"], { status: 409 })),
+    "422": http.put("*/api/v1/tenant/dictionaries/types/:type_id", () => HttpResponse.json(responseExamples["updateDictionaryType"]["422"], { status: 422 })),
+  },
+  "updateDictionaryTypeStatus": {
+    "403": http.post("*/api/v1/tenant/dictionaries/types/:type_id/status", () => HttpResponse.json(responseExamples["updateDictionaryTypeStatus"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/dictionaries/types/:type_id/status", () => HttpResponse.json(responseExamples["updateDictionaryTypeStatus"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/dictionaries/types/:type_id/status", () => HttpResponse.json(responseExamples["updateDictionaryTypeStatus"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/tenant/dictionaries/types/:type_id/status", () => HttpResponse.json(responseExamples["updateDictionaryTypeStatus"]["422"], { status: 422 })),
+  },
   "updateEmployee": {
     "401": http.put("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["updateEmployee"]["401"], { status: 401 })),
     "403": http.put("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["updateEmployee"]["403"], { status: 403 })),
     "404": http.put("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["updateEmployee"]["404"], { status: 404 })),
     "409": http.put("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["updateEmployee"]["409"], { status: 409 })),
     "422": http.put("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["updateEmployee"]["422"], { status: 422 })),
+  },
+  "updateMyProfile": {
+    "401": http.put("*/api/v1/profile/me", () => HttpResponse.json(responseExamples["updateMyProfile"]["401"], { status: 401 })),
+    "403": http.put("*/api/v1/profile/me", () => HttpResponse.json(responseExamples["updateMyProfile"]["403"], { status: 403 })),
+    "422": http.put("*/api/v1/profile/me", () => HttpResponse.json(responseExamples["updateMyProfile"]["422"], { status: 422 })),
   },
   "updatePlan": {
     "401": http.put("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["updatePlan"]["401"], { status: 401 })),
@@ -2804,6 +3810,10 @@ export const errorHandlers = {
     "409": http.put("*/api/v1/platform/admins/:account_id/status", () => HttpResponse.json(responseExamples["updatePlatformAdminStatus"]["409"], { status: 409 })),
     "422": http.put("*/api/v1/platform/admins/:account_id/status", () => HttpResponse.json(responseExamples["updatePlatformAdminStatus"]["422"], { status: 422 })),
   },
+  "updatePlatformSettings": {
+    "409": http.put("*/api/v1/platform/settings", () => HttpResponse.json(responseExamples["updatePlatformSettings"]["409"], { status: 409 })),
+    "422": http.put("*/api/v1/platform/settings", () => HttpResponse.json(responseExamples["updatePlatformSettings"]["422"], { status: 422 })),
+  },
   "updateRole": {
     "401": http.put("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["updateRole"]["401"], { status: 401 })),
     "403": http.put("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["updateRole"]["403"], { status: 403 })),
@@ -2823,15 +3833,27 @@ export const errorHandlers = {
     "404": http.put("*/api/v1/platform/tenants/:tenant_id/plan", () => HttpResponse.json(responseExamples["updateTenantPlan"]["404"], { status: 404 })),
     "422": http.put("*/api/v1/platform/tenants/:tenant_id/plan", () => HttpResponse.json(responseExamples["updateTenantPlan"]["422"], { status: 422 })),
   },
+  "updateTenantSettings": {
+    "409": http.put("*/api/v1/tenant/settings", () => HttpResponse.json(responseExamples["updateTenantSettings"]["409"], { status: 409 })),
+    "422": http.put("*/api/v1/tenant/settings", () => HttpResponse.json(responseExamples["updateTenantSettings"]["422"], { status: 422 })),
+  },
 } as const
 
 export const handlers = [
+  http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees/:employee_id/transfer/preview", () => HttpResponse.json(responseExamples["previewEmployeeTransfer"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/dictionaries/types/:type_id/items", () => HttpResponse.json(responseExamples["createDictionaryItem"]["201"], { status: 201 })),
+  http.post("*/api/v1/tenant/dictionaries/types/:type_id/status", () => HttpResponse.json(responseExamples["updateDictionaryTypeStatus"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/org/departments/:department_id/move", () => HttpResponse.json(responseExamples["moveDepartment"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees/:employee_id/disable", () => HttpResponse.json(responseExamples["disableEmployee"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees/:employee_id/enable", () => HttpResponse.json(responseExamples["enableEmployee"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees/:employee_id/transfer", () => HttpResponse.json(responseExamples["transferEmployee"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/users/exports/:export_id/file", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadEmployeeExport"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),
+  http.delete("*/api/v1/tenant/dictionaries/items/:item_id", () => new HttpResponse(null, { status: 204 })),
+  http.put("*/api/v1/tenant/dictionaries/items/:item_id", () => HttpResponse.json(responseExamples["updateDictionaryItem"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/dictionaries/types/:type_id", () => new HttpResponse(null, { status: 204 })),
+  http.get("*/api/v1/tenant/dictionaries/types/:type_id", () => HttpResponse.json(responseExamples["getDictionaryType"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/dictionaries/types/:type_id", () => HttpResponse.json(responseExamples["updateDictionaryType"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/org/departments/:department_id", () => new HttpResponse(null, { status: 204 })),
   http.put("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["updateDepartment"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/roles/assignments/:assignment_id", () => new HttpResponse(null, { status: 204 })),
@@ -2840,6 +3862,9 @@ export const handlers = [
   http.get("*/api/v1/tenant/users/exports/:export_id", () => HttpResponse.json(responseExamples["getEmployeeExport"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants/admin-candidates", () => HttpResponse.json(responseExamples["listTenantAdminCandidates"]["200"], { status: 200 })),
+  http.post("*/api/v1/profile/sessions/revoke-others", () => HttpResponse.json(responseExamples["revokeMyOtherSessions"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/dictionaries/types", () => HttpResponse.json(responseExamples["listDictionaryTypes"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/dictionaries/types", () => HttpResponse.json(responseExamples["createDictionaryType"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["getDepartmentTree"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["createDepartment"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/roles/assignments", () => HttpResponse.json(responseExamples["createRoleAssignment"]["201"], { status: 201 })),
@@ -2860,6 +3885,7 @@ export const handlers = [
   http.put("*/api/v1/platform/tenants/:tenant_id/expiry", () => HttpResponse.json(responseExamples["updateTenantExpiry"]["200"], { status: 200 })),
   http.put("*/api/v1/platform/tenants/:tenant_id/plan", () => HttpResponse.json(responseExamples["updateTenantPlan"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants/:tenant_id/provisioning", () => HttpResponse.json(responseExamples["getTenantProvisioning"]["200"], { status: 200 })),
+  http.post("*/api/v1/profile/sessions/:session_id/revoke", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["200"], { status: 200 })),
   http.put("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["updatePlan"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants/:tenant_id", () => HttpResponse.json(responseExamples["getTenant"]["200"], { status: 200 })),
@@ -2869,8 +3895,13 @@ export const handlers = [
   http.get("*/api/v1/platform/admins", () => HttpResponse.json(responseExamples["listPlatformAdmins"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["listPlans"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["201"], { status: 201 })),
+  http.get("*/api/v1/platform/settings", () => HttpResponse.json(responseExamples["getPlatformSettings"]["200"], { status: 200 })),
+  http.put("*/api/v1/platform/settings", () => HttpResponse.json(responseExamples["updatePlatformSettings"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants", () => HttpResponse.json(responseExamples["listTenants"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/tenants", () => HttpResponse.json(responseExamples["createTenant"]["202"], { status: 202 })),
+  http.get("*/api/v1/profile/me", () => HttpResponse.json(responseExamples["getMyProfile"]["200"], { status: 200 })),
+  http.put("*/api/v1/profile/me", () => HttpResponse.json(responseExamples["updateMyProfile"]["200"], { status: 200 })),
+  http.get("*/api/v1/profile/sessions", () => HttpResponse.json(responseExamples["listMySessions"]["200"], { status: 200 })),
   http.post("*/api/v1/session/login", () => HttpResponse.json(responseExamples["login"]["200"], { status: 200 })),
   http.post("*/api/v1/session/logout", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/v1/session/me", () => HttpResponse.json(responseExamples["getCurrentSession"]["200"], { status: 200 })),
@@ -2881,5 +3912,7 @@ export const handlers = [
   http.get("*/api/v1/session/tenants", () => HttpResponse.json(responseExamples["listMyTenants"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/roles", () => HttpResponse.json(responseExamples["listRoles"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/roles", () => HttpResponse.json(responseExamples["createRole"]["201"], { status: 201 })),
+  http.get("*/api/v1/tenant/settings", () => HttpResponse.json(responseExamples["getTenantSettings"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/settings", () => HttpResponse.json(responseExamples["updateTenantSettings"]["200"], { status: 200 })),
   http.get("*/api/v1/health", () => HttpResponse.json(responseExamples["getHealth"]["200"], { status: 200 })),
 ]

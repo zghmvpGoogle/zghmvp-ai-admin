@@ -40,6 +40,7 @@ from app.db.platform.audit import (
 )
 from app.db.platform.session import create_platform_session_factory
 from app.db.platform.tenants import Tenant, TenantLifecycleStatus, TenantMigrationStatus
+from app.tenancy.builtin_dictionaries import sync_builtin_dictionaries
 from app.tenancy.database import (
     SafeTenancyError,
     TenantDatabaseIdentityMismatchError,
@@ -357,12 +358,14 @@ async def _sync_permission_catalog_after_migration(
         # 进入租户库读写与关闭阶段：任何租户库局部故障（含 57P01/OperationalError）均封装隔离，不误判为平台库宕机
         sync_exc_captured: BaseException | None = None
         try:
+            sync_now = datetime.now(UTC)
             await sync_permission_catalog(
                 tenant_session,
-                now=datetime.now(UTC),
+                now=sync_now,
                 publisher=publisher,
                 tenant_id=tenant_id,
             )
+            await sync_builtin_dictionaries(tenant_session, now=sync_now)
             await tenant_session.commit()
         except Exception as exc:
             sync_exc_captured = exc

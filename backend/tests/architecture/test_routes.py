@@ -29,6 +29,11 @@ PUBLIC_OR_LIMITED_OPERATIONS = frozenset(
         "changePassword",
         "enterPlatform",
         "logout",
+        "getMyProfile",
+        "updateMyProfile",
+        "listMySessions",
+        "revokeMySession",
+        "revokeMyOtherSessions",
     }
 )
 

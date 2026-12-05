@@ -132,7 +132,13 @@ export const GetCurrentSession200Response = zod.object({
   "title": zod.string().describe('菜单中文标题'),
   "path": zod.string().describe('前端路由路径')
 })).describe('当前会话可见菜单列表'),
-  "permissions": zod.array(zod.string()).describe('当前会话权限码列表')
+  "permissions": zod.array(zod.string()).describe('当前会话权限码列表'),
+  "display": zod.union([zod.object({
+  "watermark": zod.object({
+  "enabled": zod.boolean().describe('当前工作区是否开启页面水印'),
+  "text": zod.string().describe('服务端按水印模板与当前用户资料渲染后的文本（前端追加当前时间）')
+}).describe('当前工作区页面水印展示配置')
+}),zod.null()]).optional().describe('当前工作区页面显示配置（含页面水印；待选租户会话为 null）')
 })
 
 export const GetCurrentSession401Response = zod.object({

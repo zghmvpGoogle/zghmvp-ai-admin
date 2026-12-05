@@ -740,7 +740,8 @@
                   "tenant": null,
                   "employee": null,
                   "menus": [],
-                  "permissions": []
+                  "permissions": [],
+                  "display": null
                 }
               }
             }
@@ -1516,6 +1517,32 @@
                 },
                 "example": [
                   {
+                    "module": "dictionaries",
+                    "module_title": "数据字典",
+                    "permissions": [
+                      {
+                        "code": "dictionary:item:update",
+                        "title": "维护字典项"
+                      },
+                      {
+                        "code": "dictionary:type:create",
+                        "title": "新建字典类型"
+                      },
+                      {
+                        "code": "dictionary:type:delete",
+                        "title": "删除字典类型"
+                      },
+                      {
+                        "code": "dictionary:type:read",
+                        "title": "查看数据字典"
+                      },
+                      {
+                        "code": "dictionary:type:update",
+                        "title": "编辑 / 停用启用字典类型"
+                      }
+                    ]
+                  },
+                  {
                     "module": "org",
                     "module_title": "部门管理",
                     "permissions": [
@@ -1560,6 +1587,20 @@
                       {
                         "code": "role:role:update",
                         "title": "编辑角色"
+                      }
+                    ]
+                  },
+                  {
+                    "module": "settings",
+                    "module_title": "系统参数",
+                    "permissions": [
+                      {
+                        "code": "setting:config:read",
+                        "title": "查看租户系统参数"
+                      },
+                      {
+                        "code": "setting:config:update",
+                        "title": "修改租户系统参数"
                       }
                     ]
                   },
@@ -7219,10 +7260,2386 @@
         "x-route-category": "tenant",
         "x-permission": "role:role:delete"
       }
+    },
+    "/api/v1/platform/settings": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "获取平台系统参数",
+        "operationId": "getPlatformSettings",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformSettingsResponse"
+                },
+                "example": {
+                  "config_version": 2,
+                  "categories": [
+                    {
+                      "key": "session",
+                      "title": "会话",
+                      "order": 20
+                    },
+                    {
+                      "key": "monitoring",
+                      "title": "错误监控",
+                      "order": 70
+                    }
+                  ],
+                  "items": [
+                    {
+                      "key": "session.idle_timeout_seconds",
+                      "title": "会话空闲超时",
+                      "description": "服务端会话无刷新活动后的空闲失效时间（秒，租户覆盖仅可调短不可调长）",
+                      "category": "session",
+                      "value_type": "int",
+                      "unit": "seconds",
+                      "minimum": 900,
+                      "maximum": 86400,
+                      "pattern_hint": null,
+                      "effect": "immediate",
+                      "allow_tenant_override": true,
+                      "stricter_direction": "lower",
+                      "default_value": 28800,
+                      "value": 28800,
+                      "secret": null,
+                      "is_default": true,
+                      "updated_at": null,
+                      "updated_by": null
+                    },
+                    {
+                      "key": "monitoring.server_dsn",
+                      "title": "后端错误监控上报地址",
+                      "description": "后端错误监控服务（Sentry / GlitchTip）DSN 地址，加密存储且接口仅显示末四位",
+                      "category": "monitoring",
+                      "value_type": "secret",
+                      "unit": null,
+                      "minimum": 12,
+                      "maximum": 512,
+                      "pattern_hint": "须符合 http(s)://<密钥>@<主机>/<项目编号> 格式",
+                      "effect": "immediate",
+                      "allow_tenant_override": false,
+                      "stricter_direction": "none",
+                      "default_value": null,
+                      "value": null,
+                      "secret": {
+                        "configured": true,
+                        "last4": "/123"
+                      },
+                      "is_default": false,
+                      "updated_at": "2026-12-05T10:00:00Z",
+                      "updated_by": "平台管理员"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "platform",
+        "x-permission": "platform:setting:read"
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "批量保存平台系统参数",
+        "operationId": "updatePlatformSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePlatformSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformSettingsResponse"
+                },
+                "example": {
+                  "config_version": 2,
+                  "categories": [
+                    {
+                      "key": "session",
+                      "title": "会话",
+                      "order": 20
+                    },
+                    {
+                      "key": "monitoring",
+                      "title": "错误监控",
+                      "order": 70
+                    }
+                  ],
+                  "items": [
+                    {
+                      "key": "session.idle_timeout_seconds",
+                      "title": "会话空闲超时",
+                      "description": "服务端会话无刷新活动后的空闲失效时间（秒，租户覆盖仅可调短不可调长）",
+                      "category": "session",
+                      "value_type": "int",
+                      "unit": "seconds",
+                      "minimum": 900,
+                      "maximum": 86400,
+                      "pattern_hint": null,
+                      "effect": "immediate",
+                      "allow_tenant_override": true,
+                      "stricter_direction": "lower",
+                      "default_value": 28800,
+                      "value": 28800,
+                      "secret": null,
+                      "is_default": true,
+                      "updated_at": null,
+                      "updated_by": null
+                    },
+                    {
+                      "key": "monitoring.server_dsn",
+                      "title": "后端错误监控上报地址",
+                      "description": "后端错误监控服务（Sentry / GlitchTip）DSN 地址，加密存储且接口仅显示末四位",
+                      "category": "monitoring",
+                      "value_type": "secret",
+                      "unit": null,
+                      "minimum": 12,
+                      "maximum": 512,
+                      "pattern_hint": "须符合 http(s)://<密钥>@<主机>/<项目编号> 格式",
+                      "effect": "immediate",
+                      "allow_tenant_override": false,
+                      "stricter_direction": "none",
+                      "default_value": null,
+                      "value": null,
+                      "secret": {
+                        "configured": true,
+                        "last4": "/123"
+                      },
+                      "is_default": false,
+                      "updated_at": "2026-12-05T10:00:00Z",
+                      "updated_by": "平台管理员"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "参数已被他人修改，请刷新后重试",
+                  "detail": {
+                    "current_version": 3
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "仅可调严：不得大于平台值 28800秒",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "changes",
+                          0,
+                          "value"
+                        ],
+                        "code": "config_not_stricter",
+                        "message": "仅可调严：不得大于平台值 28800秒"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "platform",
+        "x-permission": "platform:setting:update"
+      }
+    },
+    "/api/v1/tenant/settings": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "获取租户系统参数",
+        "operationId": "getTenantSettings",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantSettingsResponse"
+                },
+                "example": {
+                  "config_version": 2,
+                  "categories": [
+                    {
+                      "key": "session",
+                      "title": "会话",
+                      "order": 20
+                    }
+                  ],
+                  "items": [
+                    {
+                      "key": "session.idle_timeout_seconds",
+                      "title": "会话空闲超时",
+                      "description": "服务端会话无刷新活动后的空闲失效时间（秒，租户覆盖仅可调短不可调长）",
+                      "category": "session",
+                      "value_type": "int",
+                      "unit": "seconds",
+                      "minimum": 900,
+                      "maximum": 86400,
+                      "pattern_hint": null,
+                      "effect": "immediate",
+                      "allow_tenant_override": true,
+                      "stricter_direction": "lower",
+                      "default_value": 28800,
+                      "platform_value": 28800,
+                      "override_value": 7200,
+                      "effective_value": 7200,
+                      "override_effective": true,
+                      "allowed_range": {
+                        "minimum": 900,
+                        "maximum": 28800
+                      },
+                      "locked": false,
+                      "updated_at": "2026-12-05T10:00:00Z",
+                      "updated_by": "租户管理员"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "setting:config:read"
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "批量保存租户系统参数",
+        "operationId": "updateTenantSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTenantSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantSettingsResponse"
+                },
+                "example": {
+                  "config_version": 2,
+                  "categories": [
+                    {
+                      "key": "session",
+                      "title": "会话",
+                      "order": 20
+                    }
+                  ],
+                  "items": [
+                    {
+                      "key": "session.idle_timeout_seconds",
+                      "title": "会话空闲超时",
+                      "description": "服务端会话无刷新活动后的空闲失效时间（秒，租户覆盖仅可调短不可调长）",
+                      "category": "session",
+                      "value_type": "int",
+                      "unit": "seconds",
+                      "minimum": 900,
+                      "maximum": 86400,
+                      "pattern_hint": null,
+                      "effect": "immediate",
+                      "allow_tenant_override": true,
+                      "stricter_direction": "lower",
+                      "default_value": 28800,
+                      "platform_value": 28800,
+                      "override_value": 7200,
+                      "effective_value": 7200,
+                      "override_effective": true,
+                      "allowed_range": {
+                        "minimum": 900,
+                        "maximum": 28800
+                      },
+                      "locked": false,
+                      "updated_at": "2026-12-05T10:00:00Z",
+                      "updated_by": "租户管理员"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "参数已被他人修改，请刷新后重试",
+                  "detail": {
+                    "current_version": 3
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "仅可调严：不得大于平台值 28800秒",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "changes",
+                          0,
+                          "value"
+                        ],
+                        "code": "config_not_stricter",
+                        "message": "仅可调严：不得大于平台值 28800秒"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "setting:config:update"
+      }
+    },
+    "/api/v1/profile/me": {
+      "get": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "获取个人中心资料",
+        "operationId": "getMyProfile",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyProfileResponse"
+                },
+                "example": {
+                  "account": {
+                    "account_id": "11111111-1111-4111-8111-111111111111",
+                    "username": "zhangsan",
+                    "display_name": "张三",
+                    "email": "zhangsan@example.com",
+                    "last_login_at": "2026-04-12T08:00:00Z",
+                    "password_changed_at": "2026-04-12T08:00:00Z",
+                    "created_at": "2026-04-12T08:00:00Z",
+                    "is_platform_admin": false
+                  },
+                  "workspace": {
+                    "session_type": "tenant",
+                    "tenant": {
+                      "code": "demo_corp",
+                      "name": "示例科技"
+                    }
+                  },
+                  "employee": {
+                    "employee_no": "E0001",
+                    "display_name": "张三",
+                    "primary_department": {
+                      "department_id": "22222222-2222-4222-8222-222222222222",
+                      "name": "华东销售部"
+                    },
+                    "part_time_departments": [],
+                    "position": "高级数据分析师",
+                    "phone": "13800138000",
+                    "role_assignments": [
+                      {
+                        "role_id": "33333333-3333-4333-8333-333333333333",
+                        "role_name": "部门主管",
+                        "department_id": "22222222-2222-4222-8222-222222222222",
+                        "department_name": "华东销售部"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "登录凭据缺失或已失效，请重新登录",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PASSWORD_CHANGE_REQUIRED",
+                  "message": "请先修改初始密码后再继续操作",
+                  "detail": null
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "limited"
+      },
+      "put": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "更新个人姓名与邮箱",
+        "operationId": "updateMyProfile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMyProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyProfileResponse"
+                },
+                "example": {
+                  "account": {
+                    "account_id": "11111111-1111-4111-8111-111111111111",
+                    "username": "zhangsan",
+                    "display_name": "张三",
+                    "email": "zhangsan@example.com",
+                    "last_login_at": "2026-04-12T08:00:00Z",
+                    "password_changed_at": "2026-04-12T08:00:00Z",
+                    "created_at": "2026-04-12T08:00:00Z",
+                    "is_platform_admin": false
+                  },
+                  "workspace": {
+                    "session_type": "tenant",
+                    "tenant": {
+                      "code": "demo_corp",
+                      "name": "示例科技"
+                    }
+                  },
+                  "employee": {
+                    "employee_no": "E0001",
+                    "display_name": "张三",
+                    "primary_department": {
+                      "department_id": "22222222-2222-4222-8222-222222222222",
+                      "name": "华东销售部"
+                    },
+                    "part_time_departments": [],
+                    "position": "高级数据分析师",
+                    "phone": "13800138000",
+                    "role_assignments": [
+                      {
+                        "role_id": "33333333-3333-4333-8333-333333333333",
+                        "role_name": "部门主管",
+                        "department_id": "22222222-2222-4222-8222-222222222222",
+                        "department_name": "华东销售部"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "登录凭据缺失或已失效，请重新登录",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PASSWORD_CHANGE_REQUIRED",
+                  "message": "请先修改初始密码后再继续操作",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "修改邮箱时必须输入当前密码",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "current_password"
+                        ],
+                        "code": "current_password_required",
+                        "message": "修改邮箱时必须输入当前密码"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "limited"
+      }
+    },
+    "/api/v1/profile/sessions": {
+      "get": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "分页查看本人活跃登录会话",
+        "operationId": "listMySessions",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码（从 1 开始）",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码（从 1 开始）"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "每页条数（超出上限时由服务端截断）",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数（超出上限时由服务端截断）"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MySessionListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "session_id": "44444444-4444-4444-8444-444444444444",
+                      "session_type": "tenant",
+                      "tenant_name": "示例科技",
+                      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+                      "client_ip": "127.0.0.1",
+                      "created_at": "2026-04-12T08:00:00Z",
+                      "last_refreshed_at": "2026-04-12T08:00:00Z",
+                      "idle_expires_at": "2026-04-12T16:00:00Z",
+                      "is_current": true
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "登录凭据缺失或已失效，请重新登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PASSWORD_CHANGE_REQUIRED",
+                  "message": "请先修改初始密码后再继续操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "x-route-category": "limited"
+      }
+    },
+    "/api/v1/profile/sessions/{session_id}/revoke": {
+      "post": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "下线本人指定登录会话",
+        "operationId": "revokeMySession",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "待下线的服务端会话编号",
+              "title": "Session Id"
+            },
+            "description": "待下线的服务端会话编号"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "指定会话已下线"
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "登录凭据缺失或已失效，请重新登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PASSWORD_CHANGE_REQUIRED",
+                  "message": "请先修改初始密码后再继续操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "指定的登录会话不存在或已失效",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "当前会话请使用退出登录",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "path",
+                          "session_id"
+                        ],
+                        "code": "current_session",
+                        "message": "当前会话请使用退出登录"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "limited"
+      }
+    },
+    "/api/v1/profile/sessions/revoke-others": {
+      "post": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "下线本人除当前外全部其他登录会话",
+        "operationId": "revokeMyOtherSessions",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeOtherSessionsResponse"
+                },
+                "example": {
+                  "revoked_count": 2
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "登录凭据缺失或已失效，请重新登录",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PASSWORD_CHANGE_REQUIRED",
+                  "message": "请先修改初始密码后再继续操作",
+                  "detail": null
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "limited"
+      }
+    },
+    "/api/v1/tenant/dictionaries/types": {
+      "get": {
+        "tags": [
+          "dictionaries"
+        ],
+        "summary": "分页查询数据字典类型列表",
+        "operationId": "listDictionaryTypes",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码（从 1 开始）",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码（从 1 开始）"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "每页条数",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "sort_order",
+                "-sort_order",
+                "code",
+                "-code",
+                "name",
+                "-name",
+                "updated_at",
+                "-updated_at"
+              ],
+              "type": "string",
+              "description": "排序字段",
+              "default": "sort_order",
+              "title": "Sort"
+            },
+            "description": "排序字段"
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按编码或名称模糊搜索",
+              "title": "Keyword"
+            },
+            "description": "按编码或名称模糊搜索"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/DictionaryStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按状态筛选",
+              "title": "Status"
+            },
+            "description": "按状态筛选"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictionaryTypeListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "type_id": "11111111-1111-4111-8111-111111111111",
+                      "code": "member_status",
+                      "name": "成员状态",
+                      "description": "租户成员在工作区内的启用与停用状态",
+                      "status": "enabled",
+                      "builtin": true,
+                      "sort_order": 1,
+                      "item_count": 2,
+                      "updated_at": "2026-04-12T08:00:00Z",
+                      "version": 1
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号缺少访问该资源所需的权限",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "dictionary:type:read"
+      },
+      "post": {
+        "tags": [
+          "dictionaries"
+        ],
+        "summary": "新建数据字典类型",
+        "operationId": "createDictionaryType",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDictionaryTypeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictionaryTypeDetailResponse"
+                },
+                "example": {
+                  "type_id": "11111111-1111-4111-8111-111111111111",
+                  "code": "member_status",
+                  "name": "成员状态",
+                  "description": "租户成员在工作区内的启用与停用状态",
+                  "status": "enabled",
+                  "builtin": true,
+                  "sort_order": 1,
+                  "item_count": 1,
+                  "updated_at": "2026-04-12T08:00:00Z",
+                  "version": 1,
+                  "items": [
+                    {
+                      "item_id": "22222222-2222-4222-8222-222222222222",
+                      "value": "active",
+                      "label": "正常",
+                      "color": "success",
+                      "status": "enabled",
+                      "remark": null,
+                      "builtin": true,
+                      "sort_order": 1,
+                      "version": 1
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号缺少访问该资源所需的权限",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "字典类型编码或名称已存在",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "code"
+                        ],
+                        "code": "code_taken",
+                        "message": "字典类型编码「order_status」已存在"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "dictionary:type:create"
+      }
+    },
+    "/api/v1/tenant/dictionaries/types/{type_id}": {
+      "get": {
+        "tags": [
+          "dictionaries"
+        ],
+        "summary": "获取数据字典类型详情及全部字典项",
+        "operationId": "getDictionaryType",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "字典类型编号",
+              "title": "Type Id"
+            },
+            "description": "字典类型编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictionaryTypeDetailResponse"
+                },
+                "example": {
+                  "type_id": "11111111-1111-4111-8111-111111111111",
+                  "code": "member_status",
+                  "name": "成员状态",
+                  "description": "租户成员在工作区内的启用与停用状态",
+                  "status": "enabled",
+                  "builtin": true,
+                  "sort_order": 1,
+                  "item_count": 1,
+                  "updated_at": "2026-04-12T08:00:00Z",
+                  "version": 1,
+                  "items": [
+                    {
+                      "item_id": "22222222-2222-4222-8222-222222222222",
+                      "value": "active",
+                      "label": "正常",
+                      "color": "success",
+                      "status": "enabled",
+                      "remark": null,
+                      "builtin": true,
+                      "sort_order": 1,
+                      "version": 1
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号缺少访问该资源所需的权限",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "指定的字典对象不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "dictionary:type:read"
+      },
+      "put": {
+        "tags": [
+          "dictionaries"
+        ],
+        "summary": "编辑数据字典类型",
+        "operationId": "updateDictionaryType",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "字典类型编号",
+              "title": "Type Id"
+            },
+            "description": "字典类型编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDictionaryTypeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictionaryTypeDetailResponse"
+                },
+                "example": {
+                  "type_id": "11111111-1111-4111-8111-111111111111",
+                  "code": "member_status",
+                  "name": "成员状态",
+                  "description": "租户成员在工作区内的启用与停用状态",
+                  "status": "enabled",
+                  "builtin": true,
+                  "sort_order": 1,
+                  "item_count": 1,
+                  "updated_at": "2026-04-12T08:00:00Z",
+                  "version": 1,
+                  "items": [
+                    {
+                      "item_id": "22222222-2222-4222-8222-222222222222",
+                      "value": "active",
+                      "label": "正常",
+                      "color": "success",
+                      "status": "enabled",
+                      "remark": null,
+                      "builtin": true,
+                      "sort_order": 1,
+                      "version": 1
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号缺少访问该资源所需的权限",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "指定的字典对象不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "字典类型已被他人修改，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "内置字典类型不允许修改或删除",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "path"
+                        ],
+                        "code": "builtin_readonly",
+                        "message": "内置字典类型不允许修改或删除"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "dictionary:type:update"
+      },
+      "delete": {
+        "tags": [
+          "dictionaries"
+        ],
+        "summary": "删除数据字典类型",
+        "operationId": "deleteDictionaryType",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "字典类型编号",
+              "title": "Type Id"
+            },
+            "description": "字典类型编号"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "字典类型已删除"
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号缺少访问该资源所需的权限",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "指定的字典对象不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_IN_USE",
+                  "message": "该字典类型下仍有 2 个字典项，请先清空后再删除",
+                  "detail": {
+                    "references": {
+                      "items": 2
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "内置字典类型不允许修改或删除",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "path"
+                        ],
+                        "code": "builtin_readonly",
+                        "message": "内置字典类型不允许修改或删除"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "dictionary:type:delete"
+      }
+    },
+    "/api/v1/tenant/dictionaries/types/{type_id}/status": {
+      "post": {
+        "tags": [
+          "dictionaries"
+        ],
+        "summary": "启用或停用数据字典类型",
+        "operationId": "updateDictionaryTypeStatus",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "字典类型编号",
+              "title": "Type Id"
+            },
+            "description": "字典类型编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDictionaryTypeStatusRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictionaryTypeDetailResponse"
+                },
+                "example": {
+                  "type_id": "11111111-1111-4111-8111-111111111111",
+                  "code": "member_status",
+                  "name": "成员状态",
+                  "description": "租户成员在工作区内的启用与停用状态",
+                  "status": "enabled",
+                  "builtin": true,
+                  "sort_order": 1,
+                  "item_count": 1,
+                  "updated_at": "2026-04-12T08:00:00Z",
+                  "version": 1,
+                  "items": [
+                    {
+                      "item_id": "22222222-2222-4222-8222-222222222222",
+                      "value": "active",
+                      "label": "正常",
+                      "color": "success",
+                      "status": "enabled",
+                      "remark": null,
+                      "builtin": true,
+                      "sort_order": 1,
+                      "version": 1
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号缺少访问该资源所需的权限",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "指定的字典对象不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "字典类型已被他人修改，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "内置字典类型不允许修改或删除",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "path"
+                        ],
+                        "code": "builtin_readonly",
+                        "message": "内置字典类型不允许修改或删除"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "dictionary:type:update"
+      }
+    },
+    "/api/v1/tenant/dictionaries/types/{type_id}/items": {
+      "post": {
+        "tags": [
+          "dictionaries"
+        ],
+        "summary": "新增数据字典项",
+        "operationId": "createDictionaryItem",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "所属字典类型编号",
+              "title": "Type Id"
+            },
+            "description": "所属字典类型编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDictionaryItemRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictionaryItemResponse"
+                },
+                "example": {
+                  "item_id": "22222222-2222-4222-8222-222222222222",
+                  "value": "active",
+                  "label": "正常",
+                  "color": "success",
+                  "status": "enabled",
+                  "remark": null,
+                  "builtin": true,
+                  "sort_order": 1,
+                  "version": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号缺少访问该资源所需的权限",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "指定的字典对象不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "字典类型已被他人修改，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "内置字典类型不允许修改或删除",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "path"
+                        ],
+                        "code": "builtin_readonly",
+                        "message": "内置字典类型不允许修改或删除"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "dictionary:item:update"
+      }
+    },
+    "/api/v1/tenant/dictionaries/items/{item_id}": {
+      "put": {
+        "tags": [
+          "dictionaries"
+        ],
+        "summary": "编辑数据字典项",
+        "operationId": "updateDictionaryItem",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "字典项编号",
+              "title": "Item Id"
+            },
+            "description": "字典项编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDictionaryItemRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictionaryItemResponse"
+                },
+                "example": {
+                  "item_id": "22222222-2222-4222-8222-222222222222",
+                  "value": "active",
+                  "label": "正常",
+                  "color": "success",
+                  "status": "enabled",
+                  "remark": null,
+                  "builtin": true,
+                  "sort_order": 1,
+                  "version": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号缺少访问该资源所需的权限",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "指定的字典对象不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "字典类型已被他人修改，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "内置字典类型不允许修改或删除",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "path"
+                        ],
+                        "code": "builtin_readonly",
+                        "message": "内置字典类型不允许修改或删除"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "dictionary:item:update"
+      },
+      "delete": {
+        "tags": [
+          "dictionaries"
+        ],
+        "summary": "删除数据字典项",
+        "operationId": "deleteDictionaryItem",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "字典项编号",
+              "title": "Item Id"
+            },
+            "description": "字典项编号"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "字典项已删除"
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号缺少访问该资源所需的权限",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "指定的字典对象不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "内置字典类型不允许修改或删除",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "path"
+                        ],
+                        "code": "builtin_readonly",
+                        "message": "内置字典类型不允许修改或删除"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "dictionary:item:update"
+      }
+    },
+    "/api/v1/tenant/dictionaries/types/{type_id}/items/order": {
+      "put": {
+        "tags": [
+          "dictionaries"
+        ],
+        "summary": "整体重排数据字典项顺序",
+        "operationId": "reorderDictionaryItems",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "所属字典类型编号",
+              "title": "Type Id"
+            },
+            "description": "所属字典类型编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReorderDictionaryItemsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictionaryTypeDetailResponse"
+                },
+                "example": {
+                  "type_id": "11111111-1111-4111-8111-111111111111",
+                  "code": "member_status",
+                  "name": "成员状态",
+                  "description": "租户成员在工作区内的启用与停用状态",
+                  "status": "enabled",
+                  "builtin": true,
+                  "sort_order": 1,
+                  "item_count": 1,
+                  "updated_at": "2026-04-12T08:00:00Z",
+                  "version": 1,
+                  "items": [
+                    {
+                      "item_id": "22222222-2222-4222-8222-222222222222",
+                      "value": "active",
+                      "label": "正常",
+                      "color": "success",
+                      "status": "enabled",
+                      "remark": null,
+                      "builtin": true,
+                      "sort_order": 1,
+                      "version": 1
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号缺少访问该资源所需的权限",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "指定的字典对象不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "字典类型已被他人修改，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "排序字典项列表必须与该类型当前全部字典项完全一致",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "item_ids"
+                        ],
+                        "code": "item_set_mismatch",
+                        "message": "排序字典项列表必须与该类型当前全部字典项完全一致"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "dictionary:item:update"
+      }
     }
   },
   "components": {
     "schemas": {
+      "AllowedIntRange": {
+        "properties": {
+          "minimum": {
+            "type": "integer",
+            "title": "Minimum",
+            "description": "租户可选数值下限"
+          },
+          "maximum": {
+            "type": "integer",
+            "title": "Maximum",
+            "description": "租户可选数值上限"
+          }
+        },
+        "type": "object",
+        "required": [
+          "minimum",
+          "maximum"
+        ],
+        "title": "AllowedIntRange"
+      },
       "ChangePasswordRequest": {
         "properties": {
           "current_password": {
@@ -7308,6 +9725,79 @@
         ],
         "title": "ChangePasswordResponse"
       },
+      "ConfigCategory": {
+        "type": "string",
+        "enum": [
+          "security",
+          "session",
+          "pagination",
+          "export",
+          "users",
+          "display",
+          "monitoring",
+          "system"
+        ],
+        "title": "ConfigCategory",
+        "description": "系统参数分类枚举（前端按 order 分组渲染白卡）。"
+      },
+      "ConfigChangeAction": {
+        "type": "string",
+        "enum": [
+          "set",
+          "reset",
+          "set_secret",
+          "clear_secret"
+        ],
+        "title": "ConfigChangeAction",
+        "description": "系统参数批量保存的单条操作类型。"
+      },
+      "ConfigEffect": {
+        "type": "string",
+        "enum": [
+          "immediate",
+          "next_pool",
+          "worker_restart"
+        ],
+        "title": "ConfigEffect",
+        "description": "配置修改后的生效方式提示。"
+      },
+      "ConfigUnit": {
+        "type": "string",
+        "enum": [
+          "seconds",
+          "days",
+          "rows",
+          "times",
+          "chars",
+          "entries"
+        ],
+        "title": "ConfigUnit",
+        "description": "前端展示单位枚举。"
+      },
+      "ConfigValue": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "ConfigValueType": {
+        "type": "string",
+        "enum": [
+          "int",
+          "bool",
+          "str",
+          "secret"
+        ],
+        "title": "ConfigValueType",
+        "description": "配置值类型：secret 为加密敏感字符串，取代独立 sensitive 布尔。"
+      },
       "CreateDepartmentRequest": {
         "properties": {
           "parent_id": {
@@ -7356,6 +9846,112 @@
         ],
         "title": "CreateDepartmentRequest",
         "description": "新增子部门请求体。"
+      },
+      "CreateDictionaryItemRequest": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Value",
+            "description": "字典项值（字母或数字开头，创建后不可修改）"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Label",
+            "description": "字典项显示名称（1–64 个字符）"
+          },
+          "color": {
+            "$ref": "#/components/schemas/DictionaryItemColor",
+            "description": "语义标签颜色",
+            "default": "default"
+          },
+          "remark": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remark",
+            "description": "备注说明（最多 200 个字符）"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DictionaryStatus",
+            "description": "初始状态（默认 enabled）",
+            "default": "enabled"
+          },
+          "type_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Type Version",
+            "description": "所属字典类型当前版本号（防并发修改项集合）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "value",
+          "label",
+          "type_version"
+        ],
+        "title": "CreateDictionaryItemRequest"
+      },
+      "CreateDictionaryTypeRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Code",
+            "description": "字典类型编码（小写字母开头，仅含小写字母、数字和下划线）"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "description": "字典类型名称（1–64 个字符）"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "字典类型说明（最多 200 个字符）"
+          },
+          "sort_order": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort Order",
+            "description": "排序号（选填，默认排在最后）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "name"
+        ],
+        "title": "CreateDictionaryTypeRequest"
       },
       "CreateEmployeeExportRequest": {
         "properties": {
@@ -7734,6 +10330,17 @@
             "type": "array",
             "title": "Permissions",
             "description": "当前会话权限码列表"
+          },
+          "display": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionDisplayInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前工作区页面显示配置（含页面水印；待选租户会话为 null）"
           }
         },
         "type": "object",
@@ -7879,6 +10486,299 @@
         ],
         "title": "DepartmentTreeResponse",
         "description": "查询本租户完整部门树响应模型。"
+      },
+      "DictionaryItemColor": {
+        "type": "string",
+        "enum": [
+          "default",
+          "accent",
+          "success",
+          "warning",
+          "danger"
+        ],
+        "title": "DictionaryItemColor",
+        "description": "数据字典项语义标签颜色枚举（与前端 HeroUI Chip 语义色一致）。"
+      },
+      "DictionaryItemResponse": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Item Id",
+            "description": "字典项编号"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value",
+            "description": "字典项值（创建后不可修改）"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "字典项显示名称"
+          },
+          "color": {
+            "$ref": "#/components/schemas/DictionaryItemColor",
+            "description": "语义标签颜色"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DictionaryStatus",
+            "description": "字典项状态：enabled 或 disabled"
+          },
+          "remark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remark",
+            "description": "备注说明"
+          },
+          "builtin": {
+            "type": "boolean",
+            "title": "Builtin",
+            "description": "是否为系统内置字典项（内置对象只读）"
+          },
+          "sort_order": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Sort Order",
+            "description": "排序号（升序展示）"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "字典项版本号（编辑防并发覆盖）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id",
+          "value",
+          "label",
+          "color",
+          "status",
+          "builtin",
+          "sort_order",
+          "version"
+        ],
+        "title": "DictionaryItemResponse"
+      },
+      "DictionaryStatus": {
+        "type": "string",
+        "enum": [
+          "enabled",
+          "disabled"
+        ],
+        "title": "DictionaryStatus",
+        "description": "数据字典类型与字典项状态。"
+      },
+      "DictionaryTypeDetailResponse": {
+        "properties": {
+          "type_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Type Id",
+            "description": "字典类型编号"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "字典类型编码（创建后不可修改）"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "字典类型名称"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "字典类型说明"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DictionaryStatus",
+            "description": "字典类型状态：enabled 或 disabled"
+          },
+          "builtin": {
+            "type": "boolean",
+            "title": "Builtin",
+            "description": "是否为系统内置字典类型（内置对象只读）"
+          },
+          "sort_order": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Sort Order",
+            "description": "排序号"
+          },
+          "item_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Item Count",
+            "description": "该类型下的字典项数量"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "最近更新时间"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "字典类型版本号（编辑与项集合变更防并发覆盖）"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DictionaryItemResponse"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "该类型下按排序号升序排列的全部字典项"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type_id",
+          "code",
+          "name",
+          "status",
+          "builtin",
+          "sort_order",
+          "item_count",
+          "updated_at",
+          "version",
+          "items"
+        ],
+        "title": "DictionaryTypeDetailResponse"
+      },
+      "DictionaryTypeListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DictionaryTypeSummary"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前页字典类型列表"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "符合条件的字典类型总数"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "当前页码"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "每页条数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "DictionaryTypeListResponse"
+      },
+      "DictionaryTypeSummary": {
+        "properties": {
+          "type_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Type Id",
+            "description": "字典类型编号"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "字典类型编码（创建后不可修改）"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "字典类型名称"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "字典类型说明"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DictionaryStatus",
+            "description": "字典类型状态：enabled 或 disabled"
+          },
+          "builtin": {
+            "type": "boolean",
+            "title": "Builtin",
+            "description": "是否为系统内置字典类型（内置对象只读）"
+          },
+          "sort_order": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Sort Order",
+            "description": "排序号"
+          },
+          "item_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Item Count",
+            "description": "该类型下的字典项数量"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "最近更新时间"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "字典类型版本号（编辑与项集合变更防并发覆盖）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type_id",
+          "code",
+          "name",
+          "status",
+          "builtin",
+          "sort_order",
+          "item_count",
+          "updated_at",
+          "version"
+        ],
+        "title": "DictionaryTypeSummary"
       },
       "EmployeeAccountInput": {
         "oneOf": [
@@ -8983,6 +11883,162 @@
         "title": "MoveDepartmentRequest",
         "description": "移动部门至新上级部门请求体。"
       },
+      "MyProfileResponse": {
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ProfileAccountInfo",
+            "description": "本人平台账号信息"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/ProfileWorkspaceInfo",
+            "description": "当前会话工作区信息"
+          },
+          "employee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileEmployeeInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前租户内本人员工只读资料（仅租户工作会话且租户可用时返回，否则为 null）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account",
+          "workspace"
+        ],
+        "title": "MyProfileResponse"
+      },
+      "MySessionItem": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Session Id",
+            "description": "服务端会话编号"
+          },
+          "session_type": {
+            "$ref": "#/components/schemas/SessionType",
+            "description": "会话工作区类型"
+          },
+          "tenant_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Name",
+            "description": "所在租户名称（仅租户会话返回）"
+          },
+          "user_agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Agent",
+            "description": "登录设备 User-Agent"
+          },
+          "client_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Ip",
+            "description": "登录来源 IP"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "会话创建时间"
+          },
+          "last_refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Refreshed At",
+            "description": "最近刷新活动时间"
+          },
+          "idle_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Idle Expires At",
+            "description": "当前空闲到期时间"
+          },
+          "is_current": {
+            "type": "boolean",
+            "title": "Is Current",
+            "description": "是否为当前请求所使用的会话"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "session_type",
+          "created_at",
+          "idle_expires_at",
+          "is_current"
+        ],
+        "title": "MySessionItem"
+      },
+      "MySessionListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MySessionItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前页活跃会话列表（当前会话恒在第一行）"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "活跃会话总数"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "当前页码"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "每页条数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "MySessionListResponse"
+      },
       "MyTenantEmployeeSummary": {
         "properties": {
           "employee_id": {
@@ -9654,6 +12710,250 @@
         "title": "PlatformAdminStatus",
         "description": "平台管理员身份状态：与平台账号状态分层（ADR 0002）。"
       },
+      "PlatformSettingChangeInput": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Key",
+            "description": "配置项键"
+          },
+          "action": {
+            "$ref": "#/components/schemas/ConfigChangeAction",
+            "description": "操作类型：set、reset、set_secret 或 clear_secret"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConfigValue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "普通项设置新值（action=set 时必填）"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret",
+            "description": "敏感项新值（action=set_secret 时必填，接口永不回显）",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "action"
+        ],
+        "title": "PlatformSettingChangeInput"
+      },
+      "PlatformSettingItem": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "配置项唯一键"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "配置项中文短标题"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "配置项中文说明"
+          },
+          "category": {
+            "$ref": "#/components/schemas/ConfigCategory",
+            "description": "所属分类"
+          },
+          "value_type": {
+            "$ref": "#/components/schemas/ConfigValueType",
+            "description": "值类型：int、bool、str 或 secret"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConfigUnit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "展示单位"
+          },
+          "minimum": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum",
+            "description": "数值下限或字符串最小长度"
+          },
+          "maximum": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maximum",
+            "description": "数值上限或字符串最大长度"
+          },
+          "pattern_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pattern Hint",
+            "description": "格式中文说明"
+          },
+          "effect": {
+            "$ref": "#/components/schemas/ConfigEffect",
+            "description": "生效方式：immediate、next_pool 或 worker_restart"
+          },
+          "allow_tenant_override": {
+            "type": "boolean",
+            "title": "Allow Tenant Override",
+            "description": "是否允许租户覆盖"
+          },
+          "stricter_direction": {
+            "$ref": "#/components/schemas/StricterDirection",
+            "description": "单向收紧方向：none、higher、lower 或 subset"
+          },
+          "default_value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConfigValue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "代码声明默认值（敏感项固定为 null）"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConfigValue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前生效值（敏感项固定为 null）"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecretSettingState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "敏感项配置状态（仅 secret 类型返回）"
+          },
+          "is_default": {
+            "type": "boolean",
+            "title": "Is Default",
+            "description": "当前是否处于声明默认/未配置状态"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "最近修改时间（默认状态为 null）"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By",
+            "description": "最近修改人姓名（默认状态为 null）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "title",
+          "description",
+          "category",
+          "value_type",
+          "effect",
+          "allow_tenant_override",
+          "stricter_direction",
+          "is_default"
+        ],
+        "title": "PlatformSettingItem"
+      },
+      "PlatformSettingsResponse": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version",
+            "description": "平台配置版本号（保存时作为 expected_version 传回）"
+          },
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/SettingsCategoryItem"
+            },
+            "type": "array",
+            "title": "Categories",
+            "description": "按顺序排列的参数分类列表"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformSettingItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "全部已登记系统参数元数据与当前值"
+          }
+        },
+        "type": "object",
+        "required": [
+          "config_version",
+          "categories",
+          "items"
+        ],
+        "title": "PlatformSettingsResponse"
+      },
       "PreviewEmployeeTransferRequest": {
         "properties": {
           "to_department_id": {
@@ -9695,6 +12995,250 @@
         "title": "PreviewEmployeeTransferResponse",
         "description": "跨部门调岗影响预览响应（原主部门域角色分配列表与默认回收配置）。"
       },
+      "ProfileAccountInfo": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Account Id",
+            "description": "平台账号编号"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username",
+            "description": "登录用户名"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "平台账号姓名"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email",
+            "description": "登录邮箱"
+          },
+          "last_login_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Login At",
+            "description": "最近登录时间"
+          },
+          "password_changed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Changed At",
+            "description": "最近修改密码时间"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "账号创建时间"
+          },
+          "is_platform_admin": {
+            "type": "boolean",
+            "title": "Is Platform Admin",
+            "description": "是否具备可用平台管理员身份"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "username",
+          "display_name",
+          "email",
+          "created_at",
+          "is_platform_admin"
+        ],
+        "title": "ProfileAccountInfo"
+      },
+      "ProfileDepartmentItem": {
+        "properties": {
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Department Id",
+            "description": "部门编号"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "部门名称"
+          }
+        },
+        "type": "object",
+        "required": [
+          "department_id",
+          "name"
+        ],
+        "title": "ProfileDepartmentItem"
+      },
+      "ProfileEmployeeInfo": {
+        "properties": {
+          "employee_no": {
+            "type": "string",
+            "title": "Employee No",
+            "description": "员工工号"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "员工姓名（由租户管理员在用户管理维护）"
+          },
+          "primary_department": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileDepartmentItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "主部门"
+          },
+          "part_time_departments": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileDepartmentItem"
+            },
+            "type": "array",
+            "title": "Part Time Departments",
+            "description": "兼职部门列表"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position",
+            "description": "岗位"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone",
+            "description": "本人手机号原文（个人查阅权，不经脱敏策略）"
+          },
+          "role_assignments": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileRoleAssignmentItem"
+            },
+            "type": "array",
+            "title": "Role Assignments",
+            "description": "已分配角色及生效部门域列表"
+          }
+        },
+        "type": "object",
+        "required": [
+          "employee_no",
+          "display_name",
+          "part_time_departments",
+          "role_assignments"
+        ],
+        "title": "ProfileEmployeeInfo"
+      },
+      "ProfileRoleAssignmentItem": {
+        "properties": {
+          "role_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Role Id",
+            "description": "角色编号"
+          },
+          "role_name": {
+            "type": "string",
+            "title": "Role Name",
+            "description": "角色名称"
+          },
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Department Id",
+            "description": "生效部门域编号"
+          },
+          "department_name": {
+            "type": "string",
+            "title": "Department Name",
+            "description": "生效部门域名称"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role_id",
+          "role_name",
+          "department_id",
+          "department_name"
+        ],
+        "title": "ProfileRoleAssignmentItem"
+      },
+      "ProfileWorkspaceInfo": {
+        "properties": {
+          "session_type": {
+            "$ref": "#/components/schemas/SessionType",
+            "description": "当前会话工作区类型"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileWorkspaceTenantInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前租户摘要（仅租户工作会话返回）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_type"
+        ],
+        "title": "ProfileWorkspaceInfo"
+      },
+      "ProfileWorkspaceTenantInfo": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "当前租户编码"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "当前租户名称"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "name"
+        ],
+        "title": "ProfileWorkspaceTenantInfo"
+      },
       "ProvisioningStepKey": {
         "type": "string",
         "enum": [
@@ -9719,6 +13263,32 @@
         "title": "ProvisioningStepStatus",
         "description": "单步开通任务执行状态。"
       },
+      "ReorderDictionaryItemsRequest": {
+        "properties": {
+          "item_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Item Ids",
+            "description": "该类型全部字典项编号的新顺序（不多不少）"
+          },
+          "type_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Type Version",
+            "description": "所属字典类型当前版本号（防并发排序冲突）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "item_ids",
+          "type_version"
+        ],
+        "title": "ReorderDictionaryItemsRequest"
+      },
       "ResetPlatformAdminPasswordResponse": {
         "properties": {
           "temporary_password": {
@@ -9733,6 +13303,21 @@
         ],
         "title": "ResetPlatformAdminPasswordResponse",
         "description": "管理页重置平台管理员密码响应（临时密码仅本次返回）。"
+      },
+      "RevokeOtherSessionsResponse": {
+        "properties": {
+          "revoked_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revoked Count",
+            "description": "本次下线的其他活跃会话数量"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revoked_count"
+        ],
+        "title": "RevokeOtherSessionsResponse"
       },
       "RoleAssignmentResponse": {
         "properties": {
@@ -10160,6 +13745,32 @@
         "title": "RolePermissionCatalogItem",
         "description": "当前租户套餐内单个可分配的有效权限码条目。"
       },
+      "SecretSettingState": {
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "title": "Configured",
+            "description": "敏感配置是否已设置（接口永不返回明文）"
+          },
+          "last4": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last4",
+            "description": "已配置敏感值的末四位（未配置时为 null）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "configured"
+        ],
+        "title": "SecretSettingState"
+      },
       "SessionAccountInfo": {
         "properties": {
           "account_id": {
@@ -10213,6 +13824,19 @@
           "name"
         ],
         "title": "SessionDepartmentSummary"
+      },
+      "SessionDisplayInfo": {
+        "properties": {
+          "watermark": {
+            "$ref": "#/components/schemas/WatermarkDisplayInfo",
+            "description": "当前工作区页面水印展示配置"
+          }
+        },
+        "type": "object",
+        "required": [
+          "watermark"
+        ],
+        "title": "SessionDisplayInfo"
       },
       "SessionEmployeeInfo": {
         "properties": {
@@ -10355,6 +13979,42 @@
         ],
         "title": "SessionType",
         "description": "会话类型：待选租户、平台管理与租户工作三种显式区分的工作区会话。"
+      },
+      "SettingsCategoryItem": {
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/ConfigCategory",
+            "description": "配置分类键"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "配置分类中文标题"
+          },
+          "order": {
+            "type": "integer",
+            "title": "Order",
+            "description": "配置分类展示顺序"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "title",
+          "order"
+        ],
+        "title": "SettingsCategoryItem"
+      },
+      "StricterDirection": {
+        "type": "string",
+        "enum": [
+          "none",
+          "higher",
+          "lower",
+          "subset"
+        ],
+        "title": "StricterDirection",
+        "description": "允许租户覆盖时的单向收紧方向。"
       },
       "TenantAdminCandidateItem": {
         "properties": {
@@ -10860,6 +14520,256 @@
         "title": "TenantProvisioningSummary",
         "description": "租户开通进度摘要（已完成步数 / 总步数 6）。"
       },
+      "TenantSettingChangeInput": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Key",
+            "description": "配置项键"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "set",
+              "reset"
+            ],
+            "title": "Action",
+            "description": "操作类型：set（设置覆盖）或 reset（恢复平台默认）"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConfigValue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "覆盖新值（action=set 时必填）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "action"
+        ],
+        "title": "TenantSettingChangeInput"
+      },
+      "TenantSettingItem": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "配置项唯一键"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "配置项中文短标题"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "配置项中文说明"
+          },
+          "category": {
+            "$ref": "#/components/schemas/ConfigCategory",
+            "description": "所属分类"
+          },
+          "value_type": {
+            "$ref": "#/components/schemas/ConfigValueType",
+            "description": "值类型：int、bool 或 str"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConfigUnit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "展示单位"
+          },
+          "minimum": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum",
+            "description": "声明数值下限或最小长度"
+          },
+          "maximum": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maximum",
+            "description": "声明数值上限或最大长度"
+          },
+          "pattern_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pattern Hint",
+            "description": "格式中文说明"
+          },
+          "effect": {
+            "$ref": "#/components/schemas/ConfigEffect",
+            "description": "生效方式"
+          },
+          "allow_tenant_override": {
+            "type": "boolean",
+            "title": "Allow Tenant Override",
+            "description": "是否允许租户覆盖（租户页恒为 true）"
+          },
+          "stricter_direction": {
+            "$ref": "#/components/schemas/StricterDirection",
+            "description": "单向收紧方向"
+          },
+          "default_value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConfigValue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "代码声明默认值"
+          },
+          "platform_value": {
+            "$ref": "#/components/schemas/ConfigValue",
+            "description": "当前平台基线值"
+          },
+          "override_value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConfigValue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "本租户覆盖值（未覆盖为 null）"
+          },
+          "effective_value": {
+            "$ref": "#/components/schemas/ConfigValue",
+            "description": "本租户当前实际生效值（平台值与覆盖值中更严者）"
+          },
+          "override_effective": {
+            "type": "boolean",
+            "title": "Override Effective",
+            "description": "本租户覆盖值当前是否生效（无覆盖或平台后来调严导致覆盖失效时为 false）"
+          },
+          "allowed_range": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AllowedIntRange"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "按单向收紧方向与平台值算出的租户可选数值区间（仅 int 类型返回）"
+          },
+          "locked": {
+            "type": "boolean",
+            "title": "Locked",
+            "description": "布尔项因平台已强制开启而在租户侧锁定"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "本租户最近覆盖修改时间"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By",
+            "description": "本租户最近覆盖修改人姓名"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "title",
+          "description",
+          "category",
+          "value_type",
+          "effect",
+          "allow_tenant_override",
+          "stricter_direction",
+          "platform_value",
+          "effective_value",
+          "override_effective",
+          "locked"
+        ],
+        "title": "TenantSettingItem"
+      },
+      "TenantSettingsResponse": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version",
+            "description": "租户配置版本号（保存时作为 expected_version 传回）"
+          },
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/SettingsCategoryItem"
+            },
+            "type": "array",
+            "title": "Categories",
+            "description": "包含允许租户覆盖项的参数分类列表"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TenantSettingItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "全部允许租户覆盖的参数元数据与当前生效值"
+          }
+        },
+        "type": "object",
+        "required": [
+          "config_version",
+          "categories",
+          "items"
+        ],
+        "title": "TenantSettingsResponse"
+      },
       "TransferEmployeeRequest": {
         "properties": {
           "to_department_id": {
@@ -10934,6 +14844,118 @@
         "title": "UpdateDepartmentRequest",
         "description": "编辑部门名称、同级排序与钉钉部门 ID 请求体。"
       },
+      "UpdateDictionaryItemRequest": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Label",
+            "description": "字典项显示名称（1–64 个字符）"
+          },
+          "color": {
+            "$ref": "#/components/schemas/DictionaryItemColor",
+            "description": "语义标签颜色"
+          },
+          "remark": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remark",
+            "description": "备注说明（最多 200 个字符）"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DictionaryStatus",
+            "description": "目标状态：enabled 或 disabled"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "当前字典项版本号（防并发覆盖）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "label",
+          "color",
+          "status",
+          "version"
+        ],
+        "title": "UpdateDictionaryItemRequest"
+      },
+      "UpdateDictionaryTypeRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "description": "字典类型名称（1–64 个字符）"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "字典类型说明（最多 200 个字符）"
+          },
+          "sort_order": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Sort Order",
+            "description": "排序号"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "当前字典类型版本号（防并发覆盖）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "sort_order",
+          "version"
+        ],
+        "title": "UpdateDictionaryTypeRequest"
+      },
+      "UpdateDictionaryTypeStatusRequest": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/DictionaryStatus",
+            "description": "目标状态：enabled 或 disabled"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "当前字典类型版本号（防并发覆盖）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "version"
+        ],
+        "title": "UpdateDictionaryTypeStatusRequest"
+      },
       "UpdateEmployeeRequest": {
         "properties": {
           "employee_no": {
@@ -10996,6 +15018,46 @@
         ],
         "title": "UpdateEmployeeRequest",
         "description": "编辑员工资料请求体。"
+      },
+      "UpdateMyProfileRequest": {
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Display Name",
+            "description": "平台账号姓名（1–100 个字符）"
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Email",
+            "description": "登录邮箱"
+          },
+          "current_password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Password",
+            "description": "当前密码（仅邮箱发生变化时必填）",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "display_name",
+          "email"
+        ],
+        "title": "UpdateMyProfileRequest"
       },
       "UpdatePlanRequest": {
         "properties": {
@@ -11065,6 +15127,31 @@
         ],
         "title": "UpdatePlatformAdminStatusRequest",
         "description": "启用或禁用平台管理员请求体。"
+      },
+      "UpdatePlatformSettingsRequest": {
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "description": "读取时获得的平台配置版本号，用于防并发覆盖"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformSettingChangeInput"
+            },
+            "type": "array",
+            "title": "Changes",
+            "description": "本次待保存的参数变更列表（整批原子校验生效）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_version",
+          "changes"
+        ],
+        "title": "UpdatePlatformSettingsRequest"
       },
       "UpdateRoleRequest": {
         "properties": {
@@ -11178,6 +15265,51 @@
         ],
         "title": "UpdateTenantPlanRequest",
         "description": "修改租户绑定功能套餐请求体。"
+      },
+      "UpdateTenantSettingsRequest": {
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "description": "读取时获得的租户配置版本号，用于防并发覆盖"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/TenantSettingChangeInput"
+            },
+            "type": "array",
+            "title": "Changes",
+            "description": "本次待保存的租户覆盖变更列表"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_version",
+          "changes"
+        ],
+        "title": "UpdateTenantSettingsRequest"
+      },
+      "WatermarkDisplayInfo": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "当前工作区是否开启页面水印"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "服务端按水印模板与当前用户资料渲染后的文本（前端追加当前时间）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled",
+          "text"
+        ],
+        "title": "WatermarkDisplayInfo"
       }
     },
     "securitySchemes": {

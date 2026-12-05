@@ -444,6 +444,39 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
                             "to_status": "disabled",
                         },
                     ),
+                    (
+                        AuditAction.PLATFORM_SETTING_UPDATED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "config_version": 2,
+                            "changes": '[{"key":"export.sync_max_rows","old":2000,"new":1000}]',
+                        },
+                    ),
+                    (
+                        AuditAction.PLATFORM_SETTING_SENSITIVE_VIEWED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "keys": '["monitoring.server_dsn"]',
+                        },
+                    ),
+                    (
+                        AuditAction.ACCOUNT_PROFILE_UPDATED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "display_name_from": "旧名",
+                            "display_name_to": "新名",
+                            "email_changed": True,
+                        },
+                    ),
+                    (
+                        AuditAction.SESSION_SELF_REVOKED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "scope": "one",
+                            "revoked_count": 1,
+                            "session_ids": '["11111111-1111-4111-8111-111111111111"]',
+                        },
+                    ),
                 ]
                 assert {action for action, _, _ in samples} == set(AuditAction)
 
