@@ -200,6 +200,9 @@ describe('PlatformAdminsPage 平台管理员管理页', () => {
     try {
       // 1. 加载态
       expect(await screen.findByText('正在加载平台管理员列表…')).toBeInTheDocument()
+      await waitFor(() => {
+        expect(resolveLoading).not.toBeNull()
+      })
 
       // 2. 错误态（不直接透传后端原始 message，提供中文提示与重试按钮）
       act(() => {
