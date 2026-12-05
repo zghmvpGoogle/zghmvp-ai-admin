@@ -1,21 +1,34 @@
 import { defineConfig, devices } from '@playwright/test'
 
 const channel = process.env.PLAYWRIGHT_CHANNEL?.trim()
+const brandThemePort = process.env.PLAYWRIGHT_BRAND_THEME_PORT?.trim() || '5173'
+const brandThemeBaseURL = `http://localhost:${brandThemePort}`
 
 export default defineConfig({
   testDir: './e2e',
   forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 2 : 0,
-  reporter: 'list',
+  retries: 0,
+  workers: 1,
+  reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
   use: {
-    baseURL: 'http://localhost:5173',
     locale: 'zh-CN',
     timezoneId: 'Asia/Shanghai',
-    trace: 'on-first-retry',
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
   },
   projects: [
     {
       name: 'chromium',
+      testIgnore: /\/slice1-[^/]+\.spec\.ts$/,
+      use: {
+        ...devices['Desktop Chrome'],
+        baseURL: brandThemeBaseURL,
+        ...(channel ? { channel } : {}),
+      },
+    },
+    {
+      name: 'slice1-e2e',
+      testMatch: /\/slice1-[^/]+\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),
@@ -23,8 +36,10 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'pnpm dev',
-    url: 'http://localhost:5173',
+    command: `pnpm exec vite --host localhost --port ${brandThemePort} --strictPort`,
+    url: `${brandThemeBaseURL}/e2e/brand-theme-harness.html`,
     reuseExistingServer: !process.env.CI,
+    stdout: 'pipe',
+    stderr: 'pipe',
   },
 })

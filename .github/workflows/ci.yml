@@ -39,9 +39,6 @@ jobs:
       - run: pnpm build
       - name: 路由树与提交一致
         run: git diff --exit-code -- src/routeTree.gen.ts
-      - name: 安装 Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:e2e
 
   backend:
     runs-on: ubuntu-latest
@@ -119,3 +116,69 @@ jobs:
           version: '0.13.9'
       - run: uv sync --locked
       - run: uv run python -m scripts.check_migrations --admin-url postgresql+psycopg://postgres:postgres@localhost:5432/postgres
+
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - '5432:5432'
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.9'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: uv sync --locked
+        working-directory: backend
+      - run: pnpm install --frozen-lockfile
+        working-directory: frontend
+      - name: 安装 Playwright Chromium
+        working-directory: frontend
+        run: pnpm exec playwright install --with-deps chromium
+      - name: 执行端到端验收测试（真实后端 + PostgreSQL 18）
+        working-directory: frontend
+        env:
+          E2E_RUN_ID: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          TEST_POSTGRES_ADMIN_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
+        run: node e2e/support/run-with-diagnostics.ts -- pnpm test:e2e
+      - name: 兜底清理本轮残留 E2E 临时测试库
+        if: always()
+        working-directory: backend
+        env:
+          E2E_RUN_ID: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          TEST_POSTGRES_ADMIN_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
+        run: uv run python -m scripts.e2e_db cleanup --run-id "$E2E_RUN_ID" --prefix zghmvp_e2e_
+      - name: 核验无残留 E2E 临时测试库
+        if: always()
+        working-directory: backend
+        env:
+          E2E_RUN_ID: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          TEST_POSTGRES_ADMIN_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
+        run: |
+          uv run python -m scripts.e2e_db assert-clean --prefix zghmvp_e2e_ --run-id "$E2E_RUN_ID"
+          uv run python -m scripts.e2e_db assert-clean --prefix zghmvp_e2e_
+      - name: 上传 Playwright 报告、Trace 与启动/服务诊断日志
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-e2e-artifacts
+          path: |
+            frontend/e2e-diagnostics
+            frontend/playwright-report
+            frontend/test-results
+          if-no-files-found: error
+          retention-days: 7
