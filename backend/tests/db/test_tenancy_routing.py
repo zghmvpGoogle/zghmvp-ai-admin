@@ -24,7 +24,8 @@ from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.pool import NullPool
 
-from app.core.deps import TenantSessionDep, get_current_tenant_id, get_platform_session
+from app.auth.guard import TenantContext, get_tenant_context
+from app.core.deps import TenantReadSession, TenantWriteSession, get_platform_session
 from app.core.errors import AppError, ErrorCode, ErrorResponse
 from app.core.logging import JsonLogFormatter
 from app.core.settings import AppEnv, Settings
@@ -734,15 +735,25 @@ def test_fastapi_probe_route_returns_unified_error_bodies_and_derives_url_from_p
 
         probe_app = create_app(settings=test_settings)
 
-        def _probe_current_tenant_id(x_probe_tenant_id: str | None = Header(default=None)) -> UUID:
+        def _probe_tenant_context(x_probe_tenant_id: str | None = Header(default=None)) -> TenantContext:
             if x_probe_tenant_id is None:
                 raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先选择租户")
-            return UUID(x_probe_tenant_id)
+            return TenantContext(
+                tenant_id=UUID(x_probe_tenant_id),
+                tenant_code="probe",
+                tenant_name="Probe",
+                account_id=uuid4(),
+                employee_id=uuid4(),
+                session_id=uuid4(),
+                session_version=1,
+                plan_permissions=frozenset(),
+                request_id="probe",
+            )
 
-        probe_app.dependency_overrides[get_current_tenant_id] = _probe_current_tenant_id
+        probe_app.dependency_overrides[get_tenant_context] = _probe_tenant_context
 
         @probe_app.get("/_probe/tenant-db")
-        async def _probe_tenant_db(tenant_session: TenantSessionDep) -> dict[str, str]:
+        async def _probe_tenant_db(tenant_session: TenantReadSession) -> dict[str, str]:
             db = (await tenant_session.execute(text("SELECT current_database()"))).scalar_one()
             return {"database": str(db)}
 
@@ -779,10 +790,10 @@ def test_fastapi_probe_route_returns_unified_error_bodies_and_derives_url_from_p
             # 同源推导回归：覆写 get_platform_session 且将 app.state.settings 指向错误实例端口时，
             # 租户库连接仍必须从实际核对注释的 platform_session 推导，绝不连到 settings 中的异实例
             mismatch_probe = create_app(settings=test_settings)
-            mismatch_probe.dependency_overrides[get_current_tenant_id] = _probe_current_tenant_id
+            mismatch_probe.dependency_overrides[get_tenant_context] = _probe_tenant_context
 
             @mismatch_probe.get("/_probe/same-origin-tenant-db")
-            async def _same_origin_route(tenant_session: TenantSessionDep) -> dict[str, str]:
+            async def _same_origin_route(tenant_session: TenantWriteSession) -> dict[str, str]:
                 db = (await tenant_session.execute(text("SELECT current_database()"))).scalar_one()
                 return {"database": str(db)}
 
@@ -798,7 +809,7 @@ def test_fastapi_probe_route_returns_unified_error_bodies_and_derives_url_from_p
             mismatch_probe.dependency_overrides[get_platform_session] = _override_platform_session
 
             with TestClient(mismatch_probe) as mismatch_client:
-                # 启动后篡改 app.state.settings 指向不可达实例，验证 get_tenant_session 不读取它
+                # 启动后篡改 app.state.settings 指向不可达实例，验证租户库依赖不读取它
                 mismatch_probe.state.settings = Settings(
                     platform_database_url=SecretStr("postgresql+psycopg://wrong:wrong@127.0.0.1:1/wrong_platform"),
                     token_signing_key=test_settings.token_signing_key,
@@ -811,7 +822,7 @@ def test_fastapi_probe_route_returns_unified_error_bodies_and_derives_url_from_p
                 assert r_same_origin.status_code == 200
                 assert r_same_origin.json() == {"database": db_ready}
 
-            # 默认 get_current_tenant_id 依赖（不覆写）：未写 request.state 报 TENANT_SELECTION_REQUIRED，写入后注入
+            # 即使中间件私自写入裸 request.state.current_tenant_id，未经第 5–9 步写入 TenantContext 的路由也必须被拒绝
             default_probe = create_app(settings=test_settings)
 
             @default_probe.middleware("http")
@@ -825,21 +836,19 @@ def test_fastapi_probe_route_returns_unified_error_bodies_and_derives_url_from_p
                 return await call_next(request)
 
             @default_probe.get("/_probe/default-tenant-db")
-            async def _default_probe_route(tenant_session: TenantSessionDep) -> dict[str, str]:
+            async def _default_probe_route(tenant_session: TenantReadSession) -> dict[str, str]:
                 db = (await tenant_session.execute(text("SELECT current_database()"))).scalar_one()
                 return {"database": str(db)}
 
-            with TestClient(default_probe) as default_client:
+            with TestClient(default_probe, raise_server_exceptions=False) as default_client:
                 r_missing_state = default_client.get("/_probe/default-tenant-db")
-                assert r_missing_state.status_code == 403
-                assert ErrorResponse.model_validate(r_missing_state.json()).code is ErrorCode.TENANT_SELECTION_REQUIRED
+                assert r_missing_state.status_code == 500
 
-                r_with_state = default_client.get(
+                r_with_raw_state = default_client.get(
                     "/_probe/default-tenant-db",
                     headers={"X-State-Tenant-Id": str(id_ready)},
                 )
-                assert r_with_state.status_code == 200
-                assert r_with_state.json() == {"database": db_ready}
+                assert r_with_raw_state.status_code == 500
 
             # 实时读取平台库状态（不缓存）：改为停用后下一请求立即被拒
             async def _disable_ready_tenant() -> None:

@@ -129,10 +129,7 @@ export interface ApiClientRuntime {
   getAccessToken: () => string | null
   getSessionVersion: () => number
   getSessionAbortSignal: () => AbortSignal
-  refreshAccessToken: (options?: {
-    failedToken?: string | null
-    originEpoch?: number
-  }) => Promise<Pick<SessionTokenResponse, 'access_token' | 'expires_in'>>
+  refreshAccessToken: (options?: { failedToken?: string | null; originEpoch?: number }) => Promise<SessionTokenResponse>
   onSessionRevoked: (error: ApiError, originEpoch: number | null) => Promise<void> | void
   onAuthRequired: (error?: ApiError, originEpoch?: number | null) => Promise<void> | void
   onSessionStale: (context: {
@@ -355,7 +352,7 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
       switch (apiError.code) {
         case ErrorCode.AUTH_TOKEN_EXPIRED: {
           if (!hasRetried && !isPublicNoAuth) {
-            let refreshed: Pick<SessionTokenResponse, 'access_token' | 'expires_in'>
+            let refreshed: SessionTokenResponse
             try {
               refreshed = await runtime.refreshAccessToken({
                 failedToken: sentToken,

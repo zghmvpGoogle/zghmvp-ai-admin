@@ -238,7 +238,6 @@ async def enforce_route_policy(
     if policy.category is RouteCategory.PUBLIC:
         request.state.auth_session = None
         request.state.tenant_context = None
-        request.state.current_tenant_id = None
         request.state.request_now = None
         return None
 
@@ -366,8 +365,8 @@ async def enforce_route_policy(
                     detail={"permission": policy.permission},
                 )
 
-            # 第 9 步：打开当前租户库会话核对员工资料存在
-            async with open_tenant_session(tenant.id, platform_session=db_session) as tenant_session:
+            # 第 9 步：打开当前租户库会话核对员工资料存在（共享同一请求时钟 now）
+            async with open_tenant_session(tenant.id, platform_session=db_session, now=now) as tenant_session:
                 employee = (
                     await tenant_session.execute(
                         select(Employee).where(
@@ -408,7 +407,6 @@ async def enforce_route_policy(
     )
     request.state.auth_session = authenticated
     request.state.tenant_context = tenant_context
-    request.state.current_tenant_id = server_session.current_tenant_id
     request.state.request_now = now
     return authenticated
 

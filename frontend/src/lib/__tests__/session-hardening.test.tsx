@@ -699,7 +699,7 @@ describe('发现 #3：全链路逻辑代次（sessionEpoch）隔离', () => {
           if (refreshCount === 1) {
             return oldRefreshGate.promise
           }
-          return tokenJsonResponse('epoch2-fresh-token')
+          return tokenJsonResponse('epoch2-fresh-token', 900, { session_version: 9 })
         }
         if (url.pathname === '/api/v1/session/me') {
           return jsonResponse(newSession, 200)
@@ -847,7 +847,14 @@ describe('发现 #3：全链路逻辑代次（sessionEpoch）隔离', () => {
         sentAt: Date.now(),
         originEpoch: 1,
         previousToken: null,
-        outcome: { ok: true, accessToken: 'poison-old-token', expiresIn: 900 },
+        outcome: {
+          ok: true,
+          accessToken: 'poison-old-token',
+          expiresIn: 900,
+          sessionType: SessionType.platform,
+          sessionVersion: 1,
+          tenantId: null,
+        },
       })
       bus.deliverDirectly({
         type: 'refresh_result',
@@ -1588,7 +1595,7 @@ describe('发现 H1：不同本地代次的跨标签页同步与刷新交接', (
     const fetchMock: typeof fetch = (input) => {
       const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
       if (url.pathname === '/api/v1/session/refresh') {
-        return Promise.resolve(tokenJsonResponse('tab-b-boot-token'))
+        return Promise.resolve(tokenJsonResponse('tab-b-boot-token', 900, { session_version: 3 }))
       }
       if (url.pathname === '/api/v1/session/me') {
         return Promise.resolve(jsonResponse(platformSession, 200))
@@ -1833,6 +1840,254 @@ describe('发现 H1：不同本地代次的跨标签页同步与刷新交接', (
       storageSetSpy.mockRestore()
       tabA.dispose()
       tabB?.dispose()
+    }
+  })
+})
+
+describe('B7：refreshSession 核对服务端工作区与版本变化，严禁拿新工作区令牌在旧代次重试旧请求', () => {
+  const TENANT_A_ID = '00000000-0000-4000-8000-000000000101'
+  const TENANT_B_ID = '00000000-0000-4000-8000-000000000202'
+
+  function makeTenantSession(tenantId: string, code: string, name: string, version: number): CurrentSessionResponse {
+    return makeSession({
+      session_type: SessionType.tenant,
+      session_version: version,
+      tenant: { tenant_id: tenantId, code, name },
+      employee: {
+        employee_id: '00000000-0000-4000-8000-000000000901',
+        employee_no: 'E001',
+        display_name: '陈静',
+        primary_department: {
+          department_id: '00000000-0000-4000-8000-000000000801',
+          name,
+        },
+      },
+      menus: [],
+      permissions: [],
+    })
+  }
+
+  test('延迟 A→B 跨页切换广播时，旧 A 页请求遇 AUTH_TOKEN_EXPIRED 刷新返回 B/v+1：禁止拿 B 令牌重试旧 A 请求且清旧缓存', async () => {
+    const bus = new ControlledAsyncBroadcastBus()
+    const sharedLock = createInMemoryLockProvider()
+    const sessionA = makeTenantSession(TENANT_A_ID, 'alpha', '阿尔法租户', 2)
+    const sessionB = makeTenantSession(TENANT_B_ID, 'beta', '贝塔租户', 3)
+
+    const oldRequestAuthHeaders: (string | null)[] = []
+    let refreshCalls = 0
+    let meCallsWithBToken = 0
+
+    const fetchMock: typeof fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+      const headers = new Headers(input instanceof Request ? input.headers : init?.headers)
+      const authHeader = headers.get('Authorization')
+
+      if (url.pathname === '/api/v1/platform/test-items') {
+        oldRequestAuthHeaders.push(authHeader)
+        return Promise.resolve(
+          jsonResponse({ code: ErrorCode.AUTH_TOKEN_EXPIRED, message: '访问令牌已过期', detail: null }, 401),
+        )
+      }
+      if (url.pathname === '/api/v1/session/refresh') {
+        refreshCalls += 1
+        return Promise.resolve(
+          tokenJsonResponse('token-tenant-b-v3', 900, {
+            session_type: SessionType.tenant,
+            session_version: 3,
+            tenant_id: TENANT_B_ID,
+          }),
+        )
+      }
+      if (url.pathname === '/api/v1/session/me') {
+        if (authHeader === 'Bearer token-tenant-b-v3') {
+          meCallsWithBToken += 1
+          return Promise.resolve(jsonResponse(sessionB, 200))
+        }
+        return Promise.resolve(jsonResponse(sessionA, 200))
+      }
+      throw new Error(`Unexpected: ${url.pathname}`)
+    }
+
+    const storeA = createSessionStore()
+    const qcA = createAppQueryClient()
+    storeA.getState().setAccessToken('token-tenant-a-v2', 900, Date.now(), {
+      sessionType: SessionType.tenant,
+      sessionVersion: 2,
+      tenantId: TENANT_A_ID,
+    })
+    storeA.getState().setSession(sessionA)
+    storeA.getState().setInitialized(true)
+    qcA.setQueryData(['tenant-a-list'], { items: ['alpha-only-secret'] })
+
+    const tabA = createSessionManager({
+      tabId: 'b7-tab-a',
+      store: storeA,
+      queryClient: qcA,
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: sharedLock,
+      broadcastChannel: bus.createChannel(),
+    })
+
+    const storeB = createSessionStore()
+    const tabB = createSessionManager({
+      tabId: 'b7-tab-b',
+      store: storeB,
+      queryClient: createAppQueryClient(),
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: sharedLock,
+      broadcastChannel: bus.createChannel(),
+    })
+
+    try {
+      // 暂存 Tab B 切到租户 B 的跨页广播，模拟网络/事件队列延迟
+      bus.holdMessages = true
+      await tabB.switchSession({ accessToken: 'token-tenant-b-v3', expiresIn: 900 })
+      expect(storeB.getState().session?.tenant?.tenant_id).toBe(TENANT_B_ID)
+
+      // Tab A 仍处于租户 A，发出旧工作区请求并收到 AUTH_TOKEN_EXPIRED
+      await expect(tabA.apiFetch('/api/v1/platform/test-items')).rejects.toBeInstanceOf(StaleSessionResponseError)
+
+      // 关键断言：绝不用 B 的新令牌重试旧 A 请求！
+      expect(refreshCalls).toBe(1)
+      expect(oldRequestAuthHeaders).toEqual(['Bearer token-tenant-a-v2'])
+
+      // Tab A 已同步切换到租户 B，且旧租户 A 缓存被彻底清空
+      await vi.waitFor(() => {
+        expect(storeA.getState().session?.tenant?.tenant_id).toBe(TENANT_B_ID)
+      })
+      expect(storeA.getState().session?.session_version).toBe(3)
+      expect(storeA.getState().accessToken).toBe('token-tenant-b-v3')
+      expect(qcA.getQueryData(['tenant-a-list'])).toBeUndefined()
+      expect(meCallsWithBToken).toBeGreaterThanOrEqual(2)
+
+      // 延迟释放 Tab B 的广播，不得触发异常或状态倒退
+      bus.flush()
+      await Promise.resolve()
+      expect(storeA.getState().session?.tenant?.tenant_id).toBe(TENANT_B_ID)
+    } finally {
+      tabA.dispose()
+      tabB.dispose()
+    }
+  })
+
+  test('刷新从租户 A 降级为 pending_tenant 时，双标签均同步清缓存并跳 /，且全程只轮换一次刷新 Cookie', async () => {
+    const bus = new ControlledAsyncBroadcastBus()
+    const sharedLock = createInMemoryLockProvider()
+    const sessionA = makeTenantSession(TENANT_A_ID, 'alpha', '阿尔法租户', 2)
+    const pendingSession = makeSession({
+      session_type: SessionType.pending_tenant,
+      session_version: 3,
+      tenant: null,
+      employee: null,
+      menus: [],
+      permissions: [],
+    })
+
+    let refreshCalls = 0
+    const retriedOldHeaders: (string | null)[] = []
+    const refreshGate = deferred<Response>()
+
+    const fetchMock: typeof fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+      const headers = new Headers(input instanceof Request ? input.headers : init?.headers)
+      const authHeader = headers.get('Authorization')
+
+      if (url.pathname === '/api/v1/platform/test-items') {
+        retriedOldHeaders.push(authHeader)
+        return Promise.resolve(
+          jsonResponse({ code: ErrorCode.AUTH_TOKEN_EXPIRED, message: '访问令牌已过期', detail: null }, 401),
+        )
+      }
+      if (url.pathname === '/api/v1/session/refresh') {
+        refreshCalls += 1
+        return refreshGate.promise
+      }
+      if (url.pathname === '/api/v1/session/me') {
+        expect(authHeader).toBe('Bearer token-pending-v3')
+        return Promise.resolve(jsonResponse(pendingSession, 200))
+      }
+      throw new Error(`Unexpected: ${url.pathname}`)
+    }
+
+    const nav1: string[] = []
+    const nav2: string[] = []
+    const store1 = createSessionStore()
+    const store2 = createSessionStore()
+    const qc1 = createAppQueryClient()
+    const qc2 = createAppQueryClient()
+
+    for (const [st, qc] of [
+      [store1, qc1],
+      [store2, qc2],
+    ] as const) {
+      st.getState().setAccessToken('token-tenant-a-expired', 900, Date.now(), {
+        sessionType: SessionType.tenant,
+        sessionVersion: 2,
+        tenantId: TENANT_A_ID,
+      })
+      st.getState().setSession(sessionA)
+      st.getState().setInitialized(true)
+      qc.setQueryData(['tenant-a-cache'], { secret: 'alpha' })
+    }
+
+    const tab1 = createSessionManager({
+      tabId: 'b7-downgrade-1',
+      store: store1,
+      queryClient: qc1,
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: sharedLock,
+      broadcastChannel: bus.createChannel(),
+      navigate: (path) => nav1.push(path),
+    })
+    const tab2 = createSessionManager({
+      tabId: 'b7-downgrade-2',
+      store: store2,
+      queryClient: qc2,
+      contracts: testContracts,
+      fetchImpl: fetchMock,
+      lockProvider: sharedLock,
+      broadcastChannel: bus.createChannel(),
+      navigate: (path) => nav2.push(path),
+    })
+
+    try {
+      const req1 = tab1.apiFetch('/api/v1/platform/test-items?t=1')
+      const req2 = tab2.apiFetch('/api/v1/platform/test-items?t=2')
+
+      await vi.waitFor(() => {
+        expect(refreshCalls).toBe(1)
+      })
+      refreshGate.resolve(
+        tokenJsonResponse('token-pending-v3', 900, {
+          session_type: SessionType.pending_tenant,
+          session_version: 3,
+          tenant_id: null,
+        }),
+      )
+
+      await expect(req1).rejects.toBeInstanceOf(StaleSessionResponseError)
+      await expect(req2).rejects.toBeInstanceOf(StaleSessionResponseError)
+
+      // 只发过一次 /session/refresh（只轮换一次 Cookie），且两个标签页都未拿新令牌重试旧租户请求
+      expect(refreshCalls).toBe(1)
+      expect(retriedOldHeaders).toEqual(['Bearer token-tenant-a-expired', 'Bearer token-tenant-a-expired'])
+
+      await vi.waitFor(() => {
+        expect(store1.getState().session?.session_type).toBe(SessionType.pending_tenant)
+        expect(store2.getState().session?.session_type).toBe(SessionType.pending_tenant)
+      })
+      expect(store1.getState().session?.session_version).toBe(3)
+      expect(store2.getState().session?.session_version).toBe(3)
+      expect(qc1.getQueryData(['tenant-a-cache'])).toBeUndefined()
+      expect(qc2.getQueryData(['tenant-a-cache'])).toBeUndefined()
+      expect(nav1).toContain('/')
+      expect(nav2).toContain('/')
+    } finally {
+      tab1.dispose()
+      tab2.dispose()
     }
   })
 })

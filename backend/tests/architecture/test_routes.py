@@ -586,3 +586,39 @@ def test_route_guard_r1h_requires_tenant_context_dependency_on_tenant_routes(
         responses=contract_examples(_SampleOut(ok=True)),
     )
     assert route_violations(probe_ok, frozenset()) == []
+
+
+def test_route_guard_r1h_forbids_tenant_db_or_context_deps_on_non_tenant_routes() -> None:
+    """B3 守卫：非 TENANT 路由严禁挂载租户库/租户上下文依赖，且废弃别名已彻底删除。"""
+    import app.core.deps as core_deps
+    import app.tenancy as tenancy_pkg
+    from app.core.deps import TenantReadSession, TenantWriteSession
+
+    assert not hasattr(core_deps, "TenantSessionDep")
+    assert not hasattr(core_deps, "get_tenant_session")
+    assert not hasattr(core_deps, "get_current_tenant_id")
+    assert not hasattr(tenancy_pkg, "get_tenant_session")
+    assert not hasattr(tenancy_pkg, "get_current_tenant_id")
+
+    for label, dep_type in (
+        ("read", TenantReadSession),
+        ("write", TenantWriteSession),
+        ("ctx", TenantContextDep),
+    ):
+        probe_limited = FastAPI()
+
+        def endpoint_limited(_dep: dep_type) -> _SampleOut:  # type: ignore[valid-type]
+            return _SampleOut(ok=True)
+
+        _bind_module(endpoint_limited)
+        probe_limited.add_api_route(
+            f"/api/v1/sample/limited-{label}",
+            endpoint_limited,
+            methods=["GET"],
+            operation_id=f"getLimited_{label}",
+            tags=["sample"],
+            openapi_extra=route_policy(RouteCategory.LIMITED),
+            responses=contract_examples(_SampleOut(ok=True)),
+        )
+        violations = route_violations(probe_limited, frozenset({f"getLimited_{label}"}))
+        assert any("[R1h]" in item for item in violations), f"expected [R1h] violation for {label}, got {violations}"

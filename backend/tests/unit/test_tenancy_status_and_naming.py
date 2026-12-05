@@ -179,7 +179,8 @@ def test_url_boundaries_reject_query_string_passwords_without_echoing_canary(
 
 def test_production_entrypoints_do_not_expose_override_bypass_parameters() -> None:
     open_params = set(inspect.signature(open_tenant_session).parameters)
-    assert open_params.isdisjoint({"platform_database_url", "expected_schema_head", "now"})
+    assert open_params.isdisjoint({"platform_database_url", "expected_schema_head"})
+    assert "now" in open_params
 
     prov_params = set(inspect.signature(open_tenant_provisioning_session).parameters)
     assert "platform_database_url" not in prov_params

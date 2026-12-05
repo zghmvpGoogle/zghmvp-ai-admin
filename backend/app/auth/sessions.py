@@ -7,8 +7,9 @@ from datetime import UTC, datetime
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import update
+from sqlalchemy import case, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
 
@@ -35,6 +36,14 @@ def _validate_revocation_args(reason: str, revoked_at: datetime | None) -> tuple
     return clean_reason, effective_revoked_at
 
 
+def session_lock_level_order() -> ColumnElement[int]:
+    """全局 3 层无环锁序中的会话层级键：Level 1（platform / pending_tenant）先于 Level 3（tenant）。"""
+    return case(
+        (ServerSession.session_type == SessionType.TENANT, 3),
+        else_=1,
+    )
+
+
 # 不注册为 AI 工具：鉴权与会话安全操作（撤销服务端会话）严禁开放给 AI 智能体调用。
 async def revoke_account_sessions(
     session: AsyncSession,
@@ -45,29 +54,33 @@ async def revoke_account_sessions(
     exclude_session_id: UUID | None = None,
     session_type: SessionType | None = None,
 ) -> int:
-    """按账号原子撤销活跃服务端会话（可选排除单条会话或限定会话类型），写入撤销原因与时间，返回本次撤销数。"""
+    """按账号按全局无环锁序（Level 1 优先、再 Level 3，同层按 id 升序 FOR UPDATE）撤销活跃服务端会话。"""
     clean_reason, effective_revoked_at = _validate_revocation_args(reason, revoked_at)
 
-    stmt = update(ServerSession).where(
-        ServerSession.account_id == account_id,
-        ServerSession.status == SessionStatus.ACTIVE,
+    select_stmt = (
+        select(ServerSession)
+        .where(
+            ServerSession.account_id == account_id,
+            ServerSession.status == SessionStatus.ACTIVE,
+        )
+        .order_by(session_lock_level_order().asc(), ServerSession.id.asc())
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if exclude_session_id is not None:
-        stmt = stmt.where(ServerSession.id != exclude_session_id)
+        select_stmt = select_stmt.where(ServerSession.id != exclude_session_id)
     if session_type is not None:
-        stmt = stmt.where(ServerSession.session_type == session_type)
+        select_stmt = select_stmt.where(ServerSession.session_type == session_type)
 
-    stmt = (
-        stmt.values(
-            status=SessionStatus.REVOKED,
-            revoked_reason=clean_reason,
-            revoked_at=effective_revoked_at,
-        )
-        .returning(ServerSession.id)
-        .execution_options(synchronize_session="evaluate")
-    )
-    result = await session.execute(stmt)
-    return len(result.scalars().all())
+    target_sessions = list((await session.execute(select_stmt)).scalars().all())
+    for item in target_sessions:
+        item.status = SessionStatus.REVOKED
+        item.revoked_reason = clean_reason
+        item.revoked_at = effective_revoked_at
+
+    if target_sessions:
+        await session.flush()
+    return len(target_sessions)
 
 
 # 不注册为 AI 工具：鉴权与会话安全操作（撤销单条服务端会话）严禁开放给 AI 智能体调用。

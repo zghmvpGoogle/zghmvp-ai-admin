@@ -1,5 +1,6 @@
 """会话接口路由：登录、刷新、当前会话、改密、我的租户列表、进入租户、进入平台与退出（单一标签 session）。"""
 
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -7,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from app.auth.guard import (
     ClockDep,
     CurrentSessionDep,
+    UtcClock,
     csrf_and_refresh_cookie_openapi_parameters,
     require_csrf_header,
 )
@@ -40,6 +42,15 @@ from app.modules.session.schemas import (
 )
 
 router = APIRouter(prefix="/session", tags=["session"])
+
+
+def _request_clock(request: Request, fallback: UtcClock) -> UtcClock:
+    """复用 enforce_route_policy 采样的同一请求时钟，避免单次 HTTP 请求内到期判定分裂。"""
+    request_now: object = getattr(request.state, "request_now", None)
+    if isinstance(request_now, datetime):
+        return lambda: request_now
+    return fallback
+
 
 _SAMPLE_ACCOUNT_ID = UUID("00000000-0000-4000-8000-000000000001")
 _SAMPLE_TENANT_ID = UUID("00000000-0000-4000-8000-000000000101")
@@ -283,11 +294,12 @@ async def refresh_session(
     ),
 )
 async def get_current_session(
+    request: Request,
     auth_session: CurrentSessionDep,
     db_session: PlatformSessionDep,
     clock: ClockDep,
 ) -> CurrentSessionResponse:
-    return await service.get_current_session_info(db_session, auth_session, clock=clock)
+    return await service.get_current_session_info(db_session, auth_session, clock=_request_clock(request, clock))
 
 
 @router.get(
@@ -304,6 +316,7 @@ async def get_current_session(
     ),
 )
 async def list_my_tenants(
+    request: Request,
     auth_session: CurrentSessionDep,
     db_session: PlatformSessionDep,
     clock: ClockDep,
@@ -315,7 +328,7 @@ async def list_my_tenants(
         auth_session,
         page=page,
         page_size=page_size,
-        clock=clock,
+        clock=_request_clock(request, clock),
     )
 
 
@@ -353,6 +366,7 @@ async def list_my_tenants(
 )
 async def enter_tenant(
     payload: EnterTenantRequest,
+    request: Request,
     auth_session: CurrentSessionDep,
     db_session: PlatformSessionDep,
     settings: SettingsDep,
@@ -363,7 +377,7 @@ async def enter_tenant(
         auth_session,
         tenant_id=payload.tenant_id,
         signing_key=settings.token_signing_key.get_secret_value(),
-        clock=clock,
+        clock=_request_clock(request, clock),
     )
 
 

@@ -30,6 +30,7 @@ from app.auth.sessions import (
     REFRESH_TOKEN_REUSED_REASON,
     REPLACED_BY_LOGIN_REASON,
     revoke_account_sessions,
+    session_lock_level_order,
 )
 from app.core.config_registry import (
     LOGIN_FAILURE_WINDOW_SECONDS_KEY,
@@ -863,7 +864,7 @@ async def get_current_session_info(
         if not decision.allowed:
             raise decision_to_app_error(decision)
 
-        async with open_tenant_session(tenant.id, platform_session=session) as tenant_session:
+        async with open_tenant_session(tenant.id, platform_session=session, now=now) as tenant_session:
             emp_row = (
                 await tenant_session.execute(
                     select(Employee, Department)
@@ -1084,8 +1085,8 @@ async def change_current_password(
                         ServerSession.status == SessionStatus.ACTIVE,
                     ),
                 )
-                .order_by(ServerSession.id)
-                .with_for_update(key_share=True)
+                .order_by(session_lock_level_order().asc(), ServerSession.id.asc())
+                .with_for_update()
                 .execution_options(populate_existing=True)
             )
         )
@@ -1318,39 +1319,61 @@ async def list_my_tenants(
 
     total = len(visible)
     offset = (page - 1) * effective_page_size
-    page_entries = visible[offset : offset + effective_page_size]
 
     items: list[MyTenantItem] = []
-    for tenant, item_status in page_entries:
+    for tenant, item_status in visible[offset:]:
+        if len(items) >= effective_page_size:
+            break
         employee_summary: MyTenantEmployeeSummary | None = None
+        effective_status = item_status
         if item_status is MyTenantStatus.READY:
-            async with open_tenant_session(tenant.id, platform_session=session) as tenant_session:
-                emp_row = (
-                    await tenant_session.execute(
-                        select(Employee, Department)
-                        .outerjoin(Department, Department.id == Employee.primary_department_id)
-                        .where(
-                            Employee.account_id == auth_session.account_id,
-                            Employee.employee_type == EmployeeType.MEMBER.value,
+            try:
+                async with open_tenant_session(tenant.id, platform_session=session, now=now) as tenant_session:
+                    emp_row = (
+                        await tenant_session.execute(
+                            select(Employee, Department)
+                            .outerjoin(Department, Department.id == Employee.primary_department_id)
+                            .where(
+                                Employee.account_id == auth_session.account_id,
+                                Employee.employee_type == EmployeeType.MEMBER.value,
+                            )
                         )
+                    ).one_or_none()
+            except AppError as exc:
+                if exc.code is ErrorCode.TENANT_MAINTENANCE:
+                    effective_status = MyTenantStatus.MAINTENANCE
+                elif exc.code is ErrorCode.TENANT_UNAVAILABLE:
+                    raw_reason = exc.detail.get("reason") if isinstance(exc.detail, dict) else None
+                    if raw_reason == TenantUnavailableReason.EXPIRED.value:
+                        effective_status = MyTenantStatus.EXPIRED
+                    elif raw_reason in {
+                        TenantUnavailableReason.DISABLED.value,
+                        TenantUnavailableReason.NOT_READY.value,
+                        TenantUnavailableReason.NOT_FOUND.value,
+                    }:
+                        total -= 1
+                        continue
+                    else:
+                        raise
+                else:
+                    raise
+            else:
+                if emp_row is not None:
+                    employee, primary_dept = emp_row
+                    employee_summary = MyTenantEmployeeSummary(
+                        employee_id=employee.id,
+                        display_name=employee.display_name,
+                        primary_department_name=primary_dept.name if primary_dept is not None else None,
                     )
-                ).one_or_none()
-            if emp_row is not None:
-                employee, primary_dept = emp_row
-                employee_summary = MyTenantEmployeeSummary(
-                    employee_id=employee.id,
-                    display_name=employee.display_name,
-                    primary_department_name=primary_dept.name if primary_dept is not None else None,
-                )
 
         items.append(
             MyTenantItem(
                 tenant_id=tenant.id,
                 code=tenant.code,
                 name=tenant.name,
-                status=item_status,
-                can_enter=item_status is MyTenantStatus.READY,
-                unavailable_reason=_MY_TENANT_UNAVAILABLE_REASONS.get(item_status),
+                status=effective_status,
+                can_enter=effective_status is MyTenantStatus.READY,
+                unavailable_reason=_MY_TENANT_UNAVAILABLE_REASONS.get(effective_status),
                 employee=employee_summary,
             )
         )
@@ -1372,9 +1395,184 @@ async def enter_tenant_workspace(
     signing_key: str,
     clock: UtcClock = utc_now,
 ) -> SessionTokenResponse:
-    """从待选租户、平台管理或另一租户会话进入目标租户，逐项核对成员关系、租户状态与员工资料，递增版本并签发新令牌。"""
-    # 锁序：PlatformAccount(FOR SHARE) -> ServerSession(FOR NO KEY UPDATE)；
-    # 对 Tenant 仅快照读与外键 FOR KEY SHARE，与 disable_tenant 的 Tenant(FOR NO KEY UPDATE) 完全相容，杜绝 40P01 死锁环
+    """从待选租户、平台管理或另一租户会话进入目标租户，按 3 层无环锁序与停用租户串行化并签发新令牌。"""
+    now = read_clock(clock)
+
+    async def _deny(
+        *,
+        actor_account_id: UUID,
+        session_id: UUID,
+        previous_session_type: str,
+        previous_tenant_id: str | None,
+        error: AppError,
+        reason: str,
+    ) -> NoReturn:
+        await record_platform_audit(
+            session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=actor_account_id,
+            action=AuditAction.SESSION_TENANT_ENTER_DENIED,
+            target_type="tenant",
+            target_id=tenant_id,
+            outcome=AuditOutcome.DENIED,
+            denied_reason=reason,
+            detail={
+                "session_id": str(session_id),
+                "tenant_id": str(tenant_id),
+                "reason": reason,
+                "previous_session_type": previous_session_type,
+                "previous_tenant_id": previous_tenant_id,
+            },
+        )
+        await session.commit()
+        raise error
+
+    def _extract_unavailable_reason(exc: AppError) -> str:
+        if exc.code is ErrorCode.TENANT_MAINTENANCE:
+            return "maintenance"
+        raw_reason = exc.detail.get("reason") if isinstance(exc.detail, dict) else None
+        if isinstance(raw_reason, str) and raw_reason:
+            return raw_reason
+        return TenantUnavailableReason.NOT_READY.value
+
+    # 阶段一（不持有平台库行锁执行跨库员工资格预检）：
+    # 1) 快照核对会话、账号与目标租户/成员资格；
+    # 2) 打开目标租户库核对员工资料，避免跨库 I/O 期间长期占用平台库行锁。
+    pre_row = (
+        await session.execute(
+            select(ServerSession, PlatformAccount)
+            .outerjoin(PlatformAccount, PlatformAccount.id == ServerSession.account_id)
+            .where(ServerSession.id == auth_session.session_id)
+            .execution_options(populate_existing=True)
+        )
+    ).one_or_none()
+    pre_session_row = pre_row[0] if pre_row is not None else None
+    pre_account = pre_row[1] if pre_row is not None else None
+    pre_session = _assert_locked_session_matches(pre_session_row, auth_session, now=now)
+    if pre_session.session_type is not auth_session.session_type:
+        raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，请刷新会话")
+    if pre_account is None or pre_account.status is not PlatformAccountStatus.ACTIVE:
+        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
+    if pre_account.password_change_required:
+        raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
+
+    pre_prev_type = pre_session.session_type.value
+    pre_prev_tenant_id = str(pre_session.current_tenant_id) if pre_session.current_tenant_id is not None else None
+
+    pre_tenant_row = (
+        await session.execute(
+            select(Tenant, TenantMembership)
+            .outerjoin(
+                TenantMembership,
+                (TenantMembership.tenant_id == Tenant.id) & (TenantMembership.account_id == pre_account.id),
+            )
+            .where(Tenant.id == tenant_id)
+            .execution_options(populate_existing=True)
+        )
+    ).one_or_none()
+    if pre_tenant_row is None:
+        await _deny(
+            actor_account_id=pre_account.id,
+            session_id=pre_session.id,
+            previous_session_type=pre_prev_type,
+            previous_tenant_id=pre_prev_tenant_id,
+            error=AppError(
+                ErrorCode.TENANT_UNAVAILABLE,
+                "租户不存在或不可用",
+                detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
+            ),
+            reason=TenantUnavailableReason.NOT_FOUND.value,
+        )
+
+    pre_tenant, pre_membership = pre_tenant_row
+    if pre_membership is None:
+        await _deny(
+            actor_account_id=pre_account.id,
+            session_id=pre_session.id,
+            previous_session_type=pre_prev_type,
+            previous_tenant_id=pre_prev_tenant_id,
+            error=AppError(
+                ErrorCode.TENANT_UNAVAILABLE,
+                "您不是该租户的成员",
+                detail={"reason": TenantUnavailableReason.NOT_MEMBER.value},
+            ),
+            reason=TenantUnavailableReason.NOT_MEMBER.value,
+        )
+    if pre_membership.status is not TenantMembershipStatus.ACTIVE:
+        await _deny(
+            actor_account_id=pre_account.id,
+            session_id=pre_session.id,
+            previous_session_type=pre_prev_type,
+            previous_tenant_id=pre_prev_tenant_id,
+            error=AppError(
+                ErrorCode.TENANT_UNAVAILABLE,
+                "您在该租户的成员资格已停用",
+                detail={"reason": TenantUnavailableReason.MEMBERSHIP_DISABLED.value},
+            ),
+            reason=TenantUnavailableReason.MEMBERSHIP_DISABLED.value,
+        )
+
+    pre_decision = evaluate_tenant_access(
+        exists=True,
+        lifecycle_status=pre_tenant.lifecycle_status,
+        schema_revision=pre_tenant.schema_revision,
+        expected_schema_head=get_tenant_schema_head(),
+        expires_at=pre_tenant.expires_at,
+        now=now,
+    )
+    if not pre_decision.allowed:
+        denied_reason = pre_decision.reason.value if pre_decision.reason is not None else "maintenance"
+        await _deny(
+            actor_account_id=pre_account.id,
+            session_id=pre_session.id,
+            previous_session_type=pre_prev_type,
+            previous_tenant_id=pre_prev_tenant_id,
+            error=decision_to_app_error(pre_decision),
+            reason=denied_reason,
+        )
+
+    try:
+        async with open_tenant_session(pre_tenant.id, platform_session=session, now=now) as tenant_session:
+            employee = (
+                await tenant_session.execute(
+                    select(Employee.id).where(
+                        Employee.account_id == pre_account.id,
+                        Employee.employee_type == EmployeeType.MEMBER.value,
+                    )
+                )
+            ).scalar_one_or_none()
+    except AppError as exc:
+        if exc.code in {ErrorCode.TENANT_UNAVAILABLE, ErrorCode.TENANT_MAINTENANCE}:
+            await _deny(
+                actor_account_id=pre_account.id,
+                session_id=pre_session.id,
+                previous_session_type=pre_prev_type,
+                previous_tenant_id=pre_prev_tenant_id,
+                error=exc,
+                reason=_extract_unavailable_reason(exc),
+            )
+        raise
+
+    if employee is None:
+        await _deny(
+            actor_account_id=pre_account.id,
+            session_id=pre_session.id,
+            previous_session_type=pre_prev_type,
+            previous_tenant_id=pre_prev_tenant_id,
+            error=AppError(
+                ErrorCode.TENANT_UNAVAILABLE,
+                "当前账号在该租户中缺少员工资料",
+                detail={"reason": TenantUnavailableReason.PROFILE_MISSING.value},
+            ),
+            reason=TenantUnavailableReason.PROFILE_MISSING.value,
+        )
+
+    # 阶段二（严格遵守全局 3 层无环锁序的平台库提交事务，与 disableTenant 串行化，零 40P01 死锁环）：
+    # - Level 0: PlatformAccount(FOR SHARE)
+    # - 若当前为 platform / pending_tenant（Level 1）：先锁 ServerSession(FOR UPDATE) -> 再锁 Tenant(FOR SHARE)
+    # - 若当前为 tenant（Level 3）：先锁 Tenant(FOR SHARE)（Level 2）-> 再锁 ServerSession(FOR UPDATE)（Level 3）
+    await session.rollback()
+
     locked_account = (
         await session.execute(
             select(PlatformAccount)
@@ -1383,17 +1581,73 @@ async def enter_tenant_workspace(
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
-    locked_session_row = (
-        await session.execute(
-            select(ServerSession)
-            .where(ServerSession.id == auth_session.session_id)
-            .with_for_update(key_share=True)
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
 
-    now = read_clock(clock)
+    if auth_session.session_type in {SessionType.PLATFORM, SessionType.PENDING_TENANT}:
+        locked_session_row = (
+            await session.execute(
+                select(ServerSession)
+                .where(
+                    ServerSession.id == auth_session.session_id,
+                    ServerSession.session_type.in_((SessionType.PLATFORM, SessionType.PENDING_TENANT)),
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if locked_session_row is None:
+            unlocked_row = (
+                await session.execute(
+                    select(ServerSession)
+                    .where(ServerSession.id == auth_session.session_id)
+                    .execution_options(populate_existing=True)
+                )
+            ).scalar_one_or_none()
+            _assert_locked_session_matches(unlocked_row, auth_session, now=now)
+            raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，请刷新会话")
+
+        locked_tenant = (
+            await session.execute(
+                select(Tenant)
+                .where(Tenant.id == tenant_id)
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+    else:
+        locked_tenant = (
+            await session.execute(
+                select(Tenant)
+                .where(Tenant.id == tenant_id)
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        locked_session_row = (
+            await session.execute(
+                select(ServerSession)
+                .where(
+                    ServerSession.id == auth_session.session_id,
+                    ServerSession.session_type == SessionType.TENANT,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if locked_session_row is None:
+            unlocked_row = (
+                await session.execute(
+                    select(ServerSession)
+                    .where(ServerSession.id == auth_session.session_id)
+                    .execution_options(populate_existing=True)
+                )
+            ).scalar_one_or_none()
+            _assert_locked_session_matches(unlocked_row, auth_session, now=now)
+            raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，请刷新会话")
+
+    # 锁后复核会话状态/类型/版本、账号状态、租户状态与成员资格
     locked_session = _assert_locked_session_matches(locked_session_row, auth_session, now=now)
+    if locked_session.session_type is not auth_session.session_type:
+        raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，请刷新会话")
 
     if locked_account is None or locked_account.status is not PlatformAccountStatus.ACTIVE:
         raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
@@ -1404,102 +1658,78 @@ async def enter_tenant_workspace(
     previous_session_type = locked_session.session_type.value
     previous_tenant_id = str(locked_session.current_tenant_id) if locked_session.current_tenant_id is not None else None
 
-    async def _deny(error: AppError, reason: str) -> NoReturn:
-        await record_platform_audit(
-            session,
-            actor_type=AuditActorType.ACCOUNT,
-            actor_account_id=locked_account.id,
-            action=AuditAction.SESSION_TENANT_ENTER_DENIED,
-            target_type="tenant",
-            target_id=tenant_id,
-            outcome=AuditOutcome.DENIED,
-            denied_reason=reason,
-            detail={
-                "session_id": str(locked_session.id),
-                "tenant_id": str(tenant_id),
-                "reason": reason,
-                "previous_session_type": previous_session_type,
-                "previous_tenant_id": previous_tenant_id,
-            },
-        )
-        await session.commit()
-        raise error
-
-    tenant_row = (
-        await session.execute(
-            select(Tenant, TenantMembership)
-            .outerjoin(
-                TenantMembership,
-                (TenantMembership.tenant_id == Tenant.id) & (TenantMembership.account_id == locked_account.id),
-            )
-            .where(Tenant.id == tenant_id)
-            .execution_options(populate_existing=True)
-        )
-    ).one_or_none()
-
-    if tenant_row is None:
+    if locked_tenant is None:
         await _deny(
-            AppError(
+            actor_account_id=locked_account.id,
+            session_id=locked_session.id,
+            previous_session_type=previous_session_type,
+            previous_tenant_id=previous_tenant_id,
+            error=AppError(
                 ErrorCode.TENANT_UNAVAILABLE,
                 "租户不存在或不可用",
                 detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
             ),
-            TenantUnavailableReason.NOT_FOUND.value,
+            reason=TenantUnavailableReason.NOT_FOUND.value,
         )
 
-    tenant, membership = tenant_row
+    membership = (
+        await session.execute(
+            select(TenantMembership)
+            .where(
+                TenantMembership.tenant_id == locked_tenant.id,
+                TenantMembership.account_id == locked_account.id,
+            )
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
     if membership is None:
         await _deny(
-            AppError(
+            actor_account_id=locked_account.id,
+            session_id=locked_session.id,
+            previous_session_type=previous_session_type,
+            previous_tenant_id=previous_tenant_id,
+            error=AppError(
                 ErrorCode.TENANT_UNAVAILABLE,
                 "您不是该租户的成员",
                 detail={"reason": TenantUnavailableReason.NOT_MEMBER.value},
             ),
-            TenantUnavailableReason.NOT_MEMBER.value,
+            reason=TenantUnavailableReason.NOT_MEMBER.value,
         )
     if membership.status is not TenantMembershipStatus.ACTIVE:
         await _deny(
-            AppError(
+            actor_account_id=locked_account.id,
+            session_id=locked_session.id,
+            previous_session_type=previous_session_type,
+            previous_tenant_id=previous_tenant_id,
+            error=AppError(
                 ErrorCode.TENANT_UNAVAILABLE,
                 "您在该租户的成员资格已停用",
                 detail={"reason": TenantUnavailableReason.MEMBERSHIP_DISABLED.value},
             ),
-            TenantUnavailableReason.MEMBERSHIP_DISABLED.value,
+            reason=TenantUnavailableReason.MEMBERSHIP_DISABLED.value,
         )
 
     decision = evaluate_tenant_access(
         exists=True,
-        lifecycle_status=tenant.lifecycle_status,
-        schema_revision=tenant.schema_revision,
+        lifecycle_status=locked_tenant.lifecycle_status,
+        schema_revision=locked_tenant.schema_revision,
         expected_schema_head=get_tenant_schema_head(),
-        expires_at=tenant.expires_at,
+        expires_at=locked_tenant.expires_at,
         now=now,
     )
     if not decision.allowed:
         denied_reason = decision.reason.value if decision.reason is not None else "maintenance"
-        await _deny(decision_to_app_error(decision), denied_reason)
-
-    async with open_tenant_session(tenant.id, platform_session=session) as tenant_session:
-        employee = (
-            await tenant_session.execute(
-                select(Employee.id).where(
-                    Employee.account_id == locked_account.id,
-                    Employee.employee_type == EmployeeType.MEMBER.value,
-                )
-            )
-        ).scalar_one_or_none()
-    if employee is None:
         await _deny(
-            AppError(
-                ErrorCode.TENANT_UNAVAILABLE,
-                "当前账号在该租户中缺少员工资料",
-                detail={"reason": TenantUnavailableReason.PROFILE_MISSING.value},
-            ),
-            TenantUnavailableReason.PROFILE_MISSING.value,
+            actor_account_id=locked_account.id,
+            session_id=locked_session.id,
+            previous_session_type=previous_session_type,
+            previous_tenant_id=previous_tenant_id,
+            error=decision_to_app_error(decision),
+            reason=denied_reason,
         )
 
     locked_session.session_type = SessionType.TENANT
-    locked_session.current_tenant_id = tenant.id
+    locked_session.current_tenant_id = locked_tenant.id
     locked_session.session_version += 1
     await session.flush()
 
@@ -1513,8 +1743,8 @@ async def enter_tenant_workspace(
         outcome=AuditOutcome.ALLOWED,
         detail={
             "session_id": str(locked_session.id),
-            "tenant_id": str(tenant.id),
-            "tenant_code": tenant.code,
+            "tenant_id": str(locked_tenant.id),
+            "tenant_code": locked_tenant.code,
             "new_session_version": locked_session.session_version,
             "previous_session_type": previous_session_type,
             "previous_tenant_id": previous_tenant_id,
@@ -1560,7 +1790,7 @@ async def revoke_tenant_sessions(
     if effective_revoked_at.tzinfo is None:
         raise ValueError("revoked_at 必须携带时区信息")
 
-    # 仅锁目标租户活跃工作会话（ORDER BY id ASC, FOR NO KEY UPDATE），绝不反向锁回账号或租户
+    # 仅锁目标租户活跃工作会话（Level 3：ORDER BY id ASC, FOR UPDATE），与 revoke_account_sessions 完全同序
     stmt = (
         select(ServerSession)
         .where(
@@ -1569,7 +1799,7 @@ async def revoke_tenant_sessions(
             ServerSession.status == SessionStatus.ACTIVE,
         )
         .order_by(ServerSession.id.asc())
-        .with_for_update(key_share=True)
+        .with_for_update()
         .execution_options(populate_existing=True)
     )
     if account_id is not None:

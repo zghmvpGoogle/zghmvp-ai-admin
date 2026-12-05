@@ -3,7 +3,7 @@
 import asyncio
 import contextlib
 import secrets
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -18,6 +18,8 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.auth.permissions as auth_permissions
+import app.core.deps as core_deps
+import app.modules.platform.service as platform_service
 import app.modules.session.service as session_service
 import app.modules.tenants.service as tenants_service
 from app.auth.guard import (
@@ -28,7 +30,7 @@ from app.auth.guard import (
 )
 from app.auth.permissions import PermissionDescriptor, PermissionScope
 from app.auth.routes import RouteCategory, route_policy
-from app.core.deps import TenantReadSession, TenantWriteSession
+from app.core.deps import PlatformSessionDep, TenantReadSession, TenantWriteSession
 from app.core.errors import AppError, ErrorCode
 from app.core.security import hash_password
 from app.core.settings import AppEnv, Settings
@@ -1263,3 +1265,999 @@ def test_disable_tenant_revokes_only_target_tenant_sessions_and_concurrent_enter
             await engine.dispose()
 
     asyncio.run(_concurrent_disable_and_enter())
+
+
+def test_b1_concurrent_enter_tenant_and_disable_tenant_serialization(
+    dual_tenant_env: _DualTenantEnv,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B1 回归：并发 enterTenant 与 disableTenant 按 3 层无环锁序严格串行化，杜绝漏撤、旧 AT 复活与 40P01 死锁。"""
+    signing_key = dual_tenant_env.settings.token_signing_key.get_secret_value()
+    tenant_a_id = dual_tenant_env.tenant_a.tenant_id
+    tenant_b_id = dual_tenant_env.tenant_b.tenant_id
+
+    async def _run_b1() -> None:
+        engine = create_platform_engine(dual_tenant_env.platform_db_url)
+        factory = create_platform_session_factory(engine)
+        now = datetime.now(UTC)
+        try:
+            # --- 场景 1：停用先提交（在目标库员工核对完、Phase 2 flush 前挂起从 B 与 pending 进入 A） ---
+            async with factory() as seed_s:
+                op_sess = ServerSession(
+                    account_id=dual_tenant_env.operator_id,
+                    session_type=SessionType.PLATFORM,
+                    current_tenant_id=None,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=secrets.token_hex(32),
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                existing_a_sess = ServerSession(
+                    account_id=dual_tenant_env.member_id,
+                    session_type=SessionType.TENANT,
+                    current_tenant_id=tenant_a_id,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=secrets.token_hex(32),
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                from_b_sess = ServerSession(
+                    account_id=dual_tenant_env.member_id,
+                    session_type=SessionType.TENANT,
+                    current_tenant_id=tenant_b_id,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=secrets.token_hex(32),
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                from_pending_sess = ServerSession(
+                    account_id=dual_tenant_env.member_id,
+                    session_type=SessionType.PENDING_TENANT,
+                    current_tenant_id=None,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=secrets.token_hex(32),
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                seed_s.add_all([op_sess, existing_a_sess, from_b_sess, from_pending_sess])
+                await seed_s.commit()
+
+                op_auth = AuthenticatedSession(
+                    session_id=op_sess.id,
+                    account_id=dual_tenant_env.operator_id,
+                    session_type=SessionType.PLATFORM,
+                    session_version=1,
+                    username=dual_tenant_env.operator_username,
+                    display_name="平台运维",
+                    email=f"{dual_tenant_env.operator_username}@example.com",
+                    password_change_required=False,
+                    tenant_id=None,
+                )
+                from_b_auth = AuthenticatedSession(
+                    session_id=from_b_sess.id,
+                    account_id=dual_tenant_env.member_id,
+                    session_type=SessionType.TENANT,
+                    session_version=1,
+                    username=dual_tenant_env.member_username,
+                    display_name="陈静",
+                    email=f"{dual_tenant_env.member_username}@example.com",
+                    password_change_required=False,
+                    tenant_id=tenant_b_id,
+                )
+                from_pending_auth = AuthenticatedSession(
+                    session_id=from_pending_sess.id,
+                    account_id=dual_tenant_env.member_id,
+                    session_type=SessionType.PENDING_TENANT,
+                    session_version=1,
+                    username=dual_tenant_env.member_username,
+                    display_name="陈静",
+                    email=f"{dual_tenant_env.member_username}@example.com",
+                    password_change_required=False,
+                    tenant_id=None,
+                )
+
+            paused_count = 0
+            both_checked = asyncio.Event()
+            release_after_disable = asyncio.Event()
+            real_open = session_service.open_tenant_session
+
+            @contextlib.asynccontextmanager
+            async def _pause_after_employee_check(
+                tid: UUID,
+                *,
+                platform_session: AsyncSession,
+                engine_pool: TenantEnginePool | None = None,
+                now: datetime | None = None,
+            ) -> AsyncGenerator[AsyncSession]:
+                nonlocal paused_count
+                async with real_open(tid, platform_session=platform_session, engine_pool=engine_pool, now=now) as ts:
+                    yield ts
+                paused_count += 1
+                if paused_count == 2:
+                    both_checked.set()
+                await release_after_disable.wait()
+
+            monkeypatch.setattr(session_service, "open_tenant_session", _pause_after_employee_check)
+
+            async def _enter_expect_disabled(auth_s: AuthenticatedSession) -> AppError:
+                async with factory() as s:
+                    with pytest.raises(AppError) as exc_info:
+                        await session_service.enter_tenant_workspace(
+                            s,
+                            auth_s,
+                            tenant_id=tenant_a_id,
+                            signing_key=signing_key,
+                        )
+                    return exc_info.value
+
+            t_b = asyncio.create_task(_enter_expect_disabled(from_b_auth))
+            t_p = asyncio.create_task(_enter_expect_disabled(from_pending_auth))
+            await asyncio.wait_for(both_checked.wait(), timeout=10)
+
+            # 在两条进入请求完成员工核对、尚未 Phase 2 落库前，完整提交 disableTenant(A)
+            async with factory() as dis_s:
+                await tenants_service.disable_tenant(dis_s, op_auth, tenant_id=tenant_a_id)
+
+            release_after_disable.set()
+            err_b, err_p = await asyncio.gather(t_b, t_p)
+            monkeypatch.setattr(session_service, "open_tenant_session", real_open)
+
+            for err in (err_b, err_p):
+                assert err.code is ErrorCode.TENANT_UNAVAILABLE
+                assert err.detail == {"reason": "disabled"}
+
+            # 停用后 A 零活跃会话，旧 A 会话已被撤销，B 与平台会话完好保留
+            async with factory() as check_s:
+                active_a = (
+                    (
+                        await check_s.execute(
+                            select(ServerSession).where(
+                                ServerSession.current_tenant_id == tenant_a_id,
+                                ServerSession.status == SessionStatus.ACTIVE,
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                assert active_a == []
+                refreshed_existing_a = await check_s.get(ServerSession, existing_a_sess.id)
+                refreshed_b = await check_s.get(ServerSession, from_b_sess.id)
+                refreshed_op = await check_s.get(ServerSession, op_sess.id)
+                assert refreshed_existing_a is not None
+                assert refreshed_existing_a.status is SessionStatus.REVOKED
+                assert refreshed_existing_a.revoked_reason == "tenant_disabled"
+                assert refreshed_b is not None
+                assert refreshed_b.status is SessionStatus.ACTIVE
+                assert refreshed_b.current_tenant_id == tenant_b_id
+                assert refreshed_op is not None
+                assert refreshed_op.status is SessionStatus.ACTIVE
+
+            # 重启用 A 后，停用前的旧 A 凭据依然返回 AUTH_SESSION_REVOKED（绝不复活）
+            async with factory() as en_s:
+                await tenants_service.enable_tenant(en_s, op_auth, tenant_id=tenant_a_id)
+
+            from app.core.tokens import create_access_token
+
+            old_a_token = create_access_token(
+                account_id=dual_tenant_env.member_id,
+                session_id=existing_a_sess.id,
+                session_version=1,
+                signing_key=signing_key,
+                ttl_seconds=900,
+                issued_at=now,
+            ).token
+            app = create_app(settings=dual_tenant_env.settings)
+            with TestClient(app, base_url="https://testserver") as client:
+                r_old = client.get("/api/v1/session/me", headers=_auth(old_a_token))
+                assert r_old.status_code == 401
+                assert r_old.json()["code"] == ErrorCode.AUTH_SESSION_REVOKED
+
+            # --- 场景 2：反向排序（enterTenant 先锁 Tenant(A) FOR SHARE 提交 -> disableTenant 必撤销） ---
+            enter_holding_lock = asyncio.Event()
+            release_enter_commit = asyncio.Event()
+            disable_finished = asyncio.Event()
+
+            async def _enter_first() -> str:
+                async with factory() as s:
+                    real_commit = s.commit
+
+                    async def _gated_commit() -> None:
+                        enter_holding_lock.set()
+                        await release_enter_commit.wait()
+                        await real_commit()
+
+                    s.commit = _gated_commit  # type: ignore[method-assign]
+                    resp = await session_service.enter_tenant_workspace(
+                        s,
+                        from_pending_auth,
+                        tenant_id=tenant_a_id,
+                        signing_key=signing_key,
+                    )
+                    return resp.access_token
+
+            async def _disable_second() -> None:
+                await asyncio.wait_for(enter_holding_lock.wait(), timeout=10)
+                async with factory() as s:
+                    await tenants_service.disable_tenant(s, op_auth, tenant_id=tenant_a_id)
+                disable_finished.set()
+
+            t_enter_first = asyncio.create_task(_enter_first())
+            t_disable_second = asyncio.create_task(_disable_second())
+
+            await asyncio.wait_for(enter_holding_lock.wait(), timeout=10)
+            # 确认 disableTenant 确实阻塞在 Tenant(A) 锁上，尚未提前提交漏撤
+            await asyncio.sleep(0.2)
+            assert not disable_finished.is_set()
+
+            release_enter_commit.set()
+            newly_entered_token, _ = await asyncio.gather(t_enter_first, t_disable_second)
+
+            async with factory() as check_s2:
+                active_a2 = (
+                    (
+                        await check_s2.execute(
+                            select(ServerSession).where(
+                                ServerSession.current_tenant_id == tenant_a_id,
+                                ServerSession.status == SessionStatus.ACTIVE,
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                assert active_a2 == []
+                entered_row = await check_s2.get(ServerSession, from_pending_sess.id)
+                assert entered_row is not None
+                assert entered_row.current_tenant_id == tenant_a_id
+                assert entered_row.session_version == 2
+                assert entered_row.status is SessionStatus.REVOKED
+                assert entered_row.revoked_reason == "tenant_disabled"
+
+            # 重启用 A 后，刚才签发的 newly_entered_token 同样不可复活
+            async with factory() as en_s2:
+                await tenants_service.enable_tenant(en_s2, op_auth, tenant_id=tenant_a_id)
+            with TestClient(app, base_url="https://testserver") as client:
+                r_revived = client.get("/api/v1/session/me", headers=_auth(newly_entered_token))
+                assert r_revived.status_code == 401
+                assert r_revived.json()["code"] == ErrorCode.AUTH_SESSION_REVOKED
+
+            # --- 场景 3：A -> B 切换与 disableTenant(A) 同跑，无 40P01 且终态严格一致 ---
+            async with factory() as seed_s3:
+                a_to_b_sess = ServerSession(
+                    account_id=dual_tenant_env.member_id,
+                    session_type=SessionType.TENANT,
+                    current_tenant_id=tenant_a_id,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=secrets.token_hex(32),
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                seed_s3.add(a_to_b_sess)
+                await seed_s3.commit()
+                a_to_b_auth = AuthenticatedSession(
+                    session_id=a_to_b_sess.id,
+                    account_id=dual_tenant_env.member_id,
+                    session_type=SessionType.TENANT,
+                    session_version=1,
+                    username=dual_tenant_env.member_username,
+                    display_name="陈静",
+                    email=f"{dual_tenant_env.member_username}@example.com",
+                    password_change_required=False,
+                    tenant_id=tenant_a_id,
+                )
+
+            enter_b_outcome: list[str] = []
+
+            enter_b_errors: list[ErrorCode] = []
+
+            async def _switch_a_to_b() -> None:
+                async with factory() as s:
+                    try:
+                        await session_service.enter_tenant_workspace(
+                            s,
+                            a_to_b_auth,
+                            tenant_id=tenant_b_id,
+                            signing_key=signing_key,
+                        )
+                        enter_b_outcome.append("switched")
+                    except AppError as exc:
+                        enter_b_errors.append(exc.code)
+                        enter_b_outcome.append("revoked")
+
+            async def _disable_a_concurrent() -> None:
+                async with factory() as s:
+                    await tenants_service.disable_tenant(s, op_auth, tenant_id=tenant_a_id)
+
+            await asyncio.gather(_switch_a_to_b(), _disable_a_concurrent())
+            async with factory() as check_s3:
+                row3 = await check_s3.get(ServerSession, a_to_b_sess.id)
+                assert row3 is not None
+                if enter_b_outcome == ["switched"]:
+                    assert row3.status is SessionStatus.ACTIVE
+                    assert row3.current_tenant_id == tenant_b_id
+                    assert row3.session_version == 2
+                else:
+                    assert enter_b_outcome == ["revoked"]
+                    assert enter_b_errors == [ErrorCode.AUTH_SESSION_REVOKED]
+                    assert row3.status is SessionStatus.REVOKED
+                    assert row3.revoked_reason == "tenant_disabled"
+        finally:
+            await dispose_all_tenant_engines()
+            await engine.dispose()
+
+    asyncio.run(_run_b1())
+
+
+def test_b2_concurrent_disable_tenant_and_cli_password_reset_no_deadlock(
+    dual_tenant_env: _DualTenantEnv,
+) -> None:
+    """B2 回归：物理顺序与 UUID 相反的两条 A 会话下，并发 disableTenant(A) 与 CLI 改密按统一锁序执行零 40P01。"""
+    tenant_a_id = dual_tenant_env.tenant_a.tenant_id
+    tenant_b_id = dual_tenant_env.tenant_b.tenant_id
+
+    async def _run_b2() -> None:
+        engine = create_platform_engine(dual_tenant_env.platform_db_url)
+        factory = create_platform_session_factory(engine)
+        now = datetime.now(UTC)
+        try:
+            # 构造管理员 X（复用 operator，先补建其在 A/B 的成员关系以便语义完整），再由另一操作员 Y 执行停用
+            async with factory() as seed_s:
+                op_y = PlatformAccount(
+                    username=f"op_y_{secrets.token_hex(4)}",
+                    email=f"opy_{secrets.token_hex(4)}@example.com",
+                    display_name="平台运维乙",
+                    password_hash=hash_password("OpYPass#2026"),
+                    password_change_required=False,
+                )
+                seed_s.add(op_y)
+                await seed_s.flush()
+                seed_s.add(PlatformAdmin(account_id=op_y.id, status=PlatformAdminStatus.ENABLED))
+                op_y_sess = ServerSession(
+                    account_id=op_y.id,
+                    session_type=SessionType.PLATFORM,
+                    current_tenant_id=None,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=secrets.token_hex(32),
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                seed_s.add(op_y_sess)
+                await seed_s.commit()
+
+                op_y_auth = AuthenticatedSession(
+                    session_id=op_y_sess.id,
+                    account_id=op_y.id,
+                    session_type=SessionType.PLATFORM,
+                    session_version=1,
+                    username=op_y.username,
+                    display_name=op_y.display_name,
+                    email=op_y.email,
+                    password_change_required=False,
+                    tenant_id=None,
+                )
+
+                # 先验证：单独停用 A 只撤 X 的 A 会话，不影响 X 的 B 与平台会话
+                s_a_high_1 = ServerSession(
+                    id=UUID("ffffffff-0000-4000-8000-000000000002"),
+                    account_id=dual_tenant_env.operator_id,
+                    session_type=SessionType.TENANT,
+                    current_tenant_id=tenant_a_id,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=secrets.token_hex(32),
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                seed_s.add(s_a_high_1)
+                await seed_s.commit()
+
+                s_a_low_1 = ServerSession(
+                    id=UUID("00000001-0000-4000-8000-000000000001"),
+                    account_id=dual_tenant_env.operator_id,
+                    session_type=SessionType.TENANT,
+                    current_tenant_id=tenant_a_id,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=secrets.token_hex(32),
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                s_b_keep = ServerSession(
+                    account_id=dual_tenant_env.operator_id,
+                    session_type=SessionType.TENANT,
+                    current_tenant_id=tenant_b_id,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=secrets.token_hex(32),
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                s_plat_keep = ServerSession(
+                    account_id=dual_tenant_env.operator_id,
+                    session_type=SessionType.PLATFORM,
+                    current_tenant_id=None,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=secrets.token_hex(32),
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                seed_s.add_all([s_a_low_1, s_b_keep, s_plat_keep])
+                await seed_s.commit()
+
+            async with factory() as dis_only_s:
+                await tenants_service.disable_tenant(dis_only_s, op_y_auth, tenant_id=tenant_a_id)
+
+            async with factory() as check_only_s:
+                row_h = await check_only_s.get(ServerSession, s_a_high_1.id)
+                row_l = await check_only_s.get(ServerSession, s_a_low_1.id)
+                row_b = await check_only_s.get(ServerSession, s_b_keep.id)
+                row_p = await check_only_s.get(ServerSession, s_plat_keep.id)
+                assert row_h is not None
+                assert row_h.status is SessionStatus.REVOKED
+                assert row_l is not None
+                assert row_l.status is SessionStatus.REVOKED
+                assert row_b is not None
+                assert row_b.status is SessionStatus.ACTIVE
+                assert row_p is not None
+                assert row_p.status is SessionStatus.ACTIVE
+
+            # 重启用 A 并再建物理顺序与 UUID 相反的两条 A 会话，并发跑 disableTenant(A) + CLI 重置 X 密码
+            async with factory() as en_s:
+                await tenants_service.enable_tenant(en_s, op_y_auth, tenant_id=tenant_a_id)
+
+            async with factory() as seed_s2:
+                s_high_2 = ServerSession(
+                    id=UUID("eeeeeeee-0000-4000-8000-000000000002"),
+                    account_id=dual_tenant_env.operator_id,
+                    session_type=SessionType.TENANT,
+                    current_tenant_id=tenant_a_id,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=secrets.token_hex(32),
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                seed_s2.add(s_high_2)
+                await seed_s2.commit()
+                s_low_2 = ServerSession(
+                    id=UUID("00000002-0000-4000-8000-000000000001"),
+                    account_id=dual_tenant_env.operator_id,
+                    session_type=SessionType.TENANT,
+                    current_tenant_id=tenant_a_id,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash=secrets.token_hex(32),
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                seed_s2.add(s_low_2)
+                await seed_s2.commit()
+
+            # 用第三连接先在 s_low_2 上持 FOR SHARE 锁，令两条并发事务在真实 PG 18 中同时进入锁等待后再同步放行
+            async with factory() as blocker_s:
+                await blocker_s.execute(
+                    select(ServerSession).where(ServerSession.id == s_low_2.id).with_for_update(read=True)
+                )
+
+                async def _run_disable() -> None:
+                    async with factory() as s:
+                        await tenants_service.disable_tenant(s, op_y_auth, tenant_id=tenant_a_id)
+
+                async def _run_cli_reset() -> None:
+                    async with factory() as s:
+                        await platform_service.reset_platform_admin_password_cli(
+                            s,
+                            account_identifier=dual_tenant_env.operator_username,
+                            operator="ops-tester",
+                            reason="并发锁序回归验证",
+                            os_user="tester",
+                        )
+
+                t_dis = asyncio.create_task(_run_disable())
+                t_cli = asyncio.create_task(_run_cli_reset())
+
+                # 等待两条并发事务均真正阻塞在锁上（可观察锁等待）
+                await asyncio.sleep(0.25)
+                assert not t_dis.done()
+                assert not t_cli.done()
+
+                # 释放阻塞锁，两条事务必须均成功且零 40P01 死锁
+                await blocker_s.rollback()
+                await asyncio.gather(t_dis, t_cli)
+
+            async with factory() as verify_s:
+                for sid in (s_high_2.id, s_low_2.id, s_b_keep.id, s_plat_keep.id):
+                    row = await verify_s.get(ServerSession, sid)
+                    assert row is not None
+                    assert row.status is SessionStatus.REVOKED
+        finally:
+            await dispose_all_tenant_engines()
+            await engine.dispose()
+
+    asyncio.run(_run_b2())
+
+
+def test_b3_limited_route_cannot_borrow_tenant_db_and_tenant_route_param_order_independent(
+    dual_tenant_env: _DualTenantEnv,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B3 回归：误挂租户库依赖的 LIMITED 路由在成员停用时绝不借出租户库；TENANT 路由不依赖参数排列顺序。"""
+    probe_perm = "tenant:b3probe:read"
+    patched_catalog = MappingProxyType(
+        {
+            **auth_permissions.PERMISSION_CATALOG,
+            probe_perm: PermissionDescriptor(
+                code=probe_perm,
+                scope=PermissionScope.TENANT,
+                module="b3probe",
+                module_title="B3探针",
+                name="B3探针只读",
+                description="验证依赖顺序与非 TENANT 隔离",
+            ),
+        }
+    )
+    monkeypatch.setattr(auth_permissions, "PERMISSION_CATALOG", patched_catalog)
+
+    async def _grant_plan_perm(session: AsyncSession) -> None:
+        plan = await session.get(Plan, dual_tenant_env.plan_id)
+        assert plan is not None
+        plan.permission_codes = [*plan.permission_codes, probe_perm]
+        await session.commit()
+
+    _run_db(dual_tenant_env.platform_db_url, _grant_plan_perm)
+
+    app = create_app(settings=dual_tenant_env.settings)
+    probe_router = APIRouter(prefix="/api/v1/_b3_probe", tags=["b3probe"])
+
+    @probe_router.get(
+        "/limited-read",
+        operation_id="b3LimitedRead",
+        openapi_extra=route_policy(RouteCategory.LIMITED),
+    )
+    async def _limited_read(db: TenantReadSession) -> dict[str, str]:
+        name = (await db.execute(text("SELECT current_database()"))).scalar_one()
+        return {"database": str(name)}
+
+    @probe_router.post(
+        "/limited-write",
+        operation_id="b3LimitedWrite",
+        openapi_extra=route_policy(RouteCategory.LIMITED),
+    )
+    async def _limited_write(db: TenantWriteSession) -> dict[str, str]:
+        name = (await db.execute(text("SELECT current_database()"))).scalar_one()
+        return {"database": str(name)}
+
+    # 刻意把 TenantReadSession 写在 TenantContextDep 之前，验证不依赖参数排列顺序即可先跑第 5–9 步鉴权再开库
+    @probe_router.get(
+        "/tenant-reversed",
+        operation_id="b3TenantReversed",
+        openapi_extra=route_policy(RouteCategory.TENANT, probe_perm),
+    )
+    async def _tenant_reversed(db: TenantReadSession, ctx: TenantContextDep) -> dict[str, str]:
+        name = (await db.execute(text("SELECT current_database()"))).scalar_one()
+        return {"tenant_id": str(ctx.tenant_id), "database": str(name)}
+
+    app.include_router(probe_router)
+
+    borrow_count = 0
+    real_deps_open = core_deps.open_tenant_session
+
+    @contextlib.asynccontextmanager
+    async def _counting_open(
+        tid: UUID,
+        *,
+        platform_session: AsyncSession,
+        engine_pool: TenantEnginePool | None = None,
+        now: datetime | None = None,
+    ) -> AsyncGenerator[AsyncSession]:
+        nonlocal borrow_count
+        borrow_count += 1
+        async with real_deps_open(tid, platform_session=platform_session, engine_pool=engine_pool, now=now) as ts:
+            yield ts
+
+    monkeypatch.setattr(core_deps, "open_tenant_session", _counting_open)
+
+    with TestClient(app, base_url="https://testserver", raise_server_exceptions=False) as client:
+        tok_login = str(
+            _login(client, dual_tenant_env.member_username, dual_tenant_env.member_password)["access_token"]
+        )
+        tok_a = client.post(
+            "/api/v1/session/tenant",
+            headers=_auth(tok_login),
+            json={"tenant_id": str(dual_tenant_env.tenant_a.tenant_id)},
+        ).json()["access_token"]
+
+        # 合法 A 会话访问参数反序的 TENANT 路由 -> 正常命中 A 库
+        borrow_count = 0
+        r_a = client.get("/api/v1/_b3_probe/tenant-reversed", headers=_auth(tok_a))
+        assert r_a.status_code == 200, r_a.text
+        assert r_a.json() == {
+            "tenant_id": str(dual_tenant_env.tenant_a.tenant_id),
+            "database": dual_tenant_env.tenant_a.database_name,
+        }
+        assert borrow_count == 1
+
+        # 切换到 B 会话 -> 命中 B 库，严格隔离
+        tok_b = client.post(
+            "/api/v1/session/tenant",
+            headers=_auth(tok_a),
+            json={"tenant_id": str(dual_tenant_env.tenant_b.tenant_id)},
+        ).json()["access_token"]
+        r_b = client.get("/api/v1/_b3_probe/tenant-reversed", headers=_auth(tok_b))
+        assert r_b.status_code == 200, r_b.text
+        assert r_b.json() == {
+            "tenant_id": str(dual_tenant_env.tenant_b.tenant_id),
+            "database": dual_tenant_env.tenant_b.database_name,
+        }
+
+        # 停用成员在 B 的成员资格：访问 LIMITED 探针（含读写依赖）与参数反序 TENANT 探针均绝不借出租户库
+        async def _disable_b_member(session: AsyncSession) -> None:
+            await session.execute(
+                update(TenantMembership)
+                .where(
+                    TenantMembership.tenant_id == dual_tenant_env.tenant_b.tenant_id,
+                    TenantMembership.account_id == dual_tenant_env.member_id,
+                )
+                .values(status=TenantMembershipStatus.DISABLED)
+            )
+            await session.commit()
+
+        _run_db(dual_tenant_env.platform_db_url, _disable_b_member)
+
+        borrow_count = 0
+        r_lim_r = client.get("/api/v1/_b3_probe/limited-read", headers=_auth(tok_b))
+        assert r_lim_r.status_code == 500
+        r_lim_w = client.post("/api/v1/_b3_probe/limited-write", headers=_auth(tok_b))
+        assert r_lim_w.status_code == 500
+        assert borrow_count == 0
+
+        r_ten_dis = client.get("/api/v1/_b3_probe/tenant-reversed", headers=_auth(tok_b))
+        assert r_ten_dis.status_code == 403
+        assert r_ten_dis.json()["code"] == ErrorCode.TENANT_UNAVAILABLE
+        assert r_ten_dis.json()["detail"] == {"reason": "membership_disabled"}
+        assert borrow_count == 0
+
+
+def test_b4_clock_propagates_consistently_across_all_session_and_tenant_routes(
+    dual_tenant_env: _DualTenantEnv,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B4 回归：注入时钟 2026-06-01 下租户 expires_at=2026-07-01（按墙钟已过期），全链路一致判定未到期并放行。"""
+    fixed_clock_time = datetime(2026, 6, 1, 0, 0, 0, tzinfo=UTC)
+    tenant_expires_at = datetime(2026, 7, 1, 0, 0, 0, tzinfo=UTC)
+    probe_perm = "tenant:b4clock:read"
+    patched_catalog = MappingProxyType(
+        {
+            **auth_permissions.PERMISSION_CATALOG,
+            probe_perm: PermissionDescriptor(
+                code=probe_perm,
+                scope=PermissionScope.TENANT,
+                module="b4clock",
+                module_title="B4时钟探针",
+                name="B4时钟探针只读",
+                description="验证全链路请求时钟一致性",
+            ),
+        }
+    )
+    monkeypatch.setattr(auth_permissions, "PERMISSION_CATALOG", patched_catalog)
+
+    async def _prepare_b4(session: AsyncSession) -> None:
+        plan = await session.get(Plan, dual_tenant_env.plan_id)
+        assert plan is not None
+        plan.permission_codes = [*plan.permission_codes, probe_perm]
+        tenant_a = await session.get(Tenant, dual_tenant_env.tenant_a.tenant_id)
+        assert tenant_a is not None
+        tenant_a.expires_at = tenant_expires_at
+        await session.commit()
+
+    _run_db(dual_tenant_env.platform_db_url, _prepare_b4)
+
+    app = create_app(settings=dual_tenant_env.settings)
+    app.dependency_overrides[get_clock] = lambda: lambda: fixed_clock_time
+
+    probe_router = APIRouter(prefix="/api/v1/_b4_probe", tags=["b4clock"])
+
+    @probe_router.get(
+        "/read",
+        operation_id="b4ClockRead",
+        openapi_extra=route_policy(RouteCategory.TENANT, probe_perm),
+    )
+    async def _b4_read(ctx: TenantContextDep, db: TenantReadSession) -> dict[str, str]:
+        db_name = (await db.execute(text("SELECT current_database()"))).scalar_one()
+        return {"tenant_id": str(ctx.tenant_id), "database": str(db_name)}
+
+    @probe_router.post(
+        "/write",
+        operation_id="b4ClockWrite",
+        openapi_extra=route_policy(RouteCategory.TENANT, probe_perm),
+    )
+    async def _b4_write(ctx: TenantContextDep, db: TenantWriteSession) -> dict[str, str]:
+        db_name = (await db.execute(text("SELECT current_database()"))).scalar_one()
+        return {"tenant_id": str(ctx.tenant_id), "database": str(db_name)}
+
+    app.include_router(probe_router)
+
+    with TestClient(app, base_url="https://testserver") as client:
+        tok_login = str(
+            _login(client, dual_tenant_env.member_username, dual_tenant_env.member_password)["access_token"]
+        )
+
+        # 1. GET /api/v1/session/tenants：alpha 必须为 ready 且成功连库带出员工信息
+        r_list = client.get("/api/v1/session/tenants", headers=_auth(tok_login))
+        assert r_list.status_code == 200, r_list.text
+        alpha_item = next(item for item in r_list.json()["items"] if item["code"] == dual_tenant_env.tenant_a.code)
+        assert alpha_item["status"] == "ready"
+        assert alpha_item["can_enter"] is True
+        assert alpha_item["employee"] is not None
+
+        # 2. POST /api/v1/session/tenant：进入 alpha 必须成功
+        r_enter = client.post(
+            "/api/v1/session/tenant",
+            headers=_auth(tok_login),
+            json={"tenant_id": str(dual_tenant_env.tenant_a.tenant_id)},
+        )
+        assert r_enter.status_code == 200, r_enter.text
+        tok_a = str(r_enter.json()["access_token"])
+
+        # 3. GET /api/v1/session/me：返回 tenant 与 employee
+        r_me = client.get("/api/v1/session/me", headers=_auth(tok_a))
+        assert r_me.status_code == 200, r_me.text
+        assert r_me.json()["tenant"]["tenant_id"] == str(dual_tenant_env.tenant_a.tenant_id)
+        assert r_me.json()["employee"] is not None
+
+        # 4. TENANT 读写探针路由均按同一注入时钟放行
+        r_read = client.get("/api/v1/_b4_probe/read", headers=_auth(tok_a))
+        assert r_read.status_code == 200, r_read.text
+        assert r_read.json()["database"] == dual_tenant_env.tenant_a.database_name
+
+        r_write = client.post("/api/v1/_b4_probe/write", headers=_auth(tok_a))
+        assert r_write.status_code == 200, r_write.text
+        assert r_write.json()["database"] == dual_tenant_env.tenant_a.database_name
+
+
+def test_b5_mid_request_tenant_status_change_handling_in_list_and_enter(
+    dual_tenant_env: _DualTenantEnv,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B5 回归：二次核对遭遇并发状态变更时，listMyTenants 优雅降级/剔除，enterTenant 必写拒绝审计。"""
+    app = create_app(settings=dual_tenant_env.settings)
+    alpha_id = dual_tenant_env.tenant_a.tenant_id
+    real_open = session_service.open_tenant_session
+
+    async def _set_alpha_status(status: TenantLifecycleStatus) -> None:
+        engine = create_platform_engine(dual_tenant_env.platform_db_url)
+        factory = create_platform_session_factory(engine)
+        try:
+            async with factory() as s:
+                row = await s.get(Tenant, alpha_id)
+                assert row is not None
+                row.lifecycle_status = status
+                await s.commit()
+        finally:
+            await engine.dispose()
+
+    with TestClient(app, base_url="https://testserver") as client:
+        tok_login = str(
+            _login(client, dual_tenant_env.member_username, dual_tenant_env.member_password)["access_token"]
+        )
+
+        # 1. listMyTenants：初查后、打开 alpha 库前将 alpha 置为 maintenance -> 仍 200，alpha 降级且 beta 正常
+        switched_once = False
+
+        @contextlib.asynccontextmanager
+        async def _flip_alpha_to_maintenance(
+            tid: UUID,
+            *,
+            platform_session: AsyncSession,
+            engine_pool: TenantEnginePool | None = None,
+            now: datetime | None = None,
+        ) -> AsyncGenerator[AsyncSession]:
+            nonlocal switched_once
+            if tid == alpha_id and not switched_once:
+                switched_once = True
+                await _set_alpha_status(TenantLifecycleStatus.MAINTENANCE)
+            async with real_open(tid, platform_session=platform_session, engine_pool=engine_pool, now=now) as ts:
+                yield ts
+
+        monkeypatch.setattr(session_service, "open_tenant_session", _flip_alpha_to_maintenance)
+        r_maint = client.get("/api/v1/session/tenants", headers=_auth(tok_login))
+        assert r_maint.status_code == 200, r_maint.text
+        body_m = r_maint.json()
+        assert body_m["total"] == 2
+        by_code_m = {item["code"]: item for item in body_m["items"]}
+        assert by_code_m[dual_tenant_env.tenant_a.code]["status"] == "maintenance"
+        assert by_code_m[dual_tenant_env.tenant_a.code]["can_enter"] is False
+        assert by_code_m[dual_tenant_env.tenant_a.code]["employee"] is None
+        assert by_code_m[dual_tenant_env.tenant_a.code]["unavailable_reason"]
+        assert by_code_m[dual_tenant_env.tenant_b.code]["status"] == "ready"
+        assert by_code_m[dual_tenant_env.tenant_b.code]["employee"] is not None
+
+        # 恢复 alpha 为 ready，再测 listMyTenants 期间 alpha 变为 disabled -> 200，剔除 alpha 且 total=1
+        asyncio.run(_set_alpha_status(TenantLifecycleStatus.READY))
+        switched_once = False
+
+        @contextlib.asynccontextmanager
+        async def _flip_alpha_to_disabled(
+            tid: UUID,
+            *,
+            platform_session: AsyncSession,
+            engine_pool: TenantEnginePool | None = None,
+            now: datetime | None = None,
+        ) -> AsyncGenerator[AsyncSession]:
+            nonlocal switched_once
+            if tid == alpha_id and not switched_once:
+                switched_once = True
+                await _set_alpha_status(TenantLifecycleStatus.DISABLED)
+            async with real_open(tid, platform_session=platform_session, engine_pool=engine_pool, now=now) as ts:
+                yield ts
+
+        monkeypatch.setattr(session_service, "open_tenant_session", _flip_alpha_to_disabled)
+        r_dis = client.get("/api/v1/session/tenants", headers=_auth(tok_login))
+        assert r_dis.status_code == 200, r_dis.text
+        body_d = r_dis.json()
+        assert body_d["total"] == 1
+        assert [item["code"] for item in body_d["items"]] == [dual_tenant_env.tenant_b.code]
+
+        # 2. enterTenant：初查后、open_tenant_session 前停用 alpha -> 403 TENANT_UNAVAILABLE(disabled) 且必写拒绝审计
+        asyncio.run(_set_alpha_status(TenantLifecycleStatus.READY))
+        switched_once = False
+
+        r_enter = client.post(
+            "/api/v1/session/tenant",
+            headers=_auth(tok_login),
+            json={"tenant_id": str(alpha_id)},
+        )
+        assert r_enter.status_code == 403
+        assert r_enter.json()["code"] == ErrorCode.TENANT_UNAVAILABLE
+        assert r_enter.json()["detail"] == {"reason": "disabled"}
+
+    async def _load_enter_denied_audits(session: AsyncSession) -> list[PlatformAuditLog]:
+        return list(
+            (
+                await session.execute(
+                    select(PlatformAuditLog).where(
+                        PlatformAuditLog.action == AuditAction.SESSION_TENANT_ENTER_DENIED.value,
+                        PlatformAuditLog.target_id == str(alpha_id),
+                        PlatformAuditLog.denied_reason == "disabled",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+    denied_audits = _run_db(dual_tenant_env.platform_db_url, _load_enter_denied_audits)
+    assert len(denied_audits) >= 1
+    assert denied_audits[-1].detail is not None
+    assert denied_audits[-1].detail["reason"] == "disabled"
+
+
+def test_b6_tenant_session_deps_release_short_lived_platform_session_and_coexist_with_platform_dep(
+    dual_tenant_env: _DualTenantEnv,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B6 回归：租户依赖释放短命平台会话，与 PlatformSessionDep 共存无事务冲突且无 idle in transaction。"""
+    probe_perm = "tenant:b6coexist:write"
+    patched_catalog = MappingProxyType(
+        {
+            **auth_permissions.PERMISSION_CATALOG,
+            probe_perm: PermissionDescriptor(
+                code=probe_perm,
+                scope=PermissionScope.TENANT,
+                module="b6coexist",
+                module_title="B6共存探针",
+                name="B6共存探针",
+                description="验证短命平台会话释放与 PlatformSessionDep 共存",
+            ),
+        }
+    )
+    monkeypatch.setattr(auth_permissions, "PERMISSION_CATALOG", patched_catalog)
+
+    async def _grant_plan_perm(session: AsyncSession) -> None:
+        plan = await session.get(Plan, dual_tenant_env.plan_id)
+        assert plan is not None
+        plan.permission_codes = [*plan.permission_codes, probe_perm]
+        await session.commit()
+
+    _run_db(dual_tenant_env.platform_db_url, _grant_plan_perm)
+
+    app = create_app(settings=dual_tenant_env.settings)
+    probe_router = APIRouter(prefix="/api/v1/_b6_probe", tags=["b6coexist"])
+
+    async def _count_idle_in_tx() -> int:
+        eng = create_platform_engine(dual_tenant_env.platform_db_url)
+        try:
+            async with eng.connect() as conn:
+                cnt = (
+                    await conn.execute(
+                        text(
+                            "SELECT COUNT(*) FROM pg_stat_activity "
+                            "WHERE datname = current_database() "
+                            "AND state = 'idle in transaction' "
+                            "AND pid <> pg_backend_pid()"
+                        )
+                    )
+                ).scalar_one()
+                return int(cnt)
+        finally:
+            await eng.dispose()
+
+    @probe_router.post(
+        "/coexist-write",
+        operation_id="b6CoexistWrite",
+        openapi_extra=route_policy(RouteCategory.TENANT, probe_perm),
+    )
+    async def _coexist_write(
+        ctx: TenantContextDep,
+        platform_session: PlatformSessionDep,
+        tenant_session: TenantWriteSession,
+    ) -> dict[str, object]:
+        assert platform_session.in_transaction() is False
+        idle_before_begin = await _count_idle_in_tx()
+        async with platform_session.begin():
+            tenant_row = await platform_session.get(Tenant, ctx.tenant_id)
+            assert tenant_row is not None
+        tenant_db = (await tenant_session.execute(text("SELECT current_database()"))).scalar_one()
+        return {
+            "tenant_code": tenant_row.code,
+            "tenant_db": str(tenant_db),
+            "idle_in_tx_before_begin": idle_before_begin,
+        }
+
+    @probe_router.get(
+        "/coexist-read",
+        operation_id="b6CoexistRead",
+        openapi_extra=route_policy(RouteCategory.TENANT, probe_perm),
+    )
+    async def _coexist_read(
+        ctx: TenantContextDep,
+        platform_session: PlatformSessionDep,
+        tenant_session: TenantReadSession,
+    ) -> dict[str, object]:
+        assert platform_session.in_transaction() is False
+        idle_before_begin = await _count_idle_in_tx()
+        async with platform_session.begin():
+            tenant_row = await platform_session.get(Tenant, ctx.tenant_id)
+            assert tenant_row is not None
+        tenant_db = (await tenant_session.execute(text("SELECT current_database()"))).scalar_one()
+        return {
+            "tenant_code": tenant_row.code,
+            "tenant_db": str(tenant_db),
+            "idle_in_tx_before_begin": idle_before_begin,
+        }
+
+    app.include_router(probe_router)
+
+    with TestClient(app, base_url="https://testserver") as client:
+        tok_login = str(
+            _login(client, dual_tenant_env.member_username, dual_tenant_env.member_password)["access_token"]
+        )
+        tok_a = client.post(
+            "/api/v1/session/tenant",
+            headers=_auth(tok_login),
+            json={"tenant_id": str(dual_tenant_env.tenant_a.tenant_id)},
+        ).json()["access_token"]
+
+        r_w = client.post("/api/v1/_b6_probe/coexist-write", headers=_auth(tok_a))
+        assert r_w.status_code == 200, r_w.text
+        assert r_w.json() == {
+            "tenant_code": dual_tenant_env.tenant_a.code,
+            "tenant_db": dual_tenant_env.tenant_a.database_name,
+            "idle_in_tx_before_begin": 0,
+        }
+
+        r_r = client.get("/api/v1/_b6_probe/coexist-read", headers=_auth(tok_a))
+        assert r_r.status_code == 200, r_r.text
+        assert r_r.json() == {
+            "tenant_code": dual_tenant_env.tenant_a.code,
+            "tenant_db": dual_tenant_env.tenant_a.database_name,
+            "idle_in_tx_before_begin": 0,
+        }

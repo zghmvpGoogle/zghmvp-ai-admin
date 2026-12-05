@@ -1,7 +1,7 @@
-import { ErrorCode, type ErrorResponseDetail, type SessionTokenResponse } from '@/api/generated/model'
+import { ErrorCode, SessionType, type ErrorResponseDetail, type SessionTokenResponse } from '@/api/generated/model'
 import { assertBrowserCapabilities, BrowserCapability, BrowserCapabilityError } from '@/lib/browser-capabilities'
 
-export type RefreshedAccessToken = Pick<SessionTokenResponse, 'access_token' | 'expires_in'>
+export type RefreshedAccessToken = SessionTokenResponse
 
 export const SESSION_REFRESH_LOCK_NAME = 'zghmvp-session-refresh'
 export const SESSION_BROADCAST_CHANNEL_NAME = 'zghmvp-session-sync'
@@ -32,6 +32,9 @@ export type RefreshWaveOutcome =
       ok: true
       accessToken: string
       expiresIn: number
+      sessionType: SessionType
+      sessionVersion: number
+      tenantId: string | null
     }
   | {
       ok: false
@@ -121,6 +124,7 @@ export interface SessionBroadcastChannel {
 }
 
 const VALID_ERROR_CODES = new Set<string>(Object.values(ErrorCode))
+const VALID_SESSION_TYPES = new Set<string>(Object.values(SessionType))
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -153,7 +157,16 @@ function isRefreshWaveOutcome(value: unknown): value is RefreshWaveOutcome {
     return false
   }
   if (value.ok) {
-    return typeof value.accessToken === 'string' && typeof value.expiresIn === 'number'
+    return (
+      typeof value.accessToken === 'string' &&
+      typeof value.expiresIn === 'number' &&
+      typeof value.sessionType === 'string' &&
+      VALID_SESSION_TYPES.has(value.sessionType) &&
+      typeof value.sessionVersion === 'number' &&
+      Number.isInteger(value.sessionVersion) &&
+      value.sessionVersion >= 1 &&
+      (value.tenantId === null || typeof value.tenantId === 'string')
+    )
   }
   return isSerializedRefreshFailure(value.failure)
 }
@@ -321,6 +334,9 @@ function createStrictTabId(): string {
 export interface TokenSnapshot {
   accessToken: string | null
   tokenExpiresAt: number | null
+  sessionType: SessionType | null
+  sessionVersion: number | null
+  tenantId: string | null
 }
 
 export interface RefreshTokenOptions {
@@ -328,6 +344,7 @@ export interface RefreshTokenOptions {
   silentOnAuthRequired?: boolean
   originEpoch?: number
   skipFailureSideEffects?: boolean
+  skipWorkspaceSwitch?: boolean
 }
 
 export interface SessionCoordinatorOptions {
@@ -346,9 +363,13 @@ export interface SessionCoordinatorOptions {
   onTokenRefreshed: (payload: {
     accessToken: string
     expiresIn: number
+    sessionType: SessionType
+    sessionVersion: number
+    tenantId: string | null
     sentAt: number
     fromBroadcast: boolean
     localVersion: number | null
+    skipWorkspaceSwitch: boolean
   }) => void
   onRefreshFailure: (
     error: unknown,
@@ -387,6 +408,7 @@ function computeRemainingSeconds(expiresAt: number | null, nowMs: number): numbe
 interface PendingWaveWaiter {
   readonly localVersion: number
   readonly failedToken: string | null
+  readonly skipWorkspaceSwitch: boolean
   capturedOutcome: RefreshWaveOutcome | null
   readonly promise: Promise<RefreshWaveOutcome>
   resolve: (outcome: RefreshWaveOutcome) => void
@@ -547,13 +569,13 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
         const currentLocalVersion = options.getLocalSessionVersion()
 
         // 优先投递给正在同波次竞争锁的本地等待者（不要求两页本地代次相等）
-        let deliveredToActiveWaiter = false
+        const matchedWaiters: PendingWaveWaiter[] = []
         for (const waiter of pendingWaveWaiters) {
           if (
             waiter.localVersion === currentLocalVersion &&
             isRefreshResultCompatibleForWaiter(message, waiter, syncClock, currentNow)
           ) {
-            deliveredToActiveWaiter = true
+            matchedWaiters.push(waiter)
             waiter.capturedOutcome = message.outcome
             if (!waiter.settled) {
               waiter.settled = true
@@ -562,7 +584,7 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
           }
         }
 
-        if (deliveredToActiveWaiter) {
+        if (matchedWaiters.length > 0) {
           if (message.originEpoch > syncClock) {
             syncClock = message.originEpoch
           }
@@ -575,9 +597,13 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
             options.onTokenRefreshed({
               accessToken: message.outcome.accessToken,
               expiresIn: message.outcome.expiresIn,
+              sessionType: message.outcome.sessionType,
+              sessionVersion: message.outcome.sessionVersion,
+              tenantId: message.outcome.tenantId,
               sentAt: message.sentAt,
               fromBroadcast: true,
               localVersion: currentLocalVersion,
+              skipWorkspaceSwitch: matchedWaiters.every((w) => w.skipWorkspaceSwitch),
             })
           }
           return
@@ -602,9 +628,13 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
             options.onTokenRefreshed({
               accessToken: message.outcome.accessToken,
               expiresIn: message.outcome.expiresIn,
+              sessionType: message.outcome.sessionType,
+              sessionVersion: message.outcome.sessionVersion,
+              tenantId: message.outcome.tenantId,
               sentAt: message.sentAt,
               fromBroadcast: true,
               localVersion: null,
+              skipWorkspaceSwitch: false,
             })
           }
         } else {
@@ -667,7 +697,11 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
     }
   }
 
-  function createWaveWaiter(localVersion: number, failedToken: string | null): PendingWaveWaiter {
+  function createWaveWaiter(
+    localVersion: number,
+    failedToken: string | null,
+    skipWorkspaceSwitch: boolean,
+  ): PendingWaveWaiter {
     let resolveFn!: (outcome: RefreshWaveOutcome) => void
     let rejectFn!: (error: Error) => void
     const promise = new Promise<RefreshWaveOutcome>((resolve, reject) => {
@@ -679,6 +713,7 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
     const waiter: PendingWaveWaiter = {
       localVersion,
       failedToken,
+      skipWorkspaceSwitch,
       capturedOutcome: null,
       promise,
       resolve: resolveFn,
@@ -717,11 +752,19 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
     const currentToken = snapshot.accessToken
     const snapshotNotExpired = snapshot.tokenExpiresAt === null || snapshot.tokenExpiresAt > currentNow
 
-    if (currentToken !== null && snapshotNotExpired) {
+    if (
+      currentToken !== null &&
+      snapshotNotExpired &&
+      snapshot.sessionType !== null &&
+      snapshot.sessionVersion !== null
+    ) {
       if (failedToken !== null && currentToken !== failedToken) {
         return {
           access_token: currentToken,
           expires_in: computeRemainingSeconds(snapshot.tokenExpiresAt, currentNow),
+          session_type: snapshot.sessionType,
+          session_version: snapshot.sessionVersion,
+          tenant_id: snapshot.tenantId,
         }
       }
 
@@ -729,6 +772,9 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
         return {
           access_token: currentToken,
           expires_in: computeRemainingSeconds(snapshot.tokenExpiresAt, currentNow),
+          session_type: snapshot.sessionType,
+          session_version: snapshot.sessionVersion,
+          tenant_id: snapshot.tenantId,
         }
       }
     }
@@ -738,7 +784,12 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
 
   async function applySharedOutcome(
     outcome: RefreshWaveOutcome,
-    context: { localVersion: number; silentOnAuthRequired: boolean; skipFailureSideEffects: boolean },
+    context: {
+      localVersion: number
+      silentOnAuthRequired: boolean
+      skipFailureSideEffects: boolean
+      skipWorkspaceSwitch: boolean
+    },
   ): Promise<RefreshedAccessToken> {
     const currentLocalVersion = options.getLocalSessionVersion()
     if (currentLocalVersion !== context.localVersion) {
@@ -749,13 +800,20 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
       options.onTokenRefreshed({
         accessToken: outcome.accessToken,
         expiresIn: outcome.expiresIn,
+        sessionType: outcome.sessionType,
+        sessionVersion: outcome.sessionVersion,
+        tenantId: outcome.tenantId,
         sentAt: now(),
         fromBroadcast: true,
         localVersion: context.localVersion,
+        skipWorkspaceSwitch: context.skipWorkspaceSwitch,
       })
       return {
         access_token: outcome.accessToken,
         expires_in: outcome.expiresIn,
+        session_type: outcome.sessionType,
+        session_version: outcome.sessionVersion,
+        tenant_id: outcome.tenantId,
       }
     }
 
@@ -773,10 +831,19 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
     failedToken: string | null
     silentOnAuthRequired: boolean
     skipFailureSideEffects: boolean
+    skipWorkspaceSwitch: boolean
     wasContended: boolean
     waiter: PendingWaveWaiter
   }): Promise<RefreshedAccessToken> {
-    const { localVersion, failedToken, silentOnAuthRequired, skipFailureSideEffects, wasContended, waiter } = params
+    const {
+      localVersion,
+      failedToken,
+      silentOnAuthRequired,
+      skipFailureSideEffects,
+      skipWorkspaceSwitch,
+      wasContended,
+      waiter,
+    } = params
 
     const checkLocalVersion = () => {
       const currentLocalVersion = options.getLocalSessionVersion()
@@ -793,6 +860,7 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
         localVersion,
         silentOnAuthRequired,
         skipFailureSideEffects,
+        skipWorkspaceSwitch,
       })
     }
 
@@ -819,6 +887,7 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
           localVersion,
           silentOnAuthRequired,
           skipFailureSideEffects,
+          skipWorkspaceSwitch,
         })
       }
 
@@ -835,24 +904,32 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
       checkLocalVersion()
 
       const refreshedAt = now()
+      const normalizedTenantId = refreshed.tenant_id ?? null
       const outcome: RefreshWaveOutcome = {
         ok: true,
         accessToken: refreshed.access_token,
         expiresIn: refreshed.expires_in,
-      }
-      lastCompletedWave = {
-        failedToken,
-        outcome,
-        completedAt: refreshedAt,
+        sessionType: refreshed.session_type,
+        sessionVersion: refreshed.session_version,
+        tenantId: normalizedTenantId,
       }
 
       options.onTokenRefreshed({
         accessToken: refreshed.access_token,
         expiresIn: refreshed.expires_in,
+        sessionType: refreshed.session_type,
+        sessionVersion: refreshed.session_version,
+        tenantId: normalizedTenantId,
         sentAt: refreshedAt,
         fromBroadcast: false,
         localVersion,
+        skipWorkspaceSwitch,
       })
+      lastCompletedWave = {
+        failedToken,
+        outcome,
+        completedAt: refreshedAt,
+      }
       broadcastChannel?.postMessage({
         type: 'refresh_result',
         senderId: ensureTabId(),
@@ -862,7 +939,10 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
         previousToken: failedToken,
         outcome,
       })
-      return refreshed
+      return {
+        ...refreshed,
+        tenant_id: normalizedTenantId,
+      }
     } catch (error) {
       checkLocalVersion()
 
@@ -913,10 +993,11 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
     const failedToken = refreshOptions?.failedToken ?? null
     const silentOnAuthRequired = Boolean(refreshOptions?.silentOnAuthRequired)
     const skipFailureSideEffects = Boolean(refreshOptions?.skipFailureSideEffects)
+    const skipWorkspaceSwitch = Boolean(refreshOptions?.skipWorkspaceSwitch)
 
     options.onRefreshingChange?.(true)
 
-    const waiter = createWaveWaiter(localVersion, failedToken)
+    const waiter = createWaveWaiter(localVersion, failedToken, skipWorkspaceSwitch)
     const activeLockProvider = lockProvider
     if (activeLockProvider === null) {
       throw new Error('会话锁提供器未初始化')
@@ -938,6 +1019,7 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
               failedToken,
               silentOnAuthRequired,
               skipFailureSideEffects,
+              skipWorkspaceSwitch,
               wasContended: false,
               waiter,
             })
@@ -962,6 +1044,7 @@ export function createSessionCoordinator(options: SessionCoordinatorOptions): Se
               failedToken,
               silentOnAuthRequired,
               skipFailureSideEffects,
+              skipWorkspaceSwitch,
               wasContended: !contendedByOwnStaleVersion,
               waiter,
             })
