@@ -201,3 +201,72 @@ def test_revoke_account_sessions_respects_exclude_session_id(platform_db_url: st
             await engine.dispose()
 
     asyncio.run(_scenario())
+
+
+def test_revoke_account_sessions_respects_session_type_filter(platform_db_url: str) -> None:
+    async def _scenario() -> None:
+        engine = create_platform_engine(platform_db_url)
+        factory = create_platform_session_factory(engine)
+        now = datetime.now(UTC)
+        try:
+            async with factory() as session:
+                target = await _seed_account(session, "rev_type")
+                pending = ServerSession(
+                    account_id=target.id,
+                    session_type=SessionType.PENDING_TENANT,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash="d" * 64,
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                platform_1 = ServerSession(
+                    account_id=target.id,
+                    session_type=SessionType.PLATFORM,
+                    session_version=2,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash="e" * 64,
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                platform_2 = ServerSession(
+                    account_id=target.id,
+                    session_type=SessionType.PLATFORM,
+                    session_version=1,
+                    status=SessionStatus.ACTIVE,
+                    refresh_token_hash="f" * 64,
+                    idle_expires_at=now + timedelta(hours=8),
+                    absolute_expires_at=now + timedelta(days=7),
+                )
+                session.add_all([pending, platform_1, platform_2])
+                await session.commit()
+                ids = (pending.id, platform_1.id, platform_2.id)
+
+            async with factory() as session:
+                revoked_count = await revoke_account_sessions(
+                    session,
+                    target.id,
+                    reason="platform_admin_disabled",
+                    revoked_at=now,
+                    session_type=SessionType.PLATFORM,
+                )
+                await session.commit()
+                assert revoked_count == 2
+
+            async with factory() as session:
+                s_pending = await session.get(ServerSession, ids[0])
+                s_p1 = await session.get(ServerSession, ids[1])
+                s_p2 = await session.get(ServerSession, ids[2])
+                assert s_pending is not None
+                assert s_pending.status is SessionStatus.ACTIVE
+                assert s_pending.revoked_reason is None
+                assert s_pending.revoked_at is None
+                for revoked in (s_p1, s_p2):
+                    assert revoked is not None
+                    assert revoked.status is SessionStatus.REVOKED
+                    assert revoked.revoked_reason == "platform_admin_disabled"
+                    assert revoked.revoked_at == now
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_scenario())

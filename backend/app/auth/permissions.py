@@ -11,6 +11,12 @@ from typing import Final
 from uuid import UUID
 
 from app.core.errors import AppError, ErrorCode
+from app.db.platform.accounts import (
+    PlatformAccount,
+    PlatformAccountStatus,
+    PlatformAdmin,
+    PlatformAdminStatus,
+)
 from app.db.platform.auth_sessions import SessionType
 
 
@@ -246,6 +252,20 @@ def list_permission_codes(*, scope: PermissionScope | None = None) -> tuple[str,
     )
 
 
+def is_available_platform_admin(
+    account: PlatformAccount | None,
+    admin: PlatformAdmin | None,
+) -> bool:
+    """统一“可用平台管理员”判定口径：账号存在且正常、平台管理员记录存在且启用，且归属同一账号。"""
+    return (
+        account is not None
+        and admin is not None
+        and admin.account_id == account.id
+        and account.status is PlatformAccountStatus.ACTIVE
+        and admin.status is PlatformAdminStatus.ENABLED
+    )
+
+
 def list_grouped_permission_options(
     *,
     scope: PermissionScope = PermissionScope.TENANT,
@@ -349,6 +369,7 @@ __all__ = [
     "find_permission_descriptor",
     "get_permission_descriptor",
     "has_platform_permission",
+    "is_available_platform_admin",
     "list_grouped_permission_options",
     "list_permission_codes",
     "resolve_platform_subject",
