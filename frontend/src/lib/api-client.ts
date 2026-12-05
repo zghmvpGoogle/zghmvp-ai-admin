@@ -64,14 +64,22 @@ export class ContractError extends Error {
 export class StaleSessionResponseError extends Error {
   readonly requestSessionVersion: number
   readonly currentSessionVersion: number
+  readonly requestTenantId: string | null
+  readonly currentTenantId: string | null
 
-  constructor(requestSessionVersion: number, currentSessionVersion: number) {
+  constructor(
+    requestSessionVersion: number,
+    currentSessionVersion: number,
+    options?: { requestTenantId?: string | null; currentTenantId?: string | null },
+  ) {
     super(
       `会话已切换（发出版本 ${String(requestSessionVersion)}，当前版本 ${String(currentSessionVersion)}），已丢弃迟到响应`,
     )
     this.name = 'StaleSessionResponseError'
     this.requestSessionVersion = requestSessionVersion
     this.currentSessionVersion = currentSessionVersion
+    this.requestTenantId = options?.requestTenantId ?? null
+    this.currentTenantId = options?.currentTenantId ?? null
   }
 }
 
@@ -146,6 +154,8 @@ export interface ApiClientRuntime {
   }) => Promise<void> | void
   onPasswordChangeRequired: (error: ApiError, originEpoch: number | null) => Promise<void> | void
   onTenantSelectionRequired: (error: ApiError, originEpoch: number | null) => Promise<void> | void
+  onTenantUnavailable?: (error: ApiError, originEpoch: number | null) => Promise<void> | void
+  onTenantMaintenance?: (error: ApiError, originEpoch: number | null) => Promise<void> | void
   onPermissionDenied: (error: ApiError, originEpoch: number | null) => Promise<void> | void
 }
 
@@ -246,6 +256,33 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
     const executeAttempt = async (overrideToken: string | null, hasRetried: boolean): Promise<T> => {
       const requestSessionVersion = shouldCheckSessionVersion && runtime ? runtime.getSessionVersion() : null
       const requestWorkspace = shouldCheckSessionVersion && runtime ? (runtime.getServerWorkspace?.() ?? null) : null
+      const isRequestStale = (): boolean => {
+        if (!shouldCheckSessionVersion || !runtime) {
+          return false
+        }
+        if (requestSessionVersion !== null && runtime.getSessionVersion() !== requestSessionVersion) {
+          return true
+        }
+        if (requestWorkspace !== null) {
+          const currentWorkspace = runtime.getServerWorkspace?.() ?? null
+          if (
+            currentWorkspace === null ||
+            currentWorkspace.tenantId !== requestWorkspace.tenantId ||
+            currentWorkspace.sessionVersion !== requestWorkspace.sessionVersion ||
+            currentWorkspace.sessionType !== requestWorkspace.sessionType
+          ) {
+            return true
+          }
+        }
+        return false
+      }
+      const createStaleError = (): StaleSessionResponseError => {
+        const currentWorkspace = runtime?.getServerWorkspace?.() ?? null
+        return new StaleSessionResponseError(requestSessionVersion ?? 0, runtime?.getSessionVersion() ?? 0, {
+          requestTenantId: requestWorkspace?.tenantId ?? null,
+          currentTenantId: currentWorkspace?.tenantId ?? null,
+        })
+      }
       const headers = new Headers(baseInit.headers)
 
       if (method === 'POST' && CSRF_PROTECTED_POST_PATHS.has(requestUrl.pathname) && !headers.has(CSRF_HEADER_NAME)) {
@@ -296,17 +333,17 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
           rawText = await response.text()
         }
       } catch (error) {
-        if (requestSessionVersion !== null && runtime && runtime.getSessionVersion() !== requestSessionVersion) {
-          throw new StaleSessionResponseError(requestSessionVersion, runtime.getSessionVersion())
+        if (isRequestStale()) {
+          throw createStaleError()
         }
         throw error
       } finally {
         cleanup()
       }
 
-      // 响应返回时核对会话代次：期间若已切换会话，直接丢弃迟到响应，严禁写入缓存或触发旧会话副作用
-      if (requestSessionVersion !== null && runtime && runtime.getSessionVersion() !== requestSessionVersion) {
-        throw new StaleSessionResponseError(requestSessionVersion, runtime.getSessionVersion())
+      // 响应返回时核对本页代次与服务端 (tenant_id, session_version, session_type)：期间若已切换会话或租户，直接丢弃迟到响应
+      if (isRequestStale()) {
+        throw createStaleError()
       }
 
       if (response.ok) {
@@ -429,6 +466,12 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
           throw apiError
         case ErrorCode.TENANT_SELECTION_REQUIRED:
           await runtime.onTenantSelectionRequired(apiError, requestSessionVersion)
+          throw apiError
+        case ErrorCode.TENANT_UNAVAILABLE:
+          await runtime.onTenantUnavailable?.(apiError, requestSessionVersion)
+          throw apiError
+        case ErrorCode.TENANT_MAINTENANCE:
+          await runtime.onTenantMaintenance?.(apiError, requestSessionVersion)
           throw apiError
         case ErrorCode.PERMISSION_DENIED:
           await runtime.onPermissionDenied(apiError, requestSessionVersion)

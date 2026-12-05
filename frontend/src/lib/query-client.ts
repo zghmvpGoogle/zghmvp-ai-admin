@@ -23,4 +23,11 @@ export function createAppQueryClient(): QueryClient {
   })
 }
 
+export function withTenantQueryKey<const TKey extends readonly unknown[]>(
+  baseKey: TKey,
+  tenantId: string | null | undefined,
+) {
+  return [...baseKey, { tenantId: tenantId ?? null }] as const
+}
+
 export const appQueryClient = createAppQueryClient()

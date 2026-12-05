@@ -11,9 +11,13 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as PlatformRouteRouteImport } from './routes/_platform/route'
 import { Route as PublicRouteRouteImport } from './routes/_public/route'
+import { Route as TenantRouteRouteImport } from './routes/_tenant/route'
 import { Route as PublicIndexRouteImport } from './routes/_public/index'
 import { Route as PublicChangePasswordRouteImport } from './routes/_public/change-password'
 import { Route as PublicLoginRouteImport } from './routes/_public/login'
+import { Route as PublicMaintenanceRouteImport } from './routes/_public/maintenance'
+import { Route as PublicSelectTenantRouteImport } from './routes/_public/select-tenant'
+import { Route as TenantWorkspaceRouteImport } from './routes/_tenant/workspace'
 import { Route as PlatformPlatformIndexRouteImport } from './routes/_platform/platform/index'
 import { Route as PlatformPlatformAdminsRouteImport } from './routes/_platform/platform/admins'
 import { Route as PlatformPlatformPlansRouteImport } from './routes/_platform/platform/plans'
@@ -25,6 +29,10 @@ const PlatformRouteRoute = PlatformRouteRouteImport.update({
 } as any)
 const PublicRouteRoute = PublicRouteRouteImport.update({
   id: '/_public',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TenantRouteRoute = TenantRouteRouteImport.update({
+  id: '/_tenant',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PublicIndexRoute = PublicIndexRouteImport.update({
@@ -41,6 +49,21 @@ const PublicLoginRoute = PublicLoginRouteImport.update({
   id: '/login',
   path: '/login',
   getParentRoute: () => PublicRouteRoute,
+} as any)
+const PublicMaintenanceRoute = PublicMaintenanceRouteImport.update({
+  id: '/maintenance',
+  path: '/maintenance',
+  getParentRoute: () => PublicRouteRoute,
+} as any)
+const PublicSelectTenantRoute = PublicSelectTenantRouteImport.update({
+  id: '/select-tenant',
+  path: '/select-tenant',
+  getParentRoute: () => PublicRouteRoute,
+} as any)
+const TenantWorkspaceRoute = TenantWorkspaceRouteImport.update({
+  id: '/workspace',
+  path: '/workspace',
+  getParentRoute: () => TenantRouteRoute,
 } as any)
 const PlatformPlatformIndexRoute = PlatformPlatformIndexRouteImport.update({
   id: '/platform/',
@@ -67,6 +90,9 @@ export interface FileRoutesByFullPath {
   '/': typeof PublicIndexRoute
   '/change-password': typeof PublicChangePasswordRoute
   '/login': typeof PublicLoginRoute
+  '/maintenance': typeof PublicMaintenanceRoute
+  '/select-tenant': typeof PublicSelectTenantRoute
+  '/workspace': typeof TenantWorkspaceRoute
   '/platform/admins': typeof PlatformPlatformAdminsRoute
   '/platform/plans': typeof PlatformPlatformPlansRoute
   '/platform/tenants': typeof PlatformPlatformTenantsRoute
@@ -76,6 +102,9 @@ export interface FileRoutesByTo {
   '/': typeof PublicIndexRoute
   '/change-password': typeof PublicChangePasswordRoute
   '/login': typeof PublicLoginRoute
+  '/maintenance': typeof PublicMaintenanceRoute
+  '/select-tenant': typeof PublicSelectTenantRoute
+  '/workspace': typeof TenantWorkspaceRoute
   '/platform/admins': typeof PlatformPlatformAdminsRoute
   '/platform/plans': typeof PlatformPlatformPlansRoute
   '/platform/tenants': typeof PlatformPlatformTenantsRoute
@@ -85,8 +114,12 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_platform': typeof PlatformRouteRouteWithChildren
   '/_public': typeof PublicRouteRouteWithChildren
+  '/_tenant': typeof TenantRouteRouteWithChildren
   '/_public/change-password': typeof PublicChangePasswordRoute
   '/_public/login': typeof PublicLoginRoute
+  '/_public/maintenance': typeof PublicMaintenanceRoute
+  '/_public/select-tenant': typeof PublicSelectTenantRoute
+  '/_tenant/workspace': typeof TenantWorkspaceRoute
   '/_public/': typeof PublicIndexRoute
   '/_platform/platform/admins': typeof PlatformPlatformAdminsRoute
   '/_platform/platform/plans': typeof PlatformPlatformPlansRoute
@@ -99,6 +132,9 @@ export interface FileRouteTypes {
     | '/'
     | '/change-password'
     | '/login'
+    | '/maintenance'
+    | '/select-tenant'
+    | '/workspace'
     | '/platform/admins'
     | '/platform/plans'
     | '/platform/tenants'
@@ -108,6 +144,9 @@ export interface FileRouteTypes {
     | '/'
     | '/change-password'
     | '/login'
+    | '/maintenance'
+    | '/select-tenant'
+    | '/workspace'
     | '/platform/admins'
     | '/platform/plans'
     | '/platform/tenants'
@@ -116,8 +155,12 @@ export interface FileRouteTypes {
     | '__root__'
     | '/_platform'
     | '/_public'
+    | '/_tenant'
     | '/_public/change-password'
     | '/_public/login'
+    | '/_public/maintenance'
+    | '/_public/select-tenant'
+    | '/_tenant/workspace'
     | '/_public/'
     | '/_platform/platform/admins'
     | '/_platform/platform/plans'
@@ -128,6 +171,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   PlatformRouteRoute: typeof PlatformRouteRouteWithChildren
   PublicRouteRoute: typeof PublicRouteRouteWithChildren
+  TenantRouteRoute: typeof TenantRouteRouteWithChildren
 }
 
 declare module '@tanstack/react-router' {
@@ -144,6 +188,13 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof PublicRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_tenant': {
+      id: '/_tenant'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof TenantRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_public/': {
@@ -166,6 +217,27 @@ declare module '@tanstack/react-router' {
       fullPath: '/login'
       preLoaderRoute: typeof PublicLoginRouteImport
       parentRoute: typeof PublicRouteRoute
+    }
+    '/_public/maintenance': {
+      id: '/_public/maintenance'
+      path: '/maintenance'
+      fullPath: '/maintenance'
+      preLoaderRoute: typeof PublicMaintenanceRouteImport
+      parentRoute: typeof PublicRouteRoute
+    }
+    '/_public/select-tenant': {
+      id: '/_public/select-tenant'
+      path: '/select-tenant'
+      fullPath: '/select-tenant'
+      preLoaderRoute: typeof PublicSelectTenantRouteImport
+      parentRoute: typeof PublicRouteRoute
+    }
+    '/_tenant/workspace': {
+      id: '/_tenant/workspace'
+      path: '/workspace'
+      fullPath: '/workspace'
+      preLoaderRoute: typeof TenantWorkspaceRouteImport
+      parentRoute: typeof TenantRouteRoute
     }
     '/_platform/platform/': {
       id: '/_platform/platform/'
@@ -219,12 +291,16 @@ const PlatformRouteRouteWithChildren = PlatformRouteRoute._addFileChildren(
 interface PublicRouteRouteChildren {
   PublicChangePasswordRoute: typeof PublicChangePasswordRoute
   PublicLoginRoute: typeof PublicLoginRoute
+  PublicMaintenanceRoute: typeof PublicMaintenanceRoute
+  PublicSelectTenantRoute: typeof PublicSelectTenantRoute
   PublicIndexRoute: typeof PublicIndexRoute
 }
 
 const PublicRouteRouteChildren: PublicRouteRouteChildren = {
   PublicChangePasswordRoute: PublicChangePasswordRoute,
   PublicLoginRoute: PublicLoginRoute,
+  PublicMaintenanceRoute: PublicMaintenanceRoute,
+  PublicSelectTenantRoute: PublicSelectTenantRoute,
   PublicIndexRoute: PublicIndexRoute,
 }
 
@@ -232,9 +308,22 @@ const PublicRouteRouteWithChildren = PublicRouteRoute._addFileChildren(
   PublicRouteRouteChildren,
 )
 
+interface TenantRouteRouteChildren {
+  TenantWorkspaceRoute: typeof TenantWorkspaceRoute
+}
+
+const TenantRouteRouteChildren: TenantRouteRouteChildren = {
+  TenantWorkspaceRoute: TenantWorkspaceRoute,
+}
+
+const TenantRouteRouteWithChildren = TenantRouteRoute._addFileChildren(
+  TenantRouteRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   PlatformRouteRoute: PlatformRouteRouteWithChildren,
   PublicRouteRoute: PublicRouteRouteWithChildren,
+  TenantRouteRoute: TenantRouteRouteWithChildren,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

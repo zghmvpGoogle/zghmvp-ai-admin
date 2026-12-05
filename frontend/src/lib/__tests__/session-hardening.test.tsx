@@ -2083,8 +2083,8 @@ describe('B7：refreshSession 核对服务端工作区与版本变化，严禁�
       expect(store2.getState().session?.session_version).toBe(3)
       expect(qc1.getQueryData(['tenant-a-cache'])).toBeUndefined()
       expect(qc2.getQueryData(['tenant-a-cache'])).toBeUndefined()
-      expect(nav1).toContain('/')
-      expect(nav2).toContain('/')
+      expect(nav1).toContain('/select-tenant')
+      expect(nav2).toContain('/select-tenant')
     } finally {
       tab1.dispose()
       tab2.dispose()

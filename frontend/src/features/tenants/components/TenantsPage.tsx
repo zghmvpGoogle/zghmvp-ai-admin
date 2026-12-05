@@ -1,7 +1,7 @@
-import { Alert, Button, Card, CloseButton, ListBox, Pagination, Select, Spinner, Table } from '@heroui/react'
+import { Alert, Button, CloseButton } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Building2, Plus, RefreshCw } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Building2, Plus } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 
 import type { TenantDisplayStatus, TenantListItem } from '@/api/generated/model'
@@ -18,7 +18,14 @@ import {
   type getTenantProvisioningResponse,
   type listTenantsResponse,
 } from '@/api/generated/react-query/tenants/tenants'
-import { Can, hasPermission } from '@/components/common'
+import {
+  Can,
+  hasPermission,
+  ProRowActions,
+  ProTable,
+  type ProRowActionItem,
+  type ProTableColumn,
+} from '@/components/common'
 import { ChangeTenantExpiryModal } from '@/features/tenants/components/ChangeTenantExpiryModal'
 import { ChangeTenantPlanModal } from '@/features/tenants/components/ChangeTenantPlanModal'
 import { CreateTenantDrawer, type CreateTenantSuccessResult } from '@/features/tenants/components/CreateTenantDrawer'
@@ -57,32 +64,6 @@ export interface TenantsPageProps {
 interface PageFeedback {
   status: 'success' | 'danger'
   message: string
-}
-
-type PaginationToken = number | 'ellipsis-left' | 'ellipsis-right'
-
-function buildPaginationTokens(currentPage: number, totalPages: number): PaginationToken[] {
-  if (totalPages <= 7) {
-    return Array.from({ length: totalPages }, (_, index) => index + 1)
-  }
-
-  const tokens: PaginationToken[] = [1]
-  if (currentPage > 3) {
-    tokens.push('ellipsis-left')
-  }
-
-  const start = Math.max(2, currentPage - 1)
-  const end = Math.min(totalPages - 1, currentPage + 1)
-  for (let pageNumber = start; pageNumber <= end; pageNumber += 1) {
-    tokens.push(pageNumber)
-  }
-
-  if (currentPage < totalPages - 2) {
-    tokens.push('ellipsis-right')
-  }
-
-  tokens.push(totalPages)
-  return tokens
 }
 
 export function TenantsPage({
@@ -172,12 +153,6 @@ export function TenantsPage({
   const items: TenantListItem[] = listData?.items ?? []
   const total = listData?.total ?? 0
   const effectivePageSize = listData?.page_size ?? pageSize
-  const totalPages = Math.max(1, Math.ceil(total / effectivePageSize))
-  const paginationTokens = buildPaginationTokens(page, totalPages)
-
-  const pageSizeOptions = TENANTS_PAGE_SIZE_OPTIONS.includes(pageSize as (typeof TENANTS_PAGE_SIZE_OPTIONS)[number])
-    ? [...TENANTS_PAGE_SIZE_OPTIONS]
-    : [...TENANTS_PAGE_SIZE_OPTIONS, pageSize].sort((a, b) => a - b)
 
   const canReadPerm = hasPermission(permissions, TENANT_PERMISSIONS.read)
   const canRetryPerm = hasPermission(permissions, TENANT_PERMISSIONS.retryProvisioning)
@@ -231,51 +206,55 @@ export function TenantsPage({
     [queryClient],
   )
 
-  const runTenantWrite = async <TResult extends { status: number }>(
-    execute: () => Promise<TResult>,
-  ): Promise<TResult> => {
-    // 写前与落缓存前双次取消在途 listTenants GET（透传 AbortSignal），确保旧列表快照绝不回滚写操作结果
-    await cancelInFlightListQueries()
-    const response = await execute()
-    if (response.status >= 200 && response.status < 300) {
+  const runTenantWrite = useCallback(
+    async <TResult extends { status: number }>(execute: () => Promise<TResult>): Promise<TResult> => {
+      // 写前与落缓存前双次取消在途 listTenants GET（透传 AbortSignal），确保旧列表快照绝不回滚写操作结果
       await cancelInFlightListQueries()
-    }
-    return response
-  }
-
-  const applyFatalErrorResolution = (
-    resolution: Extract<TenantActionErrorResolution, { shouldRefreshList: true }>,
-    options?: { tenantId?: string; keepProvisioningDrawerOnConflict?: boolean },
-  ) => {
-    setConfirmAction(null)
-    setPlanTarget(null)
-    setExpiryTarget(null)
-    setFeedback({
-      status: 'danger',
-      message: resolution.message,
-    })
-
-    if (resolution.kind === 'not_found') {
-      setProvisioningTarget(null)
-      setDrawerFeedback(null)
-      if (options?.tenantId) {
-        queryClient.removeQueries({ queryKey: getGetTenantProvisioningQueryKey(options.tenantId) })
+      const response = await execute()
+      if (response.status >= 200 && response.status < 300) {
+        await cancelInFlightListQueries()
       }
-      void refreshTenantsList()
-      return
-    }
+      return response
+    },
+    [cancelInFlightListQueries],
+  )
 
-    if (options?.keepProvisioningDrawerOnConflict && provisioningTarget !== null) {
-      setDrawerFeedback({
+  const applyFatalErrorResolution = useCallback(
+    (
+      resolution: Extract<TenantActionErrorResolution, { shouldRefreshList: true }>,
+      options?: { tenantId?: string; keepProvisioningDrawerOnConflict?: boolean },
+    ) => {
+      setConfirmAction(null)
+      setPlanTarget(null)
+      setExpiryTarget(null)
+      setFeedback({
         status: 'danger',
         message: resolution.message,
       })
-      if (options.tenantId) {
-        void refreshProvisioningProgress(options.tenantId)
+
+      if (resolution.kind === 'not_found') {
+        setProvisioningTarget(null)
+        setDrawerFeedback(null)
+        if (options?.tenantId) {
+          queryClient.removeQueries({ queryKey: getGetTenantProvisioningQueryKey(options.tenantId) })
+        }
+        void refreshTenantsList()
+        return
       }
-    }
-    void refreshTenantsList()
-  }
+
+      if (options?.keepProvisioningDrawerOnConflict && provisioningTarget !== null) {
+        setDrawerFeedback({
+          status: 'danger',
+          message: resolution.message,
+        })
+        if (options.tenantId) {
+          void refreshProvisioningProgress(options.tenantId)
+        }
+      }
+      void refreshTenantsList()
+    },
+    [provisioningTarget, queryClient, refreshProvisioningProgress, refreshTenantsList],
+  )
 
   const handleCreateTenantSuccess = (result: CreateTenantSuccessResult) => {
     setIsCreateDrawerOpen(false)
@@ -332,73 +311,88 @@ export function TenantsPage({
     }
   }
 
-  const handleRetryProvisioning = async (tenant: TenantListItem) => {
-    const tenantLabel = `「${tenant.name}」（${tenant.code}）`
-    setFeedback(null)
-    setDrawerFeedback(null)
+  const handleRetryProvisioning = useCallback(
+    async (tenant: TenantListItem) => {
+      const tenantLabel = `「${tenant.name}」（${tenant.code}）`
+      setFeedback(null)
+      setDrawerFeedback(null)
 
-    const previousCached = queryClient.getQueryData<getTenantProvisioningResponse>(
-      getGetTenantProvisioningQueryKey(tenant.tenant_id),
-    )
-    const previousTaskId = previousCached?.status === 200 ? previousCached.data.task_id : null
+      const previousCached = queryClient.getQueryData<getTenantProvisioningResponse>(
+        getGetTenantProvisioningQueryKey(tenant.tenant_id),
+      )
+      const previousTaskId = previousCached?.status === 200 ? previousCached.data.task_id : null
 
-    try {
-      bumpProvisioningGeneration(tenant.tenant_id)
-      await cancelInFlightProvisioningQueries(tenant.tenant_id)
-      const response = await runTenantWrite(() => retryProvisioningMutation.mutateAsync({ tenantId: tenant.tenant_id }))
-
-      if (response.status === 202) {
-        bumpProvisioningGeneration(tenant.tenant_id, {
-          supersededTaskId: previousTaskId,
-          activeTaskId: response.data.task_id,
-        })
+      try {
+        bumpProvisioningGeneration(tenant.tenant_id)
         await cancelInFlightProvisioningQueries(tenant.tenant_id)
-        const nextCompletedSteps = countCompletedProvisioningSteps(response.data.steps)
-        const updatedSnapshot: TenantListItem = {
-          ...tenant,
-          status: response.data.status,
-          provisioning: {
-            completed_steps: nextCompletedSteps,
-            total_steps: response.data.steps.length,
-          },
+        const response = await runTenantWrite(() =>
+          retryProvisioningMutation.mutateAsync({ tenantId: tenant.tenant_id }),
+        )
+
+        if (response.status === 202) {
+          bumpProvisioningGeneration(tenant.tenant_id, {
+            supersededTaskId: previousTaskId,
+            activeTaskId: response.data.task_id,
+          })
+          await cancelInFlightProvisioningQueries(tenant.tenant_id)
+          const nextCompletedSteps = countCompletedProvisioningSteps(response.data.steps)
+          const updatedSnapshot: TenantListItem = {
+            ...tenant,
+            status: response.data.status,
+            provisioning: {
+              completed_steps: nextCompletedSteps,
+              total_steps: response.data.steps.length,
+            },
+          }
+          patchTenantRow(updatedSnapshot)
+          queryClient.setQueryData<getTenantProvisioningResponse>(getGetTenantProvisioningQueryKey(tenant.tenant_id), {
+            status: 200,
+            data: response.data,
+            headers: response.headers,
+          })
+          setProvisioningTarget(updatedSnapshot)
+          setFeedback({
+            status: 'success',
+            message: `已重新投递租户${tenantLabel}的开通任务`,
+          })
+          void refreshTenantsList()
         }
-        patchTenantRow(updatedSnapshot)
-        queryClient.setQueryData<getTenantProvisioningResponse>(getGetTenantProvisioningQueryKey(tenant.tenant_id), {
-          status: 200,
-          data: response.data,
-          headers: response.headers,
-        })
-        setProvisioningTarget(updatedSnapshot)
+      } catch (error) {
+        const resolution = resolveTenantActionError(error)
+        if (resolution === null) {
+          return
+        }
+        if (resolution.shouldRefreshList) {
+          applyFatalErrorResolution(resolution, {
+            tenantId: tenant.tenant_id,
+            keepProvisioningDrawerOnConflict: true,
+          })
+          return
+        }
         setFeedback({
-          status: 'success',
-          message: `已重新投递租户${tenantLabel}的开通任务`,
-        })
-        void refreshTenantsList()
-      }
-    } catch (error) {
-      const resolution = resolveTenantActionError(error)
-      if (resolution === null) {
-        return
-      }
-      if (resolution.shouldRefreshList) {
-        applyFatalErrorResolution(resolution, {
-          tenantId: tenant.tenant_id,
-          keepProvisioningDrawerOnConflict: true,
-        })
-        return
-      }
-      setFeedback({
-        status: 'danger',
-        message: resolution.message,
-      })
-      if (provisioningTarget?.tenant_id === tenant.tenant_id) {
-        setDrawerFeedback({
           status: 'danger',
           message: resolution.message,
         })
+        if (provisioningTarget?.tenant_id === tenant.tenant_id) {
+          setDrawerFeedback({
+            status: 'danger',
+            message: resolution.message,
+          })
+        }
       }
-    }
-  }
+    },
+    [
+      applyFatalErrorResolution,
+      bumpProvisioningGeneration,
+      cancelInFlightProvisioningQueries,
+      patchTenantRow,
+      provisioningTarget?.tenant_id,
+      queryClient,
+      refreshTenantsList,
+      retryProvisioningMutation,
+      runTenantWrite,
+    ],
+  )
 
   const handleConfirmStatusChange = async () => {
     if (confirmAction === null) {
@@ -570,69 +564,183 @@ export function TenantsPage({
     }
   }
 
-  const handlePageChange = (nextPage: number) => {
-    const clampedPage = Math.min(Math.max(1, nextPage), totalPages)
-    if (clampedPage === page) {
-      return
-    }
-    onPaginationChange({ page: clampedPage, page_size: pageSize })
-  }
+  const columns = useMemo<readonly ProTableColumn<TenantListItem>[]>(
+    () => [
+      {
+        id: 'code',
+        header: '租户编码',
+        isRowHeader: true,
+        headerClassName: 'whitespace-nowrap',
+        cellClassName: 'font-mono font-medium whitespace-nowrap text-foreground',
+        cell: (tenant) => tenant.code,
+      },
+      {
+        id: 'name',
+        header: '名称',
+        headerClassName: 'whitespace-nowrap',
+        cellClassName: 'whitespace-nowrap text-foreground',
+        cell: (tenant) => tenant.name,
+      },
+      {
+        id: 'plan',
+        header: '绑定套餐',
+        headerClassName: 'whitespace-nowrap',
+        cellClassName: 'whitespace-nowrap',
+        cell: (tenant) => (
+          <div className="flex flex-col leading-tight">
+            <span className="text-foreground">{tenant.plan.name}</span>
+            <span className="font-mono text-xs text-muted">{tenant.plan.code}</span>
+          </div>
+        ),
+      },
+      {
+        id: 'status',
+        header: '状态',
+        headerClassName: 'whitespace-nowrap',
+        cellClassName: 'whitespace-nowrap',
+        cell: (tenant) => <TenantStatusBadge status={tenant.status} />,
+      },
+      {
+        id: 'schema_revision',
+        header: '当前库迁移版本',
+        headerClassName: 'whitespace-nowrap',
+        cellClassName: 'whitespace-nowrap',
+        cell: (tenant) => (
+          <span className="font-mono text-xs text-muted tabular-nums">{tenant.schema_revision ?? EMPTY_DISPLAY}</span>
+        ),
+      },
+      {
+        id: 'provisioning',
+        header: '开通进度',
+        headerClassName: 'whitespace-nowrap',
+        cellClassName: 'whitespace-nowrap',
+        cell: (tenant) => (
+          <span className="text-xs text-foreground tabular-nums">
+            第 {formatNumber(tenant.provisioning.completed_steps)} 步 / 共{' '}
+            {formatNumber(tenant.provisioning.total_steps)} 步
+          </span>
+        ),
+      },
+      {
+        id: 'expires_at',
+        header: '到期时间',
+        headerClassName: 'whitespace-nowrap',
+        cellClassName: 'whitespace-nowrap',
+        cell: (tenant) => (
+          <span className="text-xs text-muted tabular-nums">
+            {formatDateTime(tenant.expires_at, { emptyText: '不到期' })}
+          </span>
+        ),
+      },
+      {
+        id: 'created_at',
+        header: '创建时间',
+        headerClassName: 'whitespace-nowrap',
+        cellClassName: 'whitespace-nowrap',
+        cell: (tenant) => <span className="text-xs text-muted tabular-nums">{formatDateTime(tenant.created_at)}</span>,
+      },
+      {
+        id: 'actions',
+        header: '操作',
+        headerClassName: 'whitespace-nowrap',
+        cellClassName: 'whitespace-nowrap',
+        cell: (tenant) => {
+          const visibility = getTenantLifecycleActionVisibility(tenant.status)
+          const actions: ProRowActionItem[] = []
 
-  const handlePageSizeChange = (value: string | number | null) => {
-    if (value === null) {
-      return
-    }
-    const nextSize = Number.parseInt(String(value), 10)
-    if (!Number.isSafeInteger(nextSize) || nextSize < 1 || nextSize === pageSize) {
-      return
-    }
-    onPaginationChange({ page: 1, page_size: nextSize })
-  }
+          if (visibility.canViewProvisioning && canReadPerm) {
+            actions.push({
+              key: 'view_provisioning',
+              label: '查看进度',
+              onPress: () => {
+                setFeedback(null)
+                setDrawerFeedback(null)
+                setProvisioningTarget(tenant)
+              },
+            })
+          }
+          if (visibility.canRetryProvisioning && canRetryPerm) {
+            actions.push({
+              key: 'retry_provisioning',
+              label: '续跑',
+              disabled: isAnyWritePending,
+              onPress: () => {
+                void handleRetryProvisioning(tenant)
+              },
+            })
+          }
+          if (visibility.canAbandonProvisioning && canAbandonPerm) {
+            actions.push({
+              key: 'abandon_provisioning',
+              label: '放弃开通',
+              tone: 'danger',
+              disabled: isAnyWritePending,
+              onPress: () => {
+                setFeedback(null)
+                setConfirmAction({ type: 'abandon', tenant })
+              },
+            })
+          }
+          if (visibility.canUpdatePlan && canUpdatePlanPerm) {
+            actions.push({
+              key: 'update_plan',
+              label: '改套餐',
+              onPress: () => {
+                setFeedback(null)
+                setPlanTarget(tenant)
+              },
+            })
+          }
+          if (visibility.canUpdateExpiry && canUpdateExpiryPerm) {
+            actions.push({
+              key: 'update_expiry',
+              label: '改到期',
+              onPress: () => {
+                setFeedback(null)
+                setExpiryTarget(tenant)
+              },
+            })
+          }
+          if (visibility.canDisable && canUpdateStatus) {
+            actions.push({
+              key: 'disable',
+              label: '停用',
+              tone: 'danger',
+              onPress: () => {
+                setFeedback(null)
+                setConfirmAction({ type: 'disable', tenant })
+              },
+            })
+          }
+          if (visibility.canEnable && canUpdateStatus) {
+            actions.push({
+              key: 'enable',
+              label: '启用',
+              onPress: () => {
+                setFeedback(null)
+                setConfirmAction({ type: 'enable', tenant })
+              },
+            })
+          }
+
+          return <ProRowActions items={actions} />
+        },
+      },
+    ],
+    [
+      canAbandonPerm,
+      canReadPerm,
+      canRetryPerm,
+      canUpdateExpiryPerm,
+      canUpdatePlanPerm,
+      canUpdateStatus,
+      handleRetryProvisioning,
+      isAnyWritePending,
+    ],
+  )
 
   return (
     <div className="flex flex-col gap-3">
-      <Card>
-        <Card.Header className="flex flex-row flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-col gap-0.5">
-            <Card.Title className="text-base font-semibold text-foreground">租户管理</Card.Title>
-            <Card.Description className="text-xs text-muted">
-              管理平台已登记租户的运行状态、绑定功能套餐与到期时间
-            </Card.Description>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            {listData !== undefined ? (
-              <span className="text-xs text-muted tabular-nums">共 {formatNumber(total)} 个租户</span>
-            ) : null}
-            {headerActions}
-            <Can permission={TENANT_PERMISSIONS.create}>
-              <Button
-                size="sm"
-                variant="primary"
-                isDisabled={isAnyWritePending}
-                onPress={() => {
-                  setFeedback(null)
-                  setIsCreateDrawerOpen(true)
-                }}
-              >
-                <Plus className="size-3.5" aria-hidden="true" />
-                开通租户
-              </Button>
-            </Can>
-            <Button
-              size="sm"
-              variant="outline"
-              isDisabled={listQuery.isFetching || isAnyWritePending}
-              onPress={() => {
-                void listQuery.refetch()
-              }}
-            >
-              <RefreshCw className={`size-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
-              刷新
-            </Button>
-          </div>
-        </Card.Header>
-      </Card>
-
       {feedback !== null ? (
         <div role={feedback.status === 'danger' ? 'alert' : 'status'}>
           <Alert status={feedback.status}>
@@ -650,22 +758,66 @@ export function TenantsPage({
         </div>
       ) : null}
 
-      {listQuery.isPending ? (
-        <Card>
-          <Card.Content className="flex min-h-60 flex-col items-center justify-center gap-3 py-12">
-            <Spinner size="md" />
-            <p className="text-sm text-muted">正在加载租户列表…</p>
-          </Card.Content>
-        </Card>
-      ) : listQuery.isError ? (
-        <Card>
-          <Card.Content className="py-6">
-            <Alert status="danger">
-              <Alert.Indicator />
-              <Alert.Content>
-                <Alert.Title>加载失败</Alert.Title>
-                <Alert.Description>{resolveTenantListError(listQuery.error)}</Alert.Description>
-              </Alert.Content>
+      <ProTable
+        title="租户管理"
+        description="管理平台已登记租户的运行状态、绑定功能套餐与到期时间"
+        ariaLabel="租户列表"
+        minTableWidthClassName="min-w-[960px]"
+        columns={columns}
+        data={items}
+        getRowId={(tenant) => tenant.tenant_id}
+        totalLabel={(count) => `共 ${formatNumber(count)} 个租户`}
+        isLoading={listQuery.isPending}
+        loadingText="正在加载租户列表…"
+        isFetching={listQuery.isFetching}
+        isRefreshDisabled={isAnyWritePending}
+        errorMessage={listQuery.isError ? resolveTenantListError(listQuery.error) : null}
+        onRefresh={() => {
+          void listQuery.refetch()
+        }}
+        secondaryActions={headerActions}
+        primaryActions={
+          <Can permission={TENANT_PERMISSIONS.create}>
+            <Button
+              size="sm"
+              variant="primary"
+              isDisabled={isAnyWritePending}
+              onPress={() => {
+                setFeedback(null)
+                setIsCreateDrawerOpen(true)
+              }}
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+              开通租户
+            </Button>
+          </Can>
+        }
+        pagination={{
+          page,
+          pageSize: effectivePageSize,
+          total,
+          pageSizeOptions: TENANTS_PAGE_SIZE_OPTIONS,
+          onChange: onPaginationChange,
+        }}
+        emptyState={
+          <div className="flex flex-col items-center justify-center gap-2 text-center">
+            <Building2 className="size-8 text-muted" aria-hidden="true" />
+            <p className="text-sm font-medium text-foreground">暂无租户数据</p>
+            <p className="text-xs text-muted">
+              {page > 1 ? '当前页暂无记录，可返回第 1 页查看。' : '当前列表为空，可点击下方按钮重新加载。'}
+            </p>
+            <div className="mt-1 flex items-center gap-2">
+              {page > 1 ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onPress={() => {
+                    onPaginationChange({ page: 1, page_size: pageSize })
+                  }}
+                >
+                  返回第 1 页
+                </Button>
+              ) : null}
               <Button
                 size="sm"
                 variant="outline"
@@ -673,322 +825,12 @@ export function TenantsPage({
                   void listQuery.refetch()
                 }}
               >
-                重试
+                重新加载
               </Button>
-            </Alert>
-          </Card.Content>
-        </Card>
-      ) : (
-        <Table>
-          <Table.ScrollContainer>
-            <Table.Content aria-label="租户列表" className="min-w-[960px]">
-              <Table.Header>
-                <Table.Column id="code" isRowHeader className="px-2.5 whitespace-nowrap">
-                  租户编码
-                </Table.Column>
-                <Table.Column id="name" className="px-2.5 whitespace-nowrap">
-                  名称
-                </Table.Column>
-                <Table.Column id="plan" className="px-2.5 whitespace-nowrap">
-                  绑定套餐
-                </Table.Column>
-                <Table.Column id="status" className="px-2.5 whitespace-nowrap">
-                  状态
-                </Table.Column>
-                <Table.Column id="schema_revision" className="px-2.5 whitespace-nowrap">
-                  当前库迁移版本
-                </Table.Column>
-                <Table.Column id="provisioning" className="px-2.5 whitespace-nowrap">
-                  开通进度
-                </Table.Column>
-                <Table.Column id="expires_at" className="px-2.5 whitespace-nowrap">
-                  到期时间
-                </Table.Column>
-                <Table.Column id="created_at" className="px-2.5 whitespace-nowrap">
-                  创建时间
-                </Table.Column>
-                <Table.Column id="actions" className="px-2.5 whitespace-nowrap">
-                  操作
-                </Table.Column>
-              </Table.Header>
-              <Table.Body
-                items={items}
-                renderEmptyState={() => (
-                  <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
-                    <Building2 className="size-8 text-muted" aria-hidden="true" />
-                    <p className="text-sm font-medium text-foreground">暂无租户数据</p>
-                    <p className="text-xs text-muted">
-                      {page > 1 ? '当前页暂无记录，可返回第 1 页查看。' : '当前列表为空，可点击下方按钮重新加载。'}
-                    </p>
-                    <div className="mt-1 flex items-center gap-2">
-                      {page > 1 ? (
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          onPress={() => {
-                            onPaginationChange({ page: 1, page_size: pageSize })
-                          }}
-                        >
-                          返回第 1 页
-                        </Button>
-                      ) : null}
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onPress={() => {
-                          void listQuery.refetch()
-                        }}
-                      >
-                        重新加载
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              >
-                {(tenant) => {
-                  const visibility = getTenantLifecycleActionVisibility(tenant.status)
-                  const hasVisibleRowAction =
-                    (visibility.canViewProvisioning && canReadPerm) ||
-                    (visibility.canRetryProvisioning && canRetryPerm) ||
-                    (visibility.canAbandonProvisioning && canAbandonPerm) ||
-                    (visibility.canDisable && canUpdateStatus) ||
-                    (visibility.canEnable && canUpdateStatus) ||
-                    (visibility.canUpdatePlan && canUpdatePlanPerm) ||
-                    (visibility.canUpdateExpiry && canUpdateExpiryPerm)
-
-                  return (
-                    <Table.Row key={tenant.tenant_id} id={tenant.tenant_id}>
-                      <Table.Cell className="px-2.5 font-mono font-medium whitespace-nowrap text-foreground">
-                        {tenant.code}
-                      </Table.Cell>
-                      <Table.Cell className="px-2.5 whitespace-nowrap text-foreground">{tenant.name}</Table.Cell>
-                      <Table.Cell className="px-2.5 whitespace-nowrap">
-                        <div className="flex flex-col leading-tight">
-                          <span className="text-foreground">{tenant.plan.name}</span>
-                          <span className="font-mono text-xs text-muted">{tenant.plan.code}</span>
-                        </div>
-                      </Table.Cell>
-                      <Table.Cell className="px-2.5 whitespace-nowrap">
-                        <TenantStatusBadge status={tenant.status} />
-                      </Table.Cell>
-                      <Table.Cell className="px-2.5 whitespace-nowrap">
-                        <span className="font-mono text-xs text-muted tabular-nums">
-                          {tenant.schema_revision ?? EMPTY_DISPLAY}
-                        </span>
-                      </Table.Cell>
-                      <Table.Cell className="px-2.5 whitespace-nowrap">
-                        <span className="text-xs text-foreground tabular-nums">
-                          第 {formatNumber(tenant.provisioning.completed_steps)} 步 / 共{' '}
-                          {formatNumber(tenant.provisioning.total_steps)} 步
-                        </span>
-                      </Table.Cell>
-                      <Table.Cell className="px-2.5 whitespace-nowrap">
-                        <span className="text-xs text-muted tabular-nums">
-                          {formatDateTime(tenant.expires_at, { emptyText: '不到期' })}
-                        </span>
-                      </Table.Cell>
-                      <Table.Cell className="px-2.5 whitespace-nowrap">
-                        <span className="text-xs text-muted tabular-nums">{formatDateTime(tenant.created_at)}</span>
-                      </Table.Cell>
-                      <Table.Cell className="px-2.5 whitespace-nowrap">
-                        <div className="flex flex-nowrap items-center gap-0.5">
-                          {visibility.canViewProvisioning ? (
-                            <Can permission={TENANT_PERMISSIONS.read}>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="px-1.5 text-link"
-                                onPress={() => {
-                                  setFeedback(null)
-                                  setDrawerFeedback(null)
-                                  setProvisioningTarget(tenant)
-                                }}
-                              >
-                                查看进度
-                              </Button>
-                            </Can>
-                          ) : null}
-                          {visibility.canRetryProvisioning ? (
-                            <Can permission={TENANT_PERMISSIONS.retryProvisioning}>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="px-1.5 text-link"
-                                isDisabled={isAnyWritePending}
-                                onPress={() => {
-                                  void handleRetryProvisioning(tenant)
-                                }}
-                              >
-                                续跑
-                              </Button>
-                            </Can>
-                          ) : null}
-                          {visibility.canAbandonProvisioning ? (
-                            <Can permission={TENANT_PERMISSIONS.abandon}>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="px-1.5 text-danger"
-                                isDisabled={isAnyWritePending}
-                                onPress={() => {
-                                  setFeedback(null)
-                                  setConfirmAction({ type: 'abandon', tenant })
-                                }}
-                              >
-                                放弃开通
-                              </Button>
-                            </Can>
-                          ) : null}
-                          {visibility.canUpdatePlan ? (
-                            <Can permission={TENANT_PERMISSIONS.updatePlan}>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="px-1.5 text-link"
-                                onPress={() => {
-                                  setFeedback(null)
-                                  setPlanTarget(tenant)
-                                }}
-                              >
-                                改套餐
-                              </Button>
-                            </Can>
-                          ) : null}
-                          {visibility.canUpdateExpiry ? (
-                            <Can permission={TENANT_PERMISSIONS.updateExpiry}>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="px-1.5 text-link"
-                                onPress={() => {
-                                  setFeedback(null)
-                                  setExpiryTarget(tenant)
-                                }}
-                              >
-                                改到期
-                              </Button>
-                            </Can>
-                          ) : null}
-                          {visibility.canDisable ? (
-                            <Can permission={TENANT_PERMISSIONS.updateStatus}>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="px-1.5 text-danger"
-                                onPress={() => {
-                                  setFeedback(null)
-                                  setConfirmAction({ type: 'disable', tenant })
-                                }}
-                              >
-                                停用
-                              </Button>
-                            </Can>
-                          ) : null}
-                          {visibility.canEnable ? (
-                            <Can permission={TENANT_PERMISSIONS.updateStatus}>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="px-1.5 text-link"
-                                onPress={() => {
-                                  setFeedback(null)
-                                  setConfirmAction({ type: 'enable', tenant })
-                                }}
-                              >
-                                启用
-                              </Button>
-                            </Can>
-                          ) : null}
-                          {!hasVisibleRowAction ? <span className="text-xs text-muted">{EMPTY_DISPLAY}</span> : null}
-                        </div>
-                      </Table.Cell>
-                    </Table.Row>
-                  )
-                }}
-              </Table.Body>
-            </Table.Content>
-          </Table.ScrollContainer>
-
-          <Table.Footer className="flex flex-wrap items-center justify-between gap-3 border-t border-separator px-4 py-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="text-xs text-muted tabular-nums">
-                共 {formatNumber(total)} 条，第 {formatNumber(page)} / {formatNumber(totalPages)} 页
-              </span>
-              <Select
-                aria-label="每页条数"
-                className="w-[116px]"
-                value={String(pageSize)}
-                onChange={(value) => {
-                  handlePageSizeChange(typeof value === 'string' || typeof value === 'number' ? value : null)
-                }}
-              >
-                <Select.Trigger>
-                  <Select.Value />
-                  <Select.Indicator />
-                </Select.Trigger>
-                <Select.Popover>
-                  <ListBox>
-                    {pageSizeOptions.map((option) => (
-                      <ListBox.Item key={option} id={String(option)} textValue={`${String(option)} 条/页`}>
-                        {option} 条/页
-                        <ListBox.ItemIndicator />
-                      </ListBox.Item>
-                    ))}
-                  </ListBox>
-                </Select.Popover>
-              </Select>
             </div>
-
-            <Pagination size="sm" className="w-auto">
-              <Pagination.Content>
-                <Pagination.Item>
-                  <Pagination.Previous
-                    isDisabled={page <= 1}
-                    onPress={() => {
-                      handlePageChange(page - 1)
-                    }}
-                  >
-                    <Pagination.PreviousIcon />
-                    <span>上一页</span>
-                  </Pagination.Previous>
-                </Pagination.Item>
-
-                {paginationTokens.map((token) =>
-                  typeof token === 'number' ? (
-                    <Pagination.Item key={token}>
-                      <Pagination.Link
-                        isActive={token === page}
-                        className="tabular-nums"
-                        onPress={() => {
-                          handlePageChange(token)
-                        }}
-                      >
-                        {token}
-                      </Pagination.Link>
-                    </Pagination.Item>
-                  ) : (
-                    <Pagination.Item key={token}>
-                      <Pagination.Ellipsis />
-                    </Pagination.Item>
-                  ),
-                )}
-
-                <Pagination.Item>
-                  <Pagination.Next
-                    isDisabled={page >= totalPages}
-                    onPress={() => {
-                      handlePageChange(page + 1)
-                    }}
-                  >
-                    <span>下一页</span>
-                    <Pagination.NextIcon />
-                  </Pagination.Next>
-                </Pagination.Item>
-              </Pagination.Content>
-            </Pagination>
-          </Table.Footer>
-        </Table>
-      )}
+          </div>
+        }
+      />
 
       <CreateTenantDrawer
         isOpen={isCreateDrawerOpen}

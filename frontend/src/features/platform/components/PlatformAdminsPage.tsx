@@ -1,7 +1,7 @@
-import { Alert, Button, Card, Chip, CloseButton, ListBox, Pagination, Select, Spinner, Table } from '@heroui/react'
+import { Alert, Button, CloseButton } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, Users } from 'lucide-react'
-import { useState } from 'react'
+import { Users } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useStore } from 'zustand'
 
@@ -13,7 +13,14 @@ import {
   useResetPlatformAdminPassword,
   useUpdatePlatformAdminStatus,
 } from '@/api/generated/react-query/platform/platform'
-import { Can, hasPermission } from '@/components/common'
+import {
+  hasPermission,
+  ProRowActions,
+  ProStatusDot,
+  ProTable,
+  type ProRowActionItem,
+  type ProTableColumn,
+} from '@/components/common'
 import {
   PlatformAdminConfirmDialog,
   TemporaryPasswordModal,
@@ -38,32 +45,6 @@ export interface PlatformAdminsPageProps {
 interface PageFeedback {
   status: 'success' | 'danger'
   message: string
-}
-
-type PaginationToken = number | 'ellipsis-left' | 'ellipsis-right'
-
-function buildPaginationTokens(currentPage: number, totalPages: number): PaginationToken[] {
-  if (totalPages <= 7) {
-    return Array.from({ length: totalPages }, (_, index) => index + 1)
-  }
-
-  const tokens: PaginationToken[] = [1]
-  if (currentPage > 3) {
-    tokens.push('ellipsis-left')
-  }
-
-  const start = Math.max(2, currentPage - 1)
-  const end = Math.min(totalPages - 1, currentPage + 1)
-  for (let pageNumber = start; pageNumber <= end; pageNumber += 1) {
-    tokens.push(pageNumber)
-  }
-
-  if (currentPage < totalPages - 2) {
-    tokens.push('ellipsis-right')
-  }
-
-  tokens.push(totalPages)
-  return tokens
 }
 
 export function PlatformAdminsPage({
@@ -110,27 +91,13 @@ export function PlatformAdminsPage({
   const items: PlatformAdminListItem[] = listData?.items ?? []
   const total = listData?.total ?? 0
   const effectivePageSize = listData?.page_size ?? pageSize
-  const totalPages = Math.max(1, Math.ceil(total / effectivePageSize))
-  const paginationTokens = buildPaginationTokens(page, totalPages)
 
-  const pageSizeOptions = PLATFORM_ADMINS_PAGE_SIZE_OPTIONS.includes(
-    pageSize as (typeof PLATFORM_ADMINS_PAGE_SIZE_OPTIONS)[number],
-  )
-    ? [...PLATFORM_ADMINS_PAGE_SIZE_OPTIONS]
-    : [...PLATFORM_ADMINS_PAGE_SIZE_OPTIONS, pageSize].sort((a, b) => a - b)
-
-  const hasAnyActionPermission =
-    hasPermission(permissions, PLATFORM_ADMIN_PERMISSIONS.resetPassword) ||
-    hasPermission(permissions, PLATFORM_ADMIN_PERMISSIONS.forceLogout) ||
-    hasPermission(permissions, PLATFORM_ADMIN_PERMISSIONS.updateStatus)
+  const canResetPassword = hasPermission(permissions, PLATFORM_ADMIN_PERMISSIONS.resetPassword)
+  const canForceLogout = hasPermission(permissions, PLATFORM_ADMIN_PERMISSIONS.forceLogout)
+  const canUpdateStatus = hasPermission(permissions, PLATFORM_ADMIN_PERMISSIONS.updateStatus)
 
   const refreshAdminsList = async () => {
     await queryClient.invalidateQueries({ queryKey: getListPlatformAdminsQueryKey() })
-  }
-
-  const handleOpenConfirm = (action: PlatformAdminConfirmAction) => {
-    setFeedback(null)
-    setPendingAction(action)
   }
 
   const handleActionFailure = (error: unknown) => {
@@ -268,54 +235,93 @@ export function PlatformAdminsPage({
     }
   }
 
-  const handlePageChange = (nextPage: number) => {
-    const clampedPage = Math.min(Math.max(1, nextPage), totalPages)
-    if (clampedPage === page) {
-      return
-    }
-    onPaginationChange({ page: clampedPage, page_size: pageSize })
-  }
-
-  const handlePageSizeChange = (value: string | number | null) => {
-    if (value === null) {
-      return
-    }
-    const nextSize = Number.parseInt(String(value), 10)
-    if (!Number.isSafeInteger(nextSize) || nextSize < 1 || nextSize === pageSize) {
-      return
-    }
-    onPaginationChange({ page: 1, page_size: nextSize })
-  }
+  const columns = useMemo<readonly ProTableColumn<PlatformAdminListItem>[]>(
+    () => [
+      {
+        id: 'username',
+        header: '账号',
+        isRowHeader: true,
+        cellClassName: 'font-medium text-foreground',
+        cell: (admin) => admin.username,
+      },
+      {
+        id: 'display_name',
+        header: '姓名',
+        cell: (admin) => admin.display_name,
+      },
+      {
+        id: 'email',
+        header: '邮箱',
+        cellClassName: 'text-muted',
+        cell: (admin) => admin.email,
+      },
+      {
+        id: 'status',
+        header: '状态',
+        cell: (admin) => {
+          const isEnabled = admin.status === PlatformAdminStatus.enabled
+          return <ProStatusDot tone={isEnabled ? 'success' : 'danger'} label={isEnabled ? '启用' : '禁用'} />
+        },
+      },
+      {
+        id: 'last_login_at',
+        header: '最后登录时间',
+        cell: (admin) => (
+          <span className="text-muted tabular-nums">
+            {formatDateTime(admin.last_login_at, { emptyText: '从未登录' })}
+          </span>
+        ),
+      },
+      {
+        id: 'actions',
+        header: '操作',
+        cell: (admin) => {
+          const isEnabled = admin.status === PlatformAdminStatus.enabled
+          const actions: ProRowActionItem[] = []
+          if (canResetPassword) {
+            actions.push({
+              key: 'reset_password',
+              label: '重置密码',
+              onPress: () => {
+                setFeedback(null)
+                setPendingAction({ type: 'reset_password', admin })
+              },
+            })
+          }
+          if (canForceLogout) {
+            actions.push({
+              key: 'force_logout',
+              label: '强制下线',
+              onPress: () => {
+                setFeedback(null)
+                setPendingAction({ type: 'force_logout', admin })
+              },
+            })
+          }
+          if (canUpdateStatus) {
+            actions.push({
+              key: 'update_status',
+              label: isEnabled ? '禁用' : '启用',
+              tone: isEnabled ? 'danger' : 'link',
+              onPress: () => {
+                setFeedback(null)
+                setPendingAction({
+                  type: 'update_status',
+                  admin,
+                  nextStatus: isEnabled ? PlatformAdminStatus.disabled : PlatformAdminStatus.enabled,
+                })
+              },
+            })
+          }
+          return <ProRowActions items={actions} />
+        },
+      },
+    ],
+    [canForceLogout, canResetPassword, canUpdateStatus],
+  )
 
   return (
     <div className="flex flex-col gap-3">
-      <Card>
-        <Card.Header className="flex flex-row flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-col gap-0.5">
-            <Card.Title className="text-base font-semibold text-foreground">平台管理员</Card.Title>
-            <Card.Description className="text-xs text-muted">
-              管理平台级管理员账号状态、活跃会话与密码重置
-            </Card.Description>
-          </div>
-          <div className="flex items-center gap-3">
-            {listData !== undefined ? (
-              <span className="text-xs text-muted tabular-nums">共 {formatNumber(total)} 位管理员</span>
-            ) : null}
-            <Button
-              size="sm"
-              variant="outline"
-              isDisabled={listQuery.isFetching || isQueryPaused}
-              onPress={() => {
-                void listQuery.refetch()
-              }}
-            >
-              <RefreshCw className={`size-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
-              刷新
-            </Button>
-          </div>
-        </Card.Header>
-      </Card>
-
       {feedback !== null ? (
         <div role={feedback.status === 'danger' ? 'alert' : 'status'}>
           <Alert status={feedback.status}>
@@ -333,22 +339,48 @@ export function PlatformAdminsPage({
         </div>
       ) : null}
 
-      {listQuery.isPending ? (
-        <Card>
-          <Card.Content className="flex min-h-60 flex-col items-center justify-center gap-3 py-12">
-            <Spinner size="md" />
-            <p className="text-sm text-muted">正在加载平台管理员列表…</p>
-          </Card.Content>
-        </Card>
-      ) : listQuery.isError ? (
-        <Card>
-          <Card.Content className="py-6">
-            <Alert status="danger">
-              <Alert.Indicator />
-              <Alert.Content>
-                <Alert.Title>加载失败</Alert.Title>
-                <Alert.Description>{resolvePlatformAdminListError(listQuery.error)}</Alert.Description>
-              </Alert.Content>
+      <ProTable
+        title="平台管理员"
+        description="管理平台级管理员账号状态、活跃会话与密码重置"
+        ariaLabel="平台管理员列表"
+        columns={columns}
+        data={items}
+        getRowId={(admin) => admin.account_id}
+        totalLabel={(count) => `共 ${formatNumber(count)} 位管理员`}
+        isLoading={listQuery.isPending}
+        loadingText="正在加载平台管理员列表…"
+        isFetching={listQuery.isFetching}
+        isRefreshDisabled={isQueryPaused}
+        errorMessage={listQuery.isError ? resolvePlatformAdminListError(listQuery.error) : null}
+        onRefresh={() => {
+          void listQuery.refetch()
+        }}
+        pagination={{
+          page,
+          pageSize: effectivePageSize,
+          total,
+          pageSizeOptions: PLATFORM_ADMINS_PAGE_SIZE_OPTIONS,
+          onChange: onPaginationChange,
+        }}
+        emptyState={
+          <div className="flex flex-col items-center justify-center gap-2 text-center">
+            <Users className="size-8 text-muted" aria-hidden="true" />
+            <p className="text-sm font-medium text-foreground">暂无平台管理员数据</p>
+            <p className="text-xs text-muted">
+              {page > 1 ? '当前页暂无记录，可返回第 1 页查看。' : '当前列表为空，可点击下方按钮重新加载。'}
+            </p>
+            <div className="mt-1 flex items-center gap-2">
+              {page > 1 ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onPress={() => {
+                    onPaginationChange({ page: 1, page_size: pageSize })
+                  }}
+                >
+                  返回第 1 页
+                </Button>
+              ) : null}
               <Button
                 size="sm"
                 variant="outline"
@@ -356,212 +388,12 @@ export function PlatformAdminsPage({
                   void listQuery.refetch()
                 }}
               >
-                重试
+                重新加载
               </Button>
-            </Alert>
-          </Card.Content>
-        </Card>
-      ) : (
-        <Table>
-          <Table.ScrollContainer>
-            <Table.Content aria-label="平台管理员列表" className="min-w-[760px]">
-              <Table.Header>
-                <Table.Column id="username" isRowHeader>
-                  账号
-                </Table.Column>
-                <Table.Column id="display_name">姓名</Table.Column>
-                <Table.Column id="email">邮箱</Table.Column>
-                <Table.Column id="status">状态</Table.Column>
-                <Table.Column id="last_login_at">最后登录时间</Table.Column>
-                <Table.Column id="actions">操作</Table.Column>
-              </Table.Header>
-              <Table.Body
-                items={items}
-                renderEmptyState={() => (
-                  <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
-                    <Users className="size-8 text-muted" aria-hidden="true" />
-                    <p className="text-sm font-medium text-foreground">暂无平台管理员数据</p>
-                    <p className="text-xs text-muted">
-                      {page > 1 ? '当前页暂无记录，可返回第 1 页查看。' : '当前列表为空，可点击下方按钮重新加载。'}
-                    </p>
-                    <div className="mt-1 flex items-center gap-2">
-                      {page > 1 ? (
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          onPress={() => {
-                            onPaginationChange({ page: 1, page_size: pageSize })
-                          }}
-                        >
-                          返回第 1 页
-                        </Button>
-                      ) : null}
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onPress={() => {
-                          void listQuery.refetch()
-                        }}
-                      >
-                        重新加载
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              >
-                {(admin) => {
-                  const isEnabled = admin.status === PlatformAdminStatus.enabled
-                  return (
-                    <Table.Row key={admin.account_id} id={admin.account_id}>
-                      <Table.Cell className="font-medium text-foreground">{admin.username}</Table.Cell>
-                      <Table.Cell className="text-foreground">{admin.display_name}</Table.Cell>
-                      <Table.Cell className="text-muted">{admin.email}</Table.Cell>
-                      <Table.Cell>
-                        <Chip color={isEnabled ? 'success' : 'danger'} size="sm" variant="soft">
-                          <span
-                            aria-hidden="true"
-                            className={`size-1.5 rounded-full ${isEnabled ? 'bg-success' : 'bg-danger'}`}
-                          />
-                          <Chip.Label>{isEnabled ? '启用' : '禁用'}</Chip.Label>
-                        </Chip>
-                      </Table.Cell>
-                      <Table.Cell>
-                        <span className="text-muted tabular-nums">
-                          {formatDateTime(admin.last_login_at, { emptyText: '从未登录' })}
-                        </span>
-                      </Table.Cell>
-                      <Table.Cell>
-                        <div className="flex flex-wrap items-center gap-1">
-                          <Can permission={PLATFORM_ADMIN_PERMISSIONS.resetPassword}>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="px-2 text-link"
-                              onPress={() => {
-                                handleOpenConfirm({ type: 'reset_password', admin })
-                              }}
-                            >
-                              重置密码
-                            </Button>
-                          </Can>
-                          <Can permission={PLATFORM_ADMIN_PERMISSIONS.forceLogout}>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="px-2 text-link"
-                              onPress={() => {
-                                handleOpenConfirm({ type: 'force_logout', admin })
-                              }}
-                            >
-                              强制下线
-                            </Button>
-                          </Can>
-                          <Can permission={PLATFORM_ADMIN_PERMISSIONS.updateStatus}>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className={isEnabled ? 'px-2 text-danger' : 'px-2 text-link'}
-                              onPress={() => {
-                                handleOpenConfirm({
-                                  type: 'update_status',
-                                  admin,
-                                  nextStatus: isEnabled ? PlatformAdminStatus.disabled : PlatformAdminStatus.enabled,
-                                })
-                              }}
-                            >
-                              {isEnabled ? '禁用' : '启用'}
-                            </Button>
-                          </Can>
-                          {!hasAnyActionPermission ? <span className="text-xs text-muted">—</span> : null}
-                        </div>
-                      </Table.Cell>
-                    </Table.Row>
-                  )
-                }}
-              </Table.Body>
-            </Table.Content>
-          </Table.ScrollContainer>
-
-          <Table.Footer className="flex flex-wrap items-center justify-between gap-3 border-t border-separator px-4 py-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="text-xs text-muted tabular-nums">
-                共 {formatNumber(total)} 条，第 {formatNumber(page)} / {formatNumber(totalPages)} 页
-              </span>
-              <Select
-                aria-label="每页条数"
-                className="w-[116px]"
-                value={String(pageSize)}
-                onChange={(value) => {
-                  handlePageSizeChange(typeof value === 'string' || typeof value === 'number' ? value : null)
-                }}
-              >
-                <Select.Trigger>
-                  <Select.Value />
-                  <Select.Indicator />
-                </Select.Trigger>
-                <Select.Popover>
-                  <ListBox>
-                    {pageSizeOptions.map((option) => (
-                      <ListBox.Item key={option} id={String(option)} textValue={`${String(option)} 条/页`}>
-                        {option} 条/页
-                        <ListBox.ItemIndicator />
-                      </ListBox.Item>
-                    ))}
-                  </ListBox>
-                </Select.Popover>
-              </Select>
             </div>
-
-            <Pagination size="sm" className="w-auto">
-              <Pagination.Content>
-                <Pagination.Item>
-                  <Pagination.Previous
-                    isDisabled={page <= 1}
-                    onPress={() => {
-                      handlePageChange(page - 1)
-                    }}
-                  >
-                    <Pagination.PreviousIcon />
-                    <span>上一页</span>
-                  </Pagination.Previous>
-                </Pagination.Item>
-
-                {paginationTokens.map((token) =>
-                  typeof token === 'number' ? (
-                    <Pagination.Item key={token}>
-                      <Pagination.Link
-                        isActive={token === page}
-                        className="tabular-nums"
-                        onPress={() => {
-                          handlePageChange(token)
-                        }}
-                      >
-                        {token}
-                      </Pagination.Link>
-                    </Pagination.Item>
-                  ) : (
-                    <Pagination.Item key={token}>
-                      <Pagination.Ellipsis />
-                    </Pagination.Item>
-                  ),
-                )}
-
-                <Pagination.Item>
-                  <Pagination.Next
-                    isDisabled={page >= totalPages}
-                    onPress={() => {
-                      handlePageChange(page + 1)
-                    }}
-                  >
-                    <span>下一页</span>
-                    <Pagination.NextIcon />
-                  </Pagination.Next>
-                </Pagination.Item>
-              </Pagination.Content>
-            </Pagination>
-          </Table.Footer>
-        </Table>
-      )}
+          </div>
+        }
+      />
 
       <PlatformAdminConfirmDialog
         action={pendingAction}

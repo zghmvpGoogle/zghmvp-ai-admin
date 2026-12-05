@@ -425,13 +425,13 @@ describe('请求客户端与稳定错误码统一处理', () => {
       expect(store.getState().session).toEqual(updatedSession)
       expect(queryClient.getQueryData(['stale-data'])).toBeUndefined()
       expect(syncedSessions.at(-1)).toEqual(updatedSession)
-      expect(navigated).toEqual(['/'])
+      expect(navigated).toEqual(['/select-tenant'])
     } finally {
       manager.dispose()
     }
   })
 
-  test('PASSWORD_CHANGE_REQUIRED 跳转 /change-password；TENANT_SELECTION_REQUIRED 跳转 /', async () => {
+  test('PASSWORD_CHANGE_REQUIRED 跳转 /change-password；TENANT_SELECTION_REQUIRED 跳转 /select-tenant', async () => {
     let nextCode: ErrorCode = ErrorCode.PASSWORD_CHANGE_REQUIRED
 
     const fetchMock: typeof fetch = () =>
@@ -461,7 +461,7 @@ describe('请求客户端与稳定错误码统一处理', () => {
       await expect(manager.apiFetch('/api/v1/platform/test-items')).rejects.toSatisfy(
         (error: unknown) => error instanceof ApiError && error.code === ErrorCode.TENANT_SELECTION_REQUIRED,
       )
-      expect(navigated).toEqual(['/change-password', '/'])
+      expect(navigated).toEqual(['/change-password', '/select-tenant'])
       // 这两类跳转不清空当前内存访问令牌
       expect(store.getState().accessToken).toBe('active-token')
     } finally {

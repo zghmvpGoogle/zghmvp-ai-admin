@@ -297,6 +297,9 @@ describe('登录页 /login', () => {
           { status: 200 },
         ),
       ),
+      http.get('*/api/v1/session/tenants', () =>
+        HttpResponse.json({ items: [], total: 0, page: 1, page_size: 100 }, { status: 200 }),
+      ),
     )
 
     const { manager, router } = createIsolatedTestApp('/login')
@@ -308,7 +311,7 @@ describe('登录页 /login', () => {
       await user.click(screen.getByRole('button', { name: '登录' }))
 
       expect(await screen.findByText('当前账号没有可进入的工作区')).toBeInTheDocument()
-      expect(router.state.location.pathname).toBe('/')
+      expect(router.state.location.pathname).toBe('/select-tenant')
     } finally {
       manager.dispose()
     }
@@ -636,6 +639,9 @@ describe('首次强制改密页 /change-password', () => {
         phase = 'after_change'
         return HttpResponse.json(responseExamples.changePassword['200'], { status: 200 })
       }),
+      http.get('*/api/v1/session/tenants', () =>
+        HttpResponse.json({ items: [], total: 0, page: 1, page_size: 100 }, { status: 200 }),
+      ),
       http.post('*/api/v1/session/platform', () => {
         phase = 'entered_platform'
         return HttpResponse.json(responseExamples.enterPlatform['200'], { status: 200 })
@@ -752,6 +758,9 @@ describe('工作区落地页 /（Q6 签定结论）', () => {
           { status: 200 },
         ),
       ),
+      http.get('*/api/v1/session/tenants', () =>
+        HttpResponse.json({ items: [], total: 0, page: 1, page_size: 100 }, { status: 200 }),
+      ),
       http.post('*/api/v1/session/platform', () => {
         enterPlatformCalls += 1
         entered = true
@@ -792,6 +801,9 @@ describe('工作区落地页 /（Q6 签定结论）', () => {
           }),
           { status: 200 },
         ),
+      ),
+      http.get('*/api/v1/session/tenants', () =>
+        HttpResponse.json({ items: [], total: 0, page: 1, page_size: 100 }, { status: 200 }),
       ),
       http.post('*/api/v1/session/platform', () => {
         attempt += 1
@@ -838,6 +850,9 @@ describe('工作区落地页 /（Q6 签定结论）', () => {
       }),
     )
     server.use(
+      http.get('*/api/v1/session/tenants', () =>
+        HttpResponse.json({ items: [], total: 0, page: 1, page_size: 100 }, { status: 200 }),
+      ),
       http.post('*/api/v1/session/platform', () => {
         enterPlatformCalls += 1
         return HttpResponse.json(responseExamples.enterPlatform['200'], { status: 200 })
@@ -852,10 +867,11 @@ describe('工作区落地页 /（Q6 签定结论）', () => {
     try {
       render(<RouterProvider router={router} />)
 
-      const main = await screen.findByRole('main')
-      expect(within(main).getByText('当前账号没有可进入的工作区')).toBeInTheDocument()
+      expect(await screen.findByText('当前账号没有可进入的工作区')).toBeInTheDocument()
+      expect(router.state.location.pathname).toBe('/select-tenant')
       expect(enterPlatformCalls).toBe(0)
 
+      const main = screen.getByRole('main')
       await user.click(within(main).getByRole('button', { name: '退出登录' }))
 
       expect(await screen.findByText('账号登录')).toBeInTheDocument()

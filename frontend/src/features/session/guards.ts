@@ -1,7 +1,7 @@
 import { redirect } from '@tanstack/react-router'
 
 import { SessionType, type CurrentSessionResponse } from '@/api/generated/model'
-import { SESSION_ROUTES, type SessionManager } from '@/lib/session-manager'
+import { resolveDefaultRouteForSession, SESSION_ROUTES, type SessionManager } from '@/lib/session-manager'
 
 export interface SessionRouteContext {
   session: CurrentSessionResponse
@@ -16,8 +16,8 @@ export function resolveAuthenticatedRedirectPath(session: CurrentSessionResponse
   if (session.password_change_required) {
     return SESSION_ROUTES.changePassword
   }
-  if (session.session_type === SessionType.platform) {
-    return SESSION_ROUTES.platformDefault
+  if (session.session_type === SessionType.platform || session.session_type === SessionType.tenant) {
+    return resolveDefaultRouteForSession(session)
   }
   return SESSION_ROUTES.landing
 }
@@ -38,7 +38,9 @@ export async function guardChangePasswordRoute(manager: SessionManager): Promise
 
   if (!session.password_change_required) {
     throwRouteRedirect(
-      session.session_type === SessionType.platform ? SESSION_ROUTES.platformDefault : SESSION_ROUTES.landing,
+      session.session_type === SessionType.pending_tenant
+        ? SESSION_ROUTES.landing
+        : resolveDefaultRouteForSession(session),
     )
   }
 
@@ -56,8 +58,54 @@ export async function guardLandingRoute(manager: SessionManager): Promise<Sessio
     throwRouteRedirect(SESSION_ROUTES.changePassword)
   }
 
-  if (session.session_type === SessionType.platform) {
-    throwRouteRedirect(SESSION_ROUTES.platformDefault)
+  if (session.session_type === SessionType.platform || session.session_type === SessionType.tenant) {
+    throwRouteRedirect(resolveDefaultRouteForSession(session))
+  }
+
+  return { session }
+}
+
+export async function guardSelectTenantRoute(manager: SessionManager): Promise<SessionRouteContext> {
+  const session = await manager.initializeSession()
+
+  if (session === null) {
+    throwRouteRedirect(SESSION_ROUTES.login)
+  }
+
+  if (session.password_change_required) {
+    throwRouteRedirect(SESSION_ROUTES.changePassword)
+  }
+
+  return { session }
+}
+
+export async function guardMaintenanceRoute(manager: SessionManager): Promise<SessionRouteContext> {
+  const session = await manager.initializeSession()
+
+  if (session === null) {
+    throwRouteRedirect(SESSION_ROUTES.login)
+  }
+
+  if (session.password_change_required) {
+    throwRouteRedirect(SESSION_ROUTES.changePassword)
+  }
+
+  return { session }
+}
+
+export async function guardTenantRoute(manager: SessionManager): Promise<SessionRouteContext> {
+  const session = await manager.initializeSession()
+
+  if (session === null) {
+    throwRouteRedirect(SESSION_ROUTES.login)
+  }
+
+  if (session.password_change_required) {
+    throwRouteRedirect(SESSION_ROUTES.changePassword)
+  }
+
+  if (session.session_type !== SessionType.tenant) {
+    throwRouteRedirect(SESSION_ROUTES.landing)
   }
 
   return { session }

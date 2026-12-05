@@ -1,0 +1,437 @@
+import { Alert, Button, Description, Label, Modal, Radio, RadioGroup, Spinner } from '@heroui/react'
+import { CheckCircle2, Download, FileSpreadsheet } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+import { ErrorCode, ExportJobStatus, ExportScope, type ExportJobResponse } from '@/api/generated/model'
+import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { formatNumber } from '@/lib/format'
+
+export interface ExportDownloadPayload {
+  blob: Blob
+  fileName?: string | null
+}
+
+export interface ExportDialogProps {
+  isOpen: boolean
+  onClose: () => void
+  title?: string
+  defaultScope?: ExportScope
+  defaultFileName?: string
+  pollIntervalMs?: number
+  createExport: (scope: ExportScope) => Promise<ExportJobResponse>
+  getExport: (exportId: string) => Promise<ExportJobResponse>
+  downloadExport: (exportId: string) => Promise<ExportDownloadPayload>
+  triggerBrowserDownload?: (blob: Blob, fileName: string) => void
+}
+
+type ExportUiState =
+  | { phase: 'idle' }
+  | { phase: 'submitting' }
+  | { phase: 'polling'; exportId: string; rowCount: number | null; pollTick: number; notice?: string }
+  | { phase: 'downloading'; exportId: string }
+  | { phase: 'completed'; fileName: string; rowCount: number | null }
+  | { phase: 'empty' }
+  | { phase: 'error'; message: string }
+
+function defaultTriggerBrowserDownload(blob: Blob, fileName: string): void {
+  if (typeof URL.createObjectURL !== 'function' || typeof document === 'undefined') {
+    return
+  }
+  const objectUrl = URL.createObjectURL(blob)
+  try {
+    const anchor = document.createElement('a')
+    anchor.href = objectUrl
+    anchor.download = fileName
+    anchor.style.display = 'none'
+    document.body.appendChild(anchor)
+    anchor.click()
+    document.body.removeChild(anchor)
+  } finally {
+    setTimeout(() => {
+      URL.revokeObjectURL(objectUrl)
+    }, 0)
+  }
+}
+
+function resolveExportActionError(error: unknown): { kind: 'not_ready' } | { kind: 'fatal'; message: string } | null {
+  if (isStaleSessionResponseError(error)) {
+    return null
+  }
+  if (error instanceof ApiError) {
+    switch (error.code) {
+      case ErrorCode.AUTH_REQUIRED:
+      case ErrorCode.AUTH_SESSION_REVOKED:
+      case ErrorCode.AUTH_SESSION_STALE:
+      case ErrorCode.PASSWORD_CHANGE_REQUIRED:
+      case ErrorCode.TENANT_SELECTION_REQUIRED:
+      case ErrorCode.TENANT_UNAVAILABLE:
+      case ErrorCode.TENANT_MAINTENANCE:
+        return null
+      case ErrorCode.PERMISSION_DENIED:
+        return { kind: 'fatal', message: '无导出权限' }
+      case ErrorCode.EXPORT_ROW_LIMIT_EXCEEDED: {
+        const limit = error.detail && typeof error.detail.limit === 'number' ? formatNumber(error.detail.limit) : null
+        return {
+          kind: 'fatal',
+          message:
+            limit !== null
+              ? `导出数据行数超过单次上限（${limit} 条），请缩小筛选条件`
+              : '导出行数超过上限，请缩小筛选条件',
+        }
+      }
+      case ErrorCode.EXPORT_NOT_READY:
+        return { kind: 'not_ready' }
+      case ErrorCode.EXPORT_STALE:
+        return { kind: 'fatal', message: '权限已变化，请重新生成' }
+      default:
+        return { kind: 'fatal', message: '导出处理失败，请稍后重试' }
+    }
+  }
+  return { kind: 'fatal', message: '网络异常，导出请求失败，请重试' }
+}
+
+export function ExportDialog({
+  isOpen,
+  onClose,
+  title = '导出数据',
+  defaultScope = ExportScope.all_filtered,
+  defaultFileName = '导出数据.xlsx',
+  pollIntervalMs = 2000,
+  createExport,
+  getExport,
+  downloadExport,
+  triggerBrowserDownload = defaultTriggerBrowserDownload,
+}: ExportDialogProps) {
+  const [scope, setScope] = useState<ExportScope>(defaultScope)
+  const [uiState, setUiState] = useState<ExportUiState>({ phase: 'idle' })
+
+  const activeRunIdRef = useRef(0)
+  const pollSeqRef = useRef(0)
+
+  const isRunActive = useCallback((runId: number) => activeRunIdRef.current === runId, [])
+
+  const cancelActiveRun = useCallback(() => {
+    activeRunIdRef.current += 1
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      cancelActiveRun()
+    }
+  }, [cancelActiveRun])
+
+  useEffect(() => {
+    if (!isOpen) {
+      cancelActiveRun()
+    }
+  }, [cancelActiveRun, isOpen])
+
+  const performDownload = useCallback(
+    async (runId: number, exportId: string, jobFileName: string | null, rowCount: number | null) => {
+      setUiState({ phase: 'downloading', exportId })
+      try {
+        const payload = await downloadExport(exportId)
+        if (!isRunActive(runId)) {
+          return
+        }
+        const resolvedFileName = payload.fileName?.trim() || jobFileName?.trim() || defaultFileName
+        triggerBrowserDownload(payload.blob, resolvedFileName)
+        setUiState({
+          phase: 'completed',
+          fileName: resolvedFileName,
+          rowCount,
+        })
+      } catch (error) {
+        if (!isRunActive(runId)) {
+          return
+        }
+        const resolved = resolveExportActionError(error)
+        if (resolved === null) {
+          return
+        }
+        if (resolved.kind === 'not_ready') {
+          setUiState({
+            phase: 'polling',
+            exportId,
+            rowCount,
+            pollTick: 1,
+            notice: '导出文件尚未生成完成，正在继续等待…',
+          })
+          return
+        }
+        setUiState({ phase: 'error', message: resolved.message })
+      }
+    },
+    [defaultFileName, downloadExport, isRunActive, triggerBrowserDownload],
+  )
+
+  const pollingExportId = uiState.phase === 'polling' ? uiState.exportId : null
+  const pollingRowCount = uiState.phase === 'polling' ? uiState.rowCount : null
+  const pollingTick = uiState.phase === 'polling' ? uiState.pollTick : 0
+
+  useEffect(() => {
+    if (!isOpen || pollingExportId === null) {
+      return
+    }
+
+    const runId = activeRunIdRef.current
+    pollSeqRef.current += 1
+    const currentSeq = pollSeqRef.current
+    const isCurrentPoll = () => pollSeqRef.current === currentSeq && isRunActive(runId)
+
+    const timer = setTimeout(() => {
+      void (async () => {
+        if (!isCurrentPoll()) {
+          return
+        }
+        try {
+          const job = await getExport(pollingExportId)
+          if (!isCurrentPoll()) {
+            return
+          }
+
+          if (job.status === ExportJobStatus.empty) {
+            setUiState({ phase: 'empty' })
+            return
+          }
+          if (job.status === ExportJobStatus.failed) {
+            setUiState({
+              phase: 'error',
+              message: job.error_message?.trim() || '导出任务生成失败，请重新发起导出',
+            })
+            return
+          }
+          if (job.status === ExportJobStatus.ready) {
+            await performDownload(runId, pollingExportId, job.file_name ?? null, job.row_count ?? pollingRowCount)
+            return
+          }
+
+          const nextRowCount = job.row_count ?? pollingRowCount
+          setUiState({
+            phase: 'polling',
+            exportId: pollingExportId,
+            rowCount: nextRowCount,
+            pollTick: pollingTick + 1,
+          })
+        } catch (error) {
+          if (!isCurrentPoll()) {
+            return
+          }
+          const resolved = resolveExportActionError(error)
+          if (resolved === null) {
+            return
+          }
+          if (resolved.kind === 'not_ready') {
+            setUiState({
+              phase: 'polling',
+              exportId: pollingExportId,
+              rowCount: pollingRowCount,
+              pollTick: pollingTick + 1,
+              notice: '导出文件尚未生成完成，正在继续等待…',
+            })
+            return
+          }
+          setUiState({ phase: 'error', message: resolved.message })
+        }
+      })()
+    }, pollIntervalMs)
+
+    return () => {
+      pollSeqRef.current += 1
+      clearTimeout(timer)
+    }
+  }, [getExport, isOpen, isRunActive, performDownload, pollIntervalMs, pollingExportId, pollingRowCount, pollingTick])
+
+  const handleStartExport = async () => {
+    cancelActiveRun()
+    const runId = activeRunIdRef.current
+    setUiState({ phase: 'submitting' })
+
+    try {
+      const job = await createExport(scope)
+      if (!isRunActive(runId)) {
+        return
+      }
+
+      if (job.status === ExportJobStatus.empty) {
+        setUiState({ phase: 'empty' })
+        return
+      }
+
+      if (job.status === ExportJobStatus.failed) {
+        setUiState({
+          phase: 'error',
+          message: job.error_message?.trim() || '导出任务生成失败，请重新发起导出',
+        })
+        return
+      }
+
+      if (job.status === ExportJobStatus.ready) {
+        await performDownload(runId, job.export_id, job.file_name ?? null, job.row_count ?? null)
+        return
+      }
+
+      const initialRowCount = job.row_count ?? null
+      setUiState({
+        phase: 'polling',
+        exportId: job.export_id,
+        rowCount: initialRowCount,
+        pollTick: 0,
+      })
+    } catch (error) {
+      if (!isRunActive(runId)) {
+        return
+      }
+      const resolved = resolveExportActionError(error)
+      if (resolved === null) {
+        return
+      }
+      if (resolved.kind === 'fatal') {
+        setUiState({ phase: 'error', message: resolved.message })
+      }
+    }
+  }
+
+  const handleClose = () => {
+    cancelActiveRun()
+    setScope(defaultScope)
+    setUiState({ phase: 'idle' })
+    onClose()
+  }
+
+  const isBusy = uiState.phase === 'submitting' || uiState.phase === 'polling' || uiState.phase === 'downloading'
+
+  return (
+    <Modal.Backdrop
+      isOpen={isOpen}
+      onOpenChange={(open) => {
+        if (!open) {
+          handleClose()
+        }
+      }}
+    >
+      <Modal.Container placement="center">
+        <Modal.Dialog className="sm:max-w-[460px]">
+          <Modal.CloseTrigger />
+          <Modal.Header>
+            <Modal.Icon className="bg-accent-soft text-accent-soft-foreground">
+              <FileSpreadsheet className="size-5" aria-hidden="true" />
+            </Modal.Icon>
+            <Modal.Heading>{title}</Modal.Heading>
+          </Modal.Header>
+
+          <Modal.Body className="flex flex-col gap-4">
+            <p className="text-xs leading-5 text-muted">
+              正式导出文件由服务端统一按您当前的部门域权限与敏感字段策略生成，并自动嵌入导出水印。
+            </p>
+
+            <RadioGroup
+              value={scope}
+              isDisabled={isBusy}
+              onChange={(val) => {
+                if (val === ExportScope.current_page || val === ExportScope.all_filtered) {
+                  setScope(val)
+                  if (uiState.phase !== 'idle') {
+                    setUiState({ phase: 'idle' })
+                  }
+                }
+              }}
+            >
+              <Label className="text-xs font-medium text-foreground">导出范围</Label>
+              <Radio value={ExportScope.current_page}>
+                <Radio.Content>
+                  <Radio.Control>
+                    <Radio.Indicator />
+                  </Radio.Control>
+                  当前页
+                </Radio.Content>
+                <Description>仅导出当前分页中同时具备查看与导出权限的记录</Description>
+              </Radio>
+              <Radio value={ExportScope.all_filtered}>
+                <Radio.Content>
+                  <Radio.Control>
+                    <Radio.Indicator />
+                  </Radio.Control>
+                  当前筛选全部
+                </Radio.Content>
+                <Description>导出当前筛选条件下全部同时具备查看与导出权限的记录</Description>
+              </Radio>
+            </RadioGroup>
+
+            {uiState.phase === 'polling' || uiState.phase === 'downloading' ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex items-center gap-3 rounded-lg border border-separator bg-surface-secondary px-3.5 py-3"
+              >
+                <Spinner size="sm" color="accent" />
+                <div className="flex flex-col gap-0.5 text-xs">
+                  <span className="font-medium text-foreground">
+                    {uiState.phase === 'downloading' ? '正在校验并下载导出文件…' : '正在后台生成导出文件，请稍候…'}
+                  </span>
+                  {uiState.phase === 'polling' && uiState.rowCount !== null ? (
+                    <span className="text-muted tabular-nums">预计导出 {formatNumber(uiState.rowCount)} 条记录</span>
+                  ) : null}
+                  {uiState.phase === 'polling' && uiState.notice ? (
+                    <span className="text-muted">{uiState.notice}</span>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            {uiState.phase === 'empty' ? (
+              <Alert status="warning" role="status">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Title>无可导出数据</Alert.Title>
+                  <Alert.Description>当前筛选范围与可导出部门域下没有符合条件的记录。</Alert.Description>
+                </Alert.Content>
+              </Alert>
+            ) : null}
+
+            {uiState.phase === 'completed' ? (
+              <Alert status="success" role="status">
+                <CheckCircle2 className="size-4 shrink-0 text-success-soft-foreground" aria-hidden="true" />
+                <Alert.Content>
+                  <Alert.Title>导出成功，已开始下载</Alert.Title>
+                  <Alert.Description className="tabular-nums">
+                    文件：{uiState.fileName}
+                    {uiState.rowCount !== null ? `（共 ${formatNumber(uiState.rowCount)} 条）` : ''}
+                  </Alert.Description>
+                </Alert.Content>
+              </Alert>
+            ) : null}
+
+            {uiState.phase === 'error' ? (
+              <Alert status="danger" role="alert">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Title>{uiState.message}</Alert.Title>
+                </Alert.Content>
+              </Alert>
+            ) : null}
+          </Modal.Body>
+
+          <Modal.Footer>
+            <Button type="button" size="sm" variant="outline" onPress={handleClose}>
+              {uiState.phase === 'completed' ? '完成' : '取消'}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              isDisabled={isBusy}
+              isPending={uiState.phase === 'submitting'}
+              onPress={() => {
+                void handleStartExport()
+              }}
+            >
+              <Download className="size-3.5" aria-hidden="true" />
+              {uiState.phase === 'error' || uiState.phase === 'completed' ? '重新生成导出' : '确认导出'}
+            </Button>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
+  )
+}

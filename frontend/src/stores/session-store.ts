@@ -42,6 +42,8 @@ export interface SessionState {
   isRefreshing: boolean
   /** 会话被撤销后的中文原因提示，供登录页展示并在消费后清除 */
   revokedReasonMessage: string | null
+  /** 工作区不可用或需重选工作区的中文提示，供选择工作区页展示并在消费后清除 */
+  workspaceUnavailableMessage: string | null
   /** 最近一次全局会话提示（如 PERMISSION_DENIED），供根布局可见展示 */
   notification: SessionNotificationRecord | null
   /** 最近一次会话同步（如 /session/me 或启动初始化）失败的可观察错误信息 */
@@ -73,6 +75,8 @@ export interface SessionActions {
   setRefreshing: (isRefreshing: boolean) => void
   setRevokedReasonMessage: (message: string | null) => void
   consumeRevokedReasonMessage: () => string | null
+  setWorkspaceUnavailableMessage: (message: string | null) => void
+  consumeWorkspaceUnavailableMessage: () => string | null
   pushNotification: (notification: SessionNotificationInput) => SessionNotificationRecord
   dismissNotification: (id?: number) => void
   setLastSyncError: (message: string | null) => void
@@ -94,6 +98,7 @@ const INITIAL_SESSION_STATE: SessionState = {
   initialized: false,
   isRefreshing: false,
   revokedReasonMessage: null,
+  workspaceUnavailableMessage: null,
   notification: null,
   lastSyncError: null,
 }
@@ -145,6 +150,7 @@ export function createSessionStore(): SessionStore {
         session: null,
         initialized: false,
         revokedReasonMessage: null,
+        workspaceUnavailableMessage: null,
         lastSyncError: null,
       })
       return nextVersion
@@ -174,6 +180,7 @@ export function createSessionStore(): SessionStore {
         sessionVersion: nextVersion,
         initialized,
         revokedReasonMessage,
+        workspaceUnavailableMessage: null,
         lastSyncError: null,
       })
 
@@ -196,6 +203,18 @@ export function createSessionStore(): SessionStore {
       const current = get().revokedReasonMessage
       if (current !== null) {
         set({ revokedReasonMessage: null })
+      }
+      return current
+    },
+
+    setWorkspaceUnavailableMessage(message) {
+      set({ workspaceUnavailableMessage: message })
+    },
+
+    consumeWorkspaceUnavailableMessage() {
+      const current = get().workspaceUnavailableMessage
+      if (current !== null) {
+        set({ workspaceUnavailableMessage: null })
       }
       return current
     },
