@@ -1,8 +1,14 @@
 import { z } from 'zod'
 
-import { ErrorCode, type ErrorResponse } from '@/api/generated/model'
+import { ErrorCode, type ErrorResponse, type RefreshSessionResponse } from '@/api/generated/model'
 import { operationContracts, type OperationContract } from '@/api/generated/response-schemas'
 import { compareOpenApiPaths } from '@/lib/contract-codegen'
+
+export const CSRF_HEADER_NAME = 'X-Requested-With'
+export const CSRF_HEADER_VALUE = 'XMLHttpRequest'
+
+const CSRF_PROTECTED_POST_PATHS = new Set<string>(['/api/v1/session/refresh', '/api/v1/session/logout'])
+const PUBLIC_NO_AUTH_PATHS = new Set<string>(['/api/v1/session/login', '/api/v1/session/refresh'])
 
 const jsonValueSchema: z.ZodType = z.lazy(() =>
   z.union([
@@ -26,6 +32,7 @@ const errorResponseSchema = z.strictObject({
 export class ApiError extends Error {
   readonly status: number
   readonly code: ErrorCode
+  readonly detail: ErrorResponse['detail']
   readonly response: ErrorResponse
 
   constructor(status: number, response: ErrorResponse) {
@@ -33,6 +40,7 @@ export class ApiError extends Error {
     this.name = 'ApiError'
     this.status = status
     this.code = response.code
+    this.detail = response.detail
     this.response = response
   }
 }
@@ -53,6 +61,100 @@ export class ContractError extends Error {
   }
 }
 
+export class StaleSessionResponseError extends Error {
+  readonly requestSessionVersion: number
+  readonly currentSessionVersion: number
+
+  constructor(requestSessionVersion: number, currentSessionVersion: number) {
+    super(
+      `会话已切换（发出版本 ${String(requestSessionVersion)}，当前版本 ${String(currentSessionVersion)}），已丢弃迟到响应`,
+    )
+    this.name = 'StaleSessionResponseError'
+    this.requestSessionVersion = requestSessionVersion
+    this.currentSessionVersion = currentSessionVersion
+  }
+}
+
+export class UntrustedApiOriginError extends Error {
+  readonly targetUrl: string
+  readonly expectedOrigin: string
+
+  constructor(targetUrl: string, expectedOrigin: string) {
+    super(`禁止向非同源可信接口地址发送请求（目标：${targetUrl}，允许源：${expectedOrigin}）`)
+    this.name = 'UntrustedApiOriginError'
+    this.targetUrl = targetUrl
+    this.expectedOrigin = expectedOrigin
+  }
+}
+
+export function isStaleSessionResponseError(error: unknown): error is StaleSessionResponseError {
+  return error instanceof StaleSessionResponseError
+}
+
+export function resolveTrustedApiUrl(rawUrl: string, trustedOrigin: string = window.location.origin): URL {
+  const trimmed = rawUrl.trim()
+  const normalizedTrustedOrigin = new URL(trustedOrigin).origin
+
+  // 显式拒绝空地址与协议相对 URL（//...），防止跨源泄露访问令牌与 Cookie
+  if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('\\\\')) {
+    throw new UntrustedApiOriginError(rawUrl, normalizedTrustedOrigin)
+  }
+
+  let resolved: URL
+  try {
+    resolved = new URL(trimmed, normalizedTrustedOrigin)
+  } catch {
+    throw new UntrustedApiOriginError(rawUrl, normalizedTrustedOrigin)
+  }
+
+  if (resolved.origin !== normalizedTrustedOrigin || resolved.username || resolved.password) {
+    throw new UntrustedApiOriginError(rawUrl, normalizedTrustedOrigin)
+  }
+
+  return resolved
+}
+
+export interface ApiFetchInit extends RequestInit {
+  /** 跳过自动注入 Authorization 头 */
+  skipAuth?: boolean
+  /** 跳过统一错误码副作用（仅供内部刷新/退出流程使用，防止递归） */
+  skipErrorHandling?: boolean
+  /** 仅跳过 AUTH_SESSION_STALE 自动恢复（供 STALE 有界恢复循环内部拉取 /me 使用，避免自等待死锁） */
+  skipStaleErrorHandling?: boolean
+  /** 跳过会话版本号追踪与会话级 AbortSignal 绑定（如登录、刷新等公开入口） */
+  skipSessionVersionCheck?: boolean
+}
+
+export interface ApiClientRuntime {
+  getAccessToken: () => string | null
+  getSessionVersion: () => number
+  getSessionAbortSignal: () => AbortSignal
+  refreshAccessToken: (options?: {
+    failedToken?: string | null
+    originEpoch?: number
+  }) => Promise<RefreshSessionResponse>
+  onSessionRevoked: (error: ApiError, originEpoch: number | null) => Promise<void> | void
+  onAuthRequired: (error?: ApiError, originEpoch?: number | null) => Promise<void> | void
+  onSessionStale: (context: {
+    error: ApiError
+    failedToken: string | null
+    requestSessionVersion: number | null
+  }) => Promise<void> | void
+  onPasswordChangeRequired: (error: ApiError, originEpoch: number | null) => Promise<void> | void
+  onTenantSelectionRequired: (error: ApiError, originEpoch: number | null) => Promise<void> | void
+  onPermissionDenied: (error: ApiError, originEpoch: number | null) => Promise<void> | void
+}
+
+let defaultApiRuntime: ApiClientRuntime | null = null
+
+export function setDefaultApiRuntime(runtime: ApiClientRuntime | null): void {
+  defaultApiRuntime = runtime
+}
+
+export function getDefaultApiRuntime(): ApiClientRuntime | null {
+  return defaultApiRuntime
+}
+
 export function matchOperationContract(
   contracts: readonly OperationContract[],
   method: string,
@@ -66,72 +168,251 @@ export function matchOperationContract(
   return [...matched].sort((a, b) => compareOpenApiPaths(a.pathTemplate, b.pathTemplate))[0]
 }
 
-export function createApiFetch(contracts: readonly OperationContract[]) {
-  return async <T>(url: string, init?: RequestInit): Promise<T> => {
-    const method = (init?.method ?? 'GET').toUpperCase()
-    const requestUrl = new URL(url, window.location.origin)
-    const response = await fetch(requestUrl, init)
+interface CombinedAbortSignal {
+  signal: AbortSignal | undefined
+  cleanup: () => void
+}
 
-    if (response.ok) {
-      const contract = matchOperationContract(contracts, method, requestUrl.pathname)
-      if (!contract) {
-        const rawText = await response.text()
-        throw new ContractError(response.status, rawText, `未在契约中登记的接口：${method} ${requestUrl.pathname}`)
-      }
+function combineAbortSignals(
+  callerSignal: AbortSignal | null | undefined,
+  sessionSignal: AbortSignal | undefined,
+): CombinedAbortSignal {
+  if (!callerSignal && !sessionSignal) {
+    return { signal: undefined, cleanup: () => {} }
+  }
+  if (!callerSignal) {
+    return { signal: sessionSignal, cleanup: () => {} }
+  }
+  if (!sessionSignal) {
+    return { signal: callerSignal, cleanup: () => {} }
+  }
 
-      const expected = contract.statuses[response.status]
-      if (!expected) {
-        const rawText = await response.text()
-        throw new ContractError(
-          response.status,
-          rawText,
-          `接口 ${contract.operationId} 未声明成功状态码 ${String(response.status)}`,
-        )
-      }
+  const controller = new AbortController()
+  const abortFromCaller = () => {
+    controller.abort(callerSignal.reason)
+  }
+  const abortFromSession = () => {
+    controller.abort(sessionSignal.reason)
+  }
 
-      if (expected === 'no-content') {
-        const rawText = await response.text()
-        if (rawText.length > 0) {
-          throw new ContractError(
-            response.status,
-            rawText,
-            `接口 ${contract.operationId} 声明 204 无响应体但返回了内容`,
-          )
-        }
-        return { data: undefined, status: response.status, headers: response.headers } as T
-      }
+  if (callerSignal.aborted) {
+    abortFromCaller()
+    return { signal: controller.signal, cleanup: () => {} }
+  }
+  if (sessionSignal.aborted) {
+    abortFromSession()
+    return { signal: controller.signal, cleanup: () => {} }
+  }
 
-      const rawText = await response.text()
-      let data: unknown
-      try {
-        data = JSON.parse(rawText)
-      } catch {
-        throw new ContractError(response.status, rawText, '响应体不是合法 JSON')
-      }
+  callerSignal.addEventListener('abort', abortFromCaller, { once: true })
+  sessionSignal.addEventListener('abort', abortFromSession, { once: true })
 
-      const checked = expected.safeParse(data)
-      if (!checked.success) {
-        throw new ContractError(response.status, rawText, checked.error.message)
-      }
-
-      return { data: checked.data, status: response.status, headers: response.headers } as T
-    }
-
-    const rawText = await response.text()
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(rawText)
-    } catch {
-      throw new ContractError(response.status, rawText, '错误响应体不是合法 JSON')
-    }
-
-    const checkedError = errorResponseSchema.safeParse(parsed)
-    if (checkedError.success) {
-      throw new ApiError(response.status, checkedError.data as ErrorResponse)
-    }
-
-    throw new ContractError(response.status, rawText, checkedError.error.message)
+  return {
+    signal: controller.signal,
+    cleanup() {
+      callerSignal.removeEventListener('abort', abortFromCaller)
+      sessionSignal.removeEventListener('abort', abortFromSession)
+    },
   }
 }
 
-export const apiFetch = createApiFetch(operationContracts)
+export interface CreateApiFetchOptions {
+  getRuntime?: () => ApiClientRuntime | null
+  fetchImpl?: typeof fetch
+  allowedOrigin?: string
+}
+
+export type ApiFetchFn = <T>(url: string, init?: ApiFetchInit) => Promise<T>
+
+export function createApiFetch(contracts: readonly OperationContract[], options?: CreateApiFetchOptions): ApiFetchFn {
+  const resolveRuntime = options?.getRuntime ?? (() => null)
+
+  return async <T>(url: string, init?: ApiFetchInit): Promise<T> => {
+    const trustedOrigin = options?.allowedOrigin ?? window.location.origin
+    // 在附加任何认证头或发起 fetch 前强校验同源可信目标
+    const requestUrl = resolveTrustedApiUrl(url, trustedOrigin)
+
+    const fetchFn = options?.fetchImpl ?? globalThis.fetch
+    const { skipAuth, skipErrorHandling, skipStaleErrorHandling, skipSessionVersionCheck, ...baseInit } = init ?? {}
+    const method = (baseInit.method ?? 'GET').toUpperCase()
+    const isPublicNoAuth = PUBLIC_NO_AUTH_PATHS.has(requestUrl.pathname)
+    const shouldCheckSessionVersion = !skipSessionVersionCheck && !isPublicNoAuth
+    const runtime = resolveRuntime()
+
+    const executeAttempt = async (overrideToken: string | null, hasRetried: boolean): Promise<T> => {
+      const requestSessionVersion = shouldCheckSessionVersion && runtime ? runtime.getSessionVersion() : null
+      const headers = new Headers(baseInit.headers)
+
+      if (method === 'POST' && CSRF_PROTECTED_POST_PATHS.has(requestUrl.pathname) && !headers.has(CSRF_HEADER_NAME)) {
+        headers.set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
+      }
+
+      let sentToken: string | null = null
+      if (!skipAuth && !isPublicNoAuth) {
+        if (overrideToken !== null) {
+          headers.set('Authorization', `Bearer ${overrideToken}`)
+          sentToken = overrideToken
+        } else if (!headers.has('Authorization')) {
+          const token = runtime?.getAccessToken() ?? null
+          if (token !== null) {
+            headers.set('Authorization', `Bearer ${token}`)
+            sentToken = token
+          }
+        } else {
+          const rawAuth = headers.get('Authorization')
+          if (rawAuth?.toLowerCase().startsWith('bearer ')) {
+            sentToken = rawAuth.slice(7).trim() || null
+          }
+        }
+      }
+
+      const sessionAbortSignal = shouldCheckSessionVersion && runtime ? runtime.getSessionAbortSignal() : undefined
+      const { signal, cleanup } = combineAbortSignals(baseInit.signal, sessionAbortSignal)
+
+      let response: Response
+      let rawText: string
+      try {
+        response = await fetchFn(requestUrl, {
+          ...baseInit,
+          method,
+          headers,
+          credentials: baseInit.credentials ?? 'include',
+          signal,
+        })
+        rawText = await response.text()
+      } catch (error) {
+        if (requestSessionVersion !== null && runtime && runtime.getSessionVersion() !== requestSessionVersion) {
+          throw new StaleSessionResponseError(requestSessionVersion, runtime.getSessionVersion())
+        }
+        throw error
+      } finally {
+        cleanup()
+      }
+
+      // 响应返回时核对会话代次：期间若已切换会话，直接丢弃迟到响应，严禁写入缓存或触发旧会话副作用
+      if (requestSessionVersion !== null && runtime && runtime.getSessionVersion() !== requestSessionVersion) {
+        throw new StaleSessionResponseError(requestSessionVersion, runtime.getSessionVersion())
+      }
+
+      if (response.ok) {
+        const contract = matchOperationContract(contracts, method, requestUrl.pathname)
+        if (!contract) {
+          throw new ContractError(response.status, rawText, `未在契约中登记的接口：${method} ${requestUrl.pathname}`)
+        }
+
+        const expected = contract.statuses[response.status]
+        if (!expected) {
+          throw new ContractError(
+            response.status,
+            rawText,
+            `接口 ${contract.operationId} 未声明成功状态码 ${String(response.status)}`,
+          )
+        }
+
+        if (expected === 'no-content') {
+          if (rawText.length > 0) {
+            throw new ContractError(
+              response.status,
+              rawText,
+              `接口 ${contract.operationId} 声明 204 无响应体但返回了内容`,
+            )
+          }
+          return { data: undefined, status: response.status, headers: response.headers } as T
+        }
+
+        let data: unknown
+        try {
+          data = JSON.parse(rawText)
+        } catch {
+          throw new ContractError(response.status, rawText, '响应体不是合法 JSON')
+        }
+
+        const checked = expected.safeParse(data)
+        if (!checked.success) {
+          throw new ContractError(response.status, rawText, checked.error.message)
+        }
+
+        return { data: checked.data, status: response.status, headers: response.headers } as T
+      }
+
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(rawText)
+      } catch {
+        throw new ContractError(response.status, rawText, '错误响应体不是合法 JSON')
+      }
+
+      const checkedError = errorResponseSchema.safeParse(parsed)
+      if (!checkedError.success) {
+        throw new ContractError(response.status, rawText, checkedError.error.message)
+      }
+
+      const apiError = new ApiError(response.status, checkedError.data as ErrorResponse)
+      if (!runtime || skipErrorHandling) {
+        throw apiError
+      }
+
+      switch (apiError.code) {
+        case ErrorCode.AUTH_TOKEN_EXPIRED: {
+          if (!hasRetried && !isPublicNoAuth) {
+            let refreshed: RefreshSessionResponse
+            try {
+              refreshed = await runtime.refreshAccessToken({
+                failedToken: sentToken,
+                originEpoch: requestSessionVersion ?? undefined,
+              })
+            } catch (refreshError) {
+              if (requestSessionVersion !== null && runtime.getSessionVersion() !== requestSessionVersion) {
+                throw new StaleSessionResponseError(requestSessionVersion, runtime.getSessionVersion())
+              }
+              // 仅 AUTH_REQUIRED / AUTH_SESSION_REVOKED 已在刷新失败分支清空会话；429/5xx/网络/契约错误原样抛出，绝不误踢回登录页
+              throw refreshError
+            }
+
+            if (requestSessionVersion !== null && runtime.getSessionVersion() !== requestSessionVersion) {
+              throw new StaleSessionResponseError(requestSessionVersion, runtime.getSessionVersion())
+            }
+
+            return executeAttempt(refreshed.access_token, true)
+          }
+
+          await runtime.onAuthRequired(apiError, requestSessionVersion)
+          throw apiError
+        }
+        case ErrorCode.AUTH_SESSION_REVOKED:
+          await runtime.onSessionRevoked(apiError, requestSessionVersion)
+          throw apiError
+        case ErrorCode.AUTH_REQUIRED:
+          await runtime.onAuthRequired(apiError, requestSessionVersion)
+          throw apiError
+        case ErrorCode.AUTH_SESSION_STALE:
+          if (!skipStaleErrorHandling) {
+            await runtime.onSessionStale({
+              error: apiError,
+              failedToken: sentToken,
+              requestSessionVersion,
+            })
+          }
+          throw apiError
+        case ErrorCode.PASSWORD_CHANGE_REQUIRED:
+          await runtime.onPasswordChangeRequired(apiError, requestSessionVersion)
+          throw apiError
+        case ErrorCode.TENANT_SELECTION_REQUIRED:
+          await runtime.onTenantSelectionRequired(apiError, requestSessionVersion)
+          throw apiError
+        case ErrorCode.PERMISSION_DENIED:
+          await runtime.onPermissionDenied(apiError, requestSessionVersion)
+          throw apiError
+        default:
+          // 业务类稳定错误码（VALIDATION_FAILED、RATE_LIMITED、LAST_PLATFORM_ADMIN、NOT_FOUND 等）原样透传
+          throw apiError
+      }
+    }
+
+    return executeAttempt(null, false)
+  }
+}
+
+export const apiFetch = createApiFetch(operationContracts, {
+  getRuntime: () => defaultApiRuntime,
+})
