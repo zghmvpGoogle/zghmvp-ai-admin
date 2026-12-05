@@ -23,6 +23,7 @@ export interface TemporaryPasswordResult {
   username: string
   displayName: string
   temporaryPassword: string
+  isSelfTarget: boolean
 }
 
 export interface PlatformAdminConfirmDialogProps {
@@ -188,7 +189,9 @@ export function TemporaryPasswordModal({ result, onClose }: TemporaryPasswordMod
                   <Alert.Content>
                     <Alert.Title>临时密码仅显示这一次，关闭后无法再次查看</Alert.Title>
                     <Alert.Description>
-                      请立即复制并通过安全渠道告知该管理员；对方下次登录时必须修改密码。
+                      {result.isSelfTarget
+                        ? '请立即复制并妥善保存。您的当前会话已撤销，关闭此窗口后将返回登录页，请使用该临时密码重新登录并修改密码。'
+                        : '请立即复制并通过安全渠道告知该管理员；对方下次登录时必须修改密码。'}
                     </Alert.Description>
                   </Alert.Content>
                 </Alert>

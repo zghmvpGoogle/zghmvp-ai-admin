@@ -2,6 +2,7 @@ import { Alert, Button, Card, Chip, CloseButton, ListBox, Pagination, Select, Sp
 import { useQueryClient } from '@tanstack/react-query'
 import { RefreshCw, Users } from 'lucide-react'
 import { useState } from 'react'
+import { useStore } from 'zustand'
 
 import { PlatformAdminStatus, type PlatformAdminListItem } from '@/api/generated/model'
 import {
@@ -24,11 +25,12 @@ import {
   resolvePlatformAdminListError,
 } from '@/features/platform/utils/platform-admin-errors'
 import { formatDateTime, formatNumber } from '@/lib/format'
-import { useSessionStore } from '@/stores/session-store'
+import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
 export interface PlatformAdminsPageProps {
   page: number
   pageSize: number
+  sessionManager?: SessionManager
   onPaginationChange: (next: { page: number; page_size: number }) => void
 }
 
@@ -63,15 +65,34 @@ function buildPaginationTokens(currentPage: number, totalPages: number): Paginat
   return tokens
 }
 
-export function PlatformAdminsPage({ page, pageSize, onPaginationChange }: PlatformAdminsPageProps) {
+export function PlatformAdminsPage({
+  page,
+  pageSize,
+  sessionManager = defaultSessionManager,
+  onPaginationChange,
+}: PlatformAdminsPageProps) {
   const queryClient = useQueryClient()
-  const permissions = useSessionStore((state) => state.session?.permissions)
+  const currentAccountId = useStore(sessionManager.store, (state) => state.session?.account.account_id ?? null)
+  const permissions = useStore(sessionManager.store, (state) => state.session?.permissions)
 
   const [pendingAction, setPendingAction] = useState<PlatformAdminConfirmAction | null>(null)
   const [tempPasswordResult, setTempPasswordResult] = useState<TemporaryPasswordResult | null>(null)
+  const [isSessionEnding, setIsSessionEnding] = useState(false)
   const [feedback, setFeedback] = useState<PageFeedback | null>(null)
 
-  const listQuery = useListPlatformAdmins({ page, page_size: pageSize })
+  const isHoldingSelfTempPassword = tempPasswordResult?.isSelfTarget === true
+  const isQueryPaused = isHoldingSelfTempPassword || isSessionEnding
+
+  const listQuery = useListPlatformAdmins(
+    { page, page_size: pageSize },
+    {
+      query: {
+        enabled: !isQueryPaused,
+        refetchOnWindowFocus: !isQueryPaused,
+        refetchOnReconnect: !isQueryPaused,
+      },
+    },
+  )
   const resetPasswordMutation = useResetPlatformAdminPassword()
   const forceLogoutMutation = useForcePlatformAdminLogout()
   const updateStatusMutation = useUpdatePlatformAdminStatus()
@@ -126,6 +147,7 @@ export function PlatformAdminsPage({ page, pageSize, onPaginationChange }: Platf
     }
 
     const currentAction = pendingAction
+    const isSelfTarget = currentAccountId !== null && currentAction.admin.account_id === currentAccountId
     const adminLabel = `${currentAction.admin.display_name}（${currentAction.admin.username}）`
 
     try {
@@ -139,12 +161,16 @@ export function PlatformAdminsPage({ page, pageSize, onPaginationChange }: Platf
             username: currentAction.admin.username,
             displayName: currentAction.admin.display_name,
             temporaryPassword: response.data.temporary_password,
+            isSelfTarget,
           })
           setFeedback({
             status: 'success',
             message: `已重置管理员 ${adminLabel} 的登录密码`,
           })
-          await refreshAdminsList()
+          // 重置本人密码时后端已撤销当前会话，绝不在临时密码弹窗关闭前触发鉴权请求导致弹窗被踢出销毁
+          if (!isSelfTarget) {
+            await refreshAdminsList()
+          }
         }
         return
       }
@@ -154,6 +180,15 @@ export function PlatformAdminsPage({ page, pageSize, onPaginationChange }: Platf
           accountId: currentAction.admin.account_id,
         })
         setPendingAction(null)
+        if (isSelfTarget) {
+          setIsSessionEnding(true)
+          await sessionManager.clearAndResetSession({
+            revokedReasonMessage: '当前平台管理员账号已被强制下线，请重新登录',
+            redirectToLogin: true,
+            broadcast: true,
+          })
+          return
+        }
         setFeedback({
           status: 'success',
           message: `已强制管理员 ${adminLabel} 下线`,
@@ -167,6 +202,15 @@ export function PlatformAdminsPage({ page, pageSize, onPaginationChange }: Platf
         data: { status: currentAction.nextStatus },
       })
       setPendingAction(null)
+      if (isSelfTarget && currentAction.nextStatus === PlatformAdminStatus.disabled) {
+        setIsSessionEnding(true)
+        await sessionManager.clearAndResetSession({
+          revokedReasonMessage: '您的平台管理员身份已被禁用，当前会话已失效，请重新登录',
+          redirectToLogin: true,
+          broadcast: true,
+        })
+        return
+      }
       const statusVerb = currentAction.nextStatus === PlatformAdminStatus.disabled ? '禁用' : '启用'
       setFeedback({
         status: 'success',
@@ -175,6 +219,21 @@ export function PlatformAdminsPage({ page, pageSize, onPaginationChange }: Platf
       await refreshAdminsList()
     } catch (error) {
       handleActionFailure(error)
+    }
+  }
+
+  const handleCloseTempPasswordModal = () => {
+    const shouldClearSession = tempPasswordResult?.isSelfTarget === true
+    if (shouldClearSession) {
+      setIsSessionEnding(true)
+    }
+    setTempPasswordResult(null)
+    if (shouldClearSession) {
+      void sessionManager.clearAndResetSession({
+        revokedReasonMessage: '您的密码已重置，请使用临时密码重新登录并修改密码',
+        redirectToLogin: true,
+        broadcast: true,
+      })
     }
   }
 
@@ -214,7 +273,7 @@ export function PlatformAdminsPage({ page, pageSize, onPaginationChange }: Platf
             <Button
               size="sm"
               variant="outline"
-              isDisabled={listQuery.isFetching}
+              isDisabled={listQuery.isFetching || isQueryPaused}
               onPress={() => {
                 void listQuery.refetch()
               }}
@@ -486,12 +545,7 @@ export function PlatformAdminsPage({ page, pageSize, onPaginationChange }: Platf
         }}
       />
 
-      <TemporaryPasswordModal
-        result={tempPasswordResult}
-        onClose={() => {
-          setTempPasswordResult(null)
-        }}
-      />
+      <TemporaryPasswordModal result={tempPasswordResult} onClose={handleCloseTempPasswordModal} />
     </div>
   )
 }

@@ -156,6 +156,7 @@ describe('PlatformAdminsPage 平台管理员管理页', () => {
       expect(within(alphaRow).getByText('平台管理员')).toBeInTheDocument()
       expect(within(alphaRow).getByText('admin@example.com')).toBeInTheDocument()
       expect(within(alphaRow).getByText('启用')).toBeInTheDocument()
+      expect(within(alphaRow).getByText('2026-12-04 16:30:00')).toBeInTheDocument()
       expect(within(alphaRow).getByText(formatDateTime('2026-12-04T08:30:00Z'))).toBeInTheDocument()
       expect(within(alphaRow).getByRole('button', { name: '重置密码' })).toBeInTheDocument()
       expect(within(alphaRow).getByRole('button', { name: '强制下线' })).toBeInTheDocument()
@@ -290,7 +291,7 @@ describe('PlatformAdminsPage 平台管理员管理页', () => {
     }
   })
 
-  test('重置密码：取消不发请求；确认后一次性展示临时密码、支持复制、关闭后彻底清除且刷新列表', async () => {
+  test('重置其他管理员密码：取消不发请求；确认后一次性展示临时密码、支持复制、刷新列表且关闭后停留在管理页', async () => {
     const user = userEvent.setup()
     const writeTextMock = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', {
@@ -304,7 +305,10 @@ describe('PlatformAdminsPage 平台管理员管理页', () => {
     server.use(
       http.get('*/api/v1/platform/admins', () => {
         listCalls += 1
-        return HttpResponse.json({ items: [ADMIN_ALPHA], total: 1, page: 1, page_size: 20 }, { status: 200 })
+        return HttpResponse.json(
+          { items: [ADMIN_ALPHA, ADMIN_BETA], total: 2, page: 1, page_size: 20 },
+          { status: 200 },
+        )
       }),
       http.post('*/api/v1/platform/admins/:account_id/reset-password', () => {
         resetCalls += 1
@@ -312,14 +316,16 @@ describe('PlatformAdminsPage 平台管理员管理页', () => {
       }),
     )
 
-    const { manager } = mountPlatformAdminsApp()
+    const { manager, router } = mountPlatformAdminsApp()
 
     try {
-      await screen.findByText('admin@example.com')
+      const table = await screen.findByRole('grid', { name: '平台管理员列表' })
       expect(listCalls).toBe(1)
 
+      const betaRow = within(table).getByRole('row', { name: 'ops_admin' })
+
       // 点击重置密码 → 弹出确认对话框 → 点击取消不发请求
-      await user.click(screen.getByRole('button', { name: '重置密码' }))
+      await user.click(within(betaRow).getByRole('button', { name: '重置密码' }))
       const confirmDialog = await screen.findByRole('alertdialog')
       expect(within(confirmDialog).getByText('确认重置密码')).toBeInTheDocument()
       await user.click(within(confirmDialog).getByRole('button', { name: '取消' }))
@@ -328,8 +334,8 @@ describe('PlatformAdminsPage 平台管理员管理页', () => {
       })
       expect(resetCalls).toBe(0)
 
-      // 再次点击重置密码 → 确认执行
-      await user.click(screen.getByRole('button', { name: '重置密码' }))
+      // 再次点击重置密码 → 确认执行（目标为其他管理员 ops_admin）
+      await user.click(within(betaRow).getByRole('button', { name: '重置密码' }))
       const secondConfirm = await screen.findByRole('alertdialog')
       await user.click(within(secondConfirm).getByRole('button', { name: '确认重置' }))
 
@@ -348,18 +354,162 @@ describe('PlatformAdminsPage 平台管理员管理页', () => {
       expect(writeTextMock).toHaveBeenCalledWith('Temp#Sample92Km!')
       expect(await within(tempDialog).findByRole('button', { name: '已复制' })).toBeInTheDocument()
 
-      // 关闭弹窗后，临时密码从 DOM 彻底消失且无法再次查看
+      // 关闭弹窗后，临时密码从 DOM 彻底消失且仍停留在 /platform/admins 不退出登录
       await user.click(within(tempDialog).getByRole('button', { name: '我已保存，关闭' }))
       await waitFor(() => {
         expect(screen.queryByTestId('temporary-password-value')).not.toBeInTheDocument()
         expect(screen.queryByText('Temp#Sample92Km!')).not.toBeInTheDocument()
       })
+      expect(router.state.location.pathname).toBe('/platform/admins')
+      expect(sessionStore.getState().session?.account.account_id).toBe(ADMIN_ALPHA.account_id)
     } finally {
       manager.dispose()
     }
   })
 
-  test('强制下线与启用/禁用：均有确认对话框、取消不发请求、成功后提示并刷新列表', async () => {
+  test('重置本人密码（Q5 自操作）：撤销当前会话后不提前刷新列表、临时密码持续可见，关闭后清状态并跳转 /login', async () => {
+    const user = userEvent.setup()
+    const writeTextMock = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextMock },
+      configurable: true,
+    })
+
+    let listCalls = 0
+    let sessionRevoked = false
+
+    server.use(
+      http.get('*/api/v1/platform/admins', () => {
+        listCalls += 1
+        if (sessionRevoked) {
+          return HttpResponse.json(
+            { code: ErrorCode.AUTH_SESSION_REVOKED, message: '当前会话已失效，请重新登录', detail: null },
+            { status: 401 },
+          )
+        }
+        return HttpResponse.json({ items: [ADMIN_ALPHA], total: 1, page: 1, page_size: 20 }, { status: 200 })
+      }),
+      http.post('*/api/v1/platform/admins/:account_id/reset-password', () => {
+        sessionRevoked = true
+        return HttpResponse.json(responseExamples.resetPlatformAdminPassword['200'], { status: 200 })
+      }),
+    )
+
+    const { manager, router } = mountPlatformAdminsApp()
+
+    try {
+      const table = await screen.findByRole('grid', { name: '平台管理员列表' })
+      expect(listCalls).toBe(1)
+
+      const selfRow = within(table).getByRole('row', { name: 'admin' })
+      await user.click(within(selfRow).getByRole('button', { name: '重置密码' }))
+      const confirmDialog = await screen.findByRole('alertdialog')
+      await user.click(within(confirmDialog).getByRole('button', { name: '确认重置' }))
+
+      // 弹窗展示临时密码且未触发列表刷新，即使窗口重新聚焦也不会触发请求导致被 401 踢出
+      const tempDialog = await screen.findByRole('dialog')
+      expect(within(tempDialog).getByTestId('temporary-password-value')).toHaveTextContent('Temp#Sample92Km!')
+      expect(listCalls).toBe(1)
+      expect(router.state.location.pathname).toBe('/platform/admins')
+
+      act(() => {
+        window.dispatchEvent(new Event('focus'))
+        window.dispatchEvent(new Event('online'))
+      })
+      expect(within(tempDialog).getByTestId('temporary-password-value')).toHaveTextContent('Temp#Sample92Km!')
+      expect(listCalls).toBe(1)
+      expect(router.state.location.pathname).toBe('/platform/admins')
+
+      await user.click(within(tempDialog).getByRole('button', { name: '复制密码' }))
+      expect(writeTextMock).toHaveBeenCalledWith('Temp#Sample92Km!')
+
+      // 用户主动点击“我已保存，关闭”后：临时密码清空、会话清理并跳转 /login 且不发额外列表请求
+      await user.click(within(tempDialog).getByRole('button', { name: '我已保存，关闭' }))
+      await waitFor(() => {
+        expect(router.state.location.pathname).toBe('/login')
+      })
+      expect(screen.queryByTestId('temporary-password-value')).not.toBeInTheDocument()
+      expect(screen.queryByText('Temp#Sample92Km!')).not.toBeInTheDocument()
+      expect(sessionStore.getState().session).toBeNull()
+      expect(sessionStore.getState().accessToken).toBeNull()
+      expect(await screen.findByText('您的密码已重置，请使用临时密码重新登录并修改密码')).toBeInTheDocument()
+      expect(listCalls).toBe(1)
+    } finally {
+      manager.dispose()
+    }
+  })
+
+  test('多管理员场景下对自己执行强制下线与禁用：干净清理本地会话并跳转 /login，不触发多余列表请求', async () => {
+    const user = userEvent.setup()
+    const enabledBeta: PlatformAdminListItem = { ...ADMIN_BETA, status: PlatformAdminStatus.enabled }
+
+    // 1. 强制下线本人
+    let listCalls = 0
+    server.use(
+      http.get('*/api/v1/platform/admins', () => {
+        listCalls += 1
+        return HttpResponse.json(
+          { items: [ADMIN_ALPHA, enabledBeta], total: 2, page: 1, page_size: 20 },
+          { status: 200 },
+        )
+      }),
+      http.post('*/api/v1/platform/admins/:account_id/force-logout', () => new HttpResponse(null, { status: 204 })),
+    )
+
+    const first = mountPlatformAdminsApp()
+    try {
+      const table = await screen.findByRole('grid', { name: '平台管理员列表' })
+      const selfRow = within(table).getByRole('row', { name: 'admin' })
+      await user.click(within(selfRow).getByRole('button', { name: '强制下线' }))
+      const dialog = await screen.findByRole('alertdialog')
+      await user.click(within(dialog).getByRole('button', { name: '确认强制下线' }))
+
+      await waitFor(() => {
+        expect(first.router.state.location.pathname).toBe('/login')
+      })
+      expect(sessionStore.getState().session).toBeNull()
+      expect(listCalls).toBe(1)
+    } finally {
+      first.manager.dispose()
+    }
+
+    // 2. 禁用本人
+    act(() => {
+      sessionStore.getState().reset()
+    })
+    listCalls = 0
+    server.use(
+      http.get('*/api/v1/platform/admins', () => {
+        listCalls += 1
+        return HttpResponse.json(
+          { items: [ADMIN_ALPHA, enabledBeta], total: 2, page: 1, page_size: 20 },
+          { status: 200 },
+        )
+      }),
+      http.put('*/api/v1/platform/admins/:account_id/status', () =>
+        HttpResponse.json({ ...ADMIN_ALPHA, status: PlatformAdminStatus.disabled }, { status: 200 }),
+      ),
+    )
+
+    const second = mountPlatformAdminsApp()
+    try {
+      const table = await screen.findByRole('grid', { name: '平台管理员列表' })
+      const selfRow = within(table).getByRole('row', { name: 'admin' })
+      await user.click(within(selfRow).getByRole('button', { name: '禁用' }))
+      const dialog = await screen.findByRole('alertdialog')
+      await user.click(within(dialog).getByRole('button', { name: '确认禁用' }))
+
+      await waitFor(() => {
+        expect(second.router.state.location.pathname).toBe('/login')
+      })
+      expect(sessionStore.getState().session).toBeNull()
+      expect(listCalls).toBe(1)
+    } finally {
+      second.manager.dispose()
+    }
+  })
+
+  test('强制下线与启用/禁用其他管理员：均有确认对话框、取消不发请求、成功后提示并刷新列表', async () => {
     const user = userEvent.setup()
     let admins: PlatformAdminListItem[] = [ADMIN_ALPHA, ADMIN_BETA]
     let forceLogoutCalls = 0
@@ -387,10 +537,10 @@ describe('PlatformAdminsPage 平台管理员管理页', () => {
 
     try {
       const table = await screen.findByRole('grid', { name: '平台管理员列表' })
-      const alphaRow = within(table).getByRole('row', { name: 'admin' })
+      const betaRow = within(table).getByRole('row', { name: 'ops_admin' })
 
       // 强制下线：取消不发请求
-      await user.click(within(alphaRow).getByRole('button', { name: '强制下线' }))
+      await user.click(within(betaRow).getByRole('button', { name: '强制下线' }))
       let dialog = await screen.findByRole('alertdialog')
       expect(within(dialog).getByRole('heading', { name: '确认强制下线' })).toBeInTheDocument()
       await user.click(within(dialog).getByRole('button', { name: '取消' }))
@@ -400,14 +550,13 @@ describe('PlatformAdminsPage 平台管理员管理页', () => {
       expect(forceLogoutCalls).toBe(0)
 
       // 强制下线：确认成功
-      await user.click(within(alphaRow).getByRole('button', { name: '强制下线' }))
+      await user.click(within(betaRow).getByRole('button', { name: '强制下线' }))
       dialog = await screen.findByRole('alertdialog')
       await user.click(within(dialog).getByRole('button', { name: '确认强制下线' }))
-      expect(await screen.findByText('已强制管理员 平台管理员（admin） 下线')).toBeInTheDocument()
+      expect(await screen.findByText('已强制管理员 运维管理员（ops_admin） 下线')).toBeInTheDocument()
       expect(forceLogoutCalls).toBe(1)
 
       // 启用被禁用的 ops_admin：取消不发请求 → 确认后刷新状态为启用
-      const betaRow = within(table).getByRole('row', { name: 'ops_admin' })
       await user.click(within(betaRow).getByRole('button', { name: '启用' }))
       dialog = await screen.findByRole('alertdialog')
       expect(within(dialog).getByText('确认启用平台管理员')).toBeInTheDocument()
