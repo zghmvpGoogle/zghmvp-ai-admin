@@ -35,6 +35,14 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.pool import NullPool
 
+from scripts._pg_admin import (
+    drop_database_force,
+    set_database_comment,
+)
+from scripts._pg_admin import (
+    lookup_database_and_comment as _lookup_database_and_comment,
+)
+
 BACKEND_DIR: Final[Path] = Path(__file__).resolve().parent.parent
 ALEMBIC_INI: Final[Path] = BACKEND_DIR / "alembic.ini"
 TEST_PG_ADMIN_URL_ENV: Final[str] = "TEST_POSTGRES_ADMIN_URL"
@@ -184,24 +192,6 @@ def _assert_postgres_18(conn: psycopg.Connection[tuple[object, ...]]) -> None:
         )
 
 
-def _lookup_database_and_comment(
-    conn: psycopg.Connection[tuple[object, ...]],
-    db_name: str,
-) -> tuple[bool, str | None]:
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT pg_catalog.shobj_description(d.oid, 'pg_database') "
-            "FROM pg_catalog.pg_database AS d "
-            "WHERE d.datname = %s",
-            (db_name,),
-        )
-        row = cur.fetchone()
-    if row is None:
-        return False, None
-    comment = row[0]
-    return True, comment if isinstance(comment, str) else None
-
-
 def create_temp_platform_database(
     admin_url: URL,
     *,
@@ -248,12 +238,7 @@ def create_temp_platform_database(
             with admin_conn.cursor() as cur:
                 cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(resolved_db_name)))
                 created = True
-                cur.execute(
-                    sql.SQL("COMMENT ON DATABASE {} IS {}").format(
-                        sql.Identifier(resolved_db_name),
-                        sql.Literal(marker.to_comment()),
-                    )
-                )
+            set_database_comment(admin_conn, resolved_db_name, marker.to_comment())
         defer_signals = False
         if deferred_signum is not None:
             raise TerminationSignalError(deferred_signum)
@@ -308,8 +293,7 @@ def drop_temp_platform_database(
         if not exists:
             return False
         _verify_database_ownership(db_name=clean_db, comment=comment, expected_run_id=clean_run_id)
-        with admin_conn.cursor() as cur:
-            cur.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(clean_db)))
+        drop_database_force(admin_conn, clean_db)
         return True
 
 

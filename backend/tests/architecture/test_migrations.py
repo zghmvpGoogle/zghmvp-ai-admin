@@ -6,6 +6,7 @@ from types import TracebackType
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from psycopg import sql
 from sqlalchemy.engine import URL
 
 import scripts.check_migrations as check_migrations
@@ -95,6 +96,40 @@ def test_check_section_aborts_when_current_database_mismatches(monkeypatch: pyte
         def dispose(self) -> None:
             return None
 
+    class _FakeAdminCursor:
+        def __enter__(self) -> _FakeAdminCursor:
+            return self
+
+        def __exit__(
+            self,
+            _exc_type: type[BaseException] | None,
+            _exc: BaseException | None,
+            _tb: TracebackType | None,
+        ) -> None:
+            return None
+
+        def execute(self, query: sql.Composed | str) -> None:
+            rendered = query.as_string(None) if isinstance(query, sql.Composed) else str(query)
+            executed_sql.append(rendered)
+
+    class _FakeAdminConn:
+        def __enter__(self) -> _FakeAdminConn:
+            return self
+
+        def __exit__(
+            self,
+            _exc_type: type[BaseException] | None,
+            _exc: BaseException | None,
+            _tb: TracebackType | None,
+        ) -> None:
+            return None
+
+        def cursor(self) -> _FakeAdminCursor:
+            return _FakeAdminCursor()
+
+    def _fake_psycopg_connect(*_args: object, **_kwargs: object) -> _FakeAdminConn:
+        return _FakeAdminConn()
+
     def _fake_create_engine(url: URL, **_kwargs: object) -> _FakeEngine:
         return _FakeEngine(is_admin=(url.database == "postgres"))
 
@@ -104,6 +139,7 @@ def test_check_section_aborts_when_current_database_mismatches(monkeypatch: pyte
     def _fail_check(_cfg: Config) -> None:
         alembic_calls.append("check")
 
+    monkeypatch.setattr(check_migrations.psycopg, "connect", _fake_psycopg_connect)
     monkeypatch.setattr(check_migrations, "create_engine", _fake_create_engine)
     monkeypatch.setattr(check_migrations.command, "upgrade", _fail_upgrade)
     monkeypatch.setattr(check_migrations.command, "check", _fail_check)

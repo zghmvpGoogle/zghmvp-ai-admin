@@ -16,7 +16,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from urllib.parse import quote
@@ -37,6 +37,16 @@ from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, Pla
 from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, PlatformAuditLog
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.main import create_app
+from scripts._git_env import REPO_LOCAL_GIT_ENV_VARS, sanitized_git_env
+from tests.conftest import _read_git_common_config_state, _read_git_config_digest_and_bare
+from tests.support.pg import (
+    drop_database_force,
+    set_database_comment,
+    wait_advisory_lock_count,
+)
+from tests.support.pg import (
+    lookup_database_and_comment as _read_database_comment,
+)
 
 _INITIAL_PWD_RE = re.compile(r"初始密码（仅显示一次，首次登录必须修改）：(\S+)")
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -271,6 +281,54 @@ def _make_test_worktree(tmp_path: Path, name: str) -> tuple[Path, Path]:
     return wt_dir, git_dir
 
 
+_TEST_GIT_IDENTITY_ENV: dict[str, str] = {
+    "GIT_AUTHOR_NAME": "Test",
+    "GIT_AUTHOR_EMAIL": "test@example.com",
+    "GIT_COMMITTER_NAME": "Test",
+    "GIT_COMMITTER_EMAIL": "test@example.com",
+}
+
+
+def _isolated_test_git_env(
+    *,
+    ceiling_dir: Path,
+    extra: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    merged_extra = dict(_TEST_GIT_IDENTITY_ENV)
+    if extra is not None:
+        merged_extra.update(extra)
+    return sanitized_git_env(
+        isolate_all_git_vars=True,
+        ceiling_dir=ceiling_dir,
+        extra=merged_extra,
+    )
+
+
+def _init_temp_git_repo_with_linked_worktree(
+    *,
+    main_repo: Path,
+    wt_path: Path,
+    wt_branch: str,
+    ceiling_dir: Path,
+    readme_text: str = "init\n",
+) -> dict[str, str]:
+    """在受控 ceiling_dir 内初始化隔离临时主仓库与 linked worktree，绝不继承外层 GIT_*。"""
+    main_repo.mkdir(parents=True, exist_ok=True)
+    git_env = _isolated_test_git_env(ceiling_dir=ceiling_dir)
+    subprocess.run(["git", "init", "-b", "main"], cwd=main_repo, env=git_env, check=True, capture_output=True)
+    (main_repo / "README.md").write_text(readme_text, encoding="utf-8")
+    subprocess.run(["git", "add", "README.md"], cwd=main_repo, env=git_env, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=main_repo, env=git_env, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "worktree", "add", "-b", wt_branch, str(wt_path)],
+        cwd=main_repo,
+        env=git_env,
+        check=True,
+        capture_output=True,
+    )
+    return git_env
+
+
 @contextmanager
 def _managed_temp_db_name(raw_admin_url: str) -> Generator[tuple[str, str]]:
     """分配唯一测试临时库名（不预先建库），退出时彻底清理并断言在 pg_database 中残留为 0。"""
@@ -281,8 +339,8 @@ def _managed_temp_db_name(raw_admin_url: str) -> Generator[tuple[str, str]]:
         yield db_name, db_url
     finally:
         with psycopg.connect(admin_dsn, autocommit=True) as conn:
+            drop_database_force(conn, db_name)
             with conn.cursor() as cur:
-                cur.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(db_name)))
                 cur.execute("SELECT datname FROM pg_catalog.pg_database WHERE datname = %s", (db_name,))
                 remaining = cur.fetchall()
             assert remaining == [], f"测试临时库 {db_name} 清理后仍有残留"
@@ -321,19 +379,6 @@ def _managed_temp_roles(raw_admin_url: str) -> Generator[tuple[str, str, str, st
                 (admin_role, app_role),
             )
             assert cur.fetchall() == [], "测试临时角色清理后仍有残留"
-
-
-def _read_database_comment(raw_admin_url: str, db_name: str) -> tuple[bool, str | None]:
-    with psycopg.connect(_to_psycopg_dsn(raw_admin_url), autocommit=True) as conn, conn.cursor() as cur:
-        cur.execute(
-            "SELECT pg_catalog.shobj_description(d.oid, 'pg_database') "
-            "FROM pg_catalog.pg_database AS d WHERE d.datname = %s",
-            (db_name,),
-        )
-        row = cur.fetchone()
-    if row is None:
-        return False, None
-    return True, row[0] if isinstance(row[0], str) else None
 
 
 def _base_dev_env(admin_url: str, db_url: str, **extra: str) -> dict[str, str]:
@@ -731,14 +776,10 @@ def test_reset_and_setup_refuse_foreign_unmarked_recreated_same_path_and_copied_
         exists_a, comment_a = _read_database_comment(platform_admin_url, db_a)
         assert exists_a is True
         assert comment_a is not None
-        with psycopg.connect(_to_psycopg_dsn(platform_admin_url), autocommit=True) as conn, conn.cursor() as cur:
-            cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_b)))
-            cur.execute(
-                sql.SQL("COMMENT ON DATABASE {} IS {}").format(
-                    sql.Identifier(db_b),
-                    sql.Literal(comment_a),
-                )
-            )
+        with psycopg.connect(_to_psycopg_dsn(platform_admin_url), autocommit=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_b)))
+            set_database_comment(conn, db_b, comment_a)
         with psycopg.connect(_to_psycopg_dsn(url_b), autocommit=True) as conn, conn.cursor() as cur:
             cur.execute("CREATE TABLE _precious_b (payload TEXT NOT NULL)")
             cur.execute("INSERT INTO _precious_b (payload) VALUES ('survive-b')")
@@ -802,17 +843,7 @@ def test_reset_and_setup_refuse_foreign_unmarked_recreated_same_path_and_copied_
 
         env = _base_dev_env(_explicit_pg_url(platform_admin_url), db_url)
         for comment_value in (None, "manual database comment", '{"schema":"other.v1"}'):
-            if comment_value is not None:
-                with (
-                    psycopg.connect(_to_psycopg_dsn(platform_admin_url), autocommit=True) as conn,
-                    conn.cursor() as cur,
-                ):
-                    cur.execute(
-                        sql.SQL("COMMENT ON DATABASE {} IS {}").format(
-                            sql.Identifier(db_name),
-                            sql.Literal(comment_value),
-                        )
-                    )
+            set_database_comment(platform_admin_url, db_name, comment_value)
             for subcommand in ("reset", "setup"):
                 out_buf, err_buf = io.StringIO(), io.StringIO()
                 code = dev_env.main(
@@ -841,24 +872,11 @@ def test_real_git_worktree_delete_and_recreate_same_path_generates_new_lifecycle
     """使用真实 git init + git worktree add/remove 验证同路径重建 worktree 自动换发新生命周期 UUID。"""
     main_repo = tmp_path / "repo"
     wt_path = tmp_path / "linked-wt"
-    main_repo.mkdir()
-    git_env = {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "Test",
-        "GIT_AUTHOR_EMAIL": "test@example.com",
-        "GIT_COMMITTER_NAME": "Test",
-        "GIT_COMMITTER_EMAIL": "test@example.com",
-    }
-    subprocess.run(["git", "init", "-b", "main"], cwd=main_repo, env=git_env, check=True, capture_output=True)
-    (main_repo / "README.md").write_text("init\n", encoding="utf-8")
-    subprocess.run(["git", "add", "README.md"], cwd=main_repo, env=git_env, check=True, capture_output=True)
-    subprocess.run(["git", "commit", "-m", "init"], cwd=main_repo, env=git_env, check=True, capture_output=True)
-    subprocess.run(
-        ["git", "worktree", "add", "-b", "wt-branch-1", str(wt_path)],
-        cwd=main_repo,
-        env=git_env,
-        check=True,
-        capture_output=True,
+    git_env = _init_temp_git_repo_with_linked_worktree(
+        main_repo=main_repo,
+        wt_path=wt_path,
+        wt_branch="wt-branch-1",
+        ceiling_dir=tmp_path,
     )
 
     with _managed_temp_db_name(platform_admin_url) as (_db_name, db_url):
@@ -1162,43 +1180,25 @@ def test_concurrent_reset_and_foreign_setup_serialized_by_pg_advisory_lock(
                 start_barrier.wait(timeout=10)
 
                 # 有界轮询 postgres 库的 pg_locks，明确确认两条竞争会话均正等待 holder 在 postgres 库持有的该咨询锁
-                expected_classid = (lock_key >> 32) & 0xFFFFFFFF
-                expected_objid = lock_key & 0xFFFFFFFF
-                wait_deadline = time.monotonic() + 10.0
-                waiting_count = 0
-                while time.monotonic() < wait_deadline:
-                    with holder.cursor() as cur:
-                        cur.execute(
-                            "SELECT COUNT(*) FROM pg_catalog.pg_locks "
-                            "WHERE locktype = 'advisory' "
-                            "  AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = 'postgres') "
-                            "  AND classid = %s::oid "
-                            "  AND objid = %s::oid "
-                            "  AND objsubid = 1 "
-                            "  AND granted = false",
-                            (expected_classid, expected_objid),
-                        )
-                        row = cur.fetchone()
-                        waiting_count = int(row[0]) if row is not None else 0
-                    if waiting_count == 2:
-                        break
-                    time.sleep(0.025)
-                assert waiting_count == 2, f"预期 2 个竞争会话在 postgres 库等待咨询锁，实际等待数：{waiting_count}"
+                waiting_count = wait_advisory_lock_count(
+                    holder,
+                    lock_key=lock_key,
+                    expected_count=2,
+                    granted=False,
+                    db_name="postgres",
+                    timeout_seconds=10.0,
+                )
+                assert waiting_count == 2
                 assert t1.is_alive()
                 assert t2.is_alive()
 
                 # 在持锁状态下模拟外来 worktree wt_b 取代同名库并写入哨兵数据
                 wt_b_identity = dev_env.resolve_worktree_identity(wt_b, worktree_git_dir=git_b)
                 wt_b_marker = dev_env.build_worktree_marker(wt_b_identity, database=db_name)
+                drop_database_force(holder, db_name)
                 with holder.cursor() as cur:
-                    cur.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(db_name)))
                     cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
-                    cur.execute(
-                        sql.SQL("COMMENT ON DATABASE {} IS {}").format(
-                            sql.Identifier(db_name),
-                            sql.Literal(wt_b_marker.to_comment()),
-                        )
-                    )
+                set_database_comment(holder, db_name, wt_b_marker.to_comment())
                 with psycopg.connect(_to_psycopg_dsn(db_url), autocommit=True) as b_conn, b_conn.cursor() as cur:
                     cur.execute("CREATE TABLE _foreign_race_sentinel (tag TEXT NOT NULL)")
                     cur.execute("INSERT INTO _foreign_race_sentinel (tag) VALUES ('wt-b-intact')")
@@ -1412,14 +1412,10 @@ def test_dual_pg18_instances_same_db_name_rejects_omitted_port_pgport_and_routin
         _, comment_a = _read_database_comment(inst_a_admin, same_db_name)
         assert comment_a is not None
         inst_b_db_url = _db_url_for(inst_b_admin, same_db_name)
-        with psycopg.connect(_to_psycopg_dsn(inst_b_admin), autocommit=True) as conn_b_adm, conn_b_adm.cursor() as cur:
-            cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(same_db_name)))
-            cur.execute(
-                sql.SQL("COMMENT ON DATABASE {} IS {}").format(
-                    sql.Identifier(same_db_name),
-                    sql.Literal(comment_a),
-                )
-            )
+        with psycopg.connect(_to_psycopg_dsn(inst_b_admin), autocommit=True) as conn_b_adm:
+            with conn_b_adm.cursor() as cur:
+                cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(same_db_name)))
+            set_database_comment(conn_b_adm, same_db_name, comment_a)
         with psycopg.connect(_to_psycopg_dsn(inst_b_db_url), autocommit=True) as conn_b, conn_b.cursor() as cur:
             cur.execute("CREATE TABLE _inst_b_sentinel (val TEXT NOT NULL)")
             cur.execute("INSERT INTO _inst_b_sentinel VALUES ('b-intact')")
@@ -1865,25 +1861,13 @@ def test_subprocess_entrypoint_uses_in_memory_env_default_admin_and_zero_disk_cr
     main_repo = tmp_path / "repo"
     wt_subproc = tmp_path / "wt-subproc"
     sub_tmpdir = tmp_path / "sub-tmp"
-    main_repo.mkdir()
     sub_tmpdir.mkdir()
-    git_env = {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "Test",
-        "GIT_AUTHOR_EMAIL": "test@example.com",
-        "GIT_COMMITTER_NAME": "Test",
-        "GIT_COMMITTER_EMAIL": "test@example.com",
-    }
-    subprocess.run(["git", "init", "-b", "main"], cwd=main_repo, env=git_env, check=True, capture_output=True)
-    (main_repo / "README.md").write_text("subproc\n", encoding="utf-8")
-    subprocess.run(["git", "add", "README.md"], cwd=main_repo, env=git_env, check=True, capture_output=True)
-    subprocess.run(["git", "commit", "-m", "init"], cwd=main_repo, env=git_env, check=True, capture_output=True)
-    subprocess.run(
-        ["git", "worktree", "add", "-b", "wt-subproc", str(wt_subproc)],
-        cwd=main_repo,
-        env=git_env,
-        check=True,
-        capture_output=True,
+    _init_temp_git_repo_with_linked_worktree(
+        main_repo=main_repo,
+        wt_path=wt_subproc,
+        wt_branch="wt-subproc",
+        ceiling_dir=tmp_path,
+        readme_text="subproc\n",
     )
 
     with (
@@ -1899,16 +1883,19 @@ def test_subprocess_entrypoint_uses_in_memory_env_default_admin_and_zero_disk_cr
             database=db_name,
         ).render_as_string(hide_password=False)
 
-        proc_env = {
-            **os.environ,
-            "PYTHONPATH": str(_BACKEND_DIR),
-            "TMPDIR": str(sub_tmpdir),
-            "TEMP": str(sub_tmpdir),
-            "TMP": str(sub_tmpdir),
-            "APP_ENV": "development",
-            "DEV_POSTGRES_ADMIN_URL": sentinel_admin_url,
-            "PLATFORM_DATABASE_URL": sentinel_platform_url,
-        }
+        proc_env = sanitized_git_env(
+            isolate_all_git_vars=True,
+            ceiling_dir=tmp_path,
+            extra={
+                "PYTHONPATH": str(_BACKEND_DIR),
+                "TMPDIR": str(sub_tmpdir),
+                "TEMP": str(sub_tmpdir),
+                "TMP": str(sub_tmpdir),
+                "APP_ENV": "development",
+                "DEV_POSTGRES_ADMIN_URL": sentinel_admin_url,
+                "PLATFORM_DATABASE_URL": sentinel_platform_url,
+            },
+        )
 
         # 1. 真实子进程执行 setup 与 reset（均仅经进程环境变量传哨兵口令）
         for subcommand in ("setup", "reset"):
@@ -2012,3 +1999,203 @@ def test_static_guard_no_hardcoded_secrets_no_fstring_ddl_and_strict_env_whiteli
 
     assert "DEV_POSTGRES_ADMIN_URL" in keys_found
     assert not any(key.startswith("DEV_SEED_ADMIN_") for key in keys_found)
+
+
+def test_sanitized_git_env_strips_repo_local_and_all_git_vars() -> None:
+    """单测核验 sanitized_git_env 默认剥离全部仓库局部 GIT_*，isolate_all_git_vars 模式彻底隔离全部 GIT_*。"""
+    poisoned: dict[str, str] = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": "/tmp/home",
+        "GIT_SSH_COMMAND": "ssh -F /dev/null",
+        "GIT_CONFIG_KEY_0": "core.bare",
+        "GIT_CONFIG_VALUE_0": "true",
+        **{key: f"/poison/{key.lower()}" for key in REPO_LOCAL_GIT_ENV_VARS},
+    }
+
+    default_cleaned = sanitized_git_env(poisoned)
+    for key in REPO_LOCAL_GIT_ENV_VARS:
+        assert key not in default_cleaned
+    assert "GIT_CONFIG_KEY_0" not in default_cleaned
+    assert "GIT_CONFIG_VALUE_0" not in default_cleaned
+    assert default_cleaned["GIT_SSH_COMMAND"] == "ssh -F /dev/null"
+    assert default_cleaned["GIT_TERMINAL_PROMPT"] == "0"
+    assert default_cleaned["PATH"] == "/usr/bin:/bin"
+
+    ceiling = Path("/tmp/isolated-ceiling")
+    isolated = sanitized_git_env(
+        poisoned,
+        isolate_all_git_vars=True,
+        ceiling_dir=ceiling,
+        extra={"GIT_AUTHOR_NAME": "Unit"},
+    )
+    assert "GIT_SSH_COMMAND" not in isolated
+    assert "GIT_DIR" not in isolated
+    assert "GIT_CONFIG_KEY_0" not in isolated
+    assert isolated["GIT_TERMINAL_PROMPT"] == "0"
+    assert isolated["GIT_CONFIG_NOSYSTEM"] == "1"
+    assert isolated["GIT_CONFIG_GLOBAL"] == "/dev/null"
+    assert isolated["GIT_CEILING_DIRECTORIES"] == str(ceiling)
+    assert isolated["GIT_AUTHOR_NAME"] == "Unit"
+
+
+def test_linked_worktree_precommit_git_dir_inheritance_never_corrupts_outer_repo(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """回归反例（INV-4）：模拟 linked worktree pre-commit 注入 GIT_DIR/GIT_INDEX_FILE 且未设 GIT_WORK_TREE 时，
+    内层临时 git init 与 dev_env 身份解析绝不翻转外层主仓 core.bare=true，也不污染外层 worktree gitdir。
+    """
+    outer_root = tmp_path / "outer"
+    outer_main = outer_root / "main-repo"
+    outer_wt = outer_root / "linked-wt"
+    outer_git_env = _init_temp_git_repo_with_linked_worktree(
+        main_repo=outer_main,
+        wt_path=outer_wt,
+        wt_branch="wt-sentinel",
+        ceiling_dir=outer_root,
+        readme_text="outer-sentinel\n",
+    )
+
+    wt_gitdir_raw = subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-dir"],
+        cwd=outer_wt,
+        env=outer_git_env,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    linked_wt_gitdir = Path(wt_gitdir_raw).resolve()
+    assert (linked_wt_gitdir / "index").is_file()
+
+    outer_git_dir = outer_main / ".git"
+    outer_config_path = outer_git_dir / "config"
+    before_config_bytes = outer_config_path.read_bytes()
+    before_main_index_bytes = (outer_git_dir / "index").read_bytes()
+    before_wt_index_bytes = (linked_wt_gitdir / "index").read_bytes()
+    before_show_ref = subprocess.run(
+        ["git", f"--git-dir={outer_git_dir}", "show-ref"],
+        cwd=outer_root,
+        env=outer_git_env,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    before_refs_files = {
+        p.relative_to(outer_git_dir / "refs"): p.read_bytes()
+        for p in sorted((outer_git_dir / "refs").rglob("*"))
+        if p.is_file()
+    }
+    before_bare = subprocess.run(
+        ["git", f"--git-dir={outer_git_dir}", "config", "--get", "core.bare"],
+        cwd=outer_root,
+        env=outer_git_env,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    assert before_bare == "false"
+    before_wt_gitdir_entries = sorted(p.name for p in linked_wt_gitdir.iterdir())
+    assert dev_env.WORKTREE_ID_FILENAME not in before_wt_gitdir_entries
+
+    # 精确复现 .husky/pre-commit 在 linked worktree 下遗传的毒化环境：设 GIT_DIR + GIT_INDEX_FILE，且 GIT_WORK_TREE 未设
+    monkeypatch.setenv("GIT_DIR", str(linked_wt_gitdir))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(linked_wt_gitdir / "index"))
+    monkeypatch.delenv("GIT_WORK_TREE", raising=False)
+    monkeypatch.delenv("GIT_COMMON_DIR", raising=False)
+
+    inner_root = tmp_path / "inner"
+    inner_repo = inner_root / "temp-repo"
+    inner_wt = inner_root / "temp-wt"
+    inner_git_env = _init_temp_git_repo_with_linked_worktree(
+        main_repo=inner_repo,
+        wt_path=inner_wt,
+        wt_branch="wt-inner",
+        ceiling_dir=inner_root,
+        readme_text="inner-isolated\n",
+    )
+
+    inner_identity = dev_env.resolve_worktree_identity(inner_wt)
+    assert inner_identity.worktree_path == str(inner_wt.resolve())
+    inner_wt_gitdir = Path(
+        subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", "--git-dir"],
+            cwd=inner_wt,
+            env=inner_git_env,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    ).resolve()
+    assert (inner_wt_gitdir / dev_env.WORKTREE_ID_FILENAME).is_file()
+
+    # 1. 外层哨兵主仓库 .git/config 字节、refs、index 与 core.bare == false 100% 未变
+    after_bare = subprocess.run(
+        ["git", f"--git-dir={outer_git_dir}", "config", "--get", "core.bare"],
+        cwd=outer_root,
+        env=outer_git_env,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    assert after_bare == "false"
+    assert outer_config_path.read_bytes() == before_config_bytes
+    assert (outer_git_dir / "index").read_bytes() == before_main_index_bytes
+    assert (linked_wt_gitdir / "index").read_bytes() == before_wt_index_bytes
+
+    after_show_ref = subprocess.run(
+        ["git", f"--git-dir={outer_git_dir}", "show-ref"],
+        cwd=outer_root,
+        env=outer_git_env,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    after_refs_files = {
+        p.relative_to(outer_git_dir / "refs"): p.read_bytes()
+        for p in sorted((outer_git_dir / "refs").rglob("*"))
+        if p.is_file()
+    }
+    assert after_show_ref == before_show_ref
+    assert after_refs_files == before_refs_files
+
+    # 2. 外层 linked_wt_gitdir 内零生命周期 UUID 文件创建、条目完全不变
+    assert not (linked_wt_gitdir / dev_env.WORKTREE_ID_FILENAME).exists()
+    assert sorted(p.name for p in linked_wt_gitdir.iterdir()) == before_wt_gitdir_entries
+
+
+def test_session_git_common_config_guard_skips_outside_repo_and_detects_bare_flip(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """验证 conftest Git 配置完整性守卫：非仓库目录优雅跳过，仓库内可精确检出 core.bare 或字节篡改。"""
+    non_repo = tmp_path / "outside-git"
+    non_repo.mkdir()
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    assert _read_git_common_config_state(non_repo) is None
+
+    repo_root = tmp_path / "guarded-repo"
+    main_repo = repo_root / "main"
+    wt_repo = repo_root / "wt"
+    git_env = _init_temp_git_repo_with_linked_worktree(
+        main_repo=main_repo,
+        wt_path=wt_repo,
+        wt_branch="wt-guard",
+        ceiling_dir=repo_root,
+    )
+
+    state = _read_git_common_config_state(wt_repo)
+    assert state is not None
+    config_path, before_sha256, before_bare = state
+    assert config_path == (main_repo / ".git" / "config").resolve()
+    assert before_bare == "false"
+
+    subprocess.run(
+        ["git", "config", "--file", str(config_path), "core.bare", "true"],
+        cwd=wt_repo,
+        env=git_env,
+        check=True,
+        capture_output=True,
+    )
+    after_sha256, after_bare = _read_git_config_digest_and_bare(config_path, cwd=wt_repo, git_env=git_env)
+    assert after_bare == "true"
+    assert after_sha256 != before_sha256

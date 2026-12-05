@@ -53,6 +53,14 @@ from app.core.settings import (
 from app.db.platform.accounts import PlatformAccount, PlatformAdmin
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.modules.platform.service import create_platform_admin
+from scripts._git_env import sanitized_git_env
+from scripts._pg_admin import (
+    drop_database_force,
+    set_database_comment,
+)
+from scripts._pg_admin import (
+    lookup_database_and_comment as _lookup_database_and_comment,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -438,6 +446,7 @@ def _run_git_rev_parse(cwd: Path, *args: str) -> str:
     result = subprocess.run(
         ["git", "rev-parse", *args],
         cwd=cwd,
+        env=sanitized_git_env(),
         capture_output=True,
         text=True,
         check=False,
@@ -549,24 +558,6 @@ def advisory_lock_key_for_database(db_name: str) -> int:
 
 def _to_psycopg_dsn(url: URL) -> str:
     return url.set(drivername="postgresql").render_as_string(hide_password=False)
-
-
-def _lookup_database_and_comment(
-    conn: psycopg.Connection[tuple[object, ...]],
-    db_name: str,
-) -> tuple[bool, str | None]:
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT pg_catalog.shobj_description(d.oid, 'pg_database') "
-            "FROM pg_catalog.pg_database AS d "
-            "WHERE d.datname = %s",
-            (db_name,),
-        )
-        row = cur.fetchone()
-    if row is None:
-        return False, None
-    comment = row[0]
-    return True, comment if isinstance(comment, str) else None
 
 
 def _verify_marker_matches_current(
@@ -792,12 +783,7 @@ def ensure_platform_database(
 
     with admin_conn.cursor() as cur:
         cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(target_db)))
-        cur.execute(
-            sql.SQL("COMMENT ON DATABASE {} IS {}").format(
-                sql.Identifier(target_db),
-                sql.Literal(marker.to_comment()),
-            )
-        )
+    set_database_comment(admin_conn, target_db, marker.to_comment())
     _grant_platform_role_privileges(
         admin_conn,
         admin_url,
@@ -827,13 +813,13 @@ def drop_owned_platform_database(
         expected_marker=marker,
         action_label="删除",
     )
-    with admin_conn.cursor() as cur:
-        try:
-            cur.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(target_db)))
-        except psycopg.errors.InsufficientPrivilege:
-            # 非超管库 owner 未获授 pg_signal_backend 时，对端角色刚关闭的连接可能尚在服务端退出尾声；
-            # 短时等待后重试不带 FORCE 的 DROP DATABASE，若仍有活跃连接则明确报中文错中止。
-            deadline = time.monotonic() + 2.0
+    try:
+        drop_database_force(admin_conn, target_db)
+    except psycopg.errors.InsufficientPrivilege:
+        # 非超管库 owner 未获授 pg_signal_backend 时，对端角色刚关闭的连接可能尚在服务端退出尾声；
+        # 短时等待后重试不带 FORCE 的 DROP DATABASE，若仍有活跃连接则明确报中文错中止。
+        deadline = time.monotonic() + 2.0
+        with admin_conn.cursor() as cur:
             while True:
                 try:
                     cur.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(target_db)))
