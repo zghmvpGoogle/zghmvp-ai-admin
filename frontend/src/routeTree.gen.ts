@@ -16,6 +16,7 @@ import { Route as PublicChangePasswordRouteImport } from './routes/_public/chang
 import { Route as PublicLoginRouteImport } from './routes/_public/login'
 import { Route as PlatformPlatformIndexRouteImport } from './routes/_platform/platform/index'
 import { Route as PlatformPlatformAdminsRouteImport } from './routes/_platform/platform/admins'
+import { Route as PlatformPlatformPlansRouteImport } from './routes/_platform/platform/plans'
 import { Route as PlatformPlatformTenantsRouteImport } from './routes/_platform/platform/tenants'
 
 const PlatformRouteRoute = PlatformRouteRouteImport.update({
@@ -51,6 +52,11 @@ const PlatformPlatformAdminsRoute = PlatformPlatformAdminsRouteImport.update({
   path: '/platform/admins',
   getParentRoute: () => PlatformRouteRoute,
 } as any)
+const PlatformPlatformPlansRoute = PlatformPlatformPlansRouteImport.update({
+  id: '/platform/plans',
+  path: '/platform/plans',
+  getParentRoute: () => PlatformRouteRoute,
+} as any)
 const PlatformPlatformTenantsRoute = PlatformPlatformTenantsRouteImport.update({
   id: '/platform/tenants',
   path: '/platform/tenants',
@@ -62,6 +68,7 @@ export interface FileRoutesByFullPath {
   '/change-password': typeof PublicChangePasswordRoute
   '/login': typeof PublicLoginRoute
   '/platform/admins': typeof PlatformPlatformAdminsRoute
+  '/platform/plans': typeof PlatformPlatformPlansRoute
   '/platform/tenants': typeof PlatformPlatformTenantsRoute
   '/platform/': typeof PlatformPlatformIndexRoute
 }
@@ -70,6 +77,7 @@ export interface FileRoutesByTo {
   '/change-password': typeof PublicChangePasswordRoute
   '/login': typeof PublicLoginRoute
   '/platform/admins': typeof PlatformPlatformAdminsRoute
+  '/platform/plans': typeof PlatformPlatformPlansRoute
   '/platform/tenants': typeof PlatformPlatformTenantsRoute
   '/platform': typeof PlatformPlatformIndexRoute
 }
@@ -81,6 +89,7 @@ export interface FileRoutesById {
   '/_public/login': typeof PublicLoginRoute
   '/_public/': typeof PublicIndexRoute
   '/_platform/platform/admins': typeof PlatformPlatformAdminsRoute
+  '/_platform/platform/plans': typeof PlatformPlatformPlansRoute
   '/_platform/platform/tenants': typeof PlatformPlatformTenantsRoute
   '/_platform/platform/': typeof PlatformPlatformIndexRoute
 }
@@ -91,6 +100,7 @@ export interface FileRouteTypes {
     | '/change-password'
     | '/login'
     | '/platform/admins'
+    | '/platform/plans'
     | '/platform/tenants'
     | '/platform/'
   fileRoutesByTo: FileRoutesByTo
@@ -99,6 +109,7 @@ export interface FileRouteTypes {
     | '/change-password'
     | '/login'
     | '/platform/admins'
+    | '/platform/plans'
     | '/platform/tenants'
     | '/platform'
   id:
@@ -109,6 +120,7 @@ export interface FileRouteTypes {
     | '/_public/login'
     | '/_public/'
     | '/_platform/platform/admins'
+    | '/_platform/platform/plans'
     | '/_platform/platform/tenants'
     | '/_platform/platform/'
   fileRoutesById: FileRoutesById
@@ -169,6 +181,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlatformPlatformAdminsRouteImport
       parentRoute: typeof PlatformRouteRoute
     }
+    '/_platform/platform/plans': {
+      id: '/_platform/platform/plans'
+      path: '/platform/plans'
+      fullPath: '/platform/plans'
+      preLoaderRoute: typeof PlatformPlatformPlansRouteImport
+      parentRoute: typeof PlatformRouteRoute
+    }
     '/_platform/platform/tenants': {
       id: '/_platform/platform/tenants'
       path: '/platform/tenants'
@@ -181,12 +200,14 @@ declare module '@tanstack/react-router' {
 
 interface PlatformRouteRouteChildren {
   PlatformPlatformAdminsRoute: typeof PlatformPlatformAdminsRoute
+  PlatformPlatformPlansRoute: typeof PlatformPlatformPlansRoute
   PlatformPlatformTenantsRoute: typeof PlatformPlatformTenantsRoute
   PlatformPlatformIndexRoute: typeof PlatformPlatformIndexRoute
 }
 
 const PlatformRouteRouteChildren: PlatformRouteRouteChildren = {
   PlatformPlatformAdminsRoute: PlatformPlatformAdminsRoute,
+  PlatformPlatformPlansRoute: PlatformPlatformPlansRoute,
   PlatformPlatformTenantsRoute: PlatformPlatformTenantsRoute,
   PlatformPlatformIndexRoute: PlatformPlatformIndexRoute,
 }
