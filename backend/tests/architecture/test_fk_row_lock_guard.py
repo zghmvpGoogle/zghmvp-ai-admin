@@ -1,25 +1,52 @@
-"""架构守卫：禁止对被外键引用的 PlatformAccount / Plan 获取裸 FOR UPDATE 行锁（含 DELETE）。
+"""架构守卫：禁止对被外键引用的父表模型获取裸 FOR UPDATE 行锁（含未授权 DELETE）。
 
-不变式（ADR / R3 全局锁序证明）：
+不变式（ADR / 全局锁序证明）：
 - PostgreSQL 外键检查隐式获取被引用父行的 FOR KEY SHARE 锁；FOR KEY SHARE 仅与 FOR UPDATE
   （及隐式获取 FOR UPDATE 的 DELETE / 改键列 UPDATE）冲突。
-- 因此 platform_accounts 与 plans 表严禁任何代码路径获取裸 FOR UPDATE（必须显式指定 key_share=True
-  即 FOR NO KEY UPDATE，或 read=True 即 FOR SHARE），从根源消除外键隐式锁参与 40P01 死锁等待环的可能。
+- 因此受外键引用的平台/租户父表（PlatformAccount、Plan、Department、Employee、Role）严禁任何代码路径获取
+  裸 FOR UPDATE（必须显式指定 key_share=True 即 FOR NO KEY UPDATE，或 read=True 即 FOR SHARE），
+  唯一窄豁免为 app.modules.org.service 在 policy_version 互斥下复核六类引用计数为 0 后的单处叶子部门删除。
 """
 
 import ast
 import re
+from collections.abc import Mapping
 from pathlib import Path
+from types import MappingProxyType
+from typing import Final
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
-_PROTECTED_MODELS: frozenset[str] = frozenset({"PlatformAccount", "Plan"})
-_PROTECTED_TABLES: frozenset[str] = frozenset({"platform_accounts", "plans"})
+_PROTECTED_MODELS: frozenset[str] = frozenset({"PlatformAccount", "Plan", "Department", "Employee", "Role"})
+_PROTECTED_TABLES: frozenset[str] = frozenset({"platform_accounts", "plans", "departments", "employees", "roles"})
+ORM_DELETE_ALLOWLIST: Final[Mapping[tuple[str, str], str]] = MappingProxyType(
+    {
+        ("app.modules.org.service", "Department"): "叶子部门删除：在 policy_version 互斥下复核六类引用后删除",
+    }
+)
+_PACKAGE_SUBMODULE_MODELS: Final[Mapping[tuple[str, str], str]] = MappingProxyType(
+    {
+        ("app.db.platform", "accounts"): "PlatformAccount",
+        ("app.db.platform", "plans"): "Plan",
+        ("app.db.tenant", "departments"): "Department",
+        ("app.db.tenant", "employees"): "Employee",
+        ("app.db.tenant", "rbac"): "Role",
+    }
+)
+_DOTTED_SUBMODULE_MODELS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        ".accounts": "PlatformAccount",
+        ".plans": "Plan",
+        ".departments": "Department",
+        ".employees": "Employee",
+        ".rbac": "Role",
+    }
+)
 _RAW_SQL_BARE_FOR_UPDATE_RE = re.compile(
-    r"\bfrom\s+(?:public\.)?(platform_accounts|plans)\b[\s\S]*?\bfor\s+update\b",
+    r"\bfrom\s+(?:public\.)?(platform_accounts|plans|departments|employees|roles)\b[\s\S]*?\bfor\s+update\b",
     re.IGNORECASE,
 )
 _RAW_SQL_DELETE_RE = re.compile(
-    r"\bdelete\s+from\s+(?:public\.)?(platform_accounts|plans)\b",
+    r"\bdelete\s+from\s+(?:public\.)?(platform_accounts|plans|departments|employees|roles)\b",
     re.IGNORECASE,
 )
 
@@ -33,7 +60,7 @@ def _module_name_for_file(package_root: Path, package: str, file_path: Path) -> 
 
 
 def _collect_protected_model_aliases(tree: ast.AST) -> tuple[dict[str, str], dict[str, set[str]]]:
-    """收集当前文件内 PlatformAccount / Plan 的直接别名与模块导入别名。"""
+    """收集当前文件内受保护模型的直接别名与模块导入别名。"""
     direct_aliases: dict[str, str] = {name: name for name in _PROTECTED_MODELS}
     module_models: dict[str, set[str]] = {}
     for node in ast.walk(tree):
@@ -41,16 +68,15 @@ def _collect_protected_model_aliases(tree: ast.AST) -> tuple[dict[str, str], dic
             for alias in node.names:
                 if alias.name in _PROTECTED_MODELS:
                     direct_aliases[alias.asname or alias.name] = alias.name
-                elif node.module == "app.db.platform" and alias.name in {"accounts", "plans"}:
+                elif node.module is not None and (node.module, alias.name) in _PACKAGE_SUBMODULE_MODELS:
                     mod_alias = alias.asname or alias.name
-                    model = "PlatformAccount" if alias.name == "accounts" else "Plan"
+                    model = _PACKAGE_SUBMODULE_MODELS[(node.module, alias.name)]
                     module_models.setdefault(mod_alias, set()).add(model)
         elif isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name.endswith(".accounts"):
-                    module_models.setdefault(alias.asname or alias.name, set()).add("PlatformAccount")
-                elif alias.name.endswith(".plans"):
-                    module_models.setdefault(alias.asname or alias.name, set()).add("Plan")
+                for suffix, model in _DOTTED_SUBMODULE_MODELS.items():
+                    if alias.name.endswith(suffix):
+                        module_models.setdefault(alias.asname or alias.name, set()).add(model)
     return direct_aliases, module_models
 
 
@@ -223,6 +249,7 @@ def _scan_scope(
     direct_aliases: dict[str, str],
     module_models: dict[str, set[str]],
     tainted_vars: dict[str, str],
+    allowlisted_delete_counts: dict[tuple[str, str], int],
     violations: list[str],
 ) -> None:
     for stmt in body:
@@ -237,10 +264,20 @@ def _scan_scope(
                     module_models=module_models,
                 )
                 if deleted_model is not None:
-                    violations.append(
-                        f"[R-FKRowLock] {module_name}:{node.lineno} 禁止对被外键引用的 "
-                        f"{deleted_model} 执行 DELETE（隐式获取 FOR UPDATE）"
-                    )
+                    allow_key = (module_name, deleted_model)
+                    if allow_key in ORM_DELETE_ALLOWLIST:
+                        seen_count = allowlisted_delete_counts.get(allow_key, 0) + 1
+                        allowlisted_delete_counts[allow_key] = seen_count
+                        if seen_count > 1:
+                            violations.append(
+                                f"[R-FKRowLock] {module_name}:{node.lineno} 白名单内对 {deleted_model} "
+                                "的 ORM DELETE 仅允许唯一一处调用"
+                            )
+                    else:
+                        violations.append(
+                            f"[R-FKRowLock] {module_name}:{node.lineno} 禁止对被外键引用的 "
+                            f"{deleted_model} 执行 DELETE（隐式获取 FOR UPDATE）"
+                        )
                     continue
 
                 if isinstance(node.func, ast.Attribute) and node.func.attr == "with_for_update":
@@ -298,6 +335,7 @@ def _scan_scope(
                 direct_aliases=direct_aliases,
                 module_models=module_models,
                 tainted_vars=dict(tainted_vars),
+                allowlisted_delete_counts=allowlisted_delete_counts,
                 violations=violations,
             )
         else:
@@ -310,6 +348,7 @@ def _scan_scope(
                         direct_aliases=direct_aliases,
                         module_models=module_models,
                         tainted_vars=tainted_vars,
+                        allowlisted_delete_counts=allowlisted_delete_counts,
                         violations=violations,
                     )
             if isinstance(stmt, ast.Try):
@@ -320,6 +359,7 @@ def _scan_scope(
                         direct_aliases=direct_aliases,
                         module_models=module_models,
                         tainted_vars=tainted_vars,
+                        allowlisted_delete_counts=allowlisted_delete_counts,
                         violations=violations,
                     )
             elif isinstance(stmt, ast.Match):
@@ -330,18 +370,20 @@ def _scan_scope(
                         direct_aliases=direct_aliases,
                         module_models=module_models,
                         tainted_vars=tainted_vars,
+                        allowlisted_delete_counts=allowlisted_delete_counts,
                         violations=violations,
                     )
 
 
 def fk_referenced_bare_for_update_violations(package_root: Path, package: str = "app") -> list[str]:
-    """扫描 package_root 下全部 Python 源码，拦截对 PlatformAccount / Plan 的裸 FOR UPDATE 或 DELETE。"""
+    """扫描 package_root 下全部 Python 源码，拦截对受外键引用父表模型的裸 FOR UPDATE 或未豁免 DELETE。"""
     violations: list[str] = []
     for file_path in sorted(package_root.rglob("*.py")):
         module_name = _module_name_for_file(package_root, package, file_path)
         tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
         direct_aliases, module_models = _collect_protected_model_aliases(tree)
         doc_ids = _collect_docstring_node_ids(tree)
+        allowlisted_delete_counts: dict[tuple[str, str], int] = {}
 
         _scan_scope(
             tree.body,
@@ -349,6 +391,7 @@ def fk_referenced_bare_for_update_violations(package_root: Path, package: str = 
             direct_aliases=direct_aliases,
             module_models=module_models,
             tainted_vars={},
+            allowlisted_delete_counts=allowlisted_delete_counts,
             violations=violations,
         )
 
@@ -423,3 +466,67 @@ def test_fk_row_lock_guard_allows_no_key_update_and_share_and_catches_bare_for_u
     assert not any("app.ok_locks:" in v for v in violations), violations
     bad_hits = [v for v in violations if "app.bad_locks:" in v]
     assert len(bad_hits) == 6, bad_hits
+
+
+def test_fk_row_lock_guard_protects_tenant_models_and_enforces_single_leaf_department_delete(
+    tmp_path: Path,
+) -> None:
+    assert ("app.modules.org.service", "Department") in ORM_DELETE_ALLOWLIST
+    assert len(ORM_DELETE_ALLOWLIST) == 1
+
+    app_root = tmp_path / "app"
+    files = {
+        "__init__.py": "",
+        "modules/__init__.py": "",
+        "modules/org/__init__.py": "",
+        "modules/org/service.py": (
+            "from sqlalchemy import delete, select\n"
+            "from app.db.tenant.departments import Department\n"
+            "from app.db.tenant.employees import Employee\n"
+            "from app.db.tenant.rbac import Role\n"
+            "async def ok_org(session, did, eid, rid):\n"
+            "    q1 = select(Department).where(Department.id == did).with_for_update(key_share=True)\n"
+            "    q2 = select(Employee).where(Employee.id == eid).with_for_update(key_share=True)\n"
+            "    q3 = select(Role).where(Role.id == rid).with_for_update(read=True)\n"
+            "    await session.execute(delete(Department).where(Department.id == did))\n"
+            "    return q1, q2, q3\n"
+        ),
+        "modules/users/__init__.py": "",
+        "modules/users/service.py": (
+            "from sqlalchemy import delete, select\n"
+            "from app.db.tenant import departments, employees, rbac\n"
+            "async def bad_tenant_locks(session, did, eid, rid):\n"
+            "    a = select(departments.Department).where(departments.Department.id == did).with_for_update()\n"
+            "    b = select(employees.Employee).where(employees.Employee.id == eid).with_for_update()\n"
+            "    c = select(rbac.Role).where(rbac.Role.id == rid).with_for_update()\n"
+            "    d = delete(departments.Department).where(departments.Department.id == did)\n"
+            "    e = delete(employees.Employee).where(employees.Employee.id == eid)\n"
+            "    f = delete(rbac.Role).where(rbac.Role.id == rid)\n"
+            "    raw1 = 'SELECT id FROM employees WHERE id = :id FOR UPDATE'\n"
+            "    raw2 = 'DELETE FROM departments WHERE id = :id'\n"
+            "    return a, b, c, d, e, f, raw1, raw2\n"
+        ),
+    }
+    for rel, content in files.items():
+        target = app_root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+    violations = fk_referenced_bare_for_update_violations(app_root, "app")
+    assert not any("app.modules.org.service:" in v for v in violations), violations
+    user_hits = [v for v in violations if "app.modules.users.service:" in v]
+    assert len(user_hits) == 8, user_hits
+
+    # 若在 app.modules.org.service 中出现第二处 delete(Department) 或裸 FOR UPDATE，同样拦截
+    org_service_file = app_root / "modules/org/service.py"
+    org_service_file.write_text(
+        org_service_file.read_text(encoding="utf-8")
+        + "\nasync def extra_bad(session, did):\n"
+        + "    q_bad = select(Department).where(Department.id == did).with_for_update()\n"
+        + "    await session.execute(delete(Department).where(Department.id == did))\n"
+        + "    return q_bad\n",
+        encoding="utf-8",
+    )
+    violations_extra = fk_referenced_bare_for_update_violations(app_root, "app")
+    org_hits = [v for v in violations_extra if "app.modules.org.service:" in v]
+    assert len(org_hits) == 2, org_hits

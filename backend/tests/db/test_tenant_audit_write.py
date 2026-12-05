@@ -281,6 +281,58 @@ def test_inv9_write_tenant_audit_strict_whitelist_scalar_types_actor_and_outcome
                                     actor_employee_id=emp.id,
                                     detail={"elapsed_ms": non_finite},
                                 )
+
+                    # 8) 显式可空标量元组：允许声明的标量与 None，仍拒绝 bool 冒充 int
+                    tuple_policies = MappingProxyType(
+                        {
+                            TenantAuditAction.PERMISSION_CATALOG_SYNCED: _TenantAuditActionPolicy(
+                                category=TenantAuditCategory.OPERATION,
+                                allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+                                detail_field_types=MappingProxyType(
+                                    {
+                                        "position_from": (str, type(None)),
+                                        "position_to": (str, type(None)),
+                                        "nullable_count": (int, type(None)),
+                                    }
+                                ),
+                            )
+                        }
+                    )
+                    with monkeypatch.context() as mp:
+                        mp.setattr(auth_tenant_audit, "_TENANT_AUDIT_POLICIES", tuple_policies)
+                        ev_tuple = await write_tenant_audit(
+                            session,
+                            action=TenantAuditAction.PERMISSION_CATALOG_SYNCED,
+                            actor_type=TenantAuditActorType.ACCOUNT,
+                            outcome=TenantAuditOutcome.ALLOWED,
+                            target_type="employee",
+                            actor_account_id=emp.account_id,
+                            actor_employee_id=emp.id,
+                            detail={"position_from": None, "position_to": "区域主管", "nullable_count": 0},
+                        )
+                        assert ev_tuple.detail == {
+                            "position_from": None,
+                            "position_to": "区域主管",
+                            "nullable_count": 0,
+                        }
+                        for bad_tuple_detail in (
+                            {"position_from": 123},
+                            {"position_to": False},
+                            {"nullable_count": True},
+                            {"nullable_count": False},
+                            {"nullable_count": "0"},
+                        ):
+                            with pytest.raises(TenantAuditDetailValidationError):
+                                await write_tenant_audit(
+                                    session,
+                                    action=TenantAuditAction.PERMISSION_CATALOG_SYNCED,
+                                    actor_type=TenantAuditActorType.ACCOUNT,
+                                    outcome=TenantAuditOutcome.ALLOWED,
+                                    target_type="employee",
+                                    actor_account_id=emp.account_id,
+                                    actor_employee_id=emp.id,
+                                    detail=cast(Any, bad_tuple_detail),
+                                )
                     await session.rollback()
             finally:
                 await engine.dispose()

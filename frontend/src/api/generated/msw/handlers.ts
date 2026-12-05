@@ -57,6 +57,47 @@ export const responseExamples = {
       }
     }
   },
+  "createDepartment": {
+    "201": {
+      "department_id": "00000000-0000-4000-8000-000000000203",
+      "name": "销售一部",
+      "sort_order": 0,
+      "dingtalk_dept_id": null,
+      "employee_count": 0,
+      "version": 1
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "上级部门不存在",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "同一上级部门下已存在同名部门",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "name"
+            ],
+            "code": "duplicate_department_name",
+            "message": "同一上级部门下已存在同名部门"
+          }
+        ]
+      }
+    }
+  },
   "createPlan": {
     "201": {
       "plan_id": "00000000-0000-4000-8000-000000000101",
@@ -213,6 +254,53 @@ export const responseExamples = {
             ],
             "code": "duplicate_tenant_code",
             "message": "租户编码已存在"
+          }
+        ]
+      }
+    }
+  },
+  "deleteDepartment": {
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "部门不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_IN_USE",
+      "message": "部门仍被引用，不能删除",
+      "detail": {
+        "references": {
+          "child_departments": 1,
+          "primary_employees": 2,
+          "part_time_employees": 0,
+          "role_assignments": 1,
+          "deny_rules": 0,
+          "role_scope_departments": 0
+        }
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "根部门不能删除",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "path",
+              "department_id"
+            ],
+            "code": "root_department_immutable",
+            "message": "根部门不能删除"
           }
         ]
       }
@@ -382,6 +470,49 @@ export const responseExamples = {
     "401": {
       "code": "AUTH_REQUIRED",
       "message": "请先登录",
+      "detail": null
+    }
+  },
+  "getDepartmentTree": {
+    "200": {
+      "root": {
+        "department_id": "00000000-0000-4000-8000-000000000201",
+        "name": "华东医药集团",
+        "sort_order": 0,
+        "dingtalk_dept_id": null,
+        "employee_count": 1,
+        "version": 1,
+        "children": [
+          {
+            "department_id": "00000000-0000-4000-8000-000000000202",
+            "name": "华东大区",
+            "sort_order": 10,
+            "dingtalk_dept_id": "dt_east_01",
+            "employee_count": 2,
+            "version": 1,
+            "children": [
+              {
+                "department_id": "00000000-0000-4000-8000-000000000203",
+                "name": "销售一部",
+                "sort_order": 0,
+                "dingtalk_dept_id": null,
+                "employee_count": 5,
+                "version": 1,
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
       "detail": null
     }
   },
@@ -853,6 +984,54 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "moveDepartment": {
+    "200": {
+      "department_id": "00000000-0000-4000-8000-000000000203",
+      "name": "销售一部",
+      "sort_order": 0,
+      "dingtalk_dept_id": null,
+      "employee_count": 5,
+      "version": 2
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "上级部门不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "部门已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "不能将部门移动到其自身或下级部门下",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "new_parent_id"
+            ],
+            "code": "invalid_parent",
+            "message": "不能将部门移动到其自身或下级部门下"
+          }
+        ]
+      }
+    }
+  },
   "refreshSession": {
     "200": {
       "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6MX0.signature",
@@ -969,6 +1148,54 @@ export const responseExamples = {
       "message": "仅开通失败状态的租户允许续跑",
       "detail": {
         "status": "provisioning"
+      }
+    }
+  },
+  "updateDepartment": {
+    "200": {
+      "department_id": "00000000-0000-4000-8000-000000000203",
+      "name": "销售一部（直营）",
+      "sort_order": 10,
+      "dingtalk_dept_id": "dt_sales_01",
+      "employee_count": 5,
+      "version": 2
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "部门不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "部门已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "同一上级部门下已存在同名部门",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "name"
+            ],
+            "code": "duplicate_department_name",
+            "message": "同一上级部门下已存在同名部门"
+          }
+        ]
       }
     }
   },
@@ -1258,6 +1485,12 @@ export const errorHandlers = {
     "401": http.post("*/api/v1/session/password", () => HttpResponse.json(responseExamples["changePassword"]["401"], { status: 401 })),
     "422": http.post("*/api/v1/session/password", () => HttpResponse.json(responseExamples["changePassword"]["422"], { status: 422 })),
   },
+  "createDepartment": {
+    "401": http.post("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["createDepartment"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["createDepartment"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["createDepartment"]["404"], { status: 404 })),
+    "422": http.post("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["createDepartment"]["422"], { status: 422 })),
+  },
   "createPlan": {
     "401": http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["403"], { status: 403 })),
@@ -1267,6 +1500,13 @@ export const errorHandlers = {
     "401": http.post("*/api/v1/platform/tenants", () => HttpResponse.json(responseExamples["createTenant"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/platform/tenants", () => HttpResponse.json(responseExamples["createTenant"]["403"], { status: 403 })),
     "422": http.post("*/api/v1/platform/tenants", () => HttpResponse.json(responseExamples["createTenant"]["422"], { status: 422 })),
+  },
+  "deleteDepartment": {
+    "401": http.delete("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["deleteDepartment"]["401"], { status: 401 })),
+    "403": http.delete("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["deleteDepartment"]["403"], { status: 403 })),
+    "404": http.delete("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["deleteDepartment"]["404"], { status: 404 })),
+    "409": http.delete("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["deleteDepartment"]["409"], { status: 409 })),
+    "422": http.delete("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["deleteDepartment"]["422"], { status: 422 })),
   },
   "disableTenant": {
     "401": http.post("*/api/v1/platform/tenants/:tenant_id/disable", () => HttpResponse.json(responseExamples["disableTenant"]["401"], { status: 401 })),
@@ -1300,6 +1540,10 @@ export const errorHandlers = {
   },
   "getCurrentSession": {
     "401": http.get("*/api/v1/session/me", () => HttpResponse.json(responseExamples["getCurrentSession"]["401"], { status: 401 })),
+  },
+  "getDepartmentTree": {
+    "401": http.get("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["getDepartmentTree"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["getDepartmentTree"]["403"], { status: 403 })),
   },
   "getPlan": {
     "401": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["401"], { status: 401 })),
@@ -1349,6 +1593,13 @@ export const errorHandlers = {
   "logout": {
     "401": http.post("*/api/v1/session/logout", () => HttpResponse.json(responseExamples["logout"]["401"], { status: 401 })),
   },
+  "moveDepartment": {
+    "401": http.post("*/api/v1/tenant/org/departments/:department_id/move", () => HttpResponse.json(responseExamples["moveDepartment"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/org/departments/:department_id/move", () => HttpResponse.json(responseExamples["moveDepartment"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/org/departments/:department_id/move", () => HttpResponse.json(responseExamples["moveDepartment"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/org/departments/:department_id/move", () => HttpResponse.json(responseExamples["moveDepartment"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/tenant/org/departments/:department_id/move", () => HttpResponse.json(responseExamples["moveDepartment"]["422"], { status: 422 })),
+  },
   "refreshSession": {
     "401": {
       "auth_required": http.post("*/api/v1/session/refresh", () => HttpResponse.json(namedResponseExamples["refreshSession"]["401"]["auth_required"], { status: 401 })),
@@ -1365,6 +1616,13 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["409"], { status: 409 })),
+  },
+  "updateDepartment": {
+    "401": http.put("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["updateDepartment"]["401"], { status: 401 })),
+    "403": http.put("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["updateDepartment"]["403"], { status: 403 })),
+    "404": http.put("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["updateDepartment"]["404"], { status: 404 })),
+    "409": http.put("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["updateDepartment"]["409"], { status: 409 })),
+    "422": http.put("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["updateDepartment"]["422"], { status: 422 })),
   },
   "updatePlan": {
     "401": http.put("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["updatePlan"]["401"], { status: 401 })),
@@ -1400,8 +1658,13 @@ export const errorHandlers = {
 } as const
 
 export const handlers = [
+  http.post("*/api/v1/tenant/org/departments/:department_id/move", () => HttpResponse.json(responseExamples["moveDepartment"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/org/departments/:department_id", () => new HttpResponse(null, { status: 204 })),
+  http.put("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["updateDepartment"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants/admin-candidates", () => HttpResponse.json(responseExamples["listTenantAdminCandidates"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["getDepartmentTree"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["createDepartment"]["201"], { status: 201 })),
   http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/abandon", () => new HttpResponse(null, { status: 204 })),
   http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["202"], { status: 202 })),
   http.post("*/api/v1/platform/admins/:account_id/force-logout", () => new HttpResponse(null, { status: 204 })),

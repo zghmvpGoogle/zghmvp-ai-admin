@@ -56,6 +56,9 @@ FORBIDDEN_TENANT_CONTROLLED_TABLE_TOKENS: tuple[str, ...] = (
 DEPARTMENT_CLOSURE_ALLOWLIST: Final[Mapping[str, str]] = MappingProxyType(
     {
         "app.modules.tenants.service": "开通第 3 步幂等写入根部门闭包自身行（只写不做数据范围过滤）",
+        "app.modules.org.service": (
+            "部门树新增 / 移动 / 删除时维护部门闭包，并向 users 提供子树展开与祖先补全（不做数据范围过滤）"
+        ),
     }
 )
 _TABLE_LITERAL_RULES: tuple[_TableLiteralRule, ...] = (

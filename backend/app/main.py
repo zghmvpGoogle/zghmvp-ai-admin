@@ -14,6 +14,7 @@ from app.core.request_id import RequestIdMiddleware
 from app.core.settings import AUTO_ENV_FILE, Settings, load_settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.modules.health.router import router as health_router
+from app.modules.org.router import router as org_router
 from app.modules.plans.router import router as plans_router
 from app.modules.platform.router import router as platform_router
 from app.modules.session.router import router as session_router
@@ -26,6 +27,7 @@ api_router.include_router(platform_router)
 api_router.include_router(session_router)
 api_router.include_router(plans_router)
 api_router.include_router(tenants_router)
+api_router.include_router(org_router)
 
 
 def create_app(
