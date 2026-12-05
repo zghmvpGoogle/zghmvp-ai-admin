@@ -44,6 +44,9 @@ _PHONE_REDACTABLE_DETAIL_KEYS: Final[frozenset[str]] = frozenset(
         "parent_name_to",
         "name_from",
         "name_to",
+        "description",
+        "description_from",
+        "description_to",
         "display_name_from",
         "display_name_to",
         "position_from",
@@ -72,6 +75,14 @@ class TenantAuditAction(StrEnum):
     EMPLOYEE_TRANSFERRED = "employee.transferred"
     EMPLOYEE_STATUS_CHANGED = "employee.status_changed"
     EMPLOYEE_SENSITIVE_VIEWED = "employee.sensitive_viewed"
+    ROLE_CREATED = "role.created"
+    ROLE_UPDATED = "role.updated"
+    ROLE_DELETED = "role.deleted"
+    ROLE_ASSIGNMENT_CREATED = "role_assignment.created"
+    ROLE_ASSIGNMENT_DELETED = "role_assignment.deleted"
+    ROLE_ASSIGNMENT_DENIED = "role_assignment.denied"
+    DENY_RULE_CREATED = "deny_rule.created"
+    DENY_RULE_DELETED = "deny_rule.deleted"
 
 
 class TenantAuditDetailValidationError(ValueError):
@@ -226,6 +237,125 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "view": str,
                     "plain_row_count": int,
                     "employee_ids": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ROLE_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "name": str,
+                    "description": (str, type(None)),
+                    "parent_role_id": (str, type(None)),
+                    "data_scope_type": str,
+                    "scope_department_ids": str,
+                    "permission_codes": str,
+                    "field_policies": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ROLE_UPDATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "name_from": str,
+                    "name_to": str,
+                    "description_from": (str, type(None)),
+                    "description_to": (str, type(None)),
+                    "parent_role_id_from": (str, type(None)),
+                    "parent_role_id_to": (str, type(None)),
+                    "data_scope_type_from": str,
+                    "data_scope_type_to": str,
+                    "scope_department_ids_from": str,
+                    "scope_department_ids_to": str,
+                    "permission_codes_from": str,
+                    "permission_codes_to": str,
+                    "field_policies_from": str,
+                    "field_policies_to": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ROLE_DELETED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "name": str,
+                    "parent_role_id": (str, type(None)),
+                    "data_scope_type": str,
+                    "scope_department_ids": str,
+                    "permission_codes": str,
+                    "field_policies": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ROLE_ASSIGNMENT_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "employee_id": str,
+                    "role_id": str,
+                    "role_code": str,
+                    "department_id": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ROLE_ASSIGNMENT_DELETED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "employee_id": str,
+                    "role_id": str,
+                    "role_code": str,
+                    "department_id": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ROLE_ASSIGNMENT_DENIED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "employee_id": str,
+                    "role_id": str,
+                    "role_code": str,
+                    "department_id": str,
+                    "reason": str,
+                }
+            ),
+        ),
+        TenantAuditAction.DENY_RULE_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "employee_id": str,
+                    "department_id": (str, type(None)),
+                    "rule_type": str,
+                    "permission_code": (str, type(None)),
+                    "field_key": (str, type(None)),
+                    "denied_level": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.DENY_RULE_DELETED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "employee_id": str,
+                    "department_id": (str, type(None)),
+                    "rule_type": str,
+                    "permission_code": (str, type(None)),
+                    "field_key": (str, type(None)),
+                    "denied_level": (str, type(None)),
                 }
             ),
         ),
