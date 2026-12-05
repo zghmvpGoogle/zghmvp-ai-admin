@@ -12,7 +12,7 @@ import contextlib
 import json
 import logging
 import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -31,7 +31,8 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
-from app.auth.policy_cache import GrantsCache, get_policy_calibration_interval_seconds
+import app.auth.policy_cache as auth_policy_cache
+from app.auth.policy_cache import GrantsCache
 from app.auth.policy_version import AUTH_POLICY_CHANNEL, PolicyChangePublisher
 from app.db.platform.session import create_platform_session_factory
 from app.db.platform.tenants import Tenant, TenantLifecycleStatus
@@ -50,6 +51,11 @@ LISTENER_RECONNECT_DELAYS_SECONDS: tuple[float, ...] = (0.5, 1.0, 2.0, 5.0)
 _CALIBRATION_CONCURRENCY_LIMIT: Final[int] = 8
 _CALIBRATION_TIMEOUT_SECONDS: Final[float] = 5.0
 _NOTIFY_POLL_SLICE_SECONDS: Final[float] = 0.5
+
+
+def get_policy_calibration_interval_seconds() -> int:
+    """读取周期校准秒数（委托 policy_cache 以保证两处打桩或动态配置变更一致生效）。"""
+    return auth_policy_cache.get_policy_calibration_interval_seconds()
 
 
 class PolicyListenerState(StrEnum):
@@ -92,6 +98,7 @@ class PolicyListener:
         cache: GrantsCache,
         engine_pool: TenantEnginePool | None = None,
         instance_id: str | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         self._platform_engine = platform_engine
         self._platform_session_factory = create_platform_session_factory(platform_engine)
@@ -99,6 +106,7 @@ class PolicyListener:
         self._engine_pool = engine_pool
         self._instance_id = instance_id or uuid4().hex[:12]
         self._application_name = f"{LISTENER_APPLICATION_NAME_PREFIX}{self._instance_id}"
+        self._clock = clock if clock is not None else cache.clock
 
         self._state: PolicyListenerState = PolicyListenerState.STOPPED
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -191,6 +199,7 @@ class PolicyListener:
         *,
         semaphore: asyncio.Semaphore,
         ready_versions: dict[UUID, int],
+        verified_at: dict[UUID, float],
         failed_tenants: set[UUID],
     ) -> None:
         async with semaphore:
@@ -206,13 +215,19 @@ class PolicyListener:
                 ):
                     if p_sess.in_transaction():
                         await p_sess.rollback()
+                    read_mono = self._clock()
                     version = (
                         await t_sess.execute(select(PolicyVersion.version).where(PolicyVersion.id == 1))
                     ).scalar_one_or_none()
                     if version is None:
                         raise RuntimeError("租户库策略版本行缺失")
-                    ready_versions[tenant_id] = int(version)
+                    resolved_version = int(version)
+                # 仅在租户会话关闭与超时上下文全部无异常退出后才写入成功集合，确保与失败集合绝对互斥
+                ready_versions[tenant_id] = resolved_version
+                verified_at[tenant_id] = read_mono
             except Exception as exc:
+                ready_versions.pop(tenant_id, None)
+                verified_at.pop(tenant_id, None)
                 failed_tenants.add(tenant_id)
                 logger.warning(
                     "租户授权策略版本校准失败，该租户将跳过缓存直读数据库",
@@ -223,8 +238,9 @@ class PolicyListener:
                     },
                 )
 
-    async def _run_calibration_sweep(self) -> None:
-        """读取平台库已就绪租户清单并并发查询各租户库 policy_version（单租户故障隔离至 _failed_tenants）。"""
+    async def _run_calibration_sweep(self) -> float:
+        """读取平台库已就绪租户清单并并发查询各租户库 policy_version（返回本轮扫描起点单调时钟）。"""
+        sweep_started_at = self._clock()
         self._cache.begin_calibration()
         now = datetime.now(UTC)
         expected_head = get_tenant_schema_head()
@@ -258,6 +274,7 @@ class PolicyListener:
         ]
 
         ready_versions: dict[UUID, int] = {}
+        verified_at: dict[UUID, float] = {}
         failed_tenants: set[UUID] = set()
         if candidate_ids:
             semaphore = asyncio.Semaphore(_CALIBRATION_CONCURRENCY_LIMIT)
@@ -267,6 +284,7 @@ class PolicyListener:
                         tid,
                         semaphore=semaphore,
                         ready_versions=ready_versions,
+                        verified_at=verified_at,
                         failed_tenants=failed_tenants,
                     )
                     for tid in candidate_ids
@@ -276,7 +294,9 @@ class PolicyListener:
         self._cache.finish_calibration(
             ready_versions=ready_versions,
             failed_tenants=failed_tenants,
+            verified_at=verified_at,
         )
+        return sweep_started_at
 
     async def _run_loop(self) -> None:
         reconnect_attempt = 0
@@ -305,25 +325,24 @@ class PolicyListener:
 
                     while not self._stop_requested:
                         self._state = PolicyListenerState.CALIBRATING
-                        await self._run_calibration_sweep()
+                        last_sweep_started_at = await self._run_calibration_sweep()
                         if not await self._drain_pending_notifies(driver_conn):
                             continue
 
                         self._cache.set_connected(True)
                         self._state = PolicyListenerState.CONNECTED
                         reconnect_attempt = 0
-                        last_calibrated_at = time.monotonic()
 
                         recalibrate_now = False
                         while not self._stop_requested:
                             interval = float(get_policy_calibration_interval_seconds())
-                            remaining = interval - (time.monotonic() - last_calibrated_at)
+                            remaining = max(0.0, last_sweep_started_at + interval - self._clock())
                             if remaining <= 0.0:
-                                await self._run_calibration_sweep()
+                                periodic_started_at = await self._run_calibration_sweep()
                                 if not await self._drain_pending_notifies(driver_conn):
                                     recalibrate_now = True
                                     break
-                                last_calibrated_at = time.monotonic()
+                                last_sweep_started_at = periodic_started_at
                                 continue
 
                             wait_slice = min(remaining, _NOTIFY_POLL_SLICE_SECONDS)
@@ -392,15 +411,17 @@ class PolicyRuntime:
         platform_engine: AsyncEngine,
         engine_pool: TenantEnginePool | None = None,
         instance_id: str | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         resolved_id = instance_id or uuid4().hex[:12]
-        self._cache = GrantsCache()
+        self._cache = GrantsCache(clock=clock)
         self._publisher = PolicyChangePublisher(platform_engine=platform_engine, cache=self._cache)
         self._listener = PolicyListener(
             platform_engine=platform_engine,
             cache=self._cache,
             engine_pool=engine_pool,
             instance_id=resolved_id,
+            clock=clock,
         )
 
     @property

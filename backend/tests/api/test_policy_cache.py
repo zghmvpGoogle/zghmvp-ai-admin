@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import delete, select, text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 import app.auth.policy_cache as auth_policy_cache
 import app.auth.policy_runtime as auth_policy_runtime
@@ -903,3 +904,198 @@ def test_worker_run_worker_async_enters_policy_runtime_running(
         assert observed_connected is True
         assert exited_cleanly is True
         assert entered_runtimes[0].state is PolicyListenerState.STOPPED
+
+
+def test_b2_and_b3_session_exit_failure_disjointness_and_slow_sibling_staleness_bound(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B2 + B3 回归：校准读取成功后会话退出异常不产生集合重叠崩溃，慢兄弟租户拖长扫描时过期缓存仍严格受校准间隔封顶。"""
+    with temporary_platform_database(platform_admin_url) as (_p_db, p_url):
+        env_a = asyncio.run(_prepare_cache_env(p_url))
+        env_b = asyncio.run(_prepare_cache_env(p_url))
+        try:
+            real_open_tenant_session = auth_policy_runtime.open_tenant_session
+            fail_a_exit = True
+            slow_b_hook: Callable[[], None] | None = None
+
+            @asynccontextmanager
+            async def _patched_open_tenant_session(
+                tenant_id: UUID,
+                *,
+                platform_session: AsyncSession,
+                engine_pool: TenantEnginePool | None = None,
+            ) -> AsyncGenerator[AsyncSession]:
+                async with real_open_tenant_session(
+                    tenant_id,
+                    platform_session=platform_session,
+                    engine_pool=engine_pool,
+                ) as t_sess:
+                    yield t_sess
+                    if tenant_id == env_b.tenant_id and slow_b_hook is not None:
+                        slow_b_hook()
+                if tenant_id == env_a.tenant_id and fail_a_exit:
+                    raise RuntimeError("模拟 SELECT 成功后租户会话退出异常")
+
+            monkeypatch.setattr(auth_policy_runtime, "open_tenant_session", _patched_open_tenant_session)
+            monkeypatch.setattr(auth_policy_cache, "get_policy_calibration_interval_seconds", lambda: 5)
+
+            settings = Settings(
+                app_env=AppEnv.TEST,
+                platform_database_url=SecretStr(p_url),
+                token_signing_key=SecretStr(env_a.signing_key),
+            )
+
+            # === B2：租户 A 在 SELECT version 成功后会话退出抛错 -> 绝不进入 FAILED，A 旁路且 B 正常命中 ===
+            app_b2 = _build_probe_app(settings)
+            with TestClient(app_b2) as client:
+                rt = app_b2.state.policy_runtime
+                assert isinstance(rt, PolicyRuntime)
+                _wait_until(lambda: rt.state is PolicyListenerState.CONNECTED, timeout=5.0)
+
+                assert env_a.tenant_id in rt.cache.failed_tenants
+                assert rt.cache.known(env_a.tenant_id) is None
+                assert env_b.tenant_id not in rt.cache.failed_tenants
+                assert rt.cache.known(env_b.tenant_id) == 4
+
+                tok_a = _login_and_enter_tenant(
+                    client,
+                    username=env_a.staff_username,
+                    password=env_a.staff_password,
+                    tenant_id=env_a.tenant_id,
+                )
+                tok_b = _login_and_enter_tenant(
+                    client,
+                    username=env_b.staff_username,
+                    password=env_b.staff_password,
+                    tenant_id=env_b.tenant_id,
+                )
+
+                # 租户 A 处于 failed_tenants 旁路，租户 B 正常写入并命中缓存
+                bypasses_before = rt.cache.stats.bypasses
+                assert client.get("/api/v1/tenant/probe/cache-read", headers=_auth_header(tok_a)).status_code == 200
+                assert rt.cache.stats.bypasses >= bypasses_before + 1
+
+                assert client.get("/api/v1/tenant/probe/cache-read", headers=_auth_header(tok_b)).status_code == 200
+                hits_b0 = rt.cache.stats.hits
+                assert client.get("/api/v1/tenant/probe/cache-read", headers=_auth_header(tok_b)).status_code == 200
+                assert rt.cache.stats.hits == hits_b0 + 1
+
+                # 解除租户 A 的退出故障并切到最小合法周期触发校准恢复 -> 租户 A 恢复缓存命中
+                fail_a_exit = False
+                monkeypatch.setattr(auth_policy_cache, "get_policy_calibration_interval_seconds", lambda: 5)
+                monkeypatch.setattr(auth_policy_runtime, "get_policy_calibration_interval_seconds", lambda: 1)
+                _wait_until(lambda: rt.cache.known(env_a.tenant_id) == 4, timeout=3.0)
+                assert env_a.tenant_id not in rt.cache.failed_tenants
+
+                assert client.get("/api/v1/tenant/probe/cache-read", headers=_auth_header(tok_a)).status_code == 200
+                hits_a0 = rt.cache.stats.hits
+                assert client.get("/api/v1/tenant/probe/cache-read", headers=_auth_header(tok_a)).status_code == 200
+                assert rt.cache.stats.hits == hits_a0 + 1
+
+            # === B3：间隔 5s 下 A 在 t=0 读取、慢兄弟 B 拖至 t=4，丢通知后 t=5.2 立即旁路拒绝 ===
+            monkeypatch.setattr(auth_policy_cache, "get_policy_calibration_interval_seconds", lambda: 5)
+            monkeypatch.setattr(auth_policy_runtime, "get_policy_calibration_interval_seconds", lambda: 5)
+
+            mono_now = 100.0
+
+            def _fake_mono() -> float:
+                return mono_now
+
+            def _advance_for_slow_b() -> None:
+                nonlocal mono_now
+                # 仅在首轮扫描（t=100.0）模拟慢兄弟 B 将整轮扫描结束时刻拖延到 t=104.0
+                if mono_now < 101.0:
+                    mono_now = 104.0
+
+            slow_b_hook = _advance_for_slow_b
+
+            # 注入带可控单调时钟的 PolicyRuntime，使 GrantsCache 与 PolicyListener 共用 _fake_mono
+            orig_rt_init = PolicyRuntime.__init__
+
+            def _clocked_rt_init(
+                self: PolicyRuntime,
+                *,
+                platform_engine: AsyncEngine,
+                engine_pool: TenantEnginePool | None = None,
+                instance_id: str | None = None,
+                clock: Callable[[], float] = time.monotonic,
+            ) -> None:
+                _ = clock
+                orig_rt_init(
+                    self,
+                    platform_engine=platform_engine,
+                    engine_pool=engine_pool,
+                    instance_id=instance_id,
+                    clock=_fake_mono,
+                )
+
+            monkeypatch.setattr(PolicyRuntime, "__init__", _clocked_rt_init)
+
+            app_b3 = _build_probe_app(settings)
+            with TestClient(app_b3) as client3:
+                rt3 = app_b3.state.policy_runtime
+                assert isinstance(rt3, PolicyRuntime)
+                _wait_until(lambda: rt3.state is PolicyListenerState.CONNECTED, timeout=5.0)
+                # 首轮扫描中 A 在 t=100.0 读取，慢兄弟 B 将扫描结束推迟到 t=104.0
+                assert mono_now == 104.0
+
+                tok_a3 = _login_and_enter_tenant(
+                    client3,
+                    username=env_a.staff_username,
+                    password=env_a.staff_password,
+                    tenant_id=env_a.tenant_id,
+                )
+
+                # t=104.1（距 A 校准时刻 4.1s <= 5s）：预热并命中缓存允许
+                mono_now = 104.1
+                assert client3.get("/api/v1/tenant/probe/cache-read", headers=_auth_header(tok_a3)).status_code == 200
+                hits_before = rt3.cache.stats.hits
+                assert client3.get("/api/v1/tenant/probe/cache-read", headers=_auth_header(tok_a3)).status_code == 200
+                assert rt3.cache.stats.hits == hits_before + 1
+
+                # 模拟在数据库侧已提交针对租户 A 员工的拒绝规则并递增持久版本，但 NOTIFY 丢失未送达
+                async def _revoke_on_a_without_notify() -> None:
+                    eng = create_platform_engine(p_url)
+                    fac = create_platform_session_factory(eng)
+                    pool = TenantEnginePool()
+                    try:
+                        async with (
+                            fac() as p_s,
+                            real_open_tenant_session(env_a.tenant_id, platform_session=p_s, engine_pool=pool) as t_s,
+                        ):
+                            sys_id = (
+                                await t_s.execute(
+                                    select(Employee.id).where(Employee.employee_type == EmployeeType.SYSTEM.value)
+                                )
+                            ).scalar_one()
+                            t_s.add(
+                                EmployeeDenyRule(
+                                    id=uuid4(),
+                                    employee_id=env_a.staff_employee_id,
+                                    department_id=None,
+                                    rule_type=TenantDenyRuleType.PERMISSION.value,
+                                    permission_code=USER_EMPLOYEE_READ,
+                                    created_by_employee_id=sys_id,
+                                )
+                            )
+                            await t_s.execute(
+                                text("UPDATE policy_version SET version = version + 1, updated_at = now() WHERE id = 1")
+                            )
+                            await t_s.commit()
+                    finally:
+                        await pool.dispose_all()
+                        await eng.dispose()
+
+                asyncio.run(_revoke_on_a_without_notify())
+
+                # 推进单调时钟至 t=105.2（距 A 在 t=100.0 的上次校验已过 5.2s > 5s 上限）：必须立即旁路旧缓存并拒绝
+                mono_now = 105.2
+                bypasses_b3 = rt3.cache.stats.bypasses
+                r_stale_bounded = client3.get("/api/v1/tenant/probe/cache-read", headers=_auth_header(tok_a3))
+                assert r_stale_bounded.status_code == 403
+                assert r_stale_bounded.json()["code"] == ErrorCode.PERMISSION_DENIED
+                assert rt3.cache.stats.bypasses >= bypasses_b3 + 1
+        finally:
+            asyncio.run(_cleanup_cache_env(env_a))
+            asyncio.run(_cleanup_cache_env(env_b))

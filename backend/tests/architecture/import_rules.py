@@ -662,13 +662,20 @@ def collect_department_closure_violations(package_root: Path, package: str) -> l
         tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
         reported_lines: set[tuple[int, str]] = set()
 
+        closure_symbol_names = {"DepartmentClosure", "DepartmentClosureRow"}
+        closure_wildcard_sources = {
+            "app.db.tenant.departments",
+            "app.auth.permission_engine",
+            *DEPARTMENT_CLOSURE_ALLOWLIST,
+        }
+
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 base = _resolve_from_base(module_name, is_pkg, node.level, node.module)
-                if base == "app.db.tenant.departments" and any(
-                    alias.name in {"DepartmentClosure", "*"} for alias in node.names
-                ):
-                    _record_violation(reported_lines, module_name, node.lineno, "import_from_departments")
+                if any(alias.name in closure_symbol_names for alias in node.names):
+                    _record_violation(reported_lines, module_name, node.lineno, "import_closure_symbol")
+                elif base in closure_wildcard_sources and any(alias.name == "*" for alias in node.names):
+                    _record_violation(reported_lines, module_name, node.lineno, "import_closure_wildcard")
                 elif base == "app.db.tenant" and any(alias.name in {"departments", "*"} for alias in node.names):
                     _record_violation(reported_lines, module_name, node.lineno, "import_tenant_departments_mod")
             elif isinstance(node, ast.Import):
@@ -677,9 +684,9 @@ def collect_department_closure_violations(package_root: Path, package: str) -> l
                     for alias in node.names
                 ):
                     _record_violation(reported_lines, module_name, node.lineno, "import_departments_mod")
-            elif isinstance(node, ast.Name) and node.id == "DepartmentClosure":
+            elif isinstance(node, ast.Name) and node.id in closure_symbol_names:
                 _record_violation(reported_lines, module_name, node.lineno, "name_ref")
-            elif isinstance(node, ast.Attribute) and node.attr == "DepartmentClosure":
+            elif isinstance(node, ast.Attribute) and node.attr in closure_symbol_names:
                 _record_violation(reported_lines, module_name, node.lineno, "attr_ref")
             elif isinstance(node, ast.Constant):
                 if isinstance(node.value, str):

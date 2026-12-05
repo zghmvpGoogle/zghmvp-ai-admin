@@ -1,6 +1,7 @@
 """租户库逐库迁移执行器：平台库迁移咨询锁、同进程 Alembic 互斥、行锁状态流转与单租户续跑（ADR 0006）。"""
 
 import asyncio
+import contextlib
 import copy
 import hashlib
 import logging
@@ -266,6 +267,14 @@ async def _safe_dispose_tenant_engine(
         )
 
 
+class _TenantPermissionCatalogSyncError(RuntimeError):
+    """租户库权限目录同步或租户库提交/关闭阶段失败（隔离于平台库全局不可用故障）。"""
+
+    def __init__(self, safe_message: str) -> None:
+        super().__init__(safe_message)
+        self.safe_message = safe_message
+
+
 async def _sync_permission_catalog_after_migration(
     *,
     tenant_id: UUID,
@@ -277,21 +286,50 @@ async def _sync_permission_catalog_after_migration(
     async with (
         PolicyChangePublisher(platform_engine=platform_engine, cache=None) as publisher,
         session_factory() as p_sess,
-        open_tenant_provisioning_session(
+    ):
+        tenant_cm = open_tenant_provisioning_session(
             tenant_id,
             platform_session=p_sess,
             engine_pool=engine_pool,
-        ) as tenant_session,
-    ):
-        if p_sess.in_transaction():
-            await p_sess.rollback()
-        await sync_permission_catalog(
-            tenant_session,
-            now=datetime.now(UTC),
-            publisher=publisher,
-            tenant_id=tenant_id,
         )
-        await tenant_session.commit()
+        # 平台库侧查询与身份核对在此阶段完成：真实平台库不可用故障保持原样上抛
+        tenant_session = await tenant_cm.__aenter__()
+        try:
+            if p_sess.in_transaction():
+                await p_sess.rollback()
+        except BaseException as plat_exc:
+            with contextlib.suppress(Exception):
+                await tenant_cm.__aexit__(type(plat_exc), plat_exc, plat_exc.__traceback__)
+            raise
+
+        # 进入租户库读写与关闭阶段：任何租户库局部故障（含 57P01/OperationalError）均封装隔离，不误判为平台库宕机
+        sync_exc_captured: BaseException | None = None
+        try:
+            await sync_permission_catalog(
+                tenant_session,
+                now=datetime.now(UTC),
+                publisher=publisher,
+                tenant_id=tenant_id,
+            )
+            await tenant_session.commit()
+        except Exception as exc:
+            sync_exc_captured = exc
+            safe_msg = format_safe_database_error(exc, prefix="租户权限目录同步失败")
+            raise _TenantPermissionCatalogSyncError(safe_msg) from exc
+        finally:
+            try:
+                if sync_exc_captured is not None:
+                    await tenant_cm.__aexit__(
+                        type(sync_exc_captured),
+                        sync_exc_captured,
+                        sync_exc_captured.__traceback__,
+                    )
+                else:
+                    await tenant_cm.__aexit__(None, None, None)
+            except Exception as close_exc:
+                if sync_exc_captured is None:
+                    safe_close_msg = format_safe_database_error(close_exc, prefix="租户权限目录同步失败")
+                    raise _TenantPermissionCatalogSyncError(safe_close_msg) from close_exc
 
 
 async def _release_lock_connection(
@@ -739,6 +777,19 @@ async def _migrate_tenant_impl(
                                         ),
                                         cancel_sink=deferred_cancels,
                                     )
+                                except _TenantPermissionCatalogSyncError as sync_exc:
+                                    cause = sync_exc.__cause__ if sync_exc.__cause__ is not None else sync_exc
+                                    sync_cancel_failure_error = sync_exc.safe_message
+                                    logger.error(
+                                        "租户权限目录同步失败",
+                                        extra={
+                                            "tenant_id": str(tenant_id),
+                                            "tenant_code": tenant_code,
+                                            "database_name": database_name,
+                                            "error_type": type(cause).__name__,
+                                            "sqlstate": extract_pg_sqlstate(cause),
+                                        },
+                                    )
                                 except Exception as sync_exc:
                                     if is_platform_unavailable_error(sync_exc):
                                         raise
@@ -812,6 +863,19 @@ async def _migrate_tenant_impl(
                         },
                     )
                 raise
+            except _TenantPermissionCatalogSyncError as sync_exc:
+                cause = sync_exc.__cause__ if sync_exc.__cause__ is not None else sync_exc
+                ddl_failure_error = sync_exc.safe_message
+                logger.error(
+                    "租户权限目录同步失败",
+                    extra={
+                        "tenant_id": str(tenant_id),
+                        "tenant_code": tenant_code,
+                        "database_name": database_name,
+                        "error_type": type(cause).__name__,
+                        "sqlstate": extract_pg_sqlstate(cause),
+                    },
+                )
             except Exception as exc:
                 # 首笔 migrating 提交前的异常（如行锁超时、租户不存在）以及平台全局不可用故障（08*/57P*/53*）
                 # 均直接向上抛出，绝不伪装成单租户迁移失败或写入虚假 tenant.migration_failed 审计

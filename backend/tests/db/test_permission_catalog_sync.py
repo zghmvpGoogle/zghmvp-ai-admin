@@ -10,6 +10,7 @@ from pathlib import Path
 from types import MappingProxyType
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 from alembic.config import Config
 from sqlalchemy import select
@@ -66,7 +67,9 @@ from app.tenancy import (
     dispose_all_tenant_engines,
     drop_tenant_database,
     get_tenant_schema_head,
+    migrate_all_tenants,
     migrate_tenant,
+    open_tenant_provisioning_session,
     open_tenant_session,
     tenant_database_name,
 )
@@ -766,6 +769,237 @@ def test_migrator_catalog_sync_failure_and_post_cancel_ddl_succeeded_never_persi
                         tenant_code=tenant_code,
                         database_name=db_name,
                     )
+                await engine.dispose()
+
+        asyncio.run(_scenario())
+
+
+def test_b1_migrate_all_tenants_isolates_tenant_db_57p01_during_catalog_sync_and_post_cancel(
+    platform_admin_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B1 回归：租户库目录同步抛出 57P01/OperationalError 时仅将该租户置为 maintenance，绝不中断批量后续租户迁移。"""
+    suffix = uuid4().hex[:6]
+    code_a = f"b1a_{suffix}"
+    code_b = f"b1b_{suffix}"
+    db_a = tenant_database_name(code_a)
+    db_b = tenant_database_name(code_b)
+    tid_a = uuid4()
+    tid_b = uuid4()
+    base_head = get_tenant_schema_head()
+
+    ddl_started = threading.Event()
+    allow_ddl_finish = threading.Event()
+    monkeypatch.setattr(tenancy_migrator, "_DDL_TEST_HOOK_EVENTS", (ddl_started, allow_ddl_finish), raising=False)
+
+    extra_rev = f"b157p0{suffix[:4]}"
+    extra_cfg = _build_extra_tenant_alembic_config(
+        tmp_path,
+        extra_revision_id=extra_rev,
+        upgrade_body=(
+            "    import app.tenancy.migrator as _m\n"
+            "    ev_start, ev_go = getattr(_m, '_DDL_TEST_HOOK_EVENTS', (None, None))\n"
+            "    if ev_start is not None:\n"
+            "        ev_start.set()\n"
+            "    if ev_go is not None:\n"
+            "        ev_go.wait(timeout=10.0)\n"
+        ),
+    )
+
+    with temporary_platform_database(platform_admin_url) as (_p_db, p_url):
+
+        async def _scenario() -> None:
+            engine = create_platform_engine(p_url)
+            factory = create_platform_session_factory(engine)
+            pool = TenantEnginePool()
+            try:
+                async with factory() as p_sess:
+                    op = PlatformAccount(
+                        username=f"opb1_{suffix}",
+                        display_name="运维员",
+                        email=f"opb1_{suffix}@example.com",
+                        password_hash=hash_password("Pass#2026!"),
+                        password_change_required=False,
+                    )
+                    adm_a = PlatformAccount(
+                        username=f"admb1a_{suffix}",
+                        display_name="甲管理员",
+                        email=f"admb1a_{suffix}@example.com",
+                        password_hash=hash_password("Pass#2026!"),
+                        password_change_required=False,
+                    )
+                    adm_b = PlatformAccount(
+                        username=f"admb1b_{suffix}",
+                        display_name="乙管理员",
+                        email=f"admb1b_{suffix}@example.com",
+                        password_hash=hash_password("Pass#2026!"),
+                        password_change_required=False,
+                    )
+                    plan = Plan(
+                        code=f"planb1_{suffix}",
+                        name="测试套餐",
+                        status=PlanStatus.ENABLED,
+                        permission_codes=list(list_permission_codes(scope=PermissionScope.TENANT)),
+                    )
+                    p_sess.add_all([op, adm_a, adm_b, plan])
+                    await p_sess.flush()
+                    p_sess.add(PlatformAdmin(account_id=op.id, status=PlatformAdminStatus.ENABLED))
+
+                    attempt_a = uuid4()
+                    attempt_b = uuid4()
+                    for tid, tcode, dbname, adm_acc, att_id in (
+                        (tid_a, code_a, db_a, adm_a, attempt_a),
+                        (tid_b, code_b, db_b, adm_b, attempt_b),
+                    ):
+                        p_sess.add(
+                            Tenant(
+                                id=tid,
+                                code=tcode,
+                                name=f"租户{tcode}",
+                                plan_id=plan.id,
+                                lifecycle_status=TenantLifecycleStatus.PROVISIONING,
+                                database_name=dbname,
+                                initial_admin_account_id=adm_acc.id,
+                                provisioning_attempt_id=att_id,
+                                initiated_by_account_id=op.id,
+                            )
+                        )
+                        for step_num, step_key, _title in PROVISIONING_STEPS:
+                            p_sess.add(
+                                TenantProvisioningStep(
+                                    tenant_id=tid,
+                                    step_number=step_num,
+                                    step_key=ProvisioningStepKey(step_key),
+                                    status=ProvisioningStepStatus.PENDING,
+                                )
+                            )
+                    op_id = op.id
+                    await p_sess.commit()
+
+                allow_ddl_finish.set()
+                for tid, att_id in ((tid_a, attempt_a), (tid_b, attempt_b)):
+                    assert await tenants_service.execute_tenant_provisioning(
+                        platform_session_factory=factory,
+                        payload=TenantProvisionPayload(
+                            payload_version=1,
+                            tenant_id=tid,
+                            attempt_id=att_id,
+                            initiated_by_account_id=op_id,
+                        ),
+                        engine_pool=pool,
+                    )
+
+                real_sync = auth_catalog_sync.sync_permission_catalog
+
+                class _SimulatedTenantAdminShutdown(psycopg.errors.AdminShutdown):
+                    sqlstate = "57P01"
+
+                async def _sync_fail_57p01_only_on_a(
+                    tenant_session: AsyncSession,
+                    *,
+                    now: datetime,
+                    publisher: PolicyChangePublisher,
+                    tenant_id: UUID,
+                ) -> auth_catalog_sync.PermissionCatalogSyncResult:
+                    if tenant_id == tid_a:
+                        raise _SimulatedTenantAdminShutdown("模拟单租户库连接被终止（57P01）")
+                    return await real_sync(
+                        tenant_session,
+                        now=now,
+                        publisher=publisher,
+                        tenant_id=tenant_id,
+                    )
+
+                monkeypatch.setattr(tenancy_migrator, "sync_permission_catalog", _sync_fail_57p01_only_on_a)
+
+                # 1. 验证 DDL 取消收尾分支：tid_a 在同步阶段抛出 57P01 时仍持久化失败状态并继续传播 CancelledError
+                ddl_started.clear()
+                allow_ddl_finish.clear()
+                cancel_mig_task = asyncio.create_task(
+                    migrate_tenant(
+                        tid_a,
+                        platform_engine=engine,
+                        alembic_config=extra_cfg,
+                        engine_pool=pool,
+                        allow_provisioning=False,
+                    )
+                )
+                while not ddl_started.is_set():
+                    await asyncio.sleep(0.01)
+
+                cancel_mig_task.cancel()
+                await asyncio.sleep(0)
+                allow_ddl_finish.set()
+
+                with pytest.raises(asyncio.CancelledError):
+                    await cancel_mig_task
+
+                async with factory() as p_sess:
+                    row_a_cancel = await p_sess.get(Tenant, tid_a, populate_existing=True)
+                    assert row_a_cancel is not None
+                    assert row_a_cancel.schema_revision == base_head
+                    assert row_a_cancel.migration_status is TenantMigrationStatus.FAILED
+                    assert row_a_cancel.lifecycle_status is TenantLifecycleStatus.MAINTENANCE
+                    assert row_a_cancel.migration_error is not None
+                    assert "SQLSTATE 57P01" in row_a_cancel.migration_error
+
+                # 2. 验证批量逐库迁移 migrate_all_tenants：tid_a 故障被隔离，tid_b 顺利完成升级与目录同步
+                new_code = "org:department:b1_probe"
+                patched_catalog = MappingProxyType(
+                    {
+                        **auth_permissions.PERMISSION_CATALOG,
+                        new_code: PermissionDescriptor(
+                            code=new_code,
+                            scope=PermissionScope.TENANT,
+                            module="org",
+                            module_title="部门管理",
+                            name="批量隔离探针",
+                            description="验证单租户 57P01 不阻塞后续租户目录同步",
+                        ),
+                    }
+                )
+                monkeypatch.setattr(auth_permissions, "PERMISSION_CATALOG", patched_catalog)
+
+                batch_res = await migrate_all_tenants(
+                    platform_engine=engine,
+                    alembic_config=extra_cfg,
+                    engine_pool=pool,
+                )
+                assert len(batch_res.results) == 2
+                by_code = {item.tenant_code: item for item in batch_res.results}
+
+                res_a = by_code[code_a]
+                assert res_a.outcome is TenantMigrationOutcome.FAILED
+                assert res_a.schema_revision == base_head
+                assert res_a.lifecycle_status is TenantLifecycleStatus.MAINTENANCE
+                assert res_a.error_message is not None
+                assert res_a.error_message.startswith("租户权限目录同步失败")
+                assert "SQLSTATE 57P01" in res_a.error_message
+
+                res_b = by_code[code_b]
+                assert res_b.outcome is TenantMigrationOutcome.SUCCEEDED
+                assert res_b.schema_revision == extra_rev
+                assert res_b.lifecycle_status is TenantLifecycleStatus.READY
+
+                async with (
+                    factory() as p_sess,
+                    open_tenant_provisioning_session(tid_b, platform_session=p_sess, engine_pool=pool) as t_sess_b,
+                ):
+                    synced_probe = await t_sess_b.get(PermissionCatalog, new_code)
+                    assert synced_probe is not None
+                    assert synced_probe.status == PermissionCatalogStatus.ACTIVE.value
+            finally:
+                await pool.dispose_all()
+                await dispose_all_tenant_engines()
+                for tid, tcode, dbname in ((tid_a, code_a, db_a), (tid_b, code_b, db_b)):
+                    with contextlib.suppress(Exception):
+                        await drop_tenant_database(
+                            engine.url,
+                            tenant_id=tid,
+                            tenant_code=tcode,
+                            database_name=dbname,
+                        )
                 await engine.dispose()
 
         asyncio.run(_scenario())

@@ -6,8 +6,9 @@
 """
 
 import threading
+import time
 from collections import OrderedDict
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -69,7 +70,12 @@ class GrantsCacheStats:
 class GrantsCache:
     """按 (tenant_id, employee_id, policy_version) 组织的线程安全、纪元安全进程内 LRU 有效授权缓存。"""
 
-    def __init__(self, *, max_entries: int | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        max_entries: int | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         if max_entries is not None:
             if isinstance(max_entries, bool) or not isinstance(max_entries, int) or max_entries < 1:
                 raise ValueError("缓存条目上限 max_entries 必须为正整数")
@@ -79,10 +85,12 @@ class GrantsCache:
             _ = get_grants_cache_max_entries()
             self._explicit_max_entries = None
 
+        self._clock = clock
         self._lock = threading.Lock()
         self._entries: OrderedDict[_CacheKey, EffectiveGrants] = OrderedDict()
         self._tenant_keys: dict[UUID, set[_CacheKey]] = {}
         self._known: dict[UUID, int] = {}
+        self._verified_at: dict[UUID, float] = {}
         self._failed_tenants: set[UUID] = set()
         self._connected: bool = False
         self._calibrating: bool = False
@@ -99,6 +107,10 @@ class GrantsCache:
         if self._explicit_max_entries is not None:
             return self._explicit_max_entries
         return get_grants_cache_max_entries()
+
+    @property
+    def clock(self) -> Callable[[], float]:
+        return self._clock
 
     @property
     def stats(self) -> GrantsCacheStats:
@@ -141,13 +153,17 @@ class GrantsCache:
             return self._known.get(tenant_id)
 
     def lookup(self, tenant_id: UUID, employee_id: UUID) -> tuple[int, EffectiveGrants | None, int]:
-        """原子查询缓存：未连接、校准中、校准失败租户或未知租户一律返回旁路元组 (0, None, epoch)。"""
+        """原子查询缓存：未连接、校准中、校准失败租户、未知租户或超过校准周期上限时一律返回旁路元组。"""
+        max_age = float(get_policy_calibration_interval_seconds())
         with self._lock:
+            verified_ts = self._verified_at.get(tenant_id)
             if (
                 not self._connected
                 or self._calibrating
                 or tenant_id in self._failed_tenants
                 or tenant_id not in self._known
+                or verified_ts is None
+                or (self._clock() - verified_ts) > max_age
             ):
                 self._bypasses += 1
                 return (0, None, self._epoch)
@@ -173,15 +189,19 @@ class GrantsCache:
         *,
         epoch: int,
     ) -> bool:
-        """在纪元、连接态、非校准态与已知策略版本全部严格匹配时回填缓存，并按 LRU 淘汰超限旧条目。"""
+        """在纪元、连接态、非校准态、新鲜度与已知策略版本全部严格匹配时回填缓存，并按 LRU 淘汰超限旧条目。"""
         max_cap = self.max_entries
+        max_age = float(get_policy_calibration_interval_seconds())
         with self._lock:
+            verified_ts = self._verified_at.get(tenant_id)
             if (
                 not self._connected
                 or self._calibrating
                 or epoch != self._epoch
                 or tenant_id in self._failed_tenants
                 or self._known.get(tenant_id) != policy_version
+                or verified_ts is None
+                or (self._clock() - verified_ts) > max_age
             ):
                 return False
 
@@ -213,8 +233,11 @@ class GrantsCache:
                 self._connected or (not self._calibrating and tenant_id in self._known)
             )
             if can_advance_known:
-                merged = max(self._known.get(tenant_id, policy_version), policy_version)
+                prev_known = self._known.get(tenant_id)
+                merged = max(prev_known, policy_version) if prev_known is not None else policy_version
                 self._known[tenant_id] = merged
+                if prev_known is None or policy_version >= prev_known:
+                    self._verified_at[tenant_id] = self._clock()
                 self._evict_tenant_below_unlocked(tenant_id, merged)
             else:
                 # 未连接（且不在首次校准排空窗口已校准集合内）或处于校准失败隔离集时，保持旁路并防御性清理旧项
@@ -232,30 +255,35 @@ class GrantsCache:
         *,
         ready_versions: Mapping[UUID, int],
         failed_tenants: Collection[UUID] = (),
+        verified_at: Mapping[UUID, float] | None = None,
     ) -> None:
-        """完成一轮持久策略版本校准：成功租户按 max 单调合并版本，失败或非就绪租户移出 _known 并清空缓存。"""
+        """完成一轮持久策略版本校准：成功租户按 max 单调合并版本与校验时刻，失败或非就绪租户移出并清空缓存。"""
         failed_set = set(failed_tenants)
         overlap = failed_set.intersection(ready_versions)
         if overlap:
             raise ValueError("校准成功租户与失败租户集合不得重叠")
 
         with self._lock:
+            now_mono = self._clock()
             self._epoch += 1
 
             # 1. 移除不再处于已就绪集合或本次校准失败的租户
             stale_known = [tid for tid in self._known if tid not in ready_versions]
             for tid in stale_known:
                 self._known.pop(tid, None)
+                self._verified_at.pop(tid, None)
                 self._evict_all_tenant_unlocked(tid)
 
             stale_cached = [tid for tid in self._tenant_keys if tid not in ready_versions]
             for tid in stale_cached:
+                self._verified_at.pop(tid, None)
                 self._evict_all_tenant_unlocked(tid)
 
             # 2. 更新失败租户隔离集：此前失败但本次也不再是活跃失败对象的已退场租户一并清理
             self._failed_tenants = set(failed_set)
             for tid in failed_set:
                 self._known.pop(tid, None)
+                self._verified_at.pop(tid, None)
                 self._evict_all_tenant_unlocked(tid)
 
             # 3. 对本次持久校准成功的就绪租户按单调 max 合并（绝不回退并发 NOTIFY 已推进的更高版本）
@@ -265,6 +293,9 @@ class GrantsCache:
                 self._failed_tenants.discard(tid)
                 merged_version = max(self._known.get(tid, 0), db_version)
                 self._known[tid] = merged_version
+                read_ts = verified_at.get(tid, now_mono) if verified_at is not None else now_mono
+                prev_ts = self._verified_at.get(tid)
+                self._verified_at[tid] = max(prev_ts, read_ts) if prev_ts is not None else read_ts
                 self._evict_tenant_below_unlocked(tid, merged_version)
 
             self._calibrating = False
@@ -288,6 +319,7 @@ class GrantsCache:
         self._calibrating = False
         self._epoch += 1
         self._known.clear()
+        self._verified_at.clear()
         self._failed_tenants.clear()
         self._entries.clear()
         self._tenant_keys.clear()

@@ -494,6 +494,16 @@ def test_r8_department_closure_guard_catches_all_bypass_forms_and_respects_allow
             "modules/case_d_str/service.py": 'RAW = "SELECT descendant_id FROM DEPARTMENT_CLOSURE"\n',
             "modules/case_d_bytes/__init__.py": "",
             "modules/case_d_bytes/service.py": 'RAW_B = b"join department_closure on ..."\n',
+            "modules/case_reexport_row/__init__.py": "",
+            "modules/case_reexport_row/service.py": (
+                "from app.modules.tenants.service import DepartmentClosureRow as SneakyClosure\n"
+            ),
+            "modules/case_mem_alias/__init__.py": "",
+            "modules/case_mem_alias/service.py": (
+                "from app.auth.permission_engine import DepartmentClosure as MemClosure\n"
+            ),
+            "modules/case_reexport_star/__init__.py": "",
+            "modules/case_reexport_star/service.py": "from app.modules.tenants.service import *\n",
         },
     )
     violations = collect_department_closure_violations(app_root, "app")
@@ -507,6 +517,9 @@ def test_r8_department_closure_guard_catches_all_bypass_forms_and_respects_allow
         "app.modules.case_c_attr.service",
         "app.modules.case_d_str.service",
         "app.modules.case_d_bytes.service",
+        "app.modules.case_reexport_row.service",
+        "app.modules.case_mem_alias.service",
+        "app.modules.case_reexport_star.service",
     ):
         assert any(
             item.startswith(f"[R8] {bad_mod}:")

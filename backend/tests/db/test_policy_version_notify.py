@@ -274,6 +274,37 @@ def test_inv12_commit_rollback_savepoint_and_notify_failure_degradation(
                     got_sp_outer = await _collect_notifies(raw_listen_conn, timeout=5.0, expected_count=1)
                     assert got_sp_outer == [{"tenant_id": str(tenant_id), "policy_version": 5}]
 
+                    # === 4b. B6 关键不变式：外层无 bump、仅在内层 SAVEPOINT 内 bump 并释放，随后根事务提交 ===
+                    _, _, ep5 = cache.lookup(tenant_id, emp_id)
+                    assert cache.store(tenant_id, emp_id, 5, sample_grants, epoch=ep5) is True
+                    assert len(cache) == 1
+
+                    async with (
+                        factory() as p_sess,
+                        open_tenant_session(tenant_id, platform_session=p_sess, engine_pool=pool) as t_sess,
+                    ):
+                        # 开启外层根事务但不调用 bump_policy_version
+                        pv_before_sp = await t_sess.get(PolicyVersion, 1)
+                        assert pv_before_sp is not None
+                        assert pv_before_sp.version == 5
+
+                        async with t_sess.begin_nested():
+                            only_sp_v = await bump_policy_version(t_sess, tenant_id=tenant_id, publisher=publisher)
+                            assert only_sp_v == 6
+
+                        # SAVEPOINT 释放后、外层根事务 commit 前：旧缓存项仍保留且零 NOTIFY 发出
+                        assert cache.known(tenant_id) == 5
+                        assert len(cache) == 1
+                        assert await _collect_notifies(raw_listen_conn, timeout=0.05) == []
+
+                        # 提交外层根事务：_merge_tx_bumps 上移的待发布版本触发本地淘汰与单条精确 NOTIFY
+                        await t_sess.commit()
+
+                    assert cache.known(tenant_id) == 6
+                    assert len(cache) == 0
+                    got_sp_only_commit = await _collect_notifies(raw_listen_conn, timeout=5.0, expected_count=1)
+                    assert got_sp_only_commit == [{"tenant_id": str(tenant_id), "policy_version": 6}]
+
                     # === 5. NOTIFY 发送失败受控降级：已提交数据不回滚、不抛异常、本地缓存已推进且记录中文告警 ===
                     async def _broken_notify(_tid: UUID, _ver: int) -> None:
                         raise psycopg.OperationalError("模拟平台通知连接闪断")
@@ -287,11 +318,11 @@ def test_inv12_commit_rollback_savepoint_and_notify_failure_degradation(
                         open_tenant_session(tenant_id, platform_session=p_sess, engine_pool=pool) as t_sess,
                     ):
                         v_degraded = await bump_policy_version(t_sess, tenant_id=tenant_id, publisher=publisher)
-                        assert v_degraded == 6
+                        assert v_degraded == 7
                         await t_sess.commit()
 
                 # 退出 async with publisher 后，在途 _safe_notify 任务已排空且捕获降级告警
-                assert cache.known(tenant_id) == 6
+                assert cache.known(tenant_id) == 7
                 assert any(
                     "授权策略变更通知发送失败，其他实例将在周期校准后收敛" in rec.getMessage() for rec in caplog.records
                 )
@@ -301,7 +332,7 @@ def test_inv12_commit_rollback_savepoint_and_notify_failure_degradation(
                 ):
                     pv_final = await t_sess.get(PolicyVersion, 1)
                     assert pv_final is not None
-                    assert pv_final.version == 6
+                    assert pv_final.version == 7
             finally:
                 await pool.dispose_all()
                 await dispose_all_tenant_engines()

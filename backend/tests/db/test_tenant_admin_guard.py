@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import delete, select, text, update
+from sqlalchemy.exc import DBAPIError
 
 import app.modules.tenants.service as tenants_service
 from app.auth.catalog_sync import TENANT_ADMIN_ROLE_CODE
@@ -478,6 +479,98 @@ def test_inv10_preconditions_multi_domain_assignments_deny_rules_and_loader_snap
                     assert is_policy_version_locked(t_sess) is True
                     await t_sess.commit()
                     assert is_policy_version_locked(t_sess) is False
+            finally:
+                await pool.dispose_all()
+                await dispose_all_tenant_engines()
+                with contextlib.suppress(Exception):
+                    await drop_tenant_database(
+                        engine.url,
+                        tenant_id=tenant_id,
+                        tenant_code=tenant_code,
+                        database_name=db_name,
+                    )
+                await engine.dispose()
+
+        asyncio.run(_scenario())
+
+
+def test_b5_count_available_tenant_admins_acquires_and_holds_tenant_policy_version_row_lock(
+    platform_admin_url: str,
+) -> None:
+    """B5 回归：真实 PG 18 锁等待屏障验证守卫先取平台库 K_tenant，再取并持续持有租户库 policy_version 行写锁。"""
+    suffix = uuid4().hex[:6]
+
+    with temporary_platform_database(platform_admin_url) as (p_db_name, p_url):
+
+        async def _scenario() -> None:
+            pool = TenantEnginePool()
+            engine = create_platform_engine(p_url)
+            factory = create_platform_session_factory(engine)
+            (
+                tenant_id,
+                tenant_code,
+                db_name,
+                *_rest,
+            ) = await _setup_tenant_with_two_admins(p_url, suffix=suffix, pool=pool)
+            lock_key = tenant_admin_guard_lock_key(tenant_id)
+
+            try:
+                async with (
+                    factory() as p_blocker_lookup,
+                    open_tenant_session(tenant_id, platform_session=p_blocker_lookup, engine_pool=pool) as blocker_sess,
+                    factory() as p_sess,
+                    open_tenant_session(tenant_id, platform_session=p_sess, engine_pool=pool) as t_sess,
+                ):
+                    if p_blocker_lookup.in_transaction():
+                        await p_blocker_lookup.rollback()
+
+                    blocker_tenant_pid = int((await blocker_sess.execute(text("SELECT pg_backend_pid()"))).scalar_one())
+                    await blocker_sess.execute(text("SELECT version FROM policy_version WHERE id = 1 FOR SHARE"))
+
+                    assert t_sess.in_transaction() is False
+                    _ = (await p_sess.execute(text("SELECT pg_backend_pid()"))).scalar_one()
+
+                    guard_task = asyncio.create_task(count_available_tenant_admins(p_sess, t_sess, tenant_id=tenant_id))
+
+                    await asyncio.to_thread(
+                        wait_advisory_lock_count,
+                        platform_admin_url,
+                        lock_key=lock_key,
+                        expected_count=1,
+                        granted=True,
+                        db_name=p_db_name,
+                    )
+
+                    tenant_waiters = await async_wait_for_lock_waiters(
+                        platform_admin_url,
+                        blocker_pid=blocker_tenant_pid,
+                        expected_count=1,
+                        db_name=db_name,
+                    )
+                    assert len(tenant_waiters) == 1
+                    assert guard_task.done() is False
+
+                    await blocker_sess.rollback()
+                    avail = await guard_task
+                    assert avail.count == 2
+                    assert is_policy_version_locked(t_sess) is True
+
+                    with pytest.raises(DBAPIError):
+                        await blocker_sess.execute(
+                            text("SELECT version FROM policy_version WHERE id = 1 FOR SHARE NOWAIT")
+                        )
+                    await blocker_sess.rollback()
+
+                    await t_sess.rollback()
+                    await p_sess.rollback()
+                    assert is_policy_version_locked(t_sess) is False
+                    ver = (
+                        await blocker_sess.execute(
+                            text("SELECT version FROM policy_version WHERE id = 1 FOR SHARE NOWAIT")
+                        )
+                    ).scalar_one()
+                    assert int(ver) == 3
+                    await blocker_sess.rollback()
             finally:
                 await pool.dispose_all()
                 await dispose_all_tenant_engines()
