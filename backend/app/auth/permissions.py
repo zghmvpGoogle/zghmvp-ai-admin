@@ -93,6 +93,13 @@ PLATFORM_TENANT_UPDATE_EXPIRY: Final[str] = "platform:tenant:update_expiry"
 PLATFORM_SETTING_READ: Final[str] = "platform:setting:read"
 PLATFORM_SETTING_UPDATE: Final[str] = "platform:setting:update"
 
+# 平台任务中心权限码（#100 / #102）
+PLATFORM_TASK_READ: Final[str] = "platform:task:read"
+
+# 平台审计日志模块权限码（#100 / #103）
+PLATFORM_AUDIT_READ: Final[str] = "platform:audit:read"
+PLATFORM_AUDIT_EXPORT: Final[str] = "platform:audit:export"
+
 # 租户部门管理模块权限码（#46 / #50）
 ORG_DEPARTMENT_READ: Final[str] = "org:department:read"
 ORG_DEPARTMENT_CREATE: Final[str] = "org:department:create"
@@ -123,6 +130,16 @@ DICTIONARY_ITEM_UPDATE: Final[str] = "dictionary:item:update"
 # 租户系统参数模块权限码（#94 / #95）
 SETTING_CONFIG_READ: Final[str] = "setting:config:read"
 SETTING_CONFIG_UPDATE: Final[str] = "setting:config:update"
+
+# 租户文件管理模块权限码（#100 / #101）
+FILE_ITEM_READ: Final[str] = "file:item:read"
+
+# 租户任务中心模块权限码（#100 / #102）
+TASK_ITEM_READ: Final[str] = "task:item:read"
+
+# 租户审计日志模块权限码（#100 / #103）
+AUDIT_LOG_READ: Final[str] = "audit:log:read"
+AUDIT_LOG_EXPORT: Final[str] = "audit:log:export"
 
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
@@ -429,6 +446,62 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         name="修改租户系统参数",
         description="按单向收紧规则修改或恢复本租户系统参数覆盖值",
     ),
+    PermissionDescriptor(
+        code=FILE_ITEM_READ,
+        scope=PermissionScope.TENANT,
+        module="files",
+        module_title="文件管理",
+        name="查看文件与存储用量",
+        description="查看本租户存储空间用量分布与文件元数据清单（不含下载他人文件权限）",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_TASK_READ,
+        scope=PermissionScope.PLATFORM,
+        module="tasks",
+        module_title="任务中心",
+        name="查看平台任务",
+        description="查看平台级异步任务列表与执行进度",
+    ),
+    PermissionDescriptor(
+        code=TASK_ITEM_READ,
+        scope=PermissionScope.TENANT,
+        module="tasks",
+        module_title="任务中心",
+        name="查看租户全部任务",
+        description="查看本租户内全部业务异步任务列表与执行进度",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_AUDIT_READ,
+        scope=PermissionScope.PLATFORM,
+        module="audit",
+        module_title="审计日志",
+        name="查看平台审计日志",
+        description="按时间范围与动作筛选查看平台级审计日志",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_AUDIT_EXPORT,
+        scope=PermissionScope.PLATFORM,
+        module="audit",
+        module_title="审计日志",
+        name="导出平台审计日志",
+        description="同步导出带水印的平台审计日志 Excel 文件（记入平台审计）",
+    ),
+    PermissionDescriptor(
+        code=AUDIT_LOG_READ,
+        scope=PermissionScope.TENANT,
+        module="audit",
+        module_title="审计日志",
+        name="查看租户审计日志",
+        description="按时间范围、类别与动作筛选查看本租户审计日志",
+    ),
+    PermissionDescriptor(
+        code=AUDIT_LOG_EXPORT,
+        scope=PermissionScope.TENANT,
+        module="audit",
+        module_title="审计日志",
+        name="导出租户审计日志",
+        description="同步导出带水印的本租户审计日志 Excel 文件（记入数据访问审计）",
+    ),
 )
 
 
@@ -499,6 +572,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         order=40,
     ),
     MenuDescriptor(
+        key="platform.audit",
+        title="审计日志",
+        path="/platform/audit",
+        session_type=SessionType.PLATFORM,
+        permission=PLATFORM_AUDIT_READ,
+        order=50,
+    ),
+    MenuDescriptor(
         key="tenant.org.departments",
         title="部门管理",
         path="/system/departments",
@@ -537,6 +618,22 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         session_type=SessionType.TENANT,
         permission=SETTING_CONFIG_READ,
         order=50,
+    ),
+    MenuDescriptor(
+        key="tenant.files",
+        title="文件管理",
+        path="/system/files",
+        session_type=SessionType.TENANT,
+        permission=FILE_ITEM_READ,
+        order=60,
+    ),
+    MenuDescriptor(
+        key="tenant.audit",
+        title="审计日志",
+        path="/system/audit",
+        session_type=SessionType.TENANT,
+        permission=AUDIT_LOG_READ,
+        order=70,
     ),
 )
 
@@ -694,6 +791,7 @@ __all__ = [
     "DICTIONARY_TYPE_DELETE",
     "DICTIONARY_TYPE_READ",
     "DICTIONARY_TYPE_UPDATE",
+    "FILE_ITEM_READ",
     "MENU_CATALOG",
     "ORG_DEPARTMENT_CREATE",
     "ORG_DEPARTMENT_DELETE",

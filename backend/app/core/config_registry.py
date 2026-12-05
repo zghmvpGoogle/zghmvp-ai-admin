@@ -37,6 +37,39 @@ TENANT_POOL_SIZE_KEY: Final[str] = "tenancy.tenant_pool_size"
 TENANT_POOL_MAX_OVERFLOW_KEY: Final[str] = "tenancy.tenant_pool_max_overflow"
 WORKER_CONCURRENCY_KEY: Final[str] = "tasks.worker_concurrency"
 OUTBOX_RELAY_INTERVAL_SECONDS_KEY: Final[str] = "tasks.outbox_relay_interval_seconds"
+UPLOAD_MAX_FILE_MB_KEY: Final[str] = "upload.max_file_mb"
+UPLOAD_MAX_INLINE_IMAGE_MB_KEY: Final[str] = "upload.max_inline_image_mb"
+UPLOAD_ALLOWED_EXTENSIONS_KEY: Final[str] = "upload.allowed_extensions"
+RETENTION_DELETED_ATTACHMENT_DAYS_KEY: Final[str] = "retention.deleted_attachment_days"
+RETENTION_STAGED_UPLOAD_DAYS_KEY: Final[str] = "retention.staged_upload_days"
+RETENTION_PLATFORM_AUDIT_DAYS_KEY: Final[str] = "retention.platform_audit_days"
+RETENTION_TENANT_AUDIT_DAYS_KEY: Final[str] = "retention.tenant_audit_days"
+RETENTION_DATA_ACCESS_AUDIT_DAYS_KEY: Final[str] = "retention.data_access_audit_days"
+AUDIT_EXPORT_MAX_ROWS_KEY: Final[str] = "audit.export_max_rows"
+SSE_HEARTBEAT_SECONDS_KEY: Final[str] = "sse.heartbeat_seconds"
+SSE_MAX_CONNECTIONS_PER_ACCOUNT_KEY: Final[str] = "sse.max_connections_per_account"
+
+ALLOWED_UPLOAD_EXTENSIONS_UNIVERSE: Final[frozenset[str]] = frozenset(
+    {"jpg", "jpeg", "png", "webp", "gif", "pdf", "xlsx", "xls", "csv", "docx", "pptx", "txt"}
+)
+DEFAULT_UPLOAD_ALLOWED_EXTENSIONS: Final[str] = ",".join(sorted(ALLOWED_UPLOAD_EXTENSIONS_UNIVERSE))
+DEFAULT_UPLOAD_MAX_FILE_MB: Final[int] = 20
+DEFAULT_UPLOAD_MAX_INLINE_IMAGE_MB: Final[int] = 5
+DEFAULT_RETENTION_DELETED_ATTACHMENT_DAYS: Final[int] = 30
+DEFAULT_RETENTION_STAGED_UPLOAD_DAYS: Final[int] = 1
+DEFAULT_RETENTION_AUDIT_DAYS: Final[int] = 365
+MIN_RETENTION_AUDIT_DAYS: Final[int] = 180
+MAX_RETENTION_AUDIT_DAYS: Final[int] = 1095
+DEFAULT_AUDIT_EXPORT_MAX_ROWS: Final[int] = 10000
+MIN_AUDIT_EXPORT_MAX_ROWS: Final[int] = 1000
+MAX_AUDIT_EXPORT_MAX_ROWS: Final[int] = 50000
+DEFAULT_SSE_HEARTBEAT_SECONDS: Final[int] = 15
+MIN_SSE_HEARTBEAT_SECONDS: Final[int] = 5
+MAX_SSE_HEARTBEAT_SECONDS: Final[int] = 60
+DEFAULT_SSE_MAX_CONNECTIONS_PER_ACCOUNT: Final[int] = 10
+MIN_SSE_MAX_CONNECTIONS_PER_ACCOUNT: Final[int] = 1
+MAX_SSE_MAX_CONNECTIONS_PER_ACCOUNT: Final[int] = 50
+
 OUTBOX_RELAY_BATCH_SIZE_KEY: Final[str] = "tasks.outbox_relay_batch_size"
 
 DEFAULT_LOGIN_MAX_FAILURES: Final[int] = 5
@@ -87,6 +120,8 @@ class ConfigCategory(StrEnum):
     SESSION = "session"
     PAGINATION = "pagination"
     EXPORT = "export"
+    UPLOAD = "upload"
+    RETENTION = "retention"
     USERS = "users"
     DISPLAY = "display"
     MONITORING = "monitoring"
@@ -107,6 +142,8 @@ CONFIG_CATEGORIES: Final[tuple[ConfigCategoryMeta, ...]] = (
     ConfigCategoryMeta(key=ConfigCategory.SESSION, title="会话", order=20),
     ConfigCategoryMeta(key=ConfigCategory.PAGINATION, title="列表", order=30),
     ConfigCategoryMeta(key=ConfigCategory.EXPORT, title="导出", order=40),
+    ConfigCategoryMeta(key=ConfigCategory.UPLOAD, title="文件上传", order=45),
+    ConfigCategoryMeta(key=ConfigCategory.RETENTION, title="数据留存", order=48),
     ConfigCategoryMeta(key=ConfigCategory.USERS, title="用户管理", order=50),
     ConfigCategoryMeta(key=ConfigCategory.DISPLAY, title="页面显示", order=60),
     ConfigCategoryMeta(key=ConfigCategory.MONITORING, title="错误监控", order=70),
@@ -114,7 +151,13 @@ CONFIG_CATEGORIES: Final[tuple[ConfigCategoryMeta, ...]] = (
 )
 
 _SECURITY_STRICT_CATEGORIES: Final[frozenset[ConfigCategory]] = frozenset(
-    {ConfigCategory.SECURITY, ConfigCategory.SESSION, ConfigCategory.EXPORT}
+    {
+        ConfigCategory.SECURITY,
+        ConfigCategory.SESSION,
+        ConfigCategory.EXPORT,
+        ConfigCategory.UPLOAD,
+        ConfigCategory.RETENTION,
+    }
 )
 
 
@@ -136,6 +179,7 @@ class ConfigUnit(StrEnum):
     TIMES = "times"
     CHARS = "chars"
     ENTRIES = "entries"
+    MB = "mb"
 
 
 UNIT_LABELS_ZH: Final[dict[ConfigUnit, str]] = {
@@ -145,6 +189,7 @@ UNIT_LABELS_ZH: Final[dict[ConfigUnit, str]] = {
     ConfigUnit.TIMES: "次",
     ConfigUnit.CHARS: "字符",
     ConfigUnit.ENTRIES: "条",
+    ConfigUnit.MB: "MB",
 }
 
 
@@ -188,6 +233,27 @@ def validate_watermark_template(value: str) -> str | None:
         return f"水印文字模板包含不支持的占位符（{', '.join(unknown)}），仅支持 {allowed_desc}"
     if not WATERMARK_REQUIRED_IDENTITY_PLACEHOLDERS.intersection(placeholders):
         return "水印文字模板至少需包含 {display_name} 或 {username} 之一"
+    return None
+
+
+def parse_upload_extensions(value: str) -> list[str]:
+    """解析逗号分隔的扩展名列表为小写列表（保留顺序，不静默丢弃空项）。"""
+    return [part.strip().lower() for part in value.split(",")]
+
+
+def validate_upload_allowed_extensions(value: str) -> str | None:
+    """校验上传扩展名白名单：非空、无空项与重复项，且仅允许代码内置 12 种安全扩展名的子集。"""
+    if not value.strip():
+        return "允许上传的扩展名列表不能为空"
+    tokens = parse_upload_extensions(value)
+    if any(not token for token in tokens):
+        return "允许上传的扩展名列表不能包含空项或多余逗号"
+    if len(set(tokens)) != len(tokens):
+        return "允许上传的扩展名列表不能包含重复扩展名"
+    disallowed = sorted(set(tokens) - ALLOWED_UPLOAD_EXTENSIONS_UNIVERSE)
+    if disallowed:
+        allowed_desc = "、".join(sorted(ALLOWED_UPLOAD_EXTENSIONS_UNIVERSE))
+        return f"包含不允许的扩展名（{', '.join(disallowed)}），仅允许从内置安全集合中选择：{allowed_desc}"
     return None
 
 
@@ -600,6 +666,77 @@ for _default_declaration in (
         maximum=MAX_EXPORT_FILE_RETENTION_DAYS,
     ),
     ConfigDeclaration(
+        name=UPLOAD_MAX_FILE_MB_KEY,
+        title="单文件上传大小上限",
+        description="普通上传文件允许的最大体积（MB，租户覆盖仅可调小）",
+        category=ConfigCategory.UPLOAD,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_UPLOAD_MAX_FILE_MB,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.MB,
+        minimum=1,
+        maximum=100,
+    ),
+    ConfigDeclaration(
+        name=UPLOAD_MAX_INLINE_IMAGE_MB_KEY,
+        title="富文本内嵌图片大小上限",
+        description="富文本编辑器内嵌图片允许的最大体积（MB，不得大于单文件上限，租户覆盖仅可调小）",
+        category=ConfigCategory.UPLOAD,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_UPLOAD_MAX_INLINE_IMAGE_MB,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.MB,
+        minimum=1,
+        maximum=20,
+    ),
+    ConfigDeclaration(
+        name=UPLOAD_ALLOWED_EXTENSIONS_KEY,
+        title="允许上传文件扩展名",
+        description="逗号分隔的小写文件扩展名白名单，仅允许从内置 12 种安全格式中选取子集（租户仅可取子集）",
+        category=ConfigCategory.UPLOAD,
+        value_type=ConfigValueType.STR,
+        default=DEFAULT_UPLOAD_ALLOWED_EXTENSIONS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.SUBSET,
+        effect=ConfigEffect.IMMEDIATE,
+        minimum=2,
+        maximum=256,
+        pattern_hint="逗号分隔的小写扩展名，仅限 jpg、jpeg、png、webp、gif、pdf、xlsx、xls、csv、docx、pptx、txt",
+        custom_validator=validate_upload_allowed_extensions,
+    ),
+    ConfigDeclaration(
+        name=RETENTION_DELETED_ATTACHMENT_DAYS_KEY,
+        title="已删对象附件留存天数",
+        description="业务对象删除后关联附件的宽限留存天数，期满后自动物理清理（租户覆盖仅可调短）",
+        category=ConfigCategory.RETENTION,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_RETENTION_DELETED_ATTACHMENT_DAYS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.DAYS,
+        minimum=7,
+        maximum=90,
+    ),
+    ConfigDeclaration(
+        name=RETENTION_STAGED_UPLOAD_DAYS_KEY,
+        title="未绑定暂存文件留存天数",
+        description="上传后未绑定业务对象的暂存文件保留天数，超期自动物理清理（租户覆盖仅可调短）",
+        category=ConfigCategory.RETENTION,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_RETENTION_STAGED_UPLOAD_DAYS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.DAYS,
+        minimum=1,
+        maximum=7,
+    ),
+    ConfigDeclaration(
         name=USERS_TRANSFER_REVOKE_OLD_ROLES_KEY,
         title="调岗默认回收原部门角色",
         description="员工调换主部门时是否默认回收原主部门域上的角色分配（租户可按需覆盖）",
@@ -763,6 +900,90 @@ for _default_declaration in (
         minimum=MIN_OUTBOX_RELAY_BATCH_SIZE,
         maximum=MAX_OUTBOX_RELAY_BATCH_SIZE,
     ),
+    ConfigDeclaration(
+        name=SSE_HEARTBEAT_SECONDS_KEY,
+        title="SSE 心跳间隔",
+        description="实时事件流服务端心跳发送与会话状态批量校准间隔（仅平台级配置）",
+        category=ConfigCategory.SYSTEM,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_SSE_HEARTBEAT_SECONDS,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=MIN_SSE_HEARTBEAT_SECONDS,
+        maximum=MAX_SSE_HEARTBEAT_SECONDS,
+    ),
+    ConfigDeclaration(
+        name=SSE_MAX_CONNECTIONS_PER_ACCOUNT_KEY,
+        title="单账号 SSE 最大并发连接数",
+        description="单个平台账号在本实例允许同时保持的 SSE 实时通道上限（仅平台级配置）",
+        category=ConfigCategory.SYSTEM,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_SSE_MAX_CONNECTIONS_PER_ACCOUNT,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.ENTRIES,
+        minimum=MIN_SSE_MAX_CONNECTIONS_PER_ACCOUNT,
+        maximum=MAX_SSE_MAX_CONNECTIONS_PER_ACCOUNT,
+    ),
+    ConfigDeclaration(
+        name=RETENTION_PLATFORM_AUDIT_DAYS_KEY,
+        title="平台审计留存天数",
+        description="平台审计按月分区最短保留天数，并始终受自然 6 个月保底约束（仅平台级配置）",
+        category=ConfigCategory.RETENTION,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_RETENTION_AUDIT_DAYS,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.DAYS,
+        minimum=MIN_RETENTION_AUDIT_DAYS,
+        maximum=MAX_RETENTION_AUDIT_DAYS,
+    ),
+    ConfigDeclaration(
+        name=RETENTION_TENANT_AUDIT_DAYS_KEY,
+        title="租户操作与授权审计留存天数",
+        description="租户操作与授权类审计分区留存天数（租户仅可调大，且受自然 6 个月保底约束）",
+        category=ConfigCategory.RETENTION,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_RETENTION_AUDIT_DAYS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.HIGHER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.DAYS,
+        minimum=MIN_RETENTION_AUDIT_DAYS,
+        maximum=MAX_RETENTION_AUDIT_DAYS,
+    ),
+    ConfigDeclaration(
+        name=RETENTION_DATA_ACCESS_AUDIT_DAYS_KEY,
+        title="租户数据访问审计留存天数",
+        description="租户数据访问类审计分区留存天数（租户仅可调大，且受自然 6 个月保底约束）",
+        category=ConfigCategory.RETENTION,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_RETENTION_AUDIT_DAYS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.HIGHER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.DAYS,
+        minimum=MIN_RETENTION_AUDIT_DAYS,
+        maximum=MAX_RETENTION_AUDIT_DAYS,
+    ),
+    ConfigDeclaration(
+        name=AUDIT_EXPORT_MAX_ROWS_KEY,
+        title="审计导出单次最大行数",
+        description="同步导出带水印审计 Excel 的单次最大行数上限（租户仅可调小）",
+        category=ConfigCategory.EXPORT,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_AUDIT_EXPORT_MAX_ROWS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.ROWS,
+        minimum=MIN_AUDIT_EXPORT_MAX_ROWS,
+        maximum=MAX_AUDIT_EXPORT_MAX_ROWS,
+    ),
 ):
     CONFIG_REGISTRY.register(_default_declaration)
 
@@ -786,6 +1007,11 @@ for _cross_rule in (
         left_key=EXPORT_SYNC_MAX_ROWS_KEY,
         right_key=EXPORT_ASYNC_MAX_ROWS_KEY,
         message="同步导出行数上限不能大于异步导出硬上限",
+    ),
+    ConfigCrossRule(
+        left_key=UPLOAD_MAX_INLINE_IMAGE_MB_KEY,
+        right_key=UPLOAD_MAX_FILE_MB_KEY,
+        message="富文本内嵌图片大小上限不能大于单文件上传大小上限",
     ),
 ):
     CONFIG_REGISTRY.register_cross_rule(_cross_rule)

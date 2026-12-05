@@ -1403,7 +1403,117 @@ export function useGetEmployeeExport<TData = Awaited<ReturnType<typeof getEmploy
 
 
 
-export type downloadEmployeeExportResponse200 = {
+export type retryEmployeeExportResponse202 = {
+  data: ExportJobResponse
+  status: 202
+}
+
+export type retryEmployeeExportResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type retryEmployeeExportResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type retryEmployeeExportResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type retryEmployeeExportResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type retryEmployeeExportResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 202 | 401 | 403 | 404 | 409>
+}
+
+export type retryEmployeeExportResponseSuccess = (retryEmployeeExportResponse202) & {
+  headers: Headers;
+};
+export type retryEmployeeExportResponseError = (retryEmployeeExportResponse401 | retryEmployeeExportResponse403 | retryEmployeeExportResponse404 | retryEmployeeExportResponse409 | retryEmployeeExportResponseDefault) & {
+  headers: Headers;
+};
+
+export type retryEmployeeExportResponse = (retryEmployeeExportResponseSuccess | retryEmployeeExportResponseError)
+
+export const getRetryEmployeeExportUrl = (exportId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/users/exports/${exportId}/retry`
+}
+
+/**
+ * @summary 手动重试失败且可重试的员工异步导出任务
+ */
+export const retryEmployeeExport = async (exportId: string, options?: RequestInit): Promise<retryEmployeeExportResponse> => {
+
+  return apiFetch<retryEmployeeExportResponse>(getRetryEmployeeExportUrl(exportId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRetryEmployeeExportMutationKey = () => ['retryEmployeeExport'] as const;
+
+export const getRetryEmployeeExportMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retryEmployeeExport>>, TError,RetryEmployeeExportMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof retryEmployeeExport>>, TError,RetryEmployeeExportMutationVariables, TContext> => {
+
+const mutationKey = getRetryEmployeeExportMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof retryEmployeeExport>>, RetryEmployeeExportMutationVariables> = (props) => {
+          const {exportId} = props ?? {};
+
+          return  retryEmployeeExport(exportId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RetryEmployeeExportMutationResult = NonNullable<Awaited<ReturnType<typeof retryEmployeeExport>>>
+
+    export type RetryEmployeeExportMutationError = ErrorResponse
+    export type RetryEmployeeExportMutationVariables = {exportId: string}
+
+    /** @summary 手动重试失败且可重试的员工异步导出任务 */
+export const useRetryEmployeeExport = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retryEmployeeExport>>, TError,RetryEmployeeExportMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof retryEmployeeExport>>,
+        TError,
+        RetryEmployeeExportMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRetryEmployeeExportMutationOptions(options), queryClient);
+    }
+    export type downloadEmployeeExportResponse200 = {
   data: Blob
   status: 200
 }

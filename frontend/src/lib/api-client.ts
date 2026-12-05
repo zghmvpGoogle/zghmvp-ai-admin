@@ -375,6 +375,9 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
         if (expected === 'binary') {
           return { data: binaryBlob ?? new Blob(), status: response.status, headers: response.headers } as T
         }
+        if (expected === 'event-stream') {
+          return { data: rawText, status: response.status, headers: response.headers } as T
+        }
 
         let data: unknown
         try {

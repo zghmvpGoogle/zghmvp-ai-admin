@@ -21,15 +21,37 @@ BASE_LAYERS: tuple[str, ...] = (
 # app.tasks.dispatch 门面对外公开 API 白名单：业务模块及其他非 app.tasks 模块禁止经门面访问其余符号
 DISPATCH_FACADE_PUBLIC_API: frozenset[str] = frozenset(
     {
+        "SAFE_TECHNICAL_FAILURE_MESSAGE",
         "DispatchResult",
         "DispatchStatus",
         "OutboxEnqueueResult",
         "PlatformTaskJobState",
+        "PreparedTenantRetry",
+        "TaskCenterMeta",
+        "TaskKindDescriptor",
         "TaskPayload",
+        "TaskRecord",
+        "TaskResultActionType",
+        "TaskStatus",
+        "TaskVisibility",
+        "TaskWorkspace",
         "TenantTaskPayload",
         "defer_platform_task",
         "enqueue_tenant_task",
+        "get_my_task",
         "get_platform_task_job_state",
+        "get_task_kind_descriptor",
+        "list_my_tasks",
+        "list_platform_tasks",
+        "list_registered_task_kinds",
+        "list_tenant_tasks",
+        "manual_retry_platform_task",
+        "mark_failed",
+        "mark_running",
+        "mark_succeeded",
+        "prepare_tenant_task_retry",
+        "register_task_kind",
+        "report_progress",
     }
 )
 
@@ -70,9 +92,9 @@ DEPARTMENT_CLOSURE_ALLOWLIST: Final[Mapping[str, str]] = MappingProxyType(
 _CONTROLLED_TENANT_ORM_SYMBOLS: Final[frozenset[str]] = frozenset({"PolicyVersion", "TenantAuditEvent"})
 _CONTROLLED_TENANT_ORM_RULE: Final[_TableLiteralRule] = _TableLiteralRule(
     tokens=("tenant_audit_events", "policy_version"),
-    allowed_prefixes=("app.auth", "migrations"),
-    allowed_modules=frozenset({"app.db.tenant.audit", "app.db.tenant.rbac"}),
-    scope_label="app.auth、租户审计/策略模型定义与迁移目录",
+    allowed_prefixes=("app.auth", "app.modules.audit", "migrations"),
+    allowed_modules=frozenset({"app.db.tenant.audit", "app.db.tenant.rbac", "app.db.audit_partitioning"}),
+    scope_label="app.auth、app.modules.audit、租户审计/策略模型定义与迁移目录",
 )
 _TABLE_LITERAL_RULES: tuple[_TableLiteralRule, ...] = (
     _TableLiteralRule(
@@ -82,6 +104,24 @@ _TABLE_LITERAL_RULES: tuple[_TableLiteralRule, ...] = (
         scope_label="app.tasks、队列模型定义与迁移目录",
     ),
     _CONTROLLED_TENANT_ORM_RULE,
+    _TableLiteralRule(
+        tokens=("platform_audit_logs",),
+        allowed_prefixes=("app.modules.audit", "migrations"),
+        allowed_modules=frozenset({"app.db.platform.audit", "app.db.audit_partitioning"}),
+        scope_label="app.modules.audit、平台审计写入底座与迁移目录",
+    ),
+    _TableLiteralRule(
+        tokens=("stored_files",),
+        allowed_prefixes=("app.modules.files", "migrations"),
+        allowed_modules=frozenset({"app.db.tenant.files", "app.db.tenant.exports"}),
+        scope_label="app.modules.files、文件/导出外键模型定义与迁移目录",
+    ),
+    _TableLiteralRule(
+        tokens=("tenant_storage_usage",),
+        allowed_prefixes=("app.modules.files", "migrations"),
+        allowed_modules=frozenset({"app.db.tenant.files"}),
+        scope_label="app.modules.files、文件模型定义与迁移目录",
+    ),
     _TableLiteralRule(
         tokens=("export_snapshot_rows",),
         allowed_prefixes=("app.modules.exports", "migrations"),

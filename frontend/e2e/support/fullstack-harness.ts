@@ -1035,6 +1035,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       CONFIG_ENCRYPTION_KEY: configEncryptionKey,
       APP_ENV: 'test',
       FILE_STORAGE_ROOT: storageDir,
+      FILE_DELIVERY_MODE: 'direct',
     }
 
     const backendPort = await allocateFreePort('127.0.0.1')

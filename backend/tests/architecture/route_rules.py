@@ -225,7 +225,7 @@ def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
                             and "example" in media_obj
                             and isinstance(media_obj.get("schema"), dict)
                             and media_obj["schema"].get("type") == "string"
-                            and media_obj["schema"].get("format") == "binary"
+                            and (media_obj["schema"].get("format") == "binary" or media_type == "text/event-stream")
                         ):
                             has_example = True
                             break

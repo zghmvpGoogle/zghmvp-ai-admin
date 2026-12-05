@@ -19,6 +19,7 @@ from app.core.logging import configure_logging
 from app.core.secret_box import SecretBox
 from app.core.settings import AUTO_ENV_FILE, Settings, SettingsError, load_settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
+from app.modules.audit.service import run_retention_cli
 from app.modules.platform.service import create_platform_admin, reset_platform_admin_password_cli
 from app.tenancy.cli import register_tenants_subcommands, run_tenants_migrate_cli
 
@@ -33,6 +34,7 @@ _ALLOWED_OPTION_NAMES: Final[tuple[str, ...]] = (
     "--operator",
     "--reason",
     "--tenant",
+    "--platform",
 )
 _ALLOWED_REQUIRED_LABELS: Final[frozenset[str]] = frozenset({"命令", "子命令", *_ALLOWED_OPTION_NAMES})
 
@@ -56,8 +58,14 @@ def _translate_argparse_error(message: str) -> str:
             if f"argument {opt}:" in message:
                 return f"参数 {opt} 缺少取值"
         return "存在缺少取值的命令行参数"
+    if "one of the arguments" in message and "is required" in message:
+        return "必须指定 --platform 或 --tenant 参数之一"
+    if "not allowed with argument" in message:
+        return "--platform 与 --tenant 参数不能同时指定"
     if "invalid choice:" in message:
-        return "无效的子命令或参数值，可用子命令：create-platform-admin、reset-platform-admin-password、tenants"
+        return (
+            "无效的子命令或参数值，可用子命令：create-platform-admin、reset-platform-admin-password、tenants、retention"
+        )
     return "命令行参数格式不正确，请使用 --help 查看允许的参数"
 
 
@@ -92,6 +100,25 @@ def build_parser() -> argparse.ArgumentParser:
     reset_parser.add_argument("--reason", required=True, help="重置原因说明（必填）")
 
     register_tenants_subcommands(subparsers)
+
+    retention_parser = subparsers.add_parser(
+        "retention",
+        help="审计分区与文件留存清理运维命令",
+        description="同步执行平台审计或指定租户的审计分区与过期/孤立文件留存清理。",
+    )
+    retention_subparsers = retention_parser.add_subparsers(
+        dest="retention_command",
+        required=True,
+        metavar="子命令",
+    )
+    retention_run_parser = retention_subparsers.add_parser(
+        "run",
+        help="同步执行留存清理并记录平台审计 retention.cli_run",
+        description="同步执行平台审计留存清理（--platform）或指定租户留存清理（--tenant <编码>）。",
+    )
+    scope_group = retention_run_parser.add_mutually_exclusive_group(required=True)
+    scope_group.add_argument("--platform", action="store_true", help="清理平台审计过期分区并预建未来分区")
+    scope_group.add_argument("--tenant", metavar="编码", help="清理指定租户编码的审计分区、过期文件与孤立磁盘文件")
 
     return parser
 
@@ -154,6 +181,39 @@ async def _dispatch_command(
                     )
                 raise _CliArgumentError("无效的子命令或参数值，可用子命令：tenants migrate")
 
+            if args.command == "retention":
+                if args.retention_command != "run":
+                    raise _CliArgumentError("无效的子命令或参数值，可用子命令：retention run")
+                try:
+                    plat_res, tenant_res = await run_retention_cli(
+                        session_factory,
+                        run_platform=bool(args.platform),
+                        tenant_code=args.tenant,
+                        storage_root=settings.file_storage_root,
+                        os_user=os_user,
+                        hostname=hostname,
+                    )
+                except ValueError as exc:
+                    stderr.write(f"错误：{exc}\n")
+                    return 1
+                if plat_res is not None:
+                    stdout.write(
+                        "已完成平台审计留存清理：\n"
+                        f"  已预建分区数：{plat_res.ensured_count}\n"
+                        f"  已删除过期分区数：{len(plat_res.dropped_partitions)}\n"
+                    )
+                elif tenant_res is not None:
+                    stdout.write(
+                        f"已完成租户 {tenant_res.tenant_code} 留存清理：\n"
+                        f"  已删除操作审计分区数：{len(tenant_res.ops_dropped)}\n"
+                        f"  已删除数据访问审计分区数：{len(tenant_res.access_dropped)}\n"
+                        f"  已清理到期导出文件数：{tenant_res.expired_exports_purged}\n"
+                        f"  已清理超期暂存文件数：{tenant_res.staged_files_purged}\n"
+                        f"  已清理到期已删文件数：{tenant_res.deleted_files_purged}\n"
+                        f"  已清理孤立磁盘文件数：{tenant_res.orphan_files_deleted}\n"
+                    )
+                return 0
+
             async with session_factory() as session:
                 if args.command == "create-platform-admin":
                     created = await create_platform_admin(
@@ -206,7 +266,7 @@ async def _dispatch_command(
                     return 0
 
                 raise _CliArgumentError(
-                    "无效的子命令，可用子命令：create-platform-admin、reset-platform-admin-password、tenants"
+                    "无效的子命令，可用子命令：create-platform-admin、reset-platform-admin-password、tenants、retention"
                 )
     finally:
         await engine.dispose()

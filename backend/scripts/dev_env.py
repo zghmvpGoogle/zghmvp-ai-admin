@@ -927,6 +927,17 @@ def _grant_platform_role_privileges(
         )
         with target_admin_conn.cursor() as cur:
             cur.execute(sql.SQL("GRANT USAGE, CREATE ON SCHEMA public TO {}").format(sql.Identifier(platform_role)))
+            cur.execute(
+                """
+                DO $$
+                BEGIN
+                    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zghmvp_audit_owner') THEN
+                        GRANT USAGE, CREATE ON SCHEMA public TO zghmvp_audit_owner;
+                    END IF;
+                END
+                $$;
+                """
+            )
 
 
 def ensure_platform_database(
@@ -2666,8 +2677,9 @@ def ensure_worktree_storage_dir(
             continue
         parsed = _parse_env_file(resolved_env)
         missing_storage = not parsed.get("FILE_STORAGE_ROOT", "").strip()
+        missing_delivery_mode = not parsed.get("FILE_DELIVERY_MODE", "").strip()
         missing_enc_key = not parsed.get("CONFIG_ENCRYPTION_KEY", "").strip()
-        if not missing_storage and not missing_enc_key:
+        if not missing_storage and not missing_delivery_mode and not missing_enc_key:
             continue
         raw = resolved_env.read_text(encoding="utf-8")
         lines = raw.splitlines()
@@ -2681,6 +2693,16 @@ def ensure_worktree_storage_dir(
                     break
             if not updated:
                 lines.append(f"FILE_STORAGE_ROOT={storage_dir}")
+        if missing_delivery_mode:
+            updated_mode = False
+            for idx, line in enumerate(lines):
+                stripped = line.strip()
+                if stripped.startswith(("FILE_DELIVERY_MODE=", "export FILE_DELIVERY_MODE=")):
+                    lines[idx] = "FILE_DELIVERY_MODE=direct"
+                    updated_mode = True
+                    break
+            if not updated_mode:
+                lines.append("FILE_DELIVERY_MODE=direct")
         if missing_enc_key:
             generated_key = generate_encryption_key()
             updated_key = False

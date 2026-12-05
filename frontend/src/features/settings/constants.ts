@@ -15,6 +15,7 @@ export const CONFIG_UNIT_LABELS: Readonly<Record<ConfigUnit, string>> = {
   [ConfigUnit.times]: '次',
   [ConfigUnit.chars]: '字符',
   [ConfigUnit.entries]: '条',
+  [ConfigUnit.mb]: 'MB',
 }
 
 export const CONFIG_EFFECT_META: Readonly<

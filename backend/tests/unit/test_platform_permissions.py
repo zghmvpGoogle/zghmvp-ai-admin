@@ -6,11 +6,14 @@ from uuid import uuid4
 import pytest
 
 from app.auth.permissions import (
+    AUDIT_LOG_EXPORT,
+    AUDIT_LOG_READ,
     DICTIONARY_ITEM_UPDATE,
     DICTIONARY_TYPE_CREATE,
     DICTIONARY_TYPE_DELETE,
     DICTIONARY_TYPE_READ,
     DICTIONARY_TYPE_UPDATE,
+    FILE_ITEM_READ,
     MENU_CATALOG,
     ORG_DEPARTMENT_CREATE,
     ORG_DEPARTMENT_DELETE,
@@ -21,6 +24,8 @@ from app.auth.permissions import (
     PLATFORM_ADMIN_READ,
     PLATFORM_ADMIN_RESET_PASSWORD,
     PLATFORM_ADMIN_UPDATE_STATUS,
+    PLATFORM_AUDIT_EXPORT,
+    PLATFORM_AUDIT_READ,
     PLATFORM_PERMISSION_CODES,
     PLATFORM_PLAN_CREATE,
     PLATFORM_PLAN_READ,
@@ -28,6 +33,7 @@ from app.auth.permissions import (
     PLATFORM_PLAN_UPDATE_STATUS,
     PLATFORM_SETTING_READ,
     PLATFORM_SETTING_UPDATE,
+    PLATFORM_TASK_READ,
     PLATFORM_TENANT_ABANDON,
     PLATFORM_TENANT_CREATE,
     PLATFORM_TENANT_READ,
@@ -42,6 +48,7 @@ from app.auth.permissions import (
     ROLE_ROLE_UPDATE,
     SETTING_CONFIG_READ,
     SETTING_CONFIG_UPDATE,
+    TASK_ITEM_READ,
     USER_EMPLOYEE_CREATE,
     USER_EMPLOYEE_EDIT,
     USER_EMPLOYEE_EXPORT,
@@ -124,11 +131,17 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         "platform:setting:read",
         "platform:setting:update",
     }
-    expected_codes = admin_codes | plan_codes | tenant_codes | setting_codes
+    task_codes = {PLATFORM_TASK_READ}
+    assert task_codes == {"platform:task:read"}
+    audit_codes = {PLATFORM_AUDIT_READ, PLATFORM_AUDIT_EXPORT}
+    assert audit_codes == {"platform:audit:read", "platform:audit:export"}
+    expected_codes = admin_codes | plan_codes | tenant_codes | setting_codes | task_codes | audit_codes
     assert expected_codes == PLATFORM_PERMISSION_CODES
     assert list_permission_codes(scope=PermissionScope.PLATFORM) == tuple(sorted(PLATFORM_PERMISSION_CODES))
 
     expected_tenant_scope_codes = {
+        AUDIT_LOG_READ,
+        AUDIT_LOG_EXPORT,
         ORG_DEPARTMENT_READ,
         ORG_DEPARTMENT_CREATE,
         ORG_DEPARTMENT_UPDATE,
@@ -148,10 +161,14 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         DICTIONARY_TYPE_UPDATE,
         DICTIONARY_TYPE_DELETE,
         DICTIONARY_ITEM_UPDATE,
+        FILE_ITEM_READ,
         SETTING_CONFIG_READ,
         SETTING_CONFIG_UPDATE,
+        TASK_ITEM_READ,
     }
     assert expected_tenant_scope_codes == {
+        "audit:log:read",
+        "audit:log:export",
         "org:department:read",
         "org:department:create",
         "org:department:update",
@@ -171,8 +188,10 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         "dictionary:type:update",
         "dictionary:type:delete",
         "dictionary:item:update",
+        "file:item:read",
         "setting:config:read",
         "setting:config:update",
+        "task:item:read",
     }
     assert list_permission_codes(scope=PermissionScope.TENANT) == tuple(sorted(expected_tenant_scope_codes))
 
@@ -233,13 +252,14 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         for item in MENU_CATALOG
     )
 
-    # 平台会话 + 持有全部平台权限码 -> 返回 4 项平台菜单
+    # 平台会话 + 持有全部平台权限码 -> 返回 5 项平台菜单
     visible = filter_menus_for_session(SessionType.PLATFORM, PLATFORM_PERMISSION_CODES)
     assert [(m.key, m.title, m.path) for m in visible] == [
         ("platform.admins", "平台管理员", "/platform/admins"),
         ("platform.plans", "功能套餐", "/platform/plans"),
         ("platform.tenants", "租户管理", "/platform/tenants"),
         ("platform.settings", "系统参数", "/platform/settings"),
+        ("platform.audit", "审计日志", "/platform/audit"),
     ]
 
     # 平台会话仅持有 platform:plan:read -> 仅返回“功能套餐”
@@ -272,6 +292,8 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         ("tenant.roles", "角色权限", "/system/roles"),
         ("tenant.dictionaries", "数据字典", "/system/dictionaries"),
         ("tenant.settings", "系统参数", "/system/settings"),
+        ("tenant.files", "文件管理", "/system/files"),
+        ("tenant.audit", "审计日志", "/system/audit"),
     ]
     assert [(m.key, m.title, m.path) for m in filter_menus_for_session(SessionType.TENANT, {USER_EMPLOYEE_READ})] == [
         ("tenant.users.employees", "用户管理", "/system/users"),
@@ -298,6 +320,14 @@ def test_list_grouped_permission_options_filters_tenant_scope_and_sorts_determin
     # S4 登记 21 项租户类权限码，按 dictionaries / org / roles / settings / users 稳定分组返回
     assert list_grouped_permission_options(scope=PermissionScope.TENANT) == (
         PermissionOptionGroup(
+            module="audit",
+            module_title="审计日志",
+            permissions=(
+                PermissionOptionItem(code="audit:log:export", title="导出租户审计日志"),
+                PermissionOptionItem(code="audit:log:read", title="查看租户审计日志"),
+            ),
+        ),
+        PermissionOptionGroup(
             module="dictionaries",
             module_title="数据字典",
             permissions=(
@@ -307,6 +337,11 @@ def test_list_grouped_permission_options_filters_tenant_scope_and_sorts_determin
                 PermissionOptionItem(code="dictionary:type:read", title="查看数据字典"),
                 PermissionOptionItem(code="dictionary:type:update", title="编辑 / 停用启用字典类型"),
             ),
+        ),
+        PermissionOptionGroup(
+            module="files",
+            module_title="文件管理",
+            permissions=(PermissionOptionItem(code="file:item:read", title="查看文件与存储用量"),),
         ),
         PermissionOptionGroup(
             module="org",
@@ -336,6 +371,11 @@ def test_list_grouped_permission_options_filters_tenant_scope_and_sorts_determin
                 PermissionOptionItem(code="setting:config:read", title="查看租户系统参数"),
                 PermissionOptionItem(code="setting:config:update", title="修改租户系统参数"),
             ),
+        ),
+        PermissionOptionGroup(
+            module="tasks",
+            module_title="任务中心",
+            permissions=(PermissionOptionItem(code="task:item:read", title="查看租户全部任务"),),
         ),
         PermissionOptionGroup(
             module="users",

@@ -1,0 +1,897 @@
+"""文件管理核心服务：暂存上传校验、系统生成落盘、绑定/释放/物理清理、配额并发扣减与校准、统一下载出口。
+
+不注册为 AI 工具：文件上传、下载与存储用量查询涉及批量字节流与文件权限边界，不向 AI 智能体开放。
+"""
+
+import contextlib
+import hashlib
+import hmac
+import logging
+from collections.abc import AsyncIterable, Iterable, Iterator, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import BinaryIO, Final, Literal
+from uuid import UUID, uuid4
+
+from fastapi.responses import Response, StreamingResponse
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.authorization import TenantContext
+from app.auth.guard import UtcClock, read_clock, utc_now
+from app.core.config_registry import (
+    PAGE_SIZE_MAX_KEY,
+    RETENTION_DELETED_ATTACHMENT_DAYS_KEY,
+    UPLOAD_ALLOWED_EXTENSIONS_KEY,
+    UPLOAD_MAX_FILE_MB_KEY,
+    UPLOAD_MAX_INLINE_IMAGE_MB_KEY,
+    parse_upload_extensions,
+)
+from app.core.config_store import get_config_value, get_tenant_config_value
+from app.core.errors import AppError, ErrorCode
+from app.core.settings import FileDeliveryMode
+from app.db.platform.plans import Plan
+from app.db.platform.tenants import Tenant
+from app.db.tenant.employees import Employee
+from app.db.tenant.files import FileCategory, FileStatus, StoredFile, TenantStorageUsage
+from app.modules.files.schemas import (
+    FileBoundObjectSummary,
+    FileListSort,
+    FileOwnerSummary,
+    ListTenantFilesQuery,
+    StorageCategoryUsageItem,
+    TenantFileListItem,
+    TenantFileListResponse,
+    TenantStorageUsageResponse,
+)
+from app.modules.files.storage import (
+    STREAM_CHUNK_SIZE,
+    FileTooLargeError,
+    StorageNamespace,
+    build_content_disposition,
+    build_storage_key,
+    build_x_accel_redirect_path,
+    commit_tmp_file,
+    find_orphan_paths,
+    open_file_nofollow,
+    resolve_storage_path,
+    sanitize_filename,
+    sniff_file_content,
+    write_async_chunks_to_tmp,
+    write_bytes_to_tmp,
+)
+
+logger = logging.getLogger(__name__)
+
+type UploadPurpose = Literal["general", "inline_image"]
+
+_BYTES_PER_MB: Final[int] = 1024 * 1024
+_BYTES_PER_GB: Final[int] = 1024 * 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class StorageCalibrationResult:
+    """存储用量校准结果。"""
+
+    previous_used_bytes: int
+    previous_file_count: int
+    actual_used_bytes: int
+    actual_file_count: int
+    calibrated_at: datetime
+
+    @property
+    def drifted(self) -> bool:
+        return self.previous_used_bytes != self.actual_used_bytes or self.previous_file_count != self.actual_file_count
+
+
+def _validation_error(field: str, code: str, message: str) -> AppError:
+    return AppError(
+        ErrorCode.VALIDATION_FAILED,
+        message,
+        detail={"fields": [{"loc": ["body", field], "code": code, "message": message}]},
+    )
+
+
+def _get_tenant_upload_extensions(tenant_id: UUID) -> frozenset[str]:
+    raw = get_tenant_config_value(UPLOAD_ALLOWED_EXTENSIONS_KEY, tenant_id)
+    if not isinstance(raw, str) or not raw.strip():
+        raise RuntimeError(f"配置项 {UPLOAD_ALLOWED_EXTENSIONS_KEY} 无效")
+    return frozenset(tok for tok in parse_upload_extensions(raw) if tok)
+
+
+def _get_tenant_upload_max_bytes(tenant_id: UUID, *, purpose: UploadPurpose) -> int:
+    key = UPLOAD_MAX_INLINE_IMAGE_MB_KEY if purpose == "inline_image" else UPLOAD_MAX_FILE_MB_KEY
+    raw = get_tenant_config_value(key, tenant_id)
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        raise RuntimeError(f"配置项 {key} 必须为正整数")
+    return raw * _BYTES_PER_MB
+
+
+def _get_tenant_deleted_attachment_days(tenant_id: UUID) -> int:
+    raw = get_tenant_config_value(RETENTION_DELETED_ATTACHMENT_DAYS_KEY, tenant_id)
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        raise RuntimeError(f"配置项 {RETENTION_DELETED_ATTACHMENT_DAYS_KEY} 必须为正整数")
+    return raw
+
+
+def _get_page_size_max() -> int:
+    raw = get_config_value(PAGE_SIZE_MAX_KEY)
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        return 100
+    return raw
+
+
+async def _read_tenant_storage_quota_bytes(platform_session: AsyncSession, tenant_id: UUID) -> int:
+    """从平台库实时读取租户当前套餐存储配额（字节）；必须在获取租户库行锁前执行以维持 P -> T 顺序。"""
+    quota_gb = (
+        await platform_session.execute(
+            select(Plan.storage_quota_gb).join(Tenant, Tenant.plan_id == Plan.id).where(Tenant.id == tenant_id)
+        )
+    ).scalar_one_or_none()
+    if quota_gb is None:
+        raise RuntimeError(f"无法读取租户 {tenant_id} 的套餐存储配额")
+    return int(quota_gb) * _BYTES_PER_GB
+
+
+async def _lock_and_reserve_quota(
+    tenant_session: AsyncSession,
+    *,
+    quota_bytes: int,
+    required_bytes: int,
+    now: datetime,
+) -> TenantStorageUsage:
+    """在租户库事务内行锁 tenant_storage_usage 单行并原子校验、扣减配额。"""
+    usage = (
+        await tenant_session.execute(
+            select(TenantStorageUsage)
+            .where(TenantStorageUsage.id == 1)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if usage is None:
+        raise RuntimeError("租户库缺少 tenant_storage_usage 初始用量行")
+    if usage.used_bytes + required_bytes > quota_bytes:
+        raise AppError(
+            ErrorCode.PLAN_LIMIT_EXCEEDED,
+            "本租户存储空间已达到套餐上限，请清理历史文件或联系平台管理员升级套餐",
+            detail={
+                "quota": "storage",
+                "used_bytes": int(usage.used_bytes),
+                "limit_bytes": int(quota_bytes),
+                "required_bytes": int(required_bytes),
+            },
+        )
+    usage.used_bytes = int(usage.used_bytes) + required_bytes
+    usage.file_count = int(usage.file_count) + 1
+    usage.updated_at = now
+    await tenant_session.flush()
+    return usage
+
+
+# 不注册为 AI 工具：文件上传属于用户直接上传与配额控制流程。
+async def stage_upload(
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    owner_account_id: UUID,
+    owner_employee_id: UUID | None,
+    purpose: UploadPurpose,
+    filename: str,
+    declared_content_type: str | None,
+    chunks: Iterable[bytes] | AsyncIterable[bytes],
+    storage_root: Path,
+    clock: UtcClock = utc_now,
+) -> tuple[StoredFile, Path]:
+    """暂存上传文件：文件名净化 -> 扩展名白名单 -> 流式写临时文件与大小上限 -> 内容嗅探 -> 配额扣减 -> 原子落盘。
+
+    注意：绝不自行提交事务；调用方若后续回滚应删除返回的物理路径。
+    """
+    _ = declared_content_type  # 以服务端内容嗅探结果为准，不信任客户端声明 Content-Type
+    now = read_clock(clock)
+    clean_name, ext = sanitize_filename(filename)
+
+    allowed_exts = _get_tenant_upload_extensions(tenant_id)
+    if ext not in allowed_exts:
+        raise _validation_error("file", "file_type_not_allowed", f"不允许上传 .{ext} 类型的文件")
+
+    max_bytes = _get_tenant_upload_max_bytes(tenant_id, purpose=purpose)
+    namespace = StorageNamespace.tenant(tenant_id)
+
+    # 先按 P -> T 顺序读取实时配额上限，避免持租户锁后再查平台库
+    quota_bytes = await _read_tenant_storage_quota_bytes(platform_session, tenant_id)
+
+    tmp_path: Path | None = None
+    final_path: Path | None = None
+    try:
+        try:
+            if isinstance(chunks, AsyncIterable):
+                tmp_path, size_bytes, sha256 = await write_async_chunks_to_tmp(
+                    storage_root,
+                    namespace,
+                    chunks,
+                    max_bytes=max_bytes,
+                )
+            else:
+                tmp_path, size_bytes, sha256 = write_bytes_to_tmp(
+                    storage_root,
+                    namespace,
+                    chunks,
+                    max_bytes=max_bytes,
+                )
+        except FileTooLargeError:
+            max_mb = max_bytes // _BYTES_PER_MB
+            raise _validation_error("file", "file_too_large", f"文件大小超过上限（最大 {max_mb} MB）") from None
+
+        sniffed_mime = sniff_file_content(tmp_path, ext)
+
+        await _lock_and_reserve_quota(
+            tenant_session,
+            quota_bytes=quota_bytes,
+            required_bytes=size_bytes,
+            now=now,
+        )
+
+        file_id = uuid4()
+        storage_key = build_storage_key(
+            namespace,
+            category=FileCategory.STAGED_UPLOAD,
+            file_id=file_id,
+            created_at=now,
+        )
+        final_path = commit_tmp_file(storage_root, namespace, tmp_path, storage_key, file_id=file_id)
+        tmp_path = None
+
+        record = StoredFile(
+            id=file_id,
+            category=FileCategory.STAGED_UPLOAD.value,
+            status=FileStatus.STAGED.value,
+            owner_account_id=owner_account_id,
+            owner_employee_id=owner_employee_id,
+            bound_object_type=None,
+            bound_object_id=None,
+            original_name=clean_name,
+            extension=ext,
+            mime_type=sniffed_mime,
+            size_bytes=size_bytes,
+            sha256=sha256,
+            storage_key=storage_key,
+            created_at=now,
+        )
+        tenant_session.add(record)
+        await tenant_session.flush()
+        return record, final_path
+    except BaseException:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+        if final_path is not None:
+            with contextlib.suppress(OSError):
+                final_path.unlink()
+        raise
+
+
+# 不注册为 AI 工具：系统生成文件落盘仅供后端业务模块（如导出服务）内部调用。
+async def store_generated(
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    category: FileCategory,
+    owner_account_id: UUID,
+    owner_employee_id: UUID | None,
+    filename: str,
+    mime_type: str,
+    data: bytes | Iterable[bytes],
+    storage_root: Path,
+    bound_object_type: str | None = None,
+    bound_object_id: str | None = None,
+    purge_after: datetime | None = None,
+    now: datetime | None = None,
+) -> tuple[StoredFile, Path]:
+    """系统生成文件落盘（不受上传扩展名白名单与单文件上限限制，仍受租户存储配额约束并记录 SHA-256）。"""
+    effective_now = utc_now() if now is None else now
+    clean_name, ext = sanitize_filename(filename)
+    if (bound_object_type is None) != (bound_object_id is None):
+        raise ValueError("bound_object_type 与 bound_object_id 必须同时提供或同时为空")
+
+    namespace = StorageNamespace.tenant(tenant_id)
+    quota_bytes = await _read_tenant_storage_quota_bytes(platform_session, tenant_id)
+    chunks: Iterable[bytes] = (data,) if isinstance(data, bytes) else data
+
+    tmp_path: Path | None = None
+    final_path: Path | None = None
+    try:
+        tmp_path, size_bytes, sha256 = write_bytes_to_tmp(storage_root, namespace, chunks, max_bytes=None)
+        await _lock_and_reserve_quota(
+            tenant_session,
+            quota_bytes=quota_bytes,
+            required_bytes=size_bytes,
+            now=effective_now,
+        )
+
+        file_id = uuid4()
+        storage_key = build_storage_key(
+            namespace,
+            category=category,
+            file_id=file_id,
+            created_at=effective_now,
+        )
+        final_path = commit_tmp_file(storage_root, namespace, tmp_path, storage_key, file_id=file_id)
+        tmp_path = None
+
+        is_bound = bound_object_type is not None and bound_object_id is not None
+        record = StoredFile(
+            id=file_id,
+            category=category.value,
+            status=FileStatus.BOUND.value if is_bound else FileStatus.STAGED.value,
+            owner_account_id=owner_account_id,
+            owner_employee_id=owner_employee_id,
+            bound_object_type=bound_object_type,
+            bound_object_id=bound_object_id,
+            original_name=clean_name,
+            extension=ext,
+            mime_type=mime_type,
+            size_bytes=size_bytes,
+            sha256=sha256,
+            storage_key=storage_key,
+            created_at=effective_now,
+            bound_at=effective_now if is_bound else None,
+            purge_after=purge_after,
+        )
+        tenant_session.add(record)
+        await tenant_session.flush()
+        return record, final_path
+    except BaseException:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+        if final_path is not None:
+            with contextlib.suppress(OSError):
+                final_path.unlink()
+        raise
+
+
+# 不注册为 AI 工具：文件生命周期绑定由业务写入服务在同事务内调用。
+async def bind_files(
+    tenant_session: AsyncSession,
+    *,
+    file_ids: Sequence[UUID],
+    owner_account_id: UUID,
+    object_type: str,
+    object_id: str,
+    target_category: FileCategory | None = None,
+    now: datetime | None = None,
+) -> list[StoredFile]:
+    """将调用方本人上传的暂存文件（staged）绑定至指定业务对象（staged -> bound）。"""
+    if not file_ids:
+        return []
+    effective_now = utc_now() if now is None else now
+    clean_obj_type = object_type.strip()
+    clean_obj_id = object_id.strip()
+    if not clean_obj_type or not clean_obj_id:
+        raise ValueError("绑定对象类型与编号不能为空")
+
+    unique_ids = list(dict.fromkeys(file_ids))
+    rows = list(
+        (
+            await tenant_session.execute(
+                select(StoredFile)
+                .where(StoredFile.id.in_(unique_ids))
+                .order_by(StoredFile.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    rows_by_id = {row.id: row for row in rows}
+    bound: list[StoredFile] = []
+    for fid in unique_ids:
+        row = rows_by_id.get(fid)
+        if row is None or row.owner_account_id != owner_account_id or row.status != FileStatus.STAGED.value:
+            raise AppError(ErrorCode.NOT_FOUND, "指定的暂存文件不存在或不可绑定")
+        row.status = FileStatus.BOUND.value
+        row.bound_object_type = clean_obj_type
+        row.bound_object_id = clean_obj_id
+        row.bound_at = effective_now
+        row.purge_after = None
+        if target_category is not None and row.category == FileCategory.STAGED_UPLOAD.value:
+            # 保持 storage_key 与 category 约束一致，暂存文件保留原 category 或由新路径迁移时变更
+            _ = target_category
+        bound.append(row)
+    await tenant_session.flush()
+    return bound
+
+
+# 不注册为 AI 工具：业务对象删除时释放关联附件由业务服务内部调用。
+async def release_bound_files(
+    tenant_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    object_type: str,
+    object_id: str,
+    now: datetime | None = None,
+) -> int:
+    """对象删除时将已绑定附件标记为 deleted 并设置计划清理时间（bound -> deleted）。"""
+    effective_now = utc_now() if now is None else now
+    retention_days = _get_tenant_deleted_attachment_days(tenant_id)
+    purge_after = effective_now + timedelta(days=retention_days)
+
+    rows = list(
+        (
+            await tenant_session.execute(
+                select(StoredFile)
+                .where(
+                    StoredFile.bound_object_type == object_type,
+                    StoredFile.bound_object_id == object_id,
+                    StoredFile.status == FileStatus.BOUND.value,
+                )
+                .order_by(StoredFile.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for row in rows:
+        row.status = FileStatus.DELETED.value
+        row.bound_object_type = None
+        row.bound_object_id = None
+        row.deleted_at = effective_now
+        row.purge_after = purge_after
+    if rows:
+        await tenant_session.flush()
+    return len(rows)
+
+
+# 不注册为 AI 工具：物理清理文件并回减用量仅供留存清理服务调用。
+async def purge_file(
+    tenant_session: AsyncSession,
+    *,
+    file_record: StoredFile,
+    tenant_id: UUID,
+    storage_root: Path,
+    now: datetime | None = None,
+) -> bool:
+    """物理删除单个文件、标记状态为 purged 并在同事务内回减存储用量（幂等）。"""
+    if file_record.status == FileStatus.PURGED.value:
+        return False
+    effective_now = utc_now() if now is None else now
+    usage = (
+        await tenant_session.execute(
+            select(TenantStorageUsage)
+            .where(TenantStorageUsage.id == 1)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if usage is None:
+        raise RuntimeError("租户库缺少 tenant_storage_usage 初始用量行")
+
+    namespace = StorageNamespace.tenant(tenant_id)
+    try:
+        full_path = resolve_storage_path(storage_root, namespace, file_record.storage_key, file_id=file_record.id)
+        with contextlib.suppress(FileNotFoundError):
+            full_path.unlink()
+    except AppError:
+        logger.warning("清理文件时存储路径校验异常，继续标记为已清理", extra={"file_id": str(file_record.id)})
+
+    file_record.status = FileStatus.PURGED.value
+    file_record.bound_object_type = None
+    file_record.bound_object_id = None
+    file_record.purged_at = effective_now
+    usage.used_bytes = max(0, int(usage.used_bytes) - int(file_record.size_bytes))
+    usage.file_count = max(0, int(usage.file_count) - 1)
+    usage.updated_at = effective_now
+    await tenant_session.flush()
+    return True
+
+
+# 不注册为 AI 工具：用量校准任务仅供留存清理与恢复对账服务调用。
+async def recalculate_usage(
+    tenant_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    now: datetime | None = None,
+) -> StorageCalibrationResult:
+    """按 stored_files 中所有非 purged 行重算租户存储用量并纠正漂移（偏差写结构化日志）。"""
+    effective_now = utc_now() if now is None else now
+    usage = (
+        await tenant_session.execute(
+            select(TenantStorageUsage)
+            .where(TenantStorageUsage.id == 1)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if usage is None:
+        raise RuntimeError("租户库缺少 tenant_storage_usage 初始用量行")
+
+    agg = (
+        await tenant_session.execute(
+            select(
+                func.coalesce(func.sum(StoredFile.size_bytes), 0),
+                func.count(StoredFile.id),
+            ).where(StoredFile.status != FileStatus.PURGED.value)
+        )
+    ).one()
+    actual_bytes = int(agg[0])
+    actual_count = int(agg[1])
+
+    prev_bytes = int(usage.used_bytes)
+    prev_count = int(usage.file_count)
+    if prev_bytes != actual_bytes or prev_count != actual_count:
+        logger.warning(
+            "检测到租户存储用量漂移，已按实际文件记录校准",
+            extra={
+                "tenant_id": str(tenant_id),
+                "previous_used_bytes": prev_bytes,
+                "actual_used_bytes": actual_bytes,
+                "previous_file_count": prev_count,
+                "actual_file_count": actual_count,
+            },
+        )
+
+    usage.used_bytes = actual_bytes
+    usage.file_count = actual_count
+    usage.updated_at = effective_now
+    usage.calibrated_at = effective_now
+    await tenant_session.flush()
+    return StorageCalibrationResult(
+        previous_used_bytes=prev_bytes,
+        previous_file_count=prev_count,
+        actual_used_bytes=actual_bytes,
+        actual_file_count=actual_count,
+        calibrated_at=effective_now,
+    )
+
+
+# 不注册为 AI 工具：孤立文件扫描仅供留存清理与运维对账服务调用。
+async def find_orphan_disk_files(
+    tenant_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    storage_root: Path,
+    min_age_seconds: float = 86_400.0,
+    now: datetime | None = None,
+) -> list[Path]:
+    """查询租户命名空间磁盘上无有效数据库记录且超过 min_age_seconds 的孤立文件。"""
+    effective_now = utc_now() if now is None else now
+    known_keys = set(
+        (
+            await tenant_session.execute(
+                select(StoredFile.storage_key).where(StoredFile.status != FileStatus.PURGED.value)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return find_orphan_paths(
+        storage_root,
+        StorageNamespace.tenant(tenant_id),
+        known_keys,
+        min_age_seconds=min_age_seconds,
+        now_ts=effective_now.timestamp(),
+    )
+
+
+# 不注册为 AI 工具：查询到期/超期文件列表仅供留存清理服务调用。
+async def list_files_for_retention(
+    tenant_session: AsyncSession,
+    *,
+    now: datetime,
+    staged_cutoff: datetime,
+) -> tuple[list[StoredFile], list[StoredFile], list[StoredFile]]:
+    """一次性查出待物理清理的三类文件：(到期导出文件, 超期暂存文件, 到期已删附件)。"""
+    expired_exports = list(
+        (
+            await tenant_session.execute(
+                select(StoredFile)
+                .where(
+                    StoredFile.category == FileCategory.EXPORT.value,
+                    StoredFile.status != FileStatus.PURGED.value,
+                    StoredFile.purge_after.is_not(None),
+                    StoredFile.purge_after <= now,
+                )
+                .order_by(StoredFile.id.asc())
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    expired_staged = list(
+        (
+            await tenant_session.execute(
+                select(StoredFile)
+                .where(
+                    StoredFile.status == FileStatus.STAGED.value,
+                    StoredFile.created_at <= staged_cutoff,
+                )
+                .order_by(StoredFile.id.asc())
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    expired_deleted = list(
+        (
+            await tenant_session.execute(
+                select(StoredFile)
+                .where(
+                    StoredFile.status == FileStatus.DELETED.value,
+                    StoredFile.purge_after.is_not(None),
+                    StoredFile.purge_after <= now,
+                )
+                .order_by(StoredFile.id.asc())
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return expired_exports, expired_staged, expired_deleted
+
+
+# 不注册为 AI 工具：按文件编号获取租户文件记录仅供后端业务模块（如导出下载）内部调用。
+async def get_stored_file_by_id(tenant_session: AsyncSession, file_id: UUID) -> StoredFile | None:
+    return (await tenant_session.execute(select(StoredFile).where(StoredFile.id == file_id))).scalar_one_or_none()
+
+
+def _iter_file_chunks(fp: BinaryIO) -> Iterator[bytes]:
+    try:
+        while True:
+            chunk = fp.read(STREAM_CHUNK_SIZE)
+            if not chunk:
+                break
+            yield chunk
+    finally:
+        fp.close()
+
+
+# 不注册为 AI 工具：统一下载出口仅供已通过业务鉴权的路由服务调用。
+def deliver(
+    stored_file: StoredFile,
+    *,
+    tenant_id: UUID,
+    storage_root: Path,
+    delivery_mode: FileDeliveryMode,
+    download_name: str | None = None,
+    ascii_fallback_name: str = "download",
+    verify_integrity: bool = True,
+) -> Response:
+    """统一下载出口：核对状态、符号链接与 SHA-256，按 FILE_DELIVERY_MODE 输出 X-Accel-Redirect 或直出流。"""
+    if stored_file.status == FileStatus.PURGED.value:
+        logger.error("尝试下载已物理清理的文件", extra={"file_id": str(stored_file.id)})
+        raise AppError(ErrorCode.INTERNAL_ERROR, "文件已清理或不可用")
+
+    namespace = StorageNamespace.tenant(tenant_id)
+    fp = open_file_nofollow(storage_root, namespace, stored_file.storage_key, file_id=stored_file.id)
+    try:
+        if verify_integrity:
+            hasher = hashlib.sha256()
+            while True:
+                chunk = fp.read(STREAM_CHUNK_SIZE)
+                if not chunk:
+                    break
+                hasher.update(chunk)
+            actual_sha256 = hasher.hexdigest()
+            if not hmac.compare_digest(actual_sha256, stored_file.sha256):
+                logger.error(
+                    "文件 SHA-256 完整性校验不匹配",
+                    extra={"file_id": str(stored_file.id), "tenant_id": str(tenant_id)},
+                )
+                raise AppError(ErrorCode.INTERNAL_ERROR, "文件完整性校验失败，请重新生成或上传")
+            fp.seek(0)
+
+        effective_name = download_name or stored_file.original_name
+        headers: dict[str, str] = {
+            "Content-Disposition": build_content_disposition(
+                effective_name,
+                ascii_fallback_name=ascii_fallback_name,
+            ),
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+        }
+
+        if delivery_mode is FileDeliveryMode.X_ACCEL:
+            fp.close()
+            headers["X-Accel-Redirect"] = build_x_accel_redirect_path(stored_file.storage_key)
+            return Response(
+                content=b"",
+                status_code=200,
+                media_type=stored_file.mime_type,
+                headers=headers,
+            )
+
+        stream_fp = fp
+        return StreamingResponse(
+            _iter_file_chunks(stream_fp),
+            media_type=stored_file.mime_type,
+            headers=headers,
+        )
+    except BaseException:
+        with contextlib.suppress(OSError):
+            fp.close()
+        raise
+
+
+# 不注册为 AI 工具：租户存储用量管理接口仅供文件管理页面使用。
+async def get_tenant_storage_usage(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+) -> TenantStorageUsageResponse:
+    """查询本租户存储空间用量、套餐配额与按类别分布。"""
+    quota_bytes = await _read_tenant_storage_quota_bytes(platform_session, ctx.tenant_id)
+    usage = (
+        await tenant_session.execute(select(TenantStorageUsage).where(TenantStorageUsage.id == 1))
+    ).scalar_one_or_none()
+    used_bytes = int(usage.used_bytes) if usage is not None else 0
+    file_count = int(usage.file_count) if usage is not None else 0
+    calibrated_at = usage.calibrated_at if usage is not None else None
+
+    cat_rows = (
+        await tenant_session.execute(
+            select(
+                StoredFile.category,
+                func.coalesce(func.sum(StoredFile.size_bytes), 0),
+                func.count(StoredFile.id),
+            )
+            .where(StoredFile.status != FileStatus.PURGED.value)
+            .group_by(StoredFile.category)
+        )
+    ).all()
+    by_cat_map = {str(r[0]): (int(r[1]), int(r[2])) for r in cat_rows}
+    by_category = [
+        StorageCategoryUsageItem(
+            category=cat,
+            bytes=by_cat_map.get(cat.value, (0, 0))[0],
+            count=by_cat_map.get(cat.value, (0, 0))[1],
+        )
+        for cat in FileCategory
+        if cat.value in by_cat_map
+    ]
+    return TenantStorageUsageResponse(
+        used_bytes=used_bytes,
+        quota_bytes=quota_bytes,
+        file_count=file_count,
+        by_category=by_category,
+        calibrated_at=calibrated_at,
+    )
+
+
+# 不注册为 AI 工具：租户文件清单只读元数据查询仅供文件管理页面使用。
+async def list_tenant_files(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    query: ListTenantFilesQuery,
+) -> TenantFileListResponse:
+    """分页查询本租户文件元数据清单（不含下载入口、不返回存储键与 SHA-256）。"""
+    _ = ctx
+    if query.created_from is not None and query.created_to is not None and query.created_from > query.created_to:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "创建起始时间不能晚于截止时间",
+            detail={
+                "fields": [
+                    {
+                        "loc": ["query", "created_from"],
+                        "code": "invalid_time_range",
+                        "message": "创建起始时间不能晚于截止时间",
+                    }
+                ]
+            },
+        )
+
+    effective_page_size = min(query.page_size, _get_page_size_max())
+
+    conditions = []
+    if query.category is not None:
+        conditions.append(StoredFile.category == query.category.value)
+    if query.status is not None:
+        conditions.append(StoredFile.status == query.status.value)
+    if query.owner_employee_id is not None:
+        conditions.append(StoredFile.owner_employee_id == query.owner_employee_id)
+    if query.keyword and query.keyword.strip():
+        escaped = query.keyword.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        conditions.append(StoredFile.original_name.ilike(f"%{escaped}%", escape="\\"))
+    if query.created_from is not None:
+        conditions.append(StoredFile.created_at >= query.created_from)
+    if query.created_to is not None:
+        conditions.append(StoredFile.created_at <= query.created_to)
+
+    total = int((await tenant_session.execute(select(func.count(StoredFile.id)).where(*conditions))).scalar_one())
+
+    if query.sort is FileListSort.CREATED_AT_ASC:
+        order_clauses = (StoredFile.created_at.asc(), StoredFile.id.asc())
+    elif query.sort is FileListSort.SIZE_DESC:
+        order_clauses = (StoredFile.size_bytes.desc(), StoredFile.id.desc())
+    elif query.sort is FileListSort.SIZE_ASC:
+        order_clauses = (StoredFile.size_bytes.asc(), StoredFile.id.asc())
+    else:
+        order_clauses = (StoredFile.created_at.desc(), StoredFile.id.desc())
+
+    offset = (query.page - 1) * effective_page_size
+    rows = list(
+        (
+            await tenant_session.execute(
+                select(StoredFile).where(*conditions).order_by(*order_clauses).offset(offset).limit(effective_page_size)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    emp_ids = {row.owner_employee_id for row in rows if row.owner_employee_id is not None}
+    emp_map: dict[UUID, tuple[str, str | None]] = {}
+    if emp_ids:
+        emp_rows = (
+            await tenant_session.execute(
+                select(Employee.id, Employee.display_name, Employee.employee_no).where(Employee.id.in_(emp_ids))
+            )
+        ).all()
+        emp_map = {r[0]: (str(r[1]), str(r[2]) if r[2] is not None else None) for r in emp_rows}
+
+    items: list[TenantFileListItem] = []
+    for row in rows:
+        if row.owner_employee_id is not None and row.owner_employee_id in emp_map:
+            emp_name, emp_no = emp_map[row.owner_employee_id]
+            owner = FileOwnerSummary(
+                employee_id=row.owner_employee_id,
+                display_name=emp_name,
+                employee_no=emp_no,
+            )
+        else:
+            owner = FileOwnerSummary(employee_id=None, display_name="系统", employee_no=None)
+
+        bound_object = (
+            FileBoundObjectSummary(object_type=row.bound_object_type, object_id=row.bound_object_id)
+            if row.bound_object_type is not None and row.bound_object_id is not None
+            else None
+        )
+        items.append(
+            TenantFileListItem(
+                file_id=row.id,
+                category=FileCategory(row.category),
+                status=FileStatus(row.status),
+                original_name=row.original_name,
+                extension=row.extension,
+                size_bytes=int(row.size_bytes),
+                owner=owner,
+                bound_object=bound_object,
+                created_at=row.created_at,
+                purge_after=row.purge_after,
+            )
+        )
+
+    return TenantFileListResponse(
+        items=items,
+        total=total,
+        page=query.page,
+        page_size=effective_page_size,
+    )
+
+
+__all__ = [
+    "StorageCalibrationResult",
+    "UploadPurpose",
+    "bind_files",
+    "deliver",
+    "find_orphan_disk_files",
+    "get_stored_file_by_id",
+    "get_tenant_storage_usage",
+    "list_files_for_retention",
+    "list_tenant_files",
+    "purge_file",
+    "recalculate_usage",
+    "release_bound_files",
+    "stage_upload",
+    "store_generated",
+]

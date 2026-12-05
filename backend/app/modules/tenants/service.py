@@ -109,8 +109,13 @@ from app.modules.tenants.schemas import (
 from app.tasks.dispatch import (
     DispatchStatus,
     PlatformTaskJobState,
+    TaskCenterMeta,
     defer_platform_task,
     get_platform_task_job_state,
+    manual_retry_platform_task,
+    mark_failed,
+    mark_succeeded,
+    report_progress,
 )
 from app.tenancy import (
     TenantEnginePool,
@@ -831,6 +836,15 @@ async def _create_tenant_in_locked_tx(
         task_payload,
         tenant_id=tenant.id,
         business_op_id=attempt_id,
+        meta=TaskCenterMeta(
+            kind=TENANT_PROVISION_TASK_NAME,
+            title=f"开通租户：{tenant.name}",
+            initiator_account_id=actor_account_id,
+            subject_type="tenant",
+            subject_id=str(tenant.id),
+            progress_total=PROVISIONING_TOTAL_STEPS,
+            stage_label="已排队，等待执行",
+        ),
         lock=tenant_provision_lock(tenant.id),
     )
     if dispatch_result.status is not DispatchStatus.ENQUEUED:
@@ -1596,6 +1610,26 @@ async def _record_step_succeeded_in_tx(
             "attempts": step_row.attempts,
         },
     )
+    step_title = PROVISIONING_STEP_TITLES[step_row.step_key]
+    if step_row.step_number >= PROVISIONING_TOTAL_STEPS:
+        await mark_succeeded(
+            session,
+            tenant_id=tenant.id,
+            business_op_id=payload.attempt_id,
+            stage_label=step_title,
+            progress_done=PROVISIONING_TOTAL_STEPS,
+            progress_total=PROVISIONING_TOTAL_STEPS,
+        )
+    else:
+        await report_progress(
+            session,
+            tenant_id=tenant.id,
+            business_op_id=payload.attempt_id,
+            done=step_row.step_number,
+            total=PROVISIONING_TOTAL_STEPS,
+            stage_label=step_title,
+            force=True,
+        )
 
 
 async def _run_step_create_database(
@@ -2236,6 +2270,14 @@ async def _persist_provisioning_step_failure(
                             "error_message": effective_error,
                         },
                     )
+                    await mark_failed(
+                        p_sess,
+                        tenant_id=tenant.id,
+                        business_op_id=payload.attempt_id,
+                        error_message=effective_error,
+                        retryable=True,
+                        stage_label=PROVISIONING_STEP_TITLES[target_step.step_key],
+                    )
                     await p_sess.commit()
                     return _FailurePersistOutcome.PERSISTED
                 except BaseException:
@@ -2611,6 +2653,7 @@ async def retry_tenant_provisioning(
                     )
                 raise RuntimeError(f"租户 {tenant.id} 状态为开通失败但全部 6 步均为成功，无法确定续跑起点")
 
+            was_crash_recovery = tenant.lifecycle_status is TenantLifecycleStatus.PROVISIONING
             previous_attempt_id = tenant.provisioning_attempt_id
             new_attempt_id = uuid4()
             tenant.provisioning_attempt_id = new_attempt_id
@@ -2623,12 +2666,21 @@ async def retry_tenant_provisioning(
                 attempt_id=new_attempt_id,
                 initiated_by_account_id=auth_session.account_id,
             )
-            dispatch_result = await defer_platform_task(
+            if was_crash_recovery:
+                await mark_failed(
+                    session,
+                    tenant_id=tenant.id,
+                    business_op_id=previous_attempt_id,
+                    error_message="开通任务意外中断，已发起续跑",
+                    retryable=True,
+                )
+            dispatch_result = await manual_retry_platform_task(
                 session,
                 TENANT_PROVISION_TASK_NAME,
                 task_payload,
                 tenant_id=tenant.id,
-                business_op_id=new_attempt_id,
+                business_op_id=previous_attempt_id,
+                new_business_op_id=new_attempt_id,
                 lock=tenant_provision_lock(tenant.id),
             )
             if dispatch_result.status is not DispatchStatus.ENQUEUED:

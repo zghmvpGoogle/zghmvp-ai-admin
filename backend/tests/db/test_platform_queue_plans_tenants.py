@@ -352,23 +352,42 @@ def test_task_dispatches_unique_nulls_not_distinct_and_checks(platform_db_url: s
         shared_op = uuid4()
         platform_op = uuid4()
         try:
+
+            def _td(
+                *,
+                tenant_id: UUID | None,
+                business_op_id: UUID,
+                task_name: str,
+                procrastinate_job_id: int | None = None,
+            ) -> TaskDispatch:
+                return TaskDispatch(
+                    tenant_id=tenant_id,
+                    business_op_id=business_op_id,
+                    task_name=task_name,
+                    procrastinate_job_id=procrastinate_job_id,
+                    kind=task_name.strip() or "test.task",
+                    title="测试任务",
+                    visibility="system",
+                    status="queued",
+                )
+
             # 1. 同一 business_op_id 在不同租户下、及平台级（tenant_id=NULL）下允许共存
             async with factory() as session:
                 session.add_all(
                     [
-                        TaskDispatch(
+                        _td(
                             tenant_id=tenant_a,
                             business_op_id=shared_op,
                             task_name="tenants.provision",
                             procrastinate_job_id=101,
                         ),
-                        TaskDispatch(
+                        _td(
                             tenant_id=tenant_b,
                             business_op_id=shared_op,
                             task_name="tenants.provision",
                             procrastinate_job_id=None,
                         ),
-                        TaskDispatch(
+                        _td(
                             tenant_id=None,
                             business_op_id=platform_op,
                             task_name="platform.cleanup",
@@ -381,7 +400,7 @@ def test_task_dispatches_unique_nulls_not_distinct_and_checks(platform_db_url: s
             # 2. 同租户 + 同业务操作编号重复被拒
             async with factory() as session:
                 session.add(
-                    TaskDispatch(
+                    _td(
                         tenant_id=tenant_a,
                         business_op_id=shared_op,
                         task_name="tenants.provision",
@@ -395,7 +414,7 @@ def test_task_dispatches_unique_nulls_not_distinct_and_checks(platform_db_url: s
             # 3. tenant_id 为空（平台级任务）时，重复 business_op_id 同样被 NULLS NOT DISTINCT 拒绝
             async with factory() as session:
                 session.add(
-                    TaskDispatch(
+                    _td(
                         tenant_id=None,
                         business_op_id=platform_op,
                         task_name="platform.cleanup",
@@ -408,7 +427,7 @@ def test_task_dispatches_unique_nulls_not_distinct_and_checks(platform_db_url: s
 
             # 4. 空任务名与非正任务编号被 CHECK 约束拒绝
             async with factory() as session:
-                session.add(TaskDispatch(tenant_id=None, business_op_id=uuid4(), task_name="   "))
+                session.add(_td(tenant_id=None, business_op_id=uuid4(), task_name="   "))
                 with pytest.raises(IntegrityError) as exc_blank:
                     await session.commit()
                 assert _constraint_name(exc_blank) == "ck_task_dispatches_task_name_not_blank"
@@ -416,7 +435,7 @@ def test_task_dispatches_unique_nulls_not_distinct_and_checks(platform_db_url: s
 
             async with factory() as session:
                 session.add(
-                    TaskDispatch(
+                    _td(
                         tenant_id=None,
                         business_op_id=uuid4(),
                         task_name="platform.cleanup",

@@ -16,7 +16,7 @@
 
 后端 pytest 夹具依赖真实 PostgreSQL 18（通过环境变量 `TEST_POSTGRES_ADMIN_URL` 指定管理库连接串，如 `postgresql+psycopg://postgres:postgres@localhost:5432/postgres`；缺失时直接报错，不静默跳过）。
 
-平台任务队列 worker（在 `backend/` 目录下运行，读取 `.env` 或环境变量中的 `PLATFORM_DATABASE_URL`、`TOKEN_SIGNING_KEY`、`CONFIG_ENCRYPTION_KEY`、`APP_ENV`、`FILE_STORAGE_ROOT`；其中 `CONFIG_ENCRYPTION_KEY` 为 32 字节 URL 安全 Base64 主密钥，本地运行 `scripts/dev_env.py` 会与 `TOKEN_SIGNING_KEY` 一并自动生成写入未入库的本地 `.env`，绝不读取或打印 `.env.local`）：
+平台任务队列 worker（在 `backend/` 目录下运行，读取 `.env` 或环境变量中的 `PLATFORM_DATABASE_URL`、`TOKEN_SIGNING_KEY`、`CONFIG_ENCRYPTION_KEY`、`APP_ENV`、`FILE_STORAGE_ROOT`、`FILE_DELIVERY_MODE`；其中 `CONFIG_ENCRYPTION_KEY` 为 32 字节 URL 安全 Base64 主密钥，本地运行 `scripts/dev_env.py` 会与 `TOKEN_SIGNING_KEY` 一并自动生成并设置 `FILE_DELIVERY_MODE=direct` 写入未入库的本地 `.env`，绝不读取或打印 `.env.local`；生产部署经 Nginx 内部路径交付时设为 `FILE_DELIVERY_MODE=x_accel`）：
 
 - 启动 worker：`uv run python -m app.tasks.worker`（监听 `default` 队列，并发数取自配置声明 `tasks.worker_concurrency`，默认 4）。
 - 健康探针：`uv run python -m app.tasks.worker healthcheck`（核对平台库可连、Procrastinate 结构就位且最近 30 秒内有活跃 worker 心跳；健康返回退出码 0，否则向标准错误打印中文原因并以非 0 退出码退出）。

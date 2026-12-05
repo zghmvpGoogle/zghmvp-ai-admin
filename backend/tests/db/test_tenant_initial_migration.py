@@ -107,6 +107,8 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "dictionary_types",
         "dictionary_items",
         "notification_preferences",
+        "stored_files",
+        "tenant_storage_usage",
     }
     assert set(TenantBase.metadata.tables).isdisjoint(set(PlatformBase.metadata.tables))
 
@@ -169,8 +171,10 @@ def test_tenant_schema_contains_expected_s3a_columns(tenant_engine_url: str) -> 
         assert outbox_cols == {
             "id",
             "business_op_id",
+            "run_no",
             "task_name",
             "payload",
+            "task_meta",
             "created_at",
             "relayed_at",
             "attempt_count",
@@ -324,7 +328,7 @@ def test_tenant_outbox_enforces_unique_business_op_id_and_has_pending_partial_in
     )
     with pytest.raises(IntegrityError) as exc_dup_op:
         tenant_session.commit()
-    assert _constraint_name(exc_dup_op) == "uq_tenant_outbox_business_op_id"
+    assert _constraint_name(exc_dup_op) == "uq_tenant_outbox_business_op_run"
     tenant_session.rollback()
 
     # 负数尝试次数必被 CHECK 约束拒绝

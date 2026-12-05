@@ -38,7 +38,7 @@ export interface OperationEntry {
   successStatus: number
   successExampleName: string | null
   binaryMediaType: string | null
-  declaredSuccessStatuses: Record<number, 'no-content' | 'binary' | 'json'>
+  declaredSuccessStatuses: Record<number, 'no-content' | 'binary' | 'event-stream' | 'json'>
   examples: Record<string, unknown>
   namedExamples: Record<string, Record<string, unknown>>
 }
@@ -138,7 +138,7 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
       const responses = operation.responses ?? {}
       const examples: Record<string, unknown> = {}
       const namedExamples: Record<string, Record<string, unknown>> = {}
-      const declaredSuccessStatuses: Record<number, 'no-content' | 'binary' | 'json'> = {}
+      const declaredSuccessStatuses: Record<number, 'no-content' | 'binary' | 'event-stream' | 'json'> = {}
       let successStatus: number | null = null
       let successExampleName: string | null = null
       let binaryMediaType: string | null = null
@@ -170,6 +170,15 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
                 successStatus = Number(statusKey)
                 successExampleName = null
                 binaryMediaType = mediaType
+              }
+              break
+            }
+            if (mediaType === 'text/event-stream' && 'example' in mediaObj) {
+              declaredSuccessStatuses[Number(statusKey)] = 'event-stream'
+              examples[statusKey] = mediaObj.example
+              if (successStatus === null) {
+                successStatus = Number(statusKey)
+                successExampleName = null
               }
               break
             }
@@ -286,6 +295,9 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
       const contentType = JSON.stringify(entry.binaryMediaType ?? 'application/octet-stream')
       return `  http.${entry.method}(${mswPath}, () => new HttpResponse(Uint8Array.from(atob(responseExamples[${opKey}][${statusKey}]), (c) => c.charCodeAt(0)), { status: ${String(entry.successStatus)}, headers: { 'Content-Type': ${contentType} } })),`
     }
+    if (entry.declaredSuccessStatuses[entry.successStatus] === 'event-stream') {
+      return `  http.${entry.method}(${mswPath}, () => new HttpResponse(responseExamples[${opKey}][${statusKey}], { status: ${String(entry.successStatus)}, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })),`
+    }
     if (entry.successExampleName !== null) {
       const exampleKey = JSON.stringify(entry.successExampleName)
       return `  http.${entry.method}(${mswPath}, () => HttpResponse.json(namedResponseExamples[${opKey}][${statusKey}][${exampleKey}], { status: ${String(entry.successStatus)} })),`
@@ -358,6 +370,9 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
         if (kind === 'binary') {
           return `${code}: 'binary'`
         }
+        if (kind === 'event-stream') {
+          return `${code}: 'event-stream'`
+        }
         const schemaName = toZodStatusResponseName(entry.operationId, code)
         zodImportsSet.add(schemaName)
         return `${code}: ${schemaName}`
@@ -373,7 +388,7 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
     "import type { ZodType } from 'zod'",
     '',
     ...(zodImports.length > 0 ? [`import { ${zodImports.join(', ')} } from './zod/index.zod'`, ''] : []),
-    "export type SuccessContract = 'no-content' | 'binary' | ZodType",
+    "export type SuccessContract = 'no-content' | 'binary' | 'event-stream' | ZodType",
     '',
     'export interface OperationContract {',
     '  readonly operationId: string',

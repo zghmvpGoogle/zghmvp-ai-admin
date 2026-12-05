@@ -148,6 +148,10 @@ class TenantSaveResult:
     changed_keys: frozenset[str]
 
 
+def _parse_subset_tokens(value: str) -> frozenset[str]:
+    return frozenset(part.strip().lower() for part in value.split(",") if part.strip())
+
+
 def is_stricter_or_equal(
     direction: StricterDirection,
     *,
@@ -169,6 +173,12 @@ def is_stricter_or_equal(
         if isinstance(platform_value, int) and isinstance(override_value, int):
             return override_value >= platform_value
         return False
+    if direction is StricterDirection.SUBSET:
+        if not isinstance(platform_value, str) or not isinstance(override_value, str):
+            return False
+        override_set = _parse_subset_tokens(override_value)
+        platform_set = _parse_subset_tokens(platform_value)
+        return bool(override_set) and override_set.issubset(platform_set)
     return False
 
 
@@ -185,6 +195,8 @@ def format_stricter_error_message(
         return f"仅可调严：不得大于平台值 {platform_value}{unit_zh}"
     if declaration.stricter_direction is StricterDirection.HIGHER:
         return f"仅可调严：不得小于平台值 {platform_value}{unit_zh}"
+    if declaration.stricter_direction is StricterDirection.SUBSET:
+        return f"仅可取子集：只能从平台允许范围（{platform_value}）中选择"
     return "配置值不符合单向收紧要求"
 
 
@@ -219,6 +231,14 @@ def compute_effective_value(
         assert isinstance(override_value, int)
         assert not isinstance(override_value, bool)
         if override_value >= platform_value:
+            return override_value, True
+        return platform_value, False
+    if direction is StricterDirection.SUBSET:
+        assert isinstance(platform_value, str)
+        assert isinstance(override_value, str)
+        override_set = _parse_subset_tokens(override_value)
+        platform_set = _parse_subset_tokens(platform_value)
+        if override_set and override_set.issubset(platform_set):
             return override_value, True
         return platform_value, False
     return platform_value, False

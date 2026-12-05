@@ -250,6 +250,8 @@ class RegisteredTask:
     lock: str | None = None
     lock_mode: str | None = None
     pass_context: bool = False
+    periodic_cron: str | None = None
+    periodic_tz: str = "Asia/Shanghai"
 
     def parse_payload(self, raw_payload: Mapping[str, object]) -> TaskPayload:
         """按已登记版本映射解析参数；未登记版本或结构不符均立即以不含敏感入参的中文原因失败且不重试。"""
@@ -318,6 +320,8 @@ class TaskRegistry:
         lock: str | None = None,
         lock_mode: str | None = None,
         pass_context: bool = False,
+        periodic_cron: str | None = None,
+        periodic_tz: str = "Asia/Shanghai",
     ) -> RegisteredTask:
         normalized_name = normalize_task_name(name)
         if normalized_name in self._tasks:
@@ -348,6 +352,8 @@ class TaskRegistry:
             lock=lock,
             lock_mode=lock_mode,
             pass_context=pass_context,
+            periodic_cron=periodic_cron,
+            periodic_tz=periodic_tz,
         )
         self._tasks[normalized_name] = registered
         if existing_contract is not None and dict(existing_contract.payload_models) == dict(validated_models):
@@ -391,6 +397,8 @@ def register_task(
     lock: str | None = None,
     lock_mode: str | None = None,
     pass_context: bool = False,
+    periodic_cron: str | None = None,
+    periodic_tz: str = "Asia/Shanghai",
 ) -> Callable[[TaskHandler], RegisteredTask]:
     """向全局默认登记表注册平台或租户异步任务的装饰器。"""
 
@@ -404,6 +412,8 @@ def register_task(
             lock=lock,
             lock_mode=lock_mode,
             pass_context=pass_context,
+            periodic_cron=periodic_cron,
+            periodic_tz=periodic_tz,
         )
 
     return _decorator

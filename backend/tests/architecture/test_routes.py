@@ -34,6 +34,9 @@ PUBLIC_OR_LIMITED_OPERATIONS = frozenset(
         "listMySessions",
         "revokeMySession",
         "revokeMyOtherSessions",
+        "openEventStream",
+        "listMyTasks",
+        "getMyTask",
     }
 )
 

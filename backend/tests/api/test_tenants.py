@@ -22,12 +22,15 @@ from app.auth.permissions import (
     PLATFORM_ADMIN_READ,
     PLATFORM_ADMIN_RESET_PASSWORD,
     PLATFORM_ADMIN_UPDATE_STATUS,
+    PLATFORM_AUDIT_EXPORT,
+    PLATFORM_AUDIT_READ,
     PLATFORM_PLAN_CREATE,
     PLATFORM_PLAN_READ,
     PLATFORM_PLAN_UPDATE,
     PLATFORM_PLAN_UPDATE_STATUS,
     PLATFORM_SETTING_READ,
     PLATFORM_SETTING_UPDATE,
+    PLATFORM_TASK_READ,
     PLATFORM_TENANT_ABANDON,
     PLATFORM_TENANT_CREATE,
     PLATFORM_TENANT_READ,
@@ -74,7 +77,7 @@ from app.modules.tenants.schemas import (
     UpdateTenantPlanRequest,
     tenant_provision_lock,
 )
-from app.tasks.dispatch import DispatchResult, TaskPayload, defer_platform_task
+from app.tasks.dispatch import DispatchResult, TaskCenterMeta, TaskPayload, defer_platform_task
 from app.tasks.registry import InvalidTaskPayloadError, RegisteredTask, UnregisteredPayloadVersionError
 from app.tenancy import get_tenant_schema_head, tenant_database_name
 from tests.conftest import BACKEND_DIR
@@ -219,6 +222,7 @@ def test_platform_session_exposes_tenants_menu_and_all_thirteen_permissions(
         {"key": "platform.plans", "title": "功能套餐", "path": "/platform/plans"},
         {"key": "platform.tenants", "title": "租户管理", "path": "/platform/tenants"},
         {"key": "platform.settings", "title": "系统参数", "path": "/platform/settings"},
+        {"key": "platform.audit", "title": "审计日志", "path": "/platform/audit"},
     ]
     assert body["permissions"] == sorted(
         [
@@ -226,12 +230,15 @@ def test_platform_session_exposes_tenants_menu_and_all_thirteen_permissions(
             PLATFORM_ADMIN_RESET_PASSWORD,
             PLATFORM_ADMIN_FORCE_LOGOUT,
             PLATFORM_ADMIN_UPDATE_STATUS,
+            PLATFORM_AUDIT_READ,
+            PLATFORM_AUDIT_EXPORT,
             PLATFORM_PLAN_READ,
             PLATFORM_PLAN_CREATE,
             PLATFORM_PLAN_UPDATE,
             PLATFORM_PLAN_UPDATE_STATUS,
             PLATFORM_SETTING_READ,
             PLATFORM_SETTING_UPDATE,
+            PLATFORM_TASK_READ,
             PLATFORM_TENANT_READ,
             PLATFORM_TENANT_CREATE,
             PLATFORM_TENANT_RETRY_PROVISIONING,
@@ -521,6 +528,8 @@ def test_create_tenant_rolls_back_all_tables_atomically_when_enqueue_fails(
         *,
         tenant_id: UUID | None,
         business_op_id: UUID,
+        meta: TaskCenterMeta,
+        run_no: int = 1,
         queue: str | None = None,
         lock: str | None = None,
         lock_mode: str | None = None,
@@ -534,6 +543,8 @@ def test_create_tenant_rolls_back_all_tables_atomically_when_enqueue_fails(
             payload,
             tenant_id=tenant_id,
             business_op_id=business_op_id,
+            meta=meta,
+            run_no=run_no,
             queue=queue,
             lock=lock,
             lock_mode=lock_mode,
@@ -1411,6 +1422,14 @@ def test_defer_platform_task_enforces_registered_tenant_provision_contract(platf
         attempt_id = uuid4()
         actor_id = uuid4()
 
+        prov_meta = TaskCenterMeta(
+            kind=TENANT_PROVISION_TASK_NAME,
+            title="测试租户开通",
+            initiator_account_id=actor_id,
+            subject_type="tenant",
+            subject_id=str(tenant_id),
+        )
+
         with pytest.raises(InvalidTaskPayloadError, match="未声明"):
             await defer_platform_task(
                 session,
@@ -1424,6 +1443,7 @@ def test_defer_platform_task_enforces_registered_tenant_provision_contract(platf
                 },
                 tenant_id=tenant_id,
                 business_op_id=attempt_id,
+                meta=prov_meta,
             )
 
         with pytest.raises(UnregisteredPayloadVersionError, match="未登记的参数结构版本"):
@@ -1438,6 +1458,7 @@ def test_defer_platform_task_enforces_registered_tenant_provision_contract(platf
                 },
                 tenant_id=tenant_id,
                 business_op_id=attempt_id,
+                meta=prov_meta,
             )
 
         with pytest.raises(ValueError, match="不一致"):
@@ -1452,6 +1473,7 @@ def test_defer_platform_task_enforces_registered_tenant_provision_contract(platf
                 },
                 tenant_id=tenant_id,
                 business_op_id=attempt_id,
+                meta=prov_meta,
             )
 
         # 上述被拒调用不得残留任何派发登记或队列任务
@@ -1971,7 +1993,7 @@ import asyncio
 from uuid import uuid4
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.modules.tenants.schemas import TENANT_PROVISION_TASK_NAME, TenantProvisionPayload
-from app.tasks.dispatch import DispatchStatus, TaskPayload, defer_platform_task
+from app.tasks.dispatch import DispatchStatus, TaskCenterMeta, TaskPayload, defer_platform_task
 from app.tasks.registry import DEFAULT_TASK_REGISTRY, NO_RETRY
 
 
@@ -2001,6 +2023,13 @@ async def _main(db_url: str) -> None:
         attempt_id = uuid4()
         actor_id = uuid4()
         async with factory() as session:
+            prov_meta = TaskCenterMeta(
+                kind=TENANT_PROVISION_TASK_NAME,
+                title="回归测试租户开通",
+                initiator_account_id=None,
+                subject_type="tenant",
+                subject_id=str(tenant_id),
+            )
             r1 = await defer_platform_task(
                 session,
                 TENANT_PROVISION_TASK_NAME,
@@ -2011,6 +2040,7 @@ async def _main(db_url: str) -> None:
                 ),
                 tenant_id=tenant_id,
                 business_op_id=attempt_id,
+                meta=prov_meta,
             )
             assert r1.status is DispatchStatus.ENQUEUED
 
@@ -2020,6 +2050,7 @@ async def _main(db_url: str) -> None:
                 _OtherPayload(note="ok"),
                 tenant_id=tenant_id,
                 business_op_id=uuid4(),
+                meta=prov_meta,
             )
             assert r2.status is DispatchStatus.ENQUEUED
             await session.rollback()

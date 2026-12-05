@@ -22,6 +22,25 @@ logger = logging.getLogger(__name__)
 
 AUTH_POLICY_CHANNEL: Final = "auth_policy_changed"
 POLICY_VERSION_LOCKED_KEY: Final[str] = "auth.policy_version_locked"
+
+
+def parse_policy_changed_notify(raw_payload: str) -> tuple[UUID, int] | None:
+    """解析 auth_policy_changed NOTIFY JSON 载荷；返回 (tenant_id, policy_version)，非法返回 None。"""
+    try:
+        parsed = json.loads(raw_payload)
+        if not isinstance(parsed, dict):
+            return None
+        raw_tid = parsed.get("tenant_id")
+        raw_ver = parsed.get("policy_version")
+        if not isinstance(raw_tid, str):
+            return None
+        if isinstance(raw_ver, bool) or not isinstance(raw_ver, int) or raw_ver < 1:
+            return None
+        return UUID(raw_tid), raw_ver
+    except ValueError, TypeError:
+        return None
+
+
 _LOCKED_TRANSACTIONS_KEY: Final[str] = "auth.policy_version_locked_txs"
 _PENDING_BUMPS_BY_TX_KEY: Final[str] = "auth.policy_version_pending_bumps_by_tx"
 _COMMITTED_ROOT_BUMPS_KEY: Final[str] = "auth.policy_version_committed_root_bumps"

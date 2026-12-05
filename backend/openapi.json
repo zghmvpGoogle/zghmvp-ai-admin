@@ -1517,6 +1517,20 @@
                 },
                 "example": [
                   {
+                    "module": "audit",
+                    "module_title": "审计日志",
+                    "permissions": [
+                      {
+                        "code": "audit:log:export",
+                        "title": "导出租户审计日志"
+                      },
+                      {
+                        "code": "audit:log:read",
+                        "title": "查看租户审计日志"
+                      }
+                    ]
+                  },
+                  {
                     "module": "dictionaries",
                     "module_title": "数据字典",
                     "permissions": [
@@ -1539,6 +1553,16 @@
                       {
                         "code": "dictionary:type:update",
                         "title": "编辑 / 停用启用字典类型"
+                      }
+                    ]
+                  },
+                  {
+                    "module": "files",
+                    "module_title": "文件管理",
+                    "permissions": [
+                      {
+                        "code": "file:item:read",
+                        "title": "查看文件与存储用量"
                       }
                     ]
                   },
@@ -1601,6 +1625,16 @@
                       {
                         "code": "setting:config:update",
                         "title": "修改租户系统参数"
+                      }
+                    ]
+                  },
+                  {
+                    "module": "tasks",
+                    "module_title": "任务中心",
+                    "permissions": [
+                      {
+                        "code": "task:item:read",
+                        "title": "查看租户全部任务"
                       }
                     ]
                   },
@@ -6014,6 +6048,130 @@
         "x-permission": "user:employee:export"
       }
     },
+    "/api/v1/tenant/users/exports/{export_id}/retry": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "手动重试失败且可重试的员工异步导出任务",
+        "operationId": "retryEmployeeExport",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "export_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Export Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportJobResponse"
+                },
+                "example": {
+                  "export_id": "00000000-0000-4000-8000-000000000601",
+                  "scope": "all_filtered",
+                  "status": "queued",
+                  "row_count": 2500,
+                  "file_name": null,
+                  "created_at": "2026-12-04T09:30:00Z",
+                  "finished_at": null,
+                  "expires_at": null,
+                  "error_message": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "导出任务不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "TASK_NOT_RETRYABLE",
+                  "message": "该任务失败原因不可手动重试，请修正前置条件后重新发起",
+                  "detail": {
+                    "status": "failed",
+                    "reason": "non_retryable"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "user:employee:export"
+      }
+    },
     "/api/v1/tenant/users/exports/{export_id}/file": {
       "get": {
         "tags": [
@@ -9616,6 +9774,2124 @@
         "x-route-category": "tenant",
         "x-permission": "dictionary:item:update"
       }
+    },
+    "/api/v1/tenant/files/usage": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "查询本租户存储空间用量、套餐配额与按类别分布",
+        "operationId": "getTenantStorageUsage",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantStorageUsageResponse"
+                },
+                "example": {
+                  "used_bytes": 204800,
+                  "quota_bytes": 10737418240,
+                  "file_count": 3,
+                  "by_category": [
+                    {
+                      "category": "export",
+                      "bytes": 204800,
+                      "count": 3
+                    }
+                  ],
+                  "calibrated_at": "2026-12-05T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "file:item:read"
+      }
+    },
+    "/api/v1/tenant/files": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "分页查询本租户文件元数据清单（只读，不提供下载入口）",
+        "operationId": "listTenantFiles",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/FileCategory"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按文件类别筛选",
+              "title": "Category"
+            },
+            "description": "按文件类别筛选"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/FileStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按文件状态筛选",
+              "title": "Status"
+            },
+            "description": "按文件状态筛选"
+          },
+          {
+            "name": "owner_employee_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按所有者员工编号筛选",
+              "title": "Owner Employee Id"
+            },
+            "description": "按所有者员工编号筛选"
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按原始文件名模糊搜索",
+              "title": "Keyword"
+            },
+            "description": "按原始文件名模糊搜索"
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "创建时间起始（含）",
+              "title": "Created From"
+            },
+            "description": "创建时间起始（含）"
+          },
+          {
+            "name": "created_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "创建时间截止（含）",
+              "title": "Created To"
+            },
+            "description": "创建时间截止（含）"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码（从 1 开始）",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码（从 1 开始）"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "每页条数（超出全站上限自动截断）",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数（超出全站上限自动截断）"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/FileListSort",
+              "description": "排序方式",
+              "default": "created_at_desc"
+            },
+            "description": "排序方式"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantFileListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "file_id": "00000000-0000-4000-8000-000000000701",
+                      "category": "export",
+                      "status": "bound",
+                      "original_name": "员工列表_20261205_100000.xlsx",
+                      "extension": "xlsx",
+                      "size_bytes": 68200,
+                      "owner": {
+                        "employee_id": "00000000-0000-4000-8000-000000000301",
+                        "display_name": "员工甲一",
+                        "employee_no": "R1"
+                      },
+                      "bound_object": {
+                        "object_type": "export_job",
+                        "object_id": "00000000-0000-4000-8000-000000000601"
+                      },
+                      "created_at": "2026-12-05T10:00:00Z",
+                      "purge_after": "2026-12-12T10:00:00Z"
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "创建起始时间不能晚于截止时间",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "query",
+                          "created_from"
+                        ],
+                        "code": "invalid_time_range",
+                        "message": "创建起始时间不能晚于截止时间"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "file:item:read"
+      }
+    },
+    "/api/v1/me/tasks": {
+      "get": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "查询当前工作区下由本人发起的任务列表",
+        "operationId": "listMyTasks",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TaskStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按任务状态筛选",
+              "title": "Status"
+            },
+            "description": "按任务状态筛选"
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按任务类型筛选",
+              "title": "Kind"
+            },
+            "description": "按任务类型筛选"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "description": "每页条数",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "task_id": "00000000-0000-4000-8000-000000000801",
+                      "kind": "exports.generate",
+                      "kind_label": "数据导出",
+                      "title": "导出员工列表",
+                      "status": "succeeded",
+                      "progress": {
+                        "done": 120,
+                        "total": 120,
+                        "percent": 100
+                      },
+                      "stage_label": "导出已完成",
+                      "error_message": null,
+                      "retryable": false,
+                      "retry_operation": null,
+                      "result_action": {
+                        "type": "download_export",
+                        "subject_id": "00000000-0000-4000-8000-000000000801"
+                      },
+                      "subject_type": "export_job",
+                      "subject_id": "00000000-0000-4000-8000-000000000801",
+                      "initiator": {
+                        "account_id": "00000000-0000-4000-8000-000000000101",
+                        "display_name": "管理员"
+                      },
+                      "run_no": 1,
+                      "attempts": 1,
+                      "state_version": 3,
+                      "created_at": "2026-12-05T10:00:00Z",
+                      "started_at": "2026-12-05T10:00:00Z",
+                      "finished_at": "2026-12-05T10:00:00Z"
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          }
+        },
+        "x-route-category": "limited"
+      }
+    },
+    "/api/v1/me/tasks/{task_id}": {
+      "get": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "查询当前工作区下由本人发起的单条任务详情",
+        "operationId": "getMyTask",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskItem"
+                },
+                "example": {
+                  "task_id": "00000000-0000-4000-8000-000000000801",
+                  "kind": "exports.generate",
+                  "kind_label": "数据导出",
+                  "title": "导出员工列表",
+                  "status": "succeeded",
+                  "progress": {
+                    "done": 120,
+                    "total": 120,
+                    "percent": 100
+                  },
+                  "stage_label": "导出已完成",
+                  "error_message": null,
+                  "retryable": false,
+                  "retry_operation": null,
+                  "result_action": {
+                    "type": "download_export",
+                    "subject_id": "00000000-0000-4000-8000-000000000801"
+                  },
+                  "subject_type": "export_job",
+                  "subject_id": "00000000-0000-4000-8000-000000000801",
+                  "initiator": {
+                    "account_id": "00000000-0000-4000-8000-000000000101",
+                    "display_name": "管理员"
+                  },
+                  "run_no": 1,
+                  "attempts": 1,
+                  "state_version": 3,
+                  "created_at": "2026-12-05T10:00:00Z",
+                  "started_at": "2026-12-05T10:00:00Z",
+                  "finished_at": "2026-12-05T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "任务不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "limited"
+      }
+    },
+    "/api/v1/tenant/tasks": {
+      "get": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "查询本租户全部业务任务列表",
+        "operationId": "listTenantTasks",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TaskStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按任务状态筛选",
+              "title": "Status"
+            },
+            "description": "按任务状态筛选"
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按任务类型筛选",
+              "title": "Kind"
+            },
+            "description": "按任务类型筛选"
+          },
+          {
+            "name": "initiator_employee_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按发起人员工编号筛选",
+              "title": "Initiator Employee Id"
+            },
+            "description": "按发起人员工编号筛选"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "description": "每页条数",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "task_id": "00000000-0000-4000-8000-000000000801",
+                      "kind": "exports.generate",
+                      "kind_label": "数据导出",
+                      "title": "导出员工列表",
+                      "status": "succeeded",
+                      "progress": {
+                        "done": 120,
+                        "total": 120,
+                        "percent": 100
+                      },
+                      "stage_label": "导出已完成",
+                      "error_message": null,
+                      "retryable": false,
+                      "retry_operation": null,
+                      "result_action": {
+                        "type": "download_export",
+                        "subject_id": "00000000-0000-4000-8000-000000000801"
+                      },
+                      "subject_type": "export_job",
+                      "subject_id": "00000000-0000-4000-8000-000000000801",
+                      "initiator": {
+                        "account_id": "00000000-0000-4000-8000-000000000101",
+                        "display_name": "管理员"
+                      },
+                      "run_no": 1,
+                      "attempts": 1,
+                      "state_version": 3,
+                      "created_at": "2026-12-05T10:00:00Z",
+                      "started_at": "2026-12-05T10:00:00Z",
+                      "finished_at": "2026-12-05T10:00:00Z"
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "task:item:read"
+      }
+    },
+    "/api/v1/platform/tasks": {
+      "get": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "查询平台级全部任务列表",
+        "operationId": "listPlatformTasks",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TaskStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按任务状态筛选",
+              "title": "Status"
+            },
+            "description": "按任务状态筛选"
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按任务类型筛选",
+              "title": "Kind"
+            },
+            "description": "按任务类型筛选"
+          },
+          {
+            "name": "initiator_account_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按发起人账号编号筛选",
+              "title": "Initiator Account Id"
+            },
+            "description": "按发起人账号编号筛选"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "description": "每页条数",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "task_id": "00000000-0000-4000-8000-000000000801",
+                      "kind": "exports.generate",
+                      "kind_label": "数据导出",
+                      "title": "导出员工列表",
+                      "status": "succeeded",
+                      "progress": {
+                        "done": 120,
+                        "total": 120,
+                        "percent": 100
+                      },
+                      "stage_label": "导出已完成",
+                      "error_message": null,
+                      "retryable": false,
+                      "retry_operation": null,
+                      "result_action": {
+                        "type": "download_export",
+                        "subject_id": "00000000-0000-4000-8000-000000000801"
+                      },
+                      "subject_type": "export_job",
+                      "subject_id": "00000000-0000-4000-8000-000000000801",
+                      "initiator": {
+                        "account_id": "00000000-0000-4000-8000-000000000101",
+                        "display_name": "管理员"
+                      },
+                      "run_no": 1,
+                      "attempts": 1,
+                      "state_version": 3,
+                      "created_at": "2026-12-05T10:00:00Z",
+                      "started_at": "2026-12-05T10:00:00Z",
+                      "finished_at": "2026-12-05T10:00:00Z"
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:task:read"
+      }
+    },
+    "/api/v1/events/stream": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "建立实时事件流（SSE），事件信封以 SseEvent 联合类型登记在 OpenAPI 组件中",
+        "operationId": "openEventStream",
+        "responses": {
+          "200": {
+            "description": "实时事件流（text/event-stream；事件信封见 components.schemas.SseEvent）",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "event: ready\ndata: {\"tenant_id\":null,\"session_version\":2,\"emitted_at\":\"2026-12-05T10:00:00Z\",\"type\":\"ready\",\"data\":{\"connection_id\":\"conn001\",\"heartbeat_seconds\":15,\"access_token_expires_at\":\"2026-12-05T10:15:00Z\",\"policy_version\":null,\"config_versions\":{\"platform\":1,\"tenant\":null}}}\n\n"
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "TENANT_SELECTION_REQUIRED",
+                  "message": "请先选择租户或进入平台管理后再建立实时连接",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "当前账号的实时连接数已达上限，请关闭多余标签页后重试",
+                  "detail": {
+                    "retry_after_seconds": 5
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "TENANT_UNAVAILABLE",
+                  "message": "租户不存在或不可用",
+                  "detail": {
+                    "reason": "disabled"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "limited"
+      }
+    },
+    "/api/v1/platform/audit-logs": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "按时间范围与条件分页查询平台审计日志",
+        "operationId": "listPlatformAuditLogs",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "occurred_from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "起始时间（必填，跨度不超过 366 天）",
+              "title": "Occurred From"
+            },
+            "description": "起始时间（必填，跨度不超过 366 天）"
+          },
+          {
+            "name": "occurred_to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "截止时间（必填，跨度不超过 366 天）",
+              "title": "Occurred To"
+            },
+            "description": "截止时间（必填，跨度不超过 366 天）"
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "动作码筛选",
+              "title": "Action"
+            },
+            "description": "动作码筛选"
+          },
+          {
+            "name": "actor_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AuditActorType"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "执行者类型筛选",
+              "title": "Actor Type"
+            },
+            "description": "执行者类型筛选"
+          },
+          {
+            "name": "actor_account_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "执行账号编号筛选",
+              "title": "Actor Account Id"
+            },
+            "description": "执行账号编号筛选"
+          },
+          {
+            "name": "target_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "目标类型筛选",
+              "title": "Target Type"
+            },
+            "description": "目标类型筛选"
+          },
+          {
+            "name": "target_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "目标编号筛选",
+              "title": "Target Id"
+            },
+            "description": "目标编号筛选"
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AuditOutcome"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "操作结果筛选",
+              "title": "Outcome"
+            },
+            "description": "操作结果筛选"
+          },
+          {
+            "name": "request_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "请求编号筛选",
+              "title": "Request Id"
+            },
+            "description": "请求编号筛选"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "description": "每页条数",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformAuditLogListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000901",
+                      "occurred_at": "2026-12-05T10:00:00Z",
+                      "actor_type": "account",
+                      "actor": {
+                        "account_id": "00000000-0000-4000-8000-000000000101",
+                        "username": "admin",
+                        "display_name": "平台管理员"
+                      },
+                      "actor_description": null,
+                      "action": "tenant.status_changed",
+                      "action_label": "变更租户状态",
+                      "target_type": "tenant",
+                      "target_id": "00000000-0000-4000-8000-000000000901",
+                      "outcome": "allowed",
+                      "denied_reason": null,
+                      "reason": null,
+                      "request_id": "req-audit-001",
+                      "client_ip": "127.0.0.1",
+                      "detail": [
+                        {
+                          "key": "tenant_code",
+                          "label": "租户编码",
+                          "value": "acme"
+                        }
+                      ]
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "审计查询时间跨度不能超过 366 天",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "query",
+                          "occurred_to"
+                        ],
+                        "code": "audit_range_too_wide",
+                        "message": "审计查询时间跨度不能超过 366 天"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:audit:read"
+      }
+    },
+    "/api/v1/platform/audit-logs/exports": {
+      "post": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "同步导出带水印的平台审计日志 .xlsx 文件（先提交导出审计再流式返回）",
+        "operationId": "exportPlatformAuditLogs",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportPlatformAuditLogsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "带水印的平台审计日志 .xlsx 文件流",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                },
+                "example": "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA=="
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "EXPORT_ROW_LIMIT_EXCEEDED",
+                  "message": "符合条件的审计记录共 12000 行，超过单次导出上限 10000 行，请缩小筛选范围后重试",
+                  "detail": {
+                    "row_count": 12000,
+                    "limit": 10000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "platform",
+        "x-permission": "platform:audit:export"
+      }
+    },
+    "/api/v1/platform/audit-actions": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "查询已登记的平台审计动作中文选项列表",
+        "operationId": "listPlatformAuditActions",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformAuditActionListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "action": "tenant.status_changed",
+                      "label": "变更租户状态"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "platform",
+        "x-permission": "platform:audit:read"
+      }
+    },
+    "/api/v1/tenant/audit-events": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "按时间范围与条件分页查询本租户审计日志",
+        "operationId": "listTenantAuditEvents",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "occurred_from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "起始时间（必填，跨度不超过 366 天）",
+              "title": "Occurred From"
+            },
+            "description": "起始时间（必填，跨度不超过 366 天）"
+          },
+          {
+            "name": "occurred_to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "截止时间（必填，跨度不超过 366 天）",
+              "title": "Occurred To"
+            },
+            "description": "截止时间（必填，跨度不超过 366 天）"
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TenantAuditCategory"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "审计类别筛选",
+              "title": "Category"
+            },
+            "description": "审计类别筛选"
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "动作码筛选",
+              "title": "Action"
+            },
+            "description": "动作码筛选"
+          },
+          {
+            "name": "actor_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TenantAuditActorType"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "执行者类型筛选",
+              "title": "Actor Type"
+            },
+            "description": "执行者类型筛选"
+          },
+          {
+            "name": "actor_employee_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "执行员工编号筛选",
+              "title": "Actor Employee Id"
+            },
+            "description": "执行员工编号筛选"
+          },
+          {
+            "name": "target_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "目标类型筛选",
+              "title": "Target Type"
+            },
+            "description": "目标类型筛选"
+          },
+          {
+            "name": "target_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "目标编号筛选",
+              "title": "Target Id"
+            },
+            "description": "目标编号筛选"
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TenantAuditOutcome"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "操作结果筛选",
+              "title": "Outcome"
+            },
+            "description": "操作结果筛选"
+          },
+          {
+            "name": "request_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "请求编号筛选",
+              "title": "Request Id"
+            },
+            "description": "请求编号筛选"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "description": "每页条数",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAuditEventListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000901",
+                      "occurred_at": "2026-12-05T10:00:00Z",
+                      "category": "operation",
+                      "actor_type": "account",
+                      "actor": {
+                        "account_id": "00000000-0000-4000-8000-000000000101",
+                        "employee_id": "00000000-0000-4000-8000-000000000301",
+                        "username": "zhang_r1",
+                        "display_name": "员工甲一",
+                        "employee_no": "E1001"
+                      },
+                      "actor_description": null,
+                      "action": "employee.created",
+                      "action_label": "新建员工",
+                      "target_type": "employee",
+                      "target_id": "00000000-0000-4000-8000-000000000301",
+                      "outcome": "allowed",
+                      "denied_reason": null,
+                      "request_id": "req-audit-002",
+                      "detail": [
+                        {
+                          "key": "employee_no",
+                          "label": "工号",
+                          "value": "E1001"
+                        }
+                      ]
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "审计查询时间跨度不能超过 366 天",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "query",
+                          "occurred_to"
+                        ],
+                        "code": "audit_range_too_wide",
+                        "message": "审计查询时间跨度不能超过 366 天"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "audit:log:read"
+      }
+    },
+    "/api/v1/tenant/audit-events/exports": {
+      "post": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "同步导出带水印的本租户审计日志 .xlsx 文件（先提交数据访问审计再流式返回）",
+        "operationId": "exportTenantAuditEvents",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportTenantAuditEventsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "带水印的租户审计日志 .xlsx 文件流",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                },
+                "example": "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA=="
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "EXPORT_ROW_LIMIT_EXCEEDED",
+                  "message": "符合条件的审计记录共 12000 行，超过单次导出上限 10000 行，请缩小筛选范围后重试",
+                  "detail": {
+                    "row_count": 12000,
+                    "limit": 10000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "audit:log:export"
+      }
+    },
+    "/api/v1/tenant/audit-actions": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "查询已登记的租户审计动作中文选项列表",
+        "operationId": "listTenantAuditActions",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TenantAuditCategory"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按审计类别过滤",
+              "title": "Category"
+            },
+            "description": "按审计类别过滤"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAuditActionListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "action": "employee.created",
+                      "label": "新建员工",
+                      "category": "operation"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "audit:log:read"
+      }
     }
   },
   "components": {
@@ -9639,6 +11915,58 @@
           "maximum"
         ],
         "title": "AllowedIntRange"
+      },
+      "AuditActorType": {
+        "type": "string",
+        "enum": [
+          "account",
+          "cli",
+          "system"
+        ],
+        "title": "AuditActorType",
+        "description": "平台审计执行者类型。"
+      },
+      "AuditDetailItem": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "明细字段键"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "明细字段中文名"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value",
+            "description": "脱敏后的文本值"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "AuditDetailItem",
+        "description": "审计明细单字段展示项（经读时白名单复核与脱敏）。"
+      },
+      "AuditOutcome": {
+        "type": "string",
+        "enum": [
+          "allowed",
+          "denied"
+        ],
+        "title": "AuditOutcome",
+        "description": "平台审计操作结果。"
       },
       "ChangePasswordRequest": {
         "properties": {
@@ -9732,6 +12060,8 @@
           "session",
           "pagination",
           "export",
+          "upload",
+          "retention",
           "users",
           "display",
           "monitoring",
@@ -9769,7 +12099,8 @@
           "rows",
           "times",
           "chars",
-          "entries"
+          "entries",
+          "mb"
         ],
         "title": "ConfigUnit",
         "description": "前端展示单位枚举。"
@@ -11407,6 +13738,7 @@
           "TENANT_STATE_CONFLICT",
           "EXPORT_NOT_READY",
           "EXPORT_STALE",
+          "TASK_NOT_RETRYABLE",
           "VALIDATION_FAILED",
           "EXPORT_ROW_LIMIT_EXCEEDED",
           "RATE_LIMITED",
@@ -11603,6 +13935,117 @@
         "title": "ExportJobStatus",
         "description": "导出任务状态。"
       },
+      "ExportPlatformAuditLogsRequest": {
+        "properties": {
+          "occurred_from": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Occurred From",
+            "description": "起始时间（必填，跨度不超过 366 天）"
+          },
+          "occurred_to": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Occurred To",
+            "description": "截止时间（必填，跨度不超过 366 天）"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action",
+            "description": "按动作码精确筛选"
+          },
+          "actor_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuditActorType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "按执行者类型筛选"
+          },
+          "actor_account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Account Id",
+            "description": "按执行账号编号筛选"
+          },
+          "target_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Type",
+            "description": "按目标类型筛选"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id",
+            "description": "按目标编号筛选"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuditOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "按操作结果筛选"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id",
+            "description": "按请求追踪编号筛选"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "occurred_from",
+          "occurred_to"
+        ],
+        "title": "ExportPlatformAuditLogsRequest",
+        "description": "同步导出平台审计日志筛选参数。"
+      },
       "ExportScope": {
         "type": "string",
         "enum": [
@@ -11611,6 +14054,128 @@
         ],
         "title": "ExportScope",
         "description": "正式导出范围。"
+      },
+      "ExportTenantAuditEventsRequest": {
+        "properties": {
+          "occurred_from": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Occurred From",
+            "description": "起始时间（必填，跨度不超过 366 天）"
+          },
+          "occurred_to": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Occurred To",
+            "description": "截止时间（必填，跨度不超过 366 天）"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TenantAuditCategory"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "按审计类别筛选"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action",
+            "description": "按动作码精确筛选"
+          },
+          "actor_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TenantAuditActorType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "按执行者类型筛选"
+          },
+          "actor_employee_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Employee Id",
+            "description": "按执行员工编号筛选"
+          },
+          "target_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Type",
+            "description": "按目标类型筛选"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id",
+            "description": "按目标编号筛选"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TenantAuditOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "按操作结果筛选"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id",
+            "description": "按请求追踪编号筛选"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "occurred_from",
+          "occurred_to"
+        ],
+        "title": "ExportTenantAuditEventsRequest",
+        "description": "同步导出租户审计日志筛选参数。"
       },
       "FieldPolicyLevel": {
         "type": "string",
@@ -11621,6 +14186,99 @@
         ],
         "title": "FieldPolicyLevel",
         "description": "敏感字段可见级别，严格有序：plain > mask > hide。"
+      },
+      "FileBoundObjectSummary": {
+        "properties": {
+          "object_type": {
+            "type": "string",
+            "title": "Object Type",
+            "description": "绑定业务对象类型，如 export_job"
+          },
+          "object_id": {
+            "type": "string",
+            "title": "Object Id",
+            "description": "绑定业务对象编号"
+          }
+        },
+        "type": "object",
+        "required": [
+          "object_type",
+          "object_id"
+        ],
+        "title": "FileBoundObjectSummary"
+      },
+      "FileCategory": {
+        "type": "string",
+        "enum": [
+          "export",
+          "staged_upload",
+          "announcement_asset",
+          "business_attachment",
+          "ai_attachment"
+        ],
+        "title": "FileCategory",
+        "description": "租户文件类别枚举。"
+      },
+      "FileListSort": {
+        "type": "string",
+        "enum": [
+          "created_at_desc",
+          "created_at_asc",
+          "size_desc",
+          "size_asc"
+        ],
+        "title": "FileListSort",
+        "description": "租户文件清单排序方式。"
+      },
+      "FileOwnerSummary": {
+        "properties": {
+          "employee_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Employee Id",
+            "description": "所有者员工编号（系统文件为 null）"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "所有者姓名（系统文件显示“系统”）"
+          },
+          "employee_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Employee No",
+            "description": "所有者员工工号（系统文件为 null）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "display_name"
+        ],
+        "title": "FileOwnerSummary"
+      },
+      "FileStatus": {
+        "type": "string",
+        "enum": [
+          "staged",
+          "bound",
+          "deleted",
+          "purged"
+        ],
+        "title": "FileStatus",
+        "description": "文件绑定与清理生命周期状态。"
       },
       "FilterDepartmentNode": {
         "properties": {
@@ -12709,6 +15367,253 @@
         ],
         "title": "PlatformAdminStatus",
         "description": "平台管理员身份状态：与平台账号状态分层（ADR 0002）。"
+      },
+      "PlatformAuditActionItem": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "title": "Action",
+            "description": "平台审计动作码"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "动作中文名称"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "label"
+        ],
+        "title": "PlatformAuditActionItem"
+      },
+      "PlatformAuditActionListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformAuditActionItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "已登记平台审计动作选项列表"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "PlatformAuditActionListResponse"
+      },
+      "PlatformAuditActor": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Account Id",
+            "description": "平台账号编号"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username",
+            "description": "登录账号"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "显示姓名"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "username",
+          "display_name"
+        ],
+        "title": "PlatformAuditActor",
+        "description": "平台审计账号执行者摘要。"
+      },
+      "PlatformAuditLogItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "审计记录编号"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Occurred At",
+            "description": "发生时间（UTC）"
+          },
+          "actor_type": {
+            "$ref": "#/components/schemas/AuditActorType",
+            "description": "执行者类型：account / cli / system"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlatformAuditActor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "账号执行者信息（cli/system 为 null）"
+          },
+          "actor_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Description",
+            "description": "CLI 或系统执行者中文说明"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action",
+            "description": "审计动作码"
+          },
+          "action_label": {
+            "type": "string",
+            "title": "Action Label",
+            "description": "审计动作中文名"
+          },
+          "target_type": {
+            "type": "string",
+            "title": "Target Type",
+            "description": "操作对象类型"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id",
+            "description": "操作对象编号"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/AuditOutcome",
+            "description": "操作结果：allowed / denied"
+          },
+          "denied_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denied Reason",
+            "description": "拒绝原因码"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "人工操作原因说明"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id",
+            "description": "请求追踪编号"
+          },
+          "client_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Ip",
+            "description": "客户端 IP"
+          },
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/AuditDetailItem"
+            },
+            "type": "array",
+            "title": "Detail",
+            "description": "经读时白名单复核与脱敏后的中文明细列表"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "occurred_at",
+          "actor_type",
+          "action",
+          "action_label",
+          "target_type",
+          "outcome",
+          "detail"
+        ],
+        "title": "PlatformAuditLogItem",
+        "description": "单条平台审计日志展示项。"
+      },
+      "PlatformAuditLogListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformAuditLogItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前页平台审计记录"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "符合条件的总记录数"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "当前页码"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "本页实际生效条数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "PlatformAuditLogListResponse",
+        "description": "平台审计日志分页响应。"
       },
       "PlatformSettingChangeInput": {
         "properties": {
@@ -14005,6 +16910,33 @@
         ],
         "title": "SettingsCategoryItem"
       },
+      "StorageCategoryUsageItem": {
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/FileCategory",
+            "description": "文件类别"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Bytes",
+            "description": "该类别当前占用字节数"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Count",
+            "description": "该类别当前未清理文件数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category",
+          "bytes",
+          "count"
+        ],
+        "title": "StorageCategoryUsageItem"
+      },
       "StricterDirection": {
         "type": "string",
         "enum": [
@@ -14015,6 +16947,334 @@
         ],
         "title": "StricterDirection",
         "description": "允许租户覆盖时的单向收紧方向。"
+      },
+      "TaskInitiatorSummary": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Account Id",
+            "description": "发起人平台账号编号"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "发起人显示姓名"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "display_name"
+        ],
+        "title": "TaskInitiatorSummary",
+        "description": "任务发起人展示摘要。"
+      },
+      "TaskItem": {
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Task Id",
+            "description": "任务编号（等于业务操作编号 business_op_id）"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "description": "已登记任务类型键"
+          },
+          "kind_label": {
+            "type": "string",
+            "title": "Kind Label",
+            "description": "任务类型中文名称"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "任务中文短标题"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus",
+            "description": "任务当前状态：queued / running / succeeded / failed"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/TaskProgressInfo",
+            "description": "进度信息"
+          },
+          "stage_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Label",
+            "description": "当前阶段中文描述"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message",
+            "description": "失败中文提示（不含异常堆栈或敏感信息）"
+          },
+          "retryable": {
+            "type": "boolean",
+            "title": "Retryable",
+            "description": "失败后是否允许手动重试"
+          },
+          "retry_operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry Operation",
+            "description": "允许手动重试时对应的接口 operationId（不可重试或非失败状态为 null）"
+          },
+          "result_action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskResultAction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "任务成功后的交互动作（未成功或无动作时为 null）"
+          },
+          "subject_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject Type",
+            "description": "关联业务对象类型"
+          },
+          "subject_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject Id",
+            "description": "关联业务对象编号"
+          },
+          "initiator": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskInitiatorSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "任务发起人摘要"
+          },
+          "run_no": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Run No",
+            "description": "人工重跑序号（从 1 开始）"
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Attempts",
+            "description": "累计执行尝试次数"
+          },
+          "state_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "State Version",
+            "description": "任务状态单调递增版本号"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "任务创建时间（UTC）"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At",
+            "description": "首次开始执行时间（UTC）"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At",
+            "description": "结束时间（UTC）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "task_id",
+          "kind",
+          "kind_label",
+          "title",
+          "status",
+          "progress",
+          "retryable",
+          "run_no",
+          "attempts",
+          "state_version",
+          "created_at"
+        ],
+        "title": "TaskItem",
+        "description": "任务中心单条任务契约模型。"
+      },
+      "TaskListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TaskItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前页任务列表"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "符合条件的总任务数"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "当前页码"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "本页实际生效条数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "TaskListResponse",
+        "description": "任务中心分页响应。"
+      },
+      "TaskProgressInfo": {
+        "properties": {
+          "done": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Done",
+            "description": "已完成数量"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total",
+            "description": "已知总数（未知时为 null）"
+          },
+          "percent": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percent",
+            "description": "整数完成百分比（0–100，未知为 null）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "done"
+        ],
+        "title": "TaskProgressInfo",
+        "description": "任务进度结构。"
+      },
+      "TaskResultAction": {
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/TaskResultActionType",
+            "description": "动作类型：download_export 或 open_tenant_progress"
+          },
+          "subject_id": {
+            "type": "string",
+            "title": "Subject Id",
+            "description": "动作目标业务对象编号"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "subject_id"
+        ],
+        "title": "TaskResultAction",
+        "description": "任务成功后的界面跳转/下载动作声明。"
+      },
+      "TaskResultActionType": {
+        "type": "string",
+        "enum": [
+          "download_export",
+          "open_tenant_progress"
+        ]
+      },
+      "TaskStatus": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "succeeded",
+          "failed"
+        ],
+        "title": "TaskStatus",
+        "description": "任务中心状态机：queued -> running -> succeeded / failed。"
       },
       "TenantAdminCandidateItem": {
         "properties": {
@@ -14088,6 +17348,308 @@
         ],
         "title": "TenantAdminCandidateListResponse",
         "description": "初始租户管理员候选账号分页列表响应模型。"
+      },
+      "TenantAuditActionItem": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "title": "Action",
+            "description": "租户审计动作码"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "动作中文名称"
+          },
+          "category": {
+            "$ref": "#/components/schemas/TenantAuditCategory",
+            "description": "所属审计类别"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "label",
+          "category"
+        ],
+        "title": "TenantAuditActionItem"
+      },
+      "TenantAuditActionListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TenantAuditActionItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "已登记租户审计动作选项列表"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "TenantAuditActionListResponse"
+      },
+      "TenantAuditActor": {
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id",
+            "description": "平台账号编号"
+          },
+          "employee_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Employee Id",
+            "description": "租户员工编号"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username",
+            "description": "登录账号"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name",
+            "description": "员工姓名"
+          },
+          "employee_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Employee No",
+            "description": "员工工号"
+          }
+        },
+        "type": "object",
+        "title": "TenantAuditActor",
+        "description": "租户审计账号执行者摘要（租户库员工姓名与工号 + 平台库登录账号）。"
+      },
+      "TenantAuditActorType": {
+        "type": "string",
+        "enum": [
+          "account",
+          "system"
+        ],
+        "title": "TenantAuditActorType",
+        "description": "租户审计执行者类型。"
+      },
+      "TenantAuditCategory": {
+        "type": "string",
+        "enum": [
+          "operation",
+          "authorization",
+          "data_access"
+        ],
+        "title": "TenantAuditCategory",
+        "description": "租户审计事件类别。"
+      },
+      "TenantAuditEventItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "审计记录编号"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Occurred At",
+            "description": "发生时间（UTC）"
+          },
+          "category": {
+            "$ref": "#/components/schemas/TenantAuditCategory",
+            "description": "审计类别：operation / authorization / data_access"
+          },
+          "actor_type": {
+            "$ref": "#/components/schemas/TenantAuditActorType",
+            "description": "执行者类型：account / system"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TenantAuditActor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "账号与员工执行者信息"
+          },
+          "actor_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Description",
+            "description": "系统执行者说明"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action",
+            "description": "审计动作码"
+          },
+          "action_label": {
+            "type": "string",
+            "title": "Action Label",
+            "description": "审计动作中文名"
+          },
+          "target_type": {
+            "type": "string",
+            "title": "Target Type",
+            "description": "操作对象类型"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id",
+            "description": "操作对象编号"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/TenantAuditOutcome",
+            "description": "操作结果：allowed / denied"
+          },
+          "denied_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denied Reason",
+            "description": "拒绝原因码"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id",
+            "description": "请求追踪编号"
+          },
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/AuditDetailItem"
+            },
+            "type": "array",
+            "title": "Detail",
+            "description": "经读时白名单复核与脱敏后的中文明细列表"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "occurred_at",
+          "category",
+          "actor_type",
+          "action",
+          "action_label",
+          "target_type",
+          "outcome",
+          "detail"
+        ],
+        "title": "TenantAuditEventItem",
+        "description": "单条租户审计日志展示项。"
+      },
+      "TenantAuditEventListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TenantAuditEventItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前页租户审计记录"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "符合条件的总记录数"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "当前页码"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "本页实际生效条数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "TenantAuditEventListResponse",
+        "description": "租户审计日志分页响应。"
+      },
+      "TenantAuditOutcome": {
+        "type": "string",
+        "enum": [
+          "allowed",
+          "denied"
+        ],
+        "title": "TenantAuditOutcome",
+        "description": "租户审计判定结果。"
       },
       "TenantDataScopeType": {
         "type": "string",
@@ -14202,6 +17764,124 @@
         ],
         "title": "TenantDisplayStatus",
         "description": "租户展示状态：含派生状态 expired（不入库存储）。"
+      },
+      "TenantFileListItem": {
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "File Id",
+            "description": "文件编号"
+          },
+          "category": {
+            "$ref": "#/components/schemas/FileCategory",
+            "description": "文件类别"
+          },
+          "status": {
+            "$ref": "#/components/schemas/FileStatus",
+            "description": "文件状态"
+          },
+          "original_name": {
+            "type": "string",
+            "title": "Original Name",
+            "description": "净化后的原始文件名"
+          },
+          "extension": {
+            "type": "string",
+            "title": "Extension",
+            "description": "文件扩展名（小写）"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Size Bytes",
+            "description": "文件大小（字节）"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/FileOwnerSummary",
+            "description": "文件所有者摘要"
+          },
+          "bound_object": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileBoundObjectSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "绑定业务对象（未绑定为 null）"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "创建时间"
+          },
+          "purge_after": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purge After",
+            "description": "计划物理清理时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file_id",
+          "category",
+          "status",
+          "original_name",
+          "extension",
+          "size_bytes",
+          "owner",
+          "created_at"
+        ],
+        "title": "TenantFileListItem"
+      },
+      "TenantFileListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TenantFileListItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前页文件元数据列表"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "符合条件的文件总数"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "当前页码"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "当前每页条数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "TenantFileListResponse"
       },
       "TenantInitialAdminSummary": {
         "properties": {
@@ -14770,6 +18450,57 @@
         ],
         "title": "TenantSettingsResponse"
       },
+      "TenantStorageUsageResponse": {
+        "properties": {
+          "used_bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Used Bytes",
+            "description": "当前已用存储字节数"
+          },
+          "quota_bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Quota Bytes",
+            "description": "当前套餐存储配额字节数"
+          },
+          "file_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "File Count",
+            "description": "当前未清理文件总数"
+          },
+          "by_category": {
+            "items": {
+              "$ref": "#/components/schemas/StorageCategoryUsageItem"
+            },
+            "type": "array",
+            "title": "By Category",
+            "description": "按文件类别汇总的存储占用分布"
+          },
+          "calibrated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calibrated At",
+            "description": "最近一次存储用量校准时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "used_bytes",
+          "quota_bytes",
+          "file_count",
+          "by_category"
+        ],
+        "title": "TenantStorageUsageResponse"
+      },
       "TransferEmployeeRequest": {
         "properties": {
           "to_department_id": {
@@ -15310,6 +19041,603 @@
           "text"
         ],
         "title": "WatermarkDisplayInfo"
+      },
+      "SessionCloseReason": {
+        "enum": [
+          "revoked",
+          "stale",
+          "tenant_unavailable"
+        ],
+        "type": "string"
+      },
+      "SseConfigChangedData": {
+        "properties": {
+          "scope": {
+            "description": "变更的配置层级",
+            "enum": [
+              "platform",
+              "tenant"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "version": {
+            "description": "变更后的配置版本号",
+            "minimum": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scope",
+          "version"
+        ],
+        "title": "SseConfigChangedData",
+        "type": "object"
+      },
+      "SseConfigChangedEvent": {
+        "properties": {
+          "tenant_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "当前工作租户编号（平台管理会话为 null）",
+            "title": "Tenant Id"
+          },
+          "session_version": {
+            "description": "连接绑定的服务端会话版本号",
+            "minimum": 1,
+            "title": "Session Version",
+            "type": "integer"
+          },
+          "emitted_at": {
+            "description": "事件发出时间（UTC）",
+            "format": "date-time",
+            "title": "Emitted At",
+            "type": "string"
+          },
+          "type": {
+            "const": "config.changed",
+            "default": "config.changed",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SseConfigChangedData"
+          }
+        },
+        "required": [
+          "session_version",
+          "emitted_at",
+          "data"
+        ],
+        "title": "SseConfigChangedEvent",
+        "type": "object"
+      },
+      "SseConfigVersions": {
+        "description": "建连时当前生效的配置版本号快照（供前端补拉核对）。",
+        "properties": {
+          "platform": {
+            "description": "平台级配置版本号",
+            "minimum": 1,
+            "title": "Platform",
+            "type": "integer"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "当前租户配置版本号（平台会话为 null）",
+            "title": "Tenant"
+          }
+        },
+        "required": [
+          "platform"
+        ],
+        "title": "SseConfigVersions",
+        "type": "object"
+      },
+      "SsePermissionsChangedData": {
+        "properties": {
+          "policy_version": {
+            "description": "租户最新授权策略版本号",
+            "minimum": 1,
+            "title": "Policy Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "policy_version"
+        ],
+        "title": "SsePermissionsChangedData",
+        "type": "object"
+      },
+      "SsePermissionsChangedEvent": {
+        "properties": {
+          "tenant_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "当前工作租户编号（平台管理会话为 null）",
+            "title": "Tenant Id"
+          },
+          "session_version": {
+            "description": "连接绑定的服务端会话版本号",
+            "minimum": 1,
+            "title": "Session Version",
+            "type": "integer"
+          },
+          "emitted_at": {
+            "description": "事件发出时间（UTC）",
+            "format": "date-time",
+            "title": "Emitted At",
+            "type": "string"
+          },
+          "type": {
+            "const": "permissions.changed",
+            "default": "permissions.changed",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SsePermissionsChangedData"
+          }
+        },
+        "required": [
+          "session_version",
+          "emitted_at",
+          "data"
+        ],
+        "title": "SsePermissionsChangedEvent",
+        "type": "object"
+      },
+      "SseReadyData": {
+        "properties": {
+          "connection_id": {
+            "description": "本次 SSE 连接唯一编号",
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "heartbeat_seconds": {
+            "description": "服务端心跳发送间隔（秒）",
+            "minimum": 1,
+            "title": "Heartbeat Seconds",
+            "type": "integer"
+          },
+          "access_token_expires_at": {
+            "description": "当前访问令牌过期时间（UTC）",
+            "format": "date-time",
+            "title": "Access Token Expires At",
+            "type": "string"
+          },
+          "policy_version": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "当前租户授权策略版本号（平台会话为 null）",
+            "title": "Policy Version"
+          },
+          "config_versions": {
+            "$ref": "#/components/schemas/SseConfigVersions",
+            "description": "当前生效配置版本号快照"
+          }
+        },
+        "required": [
+          "connection_id",
+          "heartbeat_seconds",
+          "access_token_expires_at",
+          "config_versions"
+        ],
+        "title": "SseReadyData",
+        "type": "object"
+      },
+      "SseReadyEvent": {
+        "properties": {
+          "tenant_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "当前工作租户编号（平台管理会话为 null）",
+            "title": "Tenant Id"
+          },
+          "session_version": {
+            "description": "连接绑定的服务端会话版本号",
+            "minimum": 1,
+            "title": "Session Version",
+            "type": "integer"
+          },
+          "emitted_at": {
+            "description": "事件发出时间（UTC）",
+            "format": "date-time",
+            "title": "Emitted At",
+            "type": "string"
+          },
+          "type": {
+            "const": "ready",
+            "default": "ready",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SseReadyData"
+          }
+        },
+        "required": [
+          "session_version",
+          "emitted_at",
+          "data"
+        ],
+        "title": "SseReadyEvent",
+        "type": "object"
+      },
+      "SseReauthRequiredData": {
+        "properties": {
+          "reason": {
+            "const": "token_expired",
+            "default": "token_expired",
+            "description": "需重新认证原因",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "title": "SseReauthRequiredData",
+        "type": "object"
+      },
+      "SseReauthRequiredEvent": {
+        "properties": {
+          "tenant_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "当前工作租户编号（平台管理会话为 null）",
+            "title": "Tenant Id"
+          },
+          "session_version": {
+            "description": "连接绑定的服务端会话版本号",
+            "minimum": 1,
+            "title": "Session Version",
+            "type": "integer"
+          },
+          "emitted_at": {
+            "description": "事件发出时间（UTC）",
+            "format": "date-time",
+            "title": "Emitted At",
+            "type": "string"
+          },
+          "type": {
+            "const": "reauth_required",
+            "default": "reauth_required",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SseReauthRequiredData"
+          }
+        },
+        "required": [
+          "session_version",
+          "emitted_at",
+          "data"
+        ],
+        "title": "SseReauthRequiredEvent",
+        "type": "object"
+      },
+      "SseResyncRequiredData": {
+        "properties": {
+          "reason": {
+            "const": "overflow",
+            "default": "overflow",
+            "description": "需全量重同步原因",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "title": "SseResyncRequiredData",
+        "type": "object"
+      },
+      "SseResyncRequiredEvent": {
+        "properties": {
+          "tenant_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "当前工作租户编号（平台管理会话为 null）",
+            "title": "Tenant Id"
+          },
+          "session_version": {
+            "description": "连接绑定的服务端会话版本号",
+            "minimum": 1,
+            "title": "Session Version",
+            "type": "integer"
+          },
+          "emitted_at": {
+            "description": "事件发出时间（UTC）",
+            "format": "date-time",
+            "title": "Emitted At",
+            "type": "string"
+          },
+          "type": {
+            "const": "resync_required",
+            "default": "resync_required",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SseResyncRequiredData"
+          }
+        },
+        "required": [
+          "session_version",
+          "emitted_at",
+          "data"
+        ],
+        "title": "SseResyncRequiredEvent",
+        "type": "object"
+      },
+      "SseSessionClosedData": {
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/SessionCloseReason",
+            "description": "会话关闭原因：revoked / stale / tenant_unavailable"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "SseSessionClosedData",
+        "type": "object"
+      },
+      "SseSessionClosedEvent": {
+        "properties": {
+          "tenant_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "当前工作租户编号（平台管理会话为 null）",
+            "title": "Tenant Id"
+          },
+          "session_version": {
+            "description": "连接绑定的服务端会话版本号",
+            "minimum": 1,
+            "title": "Session Version",
+            "type": "integer"
+          },
+          "emitted_at": {
+            "description": "事件发出时间（UTC）",
+            "format": "date-time",
+            "title": "Emitted At",
+            "type": "string"
+          },
+          "type": {
+            "const": "session_closed",
+            "default": "session_closed",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SseSessionClosedData"
+          }
+        },
+        "required": [
+          "session_version",
+          "emitted_at",
+          "data"
+        ],
+        "title": "SseSessionClosedEvent",
+        "type": "object"
+      },
+      "SseTaskUpdatedData": {
+        "properties": {
+          "task_id": {
+            "description": "任务编号（等于业务操作编号）",
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "已登记任务类型键",
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus",
+            "description": "任务当前状态"
+          },
+          "state_version": {
+            "description": "任务状态单调递增版本号",
+            "minimum": 1,
+            "title": "State Version",
+            "type": "integer"
+          },
+          "progress_percent": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "完成百分比（0–100，未知为 null）",
+            "title": "Progress Percent"
+          },
+          "subject_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "关联业务对象类型",
+            "title": "Subject Type"
+          },
+          "subject_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "关联业务对象编号",
+            "title": "Subject Id"
+          }
+        },
+        "required": [
+          "task_id",
+          "kind",
+          "status",
+          "state_version"
+        ],
+        "title": "SseTaskUpdatedData",
+        "type": "object"
+      },
+      "SseTaskUpdatedEvent": {
+        "properties": {
+          "tenant_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "当前工作租户编号（平台管理会话为 null）",
+            "title": "Tenant Id"
+          },
+          "session_version": {
+            "description": "连接绑定的服务端会话版本号",
+            "minimum": 1,
+            "title": "Session Version",
+            "type": "integer"
+          },
+          "emitted_at": {
+            "description": "事件发出时间（UTC）",
+            "format": "date-time",
+            "title": "Emitted At",
+            "type": "string"
+          },
+          "type": {
+            "const": "task.updated",
+            "default": "task.updated",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SseTaskUpdatedData"
+          }
+        },
+        "required": [
+          "session_version",
+          "emitted_at",
+          "data"
+        ],
+        "title": "SseTaskUpdatedEvent",
+        "type": "object"
+      },
+      "SseEvent": {
+        "discriminator": {
+          "mapping": {
+            "config.changed": "#/components/schemas/SseConfigChangedEvent",
+            "permissions.changed": "#/components/schemas/SsePermissionsChangedEvent",
+            "ready": "#/components/schemas/SseReadyEvent",
+            "reauth_required": "#/components/schemas/SseReauthRequiredEvent",
+            "resync_required": "#/components/schemas/SseResyncRequiredEvent",
+            "session_closed": "#/components/schemas/SseSessionClosedEvent",
+            "task.updated": "#/components/schemas/SseTaskUpdatedEvent"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SseReadyEvent"
+          },
+          {
+            "$ref": "#/components/schemas/SseTaskUpdatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/SsePermissionsChangedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/SseConfigChangedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/SseReauthRequiredEvent"
+          },
+          {
+            "$ref": "#/components/schemas/SseSessionClosedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/SseResyncRequiredEvent"
+          }
+        ]
       }
     },
     "securitySchemes": {

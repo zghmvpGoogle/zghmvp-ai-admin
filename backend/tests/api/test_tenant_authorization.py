@@ -301,6 +301,8 @@ def test_inv3_inv6_and_refresh_tenant_grants_end_to_end(platform_admin_url: str)
                     {"key": "tenant.roles", "title": "角色权限", "path": "/system/roles"},
                     {"key": "tenant.dictionaries", "title": "数据字典", "path": "/system/dictionaries"},
                     {"key": "tenant.settings", "title": "系统参数", "path": "/system/settings"},
+                    {"key": "tenant.files", "title": "文件管理", "path": "/system/files"},
+                    {"key": "tenant.audit", "title": "审计日志", "path": "/system/audit"},
                 ]
 
                 # 缩减套餐至仅含 org:department:read 与 user:employee:create -> getCurrentSession 实时封顶生效

@@ -17,12 +17,15 @@ from app.auth.permissions import (
     PLATFORM_ADMIN_READ,
     PLATFORM_ADMIN_RESET_PASSWORD,
     PLATFORM_ADMIN_UPDATE_STATUS,
+    PLATFORM_AUDIT_EXPORT,
+    PLATFORM_AUDIT_READ,
     PLATFORM_PLAN_CREATE,
     PLATFORM_PLAN_READ,
     PLATFORM_PLAN_UPDATE,
     PLATFORM_PLAN_UPDATE_STATUS,
     PLATFORM_SETTING_READ,
     PLATFORM_SETTING_UPDATE,
+    PLATFORM_TASK_READ,
     PLATFORM_TENANT_ABANDON,
     PLATFORM_TENANT_CREATE,
     PLATFORM_TENANT_READ,
@@ -140,6 +143,7 @@ def test_platform_session_exposes_plans_menu_and_all_eight_platform_permissions(
         {"key": "platform.plans", "title": "功能套餐", "path": "/platform/plans"},
         {"key": "platform.tenants", "title": "租户管理", "path": "/platform/tenants"},
         {"key": "platform.settings", "title": "系统参数", "path": "/platform/settings"},
+        {"key": "platform.audit", "title": "审计日志", "path": "/platform/audit"},
     ]
     assert body["permissions"] == sorted(
         [
@@ -147,12 +151,15 @@ def test_platform_session_exposes_plans_menu_and_all_eight_platform_permissions(
             PLATFORM_ADMIN_RESET_PASSWORD,
             PLATFORM_ADMIN_FORCE_LOGOUT,
             PLATFORM_ADMIN_UPDATE_STATUS,
+            PLATFORM_AUDIT_READ,
+            PLATFORM_AUDIT_EXPORT,
             PLATFORM_PLAN_READ,
             PLATFORM_PLAN_CREATE,
             PLATFORM_PLAN_UPDATE,
             PLATFORM_PLAN_UPDATE_STATUS,
             PLATFORM_SETTING_READ,
             PLATFORM_SETTING_UPDATE,
+            PLATFORM_TASK_READ,
             PLATFORM_TENANT_READ,
             PLATFORM_TENANT_CREATE,
             PLATFORM_TENANT_RETRY_PROVISIONING,
@@ -491,10 +498,18 @@ def test_list_get_and_permission_options_with_real_tenant_count_and_pagination(
     """列表按编码升序、status 筛选、分页与 page_size 截断、真实 tenant_count 聚合、permission-options 路由不被吞。"""
     admin, token = _login_and_enter_platform(https_client, platform_db_url, "plan_list")
 
-    # 1) /permission-options 不被 /{plan_id} 吞掉，默认返回已登记的 3 个租户模块分组（14 项租户权限码）
+    # 1) /permission-options 不被 /{plan_id} 吞掉，默认返回已登记的 8 个租户模块分组（25 项租户权限码）
     resp_opts_default = https_client.get("/api/v1/platform/plans/permission-options", headers=_auth_headers(token))
     assert resp_opts_default.status_code == 200
     assert resp_opts_default.json() == [
+        {
+            "module": "audit",
+            "module_title": "审计日志",
+            "permissions": [
+                {"code": "audit:log:export", "title": "导出租户审计日志"},
+                {"code": "audit:log:read", "title": "查看租户审计日志"},
+            ],
+        },
         {
             "module": "dictionaries",
             "module_title": "数据字典",
@@ -504,6 +519,13 @@ def test_list_get_and_permission_options_with_real_tenant_count_and_pagination(
                 {"code": "dictionary:type:delete", "title": "删除字典类型"},
                 {"code": "dictionary:type:read", "title": "查看数据字典"},
                 {"code": "dictionary:type:update", "title": "编辑 / 停用启用字典类型"},
+            ],
+        },
+        {
+            "module": "files",
+            "module_title": "文件管理",
+            "permissions": [
+                {"code": "file:item:read", "title": "查看文件与存储用量"},
             ],
         },
         {
@@ -533,6 +555,13 @@ def test_list_get_and_permission_options_with_real_tenant_count_and_pagination(
             "permissions": [
                 {"code": "setting:config:read", "title": "查看租户系统参数"},
                 {"code": "setting:config:update", "title": "修改租户系统参数"},
+            ],
+        },
+        {
+            "module": "tasks",
+            "module_title": "任务中心",
+            "permissions": [
+                {"code": "task:item:read", "title": "查看租户全部任务"},
             ],
         },
         {
@@ -1143,8 +1172,17 @@ def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
         "content"
     ]["application/json"]["example"]
     assert perm_opts_example == [group.model_dump(mode="json") for group in service_list_plan_permission_options()]
-    assert [group["module"] for group in perm_opts_example] == ["dictionaries", "org", "roles", "settings", "users"]
-    assert sum(len(group["permissions"]) for group in perm_opts_example) == 21
+    assert [group["module"] for group in perm_opts_example] == [
+        "audit",
+        "dictionaries",
+        "files",
+        "org",
+        "roles",
+        "settings",
+        "tasks",
+        "users",
+    ]
+    assert sum(len(group["permissions"]) for group in perm_opts_example) == 25
 
     create_example = openapi["paths"]["/api/v1/platform/plans"]["post"]["responses"]["201"]["content"][
         "application/json"

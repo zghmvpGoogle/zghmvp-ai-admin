@@ -26,12 +26,15 @@ from app.auth.permissions import (
     PLATFORM_ADMIN_READ,
     PLATFORM_ADMIN_RESET_PASSWORD,
     PLATFORM_ADMIN_UPDATE_STATUS,
+    PLATFORM_AUDIT_EXPORT,
+    PLATFORM_AUDIT_READ,
     PLATFORM_PLAN_CREATE,
     PLATFORM_PLAN_READ,
     PLATFORM_PLAN_UPDATE,
     PLATFORM_PLAN_UPDATE_STATUS,
     PLATFORM_SETTING_READ,
     PLATFORM_SETTING_UPDATE,
+    PLATFORM_TASK_READ,
     PLATFORM_TENANT_ABANDON,
     PLATFORM_TENANT_CREATE,
     PLATFORM_TENANT_READ,
@@ -1426,6 +1429,11 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
                     "title": "系统参数",
                     "path": "/platform/settings",
                 },
+                {
+                    "key": "platform.audit",
+                    "title": "审计日志",
+                    "path": "/platform/audit",
+                },
             ],
             "permissions": sorted(
                 [
@@ -1433,12 +1441,15 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
                     PLATFORM_ADMIN_RESET_PASSWORD,
                     PLATFORM_ADMIN_FORCE_LOGOUT,
                     PLATFORM_ADMIN_UPDATE_STATUS,
+                    PLATFORM_AUDIT_READ,
+                    PLATFORM_AUDIT_EXPORT,
                     PLATFORM_PLAN_READ,
                     PLATFORM_PLAN_CREATE,
                     PLATFORM_PLAN_UPDATE,
                     PLATFORM_PLAN_UPDATE_STATUS,
                     PLATFORM_SETTING_READ,
                     PLATFORM_SETTING_UPDATE,
+                    PLATFORM_TASK_READ,
                     PLATFORM_TENANT_READ,
                     PLATFORM_TENANT_CREATE,
                     PLATFORM_TENANT_RETRY_PROVISIONING,
@@ -2772,7 +2783,7 @@ def test_refresh_session_rotates_token_preserves_last_login_and_tracks_platform_
         assert me_platform.status_code == 200
         assert me_platform.json()["session_type"] == "platform"
         assert me_platform.json()["session_version"] == 3
-        assert len(me_platform.json()["permissions"]) == 17
+        assert len(me_platform.json()["permissions"]) == 20
 
         db_sess_2, db_acc_2 = _run_db(platform_db_url, _inspect_db)
         assert db_sess_2 is not None

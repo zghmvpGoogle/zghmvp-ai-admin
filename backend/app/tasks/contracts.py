@@ -2,6 +2,13 @@
 
 from typing import Final
 
+from app.modules.audit.schemas import (
+    AUDIT_PLATFORM_RETENTION_TASK_NAME,
+    RETENTION_TENANT_FANOUT_TASK_NAME,
+    RETENTION_TENANT_SWEEP_TASK_NAME,
+    PeriodicRetentionPayload,
+    TenantRetentionSweepPayload,
+)
 from app.modules.exports.schemas import EXPORT_GENERATE_TASK_NAME, ExportGeneratePayload
 from app.modules.tenants.schemas import TENANT_PROVISION_TASK_NAME, TenantProvisionPayload
 from app.tasks.registry import DEFAULT_QUEUE, DEFAULT_TASK_REGISTRY, TaskContract
@@ -20,11 +27,40 @@ EXPORT_GENERATE_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_c
     queue=DEFAULT_QUEUE,
 )
 
+# 平台审计分区周期留存清理契约（S5A-P3 / #103）
+AUDIT_PLATFORM_RETENTION_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
+    name=AUDIT_PLATFORM_RETENTION_TASK_NAME,
+    payload_models={1: PeriodicRetentionPayload},
+    queue=DEFAULT_QUEUE,
+)
+
+# 全平台租户留存清理每日扇出契约（S5A-P3 / #103）
+RETENTION_TENANT_FANOUT_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
+    name=RETENTION_TENANT_FANOUT_TASK_NAME,
+    payload_models={1: PeriodicRetentionPayload},
+    queue=DEFAULT_QUEUE,
+)
+
+# 单租户审计分区与文件留存清理契约（S5A-P3 / #103）
+RETENTION_TENANT_SWEEP_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
+    name=RETENTION_TENANT_SWEEP_TASK_NAME,
+    payload_models={1: TenantRetentionSweepPayload},
+    queue=DEFAULT_QUEUE,
+)
+
 __all__ = [
+    "AUDIT_PLATFORM_RETENTION_CONTRACT",
+    "AUDIT_PLATFORM_RETENTION_TASK_NAME",
     "EXPORT_GENERATE_CONTRACT",
     "EXPORT_GENERATE_TASK_NAME",
+    "RETENTION_TENANT_FANOUT_CONTRACT",
+    "RETENTION_TENANT_FANOUT_TASK_NAME",
+    "RETENTION_TENANT_SWEEP_CONTRACT",
+    "RETENTION_TENANT_SWEEP_TASK_NAME",
     "TENANT_PROVISION_CONTRACT",
     "TENANT_PROVISION_TASK_NAME",
     "ExportGeneratePayload",
+    "PeriodicRetentionPayload",
     "TenantProvisionPayload",
+    "TenantRetentionSweepPayload",
 ]

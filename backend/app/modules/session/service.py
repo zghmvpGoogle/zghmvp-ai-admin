@@ -38,7 +38,10 @@ from app.auth.sessions import (
     REPLACED_BY_LOGIN_REASON,
     SELF_REVOKED_OTHERS_REASON,
     SELF_REVOKED_REASON,
+    bump_session_version,
     revoke_account_sessions,
+    revoke_loaded_session,
+    revoke_loaded_sessions,
 )
 from app.core.config_registry import (
     LOGIN_FAILURE_WINDOW_SECONDS_KEY,
@@ -512,9 +515,12 @@ async def login_with_password(
         and now < old_session.absolute_expires_at
         and verify_refresh_token_secret(parsed_old.secret, old_session.refresh_token_hash)
     ):
-        old_session.status = SessionStatus.REVOKED
-        old_session.revoked_reason = REPLACED_BY_LOGIN_REASON
-        old_session.revoked_at = now
+        await revoke_loaded_session(
+            session,
+            old_session,
+            reason=REPLACED_BY_LOGIN_REASON,
+            revoked_at=now,
+        )
         revoked_previous_session_id = str(old_session.id)
 
     access_ttl = _get_positive_int_config(SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY)
@@ -622,10 +628,12 @@ async def refresh_session_tokens(
 
     # 旧刷新令牌重放检测（不设宽限期）：常量时间比对随机串摘要，不匹配立即撤销整条会话并记录系统审计
     if not verify_refresh_token_secret(parsed.secret, locked_session.refresh_token_hash):
-        locked_session.status = SessionStatus.REVOKED
-        locked_session.revoked_reason = REFRESH_TOKEN_REUSED_REASON
-        locked_session.revoked_at = now
-        await session.flush()
+        await revoke_loaded_session(
+            session,
+            locked_session,
+            reason=REFRESH_TOKEN_REUSED_REASON,
+            revoked_at=now,
+        )
 
         await record_platform_audit(
             session,
@@ -708,10 +716,12 @@ async def refresh_session_tokens(
                     if membership is not None
                     else TenantUnavailableReason.NOT_MEMBER.value
                 )
-                locked_session.status = SessionStatus.REVOKED
-                locked_session.revoked_reason = revoked_reason
-                locked_session.revoked_at = now
-                await session.flush()
+                await revoke_loaded_session(
+                    session,
+                    locked_session,
+                    reason=revoked_reason,
+                    revoked_at=now,
+                )
                 await session.commit()
                 raise AppError(
                     ErrorCode.AUTH_SESSION_REVOKED,
@@ -735,8 +745,7 @@ async def refresh_session_tokens(
             previous_tenant_id = str(current_tenant_id)
             locked_session.session_type = SessionType.PENDING_TENANT
             locked_session.current_tenant_id = None
-            locked_session.session_version += 1
-            await session.flush()
+            await bump_session_version(session, locked_session)
             await record_platform_audit(
                 session,
                 actor_type=AuditActorType.SYSTEM,
@@ -1197,8 +1206,7 @@ async def change_current_password(
         revoked_at=now,
         exclude_session_id=locked_session.id,
     )
-    locked_session.session_version += 1
-    await session.flush()
+    await bump_session_version(session, locked_session)
 
     await record_platform_audit(
         session,
@@ -1314,8 +1322,7 @@ async def enter_platform_workspace(
 
     locked_session.session_type = SessionType.PLATFORM
     locked_session.current_tenant_id = None
-    locked_session.session_version += 1
-    await session.flush()
+    await bump_session_version(session, locked_session)
 
     await record_platform_audit(
         session,
@@ -1788,8 +1795,7 @@ async def enter_tenant_workspace(
     )
     locked_session.session_type = SessionType.TENANT
     locked_session.current_tenant_id = locked_tenant.id
-    locked_session.session_version += 1
-    await session.flush()
+    await bump_session_version(session, locked_session)
 
     await record_platform_audit(
         session,
@@ -1873,13 +1879,14 @@ async def revoke_tenant_sessions(
         and item.session_type is SessionType.TENANT
         and item.current_tenant_id == tenant_id
     ]
-    for item in target_sessions:
-        item.status = SessionStatus.REVOKED
-        item.revoked_reason = clean_reason
-        item.revoked_at = effective_revoked_at
-
     revoked_count = len(target_sessions)
     if revoked_count > 0:
+        await revoke_loaded_sessions(
+            platform_session,
+            target_sessions,
+            reason=clean_reason,
+            revoked_at=effective_revoked_at,
+        )
         await platform_session.flush()
         await record_platform_audit(
             platform_session,
@@ -1927,10 +1934,12 @@ async def logout_current_session(
     if not verify_refresh_token_secret(parsed_refresh.secret, locked_session.refresh_token_hash):
         raise AppError(ErrorCode.AUTH_REQUIRED, "缺少或无效的刷新令牌")
 
-    locked_session.status = SessionStatus.REVOKED
-    locked_session.revoked_reason = LOGOUT_REVOKED_REASON
-    locked_session.revoked_at = now
-    await session.flush()
+    await revoke_loaded_session(
+        session,
+        locked_session,
+        reason=LOGOUT_REVOKED_REASON,
+        revoked_at=now,
+    )
 
     await record_platform_audit(
         session,
@@ -2347,10 +2356,12 @@ async def revoke_my_session(
     ):
         raise AppError(ErrorCode.NOT_FOUND, "指定的登录会话不存在或已失效")
 
-    target.status = SessionStatus.REVOKED
-    target.revoked_reason = SELF_REVOKED_REASON
-    target.revoked_at = now
-    await session.flush()
+    await revoke_loaded_session(
+        session,
+        target,
+        reason=SELF_REVOKED_REASON,
+        revoked_at=now,
+    )
 
     await record_platform_audit(
         session,
@@ -2401,12 +2412,15 @@ async def revoke_my_other_sessions(
         .all()
     )
 
-    revoked_ids: list[str] = []
-    for item in targets:
-        item.status = SessionStatus.REVOKED
-        item.revoked_reason = SELF_REVOKED_OTHERS_REASON
-        item.revoked_at = now
-        revoked_ids.append(str(item.id))
+    revoked_ids = [
+        str(sid)
+        for sid in await revoke_loaded_sessions(
+            session,
+            targets,
+            reason=SELF_REVOKED_OTHERS_REASON,
+            revoked_at=now,
+        )
+    ]
 
     if targets:
         await session.flush()
