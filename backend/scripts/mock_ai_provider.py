@@ -43,6 +43,16 @@ class FailNextRequest(BaseModel):
     delay_seconds: float = Field(default=1.5, ge=0.0, le=30.0, description="timeout 模式休眠秒数")
 
 
+class HoldNextRequest(BaseModel):
+    """控制接口 POST /__mock/hold-next 入参（用于零竞态验证运行中强制公告拦截）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    after_tool_results: int = Field(
+        default=1, ge=0, le=10, description="当请求消息中工具返回条数达到该值时挂起等待放行"
+    )
+
+
 @dataclass(slots=True)
 class _QueuedFailure:
     mode: Literal["429", "500", "timeout"]
@@ -57,6 +67,9 @@ class MockAiProviderState:
         self.failures: deque[_QueuedFailure] = deque()
         self.primary_429_seen: set[str] = set()
         self.request_count: int = 0
+        self.hold_after_tool_results: int | None = None
+        self.hold_event: asyncio.Event | None = None
+        self.is_holding: bool = False
 
     def record_capture(self, body: Mapping[str, Any]) -> None:
         if self.capture_path is None:
@@ -74,10 +87,23 @@ class MockAiProviderState:
             return self.failures.popleft()
         return None
 
+    def arm_hold(self, after_tool_results: int) -> None:
+        self.hold_after_tool_results = after_tool_results
+        self.hold_event = asyncio.Event()
+        self.is_holding = False
+
+    def release_hold(self) -> None:
+        self.hold_after_tool_results = None
+        self.is_holding = False
+        if self.hold_event is not None:
+            self.hold_event.set()
+
     def reset(self) -> None:
         self.failures.clear()
         self.primary_429_seen.clear()
         self.request_count = 0
+        self.release_hold()
+        self.hold_event = None
 
 
 def _validate_bearer_auth(authorization: str | None) -> JSONResponse | None:
@@ -230,6 +256,65 @@ def _decide_response(
             ]
             return 200, None, calls
 
+    # 3b) 场景标记：单草稿（提出 1 份 announcement_update_draft 写入调用，供并发冲突/切租户验收）
+    if "【模拟:单草稿】" in user_text:
+        if tool_results:
+            return 200, f"已处理单草稿确认结果（共 {len(tool_results)} 项）。", None
+        uuids = _UUID_RE.findall(user_text)
+        if len(uuids) >= 1 and _has_tool_named(tool_list, "announcement_update_draft"):
+            return (
+                200,
+                None,
+                [
+                    _make_tool_call(
+                        "announcement_update_draft",
+                        {
+                            "announcement_id": uuids[0],
+                            "expected_version": 1,
+                            "title": "模拟更新单草稿",
+                            "content_markdown": "这是模拟供应商提出的单份草稿更新内容。",
+                            "summary": "模拟单草稿摘要",
+                        },
+                    )
+                ],
+            )
+
+    # 3c) 场景标记：查员工（调用 employee_search 只读工具并汇总可见员工姓名/工号，供黄金样表四出口验收）
+    if "【模拟:查员工】" in user_text:
+        if not tool_results and _has_tool_named(tool_list, "employee_search"):
+            return 200, None, [_make_tool_call("employee_search", {"page_size": 20})]
+        if tool_results:
+            raw_content = str(tool_results[-1].get("content") or "")
+            try:
+                parsed = json.loads(raw_content)
+                items = parsed.get("items") if isinstance(parsed, dict) else None
+                if isinstance(items, list):
+                    names = [
+                        str(it.get("display_name") or it.get("employee_no") or "")
+                        for it in items
+                        if isinstance(it, dict)
+                    ]
+                    joined = "、".join(n for n in names if n) or "无"
+                    return 200, f"共查询到 {len(items)} 名可见员工：{joined}。", None
+            except Exception:
+                pass
+            return 200, f"已完成员工查询（共 {len(tool_results)} 条工具返回）。", None
+
+    # 3d) 场景标记：查详情（按 UUID 调用 employee_get 只读工具）
+    if "【模拟:查详情】" in user_text:
+        uuids = _UUID_RE.findall(user_text)
+        if not tool_results and uuids and _has_tool_named(tool_list, "employee_get"):
+            return 200, None, [_make_tool_call("employee_get", {"employee_id": uuids[0]})]
+        if tool_results:
+            raw_content = str(tool_results[-1].get("content") or "")
+            return 200, f"员工详情查询结果：{raw_content[:200]}", None
+
+    # 3e) 场景标记：两步查员工（连续两次调用 employee_search，配合 /__mock/hold-next 验运行中强制公告拦截）
+    if "【模拟:两步查员工】" in user_text:
+        if len(tool_results) < 2 and _has_tool_named(tool_list, "employee_search"):
+            return 200, None, [_make_tool_call("employee_search", {"page_size": 10})]
+        return 200, f"已完成两步查询（共 {len(tool_results)} 次工具调用）。", None
+
     # 4) 默认确定性回复
     if tool_results:
         return 200, f"已完成工具查询并汇总结果（共 {len(tool_results)} 条工具返回）。", None
@@ -263,6 +348,25 @@ def create_mock_ai_app(*, capture_path: Path | None = None) -> FastAPI:
         state.reset()
         return {"ok": True}
 
+    @mock_app.post("/__mock/hold-next")
+    async def configure_hold_next(payload: HoldNextRequest) -> dict[str, Any]:
+        state.arm_hold(payload.after_tool_results)
+        return {"ok": True, "after_tool_results": payload.after_tool_results}
+
+    @mock_app.post("/__mock/release-hold")
+    async def release_hold() -> dict[str, Any]:
+        state.release_hold()
+        return {"ok": True}
+
+    @mock_app.get("/__mock/status")
+    async def mock_status() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "request_count": state.request_count,
+            "queued_failures": len(state.failures),
+            "is_holding": state.is_holding,
+        }
+
     @mock_app.get("/v1/models")
     async def list_models(authorization: str | None = Header(default=None)) -> JSONResponse:
         auth_err = _validate_bearer_auth(authorization)
@@ -290,6 +394,27 @@ def create_mock_ai_app(*, capture_path: Path | None = None) -> FastAPI:
         body: dict[str, Any] = await request.json()
         state.request_count += 1
         state.record_capture(body)
+
+        raw_msgs = body.get("messages")
+        tool_msg_count = (
+            sum(1 for m in raw_msgs if isinstance(m, dict) and m.get("role") == "tool")
+            if isinstance(raw_msgs, list)
+            else 0
+        )
+        if (
+            state.hold_after_tool_results is not None
+            and state.hold_event is not None
+            and tool_msg_count >= state.hold_after_tool_results
+        ):
+            hold_ev = state.hold_event
+            state.hold_after_tool_results = None
+            state.is_holding = True
+            try:
+                await asyncio.wait_for(hold_ev.wait(), timeout=30.0)
+            except TimeoutError:
+                pass
+            finally:
+                state.is_holding = False
 
         queued = state.pop_failure()
         if queued is not None:

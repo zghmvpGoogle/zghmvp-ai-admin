@@ -16,6 +16,7 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 
 import {
+  AiContextRouteName,
   AnnouncementStatus,
   ErrorCode,
   NotificationLevel,
@@ -34,6 +35,7 @@ import {
   type RichTextUploadedAsset,
   type TiptapDocJSON,
 } from '@/components/common'
+import { AiFill, AiWritingAssist, useAiPageContext, type AiWritingAssistApplyPayload } from '@/features/ai'
 import { RevokeAnnouncementModal } from '@/features/announcements/components/RevokeAnnouncementModal'
 import { CollaboratorsCard, TargetSelectorCard } from '@/features/announcements/components/TargetSelectorCard'
 import {
@@ -194,6 +196,114 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
     mode === 'new'
       ? hasEditPerm
       : hasEditPerm && (initialDetail?.can_edit ?? true) && announcementStatus !== AnnouncementStatus.revoked
+  const isTenantDraftAiAllowed =
+    workspace === 'tenant' && announcementStatus === AnnouncementStatus.draft && canEditForm
+
+  useAiPageContext({
+    enabled: workspace === 'tenant',
+    routeName: AiContextRouteName['tenantannouncements-edit'],
+    selected: savedAnnouncementId ? { type: 'announcement', ids: [savedAnnouncementId] } : null,
+    filter: {},
+  })
+
+  const aiFillCurrentValues = useMemo<Record<string, unknown>>(
+    () => ({
+      title,
+      summary,
+      level,
+      pinned,
+      scheduled_at: scheduledAtLocal ? parseDateTimeLocalToIso(scheduledAtLocal) : null,
+      expires_at: expiresAtLocal ? parseDateTimeLocalToIso(expiresAtLocal) : null,
+      targets: {
+        all: Boolean(tenantTargets.all),
+        departments: tenantTargets.departments ?? [],
+        roles: tenantTargets.roles ?? [],
+        groups: tenantTargets.groups ?? [],
+      },
+    }),
+    [expiresAtLocal, level, pinned, scheduledAtLocal, summary, tenantTargets, title],
+  )
+
+  const handleApplyAiFill = useCallback((values: Record<string, unknown>) => {
+    if (typeof values.title === 'string') {
+      setTitle(values.title.slice(0, 120))
+    }
+    if (typeof values.summary === 'string') {
+      setSummary(values.summary.slice(0, 300))
+    }
+    if (
+      typeof values.level === 'string' &&
+      Object.values(NotificationLevel).includes(values.level as NotificationLevel)
+    ) {
+      setLevel(values.level as NotificationLevel)
+    }
+    if (typeof values.pinned === 'boolean') {
+      setPinned(values.pinned)
+    }
+    if (typeof values.scheduled_at === 'string') {
+      setScheduledAtLocal(formatIsoToDateTimeLocal(values.scheduled_at))
+    }
+    if (typeof values.expires_at === 'string') {
+      setExpiresAtLocal(formatIsoToDateTimeLocal(values.expires_at))
+    }
+    if (typeof values.targets === 'object' && values.targets !== null) {
+      const nextRaw = values.targets as Record<string, unknown>
+      setTenantTargets((prev) => ({
+        all: Boolean(nextRaw.all),
+        departments: Array.isArray(nextRaw.departments)
+          ? (nextRaw.departments as AnnouncementTargets['departments'])
+          : prev.departments,
+        roles: Array.isArray(nextRaw.roles) ? (nextRaw.roles as string[]) : prev.roles,
+        groups: Array.isArray(nextRaw.groups) ? (nextRaw.groups as string[]) : prev.groups,
+        // 严禁 AI 改动已选指定员工列表
+        employees: prev.employees ?? [],
+      }))
+    }
+    // 仅标记表单已修改，绝不自动保存草稿
+    setIsDirty(true)
+  }, [])
+
+  const applyOptionalSuggestions = useCallback((payload: AiWritingAssistApplyPayload) => {
+    if (payload.titleSuggestion) {
+      setTitle(payload.titleSuggestion.slice(0, 120))
+    }
+    if (payload.summarySuggestion) {
+      setSummary(payload.summarySuggestion.slice(0, 300))
+    }
+  }, [])
+
+  const handleReplaceAiWriting = useCallback(
+    (payload: AiWritingAssistApplyPayload) => {
+      setContent(payload.content)
+      applyOptionalSuggestions(payload)
+      setIsDirty(true)
+    },
+    [applyOptionalSuggestions],
+  )
+
+  const handleInsertAiWriting = useCallback(
+    (payload: AiWritingAssistApplyPayload) => {
+      setContent((prev) => {
+        const prevNodes: unknown[] = Array.isArray(prev.content) ? prev.content : []
+        const nextNodes: unknown[] = Array.isArray(payload.content.content) ? payload.content.content : []
+        const firstPrev =
+          prevNodes.length === 1 && typeof prevNodes[0] === 'object' && prevNodes[0] !== null
+            ? (prevNodes[0] as Record<string, unknown>)
+            : null
+        const isPrevEmptyParagraph =
+          firstPrev !== null &&
+          firstPrev.type === 'paragraph' &&
+          (!Array.isArray(firstPrev.content) || firstPrev.content.length === 0)
+        return {
+          type: 'doc',
+          content: isPrevEmptyParagraph ? [...nextNodes] : [...prevNodes, ...nextNodes],
+        }
+      })
+      applyOptionalSuggestions(payload)
+      setIsDirty(true)
+    },
+    [applyOptionalSuggestions],
+  )
   const isRevision = currentVersionNo > 0
   const isBusy =
     createDraftMutation.isPending ||
@@ -636,8 +746,17 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
         {/* 左栏：标题、摘要、富文本正文、版本历史 */}
         <div className="flex flex-col gap-3 xl:col-span-8">
           <Card className="rounded-lg border border-separator bg-surface p-0">
-            <Card.Header className="border-b border-separator px-4 py-3">
+            <Card.Header className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-separator px-4 py-3">
               <Card.Title className="text-sm font-semibold text-foreground">公告内容</Card.Title>
+              {isTenantDraftAiAllowed ? (
+                <AiFill
+                  formKey="announcements.edit"
+                  currentValues={aiFillCurrentValues}
+                  requiredPermission={perms.edit}
+                  sessionManager={sessionManager}
+                  onFill={handleApplyAiFill}
+                />
+              ) : null}
             </Card.Header>
             <Card.Content className="flex flex-col gap-4 p-4">
               <label className="flex flex-col gap-1.5 text-xs font-medium text-foreground">
@@ -675,6 +794,21 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
 
               <div className="flex flex-col gap-1.5">
                 <span className="text-xs font-medium text-foreground">公告正文</span>
+                {isTenantDraftAiAllowed ? (
+                  <AiWritingAssist
+                    formKey="announcements.edit"
+                    current={{
+                      title,
+                      summary: summary || null,
+                      content,
+                      level,
+                    }}
+                    requiredPermission={perms.edit}
+                    sessionManager={sessionManager}
+                    onReplaceContent={handleReplaceAiWriting}
+                    onInsertContent={handleInsertAiWriting}
+                  />
+                ) : null}
                 {canEditForm ? (
                   <RichTextEditor
                     value={content}

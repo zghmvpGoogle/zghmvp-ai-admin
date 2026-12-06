@@ -5,6 +5,7 @@ import { useStore } from 'zustand'
 
 import { ErrorCode, TenantMembershipStatus } from '@/api/generated/model'
 import { hasPermission, ProChip, ProStatusDot } from '@/components/common'
+import { AiSummary } from '@/features/ai'
 import { EffectivePermissionsDrawer, EmployeeGrantRulesTab, GRANT_PERMISSIONS } from '@/features/grants'
 import {
   EmployeeRoleAssignmentsSection,
@@ -78,18 +79,29 @@ export function EmployeeDetailDrawer({
                   <UserCheck className="size-4 text-accent" aria-hidden="true" />
                   员工详情
                 </span>
-                {detail && canReadEffective ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onPress={() => {
-                      setShowEffectiveDrawer(true)
-                    }}
-                  >
-                    <ShieldCheck className="size-3.5" aria-hidden="true" />
-                    有效权限
-                  </Button>
+                {detail ? (
+                  <div className="flex items-center gap-1.5">
+                    <AiSummary
+                      pageKey="users.employee"
+                      target={{ record_id: detail.employee_id }}
+                      requiredPermission="user:employee:read"
+                      label="AI 摘要"
+                      sessionManager={sessionManager}
+                    />
+                    {canReadEffective ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onPress={() => {
+                          setShowEffectiveDrawer(true)
+                        }}
+                      >
+                        <ShieldCheck className="size-3.5" aria-hidden="true" />
+                        有效权限
+                      </Button>
+                    ) : null}
+                  </div>
                 ) : null}
               </Drawer.Heading>
             </Drawer.Header>

@@ -496,3 +496,224 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
 export const apiFetch = createApiFetch(operationContracts, {
   getRuntime: () => defaultApiRuntime,
 })
+
+/**
+ * 供 AI SDK v7 DefaultChatTransport 使用的流式请求函数：
+ * - 复用同源校验、访问令牌注入、会话级 AbortSignal 中止、401 跨标签单次刷新重试与 403 ANNOUNCEMENT_ACK_REQUIRED 统一门禁拦截；
+ * - 2xx 响应直接原样返回流式 Response（不预先缓冲响应体），非 2xx 按标准 ErrorResponse 解析并触发统一错误码副作用后抛出 ApiError。
+ */
+export function createApiStreamFetch(options?: CreateApiFetchOptions): typeof fetch {
+  const resolveRuntime = options?.getRuntime ?? (() => null)
+
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+    const trustedOrigin = options?.allowedOrigin ?? window.location.origin
+    const requestUrl = resolveTrustedApiUrl(rawUrl, trustedOrigin)
+
+    const fetchFn = options?.fetchImpl ?? globalThis.fetch
+    const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
+    const isPublicNoAuth = PUBLIC_NO_AUTH_PATHS.has(requestUrl.pathname)
+    const runtime = resolveRuntime()
+
+    const executeAttempt = async (overrideToken: string | null, hasRetried: boolean): Promise<Response> => {
+      const requestSessionVersion = !isPublicNoAuth && runtime ? runtime.getSessionVersion() : null
+      const requestWorkspace = !isPublicNoAuth && runtime ? (runtime.getServerWorkspace?.() ?? null) : null
+
+      const isRequestStale = (): boolean => {
+        if (isPublicNoAuth || !runtime) {
+          return false
+        }
+        if (requestSessionVersion !== null && runtime.getSessionVersion() !== requestSessionVersion) {
+          return true
+        }
+        if (requestWorkspace !== null) {
+          const currentWorkspace = runtime.getServerWorkspace?.() ?? null
+          if (
+            currentWorkspace === null ||
+            currentWorkspace.tenantId !== requestWorkspace.tenantId ||
+            currentWorkspace.sessionVersion !== requestWorkspace.sessionVersion ||
+            currentWorkspace.sessionType !== requestWorkspace.sessionType
+          ) {
+            return true
+          }
+        }
+        return false
+      }
+
+      const createStaleError = (): StaleSessionResponseError => {
+        const currentWorkspace = runtime?.getServerWorkspace?.() ?? null
+        return new StaleSessionResponseError(requestSessionVersion ?? 0, runtime?.getSessionVersion() ?? 0, {
+          requestTenantId: requestWorkspace?.tenantId ?? null,
+          currentTenantId: currentWorkspace?.tenantId ?? null,
+        })
+      }
+
+      const headers = new Headers(input instanceof Request ? input.headers : undefined)
+      if (init?.headers) {
+        const extra = new Headers(init.headers)
+        extra.forEach((value, key) => {
+          headers.set(key, value)
+        })
+      }
+
+      let sentToken: string | null = null
+      if (!isPublicNoAuth) {
+        if (overrideToken !== null) {
+          headers.set('Authorization', `Bearer ${overrideToken}`)
+          sentToken = overrideToken
+        } else if (!headers.has('Authorization')) {
+          const token = runtime?.getAccessToken() ?? null
+          if (token !== null) {
+            headers.set('Authorization', `Bearer ${token}`)
+            sentToken = token
+          }
+        } else {
+          const rawAuth = headers.get('Authorization')
+          if (rawAuth?.toLowerCase().startsWith('bearer ')) {
+            sentToken = rawAuth.slice(7).trim() || null
+          }
+        }
+      }
+
+      const sessionAbortSignal = !isPublicNoAuth && runtime ? runtime.getSessionAbortSignal() : undefined
+      const { signal, cleanup } = combineAbortSignals(init?.signal, sessionAbortSignal)
+
+      let response: Response
+      try {
+        response = await fetchFn(requestUrl, {
+          ...init,
+          method,
+          headers,
+          credentials: init?.credentials ?? 'include',
+          signal,
+        })
+      } catch (error) {
+        cleanup()
+        if (isRequestStale()) {
+          throw createStaleError()
+        }
+        throw error
+      }
+
+      if (isRequestStale()) {
+        cleanup()
+        void response.body?.cancel().catch(() => undefined)
+        throw createStaleError()
+      }
+
+      if (response.ok) {
+        // 保持会话中止信号在流式读取期间仍有效；当流被中止或读毕时释放监听
+        if (signal) {
+          signal.addEventListener('abort', cleanup, { once: true })
+        }
+        return response
+      }
+
+      let rawText: string
+      try {
+        rawText = await response.text()
+      } finally {
+        cleanup()
+      }
+
+      if (isRequestStale()) {
+        throw createStaleError()
+      }
+
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(rawText)
+      } catch {
+        throw new ContractError(response.status, rawText, '错误响应体不是合法 JSON')
+      }
+
+      const checkedError = errorResponseSchema.safeParse(parsed)
+      if (!checkedError.success) {
+        throw new ContractError(response.status, rawText, checkedError.error.message)
+      }
+
+      const apiError = new ApiError(response.status, checkedError.data as ErrorResponse)
+      if (!runtime) {
+        throw apiError
+      }
+
+      switch (apiError.code) {
+        case ErrorCode.AUTH_TOKEN_EXPIRED: {
+          if (!hasRetried && !isPublicNoAuth) {
+            let refreshed: SessionTokenResponse
+            try {
+              refreshed = await runtime.refreshAccessToken({
+                failedToken: sentToken,
+                originEpoch: requestSessionVersion ?? undefined,
+              })
+            } catch (refreshError) {
+              if (requestSessionVersion !== null && runtime.getSessionVersion() !== requestSessionVersion) {
+                throw new StaleSessionResponseError(requestSessionVersion, runtime.getSessionVersion())
+              }
+              throw refreshError
+            }
+
+            if (requestSessionVersion !== null && runtime.getSessionVersion() !== requestSessionVersion) {
+              throw new StaleSessionResponseError(requestSessionVersion, runtime.getSessionVersion())
+            }
+
+            if (requestWorkspace !== null) {
+              const refreshedTenantId = refreshed.tenant_id ?? null
+              if (
+                refreshed.session_type !== requestWorkspace.sessionType ||
+                refreshed.session_version !== requestWorkspace.sessionVersion ||
+                refreshedTenantId !== requestWorkspace.tenantId
+              ) {
+                throw new StaleSessionResponseError(requestSessionVersion ?? 0, runtime.getSessionVersion())
+              }
+            }
+
+            return executeAttempt(refreshed.access_token, true)
+          }
+
+          await runtime.onAuthRequired(apiError, requestSessionVersion)
+          throw apiError
+        }
+        case ErrorCode.AUTH_SESSION_REVOKED:
+          await runtime.onSessionRevoked(apiError, requestSessionVersion)
+          throw apiError
+        case ErrorCode.AUTH_REQUIRED:
+          await runtime.onAuthRequired(apiError, requestSessionVersion)
+          throw apiError
+        case ErrorCode.AUTH_SESSION_STALE:
+          await runtime.onSessionStale({
+            error: apiError,
+            failedToken: sentToken,
+            requestSessionVersion,
+          })
+          throw apiError
+        case ErrorCode.PASSWORD_CHANGE_REQUIRED:
+          await runtime.onPasswordChangeRequired(apiError, requestSessionVersion)
+          throw apiError
+        case ErrorCode.TENANT_SELECTION_REQUIRED:
+          await runtime.onTenantSelectionRequired(apiError, requestSessionVersion)
+          throw apiError
+        case ErrorCode.TENANT_UNAVAILABLE:
+          await runtime.onTenantUnavailable?.(apiError, requestSessionVersion)
+          throw apiError
+        case ErrorCode.TENANT_MAINTENANCE:
+          await runtime.onTenantMaintenance?.(apiError, requestSessionVersion)
+          throw apiError
+        case ErrorCode.PERMISSION_DENIED:
+          await runtime.onPermissionDenied(apiError, requestSessionVersion)
+          throw apiError
+        case ErrorCode.ANNOUNCEMENT_ACK_REQUIRED:
+          await runtime.onAnnouncementAckRequired?.(apiError, requestSessionVersion)
+          throw apiError
+        default:
+          throw apiError
+      }
+    }
+
+    return executeAttempt(null, false)
+  }
+}
+
+export const apiStreamFetch = createApiStreamFetch({
+  getRuntime: () => defaultApiRuntime,
+})

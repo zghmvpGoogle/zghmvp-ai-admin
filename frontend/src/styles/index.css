@@ -1,5 +1,6 @@
 /* 顺序固定：先 tailwindcss，再 HeroUI 样式，最后品牌主题 */
 @import 'tailwindcss';
+@source '../../node_modules/streamdown/dist/*.js';
 @import '@heroui/styles';
 @import '../themes/brand/index.css';
 
@@ -146,5 +147,103 @@
     height: 0;
     color: var(--muted);
     pointer-events: none;
+  }
+
+  .ai-markdown {
+    color: var(--foreground);
+    font-size: 0.8125rem;
+    line-height: 1.6;
+    word-break: break-word;
+  }
+
+  .ai-markdown p {
+    margin: 0.375rem 0;
+  }
+
+  .ai-markdown p:first-child {
+    margin-top: 0;
+  }
+
+  .ai-markdown p:last-child {
+    margin-bottom: 0;
+  }
+
+  .ai-markdown h1,
+  .ai-markdown h2,
+  .ai-markdown h3 {
+    margin: 0.625rem 0 0.375rem;
+    font-weight: 600;
+    color: var(--foreground);
+  }
+
+  .ai-markdown h1 {
+    font-size: 1rem;
+  }
+
+  .ai-markdown h2 {
+    font-size: 0.9375rem;
+  }
+
+  .ai-markdown h3 {
+    font-size: 0.875rem;
+  }
+
+  .ai-markdown ul {
+    margin: 0.375rem 0;
+    padding-left: 1.25rem;
+    list-style-type: disc;
+  }
+
+  .ai-markdown ol {
+    margin: 0.375rem 0;
+    padding-left: 1.25rem;
+    list-style-type: decimal;
+  }
+
+  .ai-markdown li {
+    margin: 0.125rem 0;
+  }
+
+  .ai-markdown table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0.5rem 0;
+    font-size: 0.75rem;
+  }
+
+  .ai-markdown th,
+  .ai-markdown td {
+    border: 1px solid var(--separator);
+    padding: 0.375rem 0.5rem;
+    text-align: left;
+  }
+
+  .ai-markdown th {
+    background-color: var(--surface-secondary);
+    font-weight: 600;
+  }
+
+  .ai-markdown code {
+    padding: 0.0625rem 0.3125rem;
+    border-radius: 0.25rem;
+    background-color: var(--surface-secondary);
+    border: 1px solid var(--separator);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.75rem;
+  }
+
+  .ai-markdown pre {
+    margin: 0.5rem 0;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.375rem;
+    background-color: var(--surface-secondary);
+    border: 1px solid var(--separator);
+    overflow-x: auto;
+  }
+
+  .ai-markdown pre code {
+    padding: 0;
+    border: 0;
+    background-color: transparent;
   }
 }

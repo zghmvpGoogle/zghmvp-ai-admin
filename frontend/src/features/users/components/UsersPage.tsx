@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 
 import {
+  AiContextRouteName,
   EmployeeAllowedAction,
   EmployeeSortField,
   TenantApprovalActionInput,
@@ -24,6 +25,7 @@ import {
   type ProTableColumn,
   type QueryFilterItem,
 } from '@/components/common'
+import { AiFilter, AiSummary, useAiPageContext } from '@/features/ai'
 import { APPROVAL_PERMISSIONS, CreateApprovalModal, type CreateApprovalTarget } from '@/features/approvals'
 import { EffectivePermissionsDrawer, GRANT_PERMISSIONS } from '@/features/grants'
 import {
@@ -59,6 +61,7 @@ export interface UsersPageProps {
 
 interface UsersFilterBarProps {
   search: UsersSearchParams
+  sessionManager: SessionManager
   filterDepartments: readonly { department_id: string; name: string; selectable: boolean; depth: number }[]
   filterRoles: readonly { role_id: string; name: string }[]
   isSubmitting: boolean
@@ -69,6 +72,7 @@ interface UsersFilterBarProps {
 
 function UsersFilterBar({
   search,
+  sessionManager,
   filterDepartments,
   filterRoles,
   isSubmitting,
@@ -227,6 +231,73 @@ function UsersFilterBar({
     [draftDeptId, draftIncludeDescendants, draftKeyword, draftRoleId, draftStatus, filterDepartments, filterRoles],
   )
 
+  const currentDraftFilter = useMemo<Record<string, unknown>>(
+    () => ({
+      ...(draftKeyword.trim() ? { keyword: draftKeyword.trim() } : {}),
+      ...(draftDeptId ? { department_id: draftDeptId, include_descendants: draftIncludeDescendants } : {}),
+      ...(draftStatus ? { member_status: draftStatus } : {}),
+      ...(draftRoleId ? { role_id: draftRoleId } : {}),
+    }),
+    [draftDeptId, draftIncludeDescendants, draftKeyword, draftRoleId, draftStatus],
+  )
+
+  const formatAiFilterEntry = useCallback(
+    (key: string, value: unknown): { label: string; value: string } | null => {
+      if (value === null || value === undefined || value === '') {
+        return null
+      }
+      if (key === 'department_id' && typeof value === 'string') {
+        const matched = filterDepartments.find((d) => d.department_id === value)
+        return { label: '归属部门', value: matched?.name ?? value }
+      }
+      if (key === 'role_id' && typeof value === 'string') {
+        const matched = filterRoles.find((r) => r.role_id === value)
+        return { label: '角色', value: matched?.name ?? value }
+      }
+      if (key === 'keyword' && typeof value === 'string') {
+        return { label: '关键字', value }
+      }
+      if (key === 'include_descendants' && typeof value === 'boolean') {
+        return { label: '含下级部门', value: value ? '是' : '否' }
+      }
+      if (key === 'member_status' && typeof value === 'string') {
+        return {
+          label: '成员状态',
+          value:
+            value === TenantMembershipStatus.active
+              ? '正常'
+              : value === TenantMembershipStatus.disabled
+                ? '已停用'
+                : value,
+        }
+      }
+      if (typeof value === 'string' || typeof value === 'number') {
+        return { label: key, value: String(value) }
+      }
+      return null
+    },
+    [filterDepartments, filterRoles],
+  )
+
+  // 回填 AI 筛选建议到草稿筛选栏，绝不自动触发查询
+  const handleAiFillDraft = useCallback((proposed: Record<string, unknown>) => {
+    if ('keyword' in proposed) {
+      setDraftKeyword(typeof proposed.keyword === 'string' ? proposed.keyword : '')
+    }
+    if ('department_id' in proposed) {
+      setDraftDeptId(typeof proposed.department_id === 'string' ? proposed.department_id : '')
+    }
+    if ('include_descendants' in proposed && typeof proposed.include_descendants === 'boolean') {
+      setDraftIncludeDescendants(proposed.include_descendants)
+    }
+    if ('member_status' in proposed) {
+      setDraftStatus(typeof proposed.member_status === 'string' ? proposed.member_status : '')
+    }
+    if ('role_id' in proposed) {
+      setDraftRoleId(typeof proposed.role_id === 'string' ? proposed.role_id : '')
+    }
+  }, [])
+
   return (
     <QueryFilter
       ariaLabel="员工筛选条件"
@@ -235,6 +306,16 @@ function UsersFilterBar({
       isSubmitting={isSubmitting}
       onSearch={handleApplyFilters}
       onReset={handleResetFilters}
+      aiEntrySlot={
+        <AiFilter
+          pageKey="users.employees"
+          currentFilter={currentDraftFilter}
+          requiredPermission={USER_PERMISSIONS.read}
+          sessionManager={sessionManager}
+          formatFilterEntry={formatAiFilterEntry}
+          onApply={handleAiFillDraft}
+        />
+      }
     />
   )
 }
@@ -271,6 +352,12 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
   const apiParams = useMemo(() => toListEmployeesApiParams(search), [search])
   const listQuery = useEmployeesListQuery(apiParams, sessionManager)
   const filterOptionsQuery = useEmployeeFilterOptionsQuery(sessionManager)
+
+  useAiPageContext({
+    routeName: AiContextRouteName.tenantusers,
+    selected: detailEmployeeId ? { type: 'employee', ids: [detailEmployeeId] } : null,
+    filter: apiParams,
+  })
 
   const createExportMutation = useCreateEmployeeExport()
   const pollExportMutation = usePollEmployeeExportMutation()
@@ -503,6 +590,7 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
       <UsersFilterBar
         key={searchFilterSignature}
         search={search}
+        sessionManager={sessionManager}
         filterDepartments={filterDepartments}
         filterRoles={filterRoles}
         isSubmitting={listQuery.isFetching}
@@ -574,19 +662,28 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
           onSearchChange(nextSearch)
         }}
         secondaryActions={
-          <Can permission={USER_PERMISSIONS.export}>
-            <Button
-              size="sm"
-              variant="outline"
-              onPress={() => {
-                setFeedback(null)
-                setIsExportOpen(true)
-              }}
-            >
-              <Download className="size-3.5" aria-hidden="true" />
-              导出
-            </Button>
-          </Can>
+          <div className="flex flex-wrap items-center gap-2">
+            <AiSummary
+              pageKey="users.employees"
+              target={{ list_query: apiParams }}
+              requiredPermission={USER_PERMISSIONS.read}
+              label="AI 摘要"
+              sessionManager={sessionManager}
+            />
+            <Can permission={USER_PERMISSIONS.export}>
+              <Button
+                size="sm"
+                variant="outline"
+                onPress={() => {
+                  setFeedback(null)
+                  setIsExportOpen(true)
+                }}
+              >
+                <Download className="size-3.5" aria-hidden="true" />
+                导出
+              </Button>
+            </Can>
+          </div>
         }
         primaryActions={
           <Can permission={USER_PERMISSIONS.create}>

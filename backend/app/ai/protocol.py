@@ -352,7 +352,7 @@ def dump_ui_messages(messages: Sequence[ModelMessage]) -> list[dict[str, Any]]:
     """将 ModelMessage 序列转换为 AI SDK v7 UIMessage JSON 列表供前端重新打开会话展示。"""
     if not messages:
         return []
-    ui_msgs: list[UIMessage] = VercelAIAdapter.dump_messages(messages)
+    ui_msgs: list[UIMessage] = VercelAIAdapter.dump_messages(messages, sdk_version=7)
     return [msg.model_dump(mode="json", by_alias=True, exclude_none=True) for msg in ui_msgs]
 
 

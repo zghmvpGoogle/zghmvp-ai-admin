@@ -94,10 +94,27 @@ export interface StartFullstackEnvOptions {
   startWorker?: boolean
   /** 是否同时拉起第二个共享同一平台库的真实 uvicorn 实例及对应 Vite 代理（S4 跨实例刷新场景启用）。 */
   startSecondaryBackend?: boolean
+  /** 是否拉起本地回环模拟 AI 供应商（mock_ai_provider.py --capture）并以 development 环境启用 dev_local（S6 专用，绝不读取 .env.local）。 */
+  startMockAiProvider?: boolean
   /** 仅用于中断清理韧性测试：在停止子进程组后、执行删库前挂起钩子。 */
   beforeDropDatabase?: () => Promise<void>
   /** 仅用于进程组清理韧性测试：覆盖底层进程组信号发送或存活探针。 */
   processOps?: ProcessGroupControlOps
+}
+
+export interface S6AiConversationStateInspection {
+  conversationExists: boolean
+  deletedAt: string | null
+  messageCount: number
+  modelCallCount: number
+  confirmationCount: number
+}
+
+export interface S6AiAuditEventInspection {
+  found: boolean
+  action: string | null
+  viaAi: boolean
+  confirmationId: string | null
 }
 
 export interface Slice3aGoldenSeedResult {
@@ -163,6 +180,8 @@ export interface FullstackEnv {
   readonly backendURL: string
   readonly secondaryBaseURL: string | null
   readonly secondaryBackendURL: string | null
+  readonly mockAiProviderURL: string | null
+  readonly mockAiCapturePath: string | null
   readonly databaseName: string
   readonly runId: string
   readonly backendPid: number
@@ -170,11 +189,13 @@ export interface FullstackEnv {
   readonly frontendPid: number
   readonly secondaryFrontendPid: number | null
   readonly workerPid: number | null
+  readonly mockAiProviderPid: number | null
   readonly backendLogPath: string
   readonly secondaryBackendLogPath: string | null
   readonly frontendLogPath: string
   readonly secondaryFrontendLogPath: string | null
   readonly workerLogPath: string | null
+  readonly mockAiProviderLogPath: string | null
   readonly harnessLogPath: string
   createPlatformAdmin: (input: CreatePlatformAdminInput) => Promise<CreatedPlatformAdminCliResult>
   resetPlatformAdminPassword: (input: ResetPlatformAdminPasswordInput) => Promise<ResetPlatformAdminPasswordCliResult>
@@ -204,6 +225,11 @@ export interface FullstackEnv {
   }) => Promise<S5aRetentionStateInspection>
   runRetentionCli: (input: { platform?: boolean; tenantCode?: string }) => Promise<CommandOutput>
   inspectXlsxWatermark: (filePath: string) => Promise<XlsxWatermarkInspection>
+  inspectS6AiConversationState: (input: {
+    tenantCode: string
+    conversationId: string
+  }) => Promise<S6AiConversationStateInspection>
+  inspectS6AiAuditEvent: (input: { tenantCode: string; targetId: string }) => Promise<S6AiAuditEventInspection>
   /** 仅用于进程组清理韧性回归测试：经同一受追踪辅助进程组通道运行内联 Node 脚本。 */
   runTrackedHelperScript: (nodeScript: string) => Promise<CommandOutput>
   stop: () => Promise<void>
@@ -684,11 +710,14 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
   const logTag = `${runId}-${randomBytes(3).toString('hex')}`
   const startWorker = options?.startWorker === true
   const startSecondaryBackend = options?.startSecondaryBackend === true
+  const startMockAiProvider = options?.startMockAiProvider === true
   const backendLogPath = resolve(LOGS_DIR, `backend-${logTag}.log`)
   const secondaryBackendLogPath = startSecondaryBackend ? resolve(LOGS_DIR, `backend-secondary-${logTag}.log`) : null
   const frontendLogPath = resolve(LOGS_DIR, `frontend-${logTag}.log`)
   const secondaryFrontendLogPath = startSecondaryBackend ? resolve(LOGS_DIR, `frontend-secondary-${logTag}.log`) : null
   const workerLogPath = startWorker ? resolve(LOGS_DIR, `worker-${logTag}.log`) : null
+  const mockAiProviderLogPath = startMockAiProvider ? resolve(LOGS_DIR, `mock-ai-provider-${logTag}.log`) : null
+  const mockAiCapturePath = startMockAiProvider ? resolve(LOGS_DIR, `mock-ai-capture-${logTag}.jsonl`) : null
   const harnessLogPath = resolve(LOGS_DIR, `harness-${logTag}.log`)
   const harnessLogStream = createWriteStream(harnessLogPath, { flags: 'a' })
 
@@ -716,6 +745,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
   let backendPgid: number | null = null
   let secondaryBackendPgid: number | null = null
   let workerPgid: number | null = null
+  let mockAiProviderPgid: number | null = null
   let frontendPgid: number | null = null
   let secondaryFrontendPgid: number | null = null
   const activeHelpers = new Map<number, TrackedHelperEntry>()
@@ -723,6 +753,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
   let backendLogStream: WriteStream | null = null
   let secondaryBackendLogStream: WriteStream | null = null
   let workerLogStream: WriteStream | null = null
+  let mockAiProviderLogStream: WriteStream | null = null
   let frontendLogStream: WriteStream | null = null
   let secondaryFrontendLogStream: WriteStream | null = null
   let stopPromise: Promise<void> | null = null
@@ -894,6 +925,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       tryStopSync(secondaryFrontendPgid, 1_500)
       tryStopSync(frontendPgid, 1_500)
       tryStopSync(workerPgid, 1_500)
+      tryStopSync(mockAiProviderPgid, 1_500)
       tryStopSync(secondaryBackendPgid, 1_500)
       tryStopSync(backendPgid, 1_500)
       if (!databaseDropped) {
@@ -999,6 +1031,11 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         errors.push(error instanceof Error ? error : new Error(String(error)))
       }
       try {
+        await stopProcessGroup(mockAiProviderPgid, PROCESS_STOP_TIMEOUT_MS, processOps)
+      } catch (error) {
+        errors.push(error instanceof Error ? error : new Error(String(error)))
+      }
+      try {
         await stopProcessGroup(secondaryBackendPgid, PROCESS_STOP_TIMEOUT_MS, processOps)
       } catch (error) {
         errors.push(error instanceof Error ? error : new Error(String(error)))
@@ -1027,6 +1064,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         !checkGroupAlive(secondaryFrontendPgid) &&
         !checkGroupAlive(frontendPgid) &&
         !checkGroupAlive(workerPgid) &&
+        !checkGroupAlive(mockAiProviderPgid) &&
         !checkGroupAlive(secondaryBackendPgid) &&
         !checkGroupAlive(backendPgid) &&
         [...activeHelpers.keys()].every((pgid) => !checkGroupAlive(pgid)) &&
@@ -1038,6 +1076,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       secondaryFrontendLogStream?.end()
       frontendLogStream?.end()
       workerLogStream?.end()
+      mockAiProviderLogStream?.end()
       secondaryBackendLogStream?.end()
       backendLogStream?.end()
       harnessLogStream.end()
@@ -1101,7 +1140,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       PLATFORM_DATABASE_URL: platformDatabaseUrl,
       TOKEN_SIGNING_KEY: tokenSigningKey,
       CONFIG_ENCRYPTION_KEY: configEncryptionKey,
-      APP_ENV: 'test',
+      APP_ENV: startMockAiProvider ? 'development' : 'test',
       FILE_STORAGE_ROOT: storageDir,
       FILE_DELIVERY_MODE: 'direct',
     }
@@ -1244,6 +1283,48 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       writeHarnessLog(`真实 Procrastinate worker 已就绪：workerPgid=${String(workerPgid)}`)
     }
 
+    let mockAiProviderURL: string | null = null
+    if (startMockAiProvider && mockAiProviderLogPath !== null && mockAiCapturePath !== null) {
+      const mockAiPort = await allocateFreePort('127.0.0.1')
+      mockAiProviderURL = `http://127.0.0.1:${String(mockAiPort)}`
+      writeHarnessLog(`启动本地回环模拟 AI 供应商：${mockAiProviderURL}（capture=${mockAiCapturePath}）`)
+      mockAiProviderLogStream = createWriteStream(mockAiProviderLogPath, { flags: 'a' })
+      const mockAiProcess = spawn(
+        'uv',
+        [
+          'run',
+          '--directory',
+          BACKEND_DIR,
+          'python',
+          '-m',
+          'scripts.mock_ai_provider',
+          '--host',
+          '127.0.0.1',
+          '--port',
+          String(mockAiPort),
+          '--capture',
+          mockAiCapturePath,
+        ],
+        {
+          cwd: REPO_ROOT,
+          env: backendEnv,
+          detached: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      )
+      mockAiProviderPgid = mockAiProcess.pid ?? null
+      attachProcessLogs(mockAiProcess, mockAiProviderLogStream)
+
+      await waitForHealthEndpoint({
+        label: '本地回环模拟 AI 供应商',
+        url: `${mockAiProviderURL}/__mock/status`,
+        child: mockAiProcess,
+        logPath: mockAiProviderLogPath,
+        timeoutMs: SERVER_STARTUP_TIMEOUT_MS,
+      })
+      writeHarnessLog(`本地模拟 AI 供应商已就绪：mockAiProviderPgid=${String(mockAiProviderPgid)}`)
+    }
+
     writeHarnessLog(`启动前端 Vite 同源代理服务：${baseURL} -> ${backendURL}`)
     frontendLogStream = createWriteStream(frontendLogPath, { flags: 'a' })
     const frontendProcess = spawn(
@@ -1274,6 +1355,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       backendPgid === null ||
       frontendPgid === null ||
       (startWorker && workerPgid === null) ||
+      (startMockAiProvider && mockAiProviderPgid === null) ||
       (startSecondaryBackend && (secondaryBackendPgid === null || secondaryFrontendPgid === null))
     ) {
       throw new Error('未能获取后端、worker 或前端子进程组 PGID')
@@ -1283,10 +1365,12 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
     const resolvedFrontendPgid = frontendPgid
     const resolvedSecondaryFrontendPgid = secondaryFrontendPgid
     const resolvedWorkerPgid = workerPgid
+    const resolvedMockAiProviderPgid = mockAiProviderPgid
     writeHarnessLog(
       `全栈 E2E 环境就绪：baseURL=${baseURL} backendPgid=${String(resolvedBackendPgid)} ` +
         `secondaryBaseURL=${String(secondaryBaseURL)} secondaryBackendPgid=${String(resolvedSecondaryBackendPgid)} ` +
-        `workerPgid=${String(resolvedWorkerPgid)} frontendPgid=${String(resolvedFrontendPgid)}`,
+        `workerPgid=${String(resolvedWorkerPgid)} mockAiProviderPgid=${String(resolvedMockAiProviderPgid)} ` +
+        `frontendPgid=${String(resolvedFrontendPgid)}`,
     )
 
     return {
@@ -1294,6 +1378,8 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       backendURL,
       secondaryBaseURL,
       secondaryBackendURL,
+      mockAiProviderURL,
+      mockAiCapturePath,
       databaseName,
       runId,
       backendPid: resolvedBackendPgid,
@@ -1301,11 +1387,13 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       frontendPid: resolvedFrontendPgid,
       secondaryFrontendPid: resolvedSecondaryFrontendPgid,
       workerPid: resolvedWorkerPgid,
+      mockAiProviderPid: resolvedMockAiProviderPgid,
       backendLogPath,
       secondaryBackendLogPath,
       frontendLogPath,
       secondaryFrontendLogPath,
       workerLogPath,
+      mockAiProviderLogPath,
       harnessLogPath,
       async createPlatformAdmin(input) {
         const result = await runHelperCommand(
@@ -1959,6 +2047,75 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
           footerText: String(parsed.footer_text),
           firstRowValues: Array.isArray(parsed.first_row_values) ? parsed.first_row_values.map(String) : [],
           rowCount: Number(parsed.row_count),
+        }
+      },
+      async inspectS6AiConversationState(input) {
+        const result = await runHelperCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'inspect-s6-ai-conv-state',
+            '--database',
+            databaseName,
+            '--run-id',
+            runId,
+            '--tenant-code',
+            input.tenantCode,
+            '--conversation-id',
+            input.conversationId,
+          ],
+          { cwd: REPO_ROOT, env: dbEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`核验 S6 AI 会话删除状态失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+        const parsed = parseLastJsonLine(result.stdout, 'inspect-s6-ai-conv-state')
+        return {
+          conversationExists: Boolean(parsed.conversation_exists),
+          deletedAt: typeof parsed.deleted_at === 'string' ? parsed.deleted_at : null,
+          messageCount: Number(parsed.message_count),
+          modelCallCount: Number(parsed.model_call_count),
+          confirmationCount: Number(parsed.confirmation_count),
+        }
+      },
+      async inspectS6AiAuditEvent(input) {
+        const result = await runHelperCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'inspect-s6-ai-audit',
+            '--database',
+            databaseName,
+            '--run-id',
+            runId,
+            '--tenant-code',
+            input.tenantCode,
+            '--target-id',
+            input.targetId,
+          ],
+          { cwd: REPO_ROOT, env: dbEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`核验 S6 AI 写入审计失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+        const parsed = parseLastJsonLine(result.stdout, 'inspect-s6-ai-audit')
+        return {
+          found: Boolean(parsed.found),
+          action: typeof parsed.action === 'string' ? parsed.action : null,
+          viaAi: Boolean(parsed.via_ai),
+          confirmationId: typeof parsed.confirmation_id === 'string' ? parsed.confirmation_id : null,
         }
       },
       async runTrackedHelperScript(nodeScript) {

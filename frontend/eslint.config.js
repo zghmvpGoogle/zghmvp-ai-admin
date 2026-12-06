@@ -24,6 +24,29 @@ const routeBusinessImports = {
   message: 'routes/ 只组装页面：数据请求、表单、表格和图表写在 features/ 中。',
 }
 
+// 机器防线：页面级 AI 组件仅允许接入已签定业务页（users 与 announcements 草稿编辑页）
+const pageAiRestrictedPath = {
+  name: '@/features/ai',
+  importNames: ['AiFilter', 'AiSummary', 'AiFill', 'AiWritingAssist'],
+  message:
+    '页面级 AI 组件（AiFilter / AiSummary / AiFill / AiWritingAssist）仅允许已签定的业务页导入，禁止在禁止页面或平台端接入。',
+}
+
+// 机器防线：全局 AI 助手侧栏仅允许在 _tenant 租户布局挂载，严禁出现在 _platform 与 _public
+const globalSidebarRestrictedPath = {
+  name: '@/features/ai',
+  importNames: ['AiAssistantSidebar', 'AiAssistantToggleButton'],
+  message: '全局 AI 助手侧栏仅允许在 TenantLayout（_tenant 工作区）挂载，严禁在其他页面或平台端导入。',
+}
+
+const PAGE_AI_ALLOWED_FILES = [
+  'src/features/users/components/UsersPage.tsx',
+  'src/features/users/components/EmployeeDetailDrawer.tsx',
+  'src/features/announcements/components/AnnouncementEditorPage.tsx',
+]
+
+const GLOBAL_SIDEBAR_ALLOWED_FILES = ['src/features/session/components/TenantLayout.tsx']
+
 export default defineConfig([
   globalIgnores([
     'dist',
@@ -70,17 +93,81 @@ export default defineConfig([
   },
   {
     files: ['src/**/*.{ts,tsx}'],
-    rules: { 'no-restricted-imports': ['error', { patterns: [parentImport, featureDeepImport()] }] },
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [pageAiRestrictedPath, globalSidebarRestrictedPath],
+          patterns: [parentImport, featureDeepImport()],
+        },
+      ],
+    },
   },
   ...featureNames.map((name) => ({
     files: [`src/features/${name}/**/*.{ts,tsx}`],
-    rules: { 'no-restricted-imports': ['error', { patterns: [parentImport, featureDeepImport(name)] }] },
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: name === 'ai' ? [] : [pageAiRestrictedPath, globalSidebarRestrictedPath],
+          patterns: [parentImport, featureDeepImport(name)],
+        },
+      ],
+    },
+  })),
+  ...PAGE_AI_ALLOWED_FILES.map((filePath) => {
+    const ownerFeature = filePath.split('/')[2]
+    return {
+      files: [filePath],
+      rules: {
+        'no-restricted-imports': [
+          'error',
+          {
+            paths: [globalSidebarRestrictedPath],
+            patterns: [parentImport, featureDeepImport(ownerFeature)],
+          },
+        ],
+      },
+    }
+  }),
+  ...GLOBAL_SIDEBAR_ALLOWED_FILES.map((filePath) => {
+    const ownerFeature = filePath.split('/')[2]
+    return {
+      files: [filePath],
+      rules: {
+        'no-restricted-imports': [
+          'error',
+          {
+            paths: [pageAiRestrictedPath],
+            patterns: [parentImport, featureDeepImport(ownerFeature)],
+          },
+        ],
+      },
+    }
+  }),
+  ...featureNames.map((name) => ({
+    files: [`src/features/${name}/**/*.test.{ts,tsx}`],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [],
+          patterns: [parentImport, featureDeepImport(name)],
+        },
+      ],
+    },
   })),
   {
     files: ['src/routes/**/*.{ts,tsx}'],
     ignores: ['src/routes/**/*.test.ts'],
     rules: {
-      'no-restricted-imports': ['error', { patterns: [parentImport, featureDeepImport(), routeBusinessImports] }],
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [pageAiRestrictedPath, globalSidebarRestrictedPath],
+          patterns: [parentImport, featureDeepImport(), routeBusinessImports],
+        },
+      ],
       'max-lines': ['error', { max: 80, skipBlankLines: true, skipComments: true }],
     },
   },

@@ -24,6 +24,7 @@ import {
   ApiError,
   ContractError,
   createApiFetch,
+  createApiStreamFetch,
   isStaleSessionResponseError,
   setDefaultApiRuntime,
   StaleSessionResponseError,
@@ -134,6 +135,7 @@ export interface SessionManager {
   readonly store: SessionStore
   readonly queryClient: QueryClient
   readonly apiFetch: ApiFetchFn
+  readonly apiStreamFetch: typeof fetch
   readonly apiRuntime: ApiClientRuntime
   readonly sseClient: SseClient
   initializeSession: () => Promise<CurrentSessionResponse | null>
@@ -153,6 +155,7 @@ export interface SessionManager {
   pauseAutoRefresh: () => () => void
   isAutoRefreshPaused: () => boolean
   subscribeAnnouncementAckRequired: (handler: (error: ApiError) => void) => () => void
+  subscribeSessionReset: (handler: (reason: 'switch' | 'clear') => void) => () => void
   dispose: () => void
 }
 
@@ -266,6 +269,17 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
   let lastReadyLocalVersion: number | null = null
   let autoRefreshPauseCount = 0
   const announcementAckListeners = new Set<(error: ApiError) => void>()
+  const sessionResetListeners = new Set<(reason: 'switch' | 'clear') => void>()
+
+  function notifySessionReset(reason: 'switch' | 'clear'): void {
+    for (const listener of [...sessionResetListeners]) {
+      try {
+        listener(reason)
+      } catch {
+        // 清理回调异常不得阻断会话切换与旧租户隔离
+      }
+    }
+  }
 
   function rotateAbortController(): void {
     sessionAbortController.abort()
@@ -293,6 +307,11 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
 
   let runtimeRef: ApiClientRuntime | null = null
   const scopedApiFetch = createApiFetch(contracts, {
+    getRuntime: () => runtimeRef,
+    fetchImpl: options?.fetchImpl,
+    allowedOrigin: options?.allowedOrigin,
+  })
+  const scopedApiStreamFetch = createApiStreamFetch({
     getRuntime: () => runtimeRef,
     fetchImpl: options?.fetchImpl,
     allowedOrigin: options?.allowedOrigin,
@@ -331,8 +350,9 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     const shouldRedirect = clearOptions?.redirectToLogin ?? true
     const fromRemote = Boolean(clearOptions?.fromRemote)
 
-    // 1. 同一同步步内：中止旧请求、关闭旧 SSE 流、取消并清空旧工作区缓存后，才清空内存凭据并推进本页会话代次
+    // 1. 同一同步步内：中止旧请求、关闭旧 SSE 流、触发 AI 等订阅者收尾、取消并清空旧工作区缓存后，才清空内存凭据并推进本页会话代次
     sseClient.stop()
+    notifySessionReset('clear')
     lastReadyLocalVersion = null
     rotateAbortController()
     const cancelledOldQueries = queryClient.cancelQueries()
@@ -388,8 +408,9 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       tokenMeta,
     } = switchOptions
 
-    // 1. 同一同步步内：中止旧请求、关闭旧 SSE 流、取消并清空旧工作区缓存后，才暴露新代次与新令牌；订阅者观测到新令牌时旧租户缓存必已不存在
+    // 1. 同一同步步内：中止旧请求、关闭旧 SSE 流、触发 AI 等订阅者收尾、取消并清空旧工作区缓存后，才暴露新代次与新令牌；订阅者观测到新令牌时旧租户缓存必已不存在
     sseClient.stop()
+    notifySessionReset('switch')
     lastReadyLocalVersion = null
     rotateAbortController()
     const cancelledOldQueries = queryClient.cancelQueries()
@@ -1323,6 +1344,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     store,
     queryClient,
     apiFetch: scopedApiFetch,
+    apiStreamFetch: scopedApiStreamFetch,
     apiRuntime,
     sseClient,
     initializeSession,
@@ -1366,6 +1388,12 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       announcementAckListeners.add(handler)
       return () => {
         announcementAckListeners.delete(handler)
+      }
+    },
+    subscribeSessionReset(handler) {
+      sessionResetListeners.add(handler)
+      return () => {
+        sessionResetListeners.delete(handler)
       }
     },
     dispose() {

@@ -154,7 +154,7 @@ jobs:
       - name: 安装 Playwright Chromium
         working-directory: frontend
         run: pnpm exec playwright install --with-deps chromium
-      - name: 复跑 S5A/S5B 安全网（审计只追加、门禁全路由矩阵与权限矩阵）
+      - name: 复跑 S5A/S5B/S6 安全网（审计只追加、门禁全路由矩阵、权限矩阵与 AI 架构边界）
         working-directory: backend
         env:
           TEST_POSTGRES_ADMIN_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
@@ -163,7 +163,7 @@ jobs:
           CONFIG_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
         run: |
           mkdir -p /tmp/zghmvp-ci-e2e-storage
-          uv run pytest tests/db/test_s5a_migrations_and_audit_partitions.py tests/api/test_s5b_announcement_gate_api.py tests/architecture/test_routes.py tests/architecture/test_permission_matrix.py
+          uv run pytest tests/db/test_s5a_migrations_and_audit_partitions.py tests/api/test_s5b_announcement_gate_api.py tests/architecture/test_routes.py tests/architecture/test_permission_matrix.py tests/architecture/test_s6_architecture.py
       - name: 执行端到端验收测试（真实 uvicorn + Procrastinate worker + PostgreSQL 18）
         working-directory: frontend
         env:
@@ -186,9 +186,9 @@ jobs:
         run: |
           uv run python -m scripts.e2e_db assert-clean --prefix zghmvp_e2e_ --run-id "$E2E_RUN_ID"
           uv run python -m scripts.e2e_db assert-clean --prefix zghmvp_e2e_
-          if pgrep -f "[a]pp\.tasks\.worker|[u]vicorn app\.main:app|[v]ite(\.js)?[[:space:]].*--strictPort" >/dev/null 2>&1; then
-            echo "发现残留后端、worker 或前端 Vite 进程：" >&2
-            pgrep -af "[a]pp\.tasks\.worker|[u]vicorn app\.main:app|[v]ite(\.js)?[[:space:]].*--strictPort" >&2
+          if pgrep -f "[a]pp\.tasks\.worker|[u]vicorn app\.main:app|[v]ite(\.js)?[[:space:]].*--strictPort|[m]ock_ai_provider" >/dev/null 2>&1; then
+            echo "发现残留后端、worker、模拟 AI 供应商或前端 Vite 进程：" >&2
+            pgrep -af "[a]pp\.tasks\.worker|[u]vicorn app\.main:app|[v]ite(\.js)?[[:space:]].*--strictPort|[m]ock_ai_provider" >&2
             exit 1
           fi
       - name: 上传 Playwright 报告、Trace 与脱敏后端/worker 诊断日志

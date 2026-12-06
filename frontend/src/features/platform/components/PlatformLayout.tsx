@@ -13,6 +13,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   UserCog,
   Users,
@@ -37,6 +38,7 @@ const PLATFORM_ROUTE_PERMISSION_RULES: ReadonlyArray<{ prefix: string; permissio
   { prefix: '/platform/tenants', permission: 'platform:tenant:read' },
   { prefix: '/platform/approvals', permission: 'platform:approval:read' },
   { prefix: '/platform/announcements', permission: 'platform:announcement:read' },
+  { prefix: '/platform/ai-providers', permission: 'platform:ai:read' },
   { prefix: '/platform/settings', permission: 'platform:setting:read' },
   { prefix: '/platform/audit', permission: 'platform:audit:read' },
 ]
@@ -93,6 +95,9 @@ function renderMenuIcon(menuKey: string) {
   }
   if (menuKey === 'platform.support' || menuKey.includes('support')) {
     return <Headphones className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey === 'platform.ai_providers' || menuKey.includes('ai_provider')) {
+    return <Sparkles className="size-4 shrink-0" aria-hidden="true" />
   }
   if (menuKey === 'platform.settings' || menuKey.includes('setting')) {
     return <SlidersHorizontal className="size-4 shrink-0" aria-hidden="true" />

@@ -109,8 +109,8 @@ uv run python -m app.cli platform approve-high-risk <approval_id> --operator "<�
   ```bash
   uv run python -m scripts.mock_ai_provider --port 19999 --capture /tmp/ai-egress.jsonl
   ```
-  - 仅绑定回环 `127.0.0.1`，实现 OpenAI 兼容 `GET /v1/models`、`POST /v1/chat/completions`（流式 SSE 与非流式 JSON、含 `tool_calls`）及故障注入控制口 `POST /__mock/fail-next`（支持 `429`、`500`、`timeout`）；
-  - 按最后一条用户消息中的确定性场景标记（如 `【模拟:双草稿】`、`【模拟:筛选】`、`【模拟:摘要】`、`【模拟:主用429】`）返回固定剧本，并把收到的完整请求体追加写入 `--capture` JSONL 文件以便外发脱敏断言。
+  - 仅绑定回环 `127.0.0.1`，实现 OpenAI 兼容 `GET /v1/models`、`POST /v1/chat/completions`（流式 SSE 与非流式 JSON、含 `tool_calls`）及故障注入与节奏控制口 `POST /__mock/fail-next`（支持 `429`、`500`、`timeout`）、`POST /__mock/hold-next` / `POST /__mock/release-hold` / `GET /__mock/status`（供 S6 全栈 E2E `s6-e2e` 确定性测试中途发布强制公告拦截）；
+  - 按最后一条用户消息中的确定性场景标记（如 `【模拟:双草稿】`、`【模拟:单草稿】`、`【模拟:查员工】`、`【模拟:查详情】`、`【模拟:两步查员工】`、`【模拟:筛选】`、`【模拟:摘要】`、`【模拟:主用429】`）返回固定剧本，并把收到的完整请求体追加写入 `--capture` JSONL 文件以便外发脱敏断言（S6 全栈 E2E 由 `frontend/e2e/support/fullstack-harness.ts` 自动拉起与回收，绝不读取 `.env.local`）。
 
 ### Worktree 归属标记与防误删保护
 
