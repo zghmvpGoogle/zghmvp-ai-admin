@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { z } from 'zod'
 
 import {
@@ -813,8 +813,13 @@ export interface UseSseSubscriptionOptions {
   client?: SseClient | null
 }
 
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect
+
 /**
  * 订阅指定类型的实时 SSE 事件；自动跟随默认或显式注入的 SseClient 生命周期。
+ *
+ * 使用 layout effect 在 DOM 提交后、浏览器绘制前同步完成订阅，避免抽屉/弹窗刚打开时
+ * 初次快照请求与首帧绘制间隙内漏接快速推进的 task.updated 事件。
  */
 export function useSseEvent<T extends SseEventType>(
   type: T,
@@ -825,11 +830,11 @@ export function useSseEvent<T extends SseEventType>(
   const client = options?.client !== undefined ? options.client : defaultSseClient
   const handlerRef = useRef(handler)
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     handlerRef.current = handler
   }, [handler])
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!enabled || client === null) {
       return
     }
@@ -847,11 +852,11 @@ export function useSseResync(handler: (event: SseReadyEvent) => void, options?: 
   const client = options?.client !== undefined ? options.client : defaultSseClient
   const handlerRef = useRef(handler)
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     handlerRef.current = handler
   }, [handler])
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!enabled || client === null) {
       return
     }

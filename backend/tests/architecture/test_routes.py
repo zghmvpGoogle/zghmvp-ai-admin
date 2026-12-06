@@ -53,6 +53,22 @@ def test_app_routes_are_declared() -> None:
     assert route_violations(app, PUBLIC_OR_LIMITED_OPERATIONS) == []
 
 
+def test_audit_routes_are_read_or_export_only() -> None:
+    """S5A 安全网：审计路由只允许只读查询（GET）与显式导出（POST .../exports），严禁暴露写入/修改/删除接口。"""
+    audit_routes = [
+        (ctx.path, ctx.route)
+        for ctx in iter_route_contexts(app.routes)
+        if isinstance(ctx.route, APIRoute) and isinstance(ctx.path, str) and "/audit-" in ctx.path
+    ]
+    assert len(audit_routes) >= 6
+    for path, route in audit_routes:
+        methods = set(route.methods or ()) - {"HEAD", "OPTIONS"}
+        if path.endswith("/exports"):
+            assert methods == {"POST"}, f"审计导出路由 {path} 仅允许 POST，实际为 {methods}"
+        else:
+            assert methods == {"GET"}, f"审计路由 {path} 仅允许 GET，禁止暴露写接口：{methods}"
+
+
 def test_app_routes_bind_runtime_route_policy_guard() -> None:
     """保证每条业务 APIRoute 均绑定 enforce_route_policy，使 route_policy 声明与运行期核对不可能分裂。"""
     contexts = [ctx for ctx in iter_route_contexts(app.routes) if isinstance(ctx.route, APIRoute)]

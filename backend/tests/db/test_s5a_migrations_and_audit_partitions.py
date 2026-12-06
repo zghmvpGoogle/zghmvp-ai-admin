@@ -127,8 +127,10 @@ def test_d1_platform_and_tenant_audit_append_only_with_minimal_runtime_role(plat
     with temporary_tenant_database(platform_admin_url) as (_db_name, db_url):
         role_name, runtime_url = _create_temp_runtime_role(platform_admin_url, db_url)
         rt_engine = create_engine(runtime_url, poolclass=NullPool)
+        admin_engine = create_engine(db_url, poolclass=NullPool)
         try:
             row_id = uuid4()
+            access_row_id = uuid4()
             now_utc = datetime.now(UTC)
             with rt_engine.begin() as conn:
                 conn.execute(
@@ -147,18 +149,62 @@ def test_d1_platform_and_tenant_audit_append_only_with_minimal_runtime_role(plat
                     ).scalar_one()
                     == 1
                 )
+                conn.execute(
+                    text(
+                        "INSERT INTO tenant_audit_events "
+                        "(id, category, action, actor_type, target_type, outcome, detail, occurred_at) "
+                        "VALUES (:id, 'data_access', 'audit.exported', 'system', 'audit_log', 'allowed', "
+                        "'{}'::jsonb, :ts)"
+                    ),
+                    {"id": access_row_id, "ts": now_utc},
+                )
+                assert (
+                    conn.execute(
+                        text("SELECT count(*) FROM tenant_audit_events WHERE id = :id"),
+                        {"id": access_row_id},
+                    ).scalar_one()
+                    == 1
+                )
 
-            for sql in (
-                "UPDATE tenant_audit_events SET outcome = 'denied'",
-                "DELETE FROM tenant_audit_events",
-                "TRUNCATE TABLE tenant_audit_events",
-                "DROP TABLE tenant_audit_events",
-                "ALTER TABLE tenant_audit_events DISABLE TRIGGER ALL",
+            with admin_engine.connect() as conn:
+                ops_leaf = conn.execute(
+                    text(
+                        "SELECT c.relname FROM pg_inherits i "
+                        "JOIN pg_class c ON c.oid = i.inhrelid "
+                        "JOIN pg_class p ON p.oid = i.inhparent "
+                        "WHERE p.relname = :parent ORDER BY c.relname DESC LIMIT 1"
+                    ),
+                    {"parent": TENANT_AUDIT_OPS_PARENT},
+                ).scalar_one()
+                access_leaf = conn.execute(
+                    text(
+                        "SELECT c.relname FROM pg_inherits i "
+                        "JOIN pg_class c ON c.oid = i.inhrelid "
+                        "JOIN pg_class p ON p.oid = i.inhparent "
+                        "WHERE p.relname = :parent ORDER BY c.relname DESC LIMIT 1"
+                    ),
+                    {"parent": TENANT_AUDIT_ACCESS_PARENT},
+                ).scalar_one()
+
+            for target_table in (
+                "tenant_audit_events",
+                TENANT_AUDIT_OPS_PARENT,
+                ops_leaf,
+                TENANT_AUDIT_ACCESS_PARENT,
+                access_leaf,
             ):
-                with pytest.raises(ProgrammingError), rt_engine.begin() as conn:
-                    conn.execute(text(sql))
+                for sql in (
+                    f"UPDATE {target_table} SET outcome = 'denied'",
+                    f"DELETE FROM {target_table}",
+                    f"TRUNCATE TABLE {target_table}",
+                    f"DROP TABLE {target_table}",
+                    f"ALTER TABLE {target_table} DISABLE TRIGGER ALL",
+                ):
+                    with pytest.raises(ProgrammingError), rt_engine.begin() as conn:
+                        conn.execute(text(sql))
         finally:
             rt_engine.dispose()
+            admin_engine.dispose()
             _drop_temp_role(platform_admin_url, db_url, role_name)
 
 

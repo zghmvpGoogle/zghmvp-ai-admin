@@ -50,6 +50,8 @@ from app.auth import PolicyChangePublisher
 from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
 from app.auth.guard import build_cli_tenant_context
 from app.auth.permissions import (
+    AUDIT_LOG_EXPORT,
+    AUDIT_LOG_READ,
     USER_EMPLOYEE_EDIT,
     USER_EMPLOYEE_EXPORT,
     USER_EMPLOYEE_READ,
@@ -332,6 +334,20 @@ class SeedS4SampleResult:
     @property
     def any_created(self) -> bool:
         return (self.created_dict_types + self.created_dict_items + self.created_setting_overrides) > 0
+
+
+@dataclass(frozen=True)
+class SeedS5aAuditorSampleResult:
+    """S5A 租户审计员角色与示例账号开发种子执行汇总。"""
+
+    created_roles: int
+    created_employees: int
+    created_assignments: int
+    created_credentials: tuple[SeedCreatedAccountCredential, ...]
+
+    @property
+    def any_created(self) -> bool:
+        return (self.created_roles + self.created_employees + self.created_assignments) > 0
 
 
 @dataclass(frozen=True)
@@ -2655,6 +2671,191 @@ async def seed_s4_sample_data(
     )
 
 
+S5A_AUDITOR_ROLE_CODE: Final[str] = "tenant_auditor"
+S5A_AUDITOR_ROLE_NAME: Final[str] = "租户审计员"
+S5A_AUDITOR_EMPLOYEE_NO: Final[str] = "SUBJ_SL"
+S5A_AUDITOR_USERNAME: Final[str] = "sun_lin"
+S5A_AUDITOR_DISPLAY_NAME: Final[str] = "孙林"
+S5A_AUDITOR_EMAIL: Final[str] = "sun_lin@example.com"
+
+
+async def seed_s5a_auditor_sample_data(
+    platform_db_url: str,
+    *,
+    target_db: str,
+    marker: WorktreeOwnerMarker,
+    actor_account_id: UUID,
+    tenant_results: Sequence[SeedTenantResult],
+) -> SeedS5aAuditorSampleResult:
+    """经服务层幂等扩充 S5A 租户审计员角色（audit:log:read + audit:log:export）与示例账号。"""
+    tenant_by_code = {item.code: item for item in tenant_results}
+    alpha_item = tenant_by_code.get("alpha")
+    if alpha_item is None or alpha_item.status != TenantLifecycleStatus.READY.value:
+        return SeedS5aAuditorSampleResult(
+            created_roles=0,
+            created_employees=0,
+            created_assignments=0,
+            created_credentials=(),
+        )
+
+    engine = create_platform_engine(platform_db_url)
+    session_factory = create_platform_session_factory(engine)
+    local_pool = TenantEnginePool()
+    publisher = PolicyChangePublisher(platform_engine=engine, cache=None)
+
+    created_roles = 0
+    created_employees = 0
+    created_assignments = 0
+    created_credentials: list[SeedCreatedAccountCredential] = []
+
+    try:
+        async with session_factory() as verify_session:
+            await _verify_async_target_connection_ownership(
+                verify_session,
+                expected_db=target_db,
+                expected_marker=marker,
+                action_label="创建 S5A 租户审计员开发种子",
+            )
+
+        async with (
+            session_factory() as p_sess,
+            open_tenant_session(
+                alpha_item.tenant_id,
+                platform_session=p_sess,
+                engine_pool=local_pool,
+            ) as t_sess,
+        ):
+            ctx = await build_cli_tenant_context(
+                p_sess,
+                t_sess,
+                tenant_id=alpha_item.tenant_id,
+                actor_account_id=actor_account_id,
+            )
+            root_dept_id = (
+                await t_sess.execute(select(Department.id).where(Department.parent_id.is_(None)).limit(1))
+            ).scalar_one_or_none()
+            await _reset_sessions(p_sess, t_sess)
+            if root_dept_id is None:
+                raise DevEnvError("开发租户 alpha 缺少根部门，无法初始化租户审计员示例数据")
+
+            role_id = (
+                await t_sess.execute(select(Role.id).where(Role.code == S5A_AUDITOR_ROLE_CODE))
+            ).scalar_one_or_none()
+            await _reset_sessions(p_sess, t_sess)
+            if role_id is None:
+                created_role = await create_role(
+                    ctx,
+                    t_sess,
+                    p_sess,
+                    publisher=publisher,
+                    payload=CreateRoleRequest(
+                        code=S5A_AUDITOR_ROLE_CODE,
+                        name=S5A_AUDITOR_ROLE_NAME,
+                        permission_codes=[AUDIT_LOG_READ, AUDIT_LOG_EXPORT],
+                        data_scope=RoleDataScopeConfig(type=TenantDataScopeType.ALL),
+                        field_policies=[
+                            RoleFieldPolicyItem(
+                                field_key=FIELD_EMPLOYEE_PHONE,
+                                level=FieldPolicyLevel.MASK,
+                            )
+                        ],
+                    ),
+                )
+                await _reset_sessions(p_sess, t_sess)
+                role_id = created_role.role_id
+                created_roles += 1
+
+            emp_id = (
+                await t_sess.execute(
+                    select(Employee.id).where(
+                        Employee.employee_no == S5A_AUDITOR_EMPLOYEE_NO,
+                        Employee.employee_type == EmployeeType.MEMBER.value,
+                    )
+                )
+            ).scalar_one_or_none()
+            await _reset_sessions(p_sess, t_sess)
+            if emp_id is None:
+                acc_exists = (
+                    await p_sess.execute(
+                        select(PlatformAccount.id).where(
+                            func.lower(PlatformAccount.username) == S5A_AUDITOR_USERNAME.lower()
+                        )
+                    )
+                ).scalar_one_or_none() is not None
+                await _reset_sessions(p_sess, t_sess)
+                account_payload = (
+                    ExistingEmployeeAccountInput(mode="existing", login=S5A_AUDITOR_USERNAME)
+                    if acc_exists
+                    else NewEmployeeAccountInput(
+                        mode="new",
+                        username=S5A_AUDITOR_USERNAME,
+                        display_name=S5A_AUDITOR_DISPLAY_NAME,
+                        email=S5A_AUDITOR_EMAIL,
+                    )
+                )
+                created_emp = await create_employee(
+                    ctx,
+                    t_sess,
+                    p_sess,
+                    payload=CreateEmployeeRequest(
+                        account=account_payload,
+                        employee_no=S5A_AUDITOR_EMPLOYEE_NO,
+                        display_name=S5A_AUDITOR_DISPLAY_NAME,
+                        primary_department_id=root_dept_id,
+                    ),
+                )
+                await _reset_sessions(p_sess, t_sess)
+                emp_id = created_emp.employee_id
+                created_employees += 1
+                if created_emp.initial_password is not None:
+                    created_credentials.append(
+                        SeedCreatedAccountCredential(
+                            username=S5A_AUDITOR_USERNAME,
+                            display_name=S5A_AUDITOR_DISPLAY_NAME,
+                            email=S5A_AUDITOR_EMAIL,
+                            tenant_code=alpha_item.code,
+                            employee_no=S5A_AUDITOR_EMPLOYEE_NO,
+                            initial_credential=SecretStr(created_emp.initial_password),
+                        )
+                    )
+
+            assignment_exists = (
+                await t_sess.execute(
+                    select(EmployeeRoleAssignment.id).where(
+                        EmployeeRoleAssignment.employee_id == emp_id,
+                        EmployeeRoleAssignment.role_id == role_id,
+                        EmployeeRoleAssignment.department_id == root_dept_id,
+                    )
+                )
+            ).scalar_one_or_none() is not None
+            await _reset_sessions(p_sess, t_sess)
+            if not assignment_exists:
+                await create_role_assignment(
+                    ctx,
+                    t_sess,
+                    p_sess,
+                    publisher=publisher,
+                    payload=CreateRoleAssignmentRequest(
+                        employee_id=emp_id,
+                        role_id=role_id,
+                        department_id=root_dept_id,
+                    ),
+                )
+                await _reset_sessions(p_sess, t_sess)
+                created_assignments += 1
+    finally:
+        await local_pool.dispose_all()
+        await dispose_all_tenant_engines()
+        await engine.dispose()
+
+    return SeedS5aAuditorSampleResult(
+        created_roles=created_roles,
+        created_employees=created_employees,
+        created_assignments=created_assignments,
+        created_credentials=tuple(created_credentials),
+    )
+
+
 def ensure_worktree_storage_dir(
     worktree_root: Path,
     *,
@@ -2879,6 +3080,31 @@ def _run_setup_pipeline(
         )
     else:
         stdout.write("S4 数据字典与租户系统参数覆盖开发数据已存在，已跳过。\n")
+
+    s5a_result = asyncio.run(
+        seed_s5a_auditor_sample_data(
+            config.platform_database_url.get_secret_value(),
+            target_db=config.target_database,
+            marker=marker,
+            actor_account_id=seed_result.account_id,
+            tenant_results=tenant_results,
+        )
+    )
+    if s5a_result.any_created:
+        stdout.write(
+            "已初始化 S5A 租户审计员开发数据："
+            f"新增角色 {s5a_result.created_roles} 个、"
+            f"员工 {s5a_result.created_employees} 名、"
+            f"角色分配 {s5a_result.created_assignments} 条。\n"
+        )
+        for cred in s5a_result.created_credentials:
+            stdout.write(
+                f"  审计员示例账号 {cred.username}（{cred.display_name}，租户：{cred.tenant_code}，"
+                f"工号：{cred.employee_no}）初始密码（仅显示一次，首次登录必须修改）："
+                f"{cred.initial_credential.get_secret_value()}\n"
+            )
+    else:
+        stdout.write("S5A 租户审计员开发数据已存在，已跳过（保留现有账号与已改密码）。\n")
 
 
 def main(

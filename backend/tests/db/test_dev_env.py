@@ -659,7 +659,7 @@ def test_setup_first_run_creates_owned_db_migrates_seeds_and_allows_real_login(
                         system_emps = [e for e in emps if e.employee_type == EmployeeType.SYSTEM.value]
                         member_emps = [e for e in emps if e.employee_type == EmployeeType.MEMBER.value]
                         assert len(system_emps) == 1
-                        assert len(member_emps) == (9 if expected_code == "alpha" else 3)
+                        assert len(member_emps) == (10 if expected_code == "alpha" else 3)
                 finally:
                     await t_engine.dispose()
 
@@ -792,7 +792,7 @@ def test_setup_repeat_preserves_changed_password_and_case_insensitive_seed_idemp
             try:
                 async with factory() as session:
                     account_count = (await session.execute(select(func.count(PlatformAccount.id)))).scalar_one()
-                    assert account_count == 10
+                    assert account_count == 11
                     account = (
                         await session.execute(select(PlatformAccount).where(PlatformAccount.username == "admin"))
                     ).scalar_one()
@@ -1925,7 +1925,7 @@ def test_concurrent_reset_and_foreign_setup_serialized_by_pg_advisory_lock(
                 try:
                     async with factory() as session:
                         count = (await session.execute(select(func.count(PlatformAccount.id)))).scalar_one()
-                        assert count == 10
+                        assert count == 11
                 finally:
                     await engine.dispose()
 
@@ -2060,7 +2060,7 @@ def test_dual_pg18_instances_same_db_name_rejects_omitted_port_pgport_and_routin
             cur.execute("CREATE TABLE _inst_a_sentinel (val TEXT NOT NULL)")
             cur.execute("INSERT INTO _inst_a_sentinel VALUES ('a-intact')")
             cur.execute("SELECT COUNT(*) FROM platform_accounts")
-            assert cur.fetchone() == (10,)
+            assert cur.fetchone() == (11,)
             cur.execute("SELECT version_num FROM alembic_version ORDER BY version_num")
             before_versions_a = [row[0] for row in cur.fetchall()]
             assert before_versions_a
@@ -2144,7 +2144,7 @@ def test_dual_pg18_instances_same_db_name_rejects_omitted_port_pgport_and_routin
             cur.execute("SELECT val FROM _inst_a_sentinel")
             assert cur.fetchall() == [("a-intact",)]
             cur.execute("SELECT COUNT(*) FROM platform_accounts")
-            assert cur.fetchone() == (10,)
+            assert cur.fetchone() == (11,)
             cur.execute("SELECT version_num FROM alembic_version ORDER BY version_num")
             after_versions_a = [row[0] for row in cur.fetchall()]
             assert after_versions_a == before_versions_a
@@ -3275,7 +3275,7 @@ def test_setup_seeds_golden_sample_via_services_allows_subject_logins_and_repeat
             "chen_jing",
         }
         all_pwds = list(_INITIAL_PWD_RE.findall(out_text))
-        assert len(all_pwds) == 10
+        assert len(all_pwds) == 11
 
         async def _verify_golden_structures() -> tuple[str, str, int, int, int]:
             p_engine = create_platform_engine(db_url)
@@ -3304,7 +3304,7 @@ def test_setup_seeds_golden_sample_via_services_allows_subject_logins_and_repeat
                         depts_a = {d.name: d for d in (await a_sess.execute(select(Department))).scalars().all()}
                         assert set(depts_a) == {"开发租户 Alpha", "华东大区", "财务部", "销售一部", "销售二部"}
                         roles_a = {r.code for r in (await a_sess.execute(select(Role))).scalars().all()}
-                        assert roles_a == {"tenant_admin", "dept_manager", "staff", "hidden_viewer"}
+                        assert roles_a == {"tenant_admin", "dept_manager", "staff", "hidden_viewer", "tenant_auditor"}
                         emps_a = {
                             str(e.employee_no): e
                             for e in (await a_sess.execute(select(Employee))).scalars().all()
@@ -3596,3 +3596,108 @@ def test_setup_seeds_s4_dictionaries_and_non_secret_overrides_idempotently(
         assert alpha_overrides_2 == alpha_overrides
         assert beta_dicts_2 == beta_dicts
         assert beta_overrides_2 == beta_overrides
+
+
+def test_setup_seeds_s5a_auditor_and_basic_plan_permissions_idempotently(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """S5A-P5 开发种子校验：basic 套餐含 S5A 全部租户权限码，alpha 幂等预置租户审计员角色与示例账号。"""
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-s5a-seed")
+
+    with _managed_temp_db_name(platform_admin_url) as (_db_name, db_url):
+        env = _base_dev_env(_explicit_pg_url(platform_admin_url), db_url)
+        out_1, err_1 = io.StringIO(), io.StringIO()
+        code_1 = dev_env.main(
+            ["setup"],
+            env=env,
+            app_env_files=None,
+            local_env_files=None,
+            worktree_path=wt_dir,
+            worktree_git_dir=git_dir,
+            stdout=out_1,
+            stderr=err_1,
+        )
+        assert code_1 == 0, err_1.getvalue()
+        assert "已初始化 S5A 租户审计员开发数据" in out_1.getvalue()
+        assert "审计员示例账号 sun_lin" in out_1.getvalue()
+
+        async def _inspect_s5a_seed() -> tuple[set[str], str, set[str], int]:
+            p_engine = create_platform_engine(db_url)
+            p_factory = create_platform_session_factory(p_engine)
+            try:
+                async with p_factory() as p_sess:
+                    basic_plan = (await p_sess.execute(select(Plan).where(Plan.code == "basic"))).scalar_one()
+                    plan_perms = set(basic_plan.permission_codes)
+                    alpha_db = (
+                        await p_sess.execute(select(Tenant.database_name).where(Tenant.code == "alpha"))
+                    ).scalar_one()
+                    sun_acc = (
+                        await p_sess.execute(select(PlatformAccount).where(PlatformAccount.username == "sun_lin"))
+                    ).scalar_one()
+                    assert sun_acc.password_change_required is True
+            finally:
+                await p_engine.dispose()
+
+            from app.db.tenant.rbac import RolePermission
+
+            t_url = make_url(db_url).set(database=alpha_db).render_as_string(hide_password=False)
+            t_engine = create_platform_engine(t_url)
+            t_factory = create_platform_session_factory(t_engine)
+            try:
+                async with t_factory() as t_sess:
+                    auditor_role = (
+                        await t_sess.execute(select(Role).where(Role.code == "tenant_auditor"))
+                    ).scalar_one()
+                    role_perms = set(
+                        (
+                            await t_sess.execute(
+                                select(RolePermission.permission_code).where(RolePermission.role_id == auditor_role.id)
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    auditor_emp = (
+                        await t_sess.execute(select(Employee).where(Employee.employee_no == "SUBJ_SL"))
+                    ).scalar_one()
+                    assign_count = len(
+                        (
+                            await t_sess.execute(
+                                select(EmployeeRoleAssignment).where(
+                                    EmployeeRoleAssignment.employee_id == auditor_emp.id,
+                                    EmployeeRoleAssignment.role_id == auditor_role.id,
+                                )
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+            finally:
+                await t_engine.dispose()
+
+            return plan_perms, alpha_db, role_perms, assign_count
+
+        plan_perms, _alpha_db, role_perms, assign_count = asyncio.run(_inspect_s5a_seed())
+        assert {"file:item:read", "task:item:read", "audit:log:read", "audit:log:export"}.issubset(plan_perms)
+        assert role_perms == {"audit:log:read", "audit:log:export"}
+        assert assign_count == 1
+
+        # 重复 setup 必须完全幂等
+        out_2, err_2 = io.StringIO(), io.StringIO()
+        code_2 = dev_env.main(
+            ["setup"],
+            env=env,
+            app_env_files=None,
+            local_env_files=None,
+            worktree_path=wt_dir,
+            worktree_git_dir=git_dir,
+            stdout=out_2,
+            stderr=err_2,
+        )
+        assert code_2 == 0, err_2.getvalue()
+        assert "S5A 租户审计员开发数据已存在，已跳过" in out_2.getvalue()
+
+        _, _, role_perms_2, assign_count_2 = asyncio.run(_inspect_s5a_seed())
+        assert role_perms_2 == role_perms
+        assert assign_count_2 == 1

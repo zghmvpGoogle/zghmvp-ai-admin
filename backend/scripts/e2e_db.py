@@ -45,6 +45,8 @@ from app.auth import PolicyChangePublisher
 from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
 from app.auth.guard import build_cli_tenant_context
 from app.auth.permissions import (
+    AUDIT_LOG_EXPORT,
+    AUDIT_LOG_READ,
     ORG_DEPARTMENT_READ,
     PermissionScope,
     list_permission_codes,
@@ -1466,6 +1468,627 @@ def seed_slice3a_bulk_employees(
     return {"created": created}
 
 
+_EXPORT_TECH_FAIL_FN: Final[str] = "_e2e_block_export_artifact_insert"
+_EXPORT_TECH_FAIL_TRG: Final[str] = "trg_e2e_block_export_artifact_insert"
+_EXPORT_PERM_REVOKE_FN: Final[str] = "_e2e_revoke_initiator_on_export_running"
+_EXPORT_PERM_REVOKE_TRG: Final[str] = "trg_e2e_revoke_initiator_on_export_running"
+
+
+def _verify_and_lookup_tenant_db(
+    admin_url: URL,
+    *,
+    platform_db: str,
+    expected_run_id: str,
+    tenant_code: str,
+) -> tuple[str, str, UUID]:
+    """核验 E2E 平台库归属并返回目标 E2E 租户的 (platform_db_url, tenant_db_name, tenant_id)。"""
+    clean_db = validate_e2e_database_name(platform_db)
+    clean_run_id = validate_run_id(expected_run_id)
+    clean_tenant = validate_e2e_tenant_code(tenant_code)
+
+    with psycopg.connect(to_psycopg_dsn(admin_url), autocommit=True) as admin_conn:
+        exists, comment = _lookup_database_and_comment(admin_conn, clean_db)
+        if not exists:
+            raise E2EDbError(f"E2E 临时平台库不存在：{clean_db}")
+        _verify_database_ownership(db_name=clean_db, comment=comment, expected_run_id=clean_run_id)
+
+    platform_url = admin_url.set(database=clean_db)
+    with psycopg.connect(to_psycopg_dsn(platform_url), autocommit=True) as p_conn, p_conn.cursor() as cur:
+        cur.execute("SELECT id, database_name FROM tenants WHERE code = %s", (clean_tenant,))
+        row = cur.fetchone()
+    if row is None:
+        raise E2EDbError(f"E2E 平台库中不存在租户：{clean_tenant}")
+    return (
+        platform_url.render_as_string(hide_password=False),
+        str(row[1]),
+        UUID(str(row[0])),
+    )
+
+
+async def _seed_s5a_auditor_async(platform_db_url: str, *, tenant_code: str) -> dict[str, object]:
+    """经服务层在目标 E2E 租户中幂等预置租户审计员角色（audit:log:read + audit:log:export）与账号 sun_lin。"""
+    from scripts.dev_env import (
+        S5A_AUDITOR_DISPLAY_NAME,
+        S5A_AUDITOR_EMAIL,
+        S5A_AUDITOR_EMPLOYEE_NO,
+        S5A_AUDITOR_ROLE_CODE,
+        S5A_AUDITOR_ROLE_NAME,
+        S5A_AUDITOR_USERNAME,
+    )
+
+    engine = create_platform_engine(platform_db_url)
+    factory = create_platform_session_factory(engine)
+    local_pool = TenantEnginePool()
+    publisher = PolicyChangePublisher(platform_engine=engine, cache=None)
+    try:
+        async with factory() as p_sess:
+            tenant_row = (await p_sess.execute(select(Tenant).where(Tenant.code == tenant_code))).scalar_one()
+            actor_id = tenant_row.initial_admin_account_id
+            if actor_id is None:
+                raise E2EDbError(f"租户 {tenant_code} 缺少初始管理员")
+
+        async with (
+            factory() as p_sess,
+            open_tenant_session(tenant_row.id, platform_session=p_sess, engine_pool=local_pool) as t_sess,
+        ):
+            ctx = await build_cli_tenant_context(
+                p_sess,
+                t_sess,
+                tenant_id=tenant_row.id,
+                actor_account_id=actor_id,
+            )
+            root_dept_id = (
+                await t_sess.execute(select(Department.id).where(Department.parent_id.is_(None)).limit(1))
+            ).scalar_one()
+            await t_sess.rollback()
+            await p_sess.rollback()
+
+            role_detail = await create_role(
+                ctx,
+                t_sess,
+                p_sess,
+                publisher=publisher,
+                payload=CreateRoleRequest(
+                    code=S5A_AUDITOR_ROLE_CODE,
+                    name=S5A_AUDITOR_ROLE_NAME,
+                    permission_codes=[AUDIT_LOG_READ, AUDIT_LOG_EXPORT],
+                    data_scope=RoleDataScopeConfig(type=TenantDataScopeType.ALL),
+                    field_policies=[RoleFieldPolicyItem(field_key=FIELD_EMPLOYEE_PHONE, level=FieldPolicyLevel.MASK)],
+                ),
+            )
+            emp_res = await create_employee(
+                ctx,
+                t_sess,
+                p_sess,
+                payload=CreateEmployeeRequest(
+                    account=NewEmployeeAccountInput(
+                        mode="new",
+                        username=S5A_AUDITOR_USERNAME,
+                        display_name=S5A_AUDITOR_DISPLAY_NAME,
+                        email=S5A_AUDITOR_EMAIL,
+                    ),
+                    employee_no=S5A_AUDITOR_EMPLOYEE_NO,
+                    display_name=S5A_AUDITOR_DISPLAY_NAME,
+                    primary_department_id=root_dept_id,
+                ),
+            )
+            await create_role_assignment(
+                ctx,
+                t_sess,
+                p_sess,
+                publisher=publisher,
+                payload=CreateRoleAssignmentRequest(
+                    employee_id=emp_res.employee_id,
+                    role_id=role_detail.role_id,
+                    department_id=root_dept_id,
+                ),
+            )
+            return {
+                "username": emp_res.username,
+                "display_name": S5A_AUDITOR_DISPLAY_NAME,
+                "employee_no": S5A_AUDITOR_EMPLOYEE_NO,
+                "employee_id": str(emp_res.employee_id),
+                "initial_password": emp_res.initial_password or "",
+            }
+    finally:
+        await local_pool.dispose_all()
+        await dispose_all_tenant_engines()
+        await engine.dispose()
+
+
+def seed_s5a_auditor(
+    admin_url: URL,
+    *,
+    platform_db: str,
+    expected_run_id: str,
+    tenant_code: str,
+) -> dict[str, object]:
+    platform_db_url, _tenant_db, _tenant_id = _verify_and_lookup_tenant_db(
+        admin_url,
+        platform_db=platform_db,
+        expected_run_id=expected_run_id,
+        tenant_code=tenant_code,
+    )
+    return asyncio.run(_seed_s5a_auditor_async(platform_db_url, tenant_code=validate_e2e_tenant_code(tenant_code)))
+
+
+def inspect_platform_sessions(
+    admin_url: URL,
+    *,
+    platform_db: str,
+    expected_run_id: str,
+    username: str,
+) -> dict[str, object]:
+    """只读核验指定账号在 E2E 平台库中的会话状态统计（用于双标签页同时到期回归）。"""
+    clean_db = validate_e2e_database_name(platform_db)
+    clean_run_id = validate_run_id(expected_run_id)
+    with psycopg.connect(to_psycopg_dsn(admin_url), autocommit=True) as admin_conn:
+        exists, comment = _lookup_database_and_comment(admin_conn, clean_db)
+        if not exists:
+            raise E2EDbError(f"E2E 临时平台库不存在：{clean_db}")
+        _verify_database_ownership(db_name=clean_db, comment=comment, expected_run_id=clean_run_id)
+
+    platform_url = admin_url.set(database=clean_db)
+    with psycopg.connect(to_psycopg_dsn(platform_url), autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT s.status FROM server_sessions s "
+            "JOIN platform_accounts a ON a.id = s.account_id "
+            "WHERE lower(a.username) = lower(%s) "
+            "ORDER BY s.created_at DESC",
+            (username.strip(),),
+        )
+        statuses = [str(r[0]) for r in cur.fetchall()]
+    active_count = sum(1 for st in statuses if st == "active")
+    revoked_count = sum(1 for st in statuses if st == "revoked")
+    return {
+        "total": len(statuses),
+        "active_count": active_count,
+        "revoked_count": revoked_count,
+        "latest_status": statuses[0] if statuses else None,
+    }
+
+
+def install_export_tech_fail_trigger(
+    admin_url: URL,
+    *,
+    platform_db: str,
+    expected_run_id: str,
+    tenant_code: str,
+) -> None:
+    """在已核验 E2E 租户库上安装临时触发器，使异步导出写入文件元数据表时触发可重试技术性故障。"""
+    from app.db.tenant.files import StoredFile
+
+    _p_url, tenant_db, _tid = _verify_and_lookup_tenant_db(
+        admin_url,
+        platform_db=platform_db,
+        expected_run_id=expected_run_id,
+        tenant_code=tenant_code,
+    )
+    tenant_url = admin_url.set(database=tenant_db)
+    with psycopg.connect(to_psycopg_dsn(tenant_url), autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            sql.SQL(
+                "CREATE OR REPLACE FUNCTION {fn}() RETURNS trigger AS $$ "
+                "BEGIN "
+                "IF NEW.category = 'export' THEN "
+                "RAISE EXCEPTION 'simulated technical export file write failure'; "
+                "END IF; "
+                "RETURN NEW; "
+                "END; "
+                "$$ LANGUAGE plpgsql"
+            ).format(fn=sql.Identifier(_EXPORT_TECH_FAIL_FN))
+        )
+        cur.execute("SELECT 1 FROM pg_trigger WHERE tgname = %s", (_EXPORT_TECH_FAIL_TRG,))
+        if cur.fetchone() is None:
+            cur.execute(
+                sql.SQL("CREATE TRIGGER {trg} BEFORE INSERT ON {tbl} FOR EACH ROW EXECUTE FUNCTION {fn}()").format(
+                    trg=sql.Identifier(_EXPORT_TECH_FAIL_TRG),
+                    tbl=sql.Identifier(StoredFile.__tablename__),
+                    fn=sql.Identifier(_EXPORT_TECH_FAIL_FN),
+                )
+            )
+
+
+def remove_export_tech_fail_trigger(
+    admin_url: URL,
+    *,
+    platform_db: str,
+    expected_run_id: str,
+    tenant_code: str,
+) -> None:
+    _p_url, tenant_db, _tid = _verify_and_lookup_tenant_db(
+        admin_url,
+        platform_db=platform_db,
+        expected_run_id=expected_run_id,
+        tenant_code=tenant_code,
+    )
+    tenant_url = admin_url.set(database=tenant_db)
+    with psycopg.connect(to_psycopg_dsn(tenant_url), autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            sql.SQL(
+                "CREATE OR REPLACE FUNCTION {fn}() RETURNS trigger AS $$ BEGIN RETURN NEW; END; $$ LANGUAGE plpgsql"
+            ).format(fn=sql.Identifier(_EXPORT_TECH_FAIL_FN))
+        )
+
+
+def install_export_perm_revoke_trigger(
+    admin_url: URL,
+    *,
+    platform_db: str,
+    expected_run_id: str,
+    tenant_code: str,
+) -> None:
+    """安装触发器：异步导出作业刚由 worker 认领为 running 时撤销发起人的角色分配，触发不可重试权限变更失败。"""
+    _p_url, tenant_db, _tid = _verify_and_lookup_tenant_db(
+        admin_url,
+        platform_db=platform_db,
+        expected_run_id=expected_run_id,
+        tenant_code=tenant_code,
+    )
+    tenant_url = admin_url.set(database=tenant_db)
+    with psycopg.connect(to_psycopg_dsn(tenant_url), autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            sql.SQL(
+                "CREATE OR REPLACE FUNCTION {fn}() RETURNS trigger AS $$ "
+                "BEGIN "
+                "IF NEW.status = 'running' AND OLD.status = 'queued' THEN "
+                "DELETE FROM employee_role_assignments WHERE employee_id = NEW.initiator_employee_id; "
+                "END IF; "
+                "RETURN NEW; "
+                "END; "
+                "$$ LANGUAGE plpgsql"
+            ).format(fn=sql.Identifier(_EXPORT_PERM_REVOKE_FN))
+        )
+        cur.execute("SELECT 1 FROM pg_trigger WHERE tgname = %s", (_EXPORT_PERM_REVOKE_TRG,))
+        if cur.fetchone() is None:
+            cur.execute(
+                sql.SQL(
+                    "CREATE TRIGGER {trg} BEFORE UPDATE ON export_jobs FOR EACH ROW EXECUTE FUNCTION {fn}()"
+                ).format(
+                    trg=sql.Identifier(_EXPORT_PERM_REVOKE_TRG),
+                    fn=sql.Identifier(_EXPORT_PERM_REVOKE_FN),
+                )
+            )
+
+
+def remove_export_perm_revoke_trigger(
+    admin_url: URL,
+    *,
+    platform_db: str,
+    expected_run_id: str,
+    tenant_code: str,
+) -> None:
+    _p_url, tenant_db, _tid = _verify_and_lookup_tenant_db(
+        admin_url,
+        platform_db=platform_db,
+        expected_run_id=expected_run_id,
+        tenant_code=tenant_code,
+    )
+    tenant_url = admin_url.set(database=tenant_db)
+    with psycopg.connect(to_psycopg_dsn(tenant_url), autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            sql.SQL(
+                "CREATE OR REPLACE FUNCTION {fn}() RETURNS trigger AS $$ BEGIN RETURN NEW; END; $$ LANGUAGE plpgsql"
+            ).format(fn=sql.Identifier(_EXPORT_PERM_REVOKE_FN))
+        )
+
+
+async def _prepare_s5a_retention_fixture_async(
+    platform_db_url: str,
+    *,
+    tenant_code: str,
+    storage_root: Path,
+) -> dict[str, object]:
+    """测试准备：以属主角色预置 13 个月前与 5 个月前审计分区及数据行，并写入到期导出文件与超期暂存文件。"""
+    from datetime import UTC, datetime, timedelta
+
+    from app.core.config_store import ConfigStore, bind_config_store
+    from app.core.secret_box import SecretBox, generate_encryption_key
+    from app.db.audit_partitioning import (
+        AUDIT_OWNER_ROLE,
+        PLATFORM_AUDIT_PARENT,
+        SHANGHAI_TZ,
+        TENANT_AUDIT_ACCESS_PARENT,
+        TENANT_AUDIT_OPS_PARENT,
+        TENANT_AUDIT_ROOT,
+        add_months,
+        create_monthly_partition_sql,
+        shanghai_month_start,
+    )
+    from app.db.tenant.employees import Employee
+    from app.db.tenant.exports import ExportJob, ExportJobStatus, ExportScope
+    from app.db.tenant.files import FileCategory, FileStatus, TenantStorageUsage
+    from app.modules.files import service as files_service
+
+    now = datetime.now(UTC)
+    cur_ym = shanghai_month_start(now)
+    ym_13m = add_months(cur_ym, -13)
+    ym_5m = add_months(cur_ym, -5)
+    ts_13m = datetime(ym_13m[0], ym_13m[1], 15, 12, 0, tzinfo=SHANGHAI_TZ).astimezone(UTC)
+    ts_5m = datetime(ym_5m[0], ym_5m[1], 15, 12, 0, tzinfo=SHANGHAI_TZ).astimezone(UTC)
+
+    engine = create_platform_engine(platform_db_url)
+    factory = create_platform_session_factory(engine)
+    local_pool = TenantEnginePool()
+    raw_enc_key = os.environ.get("CONFIG_ENCRYPTION_KEY", "").strip() or generate_encryption_key()
+    store = ConfigStore(platform_engine=engine, secret_box=SecretBox(raw_enc_key), engine_pool=local_pool)
+
+    plat_old = f"{PLATFORM_AUDIT_PARENT}_p{ym_13m[0]:04d}{ym_13m[1]:02d}"
+    plat_keep = f"{PLATFORM_AUDIT_PARENT}_p{ym_5m[0]:04d}{ym_5m[1]:02d}"
+    ops_old = f"{TENANT_AUDIT_OPS_PARENT}_p{ym_13m[0]:04d}{ym_13m[1]:02d}"
+    ops_keep = f"{TENANT_AUDIT_OPS_PARENT}_p{ym_5m[0]:04d}{ym_5m[1]:02d}"
+    acc_old = f"{TENANT_AUDIT_ACCESS_PARENT}_p{ym_13m[0]:04d}{ym_13m[1]:02d}"
+    acc_keep = f"{TENANT_AUDIT_ACCESS_PARENT}_p{ym_5m[0]:04d}{ym_5m[1]:02d}"
+
+    try:
+        await store.load_platform_snapshot()
+        async with factory() as p_sess, p_sess.begin():
+            p_conn = await p_sess.connection()
+            await p_conn.execute(text(f"GRANT {AUDIT_OWNER_ROLE} TO current_user WITH SET TRUE"))
+            for ym_pair in (ym_13m, ym_5m):
+                await p_conn.execute(
+                    text(
+                        create_monthly_partition_sql(
+                            PLATFORM_AUDIT_PARENT,
+                            ym_pair[0],
+                            ym_pair[1],
+                            truncate_trigger_fn=f"prevent_{PLATFORM_AUDIT_PARENT}_mutation",
+                        )
+                    )
+                )
+            for ts_val, tag in ((ts_13m, "old_13m"), (ts_5m, "keep_5m")):
+                await p_conn.execute(
+                    text(
+                        f"INSERT INTO {PLATFORM_AUDIT_PARENT} "
+                        "(id, actor_type, action, target_type, target_id, outcome, detail, occurred_at) "
+                        "VALUES (:id, 'system', 'tenant.created', 'tenant', :tid, 'allowed', '{}'::jsonb, :ts)"
+                    ),
+                    {"id": uuid4(), "tid": tag, "ts": ts_val},
+                )
+            tenant_row = (await p_sess.execute(select(Tenant).where(Tenant.code == tenant_code))).scalar_one()
+            tenant_id = tenant_row.id
+
+        with bind_config_store(store):
+            async with (
+                factory() as p_sess,
+                open_tenant_session(tenant_id, platform_session=p_sess, engine_pool=local_pool) as t_sess,
+                t_sess.begin(),
+            ):
+                t_conn = await t_sess.connection()
+                await t_conn.execute(text(f"GRANT {AUDIT_OWNER_ROLE} TO current_user WITH SET TRUE"))
+                for parent in (TENANT_AUDIT_OPS_PARENT, TENANT_AUDIT_ACCESS_PARENT):
+                    for ym_pair in (ym_13m, ym_5m):
+                        await t_conn.execute(
+                            text(
+                                create_monthly_partition_sql(
+                                    parent,
+                                    ym_pair[0],
+                                    ym_pair[1],
+                                    truncate_trigger_fn=f"prevent_{TENANT_AUDIT_ROOT}_mutation",
+                                )
+                            )
+                        )
+                for ts_val, tag in ((ts_13m, "old_13m"), (ts_5m, "keep_5m")):
+                    await t_conn.execute(
+                        text(
+                            f"INSERT INTO {TENANT_AUDIT_ROOT} "
+                            "(id, category, action, actor_type, target_type, target_id, outcome, detail, occurred_at) "
+                            "VALUES (:id, 'operation', 'employee.created', 'system', 'employee', :tid, 'allowed', "
+                            "'{}'::jsonb, :ts)"
+                        ),
+                        {"id": uuid4(), "tid": tag, "ts": ts_val},
+                    )
+                    await t_conn.execute(
+                        text(
+                            f"INSERT INTO {TENANT_AUDIT_ROOT} "
+                            "(id, category, action, actor_type, target_type, target_id, outcome, detail, occurred_at) "
+                            "VALUES (:id, 'data_access', 'audit.exported', 'system', 'audit_log', :tid, 'allowed', "
+                            "'{}'::jsonb, :ts)"
+                        ),
+                        {"id": uuid4(), "tid": tag, "ts": ts_val},
+                    )
+
+                owner_emp = (
+                    await t_sess.execute(select(Employee).where(Employee.account_id.is_not(None)).limit(1))
+                ).scalar_one()
+                assert owner_emp.account_id is not None
+
+                exp_id = uuid4()
+                exp_file, exp_disk = await files_service.store_generated(
+                    t_sess,
+                    p_sess,
+                    tenant_id=tenant_id,
+                    category=FileCategory.EXPORT,
+                    filename="e2e_expired_export.xlsx",
+                    data=b"X" * 65_536,
+                    mime_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    owner_account_id=owner_emp.account_id,
+                    owner_employee_id=owner_emp.id,
+                    bound_object_type="export",
+                    bound_object_id=str(exp_id),
+                    purge_after=now - timedelta(hours=2),
+                    storage_root=storage_root,
+                )
+                t_sess.add(
+                    ExportJob(
+                        id=exp_id,
+                        source_key="users.employees",
+                        scope=ExportScope.ALL_FILTERED.value,
+                        status=ExportJobStatus.READY.value,
+                        initiator_account_id=owner_emp.account_id,
+                        initiator_employee_id=owner_emp.id,
+                        normalized_query={},
+                        watermark_text="e2e-retention",
+                        file_id=exp_file.id,
+                        file_name="e2e_expired_export.xlsx",
+                        row_count=1,
+                        finished_at=now - timedelta(hours=3),
+                        expires_at=now - timedelta(hours=2),
+                    )
+                )
+
+                staged_file, staged_disk = await files_service.store_generated(
+                    t_sess,
+                    p_sess,
+                    tenant_id=tenant_id,
+                    category=FileCategory.STAGED_UPLOAD,
+                    filename="e2e_stale_staged.csv",
+                    data=b"S" * 32_768,
+                    mime_type="text/csv",
+                    owner_account_id=owner_emp.account_id,
+                    owner_employee_id=owner_emp.id,
+                    bound_object_type="tmp",
+                    bound_object_id=str(uuid4()),
+                    purge_after=None,
+                    storage_root=storage_root,
+                )
+                staged_file.status = FileStatus.STAGED.value
+                staged_file.bound_object_type = None
+                staged_file.bound_object_id = None
+                staged_file.created_at = now - timedelta(days=10)
+                await t_sess.flush()
+                usage_row = (await t_sess.execute(select(TenantStorageUsage))).scalar_one_or_none()
+                used_bytes_before = int(usage_row.used_bytes) if usage_row is not None else 0
+
+        return {
+            "platform_old_partition": plat_old,
+            "platform_keep_partition": plat_keep,
+            "tenant_ops_old_partition": ops_old,
+            "tenant_ops_keep_partition": ops_keep,
+            "tenant_access_old_partition": acc_old,
+            "tenant_access_keep_partition": acc_keep,
+            "expired_export_file_id": str(exp_file.id),
+            "expired_export_disk_path": str(exp_disk),
+            "stale_staged_file_id": str(staged_file.id),
+            "stale_staged_disk_path": str(staged_disk),
+            "used_bytes_before": used_bytes_before,
+        }
+    finally:
+        await local_pool.dispose_all()
+        await dispose_all_tenant_engines()
+        await engine.dispose()
+
+
+def prepare_s5a_retention_fixture(
+    admin_url: URL,
+    *,
+    platform_db: str,
+    expected_run_id: str,
+    tenant_code: str,
+    storage_root: str,
+) -> dict[str, object]:
+    platform_db_url, _tenant_db, _tenant_id = _verify_and_lookup_tenant_db(
+        admin_url,
+        platform_db=platform_db,
+        expected_run_id=expected_run_id,
+        tenant_code=tenant_code,
+    )
+    return asyncio.run(
+        _prepare_s5a_retention_fixture_async(
+            platform_db_url,
+            tenant_code=validate_e2e_tenant_code(tenant_code),
+            storage_root=Path(storage_root).resolve(),
+        )
+    )
+
+
+def inspect_s5a_retention_state(
+    admin_url: URL,
+    *,
+    platform_db: str,
+    expected_run_id: str,
+    tenant_code: str,
+    platform_partitions: Sequence[str],
+    tenant_partitions: Sequence[str],
+    file_ids: Sequence[str],
+    disk_paths: Sequence[str],
+) -> dict[str, object]:
+    _p_url, tenant_db, _tid = _verify_and_lookup_tenant_db(
+        admin_url,
+        platform_db=platform_db,
+        expected_run_id=expected_run_id,
+        tenant_code=tenant_code,
+    )
+    clean_db = validate_e2e_database_name(platform_db)
+    platform_url = admin_url.set(database=clean_db)
+    tenant_url = admin_url.set(database=tenant_db)
+
+    plat_exists: dict[str, bool] = {}
+    with psycopg.connect(to_psycopg_dsn(platform_url), autocommit=True) as p_conn, p_conn.cursor() as cur:
+        for part in platform_partitions:
+            cur.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{part}",))
+            row = cur.fetchone()
+            plat_exists[part] = bool(row[0]) if row is not None else False
+
+    from app.db.tenant.files import StoredFile, TenantStorageUsage
+
+    tenant_exists: dict[str, bool] = {}
+    file_statuses: dict[str, str | None] = {}
+    with psycopg.connect(to_psycopg_dsn(tenant_url), autocommit=True) as t_conn, t_conn.cursor() as cur:
+        for part in tenant_partitions:
+            cur.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{part}",))
+            row = cur.fetchone()
+            tenant_exists[part] = bool(row[0]) if row is not None else False
+        for fid in file_ids:
+            cur.execute(
+                sql.SQL("SELECT status FROM {tbl} WHERE id = %s").format(
+                    tbl=sql.Identifier(StoredFile.__tablename__),
+                ),
+                (fid,),
+            )
+            row = cur.fetchone()
+            file_statuses[fid] = str(row[0]) if row is not None else None
+        cur.execute(
+            sql.SQL("SELECT used_bytes FROM {tbl} LIMIT 1").format(
+                tbl=sql.Identifier(TenantStorageUsage.__tablename__),
+            )
+        )
+        usage_row = cur.fetchone()
+        used_bytes = int(str(usage_row[0])) if usage_row is not None else 0
+
+    disk_exists = {path: Path(path).exists() for path in disk_paths}
+    return {
+        "platform_partitions": plat_exists,
+        "tenant_partitions": tenant_exists,
+        "file_statuses": file_statuses,
+        "disk_exists": disk_exists,
+        "used_bytes": used_bytes,
+    }
+
+
+def inspect_xlsx_watermark(file_path: str) -> dict[str, object]:
+    """解析导出的 .xlsx 工作簿并返回页眉、页脚、首行水印文本及总行数。"""
+    import io
+
+    import openpyxl
+
+    wb = openpyxl.load_workbook(io.BytesIO(Path(file_path).read_bytes()), data_only=True)
+    try:
+        ws = wb.active
+        if ws is None:
+            raise E2EDbError("工作簿缺少活动工作表")
+        header_parts = [
+            ws.oddHeader.left.text or "",
+            ws.oddHeader.center.text or "",
+            ws.oddHeader.right.text or "",
+        ]
+        footer_parts = [
+            ws.oddFooter.left.text or "",
+            ws.oddFooter.center.text or "",
+            ws.oddFooter.right.text or "",
+        ]
+        first_row = [str(cell.value) for cell in ws[1] if cell.value is not None]
+        return {
+            "sheet_title": ws.title,
+            "header_text": " ".join(p for p in header_parts if p).strip(),
+            "footer_text": " ".join(p for p in footer_parts if p).strip(),
+            "first_row_values": first_row,
+            "row_count": ws.max_row,
+        }
+    finally:
+        wb.close()
+
+
 def _list_lingering_conflict_databases(
     admin_url: URL,
     *,
@@ -1764,6 +2387,60 @@ def build_parser() -> argparse.ArgumentParser:
     s3a_bulk_parser.add_argument("--department-name", default="销售一部", help="主部门名称")
     s3a_bulk_parser.add_argument("--count", type=int, default=2005, help="补足员工数量")
 
+    s5a_auditor_parser = subparsers.add_parser(
+        "seed-s5a-auditor",
+        help="经服务层在目标 E2E 租户中预置租户审计员角色与示例账号 sun_lin，输出 JSON",
+    )
+    s5a_auditor_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
+    s5a_auditor_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
+    s5a_auditor_parser.add_argument("--tenant-code", required=True, help="目标 E2E 租户编码（须以 e2e_ 开头）")
+
+    inspect_sessions_parser = subparsers.add_parser(
+        "inspect-platform-sessions",
+        help="只读核验指定账号在 E2E 平台库中的会话状态统计，输出 JSON",
+    )
+    inspect_sessions_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
+    inspect_sessions_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
+    inspect_sessions_parser.add_argument("--username", required=True, help="平台账号用户名")
+
+    for cmd_name, help_text in (
+        ("install-export-tech-fail-trigger", "安装租户导出技术故障触发器（retryable=True）"),
+        ("remove-export-tech-fail-trigger", "移除租户导出技术故障触发器"),
+        ("install-export-perm-revoke-trigger", "安装租户导出权限撤销触发器（retryable=False）"),
+        ("remove-export-perm-revoke-trigger", "移除租户导出权限撤销触发器"),
+    ):
+        trig_p = subparsers.add_parser(cmd_name, help=help_text)
+        trig_p.add_argument("--database", required=True, help="E2E 临时平台库名")
+        trig_p.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
+        trig_p.add_argument("--tenant-code", required=True, help="目标 E2E 租户编码（须以 e2e_ 开头）")
+
+    prep_ret_parser = subparsers.add_parser(
+        "prepare-s5a-retention-fixture",
+        help="预置 13 个月前与 5 个月前审计分区及到期导出/暂存文件夹具，输出 JSON",
+    )
+    prep_ret_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
+    prep_ret_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
+    prep_ret_parser.add_argument("--tenant-code", required=True, help="目标 E2E 租户编码（须以 e2e_ 开头）")
+    prep_ret_parser.add_argument("--storage-root", required=True, help="E2E 文件存储根目录")
+
+    insp_ret_parser = subparsers.add_parser(
+        "inspect-s5a-retention-state",
+        help="核验留存清理前后的分区存活、文件状态、磁盘文件与存储用量，输出 JSON",
+    )
+    insp_ret_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
+    insp_ret_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
+    insp_ret_parser.add_argument("--tenant-code", required=True, help="目标 E2E 租户编码（须以 e2e_ 开头）")
+    insp_ret_parser.add_argument("--platform-partitions", nargs="*", default=[], help="待核验平台分区名列表")
+    insp_ret_parser.add_argument("--tenant-partitions", nargs="*", default=[], help="待核验租户分区名列表")
+    insp_ret_parser.add_argument("--file-ids", nargs="*", default=[], help="待核验文件 UUID 列表")
+    insp_ret_parser.add_argument("--disk-paths", nargs="*", default=[], help="待核验磁盘路径列表")
+
+    insp_xlsx_parser = subparsers.add_parser(
+        "inspect-xlsx-watermark",
+        help="解析导出的 .xlsx 工作簿页眉、页脚与首行水印内容，输出 JSON",
+    )
+    insp_xlsx_parser.add_argument("--file-path", required=True, help="待解析的 .xlsx 文件路径")
+
     return parser
 
 
@@ -1909,6 +2586,86 @@ def main(
                 count=args.count,
             )
             out.write(json.dumps(bulk, ensure_ascii=False) + "\n")
+            return 0
+        if args.command == "seed-s5a-auditor":
+            from app.core.config_store import ConfigStore, set_default_config_store
+
+            set_default_config_store(ConfigStore.create_defaults_store())
+            auditor = seed_s5a_auditor(
+                admin_url,
+                platform_db=args.database,
+                expected_run_id=args.run_id,
+                tenant_code=args.tenant_code,
+            )
+            out.write(json.dumps(auditor, ensure_ascii=False) + "\n")
+            return 0
+        if args.command == "inspect-platform-sessions":
+            sess_info = inspect_platform_sessions(
+                admin_url,
+                platform_db=args.database,
+                expected_run_id=args.run_id,
+                username=args.username,
+            )
+            out.write(json.dumps(sess_info, ensure_ascii=False) + "\n")
+            return 0
+        if args.command == "install-export-tech-fail-trigger":
+            install_export_tech_fail_trigger(
+                admin_url,
+                platform_db=args.database,
+                expected_run_id=args.run_id,
+                tenant_code=args.tenant_code,
+            )
+            return 0
+        if args.command == "remove-export-tech-fail-trigger":
+            remove_export_tech_fail_trigger(
+                admin_url,
+                platform_db=args.database,
+                expected_run_id=args.run_id,
+                tenant_code=args.tenant_code,
+            )
+            return 0
+        if args.command == "install-export-perm-revoke-trigger":
+            install_export_perm_revoke_trigger(
+                admin_url,
+                platform_db=args.database,
+                expected_run_id=args.run_id,
+                tenant_code=args.tenant_code,
+            )
+            return 0
+        if args.command == "remove-export-perm-revoke-trigger":
+            remove_export_perm_revoke_trigger(
+                admin_url,
+                platform_db=args.database,
+                expected_run_id=args.run_id,
+                tenant_code=args.tenant_code,
+            )
+            return 0
+        if args.command == "prepare-s5a-retention-fixture":
+            fixture = prepare_s5a_retention_fixture(
+                admin_url,
+                platform_db=args.database,
+                expected_run_id=args.run_id,
+                tenant_code=args.tenant_code,
+                storage_root=args.storage_root,
+            )
+            out.write(json.dumps(fixture, ensure_ascii=False) + "\n")
+            return 0
+        if args.command == "inspect-s5a-retention-state":
+            state = inspect_s5a_retention_state(
+                admin_url,
+                platform_db=args.database,
+                expected_run_id=args.run_id,
+                tenant_code=args.tenant_code,
+                platform_partitions=args.platform_partitions,
+                tenant_partitions=args.tenant_partitions,
+                file_ids=args.file_ids,
+                disk_paths=args.disk_paths,
+            )
+            out.write(json.dumps(state, ensure_ascii=False) + "\n")
+            return 0
+        if args.command == "inspect-xlsx-watermark":
+            xlsx_info = inspect_xlsx_watermark(args.file_path)
+            out.write(json.dumps(xlsx_info, ensure_ascii=False) + "\n")
             return 0
         raise E2EDbError(f"不支持的子命令：{args.command}")
     except TerminationSignalError as exc:
