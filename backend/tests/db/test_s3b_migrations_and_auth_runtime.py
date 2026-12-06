@@ -328,7 +328,8 @@ def test_loader_valid_until_cache_live_delegator_check_and_grant_guard(platform_
 
             async with (
                 factory() as p_sess,
-                open_tenant_session(tenant_a.tenant_id, platform_session=p_sess) as t_sess,t_sess.begin()
+                open_tenant_session(tenant_a.tenant_id, platform_session=p_sess) as t_sess,
+                t_sess.begin(),
             ):
                 from sqlalchemy import text
 
@@ -395,9 +396,7 @@ def test_loader_valid_until_cache_live_delegator_check_and_grant_guard(platform_
                 )
                 assert g3.authorize_record(USER_EMPLOYEE_READ, domain_id=sales_1) is False
                 assert g3.authorize_record(USER_EMPLOYEE_READ, domain_id=sales_2) is True
-                pv_now = (
-                    await t_sess.execute(select(PolicyVersion.version).where(PolicyVersion.id == 1))
-                ).scalar_one()
+                pv_now = (await t_sess.execute(select(PolicyVersion.version).where(PolicyVersion.id == 1))).scalar_one()
                 assert pv_now == version_before
 
                 # 推过 valid_until -> 缓存失效重算（misses + 1）
@@ -516,9 +515,7 @@ def test_loader_valid_until_cache_live_delegator_check_and_grant_guard(platform_
                     affected_employee_ids=(zl_emp,),
                     plan_permissions=plan_perms,
                     change=PendingAuthChange(
-                        add_role_assignments=(
-                            RoleAssignment(zl_emp, tenant_a.roles["staff"], sales_1),
-                        )
+                        add_role_assignments=(RoleAssignment(zl_emp, tenant_a.roles["staff"], sales_1),)
                     ),
                     now=ends_at,
                 )
@@ -537,19 +534,23 @@ def test_support_session_guard_boundary_and_request_audit(
     sample = asyncio.run(build_golden_sample(platform_db_url))
     clock_state = {"now": datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)}
     app = create_app(settings=test_settings)
-    app.dependency_overrides[get_clock] = lambda: (lambda: clock_state["now"])
+    app.dependency_overrides[get_clock] = lambda: lambda: clock_state["now"]
 
     async def _setup_support_grant() -> tuple[UUID, UUID, str]:
         engine = create_platform_engine(platform_db_url)
         factory = create_platform_session_factory(engine)
         try:
             async with factory() as p_sess:
-                # 找黄金样表里的可用平台管理员
+                # 找本次黄金样表创建的可用平台管理员（避免共享库中其他用例的管理员干扰）
                 p_admin_row = (
                     await p_sess.execute(
                         select(PlatformAccount)
                         .join(PlatformAdmin, PlatformAdmin.account_id == PlatformAccount.id)
-                        .where(PlatformAdmin.status == PlatformAdminStatus.ENABLED)
+                        .where(
+                            PlatformAdmin.status == PlatformAdminStatus.ENABLED,
+                            PlatformAccount.username.like("golden_op_%"),
+                        )
+                        .order_by(PlatformAccount.created_at.desc())
                         .limit(1)
                     )
                 ).scalar_one()

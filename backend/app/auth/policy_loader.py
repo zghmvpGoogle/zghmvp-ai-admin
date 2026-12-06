@@ -211,8 +211,10 @@ async def load_reachable_role_definitions(
 
     denies_by_role: dict[UUID, list[RoleDenyRuleInput]] = {rid: [] for rid in reachable_ids}
     for r_deny in (
-        await tenant_session.execute(select(RoleDenyRule).where(RoleDenyRule.role_id.in_(reachable_ids)))
-    ).scalars().all():
+        (await tenant_session.execute(select(RoleDenyRule).where(RoleDenyRule.role_id.in_(reachable_ids))))
+        .scalars()
+        .all()
+    ):
         denies_by_role[r_deny.role_id].append(
             RoleDenyRuleInput(
                 rule_id=r_deny.id,
@@ -377,10 +379,14 @@ async def load_employees_raw_inputs(
         referenced_role_ids.add(role_id)
 
     for g_row in (
-        await tenant_session.execute(
-            select(EmployeeDirectGrant).where(EmployeeDirectGrant.employee_id.in_(all_emp_ids))
+        (
+            await tenant_session.execute(
+                select(EmployeeDirectGrant).where(EmployeeDirectGrant.employee_id.in_(all_emp_ids))
+            )
         )
-    ).scalars().all():
+        .scalars()
+        .all()
+    ):
         direct_grants_by_emp[g_row.employee_id].append(
             DirectGrantInput(
                 grant_id=g_row.id,
@@ -399,10 +405,14 @@ async def load_employees_raw_inputs(
         )
 
     for d_row in (
-        await tenant_session.execute(
-            select(EmployeeDenyRuleRow).where(EmployeeDenyRuleRow.employee_id.in_(all_emp_ids))
+        (
+            await tenant_session.execute(
+                select(EmployeeDenyRuleRow).where(EmployeeDenyRuleRow.employee_id.in_(all_emp_ids))
+            )
         )
-    ).scalars().all():
+        .scalars()
+        .all()
+    ):
         denies_by_emp[d_row.employee_id].append(
             EmployeeDenyRule(
                 rule_id=d_row.id,

@@ -181,7 +181,9 @@ def upgrade() -> None:
             "cardinality(permission_codes) >= 1",
             name=op.f("ck_support_access_grants_permission_codes_non_empty"),
         ),
-        sa.CheckConstraint("max_field_level IN ('mask', 'hide')", name=op.f("ck_support_access_grants_max_field_level")),
+        sa.CheckConstraint(
+            "max_field_level IN ('mask', 'hide')", name=op.f("ck_support_access_grants_max_field_level")
+        ),
         sa.CheckConstraint(
             "btrim(reason) <> '' AND char_length(reason) <= 200",
             name=op.f("ck_support_access_grants_reason_not_blank"),

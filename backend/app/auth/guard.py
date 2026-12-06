@@ -740,9 +740,7 @@ async def enforce_route_policy(
 
                 # 更新排障授权最近使用时间
                 await db_session.execute(
-                    update(SupportAccessGrant)
-                    .where(SupportAccessGrant.id == support_grant.id)
-                    .values(last_used_at=now)
+                    update(SupportAccessGrant).where(SupportAccessGrant.id == support_grant.id).values(last_used_at=now)
                 )
                 await db_session.commit()
 

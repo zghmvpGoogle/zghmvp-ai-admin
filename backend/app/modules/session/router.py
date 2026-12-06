@@ -29,6 +29,7 @@ from app.modules.session.schemas import (
     ChangePasswordRequest,
     ChangePasswordResponse,
     CurrentSessionResponse,
+    EnterSupportSessionRequest,
     EnterTenantRequest,
     LoginNextStep,
     LoginRequest,
@@ -56,6 +57,7 @@ def _request_clock(request: Request, fallback: UtcClock) -> UtcClock:
 _SAMPLE_ACCOUNT_ID = UUID("00000000-0000-4000-8000-000000000001")
 _SAMPLE_TENANT_ID = UUID("00000000-0000-4000-8000-000000000101")
 _SAMPLE_EMPLOYEE_ID = UUID("00000000-0000-4000-8000-000000000201")
+_SAMPLE_SUPPORT_GRANT_ID = UUID("00000000-0000-4000-8000-000000000901")
 _LOGIN_SUCCESS_EXAMPLE = LoginResponse(
     access_token="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEifQ.signature",
     expires_in=900,
@@ -161,6 +163,29 @@ _ENTER_TENANT_SUCCESS_EXAMPLE = SessionTokenResponse(
     session_version=4,
     tenant_id=_SAMPLE_TENANT_ID,
 )
+_ENTER_SUPPORT_SUCCESS_EXAMPLE = SessionTokenResponse(
+    access_token="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6NX0.signature",
+    expires_in=900,
+    session_type=SessionType.TENANT,
+    session_version=5,
+    tenant_id=_SAMPLE_TENANT_ID,
+    support_grant_id=_SAMPLE_SUPPORT_GRANT_ID,
+)
+_AUTH_ACCOUNT_BANNED_EXAMPLE = ErrorResponse(
+    code=ErrorCode.AUTH_ACCOUNT_BANNED,
+    message="该账号已被封禁，请联系平台管理员",
+    detail=None,
+)
+_SUPPORT_NOT_FOUND_EXAMPLE = ErrorResponse(
+    code=ErrorCode.NOT_FOUND,
+    message="排障授权不存在",
+    detail=None,
+)
+_SUPPORT_ENDED_EXAMPLE = ErrorResponse(
+    code=ErrorCode.TENANT_UNAVAILABLE,
+    message="排障授权已到期或已失效，无法进入排障会话",
+    detail={"reason": "support_access_ended"},
+)
 _MY_TENANTS_SUCCESS_EXAMPLE = MyTenantListResponse(
     items=[
         MyTenantItem(
@@ -207,6 +232,7 @@ _PERMISSION_DENIED_EXAMPLE = ErrorResponse(
         _LOGIN_SUCCESS_EXAMPLE,
         errors={
             401: _AUTH_INVALID_EXAMPLE,
+            403: _AUTH_ACCOUNT_BANNED_EXAMPLE,
             422: _VALIDATION_FAILED_EXAMPLE,
             429: _RATE_LIMITED_EXAMPLE,
         },
@@ -383,6 +409,60 @@ async def enter_tenant(
         db_session,
         auth_session,
         tenant_id=payload.tenant_id,
+        signing_key=settings.token_signing_key.get_secret_value(),
+        clock=_request_clock(request, clock),
+    )
+
+
+@router.post(
+    "/support",
+    operation_id="enterSupportSession",
+    summary="凭有效排障授权进入目标租户只读排障会话",
+    openapi_extra=route_policy(RouteCategory.LIMITED),
+    responses={
+        **contract_examples(
+            _ENTER_SUPPORT_SUCCESS_EXAMPLE,
+            errors={
+                401: _AUTH_REQUIRED_EXAMPLE,
+                404: _SUPPORT_NOT_FOUND_EXAMPLE,
+                503: _TENANT_MAINTENANCE_EXAMPLE,
+            },
+        ),
+        403: {
+            "model": ErrorResponse,
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "support_access_ended": {
+                            "summary": "排障授权已到期、撤销或授权人状态已失效",
+                            "value": _SUPPORT_ENDED_EXAMPLE.model_dump(mode="json"),
+                        },
+                        "password_change_required": {
+                            "summary": "需先完成首次改密",
+                            "value": _PASSWORD_CHANGE_REQUIRED_EXAMPLE.model_dump(mode="json"),
+                        },
+                        "permission_denied": {
+                            "summary": "当前账号不是可用平台管理员",
+                            "value": _PERMISSION_DENIED_EXAMPLE.model_dump(mode="json"),
+                        },
+                    }
+                }
+            },
+        },
+    },
+)
+async def enter_support_session(
+    payload: EnterSupportSessionRequest,
+    request: Request,
+    auth_session: CurrentSessionDep,
+    db_session: PlatformSessionDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> SessionTokenResponse:
+    return await service.enter_support_session(
+        db_session,
+        auth_session,
+        grant_id=payload.grant_id,
         signing_key=settings.token_signing_key.get_secret_value(),
         clock=_request_clock(request, clock),
     )

@@ -510,6 +510,152 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
                             "orphan_file_count": 0,
                         },
                     ),
+                    (
+                        AuditAction.PLATFORM_ACCOUNT_BANNED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "account_id": str(account_id),
+                            "username": "demo_user",
+                            "approval_id": str(uuid4()),
+                            "revoked_session_count": 1,
+                        },
+                    ),
+                    (
+                        AuditAction.PLATFORM_ACCOUNT_UNBANNED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "account_id": str(account_id),
+                            "username": "demo_user",
+                            "reason": "误封恢复",
+                        },
+                    ),
+                    (
+                        AuditAction.TENANT_DELETED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "tenant_id": str(uuid4()),
+                            "tenant_code": "demo_del",
+                            "database_name": "tenant_demo_del",
+                            "approval_id": str(uuid4()),
+                            "revoked_session_count": 0,
+                            "deleted_membership_count": 1,
+                        },
+                    ),
+                    (
+                        AuditAction.HIGH_RISK_APPROVAL_CREATED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "scope": "platform",
+                            "action": "ban_platform_account",
+                            "mode": "platform_web_dual",
+                            "tenant_id": None,
+                            "target_summary": "user_x",
+                            "reason": "异常操作",
+                            "expires_at": "2026-12-06T00:00:00+00:00",
+                        },
+                    ),
+                    (
+                        AuditAction.HIGH_RISK_APPROVAL_APPROVED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "scope": "platform",
+                            "action": "ban_platform_account",
+                            "mode": "platform_web_dual",
+                            "tenant_id": None,
+                            "comment": "同意",
+                        },
+                    ),
+                    (
+                        AuditAction.HIGH_RISK_APPROVAL_APPROVED_CLI,
+                        {"actor_type": AuditActorType.CLI, "actor_account_id": None, "reason": "线下核验通过"},
+                        {
+                            "scope": "platform",
+                            "action": "ban_platform_account",
+                            "mode": "platform_cli_single",
+                            "initiator_account_id": str(account_id),
+                            "os_user": "ops",
+                            "hostname": "prod-01",
+                            "operator": "运维张三",
+                            "reason": "线下核验通过",
+                            "approved_at": "2026-12-05T12:00:00+00:00",
+                        },
+                    ),
+                    (
+                        AuditAction.HIGH_RISK_APPROVAL_REJECTED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "scope": "platform",
+                            "action": "ban_platform_account",
+                            "mode": "platform_web_dual",
+                            "tenant_id": None,
+                            "comment": "暂不批准",
+                        },
+                    ),
+                    (
+                        AuditAction.HIGH_RISK_APPROVAL_CANCELLED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "scope": "platform",
+                            "action": "ban_platform_account",
+                            "mode": "platform_web_dual",
+                            "tenant_id": None,
+                        },
+                    ),
+                    (
+                        AuditAction.HIGH_RISK_APPROVAL_EXECUTED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "scope": "platform",
+                            "action": "ban_platform_account",
+                            "mode": "platform_web_dual",
+                            "tenant_id": None,
+                            "result_summary": "ok",
+                        },
+                    ),
+                    (
+                        AuditAction.HIGH_RISK_APPROVAL_FAILED,
+                        {
+                            "actor_type": AuditActorType.ACCOUNT,
+                            "actor_account_id": account_id,
+                            "outcome": AuditOutcome.DENIED,
+                            "denied_reason": "TENANT_STATE_CONFLICT",
+                        },
+                        {
+                            "scope": "platform",
+                            "action": "delete_tenant",
+                            "mode": "platform_web_dual",
+                            "tenant_id": None,
+                            "failure_reason": "租户未停用",
+                        },
+                    ),
+                    (
+                        AuditAction.HIGH_RISK_APPROVAL_APPROVE_DENIED,
+                        {
+                            "actor_type": AuditActorType.ACCOUNT,
+                            "actor_account_id": account_id,
+                            "outcome": AuditOutcome.DENIED,
+                            "denied_reason": "same_account",
+                        },
+                        {
+                            "scope": "platform",
+                            "action": "ban_platform_account",
+                            "mode": "platform_web_dual",
+                            "tenant_id": None,
+                            "reason": "same_account",
+                        },
+                    ),
+                    (
+                        AuditAction.SUPPORT_ACCESS_ENTERED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "session_id": str(uuid4()),
+                            "tenant_id": str(uuid4()),
+                            "support_grant_id": str(uuid4()),
+                            "grantor_account_id": str(account_id),
+                            "new_session_version": 2,
+                            "expires_at": "2026-12-05T14:00:00+00:00",
+                        },
+                    ),
                 ]
                 assert {action for action, _, _ in samples} == set(AuditAction)
 

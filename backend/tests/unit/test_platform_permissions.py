@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 
 from app.auth.permissions import (
+    APPROVAL_REQUEST_READ,
     AUDIT_LOG_EXPORT,
     AUDIT_LOG_READ,
     DICTIONARY_ITEM_UPDATE,
@@ -14,16 +15,33 @@ from app.auth.permissions import (
     DICTIONARY_TYPE_READ,
     DICTIONARY_TYPE_UPDATE,
     FILE_ITEM_READ,
+    GRANT_DELEGATION_READ,
+    GRANT_DELEGATION_REVOKE,
+    GRANT_EFFECTIVE_READ,
+    GRANT_RULE_READ,
+    GRANT_RULE_UPDATE,
+    GRANT_SOD_READ,
+    GRANT_SOD_UPDATE,
+    GRANT_TEMPLATE_APPLY,
+    GRANT_TEMPLATE_READ,
+    GRANT_TEMPLATE_UPDATE,
+    GROUP_GROUP_CREATE,
+    GROUP_GROUP_DELETE,
+    GROUP_GROUP_READ,
+    GROUP_GROUP_UPDATE,
     MENU_CATALOG,
     ORG_DEPARTMENT_CREATE,
     ORG_DEPARTMENT_DELETE,
     ORG_DEPARTMENT_READ,
     ORG_DEPARTMENT_UPDATE,
     PERMISSION_CATALOG,
+    PLATFORM_ACCOUNT_BAN,
+    PLATFORM_ACCOUNT_READ,
     PLATFORM_ADMIN_FORCE_LOGOUT,
     PLATFORM_ADMIN_READ,
     PLATFORM_ADMIN_RESET_PASSWORD,
     PLATFORM_ADMIN_UPDATE_STATUS,
+    PLATFORM_APPROVAL_READ,
     PLATFORM_AUDIT_EXPORT,
     PLATFORM_AUDIT_READ,
     PLATFORM_PERMISSION_CODES,
@@ -36,6 +54,7 @@ from app.auth.permissions import (
     PLATFORM_TASK_READ,
     PLATFORM_TENANT_ABANDON,
     PLATFORM_TENANT_CREATE,
+    PLATFORM_TENANT_DELETE,
     PLATFORM_TENANT_READ,
     PLATFORM_TENANT_RETRY_PROVISIONING,
     PLATFORM_TENANT_UPDATE_EXPIRY,
@@ -48,6 +67,8 @@ from app.auth.permissions import (
     ROLE_ROLE_UPDATE,
     SETTING_CONFIG_READ,
     SETTING_CONFIG_UPDATE,
+    SUPPORT_ACCESS_MANAGE,
+    SUPPORT_ACCESS_READ,
     TASK_ITEM_READ,
     USER_EMPLOYEE_CREATE,
     USER_EMPLOYEE_EDIT,
@@ -86,6 +107,8 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         PLATFORM_ADMIN_RESET_PASSWORD,
         PLATFORM_ADMIN_FORCE_LOGOUT,
         PLATFORM_ADMIN_UPDATE_STATUS,
+        PLATFORM_ACCOUNT_READ,
+        PLATFORM_ACCOUNT_BAN,
     }
     plan_codes = {
         PLATFORM_PLAN_READ,
@@ -101,12 +124,15 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         PLATFORM_TENANT_UPDATE_STATUS,
         PLATFORM_TENANT_UPDATE_PLAN,
         PLATFORM_TENANT_UPDATE_EXPIRY,
+        PLATFORM_TENANT_DELETE,
     }
     assert admin_codes == {
         "platform:admin:read",
         "platform:admin:reset_password",
         "platform:admin:force_logout",
         "platform:admin:update_status",
+        "platform:account:read",
+        "platform:account:ban",
     }
     assert plan_codes == {
         "platform:plan:read",
@@ -122,6 +148,7 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         "platform:tenant:update_status",
         "platform:tenant:update_plan",
         "platform:tenant:update_expiry",
+        "platform:tenant:delete",
     }
     setting_codes = {
         PLATFORM_SETTING_READ,
@@ -135,11 +162,14 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
     assert task_codes == {"platform:task:read"}
     audit_codes = {PLATFORM_AUDIT_READ, PLATFORM_AUDIT_EXPORT}
     assert audit_codes == {"platform:audit:read", "platform:audit:export"}
-    expected_codes = admin_codes | plan_codes | tenant_codes | setting_codes | task_codes | audit_codes
+    approval_codes = {PLATFORM_APPROVAL_READ}
+    assert approval_codes == {"platform:approval:read"}
+    expected_codes = admin_codes | plan_codes | tenant_codes | setting_codes | task_codes | audit_codes | approval_codes
     assert expected_codes == PLATFORM_PERMISSION_CODES
     assert list_permission_codes(scope=PermissionScope.PLATFORM) == tuple(sorted(PLATFORM_PERMISSION_CODES))
 
     expected_tenant_scope_codes = {
+        APPROVAL_REQUEST_READ,
         AUDIT_LOG_READ,
         AUDIT_LOG_EXPORT,
         ORG_DEPARTMENT_READ,
@@ -156,6 +186,22 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         ROLE_ROLE_UPDATE,
         ROLE_ROLE_DELETE,
         ROLE_ASSIGNMENT_UPDATE,
+        GROUP_GROUP_READ,
+        GROUP_GROUP_CREATE,
+        GROUP_GROUP_UPDATE,
+        GROUP_GROUP_DELETE,
+        GRANT_RULE_READ,
+        GRANT_RULE_UPDATE,
+        GRANT_DELEGATION_READ,
+        GRANT_DELEGATION_REVOKE,
+        GRANT_SOD_READ,
+        GRANT_SOD_UPDATE,
+        GRANT_TEMPLATE_READ,
+        GRANT_TEMPLATE_UPDATE,
+        GRANT_TEMPLATE_APPLY,
+        GRANT_EFFECTIVE_READ,
+        SUPPORT_ACCESS_READ,
+        SUPPORT_ACCESS_MANAGE,
         DICTIONARY_TYPE_READ,
         DICTIONARY_TYPE_CREATE,
         DICTIONARY_TYPE_UPDATE,
@@ -167,6 +213,7 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         TASK_ITEM_READ,
     }
     assert expected_tenant_scope_codes == {
+        "approval:request:read",
         "audit:log:read",
         "audit:log:export",
         "org:department:read",
@@ -183,6 +230,22 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         "role:role:update",
         "role:role:delete",
         "role:assignment:update",
+        "group:group:read",
+        "group:group:create",
+        "group:group:update",
+        "group:group:delete",
+        "grant:rule:read",
+        "grant:rule:update",
+        "grant:delegation:read",
+        "grant:delegation:revoke",
+        "grant:sod:read",
+        "grant:sod:update",
+        "grant:template:read",
+        "grant:template:update",
+        "grant:template:apply",
+        "grant:effective:read",
+        "support:access:read",
+        "support:access:manage",
         "dictionary:type:read",
         "dictionary:type:create",
         "dictionary:type:update",
@@ -252,12 +315,15 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         for item in MENU_CATALOG
     )
 
-    # 平台会话 + 持有全部平台权限码 -> 返回 5 项平台菜单
+    # 平台会话 + 持有全部平台权限码 -> 返回全部 8 项平台菜单
     visible = filter_menus_for_session(SessionType.PLATFORM, PLATFORM_PERMISSION_CODES)
     assert [(m.key, m.title, m.path) for m in visible] == [
         ("platform.admins", "平台管理员", "/platform/admins"),
+        ("platform.accounts", "平台账号", "/platform/accounts"),
         ("platform.plans", "功能套餐", "/platform/plans"),
         ("platform.tenants", "租户管理", "/platform/tenants"),
+        ("platform.approvals", "高危审批", "/platform/approvals"),
+        ("platform.support", "我的排障授权", "/platform/support-access"),
         ("platform.settings", "系统参数", "/platform/settings"),
         ("platform.audit", "审计日志", "/platform/audit"),
     ]
@@ -281,7 +347,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
     # 待选租户会话即便传入全部平台权限码也固定返回空菜单
     assert filter_menus_for_session(SessionType.PENDING_TENANT, PLATFORM_PERMISSION_CODES) == []
 
-    # 租户会话按持有的租户权限码过滤出 5 项租户菜单（按 order 10/20/30/40/50 排列）
+    # 租户会话按持有的租户权限码过滤出全部 14 项租户菜单（按 order 排列）
     tenant_visible = filter_menus_for_session(
         SessionType.TENANT,
         list_permission_codes(scope=PermissionScope.TENANT),
@@ -290,6 +356,13 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         ("tenant.org.departments", "部门管理", "/system/departments"),
         ("tenant.users.employees", "用户管理", "/system/users"),
         ("tenant.roles", "角色权限", "/system/roles"),
+        ("tenant.groups", "用户组", "/system/groups"),
+        ("tenant.grants.temporary", "临时授权与委托", "/system/temporary-grants"),
+        ("tenant.grants.sod", "职责分离", "/system/sod-rules"),
+        ("tenant.grants.templates", "权限模板", "/system/permission-templates"),
+        ("tenant.grants.holders", "权限反查", "/system/permission-holders"),
+        ("tenant.approvals", "高危审批", "/system/approvals"),
+        ("tenant.support", "排障授权", "/system/support-access"),
         ("tenant.dictionaries", "数据字典", "/system/dictionaries"),
         ("tenant.settings", "系统参数", "/system/settings"),
         ("tenant.files", "文件管理", "/system/files"),
@@ -317,8 +390,13 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
 
 
 def test_list_grouped_permission_options_filters_tenant_scope_and_sorts_deterministically() -> None:
-    # S4 登记 21 项租户类权限码，按 dictionaries / org / roles / settings / users 稳定分组返回
+    # S3B 登记全部租户类权限码，按模块稳定分组与权限码升序返回
     assert list_grouped_permission_options(scope=PermissionScope.TENANT) == (
+        PermissionOptionGroup(
+            module="approvals",
+            module_title="高危审批",
+            permissions=(PermissionOptionItem(code="approval:request:read", title="查看与处理高危审批"),),
+        ),
         PermissionOptionGroup(
             module="audit",
             module_title="审计日志",
@@ -342,6 +420,32 @@ def test_list_grouped_permission_options_filters_tenant_scope_and_sorts_determin
             module="files",
             module_title="文件管理",
             permissions=(PermissionOptionItem(code="file:item:read", title="查看文件与存储用量"),),
+        ),
+        PermissionOptionGroup(
+            module="grants",
+            module_title="授权治理",
+            permissions=(
+                PermissionOptionItem(code="grant:delegation:read", title="查看全部委托"),
+                PermissionOptionItem(code="grant:delegation:revoke", title="撤销他人委托"),
+                PermissionOptionItem(code="grant:effective:read", title="查看有效权限与权限反查"),
+                PermissionOptionItem(code="grant:rule:read", title="查看直接授权、拒绝与临时授权"),
+                PermissionOptionItem(code="grant:rule:update", title="管理直接授权、拒绝与临时授权"),
+                PermissionOptionItem(code="grant:sod:read", title="查看职责分离规则"),
+                PermissionOptionItem(code="grant:sod:update", title="管理职责分离规则"),
+                PermissionOptionItem(code="grant:template:apply", title="套用模板与复制权限"),
+                PermissionOptionItem(code="grant:template:read", title="查看权限模板"),
+                PermissionOptionItem(code="grant:template:update", title="管理权限模板"),
+            ),
+        ),
+        PermissionOptionGroup(
+            module="groups",
+            module_title="用户组",
+            permissions=(
+                PermissionOptionItem(code="group:group:create", title="新增用户组"),
+                PermissionOptionItem(code="group:group:delete", title="删除用户组"),
+                PermissionOptionItem(code="group:group:read", title="查看用户组"),
+                PermissionOptionItem(code="group:group:update", title="编辑用户组与成员"),
+            ),
         ),
         PermissionOptionGroup(
             module="org",
@@ -370,6 +474,14 @@ def test_list_grouped_permission_options_filters_tenant_scope_and_sorts_determin
             permissions=(
                 PermissionOptionItem(code="setting:config:read", title="查看租户系统参数"),
                 PermissionOptionItem(code="setting:config:update", title="修改租户系统参数"),
+            ),
+        ),
+        PermissionOptionGroup(
+            module="support",
+            module_title="排障授权",
+            permissions=(
+                PermissionOptionItem(code="support:access:manage", title="管理排障授权"),
+                PermissionOptionItem(code="support:access:read", title="查看排障授权"),
             ),
         ),
         PermissionOptionGroup(

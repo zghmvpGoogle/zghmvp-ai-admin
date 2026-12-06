@@ -248,9 +248,7 @@ async def find_unavailable_delegators(
         .all()
     )
     return frozenset(
-        emp_id
-        for emp_id, acc_id in delegator_account_ids.items()
-        if acc_id is None or acc_id not in active_accounts
+        emp_id for emp_id, acc_id in delegator_account_ids.items() if acc_id is None or acc_id not in active_accounts
     )
 
 
@@ -504,9 +502,7 @@ def authorize_record(
     allowed = ctx.grants.authorize_record(code, domain_id=domain_id, owner_employee_id=owner_employee_id)
     if allowed and ctx.grants.raw.delegation_layers:
         ctx.delegation_tracker.record(
-            ctx.grants.raw.delegations_used_for_record(
-                code, domain_id=domain_id, owner_employee_id=owner_employee_id
-            )
+            ctx.grants.raw.delegations_used_for_record(code, domain_id=domain_id, owner_employee_id=owner_employee_id)
         )
     return allowed
 

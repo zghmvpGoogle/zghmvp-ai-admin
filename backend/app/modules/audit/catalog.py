@@ -59,6 +59,18 @@ PLATFORM_ACTION_LABELS: Final[Mapping[AuditAction, str]] = MappingProxyType(
         AuditAction.PLATFORM_AUDIT_EXPORTED: "导出平台审计日志",
         AuditAction.AUDIT_PARTITION_DROPPED: "清理到期审计分区",
         AuditAction.RETENTION_CLI_RUN: "执行留存清理运维命令",
+        AuditAction.PLATFORM_ACCOUNT_BANNED: "封禁平台账号",
+        AuditAction.PLATFORM_ACCOUNT_UNBANNED: "解封平台账号",
+        AuditAction.TENANT_DELETED: "删除租户",
+        AuditAction.HIGH_RISK_APPROVAL_CREATED: "发起高危审批申请",
+        AuditAction.HIGH_RISK_APPROVAL_APPROVED: "批准高危审批申请",
+        AuditAction.HIGH_RISK_APPROVAL_APPROVED_CLI: "运维命令复核高危审批",
+        AuditAction.HIGH_RISK_APPROVAL_REJECTED: "拒绝高危审批申请",
+        AuditAction.HIGH_RISK_APPROVAL_CANCELLED: "撤回高危审批申请",
+        AuditAction.HIGH_RISK_APPROVAL_EXECUTED: "高危审批执行成功",
+        AuditAction.HIGH_RISK_APPROVAL_FAILED: "高危审批执行失败",
+        AuditAction.HIGH_RISK_APPROVAL_APPROVE_DENIED: "高危审批复核被拒",
+        AuditAction.SUPPORT_ACCESS_ENTERED: "进入租户排障会话",
     }
 )
 
@@ -127,6 +139,16 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.PERMISSION_TEMPLATE_APPLIED: "套用权限模板",
         TenantAuditAction.PERMISSIONS_COPIED: "复制员工权限",
         TenantAuditAction.TEMPORARY_GRANT_REVOKED: "提前收回临时授权",
+        TenantAuditAction.SUPPORT_ACCESS_GRANTED: "发放平台排障授权",
+        TenantAuditAction.SUPPORT_ACCESS_REVOKED: "撤销平台排障授权",
+        TenantAuditAction.SUPPORT_ACCESS_ENTERED: "平台管理员进入排障会话",
+        TenantAuditAction.HIGH_RISK_APPROVAL_CREATED: "发起租户高危审批申请",
+        TenantAuditAction.HIGH_RISK_APPROVAL_APPROVED: "批准租户高危审批申请",
+        TenantAuditAction.HIGH_RISK_APPROVAL_REJECTED: "拒绝租户高危审批申请",
+        TenantAuditAction.HIGH_RISK_APPROVAL_CANCELLED: "撤回租户高危审批申请",
+        TenantAuditAction.HIGH_RISK_APPROVAL_EXECUTED: "租户高危审批执行成功",
+        TenantAuditAction.HIGH_RISK_APPROVAL_FAILED: "租户高危审批执行失败",
+        TenantAuditAction.HIGH_RISK_APPROVAL_APPROVE_DENIED: "租户高危审批复核被拒",
     }
 )
 
@@ -361,6 +383,17 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "target_employee_id": "目标员工编号",
         "source_type": "临时授权来源类型",
         "source_id": "临时授权来源编号",
+        "action": "高危动作类型",
+        "target_summary": "目标快照摘要",
+        "comment": "审批意见",
+        "initiator_account_id": "发起人平台账号编号",
+        "approved_at": "复核批准时间",
+        "result_summary": "执行结果摘要",
+        "deleted_membership_count": "清理成员关系数",
+        "platform_admin_account_id": "平台管理员账号编号",
+        "grantor_account_id": "授权人平台账号编号",
+        "grantor_employee_id": "授权人员工编号",
+        "max_field_level": "敏感字段可见上限",
     }
 )
 

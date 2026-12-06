@@ -25,10 +25,14 @@ import type {
 
 import type {
   ErrorResponse,
+  ListPlatformAccountsParams,
   ListPlatformAdminsParams,
+  PlatformAccountListItem,
+  PlatformAccountListResponse,
   PlatformAdminListItem,
   PlatformAdminListResponse,
   ResetPlatformAdminPasswordResponse,
+  UnbanPlatformAccountRequest,
   UpdatePlatformAdminStatusRequest
 } from '../../model';
 
@@ -545,4 +549,256 @@ export const useUpdatePlatformAdminStatus = <TError = ErrorResponse,
         TContext
       > => {
       return useMutation(getUpdatePlatformAdminStatusMutationOptions(options), queryClient);
+    }
+    export type listPlatformAccountsResponse200 = {
+  data: PlatformAccountListResponse
+  status: 200
+}
+
+export type listPlatformAccountsResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type listPlatformAccountsResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type listPlatformAccountsResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type listPlatformAccountsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 422>
+}
+
+export type listPlatformAccountsResponseSuccess = (listPlatformAccountsResponse200) & {
+  headers: Headers;
+};
+export type listPlatformAccountsResponseError = (listPlatformAccountsResponse401 | listPlatformAccountsResponse403 | listPlatformAccountsResponse422 | listPlatformAccountsResponseDefault) & {
+  headers: Headers;
+};
+
+export type listPlatformAccountsResponse = (listPlatformAccountsResponseSuccess | listPlatformAccountsResponseError)
+
+export const getListPlatformAccountsUrl = (params?: ListPlatformAccountsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/platform/accounts?${stringifiedParams}` : `/api/v1/platform/accounts`
+}
+
+/**
+ * @summary 分页查询全局平台账号列表
+ */
+export const listPlatformAccounts = async (params?: ListPlatformAccountsParams, options?: RequestInit): Promise<listPlatformAccountsResponse> => {
+
+  return apiFetch<listPlatformAccountsResponse>(getListPlatformAccountsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListPlatformAccountsQueryKey = (params?: ListPlatformAccountsParams,) => {
+    return [
+    `/api/v1/platform/accounts`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListPlatformAccountsQueryOptions = <TData = Awaited<ReturnType<typeof listPlatformAccounts>>, TError = ErrorResponse>(params?: ListPlatformAccountsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlatformAccounts>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListPlatformAccountsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listPlatformAccounts>>> = ({ signal }) => listPlatformAccounts(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listPlatformAccounts>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListPlatformAccountsQueryResult = NonNullable<Awaited<ReturnType<typeof listPlatformAccounts>>>
+export type ListPlatformAccountsQueryError = ErrorResponse
+
+
+/** @summary 分页查询全局平台账号列表 */
+export function useListPlatformAccounts<TData = Awaited<ReturnType<typeof listPlatformAccounts>>, TError = ErrorResponse>(
+ params: undefined |  ListPlatformAccountsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlatformAccounts>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPlatformAccounts>>,
+          TError,
+          Awaited<ReturnType<typeof listPlatformAccounts>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 分页查询全局平台账号列表 */
+export function useListPlatformAccounts<TData = Awaited<ReturnType<typeof listPlatformAccounts>>, TError = ErrorResponse>(
+ params?: ListPlatformAccountsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlatformAccounts>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPlatformAccounts>>,
+          TError,
+          Awaited<ReturnType<typeof listPlatformAccounts>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 分页查询全局平台账号列表 */
+export function useListPlatformAccounts<TData = Awaited<ReturnType<typeof listPlatformAccounts>>, TError = ErrorResponse>(
+ params?: ListPlatformAccountsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlatformAccounts>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 分页查询全局平台账号列表 */
+export function useListPlatformAccounts<TData = Awaited<ReturnType<typeof listPlatformAccounts>>, TError = ErrorResponse>(
+ params?: ListPlatformAccountsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlatformAccounts>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListPlatformAccountsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type unbanPlatformAccountResponse200 = {
+  data: PlatformAccountListItem
+  status: 200
+}
+
+export type unbanPlatformAccountResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type unbanPlatformAccountResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type unbanPlatformAccountResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type unbanPlatformAccountResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type unbanPlatformAccountResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404 | 422>
+}
+
+export type unbanPlatformAccountResponseSuccess = (unbanPlatformAccountResponse200) & {
+  headers: Headers;
+};
+export type unbanPlatformAccountResponseError = (unbanPlatformAccountResponse401 | unbanPlatformAccountResponse403 | unbanPlatformAccountResponse404 | unbanPlatformAccountResponse422 | unbanPlatformAccountResponseDefault) & {
+  headers: Headers;
+};
+
+export type unbanPlatformAccountResponse = (unbanPlatformAccountResponseSuccess | unbanPlatformAccountResponseError)
+
+export const getUnbanPlatformAccountUrl = (accountId: string,) => {
+
+
+
+
+  return `/api/v1/platform/accounts/${accountId}/unban`
+}
+
+/**
+ * @summary 解封已封禁的平台账号
+ */
+export const unbanPlatformAccount = async (accountId: string,
+    unbanPlatformAccountRequest: UnbanPlatformAccountRequest, options?: RequestInit): Promise<unbanPlatformAccountResponse> => {
+
+  return apiFetch<unbanPlatformAccountResponse>(getUnbanPlatformAccountUrl(accountId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(unbanPlatformAccountRequest)
+  }
+);}
+
+
+
+
+
+export const getUnbanPlatformAccountMutationKey = () => ['unbanPlatformAccount'] as const;
+
+export const getUnbanPlatformAccountMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof unbanPlatformAccount>>, TError,UnbanPlatformAccountMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof unbanPlatformAccount>>, TError,UnbanPlatformAccountMutationVariables, TContext> => {
+
+const mutationKey = getUnbanPlatformAccountMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof unbanPlatformAccount>>, UnbanPlatformAccountMutationVariables> = (props) => {
+          const {accountId,data} = props ?? {};
+
+          return  unbanPlatformAccount(accountId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UnbanPlatformAccountMutationResult = NonNullable<Awaited<ReturnType<typeof unbanPlatformAccount>>>
+    export type UnbanPlatformAccountMutationBody = UnbanPlatformAccountRequest
+    export type UnbanPlatformAccountMutationError = ErrorResponse
+    export type UnbanPlatformAccountMutationVariables = {accountId: string;data: UnbanPlatformAccountRequest}
+
+    /** @summary 解封已封禁的平台账号 */
+export const useUnbanPlatformAccount = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof unbanPlatformAccount>>, TError,UnbanPlatformAccountMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof unbanPlatformAccount>>,
+        TError,
+        UnbanPlatformAccountMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUnbanPlatformAccountMutationOptions(options), queryClient);
     }

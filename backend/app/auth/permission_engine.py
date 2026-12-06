@@ -758,9 +758,7 @@ class EffectiveGrants:
         own_map = self._effective_own_domain_grants()
         own_dom = own_map.get(domain_id)
         own_level = (
-            own_dom.field_levels.get(field_key, FieldPolicyLevel.HIDE)
-            if own_dom is not None
-            else FieldPolicyLevel.HIDE
+            own_dom.field_levels.get(field_key, FieldPolicyLevel.HIDE) if own_dom is not None else FieldPolicyLevel.HIDE
         )
         combined_dom = self._domain_grants.get(domain_id)
         if combined_dom is None:

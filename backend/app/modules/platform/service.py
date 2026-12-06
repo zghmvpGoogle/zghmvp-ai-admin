@@ -6,6 +6,7 @@
 
 import re
 from collections.abc import Collection
+from datetime import datetime
 from typing import Final
 from uuid import UUID
 
@@ -23,6 +24,7 @@ from app.auth.guard import (
     verify_locked_platform_actor,
 )
 from app.auth.permissions import (
+    PLATFORM_ACCOUNT_BAN,
     PLATFORM_ADMIN_FORCE_LOGOUT,
     PLATFORM_ADMIN_RESET_PASSWORD,
     PLATFORM_ADMIN_UPDATE_STATUS,
@@ -44,6 +46,7 @@ from app.db.platform.accounts import (
     PlatformAdmin,
     PlatformAdminStatus,
 )
+from app.db.platform.approvals import ApprovalAction, ApprovalStatus, HighRiskApproval
 from app.db.platform.audit import (
     AuditAction,
     AuditActorType,
@@ -52,9 +55,13 @@ from app.db.platform.audit import (
     record_platform_audit,
 )
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
+from app.db.platform.tenants import TenantMembership
 from app.modules.platform.schemas import (
     DEFAULT_PLATFORM_ADMIN_PAGE_SIZE,
     CreatedPlatformAdmin,
+    ListPlatformAccountsQuery,
+    PlatformAccountListItem,
+    PlatformAccountListResponse,
     PlatformAdminListItem,
     PlatformAdminListResponse,
     ResetPlatformAdminPasswordResponse,
@@ -1032,3 +1039,247 @@ async def update_platform_admin_status(
     )
     await session.commit()
     return _to_admin_list_item(target_account, target_admin)
+
+
+def _escape_like_pattern(raw: str) -> str:
+    return raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+async def _build_platform_account_items(
+    session: AsyncSession,
+    accounts: Collection[PlatformAccount],
+    *,
+    now: datetime,
+) -> list[PlatformAccountListItem]:
+    if not accounts:
+        return []
+    acc_ids = [acc.id for acc in accounts]
+    admin_map = {
+        a.account_id: a
+        for a in (await session.execute(select(PlatformAdmin).where(PlatformAdmin.account_id.in_(acc_ids))))
+        .scalars()
+        .all()
+    }
+    tenant_counts = dict(
+        (
+            await session.execute(
+                select(TenantMembership.account_id, func.count(TenantMembership.tenant_id))
+                .where(TenantMembership.account_id.in_(acc_ids))
+                .group_by(TenantMembership.account_id)
+            )
+        ).all()
+    )
+    pending_rows = (
+        await session.execute(
+            select(HighRiskApproval.target_key, HighRiskApproval.id).where(
+                HighRiskApproval.action == ApprovalAction.BAN_PLATFORM_ACCOUNT.value,
+                HighRiskApproval.status == ApprovalStatus.PENDING.value,
+                HighRiskApproval.expires_at > now,
+                HighRiskApproval.target_key.in_([str(aid) for aid in acc_ids]),
+            )
+        )
+    ).all()
+    pending_by_acc = {str(tk): aid for tk, aid in pending_rows}
+
+    return [
+        PlatformAccountListItem(
+            account_id=acc.id,
+            username=acc.username,
+            display_name=acc.display_name,
+            email=acc.email,
+            status=acc.status,
+            is_platform_admin=acc.id in admin_map,
+            tenant_count=int(tenant_counts.get(acc.id, 0)),
+            banned_at=acc.banned_at,
+            pending_ban_approval_id=pending_by_acc.get(str(acc.id)),
+        )
+        for acc in accounts
+    ]
+
+
+# 不注册为 AI 工具：查询全局平台账号列表涉及高敏身份台账，禁止开放给 AI。
+async def list_platform_accounts(
+    session: AsyncSession,
+    query: ListPlatformAccountsQuery,
+    *,
+    clock: UtcClock = utc_now,
+) -> PlatformAccountListResponse:
+    """分页查询全局平台账号列表（含平台管理员标识、所属租户数、封禁时间与待审封禁单编号）。"""
+    raw_max = get_config_value(PAGE_SIZE_MAX_KEY)
+    max_size = raw_max if isinstance(raw_max, int) and not isinstance(raw_max, bool) and raw_max > 0 else 100
+    page_size = min(query.page_size, max_size)
+    now = read_clock(clock)
+
+    stmt = select(PlatformAccount)
+    count_stmt = select(func.count(PlatformAccount.id))
+    if query.status is not None:
+        stmt = stmt.where(PlatformAccount.status == query.status)
+        count_stmt = count_stmt.where(PlatformAccount.status == query.status)
+    if query.keyword and query.keyword.strip():
+        kw = f"%{_escape_like_pattern(query.keyword.strip())}%"
+        cond = or_(
+            PlatformAccount.username.ilike(kw, escape="\\"),
+            PlatformAccount.display_name.ilike(kw, escape="\\"),
+            PlatformAccount.email.ilike(kw, escape="\\"),
+        )
+        stmt = stmt.where(cond)
+        count_stmt = count_stmt.where(cond)
+
+    total = int((await session.execute(count_stmt)).scalar_one())
+    rows = list(
+        (
+            await session.execute(
+                stmt.order_by(PlatformAccount.username.asc(), PlatformAccount.id.asc())
+                .offset((query.page - 1) * page_size)
+                .limit(page_size)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    items = await _build_platform_account_items(session, rows, now=now)
+    return PlatformAccountListResponse(items=items, total=total, page=query.page, page_size=page_size)
+
+
+# 不注册为 AI 工具：解封平台账号属于安全恢复写操作，禁止开放给 AI。
+async def unban_platform_account(
+    session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    *,
+    target_account_id: UUID,
+    reason: str,
+    clock: UtcClock = utc_now,
+) -> PlatformAccountListItem:
+    """单人解封已封禁平台账号并写平台审计；被解封账号需重新登录。"""
+    clean_reason = reason.strip()
+    if not clean_reason:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "解封原因不能为空",
+            detail={"fields": [{"loc": ["body", "reason"], "code": "blank_reason", "message": "解封原因不能为空"}]},
+        )
+
+    locked_pairs, accounts_by_id = await _lock_all_platform_admins(
+        session,
+        extra_account_ids=(auth_session.account_id, target_account_id),
+    )
+    locked_actor_session = await _lock_actor_and_target_sessions(
+        session,
+        actor_session_id=auth_session.session_id,
+    )
+    now = read_clock(clock)
+    actor_pair = locked_pairs.get(auth_session.account_id)
+    verify_locked_platform_actor(
+        auth_session=auth_session,
+        locked_account=accounts_by_id.get(auth_session.account_id),
+        locked_admin=actor_pair[1] if actor_pair is not None else None,
+        locked_session=locked_actor_session,
+        required_permission=PLATFORM_ACCOUNT_BAN,
+        now=now,
+    )
+
+    target_account = accounts_by_id.get(target_account_id)
+    if target_account is None:
+        raise AppError(ErrorCode.NOT_FOUND, "未找到指定的平台账号")
+    if target_account.status is not PlatformAccountStatus.BANNED:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "仅已封禁状态的平台账号可执行解封",
+            detail={
+                "fields": [
+                    {
+                        "loc": ["path", "account_id"],
+                        "code": "account_not_banned",
+                        "message": "该账号当前未处于封禁状态",
+                    }
+                ]
+            },
+        )
+
+    target_account.status = PlatformAccountStatus.ACTIVE
+    target_account.banned_at = None
+    target_account.banned_approval_id = None
+    await session.flush()
+
+    await record_platform_audit(
+        session,
+        actor_type=AuditActorType.ACCOUNT,
+        actor_account_id=auth_session.account_id,
+        action=AuditAction.PLATFORM_ACCOUNT_UNBANNED,
+        target_type="platform_account",
+        target_id=target_account.id,
+        outcome=AuditOutcome.ALLOWED,
+        detail={
+            "account_id": str(target_account.id),
+            "username": target_account.username,
+            "reason": clean_reason,
+        },
+    )
+    item = (await _build_platform_account_items(session, (target_account,), now=now))[0]
+    await session.commit()
+    return item
+
+
+# 不注册为 AI 工具：高危审批执行器，仅由 approvals.service 在持锁复核通过后调用。
+async def ban_account_execute(
+    session: AsyncSession,
+    *,
+    account_id: UUID,
+    approval_id: UUID,
+    actor_type: AuditActorType,
+    actor_account_id: UUID | None,
+    now: datetime,
+    actor_description: str | None = None,
+) -> dict[str, object]:
+    """封禁平台账号执行器（同事务执行，不自行 commit；以 banned_approval_id 幂等）。"""
+    locked_pairs, accounts_by_id = await _lock_all_platform_admins(
+        session,
+        extra_account_ids=(account_id,),
+    )
+    target = accounts_by_id.get(account_id)
+    if target is None:
+        raise AppError(ErrorCode.NOT_FOUND, "目标平台账号不存在")
+    if target.status is PlatformAccountStatus.BANNED and target.banned_approval_id == approval_id:
+        return {"account_id": str(account_id), "revoked_session_count": 0, "idempotent": True}
+    if target.status is PlatformAccountStatus.BANNED:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "目标平台账号已处于封禁状态")
+
+    available_admin_ids = _collect_available_platform_admin_ids(locked_pairs)
+    if account_id in available_admin_ids and len(available_admin_ids) <= 1:
+        raise AppError(
+            ErrorCode.LAST_PLATFORM_ADMIN,
+            "至少需保留一名可用平台管理员，无法封禁最后一名可用平台管理员",
+        )
+
+    target.status = PlatformAccountStatus.BANNED
+    target.banned_at = now
+    target.banned_approval_id = approval_id
+    revoked_count = await revoke_account_sessions(
+        session,
+        target.id,
+        reason="account_banned",
+        revoked_at=now,
+    )
+    await session.flush()
+
+    await record_platform_audit(
+        session,
+        actor_type=actor_type,
+        actor_account_id=actor_account_id,
+        actor_description=actor_description,
+        action=AuditAction.PLATFORM_ACCOUNT_BANNED,
+        target_type="platform_account",
+        target_id=target.id,
+        outcome=AuditOutcome.ALLOWED,
+        detail={
+            "account_id": str(target.id),
+            "username": target.username,
+            "approval_id": str(approval_id),
+            "revoked_session_count": revoked_count,
+        },
+    )
+    return {
+        "account_id": str(target.id),
+        "username": target.username,
+        "revoked_session_count": revoked_count,
+    }

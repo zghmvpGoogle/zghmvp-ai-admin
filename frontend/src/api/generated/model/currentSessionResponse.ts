@@ -8,6 +8,7 @@ import type { SessionAccountInfo } from './sessionAccountInfo';
 import type { SessionDisplayInfo } from './sessionDisplayInfo';
 import type { SessionEmployeeInfo } from './sessionEmployeeInfo';
 import type { SessionMenuItem } from './sessionMenuItem';
+import type { SessionSupportInfo } from './sessionSupportInfo';
 import type { SessionTenantInfo } from './sessionTenantInfo';
 import type { SessionType } from './sessionType';
 
@@ -29,6 +30,8 @@ export interface CurrentSessionResponse {
   tenant?: SessionTenantInfo | null;
   /** 当前租户员工资料（仅租户工作会话返回） */
   employee?: SessionEmployeeInfo | null;
+  /** 当前平台排障授权上下文（仅排障会话返回） */
+  support?: SessionSupportInfo | null;
   /** 当前会话可见菜单列表 */
   menus: SessionMenuItem[];
   /** 当前会话权限码列表 */

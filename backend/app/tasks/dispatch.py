@@ -78,6 +78,7 @@ __all__ = [
     "TaskWorkspace",
     "TenantTaskPayload",
     "defer_platform_task",
+    "delete_tenant_task_dispatches",
     "enqueue_tenant_task",
     "get_my_task",
     "get_platform_task_job_state",
@@ -549,3 +550,17 @@ async def enqueue_tenant_task(
         business_op_id=business_op_id,
         run_no=run_no,
     )
+
+
+async def delete_tenant_task_dispatches(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+) -> int:
+    """在删除租户的平台库事务内清理该租户的任务派发登记行，绝不自行提交。"""
+    from sqlalchemy import delete as sa_delete
+
+    from app.db.platform.task_dispatches import TaskDispatch
+
+    res = await platform_session.execute(sa_delete(TaskDispatch).where(TaskDispatch.tenant_id == tenant_id))
+    return int(getattr(res, "rowcount", 0) or 0)

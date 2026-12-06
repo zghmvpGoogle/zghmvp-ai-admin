@@ -17,4 +17,10 @@ export interface EmployeeRoleAssignmentItem {
   role: EmployeeRoleSummary;
   /** 角色生效的部门域 */
   department: EmployeeDepartmentSummary;
+  /** 到期时间（长期有效为 null） */
+  expires_at?: string | null;
+  /** 当前是否已到期 */
+  expired?: boolean;
+  /** 来源高危审批单编号（非审批授予为 null） */
+  approval_id?: string | null;
 }

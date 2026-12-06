@@ -1,0 +1,2259 @@
+"""高危权限双人审批服务层：模式锁定、自审与 24h 独立性校验、状态机、跨库幂等执行与单首管 CLI 复核（#107 / #110）。
+
+不注册为 AI 工具：高危审批流及执行器直接控制账号封禁、租户删库、租户管理员授予与全量导出，严禁开放给 AI。
+"""
+
+import contextlib
+import getpass
+import json
+import socket
+from collections.abc import Sequence
+from datetime import datetime, timedelta
+from typing import NoReturn, cast
+from uuid import UUID, uuid4
+
+from pydantic import JsonValue
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.authorization import (
+    TenantContext,
+    align_read_grants_to_snapshot,
+    authorize_record,
+    has_permission_anywhere,
+)
+from app.auth.catalog_sync import TENANT_ADMIN_ROLE_CODE
+from app.auth.guard import (
+    AuthenticatedSession,
+    UtcClock,
+    enter_tenant_write_guard,
+    lock_and_verify_platform_actor,
+    read_clock,
+    utc_now,
+)
+from app.auth.permissions import (
+    APPROVAL_REQUEST_READ,
+    PLATFORM_ACCOUNT_BAN,
+    PLATFORM_APPROVAL_READ,
+    PLATFORM_TENANT_DELETE,
+    ROLE_ASSIGNMENT_UPDATE,
+    USER_EMPLOYEE_EXPORT,
+    is_available_platform_admin,
+)
+from app.auth.policy_version import PolicyChangePublisher
+from app.auth.tenant_audit import (
+    TenantAuditAction,
+    TenantAuditActorType,
+    TenantAuditOutcome,
+    write_tenant_audit,
+)
+from app.core.config_registry import (
+    APPROVAL_TTL_HOURS_KEY,
+    DEFAULT_APPROVAL_TTL_HOURS,
+    PAGE_SIZE_MAX_KEY,
+)
+from app.core.config_store import get_config_value
+from app.core.errors import AppError, ErrorCode
+from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin
+from app.db.platform.approvals import (
+    ApprovalAction,
+    ApprovalChannel,
+    ApprovalMode,
+    ApprovalScope,
+    ApprovalStatus,
+    HighRiskApproval,
+)
+from app.db.platform.audit import (
+    AuditAction,
+    AuditActorType,
+    AuditOutcome,
+    record_platform_audit,
+)
+from app.db.platform.plans import Plan
+from app.db.platform.tenants import (
+    Tenant,
+    TenantLifecycleStatus,
+    TenantMembership,
+    TenantMembershipStatus,
+)
+from app.db.tenant.departments import Department
+from app.db.tenant.employees import Employee, EmployeeType
+from app.db.tenant.exports import ExportJob
+from app.db.tenant.rbac import EmployeeRoleAssignment, Role
+from app.modules.approvals.executors import ApprovalExecutionContext, get_approval_executor
+from app.modules.approvals.schemas import (
+    ApprovalActorSummary,
+    ApprovalDetail,
+    ApprovalExportDownloadInfo,
+    ApprovalListItem,
+    ApprovalListResponse,
+    ApprovalMineFilter,
+    CancelApprovalRequest,
+    CliApprovalResult,
+    CreatePlatformApprovalRequest,
+    CreateTenantApprovalRequest,
+    DecideApprovalRequest,
+    ListPlatformApprovalsQuery,
+    ListTenantApprovalsQuery,
+)
+from app.modules.audit import service as audit_service
+from app.tenancy import TenantEnginePool, open_tenant_session
+
+_APPROVAL_NOT_FOUND_MSG = "高危审批单不存在"
+_SUPPORTED_FULL_EXPORT_SOURCES = frozenset({"users.employees"})
+
+
+def _raise_field_validation_error(*, loc: tuple[str | int, ...], code: str, message: str) -> NoReturn:
+    raise AppError(
+        ErrorCode.VALIDATION_FAILED,
+        message,
+        detail={"fields": [{"loc": list(loc), "code": code, "message": message}]},
+    )
+
+
+def _clamp_page_size(requested: int) -> int:
+    raw = get_config_value(PAGE_SIZE_MAX_KEY)
+    max_size = raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 100
+    return min(requested, max_size)
+
+
+def _approval_ttl_hours() -> int:
+    raw = get_config_value(APPROVAL_TTL_HOURS_KEY)
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else DEFAULT_APPROVAL_TTL_HOURS
+
+
+def _effective_status(approval: HighRiskApproval, *, now: datetime) -> ApprovalStatus:
+    raw = ApprovalStatus(approval.status)
+    if raw is ApprovalStatus.PENDING and now >= approval.expires_at:
+        return ApprovalStatus.EXPIRED
+    return raw
+
+
+def _target_summary_text(approval: HighRiskApproval) -> str:
+    snap = approval.target_snapshot or {}
+    if approval.action == ApprovalAction.BAN_PLATFORM_ACCOUNT.value:
+        return f"账号 {snap.get('username', approval.target_key)}（{snap.get('display_name', '')}）"
+    if approval.action == ApprovalAction.DELETE_TENANT.value:
+        return f"租户 {snap.get('tenant_code', approval.target_key)}（{snap.get('tenant_name', '')}）"
+    if approval.action == ApprovalAction.GRANT_TENANT_ADMIN.value:
+        return f"员工 {snap.get('display_name', approval.target_key)}"
+    return f"全量导出 {snap.get('data_source', approval.target_key)}"
+
+
+async def _rollback_sessions(*sessions: AsyncSession | None) -> None:
+    for sess in sessions:
+        if sess is not None and sess.in_transaction():
+            with contextlib.suppress(Exception):
+                await sess.rollback()
+
+
+async def _list_available_platform_admin_ids(platform_session: AsyncSession) -> list[UUID]:
+    """按统一口径 is_available_platform_admin 统计全部可用平台管理员账号编号。"""
+    rows = (
+        await platform_session.execute(
+            select(PlatformAccount, PlatformAdmin)
+            .join(PlatformAdmin, PlatformAdmin.account_id == PlatformAccount.id)
+            .order_by(PlatformAccount.id.asc())
+        )
+    ).all()
+    return [acc.id for acc, admin in rows if is_available_platform_admin(acc, admin)]
+
+
+async def _expire_or_reject_duplicate_pending(
+    platform_session: AsyncSession,
+    *,
+    scope: ApprovalScope,
+    tenant_id: UUID | None,
+    action: ApprovalAction,
+    target_key: str,
+    now: datetime,
+) -> None:
+    stmt = (
+        select(HighRiskApproval)
+        .where(
+            HighRiskApproval.scope == scope.value,
+            HighRiskApproval.tenant_id.is_(None) if tenant_id is None else HighRiskApproval.tenant_id == tenant_id,
+            HighRiskApproval.action == action.value,
+            HighRiskApproval.target_key == target_key,
+            HighRiskApproval.status == ApprovalStatus.PENDING.value,
+        )
+        .with_for_update()
+    )
+    existing_rows = list((await platform_session.execute(stmt)).scalars().all())
+    for row in existing_rows:
+        if now >= row.expires_at:
+            row.status = ApprovalStatus.EXPIRED.value
+            row.version += 1
+        else:
+            raise AppError(
+                ErrorCode.APPROVAL_STATE_CONFLICT,
+                "该目标已存在待审批的高危申请，请勿重复发起",
+                detail={
+                    "status": ApprovalStatus.PENDING.value,
+                    "reason": "duplicate_pending",
+                    "approval_id": str(row.id),
+                },
+            )
+    if existing_rows:
+        await platform_session.flush()
+
+
+async def check_approver(
+    approval: HighRiskApproval,
+    *,
+    approver_account_id: UUID,
+    viewer_surface: ApprovalScope,
+    platform_session: AsyncSession,
+    tenant_session: AsyncSession | None = None,
+    is_approver_available_platform_admin: bool = False,
+    is_approver_available_tenant_admin: bool = False,
+    now: datetime,
+) -> tuple[bool, str | None, ErrorCode | None, str | None]:
+    """Web 与列表展示共用的审批人资格与 24h 独立性核验（返回 (ok, reason, error_code, zh_message)）。"""
+    eff_status = _effective_status(approval, now=now)
+    if eff_status is ApprovalStatus.EXPIRED:
+        return False, "expired", ErrorCode.APPROVAL_STATE_CONFLICT, "该高危审批单已过期"
+    if eff_status is not ApprovalStatus.PENDING:
+        return False, "not_pending", ErrorCode.APPROVAL_STATE_CONFLICT, "该高危审批单已结束，不可重复决定"
+
+    mode = ApprovalMode(approval.mode)
+    if mode is ApprovalMode.PLATFORM_CLI_SINGLE:
+        return (
+            False,
+            "cli_required",
+            ErrorCode.APPROVAL_STATE_CONFLICT,
+            "单平台管理员模式的高危审批仅允许经服务器命令 platform approve-high-risk 复核",
+        )
+
+    if mode is ApprovalMode.TENANT_CROSS_PLATFORM and viewer_surface is ApprovalScope.TENANT:
+        return (
+            False,
+            "platform_review_required",
+            ErrorCode.APPROVAL_STATE_CONFLICT,
+            "跨层级补位申请仅允许由平台管理员在平台审批中心复核",
+        )
+
+    if mode in {ApprovalMode.PLATFORM_WEB_DUAL, ApprovalMode.TENANT_CROSS_PLATFORM}:
+        if not is_approver_available_platform_admin:
+            return False, "not_eligible_approver", ErrorCode.PERMISSION_DENIED, "当前账号不具备可用平台管理员复核资格"
+    elif mode is ApprovalMode.TENANT_DUAL and (
+        viewer_surface is not ApprovalScope.TENANT or not is_approver_available_tenant_admin
+    ):
+        return False, "not_eligible_approver", ErrorCode.PERMISSION_DENIED, "仅本租户可用租户管理员可复核该审批单"
+
+    if approver_account_id == approval.initiator_account_id:
+        return False, "same_account", ErrorCode.APPROVAL_SELF_REVIEW, "禁止自审：发起人不得审批自己提交的高危申请"
+
+    window_start = approval.created_at - timedelta(hours=24)
+    window_end = approval.expires_at
+
+    if mode in {ApprovalMode.PLATFORM_WEB_DUAL, ApprovalMode.TENANT_CROSS_PLATFORM}:
+        violation = await audit_service.find_platform_independence_violation(
+            platform_session,
+            initiator_account_id=approval.initiator_account_id,
+            approver_account_id=approver_account_id,
+            window_start=window_start,
+            window_end=window_end,
+            check_admin_enable=True,
+        )
+        if violation == "enabled_by_initiator":
+            return (
+                False,
+                "enabled_by_initiator",
+                ErrorCode.APPROVAL_SELF_REVIEW,
+                "不满足 24 小时独立性要求：发起人近期曾启用过当前审批人",
+            )
+        if violation == "password_reset_by_initiator":
+            return (
+                False,
+                "password_reset_by_initiator",
+                ErrorCode.APPROVAL_SELF_REVIEW,
+                "不满足 24 小时独立性要求：发起人近期曾重置过当前审批人密码",
+            )
+    elif mode is ApprovalMode.TENANT_DUAL:
+        if tenant_session is not None:
+            t_violation = await audit_service.find_tenant_independence_violation(
+                tenant_session,
+                initiator_account_id=approval.initiator_account_id,
+                approver_account_id=approver_account_id,
+                window_start=window_start,
+                window_end=window_end,
+            )
+            if t_violation == "enabled_by_initiator":
+                return (
+                    False,
+                    "enabled_by_initiator",
+                    ErrorCode.APPROVAL_SELF_REVIEW,
+                    "不满足 24 小时独立性要求：发起人近期曾启用过当前审批人的租户成员关系",
+                )
+        p_violation = await audit_service.find_platform_independence_violation(
+            platform_session,
+            initiator_account_id=approval.initiator_account_id,
+            approver_account_id=approver_account_id,
+            window_start=window_start,
+            window_end=window_end,
+            check_admin_enable=False,
+        )
+        if p_violation == "password_reset_by_initiator":
+            return (
+                False,
+                "password_reset_by_initiator",
+                ErrorCode.APPROVAL_SELF_REVIEW,
+                "不满足 24 小时独立性要求：发起人近期曾重置过当前审批人密码",
+            )
+
+    return True, None, None, None
+
+
+async def _serialize_approvals(
+    platform_session: AsyncSession,
+    rows: Sequence[HighRiskApproval],
+    *,
+    viewer_account_id: UUID,
+    viewer_surface: ApprovalScope,
+    tenant_session: AsyncSession | None = None,
+    is_viewer_platform_admin: bool = False,
+    is_viewer_tenant_admin: bool = False,
+    now: datetime,
+    include_detail: bool = False,
+) -> list[ApprovalDetail]:
+    if not rows:
+        return []
+
+    acc_ids: set[UUID] = set()
+    tenant_ids: set[UUID] = set()
+    export_ids: set[UUID] = set()
+    for r in rows:
+        acc_ids.add(r.initiator_account_id)
+        if r.approver_account_id is not None:
+            acc_ids.add(r.approver_account_id)
+        if r.tenant_id is not None:
+            tenant_ids.add(r.tenant_id)
+        if (
+            tenant_session is not None
+            and r.action == ApprovalAction.TENANT_FULL_EXPORT.value
+            and isinstance(r.result, dict)
+            and r.result.get("export_id")
+        ):
+            with contextlib.suppress(ValueError):
+                export_ids.add(UUID(str(r.result["export_id"])))
+
+    acc_rows = (
+        await platform_session.execute(
+            select(PlatformAccount.id, PlatformAccount.username, PlatformAccount.display_name).where(
+                PlatformAccount.id.in_(tuple(acc_ids))
+            )
+        )
+    ).all()
+    acc_map = {r[0]: ApprovalActorSummary(account_id=r[0], username=r[1], display_name=r[2]) for r in acc_rows}
+
+    tenant_map: dict[UUID, tuple[str, str]] = {}
+    if tenant_ids:
+        t_rows = (
+            await platform_session.execute(
+                select(Tenant.id, Tenant.code, Tenant.name).where(Tenant.id.in_(tuple(tenant_ids)))
+            )
+        ).all()
+        tenant_map = {r[0]: (r[1], r[2]) for r in t_rows}
+
+    export_map: dict[UUID, ApprovalExportDownloadInfo] = {}
+    if tenant_session is not None and export_ids:
+        exp_rows = (
+            (await tenant_session.execute(select(ExportJob).where(ExportJob.id.in_(tuple(export_ids))))).scalars().all()
+        )
+        for ej in exp_rows:
+            export_map[ej.id] = ApprovalExportDownloadInfo(
+                export_id=ej.id,
+                status=ej.status,
+                download_count=int(ej.download_count),
+                max_downloads=ej.max_downloads,
+                expires_at=ej.expires_at,
+                first_downloaded_at=ej.first_downloaded_at,
+            )
+
+    results: list[ApprovalDetail] = []
+    for r in rows:
+        eff_status = _effective_status(r, now=now)
+        can_approve = False
+        cannot_reason: str | None = None
+        if eff_status is ApprovalStatus.PENDING:
+            ok, reason, _code, _msg = await check_approver(
+                r,
+                approver_account_id=viewer_account_id,
+                viewer_surface=viewer_surface,
+                platform_session=platform_session,
+                tenant_session=tenant_session,
+                is_approver_available_platform_admin=is_viewer_platform_admin,
+                is_approver_available_tenant_admin=is_viewer_tenant_admin,
+                now=now,
+            )
+            can_approve = ok
+            cannot_reason = reason
+
+        t_info = tenant_map.get(r.tenant_id) if r.tenant_id is not None else None
+        snap_code = r.target_snapshot.get("tenant_code")
+        snap_name = r.target_snapshot.get("tenant_name")
+        t_code = t_info[0] if t_info else (str(snap_code) if snap_code else None)
+        t_name = t_info[1] if t_info else (str(snap_name) if snap_name else None)
+
+        exp_dl: ApprovalExportDownloadInfo | None = None
+        if isinstance(r.result, dict) and r.result.get("export_id"):
+            with contextlib.suppress(ValueError):
+                exp_dl = export_map.get(UUID(str(r.result["export_id"])))
+
+        raw_snap = cast(dict[str, JsonValue], dict(r.target_snapshot or {}))
+        raw_payload = cast(dict[str, JsonValue], dict(r.payload or {}))
+        raw_exec = cast(dict[str, JsonValue], dict(r.result)) if isinstance(r.result, dict) else None
+
+        results.append(
+            ApprovalDetail(
+                approval_id=r.id,
+                scope=ApprovalScope(r.scope),
+                action=ApprovalAction(r.action),
+                mode=ApprovalMode(r.mode),
+                status=eff_status,
+                tenant_id=r.tenant_id,
+                tenant_code=t_code,
+                tenant_name=t_name,
+                target_key=r.target_key,
+                target_snapshot=raw_snap,
+                initiator=acc_map.get(r.initiator_account_id, ApprovalActorSummary(account_id=r.initiator_account_id)),
+                created_at=r.created_at,
+                expires_at=r.expires_at,
+                can_approve=can_approve,
+                cannot_approve_reason=cannot_reason,
+                export_download=exp_dl,
+                reason=r.reason,
+                payload=raw_payload,
+                decided_by=acc_map.get(r.approver_account_id) if r.approver_account_id else None,
+                decided_at=r.decided_at,
+                decision_channel=ApprovalChannel(r.approval_channel) if r.approval_channel else None,
+                decision_comment=r.decision_comment,
+                cli_operator=r.cli_operator,
+                cli_os_user=r.cli_os_user,
+                cli_hostname=r.cli_hostname,
+                executed_at=r.executed_at,
+                execution_result=raw_exec,
+                failure_reason=r.failure_reason,
+                version=r.version,
+            )
+        )
+    return results
+
+
+def _to_list_item(detail: ApprovalDetail) -> ApprovalListItem:
+    return ApprovalListItem.model_validate({k: getattr(detail, k) for k in ApprovalListItem.model_fields})
+
+
+# ===========================================================================
+# 1. 平台侧高危审批（6 个接口）
+# ===========================================================================
+
+
+async def create_platform_approval(
+    platform_session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    *,
+    payload: CreatePlatformApprovalRequest,
+    clock: UtcClock = utc_now,
+) -> ApprovalDetail:
+    """发起平台级高危审批单（封禁平台账号 / 删除已停用租户），创建时锁定审批模式。"""
+    try:
+        clean_reason = payload.reason.strip()
+        if not clean_reason:
+            _raise_field_validation_error(loc=("body", "reason"), code="blank_reason", message="申请原因不能为空")
+
+        action = ApprovalAction(payload.action.value)
+        required_perm = (
+            PLATFORM_ACCOUNT_BAN if action is ApprovalAction.BAN_PLATFORM_ACCOUNT else PLATFORM_TENANT_DELETE
+        )
+        now, _ = await lock_and_verify_platform_actor(
+            platform_session,
+            auth_session,
+            required_permission=required_perm,
+            clock=clock,
+        )
+
+        available_admin_ids = await _list_available_platform_admin_ids(platform_session)
+        mode = ApprovalMode.PLATFORM_WEB_DUAL if len(available_admin_ids) >= 2 else ApprovalMode.PLATFORM_CLI_SINGLE
+
+        target_key = str(payload.target_id)
+        target_snapshot: dict[str, object]
+        action_payload: dict[str, object]
+
+        if action is ApprovalAction.BAN_PLATFORM_ACCOUNT:
+            if payload.target_id == auth_session.account_id:
+                _raise_field_validation_error(
+                    loc=("body", "target_id"),
+                    code="cannot_ban_self",
+                    message="不能对自己发起封禁申请",
+                )
+            target_acc = (
+                await platform_session.execute(
+                    select(PlatformAccount).where(PlatformAccount.id == payload.target_id).with_for_update(read=True)
+                )
+            ).scalar_one_or_none()
+            if target_acc is None:
+                raise AppError(ErrorCode.NOT_FOUND, "目标平台账号不存在")
+            if target_acc.status is PlatformAccountStatus.BANNED:
+                _raise_field_validation_error(
+                    loc=("body", "target_id"),
+                    code="account_already_banned",
+                    message="目标平台账号已处于封禁状态",
+                )
+            if payload.target_id in available_admin_ids and len(available_admin_ids) <= 1:
+                raise AppError(
+                    ErrorCode.LAST_PLATFORM_ADMIN,
+                    "至少需保留一名可用平台管理员，无法封禁最后一名可用平台管理员",
+                )
+            target_snapshot = {
+                "account_id": str(target_acc.id),
+                "username": target_acc.username,
+                "display_name": target_acc.display_name,
+            }
+            action_payload = {"account_id": str(target_acc.id)}
+        else:
+            tenant = (
+                await platform_session.execute(
+                    select(Tenant).where(Tenant.id == payload.target_id).with_for_update(read=True)
+                )
+            ).scalar_one_or_none()
+            if tenant is None:
+                raise AppError(ErrorCode.NOT_FOUND, "目标租户不存在")
+            if tenant.lifecycle_status is not TenantLifecycleStatus.DISABLED or tenant.ready_at is None:
+                raise AppError(
+                    ErrorCode.TENANT_STATE_CONFLICT,
+                    "仅已完成开通且已停用的租户允许发起删除申请",
+                    detail={"lifecycle_status": tenant.lifecycle_status.value},
+                )
+            target_snapshot = {
+                "tenant_id": str(tenant.id),
+                "tenant_code": tenant.code,
+                "tenant_name": tenant.name,
+            }
+            action_payload = {"tenant_id": str(tenant.id)}
+
+        await _expire_or_reject_duplicate_pending(
+            platform_session,
+            scope=ApprovalScope.PLATFORM,
+            tenant_id=None,
+            action=action,
+            target_key=target_key,
+            now=now,
+        )
+
+        expires_at = now + timedelta(hours=_approval_ttl_hours())
+        approval = HighRiskApproval(
+            id=uuid4(),
+            scope=ApprovalScope.PLATFORM.value,
+            tenant_id=None,
+            tenant_code=None,
+            tenant_name=None,
+            action=action.value,
+            mode=mode.value,
+            status=ApprovalStatus.PENDING.value,
+            target_key=target_key,
+            target_snapshot=target_snapshot,
+            payload=action_payload,
+            reason=clean_reason,
+            initiator_account_id=auth_session.account_id,
+            initiator_employee_id=None,
+            available_approver_count_at_creation=max(1, len(available_admin_ids)),
+            created_at=now,
+            expires_at=expires_at,
+            version=1,
+        )
+        platform_session.add(approval)
+        await platform_session.flush()
+
+        await record_platform_audit(
+            platform_session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=auth_session.account_id,
+            action=AuditAction.HIGH_RISK_APPROVAL_CREATED,
+            target_type="high_risk_approval",
+            target_id=approval.id,
+            outcome=AuditOutcome.ALLOWED,
+            detail={
+                "scope": approval.scope,
+                "action": approval.action,
+                "mode": approval.mode,
+                "tenant_id": None,
+                "target_summary": _target_summary_text(approval),
+                "reason": clean_reason,
+                "expires_at": expires_at.isoformat(),
+            },
+        )
+        detail = (
+            await _serialize_approvals(
+                platform_session,
+                (approval,),
+                viewer_account_id=auth_session.account_id,
+                viewer_surface=ApprovalScope.PLATFORM,
+                is_viewer_platform_admin=True,
+                now=now,
+                include_detail=True,
+            )
+        )[0]
+        await platform_session.commit()
+        return detail
+    except BaseException:
+        await _rollback_sessions(platform_session)
+        raise
+
+
+async def list_platform_approvals(
+    platform_session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    query: ListPlatformApprovalsQuery,
+    *,
+    clock: UtcClock = utc_now,
+) -> ApprovalListResponse:
+    """平台侧查询高危审批单：仅返回平台范围单与跨层级补位单，绝不泄露 tenant_dual 单。"""
+    now = read_clock(clock)
+    page_size = _clamp_page_size(query.page_size)
+
+    stmt = select(HighRiskApproval).where(
+        or_(
+            HighRiskApproval.scope == ApprovalScope.PLATFORM.value,
+            HighRiskApproval.mode == ApprovalMode.TENANT_CROSS_PLATFORM.value,
+        )
+    )
+    if query.scope is ApprovalScope.PLATFORM:
+        stmt = stmt.where(HighRiskApproval.scope == ApprovalScope.PLATFORM.value)
+    elif query.scope is ApprovalScope.TENANT:
+        stmt = stmt.where(
+            HighRiskApproval.scope == ApprovalScope.TENANT.value,
+            HighRiskApproval.mode == ApprovalMode.TENANT_CROSS_PLATFORM.value,
+        )
+
+    rows = list(
+        (await platform_session.execute(stmt.order_by(HighRiskApproval.created_at.desc(), HighRiskApproval.id.asc())))
+        .scalars()
+        .all()
+    )
+    serialized = await _serialize_approvals(
+        platform_session,
+        rows,
+        viewer_account_id=auth_session.account_id,
+        viewer_surface=ApprovalScope.PLATFORM,
+        is_viewer_platform_admin=True,
+        now=now,
+    )
+
+    filtered: list[ApprovalListItem] = []
+    for item in serialized:
+        if query.status is not None and item.status is not query.status:
+            continue
+        if query.mine is ApprovalMineFilter.INITIATED and item.initiator.account_id != auth_session.account_id:
+            continue
+        if query.mine is ApprovalMineFilter.TO_REVIEW and not item.can_approve:
+            continue
+        filtered.append(_to_list_item(item))
+
+    total = len(filtered)
+    start = (query.page - 1) * page_size
+    return ApprovalListResponse(
+        items=filtered[start : start + page_size],
+        total=total,
+        page=query.page,
+        page_size=page_size,
+    )
+
+
+async def get_platform_approval(
+    platform_session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    *,
+    approval_id: UUID,
+    clock: UtcClock = utc_now,
+) -> ApprovalDetail:
+    """平台侧查询单条高危审批详情（tenant_dual 返回 NOT_FOUND）。"""
+    now = read_clock(clock)
+    approval = (
+        await platform_session.execute(
+            select(HighRiskApproval).where(
+                HighRiskApproval.id == approval_id,
+                or_(
+                    HighRiskApproval.scope == ApprovalScope.PLATFORM.value,
+                    HighRiskApproval.mode == ApprovalMode.TENANT_CROSS_PLATFORM.value,
+                ),
+            )
+        )
+    ).scalar_one_or_none()
+    if approval is None:
+        raise AppError(ErrorCode.NOT_FOUND, _APPROVAL_NOT_FOUND_MSG)
+    return (
+        await _serialize_approvals(
+            platform_session,
+            (approval,),
+            viewer_account_id=auth_session.account_id,
+            viewer_surface=ApprovalScope.PLATFORM,
+            is_viewer_platform_admin=True,
+            now=now,
+            include_detail=True,
+        )
+    )[0]
+
+
+async def _execute_and_finalize_approval(
+    approval: HighRiskApproval,
+    *,
+    platform_session: AsyncSession,
+    tenant_session: AsyncSession | None,
+    actor_type: AuditActorType,
+    actor_account_id: UUID | None,
+    actor_employee_id: UUID | None,
+    tenant_code: str | None,
+    tenant_name: str | None,
+    plan_permissions: frozenset[str],
+    publisher: PolicyChangePublisher | None,
+    engine_pool: TenantEnginePool | None,
+    now: datetime,
+    actor_description: str | None = None,
+) -> None:
+    """在审批单已落决定信息后同步调用执行器；前置条件失败落 failed + 中文原因，绝不抛 500。"""
+    action = ApprovalAction(approval.action)
+    executor = get_approval_executor(action)
+    cross_tier = approval.mode == ApprovalMode.TENANT_CROSS_PLATFORM.value
+    try:
+        exec_res = await executor(
+            ApprovalExecutionContext(
+                approval=approval,
+                platform_session=platform_session,
+                tenant_session=tenant_session,
+                actor_type=actor_type,
+                actor_account_id=actor_account_id,
+                actor_employee_id=actor_employee_id,
+                tenant_code=tenant_code,
+                tenant_name=tenant_name,
+                plan_permissions=plan_permissions,
+                publisher=publisher,
+                engine_pool=engine_pool,
+                now=now,
+                actor_description=actor_description,
+            )
+        )
+    except AppError as exc:
+        if tenant_session is not None and tenant_session.in_transaction():
+            await tenant_session.rollback()
+        approval.status = ApprovalStatus.FAILED.value
+        approval.failure_reason = exc.message[:200]
+        approval.executed_at = now
+        await platform_session.flush()
+        await record_platform_audit(
+            platform_session,
+            actor_type=actor_type,
+            actor_account_id=actor_account_id,
+            actor_description=actor_description,
+            action=AuditAction.HIGH_RISK_APPROVAL_FAILED,
+            target_type="high_risk_approval",
+            target_id=approval.id,
+            outcome=AuditOutcome.DENIED,
+            denied_reason=exc.code.value,
+            detail={
+                "scope": approval.scope,
+                "action": approval.action,
+                "mode": approval.mode,
+                "tenant_id": str(approval.tenant_id) if approval.tenant_id else None,
+                "failure_reason": approval.failure_reason,
+            },
+        )
+        if tenant_session is not None and actor_account_id is not None:
+            await write_tenant_audit(
+                tenant_session,
+                action=TenantAuditAction.HIGH_RISK_APPROVAL_FAILED,
+                actor_type=TenantAuditActorType.ACCOUNT,
+                actor_account_id=actor_account_id,
+                actor_employee_id=None if cross_tier else actor_employee_id,
+                outcome=TenantAuditOutcome.DENIED,
+                denied_reason=exc.code.value,
+                target_type="high_risk_approval",
+                target_id=approval.id,
+                allow_platform_actor=cross_tier,
+                detail={
+                    "action": approval.action,
+                    "mode": approval.mode,
+                    "failure_reason": approval.failure_reason,
+                },
+            )
+            await tenant_session.commit()
+        return
+
+    res_summary = json.dumps(exec_res, ensure_ascii=False)[:200]
+    if tenant_session is not None and actor_account_id is not None:
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.HIGH_RISK_APPROVAL_EXECUTED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=actor_account_id,
+            actor_employee_id=None if cross_tier else actor_employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="high_risk_approval",
+            target_id=approval.id,
+            allow_platform_actor=cross_tier,
+            detail={
+                "action": approval.action,
+                "mode": approval.mode,
+                "result_summary": res_summary,
+            },
+        )
+        # 跨库一致性顺序：先提交租户库，再提交平台库审批单最终状态
+        await tenant_session.commit()
+
+    approval.status = ApprovalStatus.EXECUTED.value
+    approval.result = exec_res
+    approval.failure_reason = None
+    approval.executed_at = now
+    await platform_session.flush()
+    await record_platform_audit(
+        platform_session,
+        actor_type=actor_type,
+        actor_account_id=actor_account_id,
+        actor_description=actor_description,
+        action=AuditAction.HIGH_RISK_APPROVAL_EXECUTED,
+        target_type="high_risk_approval",
+        target_id=approval.id,
+        outcome=AuditOutcome.ALLOWED,
+        detail={
+            "scope": approval.scope,
+            "action": approval.action,
+            "mode": approval.mode,
+            "tenant_id": str(approval.tenant_id) if approval.tenant_id else None,
+            "result_summary": res_summary,
+        },
+    )
+
+
+async def approve_platform_approval(
+    platform_session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    *,
+    approval_id: UUID,
+    payload: DecideApprovalRequest,
+    publisher: PolicyChangePublisher,
+    engine_pool: TenantEnginePool | None = None,
+    clock: UtcClock = utc_now,
+) -> ApprovalDetail:
+    """平台侧批准高危审批单（含平台双人模式与跨层级补位单），同请求执行。"""
+    committed_denial = False
+    try:
+        now, _ = await lock_and_verify_platform_actor(
+            platform_session,
+            auth_session,
+            required_permission=PLATFORM_APPROVAL_READ,
+            clock=clock,
+        )
+        approval = (
+            await platform_session.execute(
+                select(HighRiskApproval)
+                .where(
+                    HighRiskApproval.id == approval_id,
+                    or_(
+                        HighRiskApproval.scope == ApprovalScope.PLATFORM.value,
+                        HighRiskApproval.mode == ApprovalMode.TENANT_CROSS_PLATFORM.value,
+                    ),
+                )
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if approval is None:
+            raise AppError(ErrorCode.NOT_FOUND, _APPROVAL_NOT_FOUND_MSG)
+
+        if approval.version != payload.version:
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                "审批单已被他人处理，请刷新后重试",
+                detail={"current_version": approval.version},
+            )
+
+        # 惰性过期落库
+        if approval.status == ApprovalStatus.PENDING.value and now >= approval.expires_at:
+            approval.status = ApprovalStatus.EXPIRED.value
+            approval.version += 1
+            await platform_session.commit()
+            committed_denial = True
+            raise AppError(
+                ErrorCode.APPROVAL_STATE_CONFLICT,
+                "该高危审批单已过期，无法批准",
+                detail={"status": ApprovalStatus.EXPIRED.value, "reason": "expired"},
+            )
+
+        ok, reason, err_code, err_msg = await check_approver(
+            approval,
+            approver_account_id=auth_session.account_id,
+            viewer_surface=ApprovalScope.PLATFORM,
+            platform_session=platform_session,
+            is_approver_available_platform_admin=True,
+            now=now,
+        )
+        if not ok:
+            if err_code is None or err_msg is None:
+                raise RuntimeError("审批资格校验拒绝但缺少错误码或提示")
+            await record_platform_audit(
+                platform_session,
+                actor_type=AuditActorType.ACCOUNT,
+                actor_account_id=auth_session.account_id,
+                action=AuditAction.HIGH_RISK_APPROVAL_APPROVE_DENIED,
+                target_type="high_risk_approval",
+                target_id=approval.id,
+                outcome=AuditOutcome.DENIED,
+                denied_reason=reason or err_code.value,
+                detail={
+                    "scope": approval.scope,
+                    "action": approval.action,
+                    "mode": approval.mode,
+                    "tenant_id": str(approval.tenant_id) if approval.tenant_id else None,
+                    "reason": reason or err_code.value,
+                },
+            )
+            await platform_session.commit()
+            committed_denial = True
+            detail: dict[str, JsonValue] = {"reason": reason or err_code.value}
+            if err_code is ErrorCode.APPROVAL_STATE_CONFLICT:
+                detail["status"] = _effective_status(approval, now=now).value
+            raise AppError(err_code, err_msg, detail=detail)
+
+        comment = payload.comment.strip() if payload.comment and payload.comment.strip() else None
+        approval.approver_account_id = auth_session.account_id
+        approval.decided_at = now
+        approval.approval_channel = ApprovalChannel.WEB.value
+        approval.decision_comment = comment
+        approval.version += 1
+        await platform_session.flush()
+
+        await record_platform_audit(
+            platform_session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=auth_session.account_id,
+            action=AuditAction.HIGH_RISK_APPROVAL_APPROVED,
+            target_type="high_risk_approval",
+            target_id=approval.id,
+            outcome=AuditOutcome.ALLOWED,
+            detail={
+                "scope": approval.scope,
+                "action": approval.action,
+                "mode": approval.mode,
+                "tenant_id": str(approval.tenant_id) if approval.tenant_id else None,
+                "comment": comment,
+            },
+        )
+
+        if approval.mode == ApprovalMode.TENANT_CROSS_PLATFORM.value and approval.tenant_id is not None:
+            tenant = (
+                await platform_session.execute(select(Tenant).where(Tenant.id == approval.tenant_id))
+            ).scalar_one_or_none()
+            if tenant is None or tenant.lifecycle_status is not TenantLifecycleStatus.READY:
+                approval.status = ApprovalStatus.FAILED.value
+                approval.failure_reason = "目标租户当前不可用，无法执行跨层级授权"
+                approval.executed_at = now
+                await platform_session.flush()
+                await record_platform_audit(
+                    platform_session,
+                    actor_type=AuditActorType.ACCOUNT,
+                    actor_account_id=auth_session.account_id,
+                    action=AuditAction.HIGH_RISK_APPROVAL_FAILED,
+                    target_type="high_risk_approval",
+                    target_id=approval.id,
+                    outcome=AuditOutcome.DENIED,
+                    denied_reason="tenant_unavailable",
+                    detail={
+                        "scope": approval.scope,
+                        "action": approval.action,
+                        "mode": approval.mode,
+                        "tenant_id": str(approval.tenant_id),
+                        "failure_reason": approval.failure_reason,
+                    },
+                )
+            else:
+                plan = (await platform_session.execute(select(Plan).where(Plan.id == tenant.plan_id))).scalar_one()
+                async with open_tenant_session(
+                    tenant.id, platform_session=platform_session, engine_pool=engine_pool, now=now
+                ) as t_sess:
+                    await write_tenant_audit(
+                        t_sess,
+                        action=TenantAuditAction.HIGH_RISK_APPROVAL_APPROVED,
+                        actor_type=TenantAuditActorType.ACCOUNT,
+                        actor_account_id=auth_session.account_id,
+                        actor_employee_id=None,
+                        outcome=TenantAuditOutcome.ALLOWED,
+                        target_type="high_risk_approval",
+                        target_id=approval.id,
+                        allow_platform_actor=True,
+                        detail={
+                            "action": approval.action,
+                            "mode": approval.mode,
+                            "comment": comment,
+                        },
+                    )
+                    await _execute_and_finalize_approval(
+                        approval,
+                        platform_session=platform_session,
+                        tenant_session=t_sess,
+                        actor_type=AuditActorType.ACCOUNT,
+                        actor_account_id=auth_session.account_id,
+                        actor_employee_id=None,
+                        tenant_code=tenant.code,
+                        tenant_name=tenant.name,
+                        plan_permissions=frozenset(plan.permission_codes or ()),
+                        publisher=publisher,
+                        engine_pool=engine_pool,
+                        now=now,
+                    )
+        else:
+            await _execute_and_finalize_approval(
+                approval,
+                platform_session=platform_session,
+                tenant_session=None,
+                actor_type=AuditActorType.ACCOUNT,
+                actor_account_id=auth_session.account_id,
+                actor_employee_id=None,
+                tenant_code=None,
+                tenant_name=None,
+                plan_permissions=frozenset(),
+                publisher=publisher,
+                engine_pool=engine_pool,
+                now=now,
+            )
+
+        detail_out = (
+            await _serialize_approvals(
+                platform_session,
+                (approval,),
+                viewer_account_id=auth_session.account_id,
+                viewer_surface=ApprovalScope.PLATFORM,
+                is_viewer_platform_admin=True,
+                now=now,
+                include_detail=True,
+            )
+        )[0]
+        await platform_session.commit()
+        return detail_out
+    except BaseException:
+        if not committed_denial:
+            await _rollback_sessions(platform_session)
+        raise
+
+
+async def reject_platform_approval(
+    platform_session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    *,
+    approval_id: UUID,
+    payload: DecideApprovalRequest,
+    clock: UtcClock = utc_now,
+) -> ApprovalDetail:
+    """平台侧拒绝高危审批单（资格与 24h 独立性校验同批准）。"""
+    committed_denial = False
+    try:
+        now, _ = await lock_and_verify_platform_actor(
+            platform_session,
+            auth_session,
+            required_permission=PLATFORM_APPROVAL_READ,
+            clock=clock,
+        )
+        approval = (
+            await platform_session.execute(
+                select(HighRiskApproval)
+                .where(
+                    HighRiskApproval.id == approval_id,
+                    or_(
+                        HighRiskApproval.scope == ApprovalScope.PLATFORM.value,
+                        HighRiskApproval.mode == ApprovalMode.TENANT_CROSS_PLATFORM.value,
+                    ),
+                )
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if approval is None:
+            raise AppError(ErrorCode.NOT_FOUND, _APPROVAL_NOT_FOUND_MSG)
+        if approval.version != payload.version:
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                "审批单已被他人处理，请刷新后重试",
+                detail={"current_version": approval.version},
+            )
+        if approval.status == ApprovalStatus.PENDING.value and now >= approval.expires_at:
+            approval.status = ApprovalStatus.EXPIRED.value
+            approval.version += 1
+            await platform_session.commit()
+            committed_denial = True
+            raise AppError(
+                ErrorCode.APPROVAL_STATE_CONFLICT,
+                "该高危审批单已过期，无法拒绝",
+                detail={"status": ApprovalStatus.EXPIRED.value, "reason": "expired"},
+            )
+
+        ok, reason, err_code, err_msg = await check_approver(
+            approval,
+            approver_account_id=auth_session.account_id,
+            viewer_surface=ApprovalScope.PLATFORM,
+            platform_session=platform_session,
+            is_approver_available_platform_admin=True,
+            now=now,
+        )
+        if not ok:
+            if err_code is None or err_msg is None:
+                raise RuntimeError("审批资格校验拒绝但缺少错误码或提示")
+            await record_platform_audit(
+                platform_session,
+                actor_type=AuditActorType.ACCOUNT,
+                actor_account_id=auth_session.account_id,
+                action=AuditAction.HIGH_RISK_APPROVAL_APPROVE_DENIED,
+                target_type="high_risk_approval",
+                target_id=approval.id,
+                outcome=AuditOutcome.DENIED,
+                denied_reason=reason or err_code.value,
+                detail={
+                    "scope": approval.scope,
+                    "action": approval.action,
+                    "mode": approval.mode,
+                    "tenant_id": str(approval.tenant_id) if approval.tenant_id else None,
+                    "reason": reason or err_code.value,
+                },
+            )
+            await platform_session.commit()
+            committed_denial = True
+            detail: dict[str, JsonValue] = {"reason": reason or err_code.value}
+            if err_code is ErrorCode.APPROVAL_STATE_CONFLICT:
+                detail["status"] = _effective_status(approval, now=now).value
+            raise AppError(err_code, err_msg, detail=detail)
+
+        comment = payload.comment.strip() if payload.comment and payload.comment.strip() else None
+        approval.status = ApprovalStatus.REJECTED.value
+        approval.approver_account_id = auth_session.account_id
+        approval.decided_at = now
+        approval.approval_channel = ApprovalChannel.WEB.value
+        approval.decision_comment = comment
+        approval.version += 1
+        await platform_session.flush()
+
+        await record_platform_audit(
+            platform_session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=auth_session.account_id,
+            action=AuditAction.HIGH_RISK_APPROVAL_REJECTED,
+            target_type="high_risk_approval",
+            target_id=approval.id,
+            outcome=AuditOutcome.ALLOWED,
+            detail={
+                "scope": approval.scope,
+                "action": approval.action,
+                "mode": approval.mode,
+                "tenant_id": str(approval.tenant_id) if approval.tenant_id else None,
+                "comment": comment,
+            },
+        )
+        detail_out = (
+            await _serialize_approvals(
+                platform_session,
+                (approval,),
+                viewer_account_id=auth_session.account_id,
+                viewer_surface=ApprovalScope.PLATFORM,
+                is_viewer_platform_admin=True,
+                now=now,
+                include_detail=True,
+            )
+        )[0]
+        await platform_session.commit()
+        return detail_out
+    except BaseException:
+        if not committed_denial:
+            await _rollback_sessions(platform_session)
+        raise
+
+
+async def cancel_platform_approval(
+    platform_session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    *,
+    approval_id: UUID,
+    payload: CancelApprovalRequest,
+    clock: UtcClock = utc_now,
+) -> ApprovalDetail:
+    """平台侧撤回本人发起的待审高危申请。"""
+    committed_expiry = False
+    try:
+        now, _ = await lock_and_verify_platform_actor(
+            platform_session,
+            auth_session,
+            required_permission=PLATFORM_APPROVAL_READ,
+            clock=clock,
+        )
+        approval = (
+            await platform_session.execute(
+                select(HighRiskApproval)
+                .where(
+                    HighRiskApproval.id == approval_id,
+                    HighRiskApproval.scope == ApprovalScope.PLATFORM.value,
+                )
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if approval is None:
+            raise AppError(ErrorCode.NOT_FOUND, _APPROVAL_NOT_FOUND_MSG)
+        if approval.initiator_account_id != auth_session.account_id:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "仅发起人本人可撤回高危审批申请")
+        if approval.version != payload.version:
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                "审批单已被他人处理，请刷新后重试",
+                detail={"current_version": approval.version},
+            )
+        if approval.status == ApprovalStatus.PENDING.value and now >= approval.expires_at:
+            approval.status = ApprovalStatus.EXPIRED.value
+            approval.version += 1
+            await platform_session.commit()
+            committed_expiry = True
+            raise AppError(
+                ErrorCode.APPROVAL_STATE_CONFLICT,
+                "该高危审批单已过期，无需撤回",
+                detail={"status": ApprovalStatus.EXPIRED.value, "reason": "expired"},
+            )
+        if approval.status != ApprovalStatus.PENDING.value:
+            raise AppError(
+                ErrorCode.APPROVAL_STATE_CONFLICT,
+                "仅待审批状态的申请可撤回",
+                detail={"status": approval.status, "reason": "not_pending"},
+            )
+
+        approval.status = ApprovalStatus.CANCELLED.value
+        approval.approver_account_id = auth_session.account_id
+        approval.decided_at = now
+        approval.approval_channel = ApprovalChannel.WEB.value
+        approval.version += 1
+        await platform_session.flush()
+
+        await record_platform_audit(
+            platform_session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=auth_session.account_id,
+            action=AuditAction.HIGH_RISK_APPROVAL_CANCELLED,
+            target_type="high_risk_approval",
+            target_id=approval.id,
+            outcome=AuditOutcome.ALLOWED,
+            detail={
+                "scope": approval.scope,
+                "action": approval.action,
+                "mode": approval.mode,
+                "tenant_id": None,
+            },
+        )
+        detail_out = (
+            await _serialize_approvals(
+                platform_session,
+                (approval,),
+                viewer_account_id=auth_session.account_id,
+                viewer_surface=ApprovalScope.PLATFORM,
+                is_viewer_platform_admin=True,
+                now=now,
+                include_detail=True,
+            )
+        )[0]
+        await platform_session.commit()
+        return detail_out
+    except BaseException:
+        if not committed_expiry:
+            await _rollback_sessions(platform_session)
+        raise
+
+
+# ===========================================================================
+# 2. 单首管服务器命令复核（app/cli.py platform approve-high-risk）
+# ===========================================================================
+
+
+async def approve_by_cli(
+    platform_session: AsyncSession,
+    *,
+    approval_id: UUID,
+    operator: str,
+    reason: str,
+    os_user: str | None = None,
+    hostname: str | None = None,
+    engine_pool: TenantEnginePool | None = None,
+    clock: UtcClock = utc_now,
+) -> CliApprovalResult:
+    """服务器命令复核单首管平台高危审批（仅允许 platform_cli_single 模式，绝不输出敏感值）。"""
+    clean_operator = operator.strip()
+    clean_reason = reason.strip()
+    if not clean_operator or len(clean_operator) > 64:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "--operator 必须为 1–64 个字符")
+    if not clean_reason or len(clean_reason) > 200:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "--reason 必须为 1–200 个字符")
+
+    now = read_clock(clock)
+    resolved_os_user = (os_user or getpass.getuser() or "unknown").strip()
+    resolved_hostname = (hostname or socket.gethostname() or "unknown").strip()
+
+    try:
+        approval = (
+            await platform_session.execute(
+                select(HighRiskApproval).where(HighRiskApproval.id == approval_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if approval is None:
+            raise AppError(ErrorCode.NOT_FOUND, f"未找到高危审批单：{approval_id}")
+
+        if approval.mode != ApprovalMode.PLATFORM_CLI_SINGLE.value:
+            raise AppError(
+                ErrorCode.APPROVAL_STATE_CONFLICT,
+                "该审批单不是单平台管理员模式，禁止使用服务器命令复核，请通过网页端双人审批",
+                detail={"status": approval.status, "reason": "web_dual_required"},
+            )
+
+        if approval.status == ApprovalStatus.PENDING.value and now >= approval.expires_at:
+            approval.status = ApprovalStatus.EXPIRED.value
+            approval.version += 1
+            await platform_session.commit()
+            raise AppError(
+                ErrorCode.APPROVAL_STATE_CONFLICT,
+                "该高危审批单已过期，无法复核执行",
+                detail={"status": ApprovalStatus.EXPIRED.value, "reason": "expired"},
+            )
+
+        if approval.status != ApprovalStatus.PENDING.value:
+            raise AppError(
+                ErrorCode.APPROVAL_STATE_CONFLICT,
+                f"该高危审批单当前状态为「{approval.status}」，不可重复复核",
+                detail={"status": approval.status, "reason": "not_pending"},
+            )
+
+        approval.approver_account_id = None
+        approval.decided_at = now
+        approval.approval_channel = ApprovalChannel.CLI.value
+        approval.decision_comment = clean_reason
+        approval.cli_operator = clean_operator
+        approval.cli_os_user = resolved_os_user
+        approval.cli_hostname = resolved_hostname
+        approval.version += 1
+        await platform_session.flush()
+
+        cli_actor_desc = f"os_user={resolved_os_user}, operator={clean_operator}"
+        cli_audit = await record_platform_audit(
+            platform_session,
+            actor_type=AuditActorType.CLI,
+            actor_account_id=None,
+            actor_description=None,
+            action=AuditAction.HIGH_RISK_APPROVAL_APPROVED_CLI,
+            target_type="high_risk_approval",
+            target_id=approval.id,
+            outcome=AuditOutcome.ALLOWED,
+            reason=clean_reason,
+            detail={
+                "scope": approval.scope,
+                "action": approval.action,
+                "mode": approval.mode,
+                "initiator_account_id": str(approval.initiator_account_id),
+                "os_user": resolved_os_user,
+                "hostname": resolved_hostname,
+                "operator": clean_operator,
+                "reason": clean_reason,
+                "approved_at": now.isoformat(),
+            },
+        )
+
+        await _execute_and_finalize_approval(
+            approval,
+            platform_session=platform_session,
+            tenant_session=None,
+            actor_type=AuditActorType.CLI,
+            actor_account_id=None,
+            actor_employee_id=None,
+            tenant_code=None,
+            tenant_name=None,
+            plan_permissions=frozenset(),
+            publisher=None,
+            engine_pool=engine_pool,
+            now=now,
+            actor_description=cli_actor_desc,
+        )
+        await platform_session.commit()
+        return CliApprovalResult(
+            approval_id=approval.id,
+            action=ApprovalAction(approval.action),
+            status=ApprovalStatus(approval.status),
+            target_summary=_target_summary_text(approval),
+            failure_reason=approval.failure_reason,
+            audit_id=cli_audit.id,
+        )
+    except AppError:
+        if platform_session.in_transaction():
+            await platform_session.rollback()
+        raise
+    except BaseException:
+        await _rollback_sessions(platform_session)
+        raise
+
+
+# ===========================================================================
+# 3. 租户侧高危审批（6 个接口）
+# ===========================================================================
+
+
+async def create_tenant_approval(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    payload: CreateTenantApprovalRequest,
+    clock: UtcClock = utc_now,
+) -> ApprovalDetail:
+    """租户侧发起高危审批（授予租户管理员 / 租户全量归档导出），持租户管理员锁计数锁定审批模式。"""
+    try:
+        clean_reason = payload.reason.strip()
+        if not clean_reason:
+            _raise_field_validation_error(loc=("body", "reason"), code="blank_reason", message="申请原因不能为空")
+
+        guard_res = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=APPROVAL_REQUEST_READ,
+            clock=clock,
+            count_admins=True,
+        )
+        fresh_ctx = guard_res.ctx
+        available_admins = guard_res.available_admins
+        if available_admins is None:
+            raise RuntimeError("发起租户高危审批时必须返回可用租户管理员计数快照")
+        now = read_clock(clock)
+
+        if fresh_ctx.account_id not in available_admins.account_ids:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "仅可用租户管理员可发起租户高危审批申请")
+
+        action = ApprovalAction(payload.action.value)
+        admin_count = len(available_admins.account_ids)
+
+        if action is ApprovalAction.GRANT_TENANT_ADMIN:
+            if payload.employee_id is None or payload.data_source is not None:
+                _raise_field_validation_error(
+                    loc=("body", "employee_id"),
+                    code="invalid_grant_tenant_admin_payload",
+                    message="授予租户管理员申请必须指定目标员工编号，且不得填写数据源",
+                )
+            root_id = (
+                await tenant_session.execute(select(Department.id).where(Department.parent_id.is_(None)))
+            ).scalar_one()
+            if not authorize_record(fresh_ctx, ROLE_ASSIGNMENT_UPDATE, domain_id=root_id, owner_employee_id=None):
+                raise AppError(ErrorCode.PERMISSION_DENIED, "需要在根部门域持有角色分配权限才能申请授予租户管理员")
+
+            target_emp = (
+                await tenant_session.execute(
+                    select(Employee).where(
+                        Employee.id == payload.employee_id,
+                        Employee.employee_type == EmployeeType.MEMBER,
+                    )
+                )
+            ).scalar_one_or_none()
+            if target_emp is None or target_emp.account_id is None:
+                raise AppError(ErrorCode.NOT_FOUND, "目标员工不存在或非本租户成员")
+
+            # 目标员工必须为正常成员且尚无 tenant_admin 分配
+            mem_ok = (
+                await platform_session.execute(
+                    select(TenantMembership.account_id)
+                    .join(PlatformAccount, PlatformAccount.id == TenantMembership.account_id)
+                    .where(
+                        TenantMembership.tenant_id == fresh_ctx.tenant_id,
+                        TenantMembership.account_id == target_emp.account_id,
+                        TenantMembership.status == TenantMembershipStatus.ACTIVE,
+                        PlatformAccount.status == PlatformAccountStatus.ACTIVE,
+                    )
+                )
+            ).scalar_one_or_none()
+            if mem_ok is None:
+                _raise_field_validation_error(
+                    loc=("body", "employee_id"),
+                    code="target_member_unavailable",
+                    message="目标员工成员关系或平台账号当前不可用",
+                )
+
+            already_admin = (
+                await tenant_session.execute(
+                    select(EmployeeRoleAssignment.id)
+                    .join(Role, Role.id == EmployeeRoleAssignment.role_id)
+                    .where(
+                        EmployeeRoleAssignment.employee_id == target_emp.id,
+                        Role.code == TENANT_ADMIN_ROLE_CODE,
+                        Role.is_builtin.is_(True),
+                    )
+                )
+            ).scalar_one_or_none()
+            if already_admin is not None:
+                _raise_field_validation_error(
+                    loc=("body", "employee_id"),
+                    code="already_tenant_admin",
+                    message="该员工已持有租户管理员角色",
+                )
+
+            if admin_count >= 2:
+                mode = ApprovalMode.TENANT_DUAL
+            else:
+                # 跨层级复核要求此刻存在至少一名 account_id != 发起人 的可用平台管理员
+                platform_admin_ids = await _list_available_platform_admin_ids(platform_session)
+                other_platform_admins = [aid for aid in platform_admin_ids if aid != fresh_ctx.account_id]
+                if not other_platform_admins:
+                    raise AppError(
+                        ErrorCode.APPROVAL_NO_SECOND_APPROVER,
+                        "当前无其他可用平台管理员可执行跨层级复核，请经服务器命令 create-platform-admin 补充平台管理员",
+                        detail={"reason": "no_other_platform_admin"},
+                    )
+                mode = ApprovalMode.TENANT_CROSS_PLATFORM
+
+            target_key = f"{fresh_ctx.tenant_id}:{target_emp.id}"
+            target_snapshot: dict[str, object] = {
+                "employee_id": str(target_emp.id),
+                "account_id": str(target_emp.account_id),
+                "display_name": target_emp.display_name,
+                "tenant_code": fresh_ctx.tenant_code,
+                "tenant_name": fresh_ctx.tenant_name,
+            }
+            action_payload: dict[str, object] = {
+                "employee_id": str(target_emp.id),
+                "account_id": str(target_emp.account_id),
+            }
+        else:
+            # tenant_full_export（#41 闭环：仅 1 名租户管理员时直接拒绝，不产生死单）
+            if payload.employee_id is not None:
+                _raise_field_validation_error(
+                    loc=("body", "employee_id"),
+                    code="unexpected_employee_id",
+                    message="全量归档导出申请不得填写目标员工编号",
+                )
+            ds = (payload.data_source or "").strip()
+            if ds not in _SUPPORTED_FULL_EXPORT_SOURCES:
+                _raise_field_validation_error(
+                    loc=("body", "data_source"),
+                    code="unsupported_data_source",
+                    message="v1 全量归档导出仅支持数据源 users.employees",
+                )
+            if not has_permission_anywhere(fresh_ctx, USER_EMPLOYEE_EXPORT):
+                raise AppError(ErrorCode.PERMISSION_DENIED, "缺少员工导出权限，无法申请全量归档导出")
+            if admin_count <= 1:
+                raise AppError(
+                    ErrorCode.APPROVAL_NO_SECOND_APPROVER,
+                    "当前仅有 1 名可用租户管理员，无法完成双人审批，请先通过高危审批完成第二名租户管理员补位",
+                    detail={"reason": "single_tenant_admin"},
+                )
+            mode = ApprovalMode.TENANT_DUAL
+            target_key = f"{fresh_ctx.tenant_id}:{ds}"
+            target_snapshot = {
+                "data_source": ds,
+                "tenant_code": fresh_ctx.tenant_code,
+                "tenant_name": fresh_ctx.tenant_name,
+            }
+            action_payload = {
+                "data_source": ds,
+                "initiator_employee_id": str(fresh_ctx.employee_id),
+            }
+
+        await _expire_or_reject_duplicate_pending(
+            platform_session,
+            scope=ApprovalScope.TENANT,
+            tenant_id=fresh_ctx.tenant_id,
+            action=action,
+            target_key=target_key,
+            now=now,
+        )
+
+        expires_at = now + timedelta(hours=_approval_ttl_hours())
+        approval = HighRiskApproval(
+            id=uuid4(),
+            scope=ApprovalScope.TENANT.value,
+            tenant_id=fresh_ctx.tenant_id,
+            tenant_code=fresh_ctx.tenant_code,
+            tenant_name=fresh_ctx.tenant_name,
+            action=action.value,
+            mode=mode.value,
+            status=ApprovalStatus.PENDING.value,
+            target_key=target_key,
+            target_snapshot=target_snapshot,
+            payload=action_payload,
+            reason=clean_reason,
+            initiator_account_id=fresh_ctx.account_id,
+            initiator_employee_id=fresh_ctx.employee_id,
+            available_approver_count_at_creation=max(1, admin_count),
+            created_at=now,
+            expires_at=expires_at,
+            version=1,
+        )
+        platform_session.add(approval)
+        await platform_session.flush()
+
+        summary = _target_summary_text(approval)
+        await record_platform_audit(
+            platform_session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=fresh_ctx.account_id,
+            action=AuditAction.HIGH_RISK_APPROVAL_CREATED,
+            target_type="high_risk_approval",
+            target_id=approval.id,
+            outcome=AuditOutcome.ALLOWED,
+            detail={
+                "scope": approval.scope,
+                "action": approval.action,
+                "mode": approval.mode,
+                "tenant_id": str(fresh_ctx.tenant_id),
+                "target_summary": summary,
+                "reason": clean_reason,
+                "expires_at": expires_at.isoformat(),
+            },
+        )
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.HIGH_RISK_APPROVAL_CREATED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="high_risk_approval",
+            target_id=approval.id,
+            detail={
+                "action": approval.action,
+                "mode": approval.mode,
+                "target_summary": summary,
+                "reason": clean_reason,
+                "expires_at": expires_at.isoformat(),
+            },
+        )
+
+        detail_out = (
+            await _serialize_approvals(
+                platform_session,
+                (approval,),
+                viewer_account_id=fresh_ctx.account_id,
+                viewer_surface=ApprovalScope.TENANT,
+                tenant_session=tenant_session,
+                is_viewer_tenant_admin=True,
+                now=now,
+                include_detail=True,
+            )
+        )[0]
+        # 按 T -> P 顺序提交释放 K_tenant
+        await tenant_session.commit()
+        await platform_session.commit()
+        return detail_out
+    except BaseException:
+        await _rollback_sessions(tenant_session, platform_session)
+        raise
+
+
+async def _is_viewer_tenant_admin(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    *,
+    now: datetime,
+) -> bool:
+    """只读事务安全：检查当前访问者是否持有根部门域未到期的内置 tenant_admin 角色。"""
+    if ctx.is_support_session:
+        return False
+    row = (
+        await tenant_session.execute(
+            select(EmployeeRoleAssignment.id)
+            .join(Role, Role.id == EmployeeRoleAssignment.role_id)
+            .join(Department, Department.id == EmployeeRoleAssignment.department_id)
+            .where(
+                EmployeeRoleAssignment.employee_id == ctx.employee_id,
+                Role.code == TENANT_ADMIN_ROLE_CODE,
+                Role.is_builtin.is_(True),
+                Department.parent_id.is_(None),
+                or_(
+                    EmployeeRoleAssignment.expires_at.is_(None),
+                    EmployeeRoleAssignment.expires_at > now,
+                ),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return row is not None
+
+
+async def list_tenant_approvals(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    query: ListTenantApprovalsQuery,
+    *,
+    clock: UtcClock = utc_now,
+) -> ApprovalListResponse:
+    """租户侧分页查询本租户高危审批单（严格按 tenant_id 隔离）。"""
+    await align_read_grants_to_snapshot(ctx, tenant_session)
+    now = read_clock(clock)
+    page_size = _clamp_page_size(query.page_size)
+    is_t_admin = await _is_viewer_tenant_admin(ctx, tenant_session, now=now)
+
+    rows = list(
+        (
+            await platform_session.execute(
+                select(HighRiskApproval)
+                .where(
+                    HighRiskApproval.scope == ApprovalScope.TENANT.value,
+                    HighRiskApproval.tenant_id == ctx.tenant_id,
+                )
+                .order_by(HighRiskApproval.created_at.desc(), HighRiskApproval.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    serialized = await _serialize_approvals(
+        platform_session,
+        rows,
+        viewer_account_id=ctx.account_id,
+        viewer_surface=ApprovalScope.TENANT,
+        tenant_session=tenant_session,
+        is_viewer_tenant_admin=is_t_admin,
+        now=now,
+    )
+
+    filtered: list[ApprovalListItem] = []
+    for item in serialized:
+        if query.status is not None and item.status is not query.status:
+            continue
+        if query.mine is ApprovalMineFilter.INITIATED and item.initiator.account_id != ctx.account_id:
+            continue
+        if query.mine is ApprovalMineFilter.TO_REVIEW and not item.can_approve:
+            continue
+        filtered.append(_to_list_item(item))
+
+    total = len(filtered)
+    start = (query.page - 1) * page_size
+    return ApprovalListResponse(
+        items=filtered[start : start + page_size],
+        total=total,
+        page=query.page,
+        page_size=page_size,
+    )
+
+
+async def get_tenant_approval(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    approval_id: UUID,
+    clock: UtcClock = utc_now,
+) -> ApprovalDetail:
+    """租户侧查询单条本租户高危审批详情（跨租户返回 NOT_FOUND）。"""
+    await align_read_grants_to_snapshot(ctx, tenant_session)
+    now = read_clock(clock)
+    approval = (
+        await platform_session.execute(
+            select(HighRiskApproval).where(
+                HighRiskApproval.id == approval_id,
+                HighRiskApproval.scope == ApprovalScope.TENANT.value,
+                HighRiskApproval.tenant_id == ctx.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if approval is None:
+        raise AppError(ErrorCode.NOT_FOUND, _APPROVAL_NOT_FOUND_MSG)
+
+    is_t_admin = await _is_viewer_tenant_admin(ctx, tenant_session, now=now)
+    return (
+        await _serialize_approvals(
+            platform_session,
+            (approval,),
+            viewer_account_id=ctx.account_id,
+            viewer_surface=ApprovalScope.TENANT,
+            tenant_session=tenant_session,
+            is_viewer_tenant_admin=is_t_admin,
+            now=now,
+            include_detail=True,
+        )
+    )[0]
+
+
+async def approve_tenant_approval(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    approval_id: UUID,
+    payload: DecideApprovalRequest,
+    publisher: PolicyChangePublisher,
+    clock: UtcClock = utc_now,
+) -> ApprovalDetail:
+    """租户侧批准本租户高危审批单（tenant_cross_platform 返回 APPROVAL_STATE_CONFLICT）。"""
+    committed_denial = False
+    try:
+        guard_res = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=APPROVAL_REQUEST_READ,
+            clock=clock,
+            count_admins=True,
+        )
+        fresh_ctx = guard_res.ctx
+        available_admins = guard_res.available_admins
+        if available_admins is None:
+            raise RuntimeError("租户侧审批时必须返回可用租户管理员快照")
+        now = read_clock(clock)
+
+        approval = (
+            await platform_session.execute(
+                select(HighRiskApproval)
+                .where(
+                    HighRiskApproval.id == approval_id,
+                    HighRiskApproval.scope == ApprovalScope.TENANT.value,
+                    HighRiskApproval.tenant_id == fresh_ctx.tenant_id,
+                )
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if approval is None:
+            raise AppError(ErrorCode.NOT_FOUND, _APPROVAL_NOT_FOUND_MSG)
+        if approval.version != payload.version:
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                "审批单已被他人处理，请刷新后重试",
+                detail={"current_version": approval.version},
+            )
+        if approval.status == ApprovalStatus.PENDING.value and now >= approval.expires_at:
+            approval.status = ApprovalStatus.EXPIRED.value
+            approval.version += 1
+            await tenant_session.rollback()
+            await platform_session.commit()
+            committed_denial = True
+            raise AppError(
+                ErrorCode.APPROVAL_STATE_CONFLICT,
+                "该高危审批单已过期，无法批准",
+                detail={"status": ApprovalStatus.EXPIRED.value, "reason": "expired"},
+            )
+
+        is_t_admin = fresh_ctx.account_id in available_admins.account_ids
+        ok, reason, err_code, err_msg = await check_approver(
+            approval,
+            approver_account_id=fresh_ctx.account_id,
+            viewer_surface=ApprovalScope.TENANT,
+            platform_session=platform_session,
+            tenant_session=tenant_session,
+            is_approver_available_tenant_admin=is_t_admin,
+            now=now,
+        )
+        if not ok:
+            if err_code is None or err_msg is None:
+                raise RuntimeError("审批资格校验拒绝但缺少错误码或提示")
+            await record_platform_audit(
+                platform_session,
+                actor_type=AuditActorType.ACCOUNT,
+                actor_account_id=fresh_ctx.account_id,
+                action=AuditAction.HIGH_RISK_APPROVAL_APPROVE_DENIED,
+                target_type="high_risk_approval",
+                target_id=approval.id,
+                outcome=AuditOutcome.DENIED,
+                denied_reason=reason or err_code.value,
+                detail={
+                    "scope": approval.scope,
+                    "action": approval.action,
+                    "mode": approval.mode,
+                    "tenant_id": str(fresh_ctx.tenant_id),
+                    "reason": reason or err_code.value,
+                },
+            )
+            await write_tenant_audit(
+                tenant_session,
+                action=TenantAuditAction.HIGH_RISK_APPROVAL_APPROVE_DENIED,
+                actor_type=TenantAuditActorType.ACCOUNT,
+                actor_account_id=fresh_ctx.account_id,
+                actor_employee_id=fresh_ctx.employee_id,
+                outcome=TenantAuditOutcome.DENIED,
+                denied_reason=reason or err_code.value,
+                target_type="high_risk_approval",
+                target_id=approval.id,
+                detail={
+                    "action": approval.action,
+                    "mode": approval.mode,
+                    "reason": reason or err_code.value,
+                },
+            )
+            await tenant_session.commit()
+            await platform_session.commit()
+            committed_denial = True
+            detail: dict[str, JsonValue] = {"reason": reason or err_code.value}
+            if err_code is ErrorCode.APPROVAL_STATE_CONFLICT:
+                detail["status"] = _effective_status(approval, now=now).value
+            raise AppError(err_code, err_msg, detail=detail)
+
+        comment = payload.comment.strip() if payload.comment and payload.comment.strip() else None
+        approval.approver_account_id = fresh_ctx.account_id
+        approval.decided_at = now
+        approval.approval_channel = ApprovalChannel.WEB.value
+        approval.decision_comment = comment
+        approval.version += 1
+        await platform_session.flush()
+
+        await record_platform_audit(
+            platform_session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=fresh_ctx.account_id,
+            action=AuditAction.HIGH_RISK_APPROVAL_APPROVED,
+            target_type="high_risk_approval",
+            target_id=approval.id,
+            outcome=AuditOutcome.ALLOWED,
+            detail={
+                "scope": approval.scope,
+                "action": approval.action,
+                "mode": approval.mode,
+                "tenant_id": str(fresh_ctx.tenant_id),
+                "comment": comment,
+            },
+        )
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.HIGH_RISK_APPROVAL_APPROVED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="high_risk_approval",
+            target_id=approval.id,
+            detail={
+                "action": approval.action,
+                "mode": approval.mode,
+                "comment": comment,
+            },
+        )
+
+        await _execute_and_finalize_approval(
+            approval,
+            platform_session=platform_session,
+            tenant_session=tenant_session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            tenant_code=fresh_ctx.tenant_code,
+            tenant_name=fresh_ctx.tenant_name,
+            plan_permissions=fresh_ctx.plan_permissions,
+            publisher=publisher,
+            engine_pool=None,
+            now=now,
+        )
+        detail_out = (
+            await _serialize_approvals(
+                platform_session,
+                (approval,),
+                viewer_account_id=fresh_ctx.account_id,
+                viewer_surface=ApprovalScope.TENANT,
+                tenant_session=tenant_session,
+                is_viewer_tenant_admin=True,
+                now=now,
+                include_detail=True,
+            )
+        )[0]
+        await platform_session.commit()
+        return detail_out
+    except BaseException:
+        if not committed_denial:
+            await _rollback_sessions(tenant_session, platform_session)
+        raise
+
+
+async def reject_tenant_approval(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    approval_id: UUID,
+    payload: DecideApprovalRequest,
+    clock: UtcClock = utc_now,
+) -> ApprovalDetail:
+    """租户侧拒绝本租户高危审批单。"""
+    committed_denial = False
+    try:
+        guard_res = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=APPROVAL_REQUEST_READ,
+            clock=clock,
+            count_admins=True,
+        )
+        fresh_ctx = guard_res.ctx
+        available_admins = guard_res.available_admins
+        if available_admins is None:
+            raise RuntimeError("租户侧拒绝审批时必须返回可用租户管理员快照")
+        now = read_clock(clock)
+
+        approval = (
+            await platform_session.execute(
+                select(HighRiskApproval)
+                .where(
+                    HighRiskApproval.id == approval_id,
+                    HighRiskApproval.scope == ApprovalScope.TENANT.value,
+                    HighRiskApproval.tenant_id == fresh_ctx.tenant_id,
+                )
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if approval is None:
+            raise AppError(ErrorCode.NOT_FOUND, _APPROVAL_NOT_FOUND_MSG)
+        if approval.version != payload.version:
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                "审批单已被他人处理，请刷新后重试",
+                detail={"current_version": approval.version},
+            )
+        if approval.status == ApprovalStatus.PENDING.value and now >= approval.expires_at:
+            approval.status = ApprovalStatus.EXPIRED.value
+            approval.version += 1
+            await tenant_session.rollback()
+            await platform_session.commit()
+            committed_denial = True
+            raise AppError(
+                ErrorCode.APPROVAL_STATE_CONFLICT,
+                "该高危审批单已过期，无法拒绝",
+                detail={"status": ApprovalStatus.EXPIRED.value, "reason": "expired"},
+            )
+
+        is_t_admin = fresh_ctx.account_id in available_admins.account_ids
+        ok, reason, err_code, err_msg = await check_approver(
+            approval,
+            approver_account_id=fresh_ctx.account_id,
+            viewer_surface=ApprovalScope.TENANT,
+            platform_session=platform_session,
+            tenant_session=tenant_session,
+            is_approver_available_tenant_admin=is_t_admin,
+            now=now,
+        )
+        if not ok:
+            if err_code is None or err_msg is None:
+                raise RuntimeError("审批资格校验拒绝但缺少错误码或提示")
+            await record_platform_audit(
+                platform_session,
+                actor_type=AuditActorType.ACCOUNT,
+                actor_account_id=fresh_ctx.account_id,
+                action=AuditAction.HIGH_RISK_APPROVAL_APPROVE_DENIED,
+                target_type="high_risk_approval",
+                target_id=approval.id,
+                outcome=AuditOutcome.DENIED,
+                denied_reason=reason or err_code.value,
+                detail={
+                    "scope": approval.scope,
+                    "action": approval.action,
+                    "mode": approval.mode,
+                    "tenant_id": str(fresh_ctx.tenant_id),
+                    "reason": reason or err_code.value,
+                },
+            )
+            await write_tenant_audit(
+                tenant_session,
+                action=TenantAuditAction.HIGH_RISK_APPROVAL_APPROVE_DENIED,
+                actor_type=TenantAuditActorType.ACCOUNT,
+                actor_account_id=fresh_ctx.account_id,
+                actor_employee_id=fresh_ctx.employee_id,
+                outcome=TenantAuditOutcome.DENIED,
+                denied_reason=reason or err_code.value,
+                target_type="high_risk_approval",
+                target_id=approval.id,
+                detail={
+                    "action": approval.action,
+                    "mode": approval.mode,
+                    "reason": reason or err_code.value,
+                },
+            )
+            await tenant_session.commit()
+            await platform_session.commit()
+            committed_denial = True
+            detail: dict[str, JsonValue] = {"reason": reason or err_code.value}
+            if err_code is ErrorCode.APPROVAL_STATE_CONFLICT:
+                detail["status"] = _effective_status(approval, now=now).value
+            raise AppError(err_code, err_msg, detail=detail)
+
+        comment = payload.comment.strip() if payload.comment and payload.comment.strip() else None
+        approval.status = ApprovalStatus.REJECTED.value
+        approval.approver_account_id = fresh_ctx.account_id
+        approval.decided_at = now
+        approval.approval_channel = ApprovalChannel.WEB.value
+        approval.decision_comment = comment
+        approval.version += 1
+        await platform_session.flush()
+
+        await record_platform_audit(
+            platform_session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=fresh_ctx.account_id,
+            action=AuditAction.HIGH_RISK_APPROVAL_REJECTED,
+            target_type="high_risk_approval",
+            target_id=approval.id,
+            outcome=AuditOutcome.ALLOWED,
+            detail={
+                "scope": approval.scope,
+                "action": approval.action,
+                "mode": approval.mode,
+                "tenant_id": str(fresh_ctx.tenant_id),
+                "comment": comment,
+            },
+        )
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.HIGH_RISK_APPROVAL_REJECTED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="high_risk_approval",
+            target_id=approval.id,
+            detail={
+                "action": approval.action,
+                "mode": approval.mode,
+                "comment": comment,
+            },
+        )
+        detail_out = (
+            await _serialize_approvals(
+                platform_session,
+                (approval,),
+                viewer_account_id=fresh_ctx.account_id,
+                viewer_surface=ApprovalScope.TENANT,
+                tenant_session=tenant_session,
+                is_viewer_tenant_admin=True,
+                now=now,
+                include_detail=True,
+            )
+        )[0]
+        await tenant_session.commit()
+        await platform_session.commit()
+        return detail_out
+    except BaseException:
+        if not committed_denial:
+            await _rollback_sessions(tenant_session, platform_session)
+        raise
+
+
+async def cancel_tenant_approval(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    approval_id: UUID,
+    payload: CancelApprovalRequest,
+    clock: UtcClock = utc_now,
+) -> ApprovalDetail:
+    """租户侧撤回本人发起的待审高危申请。"""
+    committed_expiry = False
+    try:
+        guard_res = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=APPROVAL_REQUEST_READ,
+            clock=clock,
+        )
+        fresh_ctx = guard_res.ctx
+        now = read_clock(clock)
+
+        approval = (
+            await platform_session.execute(
+                select(HighRiskApproval)
+                .where(
+                    HighRiskApproval.id == approval_id,
+                    HighRiskApproval.scope == ApprovalScope.TENANT.value,
+                    HighRiskApproval.tenant_id == fresh_ctx.tenant_id,
+                )
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if approval is None:
+            raise AppError(ErrorCode.NOT_FOUND, _APPROVAL_NOT_FOUND_MSG)
+        if approval.initiator_account_id != fresh_ctx.account_id:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "仅发起人本人可撤回高危审批申请")
+        if approval.version != payload.version:
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                "审批单已被他人处理，请刷新后重试",
+                detail={"current_version": approval.version},
+            )
+        if approval.status == ApprovalStatus.PENDING.value and now >= approval.expires_at:
+            approval.status = ApprovalStatus.EXPIRED.value
+            approval.version += 1
+            await tenant_session.rollback()
+            await platform_session.commit()
+            committed_expiry = True
+            raise AppError(
+                ErrorCode.APPROVAL_STATE_CONFLICT,
+                "该高危审批单已过期，无需撤回",
+                detail={"status": ApprovalStatus.EXPIRED.value, "reason": "expired"},
+            )
+        if approval.status != ApprovalStatus.PENDING.value:
+            raise AppError(
+                ErrorCode.APPROVAL_STATE_CONFLICT,
+                "仅待审批状态的申请可撤回",
+                detail={"status": approval.status, "reason": "not_pending"},
+            )
+
+        approval.status = ApprovalStatus.CANCELLED.value
+        approval.approver_account_id = fresh_ctx.account_id
+        approval.decided_at = now
+        approval.approval_channel = ApprovalChannel.WEB.value
+        approval.version += 1
+        await platform_session.flush()
+
+        await record_platform_audit(
+            platform_session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=fresh_ctx.account_id,
+            action=AuditAction.HIGH_RISK_APPROVAL_CANCELLED,
+            target_type="high_risk_approval",
+            target_id=approval.id,
+            outcome=AuditOutcome.ALLOWED,
+            detail={
+                "scope": approval.scope,
+                "action": approval.action,
+                "mode": approval.mode,
+                "tenant_id": str(fresh_ctx.tenant_id),
+            },
+        )
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.HIGH_RISK_APPROVAL_CANCELLED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="high_risk_approval",
+            target_id=approval.id,
+            detail={
+                "action": approval.action,
+                "mode": approval.mode,
+            },
+        )
+        detail_out = (
+            await _serialize_approvals(
+                platform_session,
+                (approval,),
+                viewer_account_id=fresh_ctx.account_id,
+                viewer_surface=ApprovalScope.TENANT,
+                tenant_session=tenant_session,
+                is_viewer_tenant_admin=True,
+                now=now,
+                include_detail=True,
+            )
+        )[0]
+        await tenant_session.commit()
+        await platform_session.commit()
+        return detail_out
+    except BaseException:
+        if not committed_expiry:
+            await _rollback_sessions(tenant_session, platform_session)
+        raise
+
+
+__all__ = [
+    "approve_by_cli",
+    "approve_platform_approval",
+    "approve_tenant_approval",
+    "cancel_platform_approval",
+    "cancel_tenant_approval",
+    "check_approver",
+    "create_platform_approval",
+    "create_tenant_approval",
+    "get_platform_approval",
+    "get_tenant_approval",
+    "list_platform_approvals",
+    "list_tenant_approvals",
+    "reject_platform_approval",
+    "reject_tenant_approval",
+]

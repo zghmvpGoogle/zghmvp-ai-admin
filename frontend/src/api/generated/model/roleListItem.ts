@@ -33,6 +33,11 @@ export interface RoleListItem {
      * @minimum 0
      */
   assignment_count: number;
+  /**
+     * 角色级拒绝规则数量
+     * @minimum 0
+     */
+  deny_rule_count?: number;
   /** 是否直接引用了已废弃（deprecated）的权限码 */
   has_deprecated_permissions: boolean;
   /** 最后更新时间（UTC） */

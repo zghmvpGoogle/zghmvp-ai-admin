@@ -26,6 +26,366 @@ export const responseExamples = {
       }
     }
   },
+  "addUserGroupMembers": {
+    "200": {
+      "group_id": "00000000-0000-4000-8000-000000000501",
+      "code": "east_sales_ops",
+      "name": "华东销售运营组",
+      "member_count": 1,
+      "role_assignment_count": 1,
+      "updated_at": "2026-12-05T10:00:00Z",
+      "description": "负责华东大区日常数据维护",
+      "version": 1,
+      "members": [
+        {
+          "employee_id": "00000000-0000-4000-8000-000000000301",
+          "display_name": "张明",
+          "primary_department_name": "销售一部"
+        }
+      ],
+      "hidden_member_count": 0,
+      "role_assignments": [
+        {
+          "assignment_id": "00000000-0000-4000-8000-000000000502",
+          "role": {
+            "role_id": "00000000-0000-4000-8000-000000000402",
+            "code": "dept_manager",
+            "name": "部门经理"
+          },
+          "department": {
+            "department_id": "00000000-0000-4000-8000-000000000203",
+            "name": "华东大区"
+          },
+          "expires_at": null,
+          "expired": false
+        }
+      ]
+    },
+    "403": {
+      "code": "GRANT_EXCEEDS_OPERATOR",
+      "message": "超出您本人的授权范围",
+      "detail": {
+        "permission_code": "user:employee:export",
+        "department_id": "00000000-0000-4000-8000-000000000203"
+      }
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "用户组不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "SOD_CONFLICT",
+      "message": "违反职责分离规则",
+      "detail": {
+        "rule_id": "00000000-0000-4000-8000-000000000501",
+        "permission_codes": [
+          "user:employee:edit",
+          "user:employee:export"
+        ]
+      }
+    }
+  },
+  "applyPermissionTemplate": {
+    "200": {
+      "created": {
+        "role_assignments": 1,
+        "group_memberships": 0,
+        "direct_grants": 0,
+        "deny_rules": 0
+      },
+      "skipped_existing": 0
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "GRANT_EXCEEDS_OPERATOR",
+      "message": "拟授予权限超出操作人本人有效授权范围",
+      "detail": {
+        "permission_code": "user:employee:export",
+        "department_id": "00000000-0000-4000-8000-000000000203"
+      }
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "目标资源不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "SOD_CONFLICT",
+      "message": "违反职责分离规则，不能同时持有互斥权限",
+      "detail": {
+        "rule_id": "00000000-0000-4000-8000-000000000604",
+        "permission_codes": [
+          "user:employee:edit",
+          "user:employee:export"
+        ]
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_code"
+            ],
+            "code": "invalid_permission_code",
+            "message": "参数不合法"
+          }
+        ]
+      }
+    }
+  },
+  "approvePlatformApproval": {
+    "200": {
+      "approval_id": "00000000-0000-4000-8000-000000000801",
+      "scope": "platform",
+      "action": "ban_platform_account",
+      "mode": "platform_web_dual",
+      "status": "pending",
+      "tenant_id": null,
+      "tenant_code": null,
+      "tenant_name": null,
+      "target_key": "account:00000000-0000-4000-8000-000000000002",
+      "target_snapshot": {
+        "account_id": "00000000-0000-4000-8000-000000000002",
+        "username": "operator_a",
+        "display_name": "运营人员",
+        "email": "operator_a@example.com"
+      },
+      "initiator": {
+        "account_id": "00000000-0000-4000-8000-000000000001",
+        "username": "admin",
+        "display_name": "平台管理员"
+      },
+      "created_at": "2026-12-05T10:00:00Z",
+      "expires_at": "2026-12-06T10:00:00Z",
+      "can_approve": false,
+      "cannot_approve_reason": "不能审批本人发起的高危申请",
+      "export_download": null,
+      "reason": "账号存在异常操作，需封禁处理",
+      "payload": {
+        "account_id": "00000000-0000-4000-8000-000000000002"
+      },
+      "decided_by": null,
+      "decided_at": null,
+      "decision_channel": null,
+      "decision_comment": null,
+      "cli_operator": null,
+      "cli_os_user": null,
+      "cli_hostname": null,
+      "executed_at": null,
+      "execution_result": null,
+      "failure_reason": null,
+      "version": 1
+    },
+    "403": {
+      "code": "APPROVAL_SELF_REVIEW",
+      "message": "不能审批本人发起的高危申请",
+      "detail": {
+        "reason": "same_account"
+      }
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "高危审批单不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "APPROVAL_STATE_CONFLICT",
+      "message": "该目标已有待处理的高危审批单",
+      "detail": {
+        "status": "pending",
+        "reason": "duplicate_pending"
+      }
+    }
+  },
+  "approveTenantApproval": {
+    "200": {
+      "approval_id": "00000000-0000-4000-8000-000000000801",
+      "scope": "tenant",
+      "action": "grant_tenant_admin",
+      "mode": "tenant_dual",
+      "status": "pending",
+      "tenant_id": "00000000-0000-4000-8000-000000000101",
+      "tenant_code": "alpha",
+      "tenant_name": "阿尔法集团",
+      "target_key": "employee:00000000-0000-4000-8000-000000000002",
+      "target_snapshot": {
+        "employee_id": "00000000-0000-4000-8000-000000000002",
+        "account_id": "00000000-0000-4000-8000-000000000001",
+        "display_name": "李华",
+        "employee_no": "E002"
+      },
+      "initiator": {
+        "account_id": "00000000-0000-4000-8000-000000000001",
+        "username": "zhangming",
+        "display_name": "张明"
+      },
+      "created_at": "2026-12-05T10:00:00Z",
+      "expires_at": "2026-12-06T10:00:00Z",
+      "can_approve": true,
+      "cannot_approve_reason": null,
+      "export_download": null,
+      "reason": "增补第二名租户管理员",
+      "payload": {
+        "employee_id": "00000000-0000-4000-8000-000000000002",
+        "account_id": "00000000-0000-4000-8000-000000000001"
+      },
+      "decided_by": null,
+      "decided_at": null,
+      "decision_channel": null,
+      "decision_comment": null,
+      "cli_operator": null,
+      "cli_os_user": null,
+      "cli_hostname": null,
+      "executed_at": null,
+      "execution_result": null,
+      "failure_reason": null,
+      "version": 1
+    },
+    "403": {
+      "code": "APPROVAL_SELF_REVIEW",
+      "message": "不能审批本人发起的高危申请",
+      "detail": {
+        "reason": "same_account"
+      }
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "高危审批单不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "APPROVAL_STATE_CONFLICT",
+      "message": "该目标已有待处理的高危审批单",
+      "detail": {
+        "status": "pending",
+        "reason": "duplicate_pending"
+      }
+    }
+  },
+  "cancelPlatformApproval": {
+    "200": {
+      "approval_id": "00000000-0000-4000-8000-000000000801",
+      "scope": "platform",
+      "action": "ban_platform_account",
+      "mode": "platform_web_dual",
+      "status": "pending",
+      "tenant_id": null,
+      "tenant_code": null,
+      "tenant_name": null,
+      "target_key": "account:00000000-0000-4000-8000-000000000002",
+      "target_snapshot": {
+        "account_id": "00000000-0000-4000-8000-000000000002",
+        "username": "operator_a",
+        "display_name": "运营人员",
+        "email": "operator_a@example.com"
+      },
+      "initiator": {
+        "account_id": "00000000-0000-4000-8000-000000000001",
+        "username": "admin",
+        "display_name": "平台管理员"
+      },
+      "created_at": "2026-12-05T10:00:00Z",
+      "expires_at": "2026-12-06T10:00:00Z",
+      "can_approve": false,
+      "cannot_approve_reason": "不能审批本人发起的高危申请",
+      "export_download": null,
+      "reason": "账号存在异常操作，需封禁处理",
+      "payload": {
+        "account_id": "00000000-0000-4000-8000-000000000002"
+      },
+      "decided_by": null,
+      "decided_at": null,
+      "decision_channel": null,
+      "decision_comment": null,
+      "cli_operator": null,
+      "cli_os_user": null,
+      "cli_hostname": null,
+      "executed_at": null,
+      "execution_result": null,
+      "failure_reason": null,
+      "version": 1
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "高危审批单不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "APPROVAL_STATE_CONFLICT",
+      "message": "该目标已有待处理的高危审批单",
+      "detail": {
+        "status": "pending",
+        "reason": "duplicate_pending"
+      }
+    }
+  },
+  "cancelTenantApproval": {
+    "200": {
+      "approval_id": "00000000-0000-4000-8000-000000000801",
+      "scope": "tenant",
+      "action": "grant_tenant_admin",
+      "mode": "tenant_dual",
+      "status": "pending",
+      "tenant_id": "00000000-0000-4000-8000-000000000101",
+      "tenant_code": "alpha",
+      "tenant_name": "阿尔法集团",
+      "target_key": "employee:00000000-0000-4000-8000-000000000002",
+      "target_snapshot": {
+        "employee_id": "00000000-0000-4000-8000-000000000002",
+        "account_id": "00000000-0000-4000-8000-000000000001",
+        "display_name": "李华",
+        "employee_no": "E002"
+      },
+      "initiator": {
+        "account_id": "00000000-0000-4000-8000-000000000001",
+        "username": "zhangming",
+        "display_name": "张明"
+      },
+      "created_at": "2026-12-05T10:00:00Z",
+      "expires_at": "2026-12-06T10:00:00Z",
+      "can_approve": true,
+      "cannot_approve_reason": null,
+      "export_download": null,
+      "reason": "增补第二名租户管理员",
+      "payload": {
+        "employee_id": "00000000-0000-4000-8000-000000000002",
+        "account_id": "00000000-0000-4000-8000-000000000001"
+      },
+      "decided_by": null,
+      "decided_at": null,
+      "decision_channel": null,
+      "decision_comment": null,
+      "cli_operator": null,
+      "cli_os_user": null,
+      "cli_hostname": null,
+      "executed_at": null,
+      "execution_result": null,
+      "failure_reason": null,
+      "version": 1
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "高危审批单不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "APPROVAL_STATE_CONFLICT",
+      "message": "该目标已有待处理的高危审批单",
+      "detail": {
+        "status": "pending",
+        "reason": "duplicate_pending"
+      }
+    }
+  },
   "changePassword": {
     "200": {
       "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6Mn0.signature",
@@ -33,6 +393,7 @@ export const responseExamples = {
       "session_type": "pending_tenant",
       "session_version": 2,
       "tenant_id": null,
+      "support_grant_id": null,
       "next_step": "tenant_selection"
     },
     "401": {
@@ -52,6 +413,110 @@ export const responseExamples = {
             ],
             "code": "invalid_current_password",
             "message": "当前密码错误"
+          }
+        ]
+      }
+    }
+  },
+  "copyEmployeePermissions": {
+    "200": {
+      "created": {
+        "role_assignments": 1,
+        "group_memberships": 0,
+        "direct_grants": 0,
+        "deny_rules": 0
+      },
+      "skipped_existing": 0
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "GRANT_EXCEEDS_OPERATOR",
+      "message": "拟授予权限超出操作人本人有效授权范围",
+      "detail": {
+        "permission_code": "user:employee:export",
+        "department_id": "00000000-0000-4000-8000-000000000203"
+      }
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "目标资源不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "SOD_CONFLICT",
+      "message": "违反职责分离规则，不能同时持有互斥权限",
+      "detail": {
+        "rule_id": "00000000-0000-4000-8000-000000000604",
+        "permission_codes": [
+          "user:employee:edit",
+          "user:employee:export"
+        ]
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_code"
+            ],
+            "code": "invalid_permission_code",
+            "message": "参数不合法"
+          }
+        ]
+      }
+    }
+  },
+  "createDenyRule": {
+    "201": {
+      "rule_id": "00000000-0000-4000-8000-000000000602",
+      "employee_id": "00000000-0000-4000-8000-000000000301",
+      "department": {
+        "department_id": "00000000-0000-4000-8000-000000000203",
+        "name": "华东大区"
+      },
+      "rule_type": "permission",
+      "permission_code": "user:employee:export",
+      "permission_title": "导出员工",
+      "field_key": null,
+      "field_title": null,
+      "denied_level": null,
+      "created_at": "2026-12-05T10:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "目标资源不存在",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_code"
+            ],
+            "code": "invalid_permission_code",
+            "message": "参数不合法"
           }
         ]
       }
@@ -191,6 +656,76 @@ export const responseExamples = {
       }
     }
   },
+  "createDirectGrant": {
+    "201": {
+      "grant_id": "00000000-0000-4000-8000-000000000601",
+      "employee_id": "00000000-0000-4000-8000-000000000301",
+      "department": {
+        "department_id": "00000000-0000-4000-8000-000000000203",
+        "name": "华东大区"
+      },
+      "grant_type": "permission",
+      "permission_code": "user:employee:export",
+      "permission_title": "导出员工",
+      "field_key": null,
+      "field_title": null,
+      "level": null,
+      "expires_at": "2026-12-06T10:00:00Z",
+      "expired": false,
+      "created_by": {
+        "employee_id": "00000000-0000-4000-8000-000000000301",
+        "display_name": "王芳",
+        "employee_no": "E002",
+        "primary_department_name": "华东大区"
+      },
+      "created_at": "2026-12-05T10:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "GRANT_EXCEEDS_OPERATOR",
+      "message": "拟授予权限超出操作人本人有效授权范围",
+      "detail": {
+        "permission_code": "user:employee:export",
+        "department_id": "00000000-0000-4000-8000-000000000203"
+      }
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "目标资源不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "SOD_CONFLICT",
+      "message": "违反职责分离规则，不能同时持有互斥权限",
+      "detail": {
+        "rule_id": "00000000-0000-4000-8000-000000000604",
+        "permission_codes": [
+          "user:employee:edit",
+          "user:employee:export"
+        ]
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_code"
+            ],
+            "code": "invalid_permission_code",
+            "message": "参数不合法"
+          }
+        ]
+      }
+    }
+  },
   "createEmployee": {
     "201": {
       "employee_id": "00000000-0000-4000-8000-000000000301",
@@ -291,6 +826,174 @@ export const responseExamples = {
       }
     }
   },
+  "createGroupRoleAssignment": {
+    "201": {
+      "assignment_id": "00000000-0000-4000-8000-000000000502",
+      "role": {
+        "role_id": "00000000-0000-4000-8000-000000000402",
+        "code": "dept_manager",
+        "name": "部门经理"
+      },
+      "department": {
+        "department_id": "00000000-0000-4000-8000-000000000203",
+        "name": "华东大区"
+      },
+      "expires_at": null,
+      "expired": false
+    },
+    "403": {
+      "code": "GRANT_EXCEEDS_OPERATOR",
+      "message": "超出您本人的授权范围",
+      "detail": {
+        "permission_code": "user:employee:export",
+        "department_id": "00000000-0000-4000-8000-000000000203"
+      }
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "用户组不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "SOD_CONFLICT",
+      "message": "违反职责分离规则",
+      "detail": {
+        "rule_id": "00000000-0000-4000-8000-000000000501",
+        "permission_codes": [
+          "user:employee:edit",
+          "user:employee:export"
+        ]
+      }
+    }
+  },
+  "createMyDelegation": {
+    "201": {
+      "delegation_id": "00000000-0000-4000-8000-000000000603",
+      "delegator": {
+        "employee_id": "00000000-0000-4000-8000-000000000301",
+        "display_name": "王芳",
+        "employee_no": "E002",
+        "primary_department_name": "华东大区"
+      },
+      "delegatee": {
+        "employee_id": "00000000-0000-4000-8000-000000000302",
+        "display_name": "赵磊",
+        "employee_no": "E004",
+        "primary_department_name": "华南大区"
+      },
+      "permission_codes": [
+        {
+          "code": "user:employee:read",
+          "title": "查看员工"
+        }
+      ],
+      "departments": [
+        {
+          "department_id": "00000000-0000-4000-8000-000000000203",
+          "name": "华东大区"
+        }
+      ],
+      "starts_at": "2026-12-05T10:00:00Z",
+      "ends_at": "2026-12-06T10:00:00Z",
+      "status": "active",
+      "reason": "出差代管华东大区",
+      "revoked_at": null,
+      "revoke_reason": null,
+      "version": 1,
+      "created_at": "2026-12-05T10:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "GRANT_EXCEEDS_OPERATOR",
+      "message": "拟授予权限超出操作人本人有效授权范围",
+      "detail": {
+        "permission_code": "user:employee:export",
+        "department_id": "00000000-0000-4000-8000-000000000203"
+      }
+    },
+    "409": {
+      "code": "SOD_CONFLICT",
+      "message": "违反职责分离规则，不能同时持有互斥权限",
+      "detail": {
+        "rule_id": "00000000-0000-4000-8000-000000000604",
+        "permission_codes": [
+          "user:employee:edit",
+          "user:employee:export"
+        ]
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_code"
+            ],
+            "code": "invalid_permission_code",
+            "message": "参数不合法"
+          }
+        ]
+      }
+    }
+  },
+  "createPermissionTemplate": {
+    "201": {
+      "template_id": "00000000-0000-4000-8000-000000000605",
+      "code": "sales_starter",
+      "name": "销售新员工模板",
+      "item_count": 1,
+      "updated_at": "2026-12-05T10:00:00Z",
+      "description": "入职默认部门经理辅助角色",
+      "version": 1,
+      "items": [
+        {
+          "item_id": "00000000-0000-4000-8000-000000000606",
+          "item_type": "role",
+          "role": {
+            "role_id": "00000000-0000-4000-8000-000000000402",
+            "code": "dept_manager",
+            "name": "部门经理"
+          },
+          "department_mode": "target_primary",
+          "department": null,
+          "group": null
+        }
+      ]
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_code"
+            ],
+            "code": "invalid_permission_code",
+            "message": "参数不合法"
+          }
+        ]
+      }
+    }
+  },
   "createPlan": {
     "201": {
       "plan_id": "00000000-0000-4000-8000-000000000101",
@@ -337,6 +1040,84 @@ export const responseExamples = {
       }
     }
   },
+  "createPlatformApproval": {
+    "201": {
+      "approval_id": "00000000-0000-4000-8000-000000000801",
+      "scope": "platform",
+      "action": "ban_platform_account",
+      "mode": "platform_web_dual",
+      "status": "pending",
+      "tenant_id": null,
+      "tenant_code": null,
+      "tenant_name": null,
+      "target_key": "account:00000000-0000-4000-8000-000000000002",
+      "target_snapshot": {
+        "account_id": "00000000-0000-4000-8000-000000000002",
+        "username": "operator_a",
+        "display_name": "运营人员",
+        "email": "operator_a@example.com"
+      },
+      "initiator": {
+        "account_id": "00000000-0000-4000-8000-000000000001",
+        "username": "admin",
+        "display_name": "平台管理员"
+      },
+      "created_at": "2026-12-05T10:00:00Z",
+      "expires_at": "2026-12-06T10:00:00Z",
+      "can_approve": false,
+      "cannot_approve_reason": "不能审批本人发起的高危申请",
+      "export_download": null,
+      "reason": "账号存在异常操作，需封禁处理",
+      "payload": {
+        "account_id": "00000000-0000-4000-8000-000000000002"
+      },
+      "decided_by": null,
+      "decided_at": null,
+      "decision_channel": null,
+      "decision_comment": null,
+      "cli_operator": null,
+      "cli_os_user": null,
+      "cli_hostname": null,
+      "executed_at": null,
+      "execution_result": null,
+      "failure_reason": null,
+      "version": 1
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权发起该高危操作审批",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "高危审批单不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "APPROVAL_STATE_CONFLICT",
+      "message": "该目标已有待处理的高危审批单",
+      "detail": {
+        "status": "pending",
+        "reason": "duplicate_pending"
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "请求参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "reason"
+            ],
+            "code": "string_too_short",
+            "message": "请输入申请原因"
+          }
+        ]
+      }
+    }
+  },
   "createRole": {
     "201": {
       "role_id": "00000000-0000-4000-8000-000000000402",
@@ -347,6 +1128,7 @@ export const responseExamples = {
       "data_scope_type": "department_and_below",
       "permission_count": 3,
       "assignment_count": 0,
+      "deny_rule_count": 0,
       "has_deprecated_permissions": false,
       "updated_at": "2026-12-05T10:00:00Z",
       "description": "负责本部门及下级部门日常人员查看、编辑与导出",
@@ -365,6 +1147,8 @@ export const responseExamples = {
           "level": "plain"
         }
       ],
+      "deny_permission_codes": [],
+      "field_denies": [],
       "version": 1
     },
     "401": {
@@ -407,6 +1191,9 @@ export const responseExamples = {
         "department_id": "00000000-0000-4000-8000-000000000203",
         "name": "销售一部"
       },
+      "expires_at": null,
+      "expired": false,
+      "approval_id": null,
       "created_at": "2026-12-05T10:00:00Z"
     },
     "401": {
@@ -417,7 +1204,10 @@ export const responseExamples = {
     "403": {
       "code": "APPROVAL_REQUIRED",
       "message": "该操作属于高危操作，需经高危审批",
-      "detail": null
+      "detail": {
+        "action": "grant_tenant_admin",
+        "employee_id": "00000000-0000-4000-8000-000000000301"
+      }
     },
     "404": {
       "code": "NOT_FOUND",
@@ -436,6 +1226,116 @@ export const responseExamples = {
             ],
             "code": "duplicate_role_assignment",
             "message": "该员工在此部门域已持有该角色，请勿重复分配"
+          }
+        ]
+      }
+    }
+  },
+  "createSodRule": {
+    "201": {
+      "rule_id": "00000000-0000-4000-8000-000000000604",
+      "name": "编辑与导出互斥",
+      "permission_a": {
+        "code": "user:employee:edit",
+        "title": "编辑与调岗员工"
+      },
+      "permission_b": {
+        "code": "user:employee:export",
+        "title": "导出员工"
+      },
+      "description": "禁止同一员工同时编辑与导出员工清单",
+      "version": 1,
+      "updated_at": "2026-12-05T10:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "409": {
+      "code": "SOD_CONFLICT",
+      "message": "违反职责分离规则，不能同时持有互斥权限",
+      "detail": {
+        "rule_id": "00000000-0000-4000-8000-000000000604",
+        "permission_codes": [
+          "user:employee:edit",
+          "user:employee:export"
+        ]
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_code"
+            ],
+            "code": "invalid_permission_code",
+            "message": "参数不合法"
+          }
+        ]
+      }
+    }
+  },
+  "createSupportAccessGrant": {
+    "201": {
+      "grant_id": "00000000-0000-4000-8000-000000000901",
+      "platform_admin": {
+        "account_id": "00000000-0000-4000-8000-000000000001",
+        "username": "admin",
+        "display_name": "平台管理员"
+      },
+      "grantor": {
+        "employee_id": "00000000-0000-4000-8000-000000000301",
+        "display_name": "张明"
+      },
+      "permission_codes": [
+        {
+          "code": "user:employee:read",
+          "title": "查看员工"
+        }
+      ],
+      "departments": [
+        {
+          "department_id": "00000000-0000-4000-8000-000000000201",
+          "name": "阿尔法集团"
+        }
+      ],
+      "max_field_level": "mask",
+      "created_at": "2026-12-05T10:00:00Z",
+      "expires_at": "2026-12-05T14:00:00Z",
+      "status": "active",
+      "reason": "排查销售一部员工权限异常",
+      "last_used_at": null
+    },
+    "403": {
+      "code": "GRANT_EXCEEDS_OPERATOR",
+      "message": "超出您本人的授权范围",
+      "detail": {
+        "permission_code": "user:employee:read",
+        "department_id": "00000000-0000-4000-8000-000000000201"
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "排障授权仅允许授出非授权管理类的只读权限码（:read）",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_codes"
+            ],
+            "code": "permission_not_support_readable",
+            "message": "排障授权仅允许授出非授权管理类的只读权限码（:read）"
           }
         ]
       }
@@ -556,6 +1456,149 @@ export const responseExamples = {
       }
     }
   },
+  "createTenantApproval": {
+    "201": {
+      "approval_id": "00000000-0000-4000-8000-000000000801",
+      "scope": "tenant",
+      "action": "grant_tenant_admin",
+      "mode": "tenant_dual",
+      "status": "pending",
+      "tenant_id": "00000000-0000-4000-8000-000000000101",
+      "tenant_code": "alpha",
+      "tenant_name": "阿尔法集团",
+      "target_key": "employee:00000000-0000-4000-8000-000000000002",
+      "target_snapshot": {
+        "employee_id": "00000000-0000-4000-8000-000000000002",
+        "account_id": "00000000-0000-4000-8000-000000000001",
+        "display_name": "李华",
+        "employee_no": "E002"
+      },
+      "initiator": {
+        "account_id": "00000000-0000-4000-8000-000000000001",
+        "username": "zhangming",
+        "display_name": "张明"
+      },
+      "created_at": "2026-12-05T10:00:00Z",
+      "expires_at": "2026-12-06T10:00:00Z",
+      "can_approve": true,
+      "cannot_approve_reason": null,
+      "export_download": null,
+      "reason": "增补第二名租户管理员",
+      "payload": {
+        "employee_id": "00000000-0000-4000-8000-000000000002",
+        "account_id": "00000000-0000-4000-8000-000000000001"
+      },
+      "decided_by": null,
+      "decided_at": null,
+      "decision_channel": null,
+      "decision_comment": null,
+      "cli_operator": null,
+      "cli_os_user": null,
+      "cli_hostname": null,
+      "executed_at": null,
+      "execution_result": null,
+      "failure_reason": null,
+      "version": 1
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权发起该高危操作审批",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "高危审批单不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "APPROVAL_NO_SECOND_APPROVER",
+      "message": "当前租户仅有一名可用租户管理员，请先补位第二名租户管理员后再发起此申请",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "请求参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "reason"
+            ],
+            "code": "string_too_short",
+            "message": "请输入申请原因"
+          }
+        ]
+      }
+    }
+  },
+  "createUserGroup": {
+    "201": {
+      "group_id": "00000000-0000-4000-8000-000000000501",
+      "code": "east_sales_ops",
+      "name": "华东销售运营组",
+      "member_count": 1,
+      "role_assignment_count": 1,
+      "updated_at": "2026-12-05T10:00:00Z",
+      "description": "负责华东大区日常数据维护",
+      "version": 1,
+      "members": [
+        {
+          "employee_id": "00000000-0000-4000-8000-000000000301",
+          "display_name": "张明",
+          "primary_department_name": "销售一部"
+        }
+      ],
+      "hidden_member_count": 0,
+      "role_assignments": [
+        {
+          "assignment_id": "00000000-0000-4000-8000-000000000502",
+          "role": {
+            "role_id": "00000000-0000-4000-8000-000000000402",
+            "code": "dept_manager",
+            "name": "部门经理"
+          },
+          "department": {
+            "department_id": "00000000-0000-4000-8000-000000000203",
+            "name": "华东大区"
+          },
+          "expires_at": null,
+          "expired": false
+        }
+      ]
+    }
+  },
+  "deleteDenyRule": {
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "GRANT_EXCEEDS_OPERATOR",
+      "message": "拟授予权限超出操作人本人有效授权范围",
+      "detail": {
+        "permission_code": "user:employee:export",
+        "department_id": "00000000-0000-4000-8000-000000000203"
+      }
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "目标资源不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "SOD_CONFLICT",
+      "message": "违反职责分离规则，不能同时持有互斥权限",
+      "detail": {
+        "rule_id": "00000000-0000-4000-8000-000000000604",
+        "permission_codes": [
+          "user:employee:edit",
+          "user:employee:export"
+        ]
+      }
+    }
+  },
   "deleteDepartment": {
     "401": {
       "code": "AUTH_REQUIRED",
@@ -666,6 +1709,41 @@ export const responseExamples = {
       }
     }
   },
+  "deleteDirectGrant": {
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "目标资源不存在",
+      "detail": null
+    }
+  },
+  "deleteGroupRoleAssignment": {},
+  "deletePermissionTemplate": {
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "目标资源不存在",
+      "detail": null
+    }
+  },
   "deleteRole": {
     "401": {
       "code": "AUTH_REQUIRED",
@@ -688,7 +1766,9 @@ export const responseExamples = {
       "detail": {
         "references": {
           "role_assignments": 2,
-          "child_roles": 1
+          "child_roles": 1,
+          "group_role_assignments": 0,
+          "permission_templates": 0
         }
       }
     },
@@ -731,6 +1811,24 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "deleteSodRule": {
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "目标资源不存在",
+      "detail": null
+    }
+  },
+  "deleteUserGroup": {},
   "disableEmployee": {
     "200": {
       "employee_id": "00000000-0000-4000-8000-000000000301",
@@ -960,7 +2058,8 @@ export const responseExamples = {
       "expires_in": 900,
       "session_type": "platform",
       "session_version": 3,
-      "tenant_id": null
+      "tenant_id": null,
+      "support_grant_id": null
     },
     "401": {
       "code": "AUTH_REQUIRED",
@@ -973,13 +2072,39 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "enterSupportSession": {
+    "200": {
+      "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6NX0.signature",
+      "expires_in": 900,
+      "session_type": "tenant",
+      "session_version": 5,
+      "tenant_id": "00000000-0000-4000-8000-000000000101",
+      "support_grant_id": "00000000-0000-4000-8000-000000000901"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "排障授权不存在",
+      "detail": null
+    },
+    "503": {
+      "code": "TENANT_MAINTENANCE",
+      "message": "租户正在维护中，请稍后再试",
+      "detail": null
+    }
+  },
   "enterTenant": {
     "200": {
       "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdiI6NH0.signature",
       "expires_in": 900,
       "session_type": "tenant",
       "session_version": 4,
-      "tenant_id": "00000000-0000-4000-8000-000000000101"
+      "tenant_id": "00000000-0000-4000-8000-000000000101",
+      "support_grant_id": null
     },
     "401": {
       "code": "AUTH_REQUIRED",
@@ -1070,6 +2195,7 @@ export const responseExamples = {
       },
       "tenant": null,
       "employee": null,
+      "support": null,
       "menus": [],
       "permissions": [],
       "display": null
@@ -1197,7 +2323,10 @@ export const responseExamples = {
           "department": {
             "department_id": "00000000-0000-4000-8000-000000000203",
             "name": "销售一部"
-          }
+          },
+          "expires_at": null,
+          "expired": false,
+          "approval_id": null
         }
       ],
       "version": 1
@@ -1215,6 +2344,92 @@ export const responseExamples = {
     "404": {
       "code": "NOT_FOUND",
       "message": "员工不存在",
+      "detail": null
+    }
+  },
+  "getEmployeeEffectivePermissions": {
+    "200": {
+      "employee": {
+        "employee_id": "00000000-0000-4000-8000-000000000301",
+        "display_name": "王芳",
+        "employee_no": "E002",
+        "primary_department_name": "华东大区"
+      },
+      "evaluated_at": "2026-12-05T10:00:00Z",
+      "policy_version": 3,
+      "valid_until": "2026-12-06T10:00:00Z",
+      "domains": [
+        {
+          "department": {
+            "department_id": "00000000-0000-4000-8000-000000000203",
+            "name": "华东大区"
+          },
+          "permissions": [
+            {
+              "code": "user:employee:read",
+              "title": "查看员工",
+              "effective": true,
+              "sources": [
+                {
+                  "source_type": "role",
+                  "source_id": "00000000-0000-4000-8000-000000000601",
+                  "role": {
+                    "role_id": "00000000-0000-4000-8000-000000000402",
+                    "code": "dept_manager",
+                    "name": "部门经理"
+                  },
+                  "group": null,
+                  "delegator": null,
+                  "expires_at": null
+                }
+              ],
+              "suppressed_by": []
+            }
+          ],
+          "fields": [
+            {
+              "field_key": "user.employee.phone",
+              "title": "手机号",
+              "level": "plain",
+              "sources": [
+                {
+                  "source_type": "role",
+                  "source_id": "00000000-0000-4000-8000-000000000601",
+                  "role": {
+                    "role_id": "00000000-0000-4000-8000-000000000402",
+                    "code": "dept_manager",
+                    "name": "部门经理"
+                  },
+                  "group": null,
+                  "delegator": null,
+                  "expires_at": null
+                }
+              ],
+              "capped_by": []
+            }
+          ]
+        }
+      ],
+      "self_domain": {
+        "department": null,
+        "permissions": [],
+        "fields": []
+      },
+      "unavailable_delegations": []
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "目标资源不存在",
       "detail": null
     }
   },
@@ -1345,6 +2560,46 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "getPermissionTemplate": {
+    "200": {
+      "template_id": "00000000-0000-4000-8000-000000000605",
+      "code": "sales_starter",
+      "name": "销售新员工模板",
+      "item_count": 1,
+      "updated_at": "2026-12-05T10:00:00Z",
+      "description": "入职默认部门经理辅助角色",
+      "version": 1,
+      "items": [
+        {
+          "item_id": "00000000-0000-4000-8000-000000000606",
+          "item_type": "role",
+          "role": {
+            "role_id": "00000000-0000-4000-8000-000000000402",
+            "code": "dept_manager",
+            "name": "部门经理"
+          },
+          "department_mode": "target_primary",
+          "department": null,
+          "group": null
+        }
+      ]
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "目标资源不存在",
+      "detail": null
+    }
+  },
   "getPlan": {
     "200": {
       "plan_id": "00000000-0000-4000-8000-000000000101",
@@ -1377,6 +2632,55 @@ export const responseExamples = {
     "404": {
       "code": "NOT_FOUND",
       "message": "功能套餐不存在",
+      "detail": null
+    }
+  },
+  "getPlatformApproval": {
+    "200": {
+      "approval_id": "00000000-0000-4000-8000-000000000801",
+      "scope": "platform",
+      "action": "ban_platform_account",
+      "mode": "platform_web_dual",
+      "status": "pending",
+      "tenant_id": null,
+      "tenant_code": null,
+      "tenant_name": null,
+      "target_key": "account:00000000-0000-4000-8000-000000000002",
+      "target_snapshot": {
+        "account_id": "00000000-0000-4000-8000-000000000002",
+        "username": "operator_a",
+        "display_name": "运营人员",
+        "email": "operator_a@example.com"
+      },
+      "initiator": {
+        "account_id": "00000000-0000-4000-8000-000000000001",
+        "username": "admin",
+        "display_name": "平台管理员"
+      },
+      "created_at": "2026-12-05T10:00:00Z",
+      "expires_at": "2026-12-06T10:00:00Z",
+      "can_approve": false,
+      "cannot_approve_reason": "不能审批本人发起的高危申请",
+      "export_download": null,
+      "reason": "账号存在异常操作，需封禁处理",
+      "payload": {
+        "account_id": "00000000-0000-4000-8000-000000000002"
+      },
+      "decided_by": null,
+      "decided_at": null,
+      "decision_channel": null,
+      "decision_comment": null,
+      "cli_operator": null,
+      "cli_os_user": null,
+      "cli_hostname": null,
+      "executed_at": null,
+      "execution_result": null,
+      "failure_reason": null,
+      "version": 1
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "高危审批单不存在",
       "detail": null
     }
   },
@@ -1452,6 +2756,7 @@ export const responseExamples = {
       "data_scope_type": "department_and_below",
       "permission_count": 3,
       "assignment_count": 2,
+      "deny_rule_count": 0,
       "has_deprecated_permissions": false,
       "updated_at": "2026-12-05T10:00:00Z",
       "description": "负责本部门及下级部门日常人员查看、编辑与导出",
@@ -1470,6 +2775,8 @@ export const responseExamples = {
           "level": "plain"
         }
       ],
+      "deny_permission_codes": [],
+      "field_denies": [],
       "version": 1
     },
     "401": {
@@ -1525,6 +2832,56 @@ export const responseExamples = {
     "404": {
       "code": "NOT_FOUND",
       "message": "租户不存在",
+      "detail": null
+    }
+  },
+  "getTenantApproval": {
+    "200": {
+      "approval_id": "00000000-0000-4000-8000-000000000801",
+      "scope": "tenant",
+      "action": "grant_tenant_admin",
+      "mode": "tenant_dual",
+      "status": "pending",
+      "tenant_id": "00000000-0000-4000-8000-000000000101",
+      "tenant_code": "alpha",
+      "tenant_name": "阿尔法集团",
+      "target_key": "employee:00000000-0000-4000-8000-000000000002",
+      "target_snapshot": {
+        "employee_id": "00000000-0000-4000-8000-000000000002",
+        "account_id": "00000000-0000-4000-8000-000000000001",
+        "display_name": "李华",
+        "employee_no": "E002"
+      },
+      "initiator": {
+        "account_id": "00000000-0000-4000-8000-000000000001",
+        "username": "zhangming",
+        "display_name": "张明"
+      },
+      "created_at": "2026-12-05T10:00:00Z",
+      "expires_at": "2026-12-06T10:00:00Z",
+      "can_approve": true,
+      "cannot_approve_reason": null,
+      "export_download": null,
+      "reason": "增补第二名租户管理员",
+      "payload": {
+        "employee_id": "00000000-0000-4000-8000-000000000002",
+        "account_id": "00000000-0000-4000-8000-000000000001"
+      },
+      "decided_by": null,
+      "decided_at": null,
+      "decision_channel": null,
+      "decision_comment": null,
+      "cli_operator": null,
+      "cli_os_user": null,
+      "cli_hostname": null,
+      "executed_at": null,
+      "execution_result": null,
+      "failure_reason": null,
+      "version": 1
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "高危审批单不存在",
       "detail": null
     }
   },
@@ -1676,6 +3033,147 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "getUserGroup": {
+    "200": {
+      "group_id": "00000000-0000-4000-8000-000000000501",
+      "code": "east_sales_ops",
+      "name": "华东销售运营组",
+      "member_count": 1,
+      "role_assignment_count": 1,
+      "updated_at": "2026-12-05T10:00:00Z",
+      "description": "负责华东大区日常数据维护",
+      "version": 1,
+      "members": [
+        {
+          "employee_id": "00000000-0000-4000-8000-000000000301",
+          "display_name": "张明",
+          "primary_department_name": "销售一部"
+        }
+      ],
+      "hidden_member_count": 0,
+      "role_assignments": [
+        {
+          "assignment_id": "00000000-0000-4000-8000-000000000502",
+          "role": {
+            "role_id": "00000000-0000-4000-8000-000000000402",
+            "code": "dept_manager",
+            "name": "部门经理"
+          },
+          "department": {
+            "department_id": "00000000-0000-4000-8000-000000000203",
+            "name": "华东大区"
+          },
+          "expires_at": null,
+          "expired": false
+        }
+      ]
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "用户组不存在",
+      "detail": null
+    }
+  },
+  "listDelegatablePermissions": {
+    "200": [
+      {
+        "module": "users",
+        "module_title": "用户管理",
+        "permissions": [
+          {
+            "code": "user:employee:read",
+            "title": "查看员工",
+            "departments": [
+              {
+                "department_id": "00000000-0000-4000-8000-000000000203",
+                "name": "华东大区"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    }
+  },
+  "listDelegations": {
+    "200": {
+      "items": [
+        {
+          "delegation_id": "00000000-0000-4000-8000-000000000603",
+          "delegator": {
+            "employee_id": "00000000-0000-4000-8000-000000000301",
+            "display_name": "王芳",
+            "employee_no": "E002",
+            "primary_department_name": "华东大区"
+          },
+          "delegatee": {
+            "employee_id": "00000000-0000-4000-8000-000000000302",
+            "display_name": "赵磊",
+            "employee_no": "E004",
+            "primary_department_name": "华南大区"
+          },
+          "permission_codes": [
+            {
+              "code": "user:employee:read",
+              "title": "查看员工"
+            }
+          ],
+          "departments": [
+            {
+              "department_id": "00000000-0000-4000-8000-000000000203",
+              "name": "华东大区"
+            }
+          ],
+          "starts_at": "2026-12-05T10:00:00Z",
+          "ends_at": "2026-12-06T10:00:00Z",
+          "status": "active",
+          "reason": "出差代管华东大区",
+          "revoked_at": null,
+          "revoke_reason": null,
+          "version": 1,
+          "created_at": "2026-12-05T10:00:00Z"
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_code"
+            ],
+            "code": "invalid_permission_code",
+            "message": "参数不合法"
+          }
+        ]
+      }
+    }
+  },
   "listDictionaryTypes": {
     "200": {
       "items": [
@@ -1751,6 +3249,67 @@ export const responseExamples = {
     "403": {
       "code": "PERMISSION_DENIED",
       "message": "无权执行此操作",
+      "detail": null
+    }
+  },
+  "listEmployeeGrantRules": {
+    "200": {
+      "direct_grants": [
+        {
+          "grant_id": "00000000-0000-4000-8000-000000000601",
+          "employee_id": "00000000-0000-4000-8000-000000000301",
+          "department": {
+            "department_id": "00000000-0000-4000-8000-000000000203",
+            "name": "华东大区"
+          },
+          "grant_type": "permission",
+          "permission_code": "user:employee:export",
+          "permission_title": "导出员工",
+          "field_key": null,
+          "field_title": null,
+          "level": null,
+          "expires_at": "2026-12-06T10:00:00Z",
+          "expired": false,
+          "created_by": {
+            "employee_id": "00000000-0000-4000-8000-000000000301",
+            "display_name": "王芳",
+            "employee_no": "E002",
+            "primary_department_name": "华东大区"
+          },
+          "created_at": "2026-12-05T10:00:00Z"
+        }
+      ],
+      "deny_rules": [
+        {
+          "rule_id": "00000000-0000-4000-8000-000000000602",
+          "employee_id": "00000000-0000-4000-8000-000000000301",
+          "department": {
+            "department_id": "00000000-0000-4000-8000-000000000203",
+            "name": "华东大区"
+          },
+          "rule_type": "permission",
+          "permission_code": "user:employee:export",
+          "permission_title": "导出员工",
+          "field_key": null,
+          "field_title": null,
+          "denied_level": null,
+          "created_at": "2026-12-05T10:00:00Z"
+        }
+      ]
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "目标资源不存在",
       "detail": null
     }
   },
@@ -1863,6 +3422,76 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "listMyDelegations": {
+    "200": {
+      "items": [
+        {
+          "delegation_id": "00000000-0000-4000-8000-000000000603",
+          "delegator": {
+            "employee_id": "00000000-0000-4000-8000-000000000301",
+            "display_name": "王芳",
+            "employee_no": "E002",
+            "primary_department_name": "华东大区"
+          },
+          "delegatee": {
+            "employee_id": "00000000-0000-4000-8000-000000000302",
+            "display_name": "赵磊",
+            "employee_no": "E004",
+            "primary_department_name": "华南大区"
+          },
+          "permission_codes": [
+            {
+              "code": "user:employee:read",
+              "title": "查看员工"
+            }
+          ],
+          "departments": [
+            {
+              "department_id": "00000000-0000-4000-8000-000000000203",
+              "name": "华东大区"
+            }
+          ],
+          "starts_at": "2026-12-05T10:00:00Z",
+          "ends_at": "2026-12-06T10:00:00Z",
+          "status": "active",
+          "reason": "出差代管华东大区",
+          "revoked_at": null,
+          "revoke_reason": null,
+          "version": 1,
+          "created_at": "2026-12-05T10:00:00Z"
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_code"
+            ],
+            "code": "invalid_permission_code",
+            "message": "参数不合法"
+          }
+        ]
+      }
+    }
+  },
   "listMySessions": {
     "200": {
       "items": [
@@ -1890,6 +3519,28 @@ export const responseExamples = {
     "403": {
       "code": "PASSWORD_CHANGE_REQUIRED",
       "message": "请先修改初始密码后再继续操作",
+      "detail": null
+    }
+  },
+  "listMySupportAccessGrants": {
+    "200": {
+      "items": [
+        {
+          "grant_id": "00000000-0000-4000-8000-000000000901",
+          "tenant_id": "00000000-0000-4000-8000-000000000101",
+          "tenant_code": "alpha",
+          "tenant_name": "阿尔法集团",
+          "grantor_display_name": "张明",
+          "permission_count": 1,
+          "max_field_level": "mask",
+          "expires_at": "2026-12-05T14:00:00Z",
+          "reason": "排查销售一部员工权限异常"
+        }
+      ]
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "仅可用平台管理员可查看排障授权列表",
       "detail": null
     }
   },
@@ -2003,8 +3654,113 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "listPermissionHolders": {
+    "200": {
+      "items": [
+        {
+          "employee": {
+            "employee_id": "00000000-0000-4000-8000-000000000301",
+            "display_name": "王芳",
+            "employee_no": "E002",
+            "primary_department_name": "华东大区"
+          },
+          "domains": [
+            {
+              "department_id": "00000000-0000-4000-8000-000000000203",
+              "name": "华东大区"
+            }
+          ],
+          "source_types": [
+            "role"
+          ],
+          "expires_at": null
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_code"
+            ],
+            "code": "invalid_permission_code",
+            "message": "参数不合法"
+          }
+        ]
+      }
+    }
+  },
+  "listPermissionTemplates": {
+    "200": {
+      "items": [
+        {
+          "template_id": "00000000-0000-4000-8000-000000000605",
+          "code": "sales_starter",
+          "name": "销售新员工模板",
+          "item_count": 1,
+          "updated_at": "2026-12-05T10:00:00Z"
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_code"
+            ],
+            "code": "invalid_permission_code",
+            "message": "参数不合法"
+          }
+        ]
+      }
+    }
+  },
   "listPlanPermissionOptions": {
     "200": [
+      {
+        "module": "approvals",
+        "module_title": "高危审批",
+        "permissions": [
+          {
+            "code": "approval:request:read",
+            "title": "查看与处理高危审批"
+          }
+        ]
+      },
       {
         "module": "audit",
         "module_title": "审计日志",
@@ -2052,6 +3808,74 @@ export const responseExamples = {
           {
             "code": "file:item:read",
             "title": "查看文件与存储用量"
+          }
+        ]
+      },
+      {
+        "module": "grants",
+        "module_title": "授权治理",
+        "permissions": [
+          {
+            "code": "grant:delegation:read",
+            "title": "查看全部委托"
+          },
+          {
+            "code": "grant:delegation:revoke",
+            "title": "撤销他人委托"
+          },
+          {
+            "code": "grant:effective:read",
+            "title": "查看有效权限与权限反查"
+          },
+          {
+            "code": "grant:rule:read",
+            "title": "查看直接授权、拒绝与临时授权"
+          },
+          {
+            "code": "grant:rule:update",
+            "title": "管理直接授权、拒绝与临时授权"
+          },
+          {
+            "code": "grant:sod:read",
+            "title": "查看职责分离规则"
+          },
+          {
+            "code": "grant:sod:update",
+            "title": "管理职责分离规则"
+          },
+          {
+            "code": "grant:template:apply",
+            "title": "套用模板与复制权限"
+          },
+          {
+            "code": "grant:template:read",
+            "title": "查看权限模板"
+          },
+          {
+            "code": "grant:template:update",
+            "title": "管理权限模板"
+          }
+        ]
+      },
+      {
+        "module": "groups",
+        "module_title": "用户组",
+        "permissions": [
+          {
+            "code": "group:group:create",
+            "title": "新增用户组"
+          },
+          {
+            "code": "group:group:delete",
+            "title": "删除用户组"
+          },
+          {
+            "code": "group:group:read",
+            "title": "查看用户组"
+          },
+          {
+            "code": "group:group:update",
+            "title": "编辑用户组与成员"
           }
         ]
       },
@@ -2114,6 +3938,20 @@ export const responseExamples = {
           {
             "code": "setting:config:update",
             "title": "修改租户系统参数"
+          }
+        ]
+      },
+      {
+        "module": "support",
+        "module_title": "排障授权",
+        "permissions": [
+          {
+            "code": "support:access:manage",
+            "title": "管理排障授权"
+          },
+          {
+            "code": "support:access:read",
+            "title": "查看排障授权"
           }
         ]
       },
@@ -2200,6 +4038,52 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "listPlatformAccounts": {
+    "200": {
+      "items": [
+        {
+          "account_id": "00000000-0000-4000-8000-000000000001",
+          "username": "admin",
+          "display_name": "平台管理员",
+          "email": "admin@example.com",
+          "status": "active",
+          "is_platform_admin": true,
+          "tenant_count": 1,
+          "banned_at": null,
+          "pending_ban_approval_id": null
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "TENANT_SELECTION_REQUIRED",
+      "message": "请先进入平台管理工作区",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "请求参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "status"
+            ],
+            "code": "enum",
+            "message": "Input should be 'enabled' or 'disabled'"
+          }
+        ]
+      }
+    }
+  },
   "listPlatformAdmins": {
     "200": {
       "items": [
@@ -2225,6 +4109,42 @@ export const responseExamples = {
       "code": "TENANT_SELECTION_REQUIRED",
       "message": "请先进入平台管理工作区",
       "detail": null
+    }
+  },
+  "listPlatformApprovals": {
+    "200": {
+      "items": [
+        {
+          "approval_id": "00000000-0000-4000-8000-000000000801",
+          "scope": "platform",
+          "action": "ban_platform_account",
+          "mode": "platform_web_dual",
+          "status": "pending",
+          "tenant_id": null,
+          "tenant_code": null,
+          "tenant_name": null,
+          "target_key": "account:00000000-0000-4000-8000-000000000002",
+          "target_snapshot": {
+            "account_id": "00000000-0000-4000-8000-000000000002",
+            "username": "operator_a",
+            "display_name": "运营人员",
+            "email": "operator_a@example.com"
+          },
+          "initiator": {
+            "account_id": "00000000-0000-4000-8000-000000000001",
+            "username": "admin",
+            "display_name": "平台管理员"
+          },
+          "created_at": "2026-12-05T10:00:00Z",
+          "expires_at": "2026-12-06T10:00:00Z",
+          "can_approve": false,
+          "cannot_approve_reason": "不能审批本人发起的高危申请",
+          "export_download": null
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
     }
   },
   "listPlatformAuditActions": {
@@ -2372,6 +4292,7 @@ export const responseExamples = {
           "data_scope_type": "all",
           "permission_count": 14,
           "assignment_count": 1,
+          "deny_rule_count": 0,
           "has_deprecated_permissions": false,
           "updated_at": "2026-12-05T10:00:00Z"
         },
@@ -2384,6 +4305,7 @@ export const responseExamples = {
           "data_scope_type": "department_and_below",
           "permission_count": 3,
           "assignment_count": 2,
+          "deny_rule_count": 0,
           "has_deprecated_permissions": false,
           "updated_at": "2026-12-05T10:00:00Z"
         }
@@ -2414,6 +4336,164 @@ export const responseExamples = {
             ],
             "code": "greater_than_equal",
             "message": "页码必须大于或等于 1"
+          }
+        ]
+      }
+    }
+  },
+  "listSodRules": {
+    "200": {
+      "items": [
+        {
+          "rule_id": "00000000-0000-4000-8000-000000000604",
+          "name": "编辑与导出互斥",
+          "permission_a": {
+            "code": "user:employee:edit",
+            "title": "编辑与调岗员工"
+          },
+          "permission_b": {
+            "code": "user:employee:export",
+            "title": "导出员工"
+          },
+          "description": "禁止同一员工同时编辑与导出员工清单",
+          "version": 1,
+          "updated_at": "2026-12-05T10:00:00Z"
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_code"
+            ],
+            "code": "invalid_permission_code",
+            "message": "参数不合法"
+          }
+        ]
+      }
+    }
+  },
+  "listSupportAccessCandidates": {
+    "200": {
+      "items": [
+        {
+          "account_id": "00000000-0000-4000-8000-000000000001",
+          "username": "admin",
+          "display_name": "平台管理员"
+        }
+      ]
+    }
+  },
+  "listSupportAccessGrants": {
+    "200": {
+      "items": [
+        {
+          "grant_id": "00000000-0000-4000-8000-000000000901",
+          "platform_admin": {
+            "account_id": "00000000-0000-4000-8000-000000000001",
+            "username": "admin",
+            "display_name": "平台管理员"
+          },
+          "grantor": {
+            "employee_id": "00000000-0000-4000-8000-000000000301",
+            "display_name": "张明"
+          },
+          "permission_codes": [
+            {
+              "code": "user:employee:read",
+              "title": "查看员工"
+            }
+          ],
+          "departments": [
+            {
+              "department_id": "00000000-0000-4000-8000-000000000201",
+              "name": "阿尔法集团"
+            }
+          ],
+          "max_field_level": "mask",
+          "created_at": "2026-12-05T10:00:00Z",
+          "expires_at": "2026-12-05T14:00:00Z",
+          "status": "active",
+          "reason": "排查销售一部员工权限异常",
+          "last_used_at": null
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    }
+  },
+  "listTemporaryGrants": {
+    "200": {
+      "items": [
+        {
+          "source_type": "direct_grant",
+          "source_id": "00000000-0000-4000-8000-000000000601",
+          "target_employee": {
+            "employee_id": "00000000-0000-4000-8000-000000000301",
+            "display_name": "王芳",
+            "employee_no": "E002",
+            "primary_department_name": "华东大区"
+          },
+          "target_group": null,
+          "role": null,
+          "permission_code": "user:employee:export",
+          "permission_title": "导出员工",
+          "field_key": null,
+          "field_title": null,
+          "field_level": null,
+          "department": {
+            "department_id": "00000000-0000-4000-8000-000000000203",
+            "name": "华东大区"
+          },
+          "expires_at": "2026-12-06T10:00:00Z",
+          "status": "expiring"
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_code"
+            ],
+            "code": "invalid_permission_code",
+            "message": "参数不合法"
           }
         ]
       }
@@ -2458,6 +4538,42 @@ export const responseExamples = {
           }
         ]
       }
+    }
+  },
+  "listTenantApprovals": {
+    "200": {
+      "items": [
+        {
+          "approval_id": "00000000-0000-4000-8000-000000000801",
+          "scope": "tenant",
+          "action": "grant_tenant_admin",
+          "mode": "tenant_dual",
+          "status": "pending",
+          "tenant_id": "00000000-0000-4000-8000-000000000101",
+          "tenant_code": "alpha",
+          "tenant_name": "阿尔法集团",
+          "target_key": "employee:00000000-0000-4000-8000-000000000002",
+          "target_snapshot": {
+            "employee_id": "00000000-0000-4000-8000-000000000002",
+            "account_id": "00000000-0000-4000-8000-000000000001",
+            "display_name": "李华",
+            "employee_no": "E002"
+          },
+          "initiator": {
+            "account_id": "00000000-0000-4000-8000-000000000001",
+            "username": "zhangming",
+            "display_name": "张明"
+          },
+          "created_at": "2026-12-05T10:00:00Z",
+          "expires_at": "2026-12-06T10:00:00Z",
+          "can_approve": true,
+          "cannot_approve_reason": null,
+          "export_download": null
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
     }
   },
   "listTenantAuditActions": {
@@ -2686,6 +4802,23 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "listUserGroups": {
+    "200": {
+      "items": [
+        {
+          "group_id": "00000000-0000-4000-8000-000000000501",
+          "code": "east_sales_ops",
+          "name": "华东销售运营组",
+          "member_count": 5,
+          "role_assignment_count": 1,
+          "updated_at": "2026-12-05T10:00:00Z"
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    }
+  },
   "login": {
     "200": {
       "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEifQ.signature",
@@ -2693,11 +4826,17 @@ export const responseExamples = {
       "session_type": "pending_tenant",
       "session_version": 1,
       "tenant_id": null,
+      "support_grant_id": null,
       "next_step": "password_change"
     },
     "401": {
       "code": "AUTH_INVALID_CREDENTIALS",
       "message": "账号或密码错误",
+      "detail": null
+    },
+    "403": {
+      "code": "AUTH_ACCOUNT_BANNED",
+      "message": "该账号已被封禁，请联系平台管理员",
       "detail": null
     },
     "422": {
@@ -2818,7 +4957,10 @@ export const responseExamples = {
           "department": {
             "department_id": "00000000-0000-4000-8000-000000000203",
             "name": "销售一部"
-          }
+          },
+          "expires_at": null,
+          "expired": false,
+          "approval_id": null
         }
       ],
       "revoke_by_default": true
@@ -2861,9 +5003,140 @@ export const responseExamples = {
       "expires_in": 900,
       "session_type": "pending_tenant",
       "session_version": 1,
-      "tenant_id": null
+      "tenant_id": null,
+      "support_grant_id": null
     }
   },
+  "rejectPlatformApproval": {
+    "200": {
+      "approval_id": "00000000-0000-4000-8000-000000000801",
+      "scope": "platform",
+      "action": "ban_platform_account",
+      "mode": "platform_web_dual",
+      "status": "pending",
+      "tenant_id": null,
+      "tenant_code": null,
+      "tenant_name": null,
+      "target_key": "account:00000000-0000-4000-8000-000000000002",
+      "target_snapshot": {
+        "account_id": "00000000-0000-4000-8000-000000000002",
+        "username": "operator_a",
+        "display_name": "运营人员",
+        "email": "operator_a@example.com"
+      },
+      "initiator": {
+        "account_id": "00000000-0000-4000-8000-000000000001",
+        "username": "admin",
+        "display_name": "平台管理员"
+      },
+      "created_at": "2026-12-05T10:00:00Z",
+      "expires_at": "2026-12-06T10:00:00Z",
+      "can_approve": false,
+      "cannot_approve_reason": "不能审批本人发起的高危申请",
+      "export_download": null,
+      "reason": "账号存在异常操作，需封禁处理",
+      "payload": {
+        "account_id": "00000000-0000-4000-8000-000000000002"
+      },
+      "decided_by": null,
+      "decided_at": null,
+      "decision_channel": null,
+      "decision_comment": null,
+      "cli_operator": null,
+      "cli_os_user": null,
+      "cli_hostname": null,
+      "executed_at": null,
+      "execution_result": null,
+      "failure_reason": null,
+      "version": 1
+    },
+    "403": {
+      "code": "APPROVAL_SELF_REVIEW",
+      "message": "不能审批本人发起的高危申请",
+      "detail": {
+        "reason": "same_account"
+      }
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "高危审批单不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "APPROVAL_STATE_CONFLICT",
+      "message": "该目标已有待处理的高危审批单",
+      "detail": {
+        "status": "pending",
+        "reason": "duplicate_pending"
+      }
+    }
+  },
+  "rejectTenantApproval": {
+    "200": {
+      "approval_id": "00000000-0000-4000-8000-000000000801",
+      "scope": "tenant",
+      "action": "grant_tenant_admin",
+      "mode": "tenant_dual",
+      "status": "pending",
+      "tenant_id": "00000000-0000-4000-8000-000000000101",
+      "tenant_code": "alpha",
+      "tenant_name": "阿尔法集团",
+      "target_key": "employee:00000000-0000-4000-8000-000000000002",
+      "target_snapshot": {
+        "employee_id": "00000000-0000-4000-8000-000000000002",
+        "account_id": "00000000-0000-4000-8000-000000000001",
+        "display_name": "李华",
+        "employee_no": "E002"
+      },
+      "initiator": {
+        "account_id": "00000000-0000-4000-8000-000000000001",
+        "username": "zhangming",
+        "display_name": "张明"
+      },
+      "created_at": "2026-12-05T10:00:00Z",
+      "expires_at": "2026-12-06T10:00:00Z",
+      "can_approve": true,
+      "cannot_approve_reason": null,
+      "export_download": null,
+      "reason": "增补第二名租户管理员",
+      "payload": {
+        "employee_id": "00000000-0000-4000-8000-000000000002",
+        "account_id": "00000000-0000-4000-8000-000000000001"
+      },
+      "decided_by": null,
+      "decided_at": null,
+      "decision_channel": null,
+      "decision_comment": null,
+      "cli_operator": null,
+      "cli_os_user": null,
+      "cli_hostname": null,
+      "executed_at": null,
+      "execution_result": null,
+      "failure_reason": null,
+      "version": 1
+    },
+    "403": {
+      "code": "APPROVAL_SELF_REVIEW",
+      "message": "不能审批本人发起的高危申请",
+      "detail": {
+        "reason": "same_account"
+      }
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "高危审批单不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "APPROVAL_STATE_CONFLICT",
+      "message": "该目标已有待处理的高危审批单",
+      "detail": {
+        "status": "pending",
+        "reason": "duplicate_pending"
+      }
+    }
+  },
+  "removeUserGroupMember": {},
   "reorderDictionaryItems": {
     "200": {
       "type_id": "11111111-1111-4111-8111-111111111111",
@@ -3070,6 +5343,156 @@ export const responseExamples = {
       }
     }
   },
+  "revokeDelegation": {
+    "200": {
+      "delegation_id": "00000000-0000-4000-8000-000000000603",
+      "delegator": {
+        "employee_id": "00000000-0000-4000-8000-000000000301",
+        "display_name": "王芳",
+        "employee_no": "E002",
+        "primary_department_name": "华东大区"
+      },
+      "delegatee": {
+        "employee_id": "00000000-0000-4000-8000-000000000302",
+        "display_name": "赵磊",
+        "employee_no": "E004",
+        "primary_department_name": "华南大区"
+      },
+      "permission_codes": [
+        {
+          "code": "user:employee:read",
+          "title": "查看员工"
+        }
+      ],
+      "departments": [
+        {
+          "department_id": "00000000-0000-4000-8000-000000000203",
+          "name": "华东大区"
+        }
+      ],
+      "starts_at": "2026-12-05T10:00:00Z",
+      "ends_at": "2026-12-06T10:00:00Z",
+      "status": "active",
+      "reason": "出差代管华东大区",
+      "revoked_at": null,
+      "revoke_reason": null,
+      "version": 1,
+      "created_at": "2026-12-05T10:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "目标资源不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "对象已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_code"
+            ],
+            "code": "invalid_permission_code",
+            "message": "参数不合法"
+          }
+        ]
+      }
+    }
+  },
+  "revokeMyDelegation": {
+    "200": {
+      "delegation_id": "00000000-0000-4000-8000-000000000603",
+      "delegator": {
+        "employee_id": "00000000-0000-4000-8000-000000000301",
+        "display_name": "王芳",
+        "employee_no": "E002",
+        "primary_department_name": "华东大区"
+      },
+      "delegatee": {
+        "employee_id": "00000000-0000-4000-8000-000000000302",
+        "display_name": "赵磊",
+        "employee_no": "E004",
+        "primary_department_name": "华南大区"
+      },
+      "permission_codes": [
+        {
+          "code": "user:employee:read",
+          "title": "查看员工"
+        }
+      ],
+      "departments": [
+        {
+          "department_id": "00000000-0000-4000-8000-000000000203",
+          "name": "华东大区"
+        }
+      ],
+      "starts_at": "2026-12-05T10:00:00Z",
+      "ends_at": "2026-12-06T10:00:00Z",
+      "status": "active",
+      "reason": "出差代管华东大区",
+      "revoked_at": null,
+      "revoke_reason": null,
+      "version": 1,
+      "created_at": "2026-12-05T10:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "目标资源不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "对象已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_code"
+            ],
+            "code": "invalid_permission_code",
+            "message": "参数不合法"
+          }
+        ]
+      }
+    }
+  },
   "revokeMyOtherSessions": {
     "200": {
       "revoked_count": 2
@@ -3116,6 +5539,76 @@ export const responseExamples = {
           }
         ]
       }
+    }
+  },
+  "revokeSupportAccessGrant": {
+    "200": {
+      "grant_id": "00000000-0000-4000-8000-000000000901",
+      "platform_admin": {
+        "account_id": "00000000-0000-4000-8000-000000000001",
+        "username": "admin",
+        "display_name": "平台管理员"
+      },
+      "grantor": {
+        "employee_id": "00000000-0000-4000-8000-000000000301",
+        "display_name": "张明"
+      },
+      "permission_codes": [
+        {
+          "code": "user:employee:read",
+          "title": "查看员工"
+        }
+      ],
+      "departments": [
+        {
+          "department_id": "00000000-0000-4000-8000-000000000201",
+          "name": "阿尔法集团"
+        }
+      ],
+      "max_field_level": "mask",
+      "created_at": "2026-12-05T10:00:00Z",
+      "expires_at": "2026-12-05T14:00:00Z",
+      "status": "active",
+      "reason": "排查销售一部员工权限异常",
+      "last_used_at": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "排障授权记录不存在",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "排障授权仅允许授出非授权管理类的只读权限码（:read）",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_codes"
+            ],
+            "code": "permission_not_support_readable",
+            "message": "排障授权仅允许授出非授权管理类的只读权限码（:read）"
+          }
+        ]
+      }
+    }
+  },
+  "revokeTemporaryGrant": {
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "目标资源不存在",
+      "detail": null
     }
   },
   "transferEmployee": {
@@ -3175,6 +5668,50 @@ export const responseExamples = {
             ],
             "code": "same_department",
             "message": "目标部门与当前主部门相同"
+          }
+        ]
+      }
+    }
+  },
+  "unbanPlatformAccount": {
+    "200": {
+      "account_id": "00000000-0000-4000-8000-000000000001",
+      "username": "admin",
+      "display_name": "平台管理员",
+      "email": "admin@example.com",
+      "status": "active",
+      "is_platform_admin": true,
+      "tenant_count": 1,
+      "banned_at": null,
+      "pending_ban_approval_id": null
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "TENANT_SELECTION_REQUIRED",
+      "message": "请先进入平台管理工作区",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "未找到指定的平台管理员",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "请求参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "status"
+            ],
+            "code": "enum",
+            "message": "Input should be 'enabled' or 'disabled'"
           }
         ]
       }
@@ -3428,7 +5965,10 @@ export const responseExamples = {
           "department": {
             "department_id": "00000000-0000-4000-8000-000000000203",
             "name": "销售一部"
-          }
+          },
+          "expires_at": null,
+          "expired": false,
+          "approval_id": null
         }
       ],
       "version": 2
@@ -3533,6 +6073,69 @@ export const responseExamples = {
             ],
             "code": "current_password_required",
             "message": "修改邮箱时必须输入当前密码"
+          }
+        ]
+      }
+    }
+  },
+  "updatePermissionTemplate": {
+    "200": {
+      "template_id": "00000000-0000-4000-8000-000000000605",
+      "code": "sales_starter",
+      "name": "销售新员工模板",
+      "item_count": 1,
+      "updated_at": "2026-12-05T10:00:00Z",
+      "description": "入职默认部门经理辅助角色",
+      "version": 1,
+      "items": [
+        {
+          "item_id": "00000000-0000-4000-8000-000000000606",
+          "item_type": "role",
+          "role": {
+            "role_id": "00000000-0000-4000-8000-000000000402",
+            "code": "dept_manager",
+            "name": "部门经理"
+          },
+          "department_mode": "target_primary",
+          "department": null,
+          "group": null
+        }
+      ]
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "目标资源不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "对象已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_code"
+            ],
+            "code": "invalid_permission_code",
+            "message": "参数不合法"
           }
         ]
       }
@@ -3773,6 +6376,7 @@ export const responseExamples = {
       "data_scope_type": "department",
       "permission_count": 2,
       "assignment_count": 2,
+      "deny_rule_count": 0,
       "has_deprecated_permissions": false,
       "updated_at": "2026-12-05T10:00:00Z",
       "description": "仅查看与编辑本部门员工",
@@ -3790,6 +6394,8 @@ export const responseExamples = {
           "level": "mask"
         }
       ],
+      "deny_permission_codes": [],
+      "field_denies": [],
       "version": 2
     },
     "401": {
@@ -3826,6 +6432,61 @@ export const responseExamples = {
             ],
             "code": "cyclic_parent_role",
             "message": "上级角色不能指向自身或下级角色（禁止角色继承成环）"
+          }
+        ]
+      }
+    }
+  },
+  "updateSodRule": {
+    "200": {
+      "rule_id": "00000000-0000-4000-8000-000000000604",
+      "name": "编辑与导出互斥",
+      "permission_a": {
+        "code": "user:employee:edit",
+        "title": "编辑与调岗员工"
+      },
+      "permission_b": {
+        "code": "user:employee:export",
+        "title": "导出员工"
+      },
+      "description": "禁止同一员工同时编辑与导出员工清单",
+      "version": 1,
+      "updated_at": "2026-12-05T10:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "目标资源不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "对象已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "permission_code"
+            ],
+            "code": "invalid_permission_code",
+            "message": "参数不合法"
           }
         ]
       }
@@ -3997,10 +6658,77 @@ export const responseExamples = {
         ]
       }
     }
+  },
+  "updateUserGroup": {
+    "200": {
+      "group_id": "00000000-0000-4000-8000-000000000501",
+      "code": "east_sales_ops",
+      "name": "华东销售运营组",
+      "member_count": 1,
+      "role_assignment_count": 1,
+      "updated_at": "2026-12-05T10:00:00Z",
+      "description": "负责华东大区日常数据维护",
+      "version": 1,
+      "members": [
+        {
+          "employee_id": "00000000-0000-4000-8000-000000000301",
+          "display_name": "张明",
+          "primary_department_name": "销售一部"
+        }
+      ],
+      "hidden_member_count": 0,
+      "role_assignments": [
+        {
+          "assignment_id": "00000000-0000-4000-8000-000000000502",
+          "role": {
+            "role_id": "00000000-0000-4000-8000-000000000402",
+            "code": "dept_manager",
+            "name": "部门经理"
+          },
+          "department": {
+            "department_id": "00000000-0000-4000-8000-000000000203",
+            "name": "华东大区"
+          },
+          "expires_at": null,
+          "expired": false
+        }
+      ]
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "用户组不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "用户组已被他人修改",
+      "detail": null
+    }
   }
 } as const
 
 export const namedResponseExamples = {
+  "enterSupportSession": {
+    "403": {
+      "password_change_required": {
+        "code": "PASSWORD_CHANGE_REQUIRED",
+        "message": "请先修改初始密码后再继续操作",
+        "detail": null
+      },
+      "permission_denied": {
+        "code": "PERMISSION_DENIED",
+        "message": "当前账号不具备可用的平台管理员身份",
+        "detail": null
+      },
+      "support_access_ended": {
+        "code": "TENANT_UNAVAILABLE",
+        "message": "排障授权已到期或已失效，无法进入排障会话",
+        "detail": {
+          "reason": "support_access_ended"
+        }
+      }
+    }
+  },
   "enterTenant": {
     "403": {
       "password_change_required": {
@@ -4040,9 +6768,52 @@ export const errorHandlers = {
     "404": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/abandon", () => HttpResponse.json(responseExamples["abandonTenantProvisioning"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/abandon", () => HttpResponse.json(responseExamples["abandonTenantProvisioning"]["409"], { status: 409 })),
   },
+  "addUserGroupMembers": {
+    "403": http.post("*/api/v1/tenant/groups/:group_id/members", () => HttpResponse.json(responseExamples["addUserGroupMembers"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/groups/:group_id/members", () => HttpResponse.json(responseExamples["addUserGroupMembers"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/groups/:group_id/members", () => HttpResponse.json(responseExamples["addUserGroupMembers"]["409"], { status: 409 })),
+  },
+  "applyPermissionTemplate": {
+    "401": http.post("*/api/v1/tenant/grants/templates/:template_id/apply", () => HttpResponse.json(responseExamples["applyPermissionTemplate"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/grants/templates/:template_id/apply", () => HttpResponse.json(responseExamples["applyPermissionTemplate"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/grants/templates/:template_id/apply", () => HttpResponse.json(responseExamples["applyPermissionTemplate"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/grants/templates/:template_id/apply", () => HttpResponse.json(responseExamples["applyPermissionTemplate"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/tenant/grants/templates/:template_id/apply", () => HttpResponse.json(responseExamples["applyPermissionTemplate"]["422"], { status: 422 })),
+  },
+  "approvePlatformApproval": {
+    "403": http.post("*/api/v1/platform/approvals/:approval_id/approve", () => HttpResponse.json(responseExamples["approvePlatformApproval"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/platform/approvals/:approval_id/approve", () => HttpResponse.json(responseExamples["approvePlatformApproval"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/platform/approvals/:approval_id/approve", () => HttpResponse.json(responseExamples["approvePlatformApproval"]["409"], { status: 409 })),
+  },
+  "approveTenantApproval": {
+    "403": http.post("*/api/v1/tenant/approvals/:approval_id/approve", () => HttpResponse.json(responseExamples["approveTenantApproval"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/approvals/:approval_id/approve", () => HttpResponse.json(responseExamples["approveTenantApproval"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/approvals/:approval_id/approve", () => HttpResponse.json(responseExamples["approveTenantApproval"]["409"], { status: 409 })),
+  },
+  "cancelPlatformApproval": {
+    "404": http.post("*/api/v1/platform/approvals/:approval_id/cancel", () => HttpResponse.json(responseExamples["cancelPlatformApproval"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/platform/approvals/:approval_id/cancel", () => HttpResponse.json(responseExamples["cancelPlatformApproval"]["409"], { status: 409 })),
+  },
+  "cancelTenantApproval": {
+    "404": http.post("*/api/v1/tenant/approvals/:approval_id/cancel", () => HttpResponse.json(responseExamples["cancelTenantApproval"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/approvals/:approval_id/cancel", () => HttpResponse.json(responseExamples["cancelTenantApproval"]["409"], { status: 409 })),
+  },
   "changePassword": {
     "401": http.post("*/api/v1/session/password", () => HttpResponse.json(responseExamples["changePassword"]["401"], { status: 401 })),
     "422": http.post("*/api/v1/session/password", () => HttpResponse.json(responseExamples["changePassword"]["422"], { status: 422 })),
+  },
+  "copyEmployeePermissions": {
+    "401": http.post("*/api/v1/tenant/grants/copy", () => HttpResponse.json(responseExamples["copyEmployeePermissions"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/grants/copy", () => HttpResponse.json(responseExamples["copyEmployeePermissions"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/grants/copy", () => HttpResponse.json(responseExamples["copyEmployeePermissions"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/grants/copy", () => HttpResponse.json(responseExamples["copyEmployeePermissions"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/tenant/grants/copy", () => HttpResponse.json(responseExamples["copyEmployeePermissions"]["422"], { status: 422 })),
+  },
+  "createDenyRule": {
+    "401": http.post("*/api/v1/tenant/grants/deny-rules", () => HttpResponse.json(responseExamples["createDenyRule"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/grants/deny-rules", () => HttpResponse.json(responseExamples["createDenyRule"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/grants/deny-rules", () => HttpResponse.json(responseExamples["createDenyRule"]["404"], { status: 404 })),
+    "422": http.post("*/api/v1/tenant/grants/deny-rules", () => HttpResponse.json(responseExamples["createDenyRule"]["422"], { status: 422 })),
   },
   "createDepartment": {
     "401": http.post("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["createDepartment"]["401"], { status: 401 })),
@@ -4060,6 +6831,13 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/tenant/dictionaries/types", () => HttpResponse.json(responseExamples["createDictionaryType"]["403"], { status: 403 })),
     "422": http.post("*/api/v1/tenant/dictionaries/types", () => HttpResponse.json(responseExamples["createDictionaryType"]["422"], { status: 422 })),
   },
+  "createDirectGrant": {
+    "401": http.post("*/api/v1/tenant/grants/direct", () => HttpResponse.json(responseExamples["createDirectGrant"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/grants/direct", () => HttpResponse.json(responseExamples["createDirectGrant"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/grants/direct", () => HttpResponse.json(responseExamples["createDirectGrant"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/grants/direct", () => HttpResponse.json(responseExamples["createDirectGrant"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/tenant/grants/direct", () => HttpResponse.json(responseExamples["createDirectGrant"]["422"], { status: 422 })),
+  },
   "createEmployee": {
     "401": http.post("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["createEmployee"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["createEmployee"]["403"], { status: 403 })),
@@ -4070,10 +6848,32 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/tenant/users/exports", () => HttpResponse.json(responseExamples["createEmployeeExport"]["403"], { status: 403 })),
     "422": http.post("*/api/v1/tenant/users/exports", () => HttpResponse.json(responseExamples["createEmployeeExport"]["422"], { status: 422 })),
   },
+  "createGroupRoleAssignment": {
+    "403": http.post("*/api/v1/tenant/groups/:group_id/role-assignments", () => HttpResponse.json(responseExamples["createGroupRoleAssignment"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/groups/:group_id/role-assignments", () => HttpResponse.json(responseExamples["createGroupRoleAssignment"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/groups/:group_id/role-assignments", () => HttpResponse.json(responseExamples["createGroupRoleAssignment"]["409"], { status: 409 })),
+  },
+  "createMyDelegation": {
+    "401": http.post("*/api/v1/tenant/me/delegations", () => HttpResponse.json(responseExamples["createMyDelegation"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/me/delegations", () => HttpResponse.json(responseExamples["createMyDelegation"]["403"], { status: 403 })),
+    "409": http.post("*/api/v1/tenant/me/delegations", () => HttpResponse.json(responseExamples["createMyDelegation"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/tenant/me/delegations", () => HttpResponse.json(responseExamples["createMyDelegation"]["422"], { status: 422 })),
+  },
+  "createPermissionTemplate": {
+    "401": http.post("*/api/v1/tenant/grants/templates", () => HttpResponse.json(responseExamples["createPermissionTemplate"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/grants/templates", () => HttpResponse.json(responseExamples["createPermissionTemplate"]["403"], { status: 403 })),
+    "422": http.post("*/api/v1/tenant/grants/templates", () => HttpResponse.json(responseExamples["createPermissionTemplate"]["422"], { status: 422 })),
+  },
   "createPlan": {
     "401": http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["403"], { status: 403 })),
     "422": http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["422"], { status: 422 })),
+  },
+  "createPlatformApproval": {
+    "403": http.post("*/api/v1/platform/approvals", () => HttpResponse.json(responseExamples["createPlatformApproval"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/platform/approvals", () => HttpResponse.json(responseExamples["createPlatformApproval"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/platform/approvals", () => HttpResponse.json(responseExamples["createPlatformApproval"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/platform/approvals", () => HttpResponse.json(responseExamples["createPlatformApproval"]["422"], { status: 422 })),
   },
   "createRole": {
     "401": http.post("*/api/v1/tenant/roles", () => HttpResponse.json(responseExamples["createRole"]["401"], { status: 401 })),
@@ -4086,10 +6886,32 @@ export const errorHandlers = {
     "404": http.post("*/api/v1/tenant/roles/assignments", () => HttpResponse.json(responseExamples["createRoleAssignment"]["404"], { status: 404 })),
     "422": http.post("*/api/v1/tenant/roles/assignments", () => HttpResponse.json(responseExamples["createRoleAssignment"]["422"], { status: 422 })),
   },
+  "createSodRule": {
+    "401": http.post("*/api/v1/tenant/grants/sod-rules", () => HttpResponse.json(responseExamples["createSodRule"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/grants/sod-rules", () => HttpResponse.json(responseExamples["createSodRule"]["403"], { status: 403 })),
+    "409": http.post("*/api/v1/tenant/grants/sod-rules", () => HttpResponse.json(responseExamples["createSodRule"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/tenant/grants/sod-rules", () => HttpResponse.json(responseExamples["createSodRule"]["422"], { status: 422 })),
+  },
+  "createSupportAccessGrant": {
+    "403": http.post("*/api/v1/tenant/support-access", () => HttpResponse.json(responseExamples["createSupportAccessGrant"]["403"], { status: 403 })),
+    "422": http.post("*/api/v1/tenant/support-access", () => HttpResponse.json(responseExamples["createSupportAccessGrant"]["422"], { status: 422 })),
+  },
   "createTenant": {
     "401": http.post("*/api/v1/platform/tenants", () => HttpResponse.json(responseExamples["createTenant"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/platform/tenants", () => HttpResponse.json(responseExamples["createTenant"]["403"], { status: 403 })),
     "422": http.post("*/api/v1/platform/tenants", () => HttpResponse.json(responseExamples["createTenant"]["422"], { status: 422 })),
+  },
+  "createTenantApproval": {
+    "403": http.post("*/api/v1/tenant/approvals", () => HttpResponse.json(responseExamples["createTenantApproval"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/approvals", () => HttpResponse.json(responseExamples["createTenantApproval"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/approvals", () => HttpResponse.json(responseExamples["createTenantApproval"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/tenant/approvals", () => HttpResponse.json(responseExamples["createTenantApproval"]["422"], { status: 422 })),
+  },
+  "deleteDenyRule": {
+    "401": http.delete("*/api/v1/tenant/grants/deny-rules/:rule_id", () => HttpResponse.json(responseExamples["deleteDenyRule"]["401"], { status: 401 })),
+    "403": http.delete("*/api/v1/tenant/grants/deny-rules/:rule_id", () => HttpResponse.json(responseExamples["deleteDenyRule"]["403"], { status: 403 })),
+    "404": http.delete("*/api/v1/tenant/grants/deny-rules/:rule_id", () => HttpResponse.json(responseExamples["deleteDenyRule"]["404"], { status: 404 })),
+    "409": http.delete("*/api/v1/tenant/grants/deny-rules/:rule_id", () => HttpResponse.json(responseExamples["deleteDenyRule"]["409"], { status: 409 })),
   },
   "deleteDepartment": {
     "401": http.delete("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["deleteDepartment"]["401"], { status: 401 })),
@@ -4109,6 +6931,16 @@ export const errorHandlers = {
     "409": http.delete("*/api/v1/tenant/dictionaries/types/:type_id", () => HttpResponse.json(responseExamples["deleteDictionaryType"]["409"], { status: 409 })),
     "422": http.delete("*/api/v1/tenant/dictionaries/types/:type_id", () => HttpResponse.json(responseExamples["deleteDictionaryType"]["422"], { status: 422 })),
   },
+  "deleteDirectGrant": {
+    "401": http.delete("*/api/v1/tenant/grants/direct/:grant_id", () => HttpResponse.json(responseExamples["deleteDirectGrant"]["401"], { status: 401 })),
+    "403": http.delete("*/api/v1/tenant/grants/direct/:grant_id", () => HttpResponse.json(responseExamples["deleteDirectGrant"]["403"], { status: 403 })),
+    "404": http.delete("*/api/v1/tenant/grants/direct/:grant_id", () => HttpResponse.json(responseExamples["deleteDirectGrant"]["404"], { status: 404 })),
+  },
+  "deletePermissionTemplate": {
+    "401": http.delete("*/api/v1/tenant/grants/templates/:template_id", () => HttpResponse.json(responseExamples["deletePermissionTemplate"]["401"], { status: 401 })),
+    "403": http.delete("*/api/v1/tenant/grants/templates/:template_id", () => HttpResponse.json(responseExamples["deletePermissionTemplate"]["403"], { status: 403 })),
+    "404": http.delete("*/api/v1/tenant/grants/templates/:template_id", () => HttpResponse.json(responseExamples["deletePermissionTemplate"]["404"], { status: 404 })),
+  },
   "deleteRole": {
     "401": http.delete("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["deleteRole"]["401"], { status: 401 })),
     "403": http.delete("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["deleteRole"]["403"], { status: 403 })),
@@ -4121,6 +6953,11 @@ export const errorHandlers = {
     "403": http.delete("*/api/v1/tenant/roles/assignments/:assignment_id", () => HttpResponse.json(responseExamples["deleteRoleAssignment"]["403"], { status: 403 })),
     "404": http.delete("*/api/v1/tenant/roles/assignments/:assignment_id", () => HttpResponse.json(responseExamples["deleteRoleAssignment"]["404"], { status: 404 })),
     "409": http.delete("*/api/v1/tenant/roles/assignments/:assignment_id", () => HttpResponse.json(responseExamples["deleteRoleAssignment"]["409"], { status: 409 })),
+  },
+  "deleteSodRule": {
+    "401": http.delete("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["deleteSodRule"]["401"], { status: 401 })),
+    "403": http.delete("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["deleteSodRule"]["403"], { status: 403 })),
+    "404": http.delete("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["deleteSodRule"]["404"], { status: 404 })),
   },
   "disableEmployee": {
     "401": http.post("*/api/v1/tenant/users/employees/:employee_id/disable", () => HttpResponse.json(responseExamples["disableEmployee"]["401"], { status: 401 })),
@@ -4155,6 +6992,16 @@ export const errorHandlers = {
   "enterPlatform": {
     "401": http.post("*/api/v1/session/platform", () => HttpResponse.json(responseExamples["enterPlatform"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/session/platform", () => HttpResponse.json(responseExamples["enterPlatform"]["403"], { status: 403 })),
+  },
+  "enterSupportSession": {
+    "401": http.post("*/api/v1/session/support", () => HttpResponse.json(responseExamples["enterSupportSession"]["401"], { status: 401 })),
+    "403": {
+      "password_change_required": http.post("*/api/v1/session/support", () => HttpResponse.json(namedResponseExamples["enterSupportSession"]["403"]["password_change_required"], { status: 403 })),
+      "permission_denied": http.post("*/api/v1/session/support", () => HttpResponse.json(namedResponseExamples["enterSupportSession"]["403"]["permission_denied"], { status: 403 })),
+      "support_access_ended": http.post("*/api/v1/session/support", () => HttpResponse.json(namedResponseExamples["enterSupportSession"]["403"]["support_access_ended"], { status: 403 })),
+    },
+    "404": http.post("*/api/v1/session/support", () => HttpResponse.json(responseExamples["enterSupportSession"]["404"], { status: 404 })),
+    "503": http.post("*/api/v1/session/support", () => HttpResponse.json(responseExamples["enterSupportSession"]["503"], { status: 503 })),
   },
   "enterTenant": {
     "401": http.post("*/api/v1/session/tenant", () => HttpResponse.json(responseExamples["enterTenant"]["401"], { status: 401 })),
@@ -4196,6 +7043,11 @@ export const errorHandlers = {
     "403": http.get("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["getEmployee"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["getEmployee"]["404"], { status: 404 })),
   },
+  "getEmployeeEffectivePermissions": {
+    "401": http.get("*/api/v1/tenant/employees/:employee_id/effective-permissions", () => HttpResponse.json(responseExamples["getEmployeeEffectivePermissions"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/employees/:employee_id/effective-permissions", () => HttpResponse.json(responseExamples["getEmployeeEffectivePermissions"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/employees/:employee_id/effective-permissions", () => HttpResponse.json(responseExamples["getEmployeeEffectivePermissions"]["404"], { status: 404 })),
+  },
   "getEmployeeExport": {
     "401": http.get("*/api/v1/tenant/users/exports/:export_id", () => HttpResponse.json(responseExamples["getEmployeeExport"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/users/exports/:export_id", () => HttpResponse.json(responseExamples["getEmployeeExport"]["403"], { status: 403 })),
@@ -4209,10 +7061,18 @@ export const errorHandlers = {
     "401": http.get("*/api/v1/me/tasks/:task_id", () => HttpResponse.json(responseExamples["getMyTask"]["401"], { status: 401 })),
     "404": http.get("*/api/v1/me/tasks/:task_id", () => HttpResponse.json(responseExamples["getMyTask"]["404"], { status: 404 })),
   },
+  "getPermissionTemplate": {
+    "401": http.get("*/api/v1/tenant/grants/templates/:template_id", () => HttpResponse.json(responseExamples["getPermissionTemplate"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/grants/templates/:template_id", () => HttpResponse.json(responseExamples["getPermissionTemplate"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/grants/templates/:template_id", () => HttpResponse.json(responseExamples["getPermissionTemplate"]["404"], { status: 404 })),
+  },
   "getPlan": {
     "401": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["404"], { status: 404 })),
+  },
+  "getPlatformApproval": {
+    "404": http.get("*/api/v1/platform/approvals/:approval_id", () => HttpResponse.json(responseExamples["getPlatformApproval"]["404"], { status: 404 })),
   },
   "getRole": {
     "401": http.get("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["getRole"]["401"], { status: 401 })),
@@ -4224,6 +7084,9 @@ export const errorHandlers = {
     "403": http.get("*/api/v1/platform/tenants/:tenant_id", () => HttpResponse.json(responseExamples["getTenant"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/platform/tenants/:tenant_id", () => HttpResponse.json(responseExamples["getTenant"]["404"], { status: 404 })),
   },
+  "getTenantApproval": {
+    "404": http.get("*/api/v1/tenant/approvals/:approval_id", () => HttpResponse.json(responseExamples["getTenantApproval"]["404"], { status: 404 })),
+  },
   "getTenantProvisioning": {
     "401": http.get("*/api/v1/platform/tenants/:tenant_id/provisioning", () => HttpResponse.json(responseExamples["getTenantProvisioning"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/platform/tenants/:tenant_id/provisioning", () => HttpResponse.json(responseExamples["getTenantProvisioning"]["403"], { status: 403 })),
@@ -4233,12 +7096,29 @@ export const errorHandlers = {
     "401": http.get("*/api/v1/tenant/files/usage", () => HttpResponse.json(responseExamples["getTenantStorageUsage"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/files/usage", () => HttpResponse.json(responseExamples["getTenantStorageUsage"]["403"], { status: 403 })),
   },
+  "getUserGroup": {
+    "404": http.get("*/api/v1/tenant/groups/:group_id", () => HttpResponse.json(responseExamples["getUserGroup"]["404"], { status: 404 })),
+  },
+  "listDelegatablePermissions": {
+    "401": http.get("*/api/v1/tenant/me/delegations/delegatable", () => HttpResponse.json(responseExamples["listDelegatablePermissions"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/me/delegations/delegatable", () => HttpResponse.json(responseExamples["listDelegatablePermissions"]["403"], { status: 403 })),
+  },
+  "listDelegations": {
+    "401": http.get("*/api/v1/tenant/grants/delegations", () => HttpResponse.json(responseExamples["listDelegations"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/grants/delegations", () => HttpResponse.json(responseExamples["listDelegations"]["403"], { status: 403 })),
+    "422": http.get("*/api/v1/tenant/grants/delegations", () => HttpResponse.json(responseExamples["listDelegations"]["422"], { status: 422 })),
+  },
   "listDictionaryTypes": {
     "403": http.get("*/api/v1/tenant/dictionaries/types", () => HttpResponse.json(responseExamples["listDictionaryTypes"]["403"], { status: 403 })),
   },
   "listEmployeeFilterOptions": {
     "401": http.get("*/api/v1/tenant/users/filter-options", () => HttpResponse.json(responseExamples["listEmployeeFilterOptions"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/users/filter-options", () => HttpResponse.json(responseExamples["listEmployeeFilterOptions"]["403"], { status: 403 })),
+  },
+  "listEmployeeGrantRules": {
+    "401": http.get("*/api/v1/tenant/employees/:employee_id/grant-rules", () => HttpResponse.json(responseExamples["listEmployeeGrantRules"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/employees/:employee_id/grant-rules", () => HttpResponse.json(responseExamples["listEmployeeGrantRules"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/employees/:employee_id/grant-rules", () => HttpResponse.json(responseExamples["listEmployeeGrantRules"]["404"], { status: 404 })),
   },
   "listEmployees": {
     "401": http.get("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["listEmployees"]["401"], { status: 401 })),
@@ -4249,9 +7129,17 @@ export const errorHandlers = {
     "401": http.get("*/api/v1/tenant/roles/field-catalog", () => HttpResponse.json(responseExamples["listFieldCatalog"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/roles/field-catalog", () => HttpResponse.json(responseExamples["listFieldCatalog"]["403"], { status: 403 })),
   },
+  "listMyDelegations": {
+    "401": http.get("*/api/v1/tenant/me/delegations", () => HttpResponse.json(responseExamples["listMyDelegations"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/me/delegations", () => HttpResponse.json(responseExamples["listMyDelegations"]["403"], { status: 403 })),
+    "422": http.get("*/api/v1/tenant/me/delegations", () => HttpResponse.json(responseExamples["listMyDelegations"]["422"], { status: 422 })),
+  },
   "listMySessions": {
     "401": http.get("*/api/v1/profile/sessions", () => HttpResponse.json(responseExamples["listMySessions"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/profile/sessions", () => HttpResponse.json(responseExamples["listMySessions"]["403"], { status: 403 })),
+  },
+  "listMySupportAccessGrants": {
+    "403": http.get("*/api/v1/platform/support-access", () => HttpResponse.json(responseExamples["listMySupportAccessGrants"]["403"], { status: 403 })),
   },
   "listMyTasks": {
     "401": http.get("*/api/v1/me/tasks", () => HttpResponse.json(responseExamples["listMyTasks"]["401"], { status: 401 })),
@@ -4264,6 +7152,16 @@ export const errorHandlers = {
     "401": http.get("*/api/v1/tenant/roles/permission-catalog", () => HttpResponse.json(responseExamples["listPermissionCatalog"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/roles/permission-catalog", () => HttpResponse.json(responseExamples["listPermissionCatalog"]["403"], { status: 403 })),
   },
+  "listPermissionHolders": {
+    "401": http.get("*/api/v1/tenant/grants/holders", () => HttpResponse.json(responseExamples["listPermissionHolders"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/grants/holders", () => HttpResponse.json(responseExamples["listPermissionHolders"]["403"], { status: 403 })),
+    "422": http.get("*/api/v1/tenant/grants/holders", () => HttpResponse.json(responseExamples["listPermissionHolders"]["422"], { status: 422 })),
+  },
+  "listPermissionTemplates": {
+    "401": http.get("*/api/v1/tenant/grants/templates", () => HttpResponse.json(responseExamples["listPermissionTemplates"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/grants/templates", () => HttpResponse.json(responseExamples["listPermissionTemplates"]["403"], { status: 403 })),
+    "422": http.get("*/api/v1/tenant/grants/templates", () => HttpResponse.json(responseExamples["listPermissionTemplates"]["422"], { status: 422 })),
+  },
   "listPlanPermissionOptions": {
     "401": http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["403"], { status: 403 })),
@@ -4271,6 +7169,11 @@ export const errorHandlers = {
   "listPlans": {
     "401": http.get("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["listPlans"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["listPlans"]["403"], { status: 403 })),
+  },
+  "listPlatformAccounts": {
+    "401": http.get("*/api/v1/platform/accounts", () => HttpResponse.json(responseExamples["listPlatformAccounts"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/platform/accounts", () => HttpResponse.json(responseExamples["listPlatformAccounts"]["403"], { status: 403 })),
+    "422": http.get("*/api/v1/platform/accounts", () => HttpResponse.json(responseExamples["listPlatformAccounts"]["422"], { status: 422 })),
   },
   "listPlatformAdmins": {
     "401": http.get("*/api/v1/platform/admins", () => HttpResponse.json(responseExamples["listPlatformAdmins"]["401"], { status: 401 })),
@@ -4293,6 +7196,16 @@ export const errorHandlers = {
     "401": http.get("*/api/v1/tenant/roles", () => HttpResponse.json(responseExamples["listRoles"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/roles", () => HttpResponse.json(responseExamples["listRoles"]["403"], { status: 403 })),
     "422": http.get("*/api/v1/tenant/roles", () => HttpResponse.json(responseExamples["listRoles"]["422"], { status: 422 })),
+  },
+  "listSodRules": {
+    "401": http.get("*/api/v1/tenant/grants/sod-rules", () => HttpResponse.json(responseExamples["listSodRules"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/grants/sod-rules", () => HttpResponse.json(responseExamples["listSodRules"]["403"], { status: 403 })),
+    "422": http.get("*/api/v1/tenant/grants/sod-rules", () => HttpResponse.json(responseExamples["listSodRules"]["422"], { status: 422 })),
+  },
+  "listTemporaryGrants": {
+    "401": http.get("*/api/v1/tenant/grants/temporary", () => HttpResponse.json(responseExamples["listTemporaryGrants"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/grants/temporary", () => HttpResponse.json(responseExamples["listTemporaryGrants"]["403"], { status: 403 })),
+    "422": http.get("*/api/v1/tenant/grants/temporary", () => HttpResponse.json(responseExamples["listTemporaryGrants"]["422"], { status: 422 })),
   },
   "listTenantAdminCandidates": {
     "401": http.get("*/api/v1/platform/tenants/admin-candidates", () => HttpResponse.json(responseExamples["listTenantAdminCandidates"]["401"], { status: 401 })),
@@ -4323,6 +7236,7 @@ export const errorHandlers = {
   },
   "login": {
     "401": http.post("*/api/v1/session/login", () => HttpResponse.json(responseExamples["login"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/session/login", () => HttpResponse.json(responseExamples["login"]["403"], { status: 403 })),
     "422": http.post("*/api/v1/session/login", () => HttpResponse.json(responseExamples["login"]["422"], { status: 422 })),
     "429": http.post("*/api/v1/session/login", () => HttpResponse.json(responseExamples["login"]["429"], { status: 429 })),
   },
@@ -4354,6 +7268,16 @@ export const errorHandlers = {
       "auth_session_revoked": http.post("*/api/v1/session/refresh", () => HttpResponse.json(namedResponseExamples["refreshSession"]["401"]["auth_session_revoked"], { status: 401 })),
     },
   },
+  "rejectPlatformApproval": {
+    "403": http.post("*/api/v1/platform/approvals/:approval_id/reject", () => HttpResponse.json(responseExamples["rejectPlatformApproval"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/platform/approvals/:approval_id/reject", () => HttpResponse.json(responseExamples["rejectPlatformApproval"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/platform/approvals/:approval_id/reject", () => HttpResponse.json(responseExamples["rejectPlatformApproval"]["409"], { status: 409 })),
+  },
+  "rejectTenantApproval": {
+    "403": http.post("*/api/v1/tenant/approvals/:approval_id/reject", () => HttpResponse.json(responseExamples["rejectTenantApproval"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/approvals/:approval_id/reject", () => HttpResponse.json(responseExamples["rejectTenantApproval"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/approvals/:approval_id/reject", () => HttpResponse.json(responseExamples["rejectTenantApproval"]["409"], { status: 409 })),
+  },
   "reorderDictionaryItems": {
     "403": http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["403"], { status: 403 })),
     "404": http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["404"], { status: 404 })),
@@ -4377,6 +7301,20 @@ export const errorHandlers = {
     "404": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["409"], { status: 409 })),
   },
+  "revokeDelegation": {
+    "401": http.post("*/api/v1/tenant/grants/delegations/:delegation_id/revoke", () => HttpResponse.json(responseExamples["revokeDelegation"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/grants/delegations/:delegation_id/revoke", () => HttpResponse.json(responseExamples["revokeDelegation"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/grants/delegations/:delegation_id/revoke", () => HttpResponse.json(responseExamples["revokeDelegation"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/grants/delegations/:delegation_id/revoke", () => HttpResponse.json(responseExamples["revokeDelegation"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/tenant/grants/delegations/:delegation_id/revoke", () => HttpResponse.json(responseExamples["revokeDelegation"]["422"], { status: 422 })),
+  },
+  "revokeMyDelegation": {
+    "401": http.post("*/api/v1/tenant/me/delegations/:delegation_id/revoke", () => HttpResponse.json(responseExamples["revokeMyDelegation"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/me/delegations/:delegation_id/revoke", () => HttpResponse.json(responseExamples["revokeMyDelegation"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/me/delegations/:delegation_id/revoke", () => HttpResponse.json(responseExamples["revokeMyDelegation"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/me/delegations/:delegation_id/revoke", () => HttpResponse.json(responseExamples["revokeMyDelegation"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/tenant/me/delegations/:delegation_id/revoke", () => HttpResponse.json(responseExamples["revokeMyDelegation"]["422"], { status: 422 })),
+  },
   "revokeMyOtherSessions": {
     "401": http.post("*/api/v1/profile/sessions/revoke-others", () => HttpResponse.json(responseExamples["revokeMyOtherSessions"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/profile/sessions/revoke-others", () => HttpResponse.json(responseExamples["revokeMyOtherSessions"]["403"], { status: 403 })),
@@ -4387,12 +7325,27 @@ export const errorHandlers = {
     "404": http.post("*/api/v1/profile/sessions/:session_id/revoke", () => HttpResponse.json(responseExamples["revokeMySession"]["404"], { status: 404 })),
     "422": http.post("*/api/v1/profile/sessions/:session_id/revoke", () => HttpResponse.json(responseExamples["revokeMySession"]["422"], { status: 422 })),
   },
+  "revokeSupportAccessGrant": {
+    "404": http.post("*/api/v1/tenant/support-access/:grant_id/revoke", () => HttpResponse.json(responseExamples["revokeSupportAccessGrant"]["404"], { status: 404 })),
+    "422": http.post("*/api/v1/tenant/support-access/:grant_id/revoke", () => HttpResponse.json(responseExamples["revokeSupportAccessGrant"]["422"], { status: 422 })),
+  },
+  "revokeTemporaryGrant": {
+    "401": http.post("*/api/v1/tenant/grants/temporary/:source_type/:source_id/revoke", () => HttpResponse.json(responseExamples["revokeTemporaryGrant"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/grants/temporary/:source_type/:source_id/revoke", () => HttpResponse.json(responseExamples["revokeTemporaryGrant"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/grants/temporary/:source_type/:source_id/revoke", () => HttpResponse.json(responseExamples["revokeTemporaryGrant"]["404"], { status: 404 })),
+  },
   "transferEmployee": {
     "401": http.post("*/api/v1/tenant/users/employees/:employee_id/transfer", () => HttpResponse.json(responseExamples["transferEmployee"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/tenant/users/employees/:employee_id/transfer", () => HttpResponse.json(responseExamples["transferEmployee"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/tenant/users/employees/:employee_id/transfer", () => HttpResponse.json(responseExamples["transferEmployee"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/tenant/users/employees/:employee_id/transfer", () => HttpResponse.json(responseExamples["transferEmployee"]["409"], { status: 409 })),
     "422": http.post("*/api/v1/tenant/users/employees/:employee_id/transfer", () => HttpResponse.json(responseExamples["transferEmployee"]["422"], { status: 422 })),
+  },
+  "unbanPlatformAccount": {
+    "401": http.post("*/api/v1/platform/accounts/:account_id/unban", () => HttpResponse.json(responseExamples["unbanPlatformAccount"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/platform/accounts/:account_id/unban", () => HttpResponse.json(responseExamples["unbanPlatformAccount"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/platform/accounts/:account_id/unban", () => HttpResponse.json(responseExamples["unbanPlatformAccount"]["404"], { status: 404 })),
+    "422": http.post("*/api/v1/platform/accounts/:account_id/unban", () => HttpResponse.json(responseExamples["unbanPlatformAccount"]["422"], { status: 422 })),
   },
   "updateDepartment": {
     "401": http.put("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["updateDepartment"]["401"], { status: 401 })),
@@ -4431,6 +7384,13 @@ export const errorHandlers = {
     "403": http.put("*/api/v1/profile/me", () => HttpResponse.json(responseExamples["updateMyProfile"]["403"], { status: 403 })),
     "422": http.put("*/api/v1/profile/me", () => HttpResponse.json(responseExamples["updateMyProfile"]["422"], { status: 422 })),
   },
+  "updatePermissionTemplate": {
+    "401": http.put("*/api/v1/tenant/grants/templates/:template_id", () => HttpResponse.json(responseExamples["updatePermissionTemplate"]["401"], { status: 401 })),
+    "403": http.put("*/api/v1/tenant/grants/templates/:template_id", () => HttpResponse.json(responseExamples["updatePermissionTemplate"]["403"], { status: 403 })),
+    "404": http.put("*/api/v1/tenant/grants/templates/:template_id", () => HttpResponse.json(responseExamples["updatePermissionTemplate"]["404"], { status: 404 })),
+    "409": http.put("*/api/v1/tenant/grants/templates/:template_id", () => HttpResponse.json(responseExamples["updatePermissionTemplate"]["409"], { status: 409 })),
+    "422": http.put("*/api/v1/tenant/grants/templates/:template_id", () => HttpResponse.json(responseExamples["updatePermissionTemplate"]["422"], { status: 422 })),
+  },
   "updatePlan": {
     "401": http.put("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["updatePlan"]["401"], { status: 401 })),
     "403": http.put("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["updatePlan"]["403"], { status: 403 })),
@@ -4461,6 +7421,13 @@ export const errorHandlers = {
     "409": http.put("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["updateRole"]["409"], { status: 409 })),
     "422": http.put("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["updateRole"]["422"], { status: 422 })),
   },
+  "updateSodRule": {
+    "401": http.put("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["updateSodRule"]["401"], { status: 401 })),
+    "403": http.put("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["updateSodRule"]["403"], { status: 403 })),
+    "404": http.put("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["updateSodRule"]["404"], { status: 404 })),
+    "409": http.put("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["updateSodRule"]["409"], { status: 409 })),
+    "422": http.put("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["updateSodRule"]["422"], { status: 422 })),
+  },
   "updateTenantExpiry": {
     "401": http.put("*/api/v1/platform/tenants/:tenant_id/expiry", () => HttpResponse.json(responseExamples["updateTenantExpiry"]["401"], { status: 401 })),
     "403": http.put("*/api/v1/platform/tenants/:tenant_id/expiry", () => HttpResponse.json(responseExamples["updateTenantExpiry"]["403"], { status: 403 })),
@@ -4477,24 +7444,40 @@ export const errorHandlers = {
     "409": http.put("*/api/v1/tenant/settings", () => HttpResponse.json(responseExamples["updateTenantSettings"]["409"], { status: 409 })),
     "422": http.put("*/api/v1/tenant/settings", () => HttpResponse.json(responseExamples["updateTenantSettings"]["422"], { status: 422 })),
   },
+  "updateUserGroup": {
+    "404": http.put("*/api/v1/tenant/groups/:group_id", () => HttpResponse.json(responseExamples["updateUserGroup"]["404"], { status: 404 })),
+    "409": http.put("*/api/v1/tenant/groups/:group_id", () => HttpResponse.json(responseExamples["updateUserGroup"]["409"], { status: 409 })),
+  },
 } as const
 
 export const handlers = [
+  http.get("*/api/v1/tenant/me/delegations/delegatable", () => HttpResponse.json(responseExamples["listDelegatablePermissions"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees/:employee_id/transfer/preview", () => HttpResponse.json(responseExamples["previewEmployeeTransfer"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/items", () => HttpResponse.json(responseExamples["createDictionaryItem"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/status", () => HttpResponse.json(responseExamples["updateDictionaryTypeStatus"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/grants/delegations/:delegation_id/revoke", () => HttpResponse.json(responseExamples["revokeDelegation"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/grants/templates/:template_id/apply", () => HttpResponse.json(responseExamples["applyPermissionTemplate"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/me/delegations/:delegation_id/revoke", () => HttpResponse.json(responseExamples["revokeMyDelegation"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/org/departments/:department_id/move", () => HttpResponse.json(responseExamples["moveDepartment"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees/:employee_id/disable", () => HttpResponse.json(responseExamples["disableEmployee"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees/:employee_id/enable", () => HttpResponse.json(responseExamples["enableEmployee"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees/:employee_id/transfer", () => HttpResponse.json(responseExamples["transferEmployee"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/users/exports/:export_id/file", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadEmployeeExport"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),
   http.post("*/api/v1/tenant/users/exports/:export_id/retry", () => HttpResponse.json(responseExamples["retryEmployeeExport"]["202"], { status: 202 })),
+  http.post("*/api/v1/tenant/grants/temporary/:source_type/:source_id/revoke", () => new HttpResponse(null, { status: 204 })),
   http.delete("*/api/v1/tenant/dictionaries/items/:item_id", () => new HttpResponse(null, { status: 204 })),
   http.put("*/api/v1/tenant/dictionaries/items/:item_id", () => HttpResponse.json(responseExamples["updateDictionaryItem"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/dictionaries/types/:type_id", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/v1/tenant/dictionaries/types/:type_id", () => HttpResponse.json(responseExamples["getDictionaryType"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/dictionaries/types/:type_id", () => HttpResponse.json(responseExamples["updateDictionaryType"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/grants/deny-rules/:rule_id", () => new HttpResponse(null, { status: 204 })),
+  http.delete("*/api/v1/tenant/grants/direct/:grant_id", () => new HttpResponse(null, { status: 204 })),
+  http.delete("*/api/v1/tenant/grants/sod-rules/:rule_id", () => new HttpResponse(null, { status: 204 })),
+  http.put("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["updateSodRule"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/grants/templates/:template_id", () => new HttpResponse(null, { status: 204 })),
+  http.get("*/api/v1/tenant/grants/templates/:template_id", () => HttpResponse.json(responseExamples["getPermissionTemplate"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/grants/templates/:template_id", () => HttpResponse.json(responseExamples["updatePermissionTemplate"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/org/departments/:department_id", () => new HttpResponse(null, { status: 204 })),
   http.put("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["updateDepartment"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/roles/assignments/:assignment_id", () => new HttpResponse(null, { status: 204 })),
@@ -4509,20 +7492,39 @@ export const handlers = [
   http.get("*/api/v1/tenant/dictionaries/types", () => HttpResponse.json(responseExamples["listDictionaryTypes"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/dictionaries/types", () => HttpResponse.json(responseExamples["createDictionaryType"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/files/usage", () => HttpResponse.json(responseExamples["getTenantStorageUsage"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/grants/copy", () => HttpResponse.json(responseExamples["copyEmployeePermissions"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/grants/delegations", () => HttpResponse.json(responseExamples["listDelegations"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/grants/deny-rules", () => HttpResponse.json(responseExamples["createDenyRule"]["201"], { status: 201 })),
+  http.post("*/api/v1/tenant/grants/direct", () => HttpResponse.json(responseExamples["createDirectGrant"]["201"], { status: 201 })),
+  http.get("*/api/v1/tenant/grants/holders", () => HttpResponse.json(responseExamples["listPermissionHolders"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/grants/sod-rules", () => HttpResponse.json(responseExamples["listSodRules"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/grants/sod-rules", () => HttpResponse.json(responseExamples["createSodRule"]["201"], { status: 201 })),
+  http.get("*/api/v1/tenant/grants/templates", () => HttpResponse.json(responseExamples["listPermissionTemplates"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/grants/templates", () => HttpResponse.json(responseExamples["createPermissionTemplate"]["201"], { status: 201 })),
+  http.get("*/api/v1/tenant/grants/temporary", () => HttpResponse.json(responseExamples["listTemporaryGrants"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/me/delegations", () => HttpResponse.json(responseExamples["listMyDelegations"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/me/delegations", () => HttpResponse.json(responseExamples["createMyDelegation"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["getDepartmentTree"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["createDepartment"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/roles/assignments", () => HttpResponse.json(responseExamples["createRoleAssignment"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/roles/field-catalog", () => HttpResponse.json(responseExamples["listFieldCatalog"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/roles/permission-catalog", () => HttpResponse.json(responseExamples["listPermissionCatalog"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/support-access/candidates", () => HttpResponse.json(responseExamples["listSupportAccessCandidates"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["listEmployees"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["createEmployee"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/users/exports", () => HttpResponse.json(responseExamples["createEmployeeExport"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/users/filter-options", () => HttpResponse.json(responseExamples["listEmployeeFilterOptions"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/abandon", () => new HttpResponse(null, { status: 204 })),
   http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["202"], { status: 202 })),
+  http.delete("*/api/v1/tenant/groups/:group_id/members/:employee_id", () => new HttpResponse(null, { status: 204 })),
+  http.delete("*/api/v1/tenant/groups/:group_id/role-assignments/:assignment_id", () => new HttpResponse(null, { status: 204 })),
+  http.post("*/api/v1/platform/accounts/:account_id/unban", () => HttpResponse.json(responseExamples["unbanPlatformAccount"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/admins/:account_id/force-logout", () => new HttpResponse(null, { status: 204 })),
   http.post("*/api/v1/platform/admins/:account_id/reset-password", () => HttpResponse.json(responseExamples["resetPlatformAdminPassword"]["200"], { status: 200 })),
   http.put("*/api/v1/platform/admins/:account_id/status", () => HttpResponse.json(responseExamples["updatePlatformAdminStatus"]["200"], { status: 200 })),
+  http.post("*/api/v1/platform/approvals/:approval_id/approve", () => HttpResponse.json(responseExamples["approvePlatformApproval"]["200"], { status: 200 })),
+  http.post("*/api/v1/platform/approvals/:approval_id/cancel", () => HttpResponse.json(responseExamples["cancelPlatformApproval"]["200"], { status: 200 })),
+  http.post("*/api/v1/platform/approvals/:approval_id/reject", () => HttpResponse.json(responseExamples["rejectPlatformApproval"]["200"], { status: 200 })),
   http.put("*/api/v1/platform/plans/:plan_id/status", () => HttpResponse.json(responseExamples["updatePlanStatus"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/tenants/:tenant_id/disable", () => HttpResponse.json(responseExamples["disableTenant"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/tenants/:tenant_id/enable", () => HttpResponse.json(responseExamples["enableTenant"]["200"], { status: 200 })),
@@ -4530,22 +7532,39 @@ export const handlers = [
   http.put("*/api/v1/platform/tenants/:tenant_id/plan", () => HttpResponse.json(responseExamples["updateTenantPlan"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants/:tenant_id/provisioning", () => HttpResponse.json(responseExamples["getTenantProvisioning"]["200"], { status: 200 })),
   http.post("*/api/v1/profile/sessions/:session_id/revoke", () => new HttpResponse(null, { status: 204 })),
+  http.post("*/api/v1/tenant/approvals/:approval_id/approve", () => HttpResponse.json(responseExamples["approveTenantApproval"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/approvals/:approval_id/cancel", () => HttpResponse.json(responseExamples["cancelTenantApproval"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/approvals/:approval_id/reject", () => HttpResponse.json(responseExamples["rejectTenantApproval"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/employees/:employee_id/effective-permissions", () => HttpResponse.json(responseExamples["getEmployeeEffectivePermissions"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/employees/:employee_id/grant-rules", () => HttpResponse.json(responseExamples["listEmployeeGrantRules"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/groups/:group_id/members", () => HttpResponse.json(responseExamples["addUserGroupMembers"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/groups/:group_id/role-assignments", () => HttpResponse.json(responseExamples["createGroupRoleAssignment"]["201"], { status: 201 })),
+  http.post("*/api/v1/tenant/support-access/:grant_id/revoke", () => HttpResponse.json(responseExamples["revokeSupportAccessGrant"]["200"], { status: 200 })),
   http.get("*/api/v1/me/tasks/:task_id", () => HttpResponse.json(responseExamples["getMyTask"]["200"], { status: 200 })),
+  http.get("*/api/v1/platform/approvals/:approval_id", () => HttpResponse.json(responseExamples["getPlatformApproval"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["200"], { status: 200 })),
   http.put("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["updatePlan"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants/:tenant_id", () => HttpResponse.json(responseExamples["getTenant"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/approvals/:approval_id", () => HttpResponse.json(responseExamples["getTenantApproval"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/groups/:group_id", () => new HttpResponse(null, { status: 204 })),
+  http.get("*/api/v1/tenant/groups/:group_id", () => HttpResponse.json(responseExamples["getUserGroup"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/groups/:group_id", () => HttpResponse.json(responseExamples["updateUserGroup"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/roles/:role_id", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["getRole"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["updateRole"]["200"], { status: 200 })),
   http.get("*/api/v1/events/stream", () => new HttpResponse(responseExamples["openEventStream"]["200"], { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })),
   http.get("*/api/v1/me/tasks", () => HttpResponse.json(responseExamples["listMyTasks"]["200"], { status: 200 })),
+  http.get("*/api/v1/platform/accounts", () => HttpResponse.json(responseExamples["listPlatformAccounts"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/admins", () => HttpResponse.json(responseExamples["listPlatformAdmins"]["200"], { status: 200 })),
+  http.get("*/api/v1/platform/approvals", () => HttpResponse.json(responseExamples["listPlatformApprovals"]["200"], { status: 200 })),
+  http.post("*/api/v1/platform/approvals", () => HttpResponse.json(responseExamples["createPlatformApproval"]["201"], { status: 201 })),
   http.get("*/api/v1/platform/audit-actions", () => HttpResponse.json(responseExamples["listPlatformAuditActions"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/audit-logs", () => HttpResponse.json(responseExamples["listPlatformAuditLogs"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["listPlans"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["201"], { status: 201 })),
   http.get("*/api/v1/platform/settings", () => HttpResponse.json(responseExamples["getPlatformSettings"]["200"], { status: 200 })),
   http.put("*/api/v1/platform/settings", () => HttpResponse.json(responseExamples["updatePlatformSettings"]["200"], { status: 200 })),
+  http.get("*/api/v1/platform/support-access", () => HttpResponse.json(responseExamples["listMySupportAccessGrants"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tasks", () => HttpResponse.json(responseExamples["listPlatformTasks"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants", () => HttpResponse.json(responseExamples["listTenants"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/tenants", () => HttpResponse.json(responseExamples["createTenant"]["202"], { status: 202 })),
@@ -4558,15 +7577,22 @@ export const handlers = [
   http.post("*/api/v1/session/password", () => HttpResponse.json(responseExamples["changePassword"]["200"], { status: 200 })),
   http.post("*/api/v1/session/platform", () => HttpResponse.json(responseExamples["enterPlatform"]["200"], { status: 200 })),
   http.post("*/api/v1/session/refresh", () => HttpResponse.json(responseExamples["refreshSession"]["200"], { status: 200 })),
+  http.post("*/api/v1/session/support", () => HttpResponse.json(responseExamples["enterSupportSession"]["200"], { status: 200 })),
   http.post("*/api/v1/session/tenant", () => HttpResponse.json(responseExamples["enterTenant"]["200"], { status: 200 })),
   http.get("*/api/v1/session/tenants", () => HttpResponse.json(responseExamples["listMyTenants"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/approvals", () => HttpResponse.json(responseExamples["listTenantApprovals"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/approvals", () => HttpResponse.json(responseExamples["createTenantApproval"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/audit-actions", () => HttpResponse.json(responseExamples["listTenantAuditActions"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/audit-events", () => HttpResponse.json(responseExamples["listTenantAuditEvents"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/files", () => HttpResponse.json(responseExamples["listTenantFiles"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/groups", () => HttpResponse.json(responseExamples["listUserGroups"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/groups", () => HttpResponse.json(responseExamples["createUserGroup"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/roles", () => HttpResponse.json(responseExamples["listRoles"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/roles", () => HttpResponse.json(responseExamples["createRole"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/settings", () => HttpResponse.json(responseExamples["getTenantSettings"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/settings", () => HttpResponse.json(responseExamples["updateTenantSettings"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/support-access", () => HttpResponse.json(responseExamples["listSupportAccessGrants"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/support-access", () => HttpResponse.json(responseExamples["createSupportAccessGrant"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/tasks", () => HttpResponse.json(responseExamples["listTenantTasks"]["200"], { status: 200 })),
   http.get("*/api/v1/health", () => HttpResponse.json(responseExamples["getHealth"]["200"], { status: 200 })),
 ]

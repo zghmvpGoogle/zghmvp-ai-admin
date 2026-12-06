@@ -27,6 +27,7 @@ from app.core.request_id import RequestIdMiddleware
 from app.core.secret_box import SecretBox
 from app.core.settings import AUTO_ENV_FILE, Settings, load_settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
+from app.modules.approvals.router import router as approvals_router
 from app.modules.audit.router import router as audit_router
 from app.modules.dictionaries.router import router as dictionaries_router
 from app.modules.files.router import router as files_router
@@ -41,6 +42,7 @@ from app.modules.profile.router import router as profile_router
 from app.modules.roles.router import router as roles_router
 from app.modules.session.router import router as session_router
 from app.modules.settings.router import router as settings_router
+from app.modules.support.router import router as support_router
 from app.modules.tasks.router import router as tasks_router
 from app.modules.tenants.router import router as tenants_router
 from app.modules.users.router import router as users_router
@@ -58,6 +60,8 @@ api_router.include_router(users_router)
 api_router.include_router(roles_router)
 api_router.include_router(groups_router)
 api_router.include_router(grants_router)
+api_router.include_router(approvals_router)
+api_router.include_router(support_router)
 api_router.include_router(settings_router)
 api_router.include_router(profile_router)
 api_router.include_router(dictionaries_router)

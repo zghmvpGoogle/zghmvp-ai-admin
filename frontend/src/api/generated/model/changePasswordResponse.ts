@@ -23,6 +23,8 @@ export interface ChangePasswordResponse {
   session_version: number;
   /** 当前租户编号（非租户工作会话为 null） */
   tenant_id?: string | null;
+  /** 当前排障授权编号（非排障会话为 null） */
+  support_grant_id?: string | null;
   /** 改密成功后的下一步：固定为 tenant_selection */
   next_step: 'tenant_selection';
 }

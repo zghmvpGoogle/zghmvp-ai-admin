@@ -125,3 +125,32 @@ def test_platform_admin_guard_allows_permissions_and_assignments_and_catches_com
     assert all(item.startswith("[R-PlatformAdmin] app.modules.session.service:") for item in violations)
     assert not any(item.startswith("[R-PlatformAdmin] app.auth.permissions:") for item in violations)
     assert not any(item.startswith("[R-PlatformAdmin] app.modules.platform.service:") for item in violations)
+
+
+def test_cli_subcommand_allowlist() -> None:
+    """鉴权红线架构测试：服务器运维命令仅允许契约签定的子命令清单（ADR 0012 / #110）。"""
+    import argparse
+
+    from app.cli import build_parser
+
+    parser = build_parser()
+    top_subparsers = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    assert set(top_subparsers.choices.keys()) == {
+        "create-platform-admin",
+        "reset-platform-admin-password",
+        "tenants",
+        "retention",
+        "platform",
+    }
+
+    platform_parser = top_subparsers.choices["platform"]
+    platform_subparsers = next(a for a in platform_parser._actions if isinstance(a, argparse._SubParsersAction))
+    assert set(platform_subparsers.choices.keys()) == {"approve-high-risk"}
+
+    tenants_parser = top_subparsers.choices["tenants"]
+    tenants_subparsers = next(a for a in tenants_parser._actions if isinstance(a, argparse._SubParsersAction))
+    assert set(tenants_subparsers.choices.keys()) == {"migrate"}
+
+    retention_parser = top_subparsers.choices["retention"]
+    retention_subparsers = next(a for a in retention_parser._actions if isinstance(a, argparse._SubParsersAction))
+    assert set(retention_subparsers.choices.keys()) == {"run"}

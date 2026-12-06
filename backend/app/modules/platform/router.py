@@ -8,6 +8,8 @@ from fastapi import APIRouter, Path, Query
 
 from app.auth.guard import ClockDep, CurrentSessionDep
 from app.auth.permissions import (
+    PLATFORM_ACCOUNT_BAN,
+    PLATFORM_ACCOUNT_READ,
     PLATFORM_ADMIN_FORCE_LOGOUT,
     PLATFORM_ADMIN_READ,
     PLATFORM_ADMIN_RESET_PASSWORD,
@@ -19,11 +21,16 @@ from app.core.errors import ErrorCode, ErrorResponse
 from app.core.openapi import contract_examples
 from app.modules.platform import service
 from app.modules.platform.schemas import (
+    ListPlatformAccountsQuery,
     ListPlatformAdminsQuery,
+    PlatformAccountListItem,
+    PlatformAccountListResponse,
+    PlatformAccountStatus,
     PlatformAdminListItem,
     PlatformAdminListResponse,
     PlatformAdminStatus,
     ResetPlatformAdminPasswordResponse,
+    UnbanPlatformAccountRequest,
     UpdatePlatformAdminStatusRequest,
 )
 
@@ -213,5 +220,77 @@ async def update_platform_admin_status(
         auth_session,
         target_account_id=account_id,
         target_status=payload.status,
+        clock=clock,
+    )
+
+
+_ACCOUNT_ITEM_EXAMPLE = PlatformAccountListItem(
+    account_id=_SAMPLE_ACCOUNT_ID,
+    username="admin",
+    display_name="平台管理员",
+    email="admin@example.com",
+    status=PlatformAccountStatus.ACTIVE,
+    is_platform_admin=True,
+    tenant_count=1,
+    banned_at=None,
+    pending_ban_approval_id=None,
+)
+_LIST_ACCOUNTS_SUCCESS_EXAMPLE = PlatformAccountListResponse(
+    items=[_ACCOUNT_ITEM_EXAMPLE],
+    total=1,
+    page=1,
+    page_size=20,
+)
+
+
+@router.get(
+    "/accounts",
+    operation_id="listPlatformAccounts",
+    summary="分页查询全局平台账号列表",
+    openapi_extra=route_policy(RouteCategory.PLATFORM, permission=PLATFORM_ACCOUNT_READ),
+    responses=contract_examples(
+        _LIST_ACCOUNTS_SUCCESS_EXAMPLE,
+        errors={
+            401: _AUTH_REQUIRED_EXAMPLE,
+            403: _TENANT_SELECTION_REQUIRED_EXAMPLE,
+            422: _VALIDATION_FAILED_EXAMPLE,
+        },
+    ),
+)
+async def list_platform_accounts(
+    query: Annotated[ListPlatformAccountsQuery, Query()],
+    db_session: PlatformSessionDep,
+    clock: ClockDep,
+) -> PlatformAccountListResponse:
+    return await service.list_platform_accounts(db_session, query, clock=clock)
+
+
+@router.post(
+    "/accounts/{account_id}/unban",
+    operation_id="unbanPlatformAccount",
+    summary="解封已封禁的平台账号",
+    openapi_extra=route_policy(RouteCategory.PLATFORM, permission=PLATFORM_ACCOUNT_BAN),
+    responses=contract_examples(
+        _ACCOUNT_ITEM_EXAMPLE,
+        errors={
+            401: _AUTH_REQUIRED_EXAMPLE,
+            403: _TENANT_SELECTION_REQUIRED_EXAMPLE,
+            404: _NOT_FOUND_EXAMPLE,
+            422: _VALIDATION_FAILED_EXAMPLE,
+        },
+    ),
+)
+async def unban_platform_account(
+    account_id: Annotated[UUID, Path(description="目标平台账号编号")],
+    payload: UnbanPlatformAccountRequest,
+    auth_session: CurrentSessionDep,
+    db_session: PlatformSessionDep,
+    clock: ClockDep,
+) -> PlatformAccountListItem:
+    return await service.unban_platform_account(
+        db_session,
+        auth_session,
+        target_account_id=account_id,
+        reason=payload.reason,
         clock=clock,
     )

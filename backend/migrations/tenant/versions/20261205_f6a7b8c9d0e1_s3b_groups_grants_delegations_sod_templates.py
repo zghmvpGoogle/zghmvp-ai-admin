@@ -18,7 +18,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    """Upgrade tenant schema: user groups, direct grants, role deny rules, delegations, SoD, templates, archive exports."""
+    """Upgrade tenant schema for S3B (groups, direct grants, role denies, delegations, SoD, templates, archive)."""
     # 1. 用户组三表
     op.create_table(
         "user_groups",

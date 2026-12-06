@@ -127,6 +127,16 @@ class TenantAuditAction(StrEnum):
     PERMISSION_TEMPLATE_APPLIED = "permission_template.applied"
     PERMISSIONS_COPIED = "permissions.copied"
     TEMPORARY_GRANT_REVOKED = "temporary_grant.revoked"
+    SUPPORT_ACCESS_GRANTED = "support_access.granted"
+    SUPPORT_ACCESS_REVOKED = "support_access.revoked"
+    SUPPORT_ACCESS_ENTERED = "support_access.entered"
+    HIGH_RISK_APPROVAL_CREATED = "high_risk_approval.created"
+    HIGH_RISK_APPROVAL_APPROVED = "high_risk_approval.approved"
+    HIGH_RISK_APPROVAL_REJECTED = "high_risk_approval.rejected"
+    HIGH_RISK_APPROVAL_CANCELLED = "high_risk_approval.cancelled"
+    HIGH_RISK_APPROVAL_EXECUTED = "high_risk_approval.executed"
+    HIGH_RISK_APPROVAL_FAILED = "high_risk_approval.failed"
+    HIGH_RISK_APPROVAL_APPROVE_DENIED = "high_risk_approval.approve_denied"
 
 
 # 租户审计代理人保留键：对全部租户审计动作放行，用于记录委托与平台排障原始身份（#107 / #108）
@@ -967,6 +977,120 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                 }
             ),
         ),
+        TenantAuditAction.SUPPORT_ACCESS_GRANTED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "platform_admin_account_id": str,
+                    "permission_codes": str,
+                    "department_ids": str,
+                    "max_field_level": str,
+                    "expires_at": str,
+                    "reason": str,
+                }
+            ),
+        ),
+        TenantAuditAction.SUPPORT_ACCESS_REVOKED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "platform_admin_account_id": str,
+                    "revoked_session_count": int,
+                    "reason": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.SUPPORT_ACCESS_ENTERED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "platform_admin_account_id": str,
+                    "grantor_employee_id": str,
+                    "expires_at": str,
+                }
+            ),
+        ),
+        TenantAuditAction.HIGH_RISK_APPROVAL_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "action": str,
+                    "mode": str,
+                    "target_summary": str,
+                    "reason": str,
+                    "expires_at": str,
+                }
+            ),
+        ),
+        TenantAuditAction.HIGH_RISK_APPROVAL_APPROVED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "action": str,
+                    "mode": str,
+                    "comment": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.HIGH_RISK_APPROVAL_REJECTED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "action": str,
+                    "mode": str,
+                    "comment": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.HIGH_RISK_APPROVAL_CANCELLED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "action": str,
+                    "mode": str,
+                }
+            ),
+        ),
+        TenantAuditAction.HIGH_RISK_APPROVAL_EXECUTED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "action": str,
+                    "mode": str,
+                    "result_summary": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.HIGH_RISK_APPROVAL_FAILED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "action": str,
+                    "mode": str,
+                    "failure_reason": str,
+                }
+            ),
+        ),
+        TenantAuditAction.HIGH_RISK_APPROVAL_APPROVE_DENIED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "action": str,
+                    "mode": str,
+                    "reason": str,
+                }
+            ),
+        ),
     }
 )
 
@@ -1126,11 +1250,14 @@ async def write_tenant_audit(
             raise ValueError("允许结果（allowed）不得填写 denied_reason")
         clean_denied_reason = None
 
-    merged_detail: dict[str, TenantAuditDetailScalar] = dict(detail) if detail is not None else {}
+    validated_detail = _validate_tenant_audit_detail(action, detail)
     if actor_type is TenantAuditActorType.ACCOUNT and resolved_proxy is not None:
-        for proxy_key, proxy_val in resolved_proxy.to_detail_fields().items():
-            merged_detail.setdefault(proxy_key, proxy_val)
-    validated_detail = _validate_tenant_audit_detail(action, merged_detail)
+        proxy_fields = resolved_proxy.to_detail_fields()
+        if proxy_fields:
+            merged_detail: dict[str, TenantAuditDetailScalar] = dict(validated_detail)
+            for proxy_key, proxy_val in proxy_fields.items():
+                merged_detail.setdefault(proxy_key, proxy_val)
+            validated_detail = _validate_tenant_audit_detail(action, merged_detail)
 
     if target_id is None:
         normalized_target_id: str | None = None

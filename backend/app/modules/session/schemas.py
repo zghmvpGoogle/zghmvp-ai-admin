@@ -1,5 +1,6 @@
 """会话领域接口入参与出参模型。"""
 
+from datetime import datetime
 from enum import StrEnum
 from typing import Literal
 from uuid import UUID
@@ -55,6 +56,7 @@ class SessionTokenResponse(BaseModel):
     session_type: SessionType = Field(description="当前会话类型：pending_tenant、platform 或 tenant")
     session_version: int = Field(ge=1, description="服务端会话版本号")
     tenant_id: UUID | None = Field(default=None, description="当前租户编号（非租户工作会话为 null）")
+    support_grant_id: UUID | None = Field(default=None, description="当前排障授权编号（非排障会话为 null）")
 
 
 class LoginResponse(SessionTokenResponse):
@@ -80,6 +82,10 @@ class ChangePasswordResponse(SessionTokenResponse):
 
 class EnterTenantRequest(BaseModel):
     tenant_id: UUID = Field(description="目标租户编号")
+
+
+class EnterSupportSessionRequest(BaseModel):
+    grant_id: UUID = Field(description="目标平台排障限时授权编号")
 
 
 class MyTenantEmployeeSummary(BaseModel):
@@ -142,6 +148,13 @@ class SessionMenuItem(BaseModel):
     path: str = Field(description="前端路由路径")
 
 
+class SessionSupportInfo(BaseModel):
+    grant_id: UUID = Field(description="当前生效的排障授权编号")
+    expires_at: datetime = Field(description="排障授权到期时间")
+    tenant_name: str = Field(description="排障目标租户名称")
+    grantor_display_name: str = Field(description="排障授权人姓名")
+
+
 class CurrentSessionResponse(BaseModel):
     session_type: SessionType = Field(description="当前会话类型：pending_tenant、platform 或 tenant")
     session_version: int = Field(ge=1, description="服务端会话版本号")
@@ -150,6 +163,10 @@ class CurrentSessionResponse(BaseModel):
     account: SessionAccountInfo = Field(description="当前登录账号基本信息")
     tenant: SessionTenantInfo | None = Field(default=None, description="当前租户信息（仅租户工作会话返回）")
     employee: SessionEmployeeInfo | None = Field(default=None, description="当前租户员工资料（仅租户工作会话返回）")
+    support: SessionSupportInfo | None = Field(
+        default=None,
+        description="当前平台排障授权上下文（仅排障会话返回）",
+    )
     menus: list[SessionMenuItem] = Field(description="当前会话可见菜单列表")
     permissions: list[str] = Field(description="当前会话权限码列表")
     display: SessionDisplayInfo | None = Field(
@@ -162,6 +179,7 @@ __all__ = [
     "ChangePasswordRequest",
     "ChangePasswordResponse",
     "CurrentSessionResponse",
+    "EnterSupportSessionRequest",
     "EnterTenantRequest",
     "LoginNextStep",
     "LoginRequest",
@@ -174,6 +192,7 @@ __all__ = [
     "SessionDepartmentSummary",
     "SessionEmployeeInfo",
     "SessionMenuItem",
+    "SessionSupportInfo",
     "SessionTenantInfo",
     "SessionTokenResponse",
     "SessionType",

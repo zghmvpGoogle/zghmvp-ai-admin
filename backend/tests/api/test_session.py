@@ -399,6 +399,7 @@ def test_get_current_session_returns_full_fields_and_reflects_platform_admin_sta
         },
         "tenant": None,
         "employee": None,
+        "support": None,
         "menus": [],
         "permissions": [],
         "display": None,
@@ -1175,6 +1176,7 @@ def test_openapi_declares_accurate_session_auth_schemes_and_required_credentials
         "session_type",
         "session_version",
         "tenant_id",
+        "support_grant_id",
     }
     refresh_401_examples = refresh_op["responses"]["401"]["content"]["application/json"]["examples"]
     assert {item["value"]["code"] for item in refresh_401_examples.values()} == {
@@ -1332,6 +1334,7 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
             },
             "tenant": None,
             "employee": None,
+            "support": None,
             "menus": [],
             "permissions": [],
             "display": None,
@@ -1408,11 +1411,17 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
             },
             "tenant": None,
             "employee": None,
+            "support": None,
             "menus": [
                 {
                     "key": "platform.admins",
                     "title": "平台管理员",
                     "path": "/platform/admins",
+                },
+                {
+                    "key": "platform.accounts",
+                    "title": "平台账号",
+                    "path": "/platform/accounts",
                 },
                 {
                     "key": "platform.plans",
@@ -1423,6 +1432,16 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
                     "key": "platform.tenants",
                     "title": "租户管理",
                     "path": "/platform/tenants",
+                },
+                {
+                    "key": "platform.approvals",
+                    "title": "高危审批",
+                    "path": "/platform/approvals",
+                },
+                {
+                    "key": "platform.support",
+                    "title": "我的排障授权",
+                    "path": "/platform/support-access",
                 },
                 {
                     "key": "platform.settings",
@@ -1437,6 +1456,10 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
             ],
             "permissions": sorted(
                 [
+                    "platform:account:ban",
+                    "platform:account:read",
+                    "platform:approval:read",
+                    "platform:tenant:delete",
                     PLATFORM_ADMIN_READ,
                     PLATFORM_ADMIN_RESET_PASSWORD,
                     PLATFORM_ADMIN_FORCE_LOGOUT,
@@ -2687,6 +2710,7 @@ def test_refresh_session_rotates_token_preserves_last_login_and_tracks_platform_
             "session_type",
             "session_version",
             "tenant_id",
+            "support_grant_id",
         }
         assert body_1["expires_in"] == 900
         assert body_1["session_type"] == "pending_tenant"
@@ -2783,7 +2807,7 @@ def test_refresh_session_rotates_token_preserves_last_login_and_tracks_platform_
         assert me_platform.status_code == 200
         assert me_platform.json()["session_type"] == "platform"
         assert me_platform.json()["session_version"] == 3
-        assert len(me_platform.json()["permissions"]) == 20
+        assert len(me_platform.json()["permissions"]) == 24
 
         db_sess_2, db_acc_2 = _run_db(platform_db_url, _inspect_db)
         assert db_sess_2 is not None

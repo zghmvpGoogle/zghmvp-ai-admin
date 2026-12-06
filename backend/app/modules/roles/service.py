@@ -57,6 +57,7 @@ from app.auth.permissions import (
     find_permission_descriptor,
 )
 from app.auth.policy_loader import load_department_closure, load_reachable_role_definitions
+from app.auth.policy_version import lock_policy_version
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.config_registry import (
     AUTH_TEMPORARY_GRANT_MAX_DAYS_KEY,
@@ -1688,12 +1689,127 @@ async def delete_role_assignment(
         raise
 
 
+# 不注册为 AI 工具：高危审批“授予租户管理员”执行器，仅由 approvals.service 在审批通过后调用。
+async def grant_tenant_admin_execute(
+    tenant_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    employee_id: UUID,
+    approval_id: UUID,
+    actor_account_id: UUID,
+    actor_employee_id: UUID | None,
+    cross_tier: bool,
+    publisher: PolicyChangePublisher,
+    now: datetime,
+) -> dict[str, object]:
+    """在根部门域为目标员工授予长期 tenant_admin 角色（按 approval_id 幂等，不经职责分离）。"""
+    await lock_policy_version(tenant_session)
+
+    existing_by_approval = (
+        await tenant_session.execute(
+            select(EmployeeRoleAssignment).where(EmployeeRoleAssignment.approval_id == approval_id)
+        )
+    ).scalar_one_or_none()
+    if existing_by_approval is not None:
+        return {
+            "assignment_id": str(existing_by_approval.id),
+            "employee_id": str(existing_by_approval.employee_id),
+            "idempotent": True,
+        }
+
+    emp = (
+        await tenant_session.execute(
+            select(Employee)
+            .where(Employee.id == employee_id, Employee.employee_type == EmployeeType.MEMBER)
+            .order_by(Employee.id.asc())
+            .with_for_update(read=True)
+        )
+    ).scalar_one_or_none()
+    if emp is None:
+        raise AppError(ErrorCode.NOT_FOUND, "目标员工不存在或非租户成员")
+
+    root_dept = (
+        await tenant_session.execute(
+            select(Department)
+            .where(Department.parent_id.is_(None))
+            .order_by(Department.id.asc())
+            .with_for_update(read=True)
+        )
+    ).scalar_one_or_none()
+    if root_dept is None:
+        raise AppError(ErrorCode.NOT_FOUND, "租户根部门不存在")
+
+    admin_role = (
+        await tenant_session.execute(
+            select(Role)
+            .where(Role.code == TENANT_ADMIN_ROLE_CODE, Role.is_builtin.is_(True))
+            .order_by(Role.id.asc())
+            .with_for_update(read=True)
+        )
+    ).scalar_one_or_none()
+    if admin_role is None:
+        raise AppError(ErrorCode.NOT_FOUND, "内置租户管理员角色不存在")
+
+    dup = (
+        await tenant_session.execute(
+            select(EmployeeRoleAssignment.id).where(
+                EmployeeRoleAssignment.employee_id == emp.id,
+                EmployeeRoleAssignment.role_id == admin_role.id,
+                EmployeeRoleAssignment.department_id == root_dept.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if dup is not None:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "目标员工已持有租户管理员角色")
+
+    assignment = EmployeeRoleAssignment(
+        id=uuid4(),
+        employee_id=emp.id,
+        role_id=admin_role.id,
+        department_id=root_dept.id,
+        expires_at=None,
+        approval_id=approval_id,
+        created_by_employee_id=actor_employee_id,
+        created_at=now,
+    )
+    tenant_session.add(assignment)
+    await tenant_session.flush()
+
+    await bump_policy_version(tenant_session, tenant_id=tenant_id, publisher=publisher)
+    await write_tenant_audit(
+        tenant_session,
+        action=TenantAuditAction.ROLE_ASSIGNMENT_CREATED,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=actor_account_id,
+        actor_employee_id=None if cross_tier else actor_employee_id,
+        outcome=TenantAuditOutcome.ALLOWED,
+        target_type="role_assignment",
+        target_id=assignment.id,
+        allow_platform_actor=cross_tier,
+        detail={
+            "employee_id": str(emp.id),
+            "role_id": str(admin_role.id),
+            "role_code": admin_role.code,
+            "department_id": str(root_dept.id),
+            "expires_at": None,
+            "approval_id": str(approval_id),
+        },
+    )
+    return {
+        "assignment_id": str(assignment.id),
+        "employee_id": str(emp.id),
+        "role_code": admin_role.code,
+        "department_id": str(root_dept.id),
+    }
+
+
 __all__ = [
     "create_role",
     "create_role_assignment",
     "delete_role",
     "delete_role_assignment",
     "get_role",
+    "grant_tenant_admin_execute",
     "list_field_catalog",
     "list_permission_catalog",
     "list_roles",

@@ -40,8 +40,7 @@ class PlatformAccount(PlatformBase):
         CheckConstraint("btrim(display_name) <> ''", name="display_name_not_blank"),
         CheckConstraint("btrim(email) <> ''", name="email_not_blank"),
         CheckConstraint(
-            "(status::text = 'banned' AND banned_at IS NOT NULL) "
-            "OR (status::text <> 'banned' AND banned_at IS NULL)",
+            "(status::text = 'banned' AND banned_at IS NOT NULL) OR (status::text <> 'banned' AND banned_at IS NULL)",
             name="banned_requires_banned_at",
         ),
     )

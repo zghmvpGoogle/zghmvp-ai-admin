@@ -37,6 +37,7 @@ DISPATCH_FACADE_PUBLIC_API: frozenset[str] = frozenset(
         "TaskWorkspace",
         "TenantTaskPayload",
         "defer_platform_task",
+        "delete_tenant_task_dispatches",
         "enqueue_tenant_task",
         "get_my_task",
         "get_platform_task_job_state",

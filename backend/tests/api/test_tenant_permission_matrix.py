@@ -6,6 +6,7 @@ import json
 import re
 import secrets
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -18,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import app.modules.tenants.service as tenants_service
 from app.auth.guard import TenantContextDep, enforce_route_policy
+from app.auth.permission_engine import is_support_readable_permission
 from app.auth.permissions import PermissionScope, list_permission_codes
 from app.auth.routes import PERMISSION_KEY, ROUTE_CATEGORY_KEY, RouteCategory, parse_route_policy, route_policy
 from app.core.errors import ErrorCode
@@ -471,6 +473,7 @@ def test_inv7_tenant_permission_matrix_covers_all_6_cases_positive_control_and_p
                 TestClient(probe_app, base_url="https://testserver") as unassigned_c,
                 TestClient(probe_app, base_url="https://testserver") as beta_adm_c,
                 TestClient(probe_app, base_url="https://testserver") as alpha_adm_c,
+                TestClient(probe_app, base_url="https://testserver") as support_c,
             ):
                 tok_pending = str(
                     pending_c.post(
@@ -541,6 +544,44 @@ def test_inv7_tenant_permission_matrix_covers_all_6_cases_positive_control_and_p
                     ).json()["access_token"]
                 )
 
+                # 7. 平台排障会话（仅授予 user:employee:read）-> 非 :read 与授权管理类及未授权接口一律拒
+                cand_resp = alpha_adm_c.get(
+                    "/api/v1/tenant/support-access/candidates",
+                    headers={"Authorization": f"Bearer {tok_alpha_admin}"},
+                )
+                assert cand_resp.status_code == 200, cand_resp.text
+                plat_candidate_id = next(
+                    item["account_id"] for item in cand_resp.json()["items"] if item["username"] == env["plat_username"]
+                )
+                grant_resp = alpha_adm_c.post(
+                    "/api/v1/tenant/support-access",
+                    headers={"Authorization": f"Bearer {tok_alpha_admin}"},
+                    json={
+                        "platform_admin_account_id": plat_candidate_id,
+                        "permission_codes": ["user:employee:read"],
+                        "department_ids": [],
+                        "max_field_level": "mask",
+                        "expires_at": (datetime.now(UTC) + timedelta(hours=2)).isoformat(),
+                        "reason": "权限矩阵排障会话列验证",
+                    },
+                )
+                assert grant_resp.status_code == 201, grant_resp.text
+                support_grant_id = str(grant_resp.json()["grant_id"])
+
+                sup_login = str(
+                    support_c.post(
+                        "/api/v1/session/login",
+                        json={"login": env["plat_username"], "password": pw},
+                    ).json()["access_token"]
+                )
+                sup_enter = support_c.post(
+                    "/api/v1/session/support",
+                    headers={"Authorization": f"Bearer {sup_login}"},
+                    json={"grant_id": support_grant_id},
+                )
+                assert sup_enter.status_code == 200, sup_enter.text
+                tok_support = str(sup_enter.json()["access_token"])
+
                 for method, path, op_id, code in tenant_ops:
                     assert code is not None
                     body = {} if method in _METHODS_WITH_BODY else None
@@ -587,6 +628,20 @@ def test_inv7_tenant_permission_matrix_covers_all_6_cases_positive_control_and_p
                         )
                         assert r_pos.status_code == 200, f"{op_id} positive control failed: {r_pos.text}"
                         assert r_pos.json()["permission"] == code
+
+                    # 7. 排障会话列（#107 / #110）：非 :read 与授权管理类及未授权租户接口一律 403 PERMISSION_DENIED；
+                    # 仅已授出的 user:employee:read 探针返回 200（正向对照）
+                    if not is_support_readable_permission(code) or code != "user:employee:read":
+                        r7 = support_c.request(
+                            method, path, headers={"Authorization": f"Bearer {tok_support}"}, json=body
+                        )
+                        assert r7.status_code == 403, f"{op_id} support status={r7.status_code} body={r7.text}"
+                        assert r7.json()["code"] == ErrorCode.PERMISSION_DENIED
+                    elif op_id.startswith("probeTenantMatrix"):
+                        r7_pos = support_c.request(
+                            method, path, headers={"Authorization": f"Bearer {tok_support}"}, json=body
+                        )
+                        assert r7_pos.status_code == 200, f"{op_id} support positive control failed: {r7_pos.text}"
 
                 # 平台类操作以租户工作会话调用 -> 一律返回 403 TENANT_SELECTION_REQUIRED
                 for p_method, p_path, p_op_id, _p_perm in platform_ops:

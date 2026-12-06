@@ -41,6 +41,8 @@ PUBLIC_OR_LIMITED_OPERATIONS = frozenset(
         "listDelegatablePermissions",
         "createMyDelegation",
         "revokeMyDelegation",
+        "listMySupportAccessGrants",
+        "enterSupportSession",
     }
 )
 

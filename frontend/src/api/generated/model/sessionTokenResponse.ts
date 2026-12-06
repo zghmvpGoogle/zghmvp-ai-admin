@@ -26,4 +26,6 @@ export interface SessionTokenResponse {
   session_version: number;
   /** 当前租户编号（非租户工作会话为 null） */
   tenant_id?: string | null;
+  /** 当前排障授权编号（非排障会话为 null） */
+  support_grant_id?: string | null;
 }

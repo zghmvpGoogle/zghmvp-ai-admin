@@ -584,9 +584,7 @@ def test_s3b_p2_golden_a3_li_hua_a4_zhao_lei_dual_instance_and_a5_constraints(pl
                 r_zl_expired = c2.get("/api/v1/tenant/users/employees", headers=_auth(tok_zl))
                 assert "R1" not in {i["employee_no"] for i in r_zl_expired.json()["items"]}
 
-                r_dl_stale = c2.get(
-                    f"/api/v1/tenant/users/exports/{export_id}/file", headers=_auth(tok_zl)
-                )
+                r_dl_stale = c2.get(f"/api/v1/tenant/users/exports/{export_id}/file", headers=_auth(tok_zl))
                 assert r_dl_stale.status_code in {403, 409}
                 assert r_dl_stale.json()["code"] in {ErrorCode.EXPORT_STALE, ErrorCode.PERMISSION_DENIED}
 
