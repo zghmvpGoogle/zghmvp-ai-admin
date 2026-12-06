@@ -101,8 +101,18 @@ _EXPECTED_S3A_ROLES_OPS = frozenset(
 _EXPECTED_S3A_ALL_TENANT_OPS = _EXPECTED_S3A_ORG_OPS | _EXPECTED_S3A_USERS_OPS | _EXPECTED_S3A_ROLES_OPS
 
 
+_SIGNED_TENANT_PREFIX_LIMITED_OPS = frozenset(
+    {
+        "listMyDelegations",
+        "listDelegatablePermissions",
+        "createMyDelegation",
+        "revokeMyDelegation",
+    }
+)
+
+
 def _verify_all_tenant_routes_declared_and_in_matrix(target_app: FastAPI) -> set[str]:
-    """扫描 FastAPI 全部 /api/v1/tenant/ 路由：未声明 RouteCategory.TENANT、缺权限码或未纳入矩阵立即断言失败。"""
+    """扫描 FastAPI 全部 /api/v1/tenant/ 路由：未声明租户类（已签定限用途除外）、缺权限码或未纳入矩阵立即失败。"""
     declared_tenant_perms = set(list_permission_codes(scope=PermissionScope.TENANT))
     openapi_ops = {
         op_id: perm
@@ -117,7 +127,13 @@ def _verify_all_tenant_routes_declared_and_in_matrix(target_app: FastAPI) -> set
         path_template = ctx.path_format or ctx.path or route.path
         is_tenant_prefix = path_template.startswith("/api/v1/tenant/")
         policy = parse_route_policy(route.openapi_extra)
-        if is_tenant_prefix and policy.category is not RouteCategory.TENANT:
+        if (
+            is_tenant_prefix
+            and policy.category is not RouteCategory.TENANT
+            and not (
+                policy.category is RouteCategory.LIMITED and route.operation_id in _SIGNED_TENANT_PREFIX_LIMITED_OPS
+            )
+        ):
             raise AssertionError(f"租户前缀路由 {route.operation_id or path_template} 未声明 RouteCategory.TENANT")
         if policy.category is not RouteCategory.TENANT:
             continue

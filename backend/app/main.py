@@ -30,6 +30,8 @@ from app.db.platform.session import create_platform_engine, create_platform_sess
 from app.modules.audit.router import router as audit_router
 from app.modules.dictionaries.router import router as dictionaries_router
 from app.modules.files.router import router as files_router
+from app.modules.grants.router import router as grants_router
+from app.modules.groups.router import router as groups_router
 from app.modules.health.router import router as health_router
 from app.modules.notifications.router import router as notifications_router
 from app.modules.org.router import router as org_router
@@ -54,6 +56,8 @@ api_router.include_router(tenants_router)
 api_router.include_router(org_router)
 api_router.include_router(users_router)
 api_router.include_router(roles_router)
+api_router.include_router(groups_router)
+api_router.include_router(grants_router)
 api_router.include_router(settings_router)
 api_router.include_router(profile_router)
 api_router.include_router(dictionaries_router)

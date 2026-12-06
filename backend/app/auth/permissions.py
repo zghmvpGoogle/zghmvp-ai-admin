@@ -141,6 +141,24 @@ TASK_ITEM_READ: Final[str] = "task:item:read"
 AUDIT_LOG_READ: Final[str] = "audit:log:read"
 AUDIT_LOG_EXPORT: Final[str] = "audit:log:export"
 
+# 租户用户组模块权限码（#107 / #109）
+GROUP_GROUP_READ: Final[str] = "group:group:read"
+GROUP_GROUP_CREATE: Final[str] = "group:group:create"
+GROUP_GROUP_UPDATE: Final[str] = "group:group:update"
+GROUP_GROUP_DELETE: Final[str] = "group:group:delete"
+
+# 租户高级授权治理模块权限码（#107 / #109）
+GRANT_RULE_READ: Final[str] = "grant:rule:read"
+GRANT_RULE_UPDATE: Final[str] = "grant:rule:update"
+GRANT_DELEGATION_READ: Final[str] = "grant:delegation:read"
+GRANT_DELEGATION_REVOKE: Final[str] = "grant:delegation:revoke"
+GRANT_SOD_READ: Final[str] = "grant:sod:read"
+GRANT_SOD_UPDATE: Final[str] = "grant:sod:update"
+GRANT_TEMPLATE_READ: Final[str] = "grant:template:read"
+GRANT_TEMPLATE_UPDATE: Final[str] = "grant:template:update"
+GRANT_TEMPLATE_APPLY: Final[str] = "grant:template:apply"
+GRANT_EFFECTIVE_READ: Final[str] = "grant:effective:read"
+
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
         code=PLATFORM_ADMIN_READ,
@@ -502,6 +520,118 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         name="导出租户审计日志",
         description="同步导出带水印的本租户审计日志 Excel 文件（记入数据访问审计）",
     ),
+    PermissionDescriptor(
+        code=GROUP_GROUP_READ,
+        scope=PermissionScope.TENANT,
+        module="groups",
+        module_title="用户组",
+        name="查看用户组",
+        description="查看本租户用户组列表、组成员与组角色授权",
+    ),
+    PermissionDescriptor(
+        code=GROUP_GROUP_CREATE,
+        scope=PermissionScope.TENANT,
+        module="groups",
+        module_title="用户组",
+        name="新增用户组",
+        description="新建用户组（编码、名称与说明）",
+    ),
+    PermissionDescriptor(
+        code=GROUP_GROUP_UPDATE,
+        scope=PermissionScope.TENANT,
+        module="groups",
+        module_title="用户组",
+        name="编辑用户组与成员",
+        description="修改用户组名称、说明以及添加或移出组成员",
+    ),
+    PermissionDescriptor(
+        code=GROUP_GROUP_DELETE,
+        scope=PermissionScope.TENANT,
+        module="groups",
+        module_title="用户组",
+        name="删除用户组",
+        description="删除未被权限模板引用的用户组",
+    ),
+    PermissionDescriptor(
+        code=GRANT_RULE_READ,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="查看直接授权、拒绝与临时授权",
+        description="查看员工的直接授权、拒绝规则与全租户临时授权总览",
+    ),
+    PermissionDescriptor(
+        code=GRANT_RULE_UPDATE,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="管理直接授权、拒绝与临时授权",
+        description="新增或删除直接授权、拒绝规则以及提前收回临时授权",
+    ),
+    PermissionDescriptor(
+        code=GRANT_DELEGATION_READ,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="查看全部委托",
+        description="查看管辖范围内员工的权限委托记录",
+    ),
+    PermissionDescriptor(
+        code=GRANT_DELEGATION_REVOKE,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="撤销他人委托",
+        description="强制撤销管辖范围内生效中或待生效的权限委托",
+    ),
+    PermissionDescriptor(
+        code=GRANT_SOD_READ,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="查看职责分离规则",
+        description="查看本租户配置的互斥权限职责分离规则",
+    ),
+    PermissionDescriptor(
+        code=GRANT_SOD_UPDATE,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="管理职责分离规则",
+        description="新增、编辑或删除职责分离规则",
+    ),
+    PermissionDescriptor(
+        code=GRANT_TEMPLATE_READ,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="查看权限模板",
+        description="查看本租户岗位权限模板及模板条目",
+    ),
+    PermissionDescriptor(
+        code=GRANT_TEMPLATE_UPDATE,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="管理权限模板",
+        description="新增、编辑或删除岗位权限模板",
+    ),
+    PermissionDescriptor(
+        code=GRANT_TEMPLATE_APPLY,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="套用模板与复制权限",
+        description="为目标员工一键套用岗位权限模板或复制同事长期权限",
+    ),
+    PermissionDescriptor(
+        code=GRANT_EFFECTIVE_READ,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="查看有效权限与权限反查",
+        description="查看员工按域展开的有效权限溯源与按权限码反查持有人",
+    ),
 )
 
 
@@ -602,6 +732,46 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         session_type=SessionType.TENANT,
         permission=ROLE_ROLE_READ,
         order=30,
+    ),
+    MenuDescriptor(
+        key="tenant.groups",
+        title="用户组",
+        path="/system/groups",
+        session_type=SessionType.TENANT,
+        permission=GROUP_GROUP_READ,
+        order=32,
+    ),
+    MenuDescriptor(
+        key="tenant.grants.temporary",
+        title="临时授权与委托",
+        path="/system/temporary-grants",
+        session_type=SessionType.TENANT,
+        permission=GRANT_RULE_READ,
+        order=34,
+    ),
+    MenuDescriptor(
+        key="tenant.grants.sod",
+        title="职责分离",
+        path="/system/sod-rules",
+        session_type=SessionType.TENANT,
+        permission=GRANT_SOD_READ,
+        order=35,
+    ),
+    MenuDescriptor(
+        key="tenant.grants.templates",
+        title="权限模板",
+        path="/system/permission-templates",
+        session_type=SessionType.TENANT,
+        permission=GRANT_TEMPLATE_READ,
+        order=36,
+    ),
+    MenuDescriptor(
+        key="tenant.grants.holders",
+        title="权限反查",
+        path="/system/permission-holders",
+        session_type=SessionType.TENANT,
+        permission=GRANT_EFFECTIVE_READ,
+        order=37,
     ),
     MenuDescriptor(
         key="tenant.dictionaries",
@@ -792,6 +962,20 @@ __all__ = [
     "DICTIONARY_TYPE_READ",
     "DICTIONARY_TYPE_UPDATE",
     "FILE_ITEM_READ",
+    "GRANT_DELEGATION_READ",
+    "GRANT_DELEGATION_REVOKE",
+    "GRANT_EFFECTIVE_READ",
+    "GRANT_RULE_READ",
+    "GRANT_RULE_UPDATE",
+    "GRANT_SOD_READ",
+    "GRANT_SOD_UPDATE",
+    "GRANT_TEMPLATE_APPLY",
+    "GRANT_TEMPLATE_READ",
+    "GRANT_TEMPLATE_UPDATE",
+    "GROUP_GROUP_CREATE",
+    "GROUP_GROUP_DELETE",
+    "GROUP_GROUP_READ",
+    "GROUP_GROUP_UPDATE",
     "MENU_CATALOG",
     "ORG_DEPARTMENT_CREATE",
     "ORG_DEPARTMENT_DELETE",

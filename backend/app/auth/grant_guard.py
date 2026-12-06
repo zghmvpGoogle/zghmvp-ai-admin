@@ -30,6 +30,9 @@ from app.auth.permission_engine import (
     evaluate_effective_grants,
     field_level_rank,
 )
+from app.auth.permission_engine import (
+    EmployeeDenyRule as EngineEmployeeDenyRule,
+)
 from app.auth.policy_loader import (
     load_department_closure,
     load_employees_raw_inputs,
@@ -69,6 +72,7 @@ class PendingAuthChange:
         default_factory=lambda: MappingProxyType({})
     )
     add_direct_grants: Sequence[DirectGrantInput] = ()
+    add_deny_rules: Sequence[EngineEmployeeDenyRule] = ()
     remove_deny_rule_ids: frozenset[UUID] = frozenset()
     add_delegations: Mapping[UUID, Sequence[DelegationInput]] = field(default_factory=lambda: MappingProxyType({}))
     override_roles: Mapping[UUID, RoleDefinition] = field(default_factory=lambda: MappingProxyType({}))
@@ -323,6 +327,11 @@ async def ensure_separation_of_duties(
     for dg in pending.add_direct_grants:
         if isinstance(dg.employee_id, UUID) and dg.employee_id in direct_grants_by_emp:
             direct_grants_by_emp[dg.employee_id].append(dg)
+
+    if pending.add_deny_rules:
+        for dr in pending.add_deny_rules:
+            if isinstance(dr.employee_id, UUID) and dr.employee_id in denies_by_emp:
+                denies_by_emp[dr.employee_id].append(dr)
 
     if pending.remove_deny_rule_ids:
         for emp_id in emp_ids:

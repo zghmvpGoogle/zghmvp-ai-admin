@@ -106,6 +106,27 @@ class TenantAuditAction(StrEnum):
     GRANT_DENIED = "grant.denied"
     DELEGATION_USED = "delegation.used"
     SUPPORT_ACCESS_REQUEST = "support_access.request"
+    GROUP_CREATED = "group.created"
+    GROUP_UPDATED = "group.updated"
+    GROUP_DELETED = "group.deleted"
+    GROUP_MEMBER_ADDED = "group_member.added"
+    GROUP_MEMBER_REMOVED = "group_member.removed"
+    GROUP_ROLE_ASSIGNMENT_CREATED = "group_role_assignment.created"
+    GROUP_ROLE_ASSIGNMENT_DELETED = "group_role_assignment.deleted"
+    DIRECT_GRANT_CREATED = "direct_grant.created"
+    DIRECT_GRANT_DELETED = "direct_grant.deleted"
+    ROLE_DENY_RULES_CHANGED = "role.deny_rules_changed"
+    DELEGATION_CREATED = "delegation.created"
+    DELEGATION_REVOKED = "delegation.revoked"
+    SOD_RULE_CREATED = "sod_rule.created"
+    SOD_RULE_UPDATED = "sod_rule.updated"
+    SOD_RULE_DELETED = "sod_rule.deleted"
+    PERMISSION_TEMPLATE_CREATED = "permission_template.created"
+    PERMISSION_TEMPLATE_UPDATED = "permission_template.updated"
+    PERMISSION_TEMPLATE_DELETED = "permission_template.deleted"
+    PERMISSION_TEMPLATE_APPLIED = "permission_template.applied"
+    PERMISSIONS_COPIED = "permissions.copied"
+    TEMPORARY_GRANT_REVOKED = "temporary_grant.revoked"
 
 
 # 租户审计代理人保留键：对全部租户审计动作放行，用于记录委托与平台排障原始身份（#107 / #108）
@@ -393,6 +414,8 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "role_id": str,
                     "role_code": str,
                     "department_id": str,
+                    "expires_at": (str, type(None)),
+                    "approval_id": (str, type(None)),
                 }
             ),
         ),
@@ -689,6 +712,258 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                 {
                     "operation_id": str,
                     "http_status": int,
+                }
+            ),
+        ),
+        TenantAuditAction.GROUP_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "name": str,
+                    "description": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.GROUP_UPDATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "name_from": str,
+                    "name_to": str,
+                    "description_from": (str, type(None)),
+                    "description_to": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.GROUP_DELETED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "name": str,
+                }
+            ),
+        ),
+        TenantAuditAction.GROUP_MEMBER_ADDED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "group_id": str,
+                    "employee_ids": str,
+                    "added_count": int,
+                }
+            ),
+        ),
+        TenantAuditAction.GROUP_MEMBER_REMOVED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "group_id": str,
+                    "employee_id": str,
+                }
+            ),
+        ),
+        TenantAuditAction.GROUP_ROLE_ASSIGNMENT_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "group_id": str,
+                    "role_id": str,
+                    "role_code": str,
+                    "department_id": str,
+                    "expires_at": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.GROUP_ROLE_ASSIGNMENT_DELETED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "group_id": str,
+                    "role_id": str,
+                    "role_code": str,
+                    "department_id": str,
+                }
+            ),
+        ),
+        TenantAuditAction.DIRECT_GRANT_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "employee_id": str,
+                    "department_id": str,
+                    "grant_type": str,
+                    "permission_code": (str, type(None)),
+                    "field_key": (str, type(None)),
+                    "field_level": (str, type(None)),
+                    "expires_at": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.DIRECT_GRANT_DELETED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "employee_id": str,
+                    "department_id": str,
+                    "grant_type": str,
+                    "permission_code": (str, type(None)),
+                    "field_key": (str, type(None)),
+                    "field_level": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.ROLE_DENY_RULES_CHANGED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "role_id": str,
+                    "role_code": str,
+                    "deny_permission_codes_from": str,
+                    "deny_permission_codes_to": str,
+                    "field_denies_from": str,
+                    "field_denies_to": str,
+                }
+            ),
+        ),
+        TenantAuditAction.DELEGATION_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "delegator_employee_id": str,
+                    "delegatee_employee_id": str,
+                    "permission_codes": str,
+                    "department_ids": str,
+                    "starts_at": str,
+                    "ends_at": str,
+                    "reason": str,
+                }
+            ),
+        ),
+        TenantAuditAction.DELEGATION_REVOKED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "delegator_employee_id": str,
+                    "delegatee_employee_id": str,
+                    "reason": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.SOD_RULE_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "name": str,
+                    "permission_code_a": str,
+                    "permission_code_b": str,
+                    "description": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.SOD_RULE_UPDATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "name_from": str,
+                    "name_to": str,
+                    "description_from": (str, type(None)),
+                    "description_to": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.SOD_RULE_DELETED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "name": str,
+                    "permission_code_a": str,
+                    "permission_code_b": str,
+                }
+            ),
+        ),
+        TenantAuditAction.PERMISSION_TEMPLATE_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "name": str,
+                    "item_count": int,
+                }
+            ),
+        ),
+        TenantAuditAction.PERMISSION_TEMPLATE_UPDATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "name_from": str,
+                    "name_to": str,
+                    "item_count_from": int,
+                    "item_count_to": int,
+                }
+            ),
+        ),
+        TenantAuditAction.PERMISSION_TEMPLATE_DELETED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "name": str,
+                }
+            ),
+        ),
+        TenantAuditAction.PERMISSION_TEMPLATE_APPLIED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "template_id": str,
+                    "employee_id": str,
+                    "created_count": int,
+                    "skipped_count": int,
+                }
+            ),
+        ),
+        TenantAuditAction.PERMISSIONS_COPIED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "source_employee_id": str,
+                    "target_employee_id": str,
+                    "created_count": int,
+                    "skipped_count": int,
+                }
+            ),
+        ),
+        TenantAuditAction.TEMPORARY_GRANT_REVOKED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "source_type": str,
+                    "source_id": str,
                 }
             ),
         ),

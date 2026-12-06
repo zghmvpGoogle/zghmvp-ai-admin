@@ -437,6 +437,8 @@ async def _enrich_employee_rows(
                 EmployeeRoleAssignment.role_id,
                 Role.name,
                 EmployeeRoleAssignment.department_id,
+                EmployeeRoleAssignment.expires_at,
+                EmployeeRoleAssignment.approval_id,
             )
             .join(Role, Role.id == EmployeeRoleAssignment.role_id)
             .where(EmployeeRoleAssignment.employee_id.in_(employee_ids))
@@ -463,8 +465,10 @@ async def _enrich_employee_rows(
 
     roles_by_emp: dict[UUID, dict[UUID, str]] = {eid: {} for eid in employee_ids}
     assignments_by_emp: dict[UUID, list[EmployeeRoleAssignmentItem]] = {eid: [] for eid in employee_ids}
-    for assign_id, emp_id, role_id, role_name, dept_id in assign_rows:
-        roles_by_emp[emp_id][role_id] = role_name
+    now_utc = utc_now()
+    for assign_id, emp_id, role_id, role_name, dept_id, exp_at, approval_id in assign_rows:
+        if exp_at is None or now_utc < exp_at:
+            roles_by_emp[emp_id][role_id] = role_name
         if include_assignments:
             dept_name = dept_names.get(dept_id)
             if dept_name is None:
@@ -474,6 +478,9 @@ async def _enrich_employee_rows(
                     assignment_id=assign_id,
                     role=EmployeeRoleSummary(role_id=role_id, name=role_name),
                     department=EmployeeDepartmentSummary(department_id=dept_id, name=dept_name),
+                    expires_at=exp_at,
+                    expired=exp_at is not None and now_utc >= exp_at,
+                    approval_id=approval_id,
                 )
             )
 

@@ -94,19 +94,20 @@ from app.modules.dictionaries.schemas import (
     CreateDictionaryTypeRequest,
 )
 from app.modules.dictionaries.service import create_dictionary_item, create_dictionary_type
+from app.modules.grants.schemas import CreateDenyRuleRequest
+from app.modules.grants.service import create_deny_rule
 from app.modules.org.schemas import CreateDepartmentRequest
 from app.modules.org.service import create_department
 from app.modules.plans.schemas import CreatePlanRequest
 from app.modules.plans.service import create_plan
 from app.modules.platform.service import create_platform_admin
 from app.modules.roles.schemas import (
-    CreateDenyRuleInput,
     CreateRoleAssignmentRequest,
     CreateRoleRequest,
     RoleDataScopeConfig,
     RoleFieldPolicyItem,
 )
-from app.modules.roles.service import create_deny_rule, create_role, create_role_assignment
+from app.modules.roles.service import create_role, create_role_assignment
 from app.modules.settings.schemas import TenantSettingChangeInput, UpdateTenantSettingsRequest
 from app.modules.settings.service import get_tenant_settings, update_tenant_settings
 from app.modules.tenants.schemas import CreateTenantRequest, ExistingInitialAdminInput
@@ -2258,13 +2259,13 @@ async def seed_golden_sample_data(
                     await _reset_sessions(p_sess, t_sess)
 
                     for deny_input in (
-                        CreateDenyRuleInput(
+                        CreateDenyRuleRequest(
                             employee_id=lh_id,
                             department_id=sales1_id,
                             rule_type=TenantDenyRuleType.PERMISSION,
                             permission_code=USER_EMPLOYEE_EXPORT,
                         ),
-                        CreateDenyRuleInput(
+                        CreateDenyRuleRequest(
                             employee_id=lh_id,
                             department_id=sales1_id,
                             rule_type=TenantDenyRuleType.FIELD,

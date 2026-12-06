@@ -986,10 +986,10 @@ async def _seed_slice3a_golden_async(
     from app.core.config_store import ConfigStore, set_default_config_store
     from app.core.secret_box import SecretBox, generate_encryption_key
     from app.db.tenant.rbac import TenantDenyRuleType
+    from app.modules.grants.schemas import CreateDenyRuleRequest
+    from app.modules.grants.service import create_deny_rule
     from app.modules.org.schemas import CreateDepartmentRequest
     from app.modules.org.service import create_department
-    from app.modules.roles.schemas import CreateDenyRuleInput
-    from app.modules.roles.service import create_deny_rule
 
     engine = create_platform_engine(platform_db_url)
     factory = create_platform_session_factory(engine)
@@ -1215,7 +1215,7 @@ async def _seed_slice3a_golden_async(
                     t_sess,
                     p_sess,
                     publisher=publisher,
-                    payload=CreateDenyRuleInput(
+                    payload=CreateDenyRuleRequest(
                         employee_id=emps_a["SUBJ_LH"],
                         department_id=depts_a["sales_1"],
                         rule_type=TenantDenyRuleType.PERMISSION,
@@ -1227,7 +1227,7 @@ async def _seed_slice3a_golden_async(
                     t_sess,
                     p_sess,
                     publisher=publisher,
-                    payload=CreateDenyRuleInput(
+                    payload=CreateDenyRuleRequest(
                         employee_id=emps_a["SUBJ_LH"],
                         department_id=depts_a["sales_1"],
                         rule_type=TenantDenyRuleType.FIELD,

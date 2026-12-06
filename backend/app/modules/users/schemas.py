@@ -107,6 +107,9 @@ class EmployeeRoleAssignmentItem(BaseModel):
     assignment_id: UUID = Field(description="角色分配记录编号")
     role: EmployeeRoleSummary = Field(description="分配的角色")
     department: EmployeeDepartmentSummary = Field(description="角色生效的部门域")
+    expires_at: datetime | None = Field(default=None, description="到期时间（长期有效为 null）")
+    expired: bool = Field(default=False, description="当前是否已到期")
+    approval_id: UUID | None = Field(default=None, description="来源高危审批单编号（非审批授予为 null）")
 
 
 class EmployeeListItem(BaseModel):

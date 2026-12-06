@@ -1,15 +1,14 @@
-# 成员拒绝规则接口与页面随 S3B 交付；授权配置不注册为 AI 工具（高危安全策略边界禁止开放给 AI 智能体）。
-"""租户角色与逐域授权服务层：角色 CRUD、权限/敏感字段目录、成员角色分配与成员拒绝规则服务。
+"""租户角色与逐域授权服务层：角色 CRUD、角色级拒绝、权限/敏感字段目录与成员角色分配。
 
-成员拒绝规则接口与页面随 S3B 交付（本切片仅提供 `create_deny_rule` / `delete_deny_rule` 服务函数供种子与黄金夹具调用）。
 不注册为 AI 工具：授权配置与角色分配直接变更租户安全边界，签定表禁止开放给 AI 智能体调用。
 """
 
 import contextlib
 import json
 from collections.abc import Collection, Mapping, Sequence
+from datetime import datetime, timedelta
 from typing import Final, NoReturn
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from psycopg import errors as psycopg_errors
 from sqlalchemy import delete, func, select
@@ -22,7 +21,6 @@ from app.auth import (
     TenantAuditAction,
     TenantContext,
     align_read_grants_to_snapshot,
-    allowed_domains,
     authorize_record,
     bump_policy_version,
     ensure_tenant_admin_remains,
@@ -32,7 +30,23 @@ from app.auth import (
 )
 from app.auth.catalog_sync import TENANT_ADMIN_ROLE_CODE
 from app.auth.field_policy import FIELD_CATALOG, FieldPolicyLevel, list_field_descriptors
-from app.auth.guard import UtcClock, enter_tenant_write_guard, utc_now
+from app.auth.grant_guard import (
+    PendingAuthChange,
+    ProposedGrant,
+    collect_role_holder_employee_ids,
+    ensure_separation_of_duties,
+    ensure_within_operator,
+)
+from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
+from app.auth.permission_engine import (
+    DataScopeType,
+    DenyRuleType,
+    RoleAssignment,
+    RoleDefinition,
+    RoleDenyRuleInput,
+    field_level_rank,
+    role_coverage_for_department,
+)
 from app.auth.permissions import (
     ROLE_ASSIGNMENT_UPDATE,
     ROLE_ROLE_CREATE,
@@ -42,18 +56,25 @@ from app.auth.permissions import (
     USER_EMPLOYEE_READ,
     find_permission_descriptor,
 )
+from app.auth.policy_loader import load_department_closure, load_reachable_role_definitions
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
-from app.core.config_registry import PAGE_SIZE_MAX_KEY
-from app.core.config_store import get_config_value
+from app.core.config_registry import (
+    AUTH_TEMPORARY_GRANT_MAX_DAYS_KEY,
+    DEFAULT_AUTH_TEMPORARY_GRANT_MAX_DAYS,
+    PAGE_SIZE_MAX_KEY,
+)
+from app.core.config_store import get_config_value, get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
+from app.db.tenant.grants import PermissionTemplateItem
+from app.db.tenant.groups import UserGroupRoleAssignment
 from app.db.tenant.rbac import (
-    EmployeeDenyRule,
     EmployeeRoleAssignment,
     PermissionCatalog,
     PermissionCatalogStatus,
     Role,
+    RoleDenyRule,
     RoleFieldPolicy,
     RolePermission,
     RoleScopeDepartment,
@@ -61,10 +82,8 @@ from app.db.tenant.rbac import (
     TenantDenyRuleType,
 )
 from app.modules.roles.schemas import (
-    CreateDenyRuleInput,
     CreateRoleAssignmentRequest,
     CreateRoleRequest,
-    DenyRuleItem,
     ListRolesQuery,
     ParentRoleSummary,
     RoleAssignmentResponse,
@@ -72,6 +91,7 @@ from app.modules.roles.schemas import (
     RoleDepartmentSummary,
     RoleDetail,
     RoleFieldCatalogItem,
+    RoleFieldDenyItem,
     RoleFieldPolicyItem,
     RoleListItem,
     RoleListResponse,
@@ -83,12 +103,60 @@ from app.modules.roles.schemas import (
 
 _ROLE_NOT_FOUND_MESSAGE: Final[str] = "角色不存在"
 _ASSIGNMENT_NOT_FOUND_MESSAGE: Final[str] = "角色分配记录不存在"
-_DENY_RULE_NOT_FOUND_MESSAGE: Final[str] = "拒绝规则不存在"
 _EMPLOYEE_NOT_FOUND_MESSAGE: Final[str] = "员工不存在"
 _ROLE_CONFLICT_MESSAGE: Final[str] = "角色已被他人修改，请刷新后重试"
-_ROLE_IN_USE_MESSAGE: Final[str] = "角色仍被成员分配或下级角色引用，不能删除"
+_ROLE_IN_USE_MESSAGE: Final[str] = "角色仍被成员分配、用户组授权、权限模板或下级角色引用，不能删除"
 _APPROVAL_REQUIRED_MESSAGE: Final[str] = "该操作属于高危操作，需经高危审批"
 _PG_BIGINT_MAX: Final[int] = 9_223_372_036_854_775_807
+
+
+def _validate_temporary_expires_at(
+    expires_at: datetime | None,
+    *,
+    now: datetime,
+    tenant_id: UUID,
+) -> datetime | None:
+    if expires_at is None:
+        return None
+    if expires_at.tzinfo is None or expires_at.utcoffset() is None:
+        _raise_field_validation_error(
+            loc=("body", "expires_at"),
+            code="invalid_expires_at",
+            message="到期时间必须包含时区信息",
+        )
+    if expires_at <= now:
+        _raise_field_validation_error(
+            loc=("body", "expires_at"),
+            code="expires_in_past",
+            message="到期时间必须晚于当前时间",
+        )
+    raw_max_days = get_tenant_config_value(AUTH_TEMPORARY_GRANT_MAX_DAYS_KEY, tenant_id)
+    max_days = (
+        raw_max_days
+        if isinstance(raw_max_days, int) and not isinstance(raw_max_days, bool) and raw_max_days > 0
+        else DEFAULT_AUTH_TEMPORARY_GRANT_MAX_DAYS
+    )
+    if expires_at > now + timedelta(days=max_days):
+        _raise_field_validation_error(
+            loc=("body", "expires_at"),
+            code="expires_exceeds_max_days",
+            message=f"临时授权有效期不能超过 {max_days} 天",
+        )
+    return expires_at
+
+
+def _resolve_role_full_perms(role_id: UUID, role_map: Mapping[UUID, RoleDefinition]) -> frozenset[str]:
+    perms: set[str] = set()
+    cursor: UUID | None = role_id
+    visited: set[UUID] = set()
+    while cursor is not None and cursor not in visited:
+        visited.add(cursor)
+        rdef = role_map.get(cursor)
+        if rdef is None:
+            break
+        perms.update(rdef.permission_codes)
+        cursor = rdef.parent_role_id if isinstance(rdef.parent_role_id, UUID) else None
+    return frozenset(perms)
 
 
 def _get_page_size_max() -> int:
@@ -158,9 +226,9 @@ async def _ensure_read_permission(ctx: TenantContext, tenant_session: AsyncSessi
 async def _load_role_list_metrics(
     tenant_session: AsyncSession,
     role_ids: Sequence[UUID],
-) -> tuple[dict[UUID, int], dict[UUID, int], set[UUID]]:
+) -> tuple[dict[UUID, int], dict[UUID, int], dict[UUID, int], set[UUID]]:
     if not role_ids:
-        return {}, {}, set()
+        return {}, {}, {}, set()
 
     perm_count_rows = (
         await tenant_session.execute(
@@ -180,6 +248,15 @@ async def _load_role_list_metrics(
     ).all()
     assign_counts = {role_id: int(cnt) for role_id, cnt in assign_count_rows}
 
+    deny_count_rows = (
+        await tenant_session.execute(
+            select(RoleDenyRule.role_id, func.count(RoleDenyRule.id))
+            .where(RoleDenyRule.role_id.in_(role_ids))
+            .group_by(RoleDenyRule.role_id)
+        )
+    ).all()
+    deny_counts = {role_id: int(cnt) for role_id, cnt in deny_count_rows}
+
     deprecated_rows = (
         (
             await tenant_session.execute(
@@ -196,7 +273,7 @@ async def _load_role_list_metrics(
         .all()
     )
     deprecated_role_ids = set(deprecated_rows)
-    return perm_counts, assign_counts, deprecated_role_ids
+    return perm_counts, assign_counts, deny_counts, deprecated_role_ids
 
 
 def _build_role_list_item(
@@ -205,6 +282,7 @@ def _build_role_list_item(
     parent: Role | None,
     permission_count: int,
     assignment_count: int,
+    deny_rule_count: int,
     has_deprecated_permissions: bool,
 ) -> RoleListItem:
     parent_summary = (
@@ -219,6 +297,7 @@ def _build_role_list_item(
         data_scope_type=TenantDataScopeType(role.data_scope_type),
         permission_count=permission_count,
         assignment_count=assignment_count,
+        deny_rule_count=deny_rule_count,
         has_deprecated_permissions=has_deprecated_permissions,
         updated_at=role.updated_at,
     )
@@ -282,11 +361,34 @@ async def _load_role_detail(
         RoleFieldPolicyItem(field_key=str(fkey), level=FieldPolicyLevel(str(lvl))) for fkey, lvl in policy_rows
     ]
 
+    deny_rows = list(
+        (await tenant_session.execute(select(RoleDenyRule).where(RoleDenyRule.role_id == role.id))).scalars().all()
+    )
+    deny_permission_codes = sorted(
+        row.permission_code
+        for row in deny_rows
+        if row.rule_type == TenantDenyRuleType.PERMISSION.value and row.permission_code is not None
+    )
+    field_denies = sorted(
+        (
+            RoleFieldDenyItem(
+                field_key=row.field_key,
+                denied_level=FieldPolicyLevel(row.denied_level),
+            )
+            for row in deny_rows
+            if row.rule_type == TenantDenyRuleType.FIELD.value
+            and row.field_key is not None
+            and row.denied_level is not None
+        ),
+        key=lambda item: item.field_key,
+    )
+
     list_item = _build_role_list_item(
         role,
         parent=parent,
         permission_count=len(permission_codes),
         assignment_count=assignment_count,
+        deny_rule_count=len(deny_rows),
         has_deprecated_permissions=has_deprecated,
     )
     return RoleDetail(
@@ -298,6 +400,8 @@ async def _load_role_detail(
             department_ids=scope_dept_ids,
         ),
         field_policies=field_policies,
+        deny_permission_codes=deny_permission_codes,
+        field_denies=field_denies,
         version=role.version,
     )
 
@@ -311,7 +415,9 @@ async def _validate_role_payload_under_lock(
     permission_codes: Sequence[str],
     data_scope: RoleDataScopeConfig,
     field_policies: Sequence[RoleFieldPolicyItem],
-) -> tuple[list[str], list[UUID], list[tuple[str, FieldPolicyLevel]]]:
+    deny_permission_codes: Sequence[str] = (),
+    field_denies: Sequence[RoleFieldDenyItem] = (),
+) -> tuple[list[str], list[UUID], list[tuple[str, FieldPolicyLevel]], list[str], list[tuple[str, FieldPolicyLevel]]]:
     """在已持策略版本写锁的事务中校验上级无环、套餐内有效权限码、数据范围与敏感字段策略。"""
     if parent_role_id is not None:
         if role_id is not None and parent_role_id == role_id:
@@ -441,7 +547,58 @@ async def _validate_role_payload_under_lock(
         normalized_policies.append((item.field_key, item.level))
     normalized_policies.sort(key=lambda pair: pair[0])
 
-    return normalized_perms, normalized_scope_depts, normalized_policies
+    seen_deny_perms: set[str] = set()
+    normalized_deny_perms: list[str] = []
+    for idx, raw_code in enumerate(deny_permission_codes):
+        code = raw_code.strip()
+        if not code or code not in active_catalog_codes:
+            _raise_field_validation_error(
+                loc=("body", "deny_permission_codes", idx),
+                code="invalid_permission_code",
+                message=f"拒绝权限码不存在或已废弃：{raw_code}",
+            )
+        if code in seen_perms:
+            _raise_field_validation_error(
+                loc=("body", "deny_permission_codes", idx),
+                code="conflicting_role_deny_permission",
+                message=f"同一角色不能同时授予和拒绝权限码：{code}",
+            )
+        if code in seen_deny_perms:
+            _raise_field_validation_error(
+                loc=("body", "deny_permission_codes", idx),
+                code="duplicate_deny_permission_code",
+                message=f"角色拒绝权限码重复：{code}",
+            )
+        seen_deny_perms.add(code)
+        normalized_deny_perms.append(code)
+    normalized_deny_perms.sort()
+
+    seen_deny_fields: set[str] = set()
+    normalized_field_denies: list[tuple[str, FieldPolicyLevel]] = []
+    for idx, f_deny in enumerate(field_denies):
+        if f_deny.field_key not in FIELD_CATALOG:
+            _raise_field_validation_error(
+                loc=("body", "field_denies", idx, "field_key"),
+                code="unknown_field_key",
+                message=f"未知的敏感字段键：{f_deny.field_key}",
+            )
+        if f_deny.denied_level not in {FieldPolicyLevel.PLAIN, FieldPolicyLevel.MASK}:
+            _raise_field_validation_error(
+                loc=("body", "field_denies", idx, "denied_level"),
+                code="invalid_denied_level",
+                message="角色字段拒绝级别仅限 plain 或 mask",
+            )
+        if f_deny.field_key in seen_deny_fields:
+            _raise_field_validation_error(
+                loc=("body", "field_denies", idx, "field_key"),
+                code="duplicate_field_deny",
+                message=f"角色拒绝敏感字段重复：{f_deny.field_key}",
+            )
+        seen_deny_fields.add(f_deny.field_key)
+        normalized_field_denies.append((f_deny.field_key, f_deny.denied_level))
+    normalized_field_denies.sort(key=lambda pair: pair[0])
+
+    return normalized_perms, normalized_scope_depts, normalized_policies, normalized_deny_perms, normalized_field_denies
 
 
 async def _ensure_employee_visible_for_caller(
@@ -498,13 +655,16 @@ async def list_roles(
     ).all()
 
     role_ids = [role.id for role, _parent in rows]
-    perm_counts, assign_counts, deprecated_role_ids = await _load_role_list_metrics(tenant_session, role_ids)
+    perm_counts, assign_counts, deny_counts, deprecated_role_ids = await _load_role_list_metrics(
+        tenant_session, role_ids
+    )
     items = [
         _build_role_list_item(
             role,
             parent=parent,
             permission_count=perm_counts.get(role.id, 0),
             assignment_count=assign_counts.get(role.id, 0),
+            deny_rule_count=deny_counts.get(role.id, 0),
             has_deprecated_permissions=role.id in deprecated_role_ids,
         )
         for role, parent in rows
@@ -601,7 +761,8 @@ async def create_role(
     payload: CreateRoleRequest,
     clock: UtcClock = utc_now,
 ) -> RoleDetail:
-    """新建自定义角色、写入关联权限码/范围部门/字段策略、递增策略版本并记录授权审计。"""
+    """新建自定义角色、写入关联权限码/范围部门/字段策略/角色级拒绝、越权核验、递增策略版本并记录授权审计。"""
+    committed_denial = False
     try:
         guard_res = await enter_tenant_write_guard(
             ctx,
@@ -611,6 +772,7 @@ async def create_role(
             clock=clock,
         )
         fresh_ctx = guard_res.ctx
+        now = read_clock(clock)
 
         if payload.code == TENANT_ADMIN_ROLE_CODE:
             _raise_field_validation_error(
@@ -629,7 +791,13 @@ async def create_role(
                 message=f"角色编码「{payload.code}」已存在",
             )
 
-        norm_perms, norm_depts, norm_policies = await _validate_role_payload_under_lock(
+        (
+            norm_perms,
+            norm_depts,
+            norm_policies,
+            norm_deny_perms,
+            norm_field_denies,
+        ) = await _validate_role_payload_under_lock(
             tenant_session,
             plan_permissions=fresh_ctx.plan_permissions,
             role_id=None,
@@ -637,7 +805,37 @@ async def create_role(
             permission_codes=payload.permission_codes,
             data_scope=payload.data_scope,
             field_policies=payload.field_policies,
+            deny_permission_codes=payload.deny_permission_codes,
+            field_denies=payload.field_denies,
         )
+
+        # 越权拦截：角色定义包含的权限码（含上级继承）与非 hide 字段级别须由操作人在全域持有
+        proposed_perms = set(norm_perms)
+        if payload.parent_role_id is not None:
+            parent_defs = await load_reachable_role_definitions(
+                tenant_session, assigned_role_ids={payload.parent_role_id}
+            )
+            parent_map = {r.role_id: r for r in parent_defs if isinstance(r.role_id, UUID)}
+            proposed_perms.update(_resolve_role_full_perms(payload.parent_role_id, parent_map))
+        proposed_fields = {fkey: lvl for fkey, lvl in norm_policies if lvl is not FieldPolicyLevel.HIDE}
+        if proposed_perms or proposed_fields:
+            depts = await load_department_closure(tenant_session)
+            try:
+                await ensure_within_operator(
+                    fresh_ctx,
+                    tenant_session,
+                    ProposedGrant(
+                        permission_codes=frozenset(proposed_perms),
+                        field_levels=proposed_fields,
+                        covered_department_ids=frozenset(d for d in depts.department_ids if isinstance(d, UUID)),
+                    ),
+                    platform_session=platform_session,
+                    target_type="role",
+                    now=now,
+                )
+            except AppError:
+                committed_denial = True
+                raise
 
         role = Role(
             code=payload.code,
@@ -665,6 +863,23 @@ async def create_role(
             tenant_session.add(RoleScopeDepartment(role_id=role.id, department_id=dept_id))
         for field_key, level in norm_policies:
             tenant_session.add(RoleFieldPolicy(role_id=role.id, field_key=field_key, level=level.value))
+        for code in norm_deny_perms:
+            tenant_session.add(
+                RoleDenyRule(
+                    role_id=role.id,
+                    rule_type=TenantDenyRuleType.PERMISSION.value,
+                    permission_code=code,
+                )
+            )
+        for field_key, denied_lvl in norm_field_denies:
+            tenant_session.add(
+                RoleDenyRule(
+                    role_id=role.id,
+                    rule_type=TenantDenyRuleType.FIELD.value,
+                    field_key=field_key,
+                    denied_level=denied_lvl.value,
+                )
+            )
         await tenant_session.flush()
 
         await bump_policy_version(tenant_session, tenant_id=fresh_ctx.tenant_id, publisher=publisher)
@@ -688,6 +903,27 @@ async def create_role(
                 "field_policies": _format_field_policies_for_audit({fkey: lvl.value for fkey, lvl in norm_policies}),
             },
         )
+        if norm_deny_perms or norm_field_denies:
+            await write_tenant_audit(
+                tenant_session,
+                action=TenantAuditAction.ROLE_DENY_RULES_CHANGED,
+                actor_type=TenantAuditActorType.ACCOUNT,
+                actor_account_id=fresh_ctx.account_id,
+                actor_employee_id=fresh_ctx.employee_id,
+                outcome=TenantAuditOutcome.ALLOWED,
+                target_type="role",
+                target_id=role.id,
+                detail={
+                    "role_id": str(role.id),
+                    "role_code": role.code,
+                    "deny_permission_codes_from": "[]",
+                    "deny_permission_codes_to": _format_str_list_for_audit(norm_deny_perms),
+                    "field_denies_from": "{}",
+                    "field_denies_to": _format_field_policies_for_audit(
+                        {fkey: lvl.value for fkey, lvl in norm_field_denies}
+                    ),
+                },
+            )
         detail = await _load_role_detail(tenant_session, role.id)
         if detail is None:
             raise RuntimeError("新建角色后读取详情失败")
@@ -696,7 +932,8 @@ async def create_role(
         await platform_session.rollback()
         return detail
     except BaseException:
-        await _rollback_write_sessions(tenant_session, platform_session)
+        if not committed_denial:
+            await _rollback_write_sessions(tenant_session, platform_session)
         raise
 
 
@@ -711,7 +948,8 @@ async def update_role(
     payload: UpdateRoleRequest,
     clock: UtcClock = utc_now,
 ) -> RoleDetail:
-    """编辑自定义角色（内置角色禁止修改），校验乐观锁与无环继承，同事务递增策略版本并记录前后差异审计。"""
+    """编辑自定义角色（内置角色禁止修改），校验乐观锁、无环继承、越权与职责分离，同事务递增策略版本并记录差异审计。"""
+    committed_denial = False
     try:
         guard_res = await enter_tenant_write_guard(
             ctx,
@@ -721,6 +959,7 @@ async def update_role(
             clock=clock,
         )
         fresh_ctx = guard_res.ctx
+        now = read_clock(clock)
 
         role = (
             await tenant_session.execute(
@@ -772,8 +1011,27 @@ async def update_role(
                 )
             ).all()
         }
+        old_deny_rows = list(
+            (await tenant_session.execute(select(RoleDenyRule).where(RoleDenyRule.role_id == role.id))).scalars().all()
+        )
+        old_deny_perms = sorted(
+            r.permission_code
+            for r in old_deny_rows
+            if r.rule_type == TenantDenyRuleType.PERMISSION.value and r.permission_code is not None
+        )
+        old_field_denies = {
+            r.field_key: r.denied_level
+            for r in old_deny_rows
+            if r.rule_type == TenantDenyRuleType.FIELD.value and r.field_key is not None and r.denied_level is not None
+        }
 
-        norm_perms, norm_depts, norm_policies = await _validate_role_payload_under_lock(
+        (
+            norm_perms,
+            norm_depts,
+            norm_policies,
+            norm_deny_perms,
+            norm_field_denies,
+        ) = await _validate_role_payload_under_lock(
             tenant_session,
             plan_permissions=fresh_ctx.plan_permissions,
             role_id=role.id,
@@ -781,7 +1039,88 @@ async def update_role(
             permission_codes=payload.permission_codes,
             data_scope=payload.data_scope,
             field_policies=payload.field_policies,
+            deny_permission_codes=payload.deny_permission_codes,
+            field_denies=payload.field_denies,
         )
+
+        # 越权拦截：对比新增的权限码（含新上级继承）与提升的字段级别，须在全域持有
+        old_full_perms = set(old_perms)
+        if role.parent_role_id is not None:
+            old_p_defs = await load_reachable_role_definitions(tenant_session, assigned_role_ids={role.parent_role_id})
+            old_p_map = {r.role_id: r for r in old_p_defs if isinstance(r.role_id, UUID)}
+            old_full_perms.update(_resolve_role_full_perms(role.parent_role_id, old_p_map))
+
+        new_full_perms = set(norm_perms)
+        if payload.parent_role_id is not None:
+            new_p_defs = await load_reachable_role_definitions(
+                tenant_session, assigned_role_ids={payload.parent_role_id}
+            )
+            new_p_map = {r.role_id: r for r in new_p_defs if isinstance(r.role_id, UUID)}
+            new_full_perms.update(_resolve_role_full_perms(payload.parent_role_id, new_p_map))
+
+        added_perms = new_full_perms - old_full_perms
+        raised_fields: dict[str, FieldPolicyLevel] = {}
+        for fkey, new_lvl in norm_policies:
+            prev_raw = old_policies.get(fkey)
+            prev_lvl = FieldPolicyLevel(prev_raw) if prev_raw is not None else FieldPolicyLevel.HIDE
+            if field_level_rank(new_lvl) > field_level_rank(prev_lvl):
+                raised_fields[fkey] = new_lvl
+
+        if added_perms or raised_fields:
+            depts = await load_department_closure(tenant_session)
+            try:
+                await ensure_within_operator(
+                    fresh_ctx,
+                    tenant_session,
+                    ProposedGrant(
+                        permission_codes=frozenset(added_perms),
+                        field_levels=raised_fields,
+                        covered_department_ids=frozenset(d for d in depts.department_ids if isinstance(d, UUID)),
+                    ),
+                    platform_session=platform_session,
+                    target_type="role",
+                    target_id=role.id,
+                    now=now,
+                )
+            except AppError:
+                committed_denial = True
+                raise
+
+        # 职责分离校验：对直接/通过组持有该角色（含下级继承角色）的全部员工预演变更
+        holder_ids = await collect_role_holder_employee_ids(tenant_session, role_id=role.id)
+        if holder_ids:
+            new_deny_inputs = tuple(
+                RoleDenyRuleInput(rule_type=DenyRuleType.PERMISSION, permission_code=c) for c in norm_deny_perms
+            ) + tuple(
+                RoleDenyRuleInput(rule_type=DenyRuleType.FIELD, field_key=fk, denied_level=dl)
+                for fk, dl in norm_field_denies
+            )
+            updated_role_def = RoleDefinition(
+                role_id=role.id,
+                code=role.code,
+                name=payload.name,
+                permission_codes=frozenset(norm_perms),
+                parent_role_id=payload.parent_role_id,
+                data_scope_type=DataScopeType(payload.data_scope.type.value),
+                scope_department_ids=frozenset(norm_depts),
+                field_policies=dict(norm_policies),
+                deny_rules=new_deny_inputs,
+            )
+            try:
+                await ensure_separation_of_duties(
+                    tenant_session,
+                    affected_employee_ids=holder_ids,
+                    plan_permissions=fresh_ctx.plan_permissions,
+                    change=PendingAuthChange(override_roles={role.id: updated_role_def}),
+                    actor_ctx=fresh_ctx,
+                    platform_session=platform_session,
+                    now=now,
+                    target_type="role",
+                    target_id=role.id,
+                )
+            except AppError:
+                committed_denial = True
+                raise
 
         name_from = role.name
         desc_from = role.description
@@ -793,11 +1132,12 @@ async def update_role(
         role.parent_role_id = payload.parent_role_id
         role.data_scope_type = payload.data_scope.type.value
         role.version = role.version + 1
-        role.updated_at = clock()
+        role.updated_at = now
 
         await tenant_session.execute(delete(RolePermission).where(RolePermission.role_id == role.id))
         await tenant_session.execute(delete(RoleScopeDepartment).where(RoleScopeDepartment.role_id == role.id))
         await tenant_session.execute(delete(RoleFieldPolicy).where(RoleFieldPolicy.role_id == role.id))
+        await tenant_session.execute(delete(RoleDenyRule).where(RoleDenyRule.role_id == role.id))
         await tenant_session.flush()
 
         for code in norm_perms:
@@ -806,6 +1146,23 @@ async def update_role(
             tenant_session.add(RoleScopeDepartment(role_id=role.id, department_id=dept_id))
         for field_key, level in norm_policies:
             tenant_session.add(RoleFieldPolicy(role_id=role.id, field_key=field_key, level=level.value))
+        for code in norm_deny_perms:
+            tenant_session.add(
+                RoleDenyRule(
+                    role_id=role.id,
+                    rule_type=TenantDenyRuleType.PERMISSION.value,
+                    permission_code=code,
+                )
+            )
+        for field_key, denied_lvl in norm_field_denies:
+            tenant_session.add(
+                RoleDenyRule(
+                    role_id=role.id,
+                    rule_type=TenantDenyRuleType.FIELD.value,
+                    field_key=field_key,
+                    denied_level=denied_lvl.value,
+                )
+            )
         await tenant_session.flush()
 
         await bump_policy_version(tenant_session, tenant_id=fresh_ctx.tenant_id, publisher=publisher)
@@ -836,6 +1193,26 @@ async def update_role(
                 "field_policies_to": _format_field_policies_for_audit({fkey: lvl.value for fkey, lvl in norm_policies}),
             },
         )
+        new_field_denies_dict = {fkey: lvl.value for fkey, lvl in norm_field_denies}
+        if old_deny_perms != norm_deny_perms or old_field_denies != new_field_denies_dict:
+            await write_tenant_audit(
+                tenant_session,
+                action=TenantAuditAction.ROLE_DENY_RULES_CHANGED,
+                actor_type=TenantAuditActorType.ACCOUNT,
+                actor_account_id=fresh_ctx.account_id,
+                actor_employee_id=fresh_ctx.employee_id,
+                outcome=TenantAuditOutcome.ALLOWED,
+                target_type="role",
+                target_id=role.id,
+                detail={
+                    "role_id": str(role.id),
+                    "role_code": role.code,
+                    "deny_permission_codes_from": _format_str_list_for_audit(old_deny_perms),
+                    "deny_permission_codes_to": _format_str_list_for_audit(norm_deny_perms),
+                    "field_denies_from": _format_field_policies_for_audit(old_field_denies),
+                    "field_denies_to": _format_field_policies_for_audit(new_field_denies_dict),
+                },
+            )
         detail = await _load_role_detail(tenant_session, role.id)
         if detail is None:
             raise RuntimeError("编辑角色后读取详情失败")
@@ -844,7 +1221,8 @@ async def update_role(
         await platform_session.rollback()
         return detail
     except BaseException:
-        await _rollback_write_sessions(tenant_session, platform_session)
+        if not committed_denial:
+            await _rollback_write_sessions(tenant_session, platform_session)
         raise
 
 
@@ -899,7 +1277,26 @@ async def delete_role(
                 await tenant_session.execute(select(func.count(Role.id)).where(Role.parent_role_id == role.id))
             ).scalar_one()
         )
-        refs = RoleReferences(role_assignments=assignment_count, child_roles=child_role_count)
+        group_assign_count = int(
+            (
+                await tenant_session.execute(
+                    select(func.count(UserGroupRoleAssignment.id)).where(UserGroupRoleAssignment.role_id == role.id)
+                )
+            ).scalar_one()
+        )
+        template_item_count = int(
+            (
+                await tenant_session.execute(
+                    select(func.count(PermissionTemplateItem.id)).where(PermissionTemplateItem.role_id == role.id)
+                )
+            ).scalar_one()
+        )
+        refs = RoleReferences(
+            role_assignments=assignment_count,
+            child_roles=child_role_count,
+            group_role_assignments=group_assign_count,
+            permission_templates=template_item_count,
+        )
         if refs.total > 0:
             raise AppError(
                 ErrorCode.OBJECT_IN_USE,
@@ -1073,7 +1470,17 @@ async def create_role_assignment(
             await tenant_session.commit()
             await platform_session.rollback()
             committed_denial_audit = True
-            raise AppError(ErrorCode.APPROVAL_REQUIRED, _APPROVAL_REQUIRED_MESSAGE)
+            raise AppError(
+                ErrorCode.APPROVAL_REQUIRED,
+                _APPROVAL_REQUIRED_MESSAGE,
+                detail={
+                    "action": "grant_tenant_admin",
+                    "employee_id": str(payload.employee_id),
+                },
+            )
+
+        now = read_clock(clock)
+        expires_at = _validate_temporary_expires_at(payload.expires_at, now=now, tenant_id=fresh_ctx.tenant_id)
 
         existing_assign_id = (
             await tenant_session.execute(
@@ -1091,11 +1498,67 @@ async def create_role_assignment(
                 message="该员工在此部门域已持有该角色，请勿重复分配",
             )
 
+        # 越权拦截 + 职责分离校验
+        depts = await load_department_closure(tenant_session)
+        role_defs = await load_reachable_role_definitions(tenant_session, assigned_role_ids={role.id})
+        role_map = {r.role_id: r for r in role_defs if isinstance(r.role_id, UUID)}
+        rdef = role_map[role.id]
+        covered, covers_self = role_coverage_for_department(department.id, rdef, depts)
+        try:
+            await ensure_within_operator(
+                fresh_ctx,
+                tenant_session,
+                ProposedGrant(
+                    permission_codes=_resolve_role_full_perms(role.id, role_map),
+                    field_levels=rdef.field_policies,
+                    covered_department_ids=frozenset(d for d in covered if isinstance(d, UUID)),
+                    covers_self=covers_self,
+                    self_anchor_department_id=department.id,
+                ),
+                platform_session=platform_session,
+                target_type="role_assignment",
+                target_id=payload.employee_id,
+                now=now,
+            )
+        except AppError:
+            committed_denial_audit = True
+            raise
+
+        new_assign_id = uuid4()
+        try:
+            await ensure_separation_of_duties(
+                tenant_session,
+                affected_employee_ids=(payload.employee_id,),
+                plan_permissions=fresh_ctx.plan_permissions,
+                change=PendingAuthChange(
+                    add_role_assignments=(
+                        RoleAssignment(
+                            assignment_id=new_assign_id,
+                            employee_id=payload.employee_id,
+                            role_id=role.id,
+                            department_id=department.id,
+                            expires_at=expires_at,
+                        ),
+                    )
+                ),
+                actor_ctx=fresh_ctx,
+                platform_session=platform_session,
+                now=now,
+                target_type="role_assignment",
+                target_id=payload.employee_id,
+            )
+        except AppError:
+            committed_denial_audit = True
+            raise
+
         assignment = EmployeeRoleAssignment(
+            id=new_assign_id,
             employee_id=payload.employee_id,
             role_id=role.id,
             department_id=department.id,
+            expires_at=expires_at,
             created_by_employee_id=fresh_ctx.employee_id,
+            created_at=now,
         )
         tenant_session.add(assignment)
         try:
@@ -1124,6 +1587,8 @@ async def create_role_assignment(
                 "role_id": str(role.id),
                 "role_code": role.code,
                 "department_id": str(department.id),
+                "expires_at": expires_at.isoformat() if expires_at is not None else None,
+                "approval_id": None,
             },
         )
         response = RoleAssignmentResponse(
@@ -1131,6 +1596,9 @@ async def create_role_assignment(
             employee_id=assignment.employee_id,
             role=ParentRoleSummary(role_id=role.id, code=role.code, name=role.name),
             department=RoleDepartmentSummary(department_id=department.id, name=department.name),
+            expires_at=expires_at,
+            expired=False,
+            approval_id=None,
             created_at=assignment.created_at,
         )
         await tenant_session.commit()
@@ -1220,261 +1688,9 @@ async def delete_role_assignment(
         raise
 
 
-# 不注册为 AI 工具：成员拒绝规则属于高危授权策略（接口与页面随 S3B 交付），严禁开放给 AI 智能体。
-async def create_deny_rule(
-    ctx: TenantContext,
-    tenant_session: AsyncSession,
-    platform_session: AsyncSession,
-    *,
-    publisher: PolicyChangePublisher,
-    payload: CreateDenyRuleInput,
-    clock: UtcClock = utc_now,
-) -> DenyRuleItem:
-    """建立成员显式拒绝规则（权限拒绝或敏感字段降级），同事务递增策略版本并记录授权审计。"""
-    try:
-        guard_res = await enter_tenant_write_guard(
-            ctx,
-            platform_session,
-            tenant_session,
-            required_permission=ROLE_ASSIGNMENT_UPDATE,
-            clock=clock,
-        )
-        fresh_ctx = guard_res.ctx
-
-        if not await _ensure_employee_visible_for_caller(fresh_ctx, tenant_session, payload.employee_id):
-            raise AppError(ErrorCode.NOT_FOUND, _EMPLOYEE_NOT_FOUND_MESSAGE)
-
-        if payload.department_id is not None:
-            department = (
-                await tenant_session.execute(
-                    select(Department)
-                    .where(Department.id == payload.department_id)
-                    .order_by(Department.id.asc())
-                    .with_for_update(read=True)
-                )
-            ).scalar_one_or_none()
-            if department is None:
-                _raise_field_validation_error(
-                    loc=("body", "department_id"),
-                    code="department_not_found",
-                    message="指定的部门域不存在",
-                )
-            if not authorize_record(
-                fresh_ctx,
-                ROLE_ASSIGNMENT_UPDATE,
-                domain_id=department.id,
-                owner_employee_id=None,
-            ):
-                raise AppError(ErrorCode.PERMISSION_DENIED, "无权在该部门域设置成员拒绝规则")
-        else:
-            all_dept_ids = frozenset((await tenant_session.execute(select(Department.id))).scalars().all())
-            held_domains = allowed_domains(fresh_ctx, ROLE_ASSIGNMENT_UPDATE)
-            if not all_dept_ids or not all_dept_ids.issubset(held_domains):
-                raise AppError(ErrorCode.PERMISSION_DENIED, "无权设置全租户范围的成员拒绝规则")
-
-        permission_code: str | None = None
-        field_key: str | None = None
-        denied_level: FieldPolicyLevel | None = None
-
-        if payload.rule_type is TenantDenyRuleType.PERMISSION:
-            if payload.field_key is not None or payload.denied_level is not None:
-                _raise_field_validation_error(
-                    loc=("body", "field_key"),
-                    code="unexpected_field_deny_params",
-                    message="功能权限拒绝规则不得填写敏感字段参数",
-                )
-            raw_code = (payload.permission_code or "").strip()
-            if not raw_code:
-                _raise_field_validation_error(
-                    loc=("body", "permission_code"),
-                    code="missing_permission_code",
-                    message="功能权限拒绝规则必须指定权限码",
-                )
-            catalog_row = (
-                await tenant_session.execute(
-                    select(PermissionCatalog.code).where(
-                        PermissionCatalog.code == raw_code,
-                        PermissionCatalog.status == PermissionCatalogStatus.ACTIVE.value,
-                    )
-                )
-            ).scalar_one_or_none()
-            if catalog_row is None:
-                _raise_field_validation_error(
-                    loc=("body", "permission_code"),
-                    code="invalid_permission_code",
-                    message=f"权限码不存在或已废弃：{raw_code}",
-                )
-            permission_code = raw_code
-        else:
-            if payload.permission_code is not None:
-                _raise_field_validation_error(
-                    loc=("body", "permission_code"),
-                    code="unexpected_permission_code",
-                    message="敏感字段拒绝规则不得填写功能权限码",
-                )
-            raw_fkey = (payload.field_key or "").strip()
-            if not raw_fkey or raw_fkey not in FIELD_CATALOG:
-                _raise_field_validation_error(
-                    loc=("body", "field_key"),
-                    code="unknown_field_key",
-                    message=f"未知的敏感字段键：{payload.field_key}",
-                )
-            if payload.denied_level not in {FieldPolicyLevel.PLAIN, FieldPolicyLevel.MASK}:
-                _raise_field_validation_error(
-                    loc=("body", "denied_level"),
-                    code="invalid_denied_level",
-                    message="敏感字段拒绝级别只能为 plain 或 mask",
-                )
-            field_key = raw_fkey
-            denied_level = payload.denied_level
-
-        dup_stmt = select(EmployeeDenyRule.id).where(
-            EmployeeDenyRule.employee_id == payload.employee_id,
-            EmployeeDenyRule.department_id.is_(None)
-            if payload.department_id is None
-            else EmployeeDenyRule.department_id == payload.department_id,
-            EmployeeDenyRule.rule_type == payload.rule_type.value,
-            EmployeeDenyRule.permission_code.is_(None)
-            if permission_code is None
-            else EmployeeDenyRule.permission_code == permission_code,
-            EmployeeDenyRule.field_key.is_(None) if field_key is None else EmployeeDenyRule.field_key == field_key,
-            EmployeeDenyRule.denied_level.is_(None)
-            if denied_level is None
-            else EmployeeDenyRule.denied_level == denied_level.value,
-        )
-        if (await tenant_session.execute(dup_stmt)).scalar_one_or_none() is not None:
-            _raise_field_validation_error(
-                loc=("body", "rule_type"),
-                code="duplicate_deny_rule",
-                message="已存在完全相同的成员拒绝规则",
-            )
-
-        rule = EmployeeDenyRule(
-            employee_id=payload.employee_id,
-            department_id=payload.department_id,
-            rule_type=payload.rule_type.value,
-            permission_code=permission_code,
-            field_key=field_key,
-            denied_level=denied_level.value if denied_level is not None else None,
-            created_by_employee_id=fresh_ctx.employee_id,
-        )
-        tenant_session.add(rule)
-        await tenant_session.flush()
-
-        await bump_policy_version(tenant_session, tenant_id=fresh_ctx.tenant_id, publisher=publisher)
-        await write_tenant_audit(
-            tenant_session,
-            action=TenantAuditAction.DENY_RULE_CREATED,
-            actor_type=TenantAuditActorType.ACCOUNT,
-            actor_account_id=fresh_ctx.account_id,
-            actor_employee_id=fresh_ctx.employee_id,
-            outcome=TenantAuditOutcome.ALLOWED,
-            target_type="deny_rule",
-            target_id=rule.id,
-            detail={
-                "employee_id": str(rule.employee_id),
-                "department_id": str(rule.department_id) if rule.department_id is not None else None,
-                "rule_type": rule.rule_type,
-                "permission_code": rule.permission_code,
-                "field_key": rule.field_key,
-                "denied_level": rule.denied_level,
-            },
-        )
-        result = DenyRuleItem(
-            rule_id=rule.id,
-            employee_id=rule.employee_id,
-            department_id=rule.department_id,
-            rule_type=TenantDenyRuleType(rule.rule_type),
-            permission_code=rule.permission_code,
-            field_key=rule.field_key,
-            denied_level=FieldPolicyLevel(rule.denied_level) if rule.denied_level is not None else None,
-            created_at=rule.created_at,
-        )
-        await tenant_session.commit()
-        await platform_session.rollback()
-        return result
-    except BaseException:
-        await _rollback_write_sessions(tenant_session, platform_session)
-        raise
-
-
-# 不注册为 AI 工具：删除成员拒绝规则属于高危授权策略（接口与页面随 S3B 交付），严禁开放给 AI 智能体。
-async def delete_deny_rule(
-    ctx: TenantContext,
-    tenant_session: AsyncSession,
-    platform_session: AsyncSession,
-    *,
-    publisher: PolicyChangePublisher,
-    rule_id: UUID,
-    clock: UtcClock = utc_now,
-) -> None:
-    """删除成员显式拒绝规则，同事务递增策略版本并记录授权审计。"""
-    try:
-        guard_res = await enter_tenant_write_guard(
-            ctx,
-            platform_session,
-            tenant_session,
-            required_permission=ROLE_ASSIGNMENT_UPDATE,
-            clock=clock,
-        )
-        fresh_ctx = guard_res.ctx
-
-        rule = (
-            await tenant_session.execute(select(EmployeeDenyRule).where(EmployeeDenyRule.id == rule_id))
-        ).scalar_one_or_none()
-        if rule is None:
-            raise AppError(ErrorCode.NOT_FOUND, _DENY_RULE_NOT_FOUND_MESSAGE)
-
-        if not await _ensure_employee_visible_for_caller(fresh_ctx, tenant_session, rule.employee_id):
-            raise AppError(ErrorCode.NOT_FOUND, _DENY_RULE_NOT_FOUND_MESSAGE)
-
-        if rule.department_id is not None:
-            if not authorize_record(
-                fresh_ctx,
-                ROLE_ASSIGNMENT_UPDATE,
-                domain_id=rule.department_id,
-                owner_employee_id=None,
-            ):
-                raise AppError(ErrorCode.PERMISSION_DENIED, "无权在该部门域删除成员拒绝规则")
-        else:
-            all_dept_ids = frozenset((await tenant_session.execute(select(Department.id))).scalars().all())
-            held_domains = allowed_domains(fresh_ctx, ROLE_ASSIGNMENT_UPDATE)
-            if not all_dept_ids or not all_dept_ids.issubset(held_domains):
-                raise AppError(ErrorCode.PERMISSION_DENIED, "无权删除全租户范围的成员拒绝规则")
-
-        audit_detail: dict[str, str | None] = {
-            "employee_id": str(rule.employee_id),
-            "department_id": str(rule.department_id) if rule.department_id is not None else None,
-            "rule_type": rule.rule_type,
-            "permission_code": rule.permission_code,
-            "field_key": rule.field_key,
-            "denied_level": rule.denied_level,
-        }
-        await tenant_session.execute(delete(EmployeeDenyRule).where(EmployeeDenyRule.id == rule.id))
-        await bump_policy_version(tenant_session, tenant_id=fresh_ctx.tenant_id, publisher=publisher)
-        await write_tenant_audit(
-            tenant_session,
-            action=TenantAuditAction.DENY_RULE_DELETED,
-            actor_type=TenantAuditActorType.ACCOUNT,
-            actor_account_id=fresh_ctx.account_id,
-            actor_employee_id=fresh_ctx.employee_id,
-            outcome=TenantAuditOutcome.ALLOWED,
-            target_type="deny_rule",
-            target_id=rule.id,
-            detail=audit_detail,
-        )
-        await tenant_session.commit()
-        await platform_session.rollback()
-    except BaseException:
-        await _rollback_write_sessions(tenant_session, platform_session)
-        raise
-
-
 __all__ = [
-    "create_deny_rule",
     "create_role",
     "create_role_assignment",
-    "delete_deny_rule",
     "delete_role",
     "delete_role_assignment",
     "get_role",

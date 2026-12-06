@@ -48,6 +48,15 @@ RETENTION_DATA_ACCESS_AUDIT_DAYS_KEY: Final[str] = "retention.data_access_audit_
 AUDIT_EXPORT_MAX_ROWS_KEY: Final[str] = "audit.export_max_rows"
 SSE_HEARTBEAT_SECONDS_KEY: Final[str] = "sse.heartbeat_seconds"
 SSE_MAX_CONNECTIONS_PER_ACCOUNT_KEY: Final[str] = "sse.max_connections_per_account"
+AUTH_TEMPORARY_GRANT_MAX_DAYS_KEY: Final[str] = "auth.temporary_grant_max_days"
+AUTH_DELEGATION_MAX_DAYS_KEY: Final[str] = "auth.delegation_max_days"
+
+DEFAULT_AUTH_TEMPORARY_GRANT_MAX_DAYS: Final[int] = 90
+MIN_AUTH_TEMPORARY_GRANT_MAX_DAYS: Final[int] = 1
+MAX_AUTH_TEMPORARY_GRANT_MAX_DAYS: Final[int] = 365
+DEFAULT_AUTH_DELEGATION_MAX_DAYS: Final[int] = 30
+MIN_AUTH_DELEGATION_MAX_DAYS: Final[int] = 1
+MAX_AUTH_DELEGATION_MAX_DAYS: Final[int] = 90
 
 ALLOWED_UPLOAD_EXTENSIONS_UNIVERSE: Final[frozenset[str]] = frozenset(
     {"jpg", "jpeg", "png", "webp", "gif", "pdf", "xlsx", "xls", "csv", "docx", "pptx", "txt"}
@@ -983,6 +992,34 @@ for _default_declaration in (
         unit=ConfigUnit.ROWS,
         minimum=MIN_AUDIT_EXPORT_MAX_ROWS,
         maximum=MAX_AUDIT_EXPORT_MAX_ROWS,
+    ),
+    ConfigDeclaration(
+        name=AUTH_TEMPORARY_GRANT_MAX_DAYS_KEY,
+        title="临时授权最长天数",
+        description="角色分配、组授权与直接授权允许设置的最长有效天数（租户仅可调短）",
+        category=ConfigCategory.SECURITY,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_AUTH_TEMPORARY_GRANT_MAX_DAYS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.DAYS,
+        minimum=MIN_AUTH_TEMPORARY_GRANT_MAX_DAYS,
+        maximum=MAX_AUTH_TEMPORARY_GRANT_MAX_DAYS,
+    ),
+    ConfigDeclaration(
+        name=AUTH_DELEGATION_MAX_DAYS_KEY,
+        title="权限委托最长天数",
+        description="员工发起单次权限委托允许设置的最长有效天数（租户仅可调短）",
+        category=ConfigCategory.SECURITY,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_AUTH_DELEGATION_MAX_DAYS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.DAYS,
+        minimum=MIN_AUTH_DELEGATION_MAX_DAYS,
+        maximum=MAX_AUTH_DELEGATION_MAX_DAYS,
     ),
 ):
     CONFIG_REGISTRY.register(_default_declaration)

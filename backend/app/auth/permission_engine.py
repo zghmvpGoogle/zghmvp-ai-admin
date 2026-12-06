@@ -598,6 +598,52 @@ class EffectiveGrants:
                 _field_caps=field_caps,
             )
 
+        rebuilt_trace: EffectiveGrantsTrace | None = None
+        if self._trace is not None:
+            rebuilt_dom_traces: dict[EntityId, DomainTrace] = {}
+            for dept_id, dtrace in self._trace.domains.items():
+                dom_grant = rebuilt.get(dept_id)
+                new_perms: dict[str, PermissionTraceEntry] = {}
+                for code, pe in dtrace.permissions.items():
+                    kept_sources = tuple(
+                        s
+                        for s in pe.sources
+                        if not (s.source_type == "delegation" and s.delegator_employee_id in blocked)
+                    )
+                    is_eff = dom_grant is not None and code in dom_grant.permissions
+                    new_perms[code] = PermissionTraceEntry(
+                        code=code,
+                        effective=is_eff,
+                        sources=kept_sources,
+                        suppressed_by=pe.suppressed_by,
+                    )
+                new_fields: dict[str, FieldTraceEntry] = {}
+                for fk, fe in dtrace.fields.items():
+                    kept_sources = tuple(
+                        s
+                        for s in fe.sources
+                        if not (s.source_type == "delegation" and s.delegator_employee_id in blocked)
+                    )
+                    lv = (
+                        dom_grant.field_levels.get(fk, FieldPolicyLevel.HIDE)
+                        if dom_grant is not None
+                        else FieldPolicyLevel.HIDE
+                    )
+                    new_fields[fk] = FieldTraceEntry(
+                        field_key=fk,
+                        level=lv,
+                        sources=kept_sources,
+                        capped_by=fe.capped_by,
+                    )
+                rebuilt_dom_traces[dept_id] = DomainTrace(
+                    permissions=MappingProxyType(new_perms),
+                    fields=MappingProxyType(new_fields),
+                )
+            rebuilt_trace = EffectiveGrantsTrace(
+                domains=MappingProxyType(rebuilt_dom_traces),
+                self_domain=self._trace.self_domain,
+            )
+
         return EffectiveGrants(
             subject_employee_id=self.subject_employee_id,
             _domain_grants=MappingProxyType(rebuilt),
@@ -607,7 +653,7 @@ class EffectiveGrants:
             _own_domain_grants=own_map,
             _delegation_layers=remaining,
             _plan_permissions=self._plan_permissions,
-            _trace=None,
+            _trace=rebuilt_trace,
             is_support_subject=self.is_support_subject,
             support_grant_id=self.support_grant_id,
         )

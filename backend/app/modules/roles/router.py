@@ -65,6 +65,7 @@ _ROLE_LIST_SUCCESS_EXAMPLE = RoleListResponse(
             data_scope_type=TenantDataScopeType.ALL,
             permission_count=14,
             assignment_count=1,
+            deny_rule_count=0,
             has_deprecated_permissions=False,
             updated_at=_SAMPLE_UPDATED_AT,
         ),
@@ -77,6 +78,7 @@ _ROLE_LIST_SUCCESS_EXAMPLE = RoleListResponse(
             data_scope_type=TenantDataScopeType.DEPARTMENT_AND_BELOW,
             permission_count=3,
             assignment_count=2,
+            deny_rule_count=0,
             has_deprecated_permissions=False,
             updated_at=_SAMPLE_UPDATED_AT,
         ),
@@ -95,10 +97,12 @@ _ROLE_DETAIL_SUCCESS_EXAMPLE = RoleDetail(
     data_scope_type=TenantDataScopeType.DEPARTMENT_AND_BELOW,
     permission_count=3,
     assignment_count=2,
+    deny_rule_count=0,
     has_deprecated_permissions=False,
     updated_at=_SAMPLE_UPDATED_AT,
     description="负责本部门及下级部门日常人员查看、编辑与导出",
     permission_codes=[USER_EMPLOYEE_EDIT, USER_EMPLOYEE_EXPORT, USER_EMPLOYEE_READ],
+    deny_permission_codes=[],
     data_scope=RoleDataScopeConfig(
         type=TenantDataScopeType.DEPARTMENT_AND_BELOW,
         department_ids=[],
@@ -109,6 +113,7 @@ _ROLE_DETAIL_SUCCESS_EXAMPLE = RoleDetail(
             level=FieldPolicyLevel.PLAIN,
         )
     ],
+    field_denies=[],
     version=1,
 )
 
@@ -121,10 +126,12 @@ _ROLE_CREATED_SUCCESS_EXAMPLE = RoleDetail(
     data_scope_type=TenantDataScopeType.DEPARTMENT_AND_BELOW,
     permission_count=3,
     assignment_count=0,
+    deny_rule_count=0,
     has_deprecated_permissions=False,
     updated_at=_SAMPLE_UPDATED_AT,
     description="负责本部门及下级部门日常人员查看、编辑与导出",
     permission_codes=[USER_EMPLOYEE_EDIT, USER_EMPLOYEE_EXPORT, USER_EMPLOYEE_READ],
+    deny_permission_codes=[],
     data_scope=RoleDataScopeConfig(
         type=TenantDataScopeType.DEPARTMENT_AND_BELOW,
         department_ids=[],
@@ -135,6 +142,7 @@ _ROLE_CREATED_SUCCESS_EXAMPLE = RoleDetail(
             level=FieldPolicyLevel.PLAIN,
         )
     ],
+    field_denies=[],
     version=1,
 )
 
@@ -147,10 +155,12 @@ _ROLE_UPDATED_SUCCESS_EXAMPLE = RoleDetail(
     data_scope_type=TenantDataScopeType.DEPARTMENT,
     permission_count=2,
     assignment_count=2,
+    deny_rule_count=0,
     has_deprecated_permissions=False,
     updated_at=_SAMPLE_UPDATED_AT,
     description="仅查看与编辑本部门员工",
     permission_codes=[USER_EMPLOYEE_EDIT, USER_EMPLOYEE_READ],
+    deny_permission_codes=[],
     data_scope=RoleDataScopeConfig(
         type=TenantDataScopeType.DEPARTMENT,
         department_ids=[],
@@ -161,6 +171,7 @@ _ROLE_UPDATED_SUCCESS_EXAMPLE = RoleDetail(
             level=FieldPolicyLevel.MASK,
         )
     ],
+    field_denies=[],
     version=2,
 )
 
@@ -196,6 +207,9 @@ _ASSIGNMENT_CREATED_SUCCESS_EXAMPLE = RoleAssignmentResponse(
         department_id=_SAMPLE_SALES_DEPT_ID,
         name="销售一部",
     ),
+    expires_at=None,
+    expired=False,
+    approval_id=None,
     created_at=_SAMPLE_UPDATED_AT,
 )
 
@@ -212,7 +226,10 @@ _PERMISSION_DENIED_EXAMPLE = ErrorResponse(
 _APPROVAL_REQUIRED_EXAMPLE = ErrorResponse(
     code=ErrorCode.APPROVAL_REQUIRED,
     message="该操作属于高危操作，需经高危审批",
-    detail=None,
+    detail={
+        "action": "grant_tenant_admin",
+        "employee_id": str(_SAMPLE_EMPLOYEE_ID),
+    },
 )
 _ROLE_NOT_FOUND_EXAMPLE = ErrorResponse(
     code=ErrorCode.NOT_FOUND,
