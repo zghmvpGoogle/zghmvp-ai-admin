@@ -246,3 +246,57 @@ _Avoid_: 覆盖发布、热更新公告
 **对象级授权 / 协作者**：
 存在租户库 `object_grants`（受 `app/auth/object_access.py` 统一判定）的业务对象级共享授权，支持按员工或部门授予 `read` / `edit` 权限；S5B 首个落地场景为公告草稿**协作者**（所有者与具备 `edit` 授权的协作者可编辑同一草稿，删除/协作者管理仅限所有者或具全量公告权限管理员）。
 _Avoid_: 共享白名单、草稿编辑组
+
+## AI 网关、智能体运行时与确认凭证（S6）
+
+**AI 场景**：
+后端按用途划分的 5 个固定场景枚举（`assistant_chat` 全局助手对话、`list_filter` 列表自然语言筛选、`record_summary` 受限记录摘要、`form_fill` 表单智能预填、`announcement_draft` 公告草稿写作辅助）；每个场景独立配置主备模型路由、提示词版本、模型超时与可外发字段白名单。
+_Avoid_: 模型用途、功能槽位
+
+**核准供应商**：
+代码中固定枚举并绑定唯一官方基址的外部大模型供应商目录（`deepseek`、`dashscope_cn`，以及仅限 `APP_ENV=development` 的 `dev_local`）；平台与租户只能选择核准目录，出网传输层（`EgressGuardTransport`）按核准主机名白名单拦截任何非核准地址与重定向，杜绝 SSRF。
+_Avoid_: 自定义模型接口、任意 OpenAI 地址
+
+**开发测试用模型**：
+仅在 `APP_ENV=development` 下可见并允许启用的核准供应商槽位 `dev_local`，接口地址限制为 `https://` 或回环 `http://`，由 `scripts/dev_env.py seed-ai` 在进程内从 `.env.local` 加密录入（严禁打印明文或末四位）；非开发环境启动即 Fail-Fast 报错且接口拒绝读写，租户自有密钥永久禁止绑定 `dev_local`。
+_Avoid_: 本地代理模型、测试万能通道
+
+**密钥来源**：
+单次 AI 场景路由实际使用的凭证归属（`platform` 平台密钥或 `tenant` 租户自有密钥）。使用平台密钥时受套餐月度 Token 额度约束并记入平台额度台账；使用租户自有密钥时跳过平台月度 Token 扣减，但仍受单用户 60 秒滑窗限流与统一计量审计约束。
+_Avoid_: 计费账号、API 归属
+
+**额度预留 / 结算**：
+防止并发请求击穿月度 Token 额度的两阶段原子台账机制：每次使用平台密钥的模型请求开始前，经单条条件 `UPDATE ai_quota_months ... RETURNING` 原子预留预估 Token 并写入 `ai_quota_reservations`（`reserved`）；请求成功后按实际 Token 结算（`settled`）并归还多余预留，失败时释放（`released`）；每 5 分钟由平台周期任务 `ai.release_stale_reservations` 兜底回收超时悬挂预留。
+_Avoid_: 事后扣费、内存计数器
+
+**可外发字段清单**：
+按 5 个 AI 场景在 `app/ai/egress.py` 中静态声明的 `EGRESS_WHITELIST` 投影规则；任何业务数据或工具返回在离开应用进入外部模型前，先按场景白名单递归剔除非声明字段（如手机号、身份证号、密钥与内网地址），只保留最小必要结构化字段。
+_Avoid_: 字段黑名单、前端过滤
+
+**PII 正则脱敏**：
+在 `EGRESS_WHITELIST` 字段投影之后的第二道纵深防线，对所有发往模型的文本与工具输出执行固定正则替换：`[手机号]`（含 `1xx****xxxx` 脱敏形态）、`[身份证号]`、经 Luhn 校验的 `[银行卡号]`、`[邮箱]` 与 `[凭据]`，确保明文与半掩码个人敏感信息绝不外泄。
+_Avoid_: 简单打码、事后脱敏
+
+**运行 / 一轮**：
+租户库 `ai_runs` 中记录的一次完整智能体执行实例（`chat` 普通对话、`resume` 审批续跑、`page` 页面 AI），受 6 项系统参数（请求步数、工具次数、工具超时、只读重试、单轮总时长与分场景模型超时）硬约束；暂停后经确认恢复的续跑与父暂停运行共享同一 `conversation_id`，累计并扣减暂停前已消耗步数与耗时。
+_Avoid_: 对话消息、调用链路
+
+**确认凭证**：
+遵循 ADR 0008、存于租户库 `ai_confirmations` 的一次性写入授权凭证，绑定租户、账号、会话编号、会话版本号、工具名、规范化参数 SHA-256 摘要、目标对象版本号与有效期（`ai.confirmation_ttl_seconds`）；前端确认卡片仅作交互展示，服务端经单条原子 `UPDATE ... WHERE state='open' AND expires_at > now RETURNING` 消费并实时重算有效权限后才放行写入执行。
+_Avoid_: 前端审批标记、可复用确认码
+
+**确认批次**：
+同一条模型回复中同时提出的一笔或多笔 `confirm_write` 写入调用（共享同一 `paused_run_id`）；用户需逐卡提交决定（仅记录 `approved` / `rejected`，不消费不执行），全部卡片收齐后经 `FOR UPDATE` 锁定父暂停运行只恢复执行一次，未收齐前续跑直接返回 `409 AI_CONFIRMATION_INVALID(batch_incomplete)` 且零消费。
+_Avoid_: 单卡立即执行、批量审批单
+
+**作废原因**：
+确认凭证未能消费执行或被置为 `void` / `invalid` 时记录的稳定机器可读原因码（`expired`、`user_rejected`、`session_changed`、`decision_locked`、`consumed`、`args_mismatch`、`permission_changed`、`version_conflict`、`state_invalid`、`permission_denied`、`conversation_deleted` 等），用于前端展示精确中文失效说明与审计追溯。
+_Avoid_: 错误文案、失败备注
+
+**提示词版本**：
+以不可变 Python 模块（`app/ai/prompts/<scene>/v1.py`）加锁文件（`versions.lock.json`）管理的各场景系统提示词版本；仅支持在场景路由中切换已发布版本号，不支持页面在线编辑或覆盖既有版本，受架构测试强制防篡改校验。
+_Avoid_: 动态提示词模板、库表文案
+
+**页面 AI 规格**：
+由业务模块在 `tools.py` 中通过 `@ai_list_filter`、`@ai_record_summary`、`@ai_form_fill`、`@ai_writing_assist` 登记的页面内 AI 结构化能力声明（含页面/表单键、所需业务权限码、数据准备器、Pydantic 输出模型与服务端输出再校验器）；统一由 `app/modules/ai/service.py` 编排执行，不自动落库写入。
+_Avoid_: 页面自定义接口、前端直连模型

@@ -6,6 +6,10 @@ from uuid import uuid4
 import pytest
 
 from app.auth.permissions import (
+    AI_ASSISTANT_USE,
+    AI_SETTING_EDIT,
+    AI_SETTING_READ,
+    AI_USAGE_READ,
     ANNOUNCEMENT_DRAFT_EDIT,
     ANNOUNCEMENT_ITEM_EXPORT,
     ANNOUNCEMENT_ITEM_MANAGE,
@@ -49,6 +53,8 @@ from app.auth.permissions import (
     PLATFORM_ADMIN_READ,
     PLATFORM_ADMIN_RESET_PASSWORD,
     PLATFORM_ADMIN_UPDATE_STATUS,
+    PLATFORM_AI_EDIT,
+    PLATFORM_AI_READ,
     PLATFORM_ANNOUNCEMENT_EDIT,
     PLATFORM_ANNOUNCEMENT_EXPORT,
     PLATFORM_ANNOUNCEMENT_PUBLISH,
@@ -197,6 +203,14 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         "platform:announcement:revoke",
         "platform:announcement:export",
     }
+    ai_platform_codes = {
+        PLATFORM_AI_READ,
+        PLATFORM_AI_EDIT,
+    }
+    assert ai_platform_codes == {
+        "platform:ai:read",
+        "platform:ai:edit",
+    }
     expected_codes = (
         admin_codes
         | plan_codes
@@ -206,11 +220,16 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         | audit_codes
         | approval_codes
         | announcement_codes
+        | ai_platform_codes
     )
     assert expected_codes == PLATFORM_PERMISSION_CODES
     assert list_permission_codes(scope=PermissionScope.PLATFORM) == tuple(sorted(PLATFORM_PERMISSION_CODES))
 
     expected_tenant_scope_codes = {
+        AI_ASSISTANT_USE,
+        AI_SETTING_EDIT,
+        AI_SETTING_READ,
+        AI_USAGE_READ,
         ANNOUNCEMENT_DRAFT_EDIT,
         ANNOUNCEMENT_ITEM_EXPORT,
         ANNOUNCEMENT_ITEM_MANAGE,
@@ -263,6 +282,10 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         TASK_ITEM_READ,
     }
     assert expected_tenant_scope_codes == {
+        "ai:assistant:use",
+        "ai:setting:edit",
+        "ai:setting:read",
+        "ai:usage:read",
         "announcement:draft:edit",
         "announcement:item:export",
         "announcement:item:manage",
@@ -373,7 +396,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         for item in MENU_CATALOG
     )
 
-    # 平台会话 + 持有全部平台权限码 -> 返回全部 9 项平台菜单
+    # 平台会话 + 持有全部平台权限码 -> 返回全部 10 项平台菜单
     visible = filter_menus_for_session(SessionType.PLATFORM, PLATFORM_PERMISSION_CODES)
     assert [(m.key, m.title, m.path) for m in visible] == [
         ("platform.admins", "平台管理员", "/platform/admins"),
@@ -383,6 +406,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         ("platform.approvals", "高危审批", "/platform/approvals"),
         ("platform.support", "我的排障授权", "/platform/support-access"),
         ("platform.settings", "系统参数", "/platform/settings"),
+        ("platform.ai_providers", "AI 供应商", "/platform/ai-providers"),
         ("platform.announcements", "平台公告", "/platform/announcements"),
         ("platform.audit", "审计日志", "/platform/audit"),
     ]
@@ -425,6 +449,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         ("tenant.dictionaries", "数据字典", "/system/dictionaries"),
         ("tenant.announcements", "公告管理", "/system/announcements"),
         ("tenant.settings", "系统参数", "/system/settings"),
+        ("tenant.ai_settings", "AI 管理", "/system/ai-settings"),
         ("tenant.files", "文件管理", "/system/files"),
         ("tenant.audit", "审计日志", "/system/audit"),
     ]
@@ -450,8 +475,18 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
 
 
 def test_list_grouped_permission_options_filters_tenant_scope_and_sorts_deterministically() -> None:
-    # S5B 登记全部租户类权限码，按模块稳定分组与权限码升序返回
+    # S6 登记全部租户类权限码，按模块稳定分组与权限码升序返回
     assert list_grouped_permission_options(scope=PermissionScope.TENANT) == (
+        PermissionOptionGroup(
+            module="ai",
+            module_title="AI 助手",
+            permissions=(
+                PermissionOptionItem(code="ai:assistant:use", title="使用 AI 助手与页面 AI"),
+                PermissionOptionItem(code="ai:setting:edit", title="管理租户 AI 密钥与路由"),
+                PermissionOptionItem(code="ai:setting:read", title="查看租户 AI 配置"),
+                PermissionOptionItem(code="ai:usage:read", title="查看租户 AI 用量与额度"),
+            ),
+        ),
         PermissionOptionGroup(
             module="announcements",
             module_title="公告管理",

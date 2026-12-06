@@ -126,6 +126,7 @@ async def _parse_sse_events(
     stop_after_types: set[str] | None = None,
     max_events: int = 10,
     timeout: float = 8.0,
+    on_ready: asyncio.Event | None = None,
 ) -> tuple[list[tuple[str, dict[str, Any]]], int]:
     """从流式 HTTP 响应逐行解析 SSE 事件帧与 `: ping` 心跳计数。"""
     events: list[tuple[str, dict[str, Any]]] = []
@@ -149,6 +150,8 @@ async def _parse_sse_events(
                 if current_event is not None and data_lines:
                     parsed = json.loads("\n".join(data_lines))
                     events.append((current_event, parsed))
+                    if current_event == "ready" and on_ready is not None:
+                        on_ready.set()
                     if stop_after_types and current_event in stop_after_types:
                         return
                     if len(events) >= max_events:
@@ -604,6 +607,10 @@ def test_b1_b2_b3_b4_b5_sse_auth_expiry_revocation_multi_instance_and_limits(
                 received_b: list[tuple[str, dict[str, Any]]] = []
                 received_other: list[tuple[str, dict[str, Any]]] = []
 
+                ready_main = asyncio.Event()
+                ready_iso_b = asyncio.Event()
+                ready_iso_li = asyncio.Event()
+
                 async def _stream_chen_a_on_b() -> None:
                     async with client_b.stream("GET", "/api/v1/events/stream", headers=_auth(chen_a_tok)) as resp:
                         assert resp.status_code == 200
@@ -614,10 +621,11 @@ def test_b1_b2_b3_b4_b5_sse_auth_expiry_revocation_multi_instance_and_limits(
                             resp.aiter_lines(),
                             stop_after_types={"task.updated"},
                             timeout=6.0,
+                            on_ready=ready_main,
                         )
                         received_b.extend(evts)
 
-                async def _stream_isolated(tok: str) -> None:
+                async def _stream_isolated(tok: str, ready_evt: asyncio.Event) -> None:
                     async with client_b.stream("GET", "/api/v1/events/stream", headers=_auth(tok)) as resp:
                         assert resp.status_code == 200
                         try:
@@ -625,15 +633,19 @@ def test_b1_b2_b3_b4_b5_sse_auth_expiry_revocation_multi_instance_and_limits(
                                 resp.aiter_lines(),
                                 stop_after_types={"task.updated"},
                                 timeout=1.2,
+                                on_ready=ready_evt,
                             )
                             received_other.extend(evts)
                         except TimeoutError:
                             pass
 
                 t_main = asyncio.create_task(_stream_chen_a_on_b())
-                t_iso_b = asyncio.create_task(_stream_isolated(chen_b_tok))
-                t_iso_li = asyncio.create_task(_stream_isolated(li_a_tok))
-                await asyncio.sleep(0.3)
+                t_iso_b = asyncio.create_task(_stream_isolated(chen_b_tok, ready_iso_b))
+                t_iso_li = asyncio.create_task(_stream_isolated(li_a_tok, ready_iso_li))
+                await asyncio.wait_for(
+                    asyncio.gather(ready_main.wait(), ready_iso_b.wait(), ready_iso_li.wait()),
+                    timeout=5.0,
+                )
 
                 # 在实例 A 的平台库上投递并推进租户 A 属于陈静的任务进度
                 async with app_a.state.platform_session_factory() as ps, ps.begin():
@@ -673,6 +685,7 @@ def test_b1_b2_b3_b4_b5_sse_auth_expiry_revocation_multi_instance_and_limits(
 
                 # B3: 切换租户（session_version 递增）-> 旧流立刻收到 session_closed(reason="stale") 并关闭
                 stale_events: list[tuple[str, dict[str, Any]]] = []
+                ready_stale = asyncio.Event()
 
                 async def _stream_until_stale() -> None:
                     async with client_b.stream("GET", "/api/v1/events/stream", headers=_auth(chen_a_tok)) as resp:
@@ -681,11 +694,12 @@ def test_b1_b2_b3_b4_b5_sse_auth_expiry_revocation_multi_instance_and_limits(
                             resp.aiter_lines(),
                             stop_after_types={"session_closed"},
                             timeout=5.0,
+                            on_ready=ready_stale,
                         )
                         stale_events.extend(evts)
 
                 t_stale = asyncio.create_task(_stream_until_stale())
-                await asyncio.sleep(0.25)
+                await asyncio.wait_for(ready_stale.wait(), timeout=5.0)
                 # 在实例 A 上把陈静切到租户 B（触发 session_changed -> 实例 B 立即断开）
                 r_switch = await client_a.post(
                     "/api/v1/session/tenant",
@@ -701,6 +715,7 @@ def test_b1_b2_b3_b4_b5_sse_auth_expiry_revocation_multi_instance_and_limits(
 
                 # B3 (断监听兜底): 终止实例 B 的 LISTEN 连接，然后实例 A 撤销会话 -> 实例 B 经周期校准仍关闭连接
                 revoked_events: list[tuple[str, dict[str, Any]]] = []
+                ready_rev = asyncio.Event()
 
                 async def _stream_until_revoked() -> None:
                     async with client_b.stream(
@@ -711,11 +726,12 @@ def test_b1_b2_b3_b4_b5_sse_auth_expiry_revocation_multi_instance_and_limits(
                             resp.aiter_lines(),
                             stop_after_types={"session_closed"},
                             timeout=10.0,
+                            on_ready=ready_rev,
                         )
                         revoked_events.extend(evts)
 
                 t_rev = asyncio.create_task(_stream_until_revoked())
-                await asyncio.sleep(0.25)
+                await asyncio.wait_for(ready_rev.wait(), timeout=5.0)
 
                 # 杀掉实例 B 的平台监听连接
                 app_b_listener_name = app_b.state.platform_listener.application_name

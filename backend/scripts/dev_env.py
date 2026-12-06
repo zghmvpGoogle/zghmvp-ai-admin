@@ -52,6 +52,7 @@ from app.auth.catalog_sync import TENANT_ADMIN_ROLE_CODE
 from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
 from app.auth.guard import build_cli_tenant_context
 from app.auth.permissions import (
+    AI_ASSISTANT_USE,
     ANNOUNCEMENT_DRAFT_EDIT,
     ANNOUNCEMENT_ITEM_PUBLISH,
     ANNOUNCEMENT_ITEM_PUBLISH_URGENT,
@@ -103,6 +104,7 @@ from app.db.tenant.rbac import (
     TenantDataScopeType,
     TenantDenyRuleType,
 )
+from app.modules.ai import service as ai_service
 from app.modules.announcements.schemas import (
     AnnouncementStatus,
     AnnouncementTargets,
@@ -485,6 +487,15 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "先核对目标平台库归属标记及本平台库登记的全部租户库身份标记，任一不符立即中止不删任何库；"
             "全部通过后统一删除已核验租户库与平台库并重新初始化。"
+        ),
+    )
+    subparsers.add_parser(
+        "seed-ai",
+        help="仅开发环境：按本地配置幂等录入 dev_local 开发测试用模型与 5 场景默认路由（缺项跳过，不输出密钥）",
+        description=(
+            "仅在 APP_ENV=development 时在进程内读取 DEV_AI_BASE_URL / DEV_AI_API_KEY / DEV_AI_MODEL，"
+            "经 secret_box 加密写入 dev_local 并设为 5 场景默认主路由；"
+            "任一缺失则跳过且绝不输出密钥、地址、模型名或末四位。"
         ),
     )
     return parser
@@ -1973,21 +1984,21 @@ _ALPHA_ROLE_SPECS: Final[tuple[_GoldenRoleSpec, ...]] = (
         code="dept_manager",
         name="部门经理",
         scope_type=TenantDataScopeType.DEPARTMENT_AND_BELOW,
-        permission_codes=(USER_EMPLOYEE_READ, USER_EMPLOYEE_EDIT, USER_EMPLOYEE_EXPORT),
+        permission_codes=(USER_EMPLOYEE_READ, USER_EMPLOYEE_EDIT, USER_EMPLOYEE_EXPORT, AI_ASSISTANT_USE),
         phone_level=FieldPolicyLevel.PLAIN,
     ),
     _GoldenRoleSpec(
         code="staff",
         name="普通成员",
         scope_type=TenantDataScopeType.DEPARTMENT,
-        permission_codes=(USER_EMPLOYEE_READ,),
+        permission_codes=(USER_EMPLOYEE_READ, AI_ASSISTANT_USE),
         phone_level=FieldPolicyLevel.MASK,
     ),
     _GoldenRoleSpec(
         code="hidden_viewer",
         name="隐藏手机号查看员",
         scope_type=TenantDataScopeType.DEPARTMENT,
-        permission_codes=(USER_EMPLOYEE_READ,),
+        permission_codes=(USER_EMPLOYEE_READ, AI_ASSISTANT_USE),
         phone_level=FieldPolicyLevel.HIDE,
     ),
 )
@@ -1997,7 +2008,7 @@ _BETA_ROLE_SPECS: Final[tuple[_GoldenRoleSpec, ...]] = (
         code="hidden_viewer",
         name="隐藏手机号查看员",
         scope_type=TenantDataScopeType.DEPARTMENT,
-        permission_codes=(USER_EMPLOYEE_READ,),
+        permission_codes=(USER_EMPLOYEE_READ, AI_ASSISTANT_USE),
         phone_level=FieldPolicyLevel.HIDE,
     ),
 )
@@ -3701,6 +3712,124 @@ def _run_setup_pipeline(
         stdout.write("S5B 通知与公告开发数据已存在，已跳过。\n")
 
 
+_DEV_AI_ENV_KEYS: Final[frozenset[str]] = frozenset({"DEV_AI_BASE_URL", "DEV_AI_API_KEY", "DEV_AI_MODEL"})
+
+
+def _read_in_process_env_keys(
+    keys: frozenset[str],
+    *,
+    env: Mapping[str, str] | None,
+    files: Sequence[Path],
+) -> dict[str, str]:
+    """仅在进程内按既有优先级读取指定白名单键（os.environ > 靠后文件 > 靠前文件），严禁写日志或回显。"""
+    merged: dict[str, str] = {}
+    for file_path in files:
+        if not file_path.is_file():
+            continue
+        for lineno, raw_line in enumerate(file_path.read_text(encoding="utf-8").splitlines(), start=1):
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line.removeprefix("export ").strip()
+            if "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            clean_k = k.strip()
+            if clean_k in keys:
+                parsed_v = _parse_env_value(v, file_path, lineno)
+                if parsed_v:
+                    merged[clean_k] = parsed_v
+    source_env = os.environ if env is None else env
+    for key in keys:
+        val = source_env.get(key)
+        if val is not None and val.strip():
+            merged[key] = val.strip()
+    return merged
+
+
+async def _seed_dev_ai_async(
+    platform_database_url: str,
+    *,
+    base_url: str,
+    api_key: str,
+    model_name: str,
+    config_encryption_key: str,
+) -> ai_service.SeedDevAiResult:
+    engine = create_platform_engine(platform_database_url)
+    session_factory = create_platform_session_factory(engine)
+    try:
+        async with session_factory() as p_sess, p_sess.begin():
+            actor_id = (
+                await p_sess.execute(select(PlatformAdmin.account_id).order_by(PlatformAdmin.created_at.asc()).limit(1))
+            ).scalar_one_or_none()
+            if actor_id is None:
+                raise DevEnvError("请先执行 setup 初始化开发平台管理员后再录入开发测试用模型")
+            return await ai_service.seed_dev_local_ai(
+                p_sess,
+                base_url=base_url,
+                api_key=api_key,
+                model_name=model_name,
+                actor_account_id=actor_id,
+                app_env=AppEnv.DEVELOPMENT,
+                secret_box=SecretBox(config_encryption_key),
+            )
+    finally:
+        await engine.dispose()
+
+
+def _run_seed_ai(
+    config: DevEnvConfig,
+    *,
+    env: Mapping[str, str] | None,
+    app_env_files: Sequence[Path] | object | None,
+    local_env_files: Sequence[Path] | object | None,
+    stdout: TextIO,
+) -> tuple[str, ...]:
+    """执行 seed-ai：仅在 APP_ENV=development 进程内读取 DEV_AI_*，返回需脱敏的敏感片段元组。"""
+    resolved_local_files: Sequence[Path] = (
+        _DEFAULT_LOCAL_ENV_FILES
+        if local_env_files is AUTO_ENV_FILES
+        else (tuple(local_env_files) if isinstance(local_env_files, Sequence) else ())
+    )
+    resolved_app_files: Sequence[Path] = (
+        _DEFAULT_APP_ENV_FILES
+        if app_env_files is AUTO_ENV_FILES
+        else (tuple(app_env_files) if isinstance(app_env_files, Sequence) else ())
+    )
+    dev_ai = _read_in_process_env_keys(_DEV_AI_ENV_KEYS, env=env, files=resolved_local_files)
+    base_url = dev_ai.get("DEV_AI_BASE_URL", "").strip()
+    api_key = dev_ai.get("DEV_AI_API_KEY", "").strip()
+    model_name = dev_ai.get("DEV_AI_MODEL", "").strip()
+    redaction_tokens = tuple(t for t in (base_url, api_key, model_name, api_key[-4:] if len(api_key) >= 4 else "") if t)
+
+    if not base_url or not api_key or not model_name:
+        stdout.write("未配置开发测试用模型，已跳过。\n")
+        return redaction_tokens
+
+    enc_map = _read_in_process_env_keys(frozenset({"CONFIG_ENCRYPTION_KEY"}), env=env, files=resolved_app_files)
+    enc_key = enc_map.get("CONFIG_ENCRYPTION_KEY", "").strip()
+    if not enc_key:
+        raise DevEnvError("缺少 CONFIG_ENCRYPTION_KEY，请先执行 setup 或在 .env 中配置")
+
+    try:
+        asyncio.run(
+            _seed_dev_ai_async(
+                config.platform_database_url.get_secret_value(),
+                base_url=base_url,
+                api_key=api_key,
+                model_name=model_name,
+                config_encryption_key=enc_key,
+            )
+        )
+    except DevEnvError as exc:
+        raise DevEnvError(_redact_secrets(str(exc), redaction_tokens)) from None
+    except AppError as exc:
+        raise DevEnvError(_redact_secrets(exc.message, redaction_tokens)) from None
+    stdout.write("已录入开发测试用模型与默认路由。\n")
+    return redaction_tokens
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -3775,6 +3904,14 @@ def main(
                     stdout=out,
                     app_env_files=app_env_files,
                 )
+                ai_secret_tokens = _run_seed_ai(
+                    config,
+                    env=env,
+                    app_env_files=app_env_files,
+                    local_env_files=local_env_files,
+                    stdout=out,
+                )
+                secret_tokens = (*secret_tokens, *ai_secret_tokens)
                 return 0
 
             if args.command == "setup":
@@ -3793,7 +3930,18 @@ def main(
                 )
                 return 0
 
-            raise _CliArgumentError("无效的子命令，可用子命令：setup、reset")
+            if args.command == "seed-ai":
+                ai_secret_tokens = _run_seed_ai(
+                    config,
+                    env=env,
+                    app_env_files=app_env_files,
+                    local_env_files=local_env_files,
+                    stdout=out,
+                )
+                secret_tokens = (*secret_tokens, *ai_secret_tokens)
+                return 0
+
+            raise _CliArgumentError("无效的子命令，可用子命令：setup、reset、seed-ai")
     except DevEnvError as exc:
         err.write(f"错误：{_redact_secrets(str(exc), secret_tokens)}\n")
         return 1

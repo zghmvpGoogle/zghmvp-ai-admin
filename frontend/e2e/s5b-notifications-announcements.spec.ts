@@ -232,6 +232,8 @@ test.describe
   let scenario1Version1Id = ''
 
   test.beforeAll(async ({ browser, fullstack }) => {
+    // Playwright 的 describe.configure({ timeout }) 不自动延长 beforeAll 钩子，显式放宽至 150s
+    test.setTimeout(150_000)
     expect(fullstack.workerPid).not.toBeNull()
     expect(isProcessGroupAlive(fullstack.workerPid)).toBe(true)
     expect(fullstack.secondaryBackendPid).not.toBeNull()

@@ -100,6 +100,11 @@ class AuditAction(StrEnum):
     PLATFORM_ANNOUNCEMENT_REMINDED = "platform_announcement.reminded"
     PLATFORM_ANNOUNCEMENT_RECIPIENTS_EXPORTED = "platform_announcement.recipients_exported"
     PLATFORM_ANNOUNCEMENT_ACKNOWLEDGED = "platform_announcement.acknowledged"
+    PLATFORM_AI_PROVIDER_UPDATED = "platform_ai.provider_updated"
+    PLATFORM_AI_MODEL_CREATED = "platform_ai.model_created"
+    PLATFORM_AI_MODEL_UPDATED = "platform_ai.model_updated"
+    PLATFORM_AI_SCENE_ROUTE_UPDATED = "platform_ai.scene_route_updated"
+    PLATFORM_AI_CONNECTION_TESTED = "platform_ai.connection_tested"
 
 
 @dataclass(frozen=True)
@@ -317,6 +322,21 @@ _ACTION_POLICIES: Final[Mapping[AuditAction, _AuditActionPolicy]] = MappingProxy
             allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
         ),
         AuditAction.PLATFORM_ANNOUNCEMENT_ACKNOWLEDGED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLATFORM_AI_PROVIDER_UPDATED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLATFORM_AI_MODEL_CREATED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLATFORM_AI_MODEL_UPDATED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLATFORM_AI_SCENE_ROUTE_UPDATED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLATFORM_AI_CONNECTION_TESTED: _AuditActionPolicy(
             allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
         ),
     }
@@ -623,6 +643,17 @@ AUDIT_DETAIL_WHITELIST: Final[Mapping[AuditAction, frozenset[str]]] = MappingPro
         AuditAction.PLATFORM_ANNOUNCEMENT_REMINDED: frozenset({"version_id", "version_no", "reminded_count"}),
         AuditAction.PLATFORM_ANNOUNCEMENT_RECIPIENTS_EXPORTED: frozenset({"version_id", "version_no", "row_count"}),
         AuditAction.PLATFORM_ANNOUNCEMENT_ACKNOWLEDGED: frozenset({"announcement_id", "version_id", "version_no"}),
+        AuditAction.PLATFORM_AI_PROVIDER_UPDATED: frozenset(
+            {"provider_code", "enabled", "enabled_changed", "key_changed", "dev_base_url_changed", "version"}
+        ),
+        AuditAction.PLATFORM_AI_MODEL_CREATED: frozenset({"provider_code", "model_name", "display_name", "enabled"}),
+        AuditAction.PLATFORM_AI_MODEL_UPDATED: frozenset({"provider_code", "model_name", "enabled", "version"}),
+        AuditAction.PLATFORM_AI_SCENE_ROUTE_UPDATED: frozenset(
+            {"scene", "primary_model_id", "backup_model_id", "prompt_version", "version"}
+        ),
+        AuditAction.PLATFORM_AI_CONNECTION_TESTED: frozenset(
+            {"provider_code", "model_id", "model_name", "result_kind", "latency_ms"}
+        ),
     }
 )
 

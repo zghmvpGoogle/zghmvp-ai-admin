@@ -35,6 +35,7 @@ from app.db.audit_partitioning import (
 from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, record_platform_audit
 from app.db.platform.tenants import Tenant, TenantLifecycleStatus
 from app.db.tenant.audit import TenantAuditActorType, TenantAuditOutcome
+from app.modules.ai import service as ai_service
 from app.modules.announcements import service as announcements_service
 from app.modules.audit.schemas import (
     RETENTION_TENANT_SWEEP_TASK_NAME,
@@ -136,6 +137,8 @@ class TenantRetentionResult:
     orphan_files_deleted: int
     usage_drifted: bool
     announcement_receipts_purged: int = 0
+    ai_conversations_purged: int = 0
+    ai_model_calls_purged: int = 0
 
 
 async def _ensure_and_drop_partitions(
@@ -468,11 +471,18 @@ async def run_tenant_retention_sweep(
                     extra={"tenant_id": str(tenant_id), "error_type": type(exc).__name__},
                 )
 
-        # 4) 清理到期公告收件记录、重算存储用量并在租户库写入 retention.swept 审计
+        # 4) 清理到期公告收件记录、超期 AI 会话正文与调用计量、重算存储用量并在租户库写入 retention.swept 审计
+        effective_access_cutoff = compute_effective_audit_cutoff(effective_now, access_days)
         async with t_sess.begin():
             announcement_receipts_purged = await announcements_service.purge_expired_announcement_receipts(
                 t_sess,
                 tenant_id=tenant_id,
+                now=effective_now,
+            )
+            ai_conversations_purged, ai_model_calls_purged = await ai_service.purge_expired_ai_data(
+                t_sess,
+                tenant_id=tenant_id,
+                effective_audit_cutoff=effective_access_cutoff,
                 now=effective_now,
             )
             recalc = await files_service.recalculate_usage(t_sess, tenant_id=tenant_id)
@@ -493,6 +503,8 @@ async def run_tenant_retention_sweep(
                     "deleted_files_purged": deleted_files_purged,
                     "orphan_files_deleted": orphan_deleted,
                     "purged_announcement_receipt_count": announcement_receipts_purged,
+                    "purged_ai_conversation_count": ai_conversations_purged,
+                    "purged_ai_call_count": ai_model_calls_purged,
                     "usage_drifted": recalc.drifted,
                 },
             )
@@ -531,6 +543,8 @@ async def run_tenant_retention_sweep(
         orphan_files_deleted=orphan_deleted,
         usage_drifted=recalc.drifted,
         announcement_receipts_purged=announcement_receipts_purged,
+        ai_conversations_purged=ai_conversations_purged,
+        ai_model_calls_purged=ai_model_calls_purged,
     )
 
 

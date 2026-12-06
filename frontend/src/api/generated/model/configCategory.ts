@@ -20,6 +20,7 @@ export const ConfigCategory = {
   retention: 'retention',
   users: 'users',
   announcement: 'announcement',
+  ai: 'ai',
   display: 'display',
   monitoring: 'monitoring',
   system: 'system',

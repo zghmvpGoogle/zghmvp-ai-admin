@@ -1,0 +1,1036 @@
+"""AI 网关唯一模型出口：路由解析、核准供应商构造、外发脱敏、额度预留/结算、主备 1 次切换与安全测连（#121 / #122）。
+
+架构守卫保证：全仓仅本文件允许导入 pydantic_ai.models.openai 与 pydantic_ai.providers.*。
+不注册为 AI 工具：网关层负责所有模型出网管控，严禁暴露给 AI 智能体调用。
+"""
+
+import asyncio
+import contextlib
+import logging
+import time
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any, Final, Literal, cast
+from uuid import UUID
+
+import httpx2 as httpx
+from pydantic_ai import RunContext
+from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.messages import FinalResultEvent, ModelMessage, ModelResponse, ModelResponseStreamEvent
+from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
+from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.providers.deepseek import DeepSeekProvider
+from pydantic_ai.providers.openai import OpenAIProvider
+from pydantic_ai.settings import ModelSettings
+from pydantic_ai.usage import RequestUsage
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.ai.egress import filter_for_egress
+from app.ai.metering import calculate_cost_cny, record_model_call_and_daily_usage
+from app.ai.providers import (
+    APPROVED_PROVIDERS,
+    EgressGuardBlockedError,
+    build_provider_key_aad,
+    create_guarded_httpx_client,
+    resolve_provider_base_url,
+)
+from app.ai.quota import (
+    SCENE_MAX_OUTPUT_TOKENS,
+    estimate_request_tokens,
+    release_platform_quota,
+    reserve_platform_quota,
+    settle_platform_quota,
+)
+from app.core.config_registry import (
+    AI_AGENT_MODEL_TIMEOUT_CHAT_SECONDS_KEY,
+    AI_AGENT_MODEL_TIMEOUT_FILTER_SECONDS_KEY,
+    AI_AGENT_MODEL_TIMEOUT_LONG_SECONDS_KEY,
+    DEFAULT_AI_MODEL_TIMEOUT_CHAT_SECONDS,
+    DEFAULT_AI_MODEL_TIMEOUT_FILTER_SECONDS,
+    DEFAULT_AI_MODEL_TIMEOUT_LONG_SECONDS,
+)
+from app.core.config_store import get_tenant_config_value
+from app.core.errors import AppError, ErrorCode
+from app.core.secret_box import SecretBox, SecretBoxDecryptError
+from app.core.settings import AppEnv
+from app.db.ai_enums import (
+    AiKeySource,
+    AiModelCallAttempt,
+    AiModelCallOutcome,
+    AiProviderCode,
+    AiScene,
+)
+from app.db.platform.ai import AiModel, AiPlatformSceneRoute, AiProvider
+from app.db.platform.plans import Plan
+from app.db.platform.tenants import Tenant
+from app.db.tenant.ai import AiTenantKey, AiTenantSceneRoute
+from app.tenancy import TenantEnginePool, open_tenant_session
+
+logger = logging.getLogger(__name__)
+
+CONNECT_TIMEOUT_SECONDS: Final[float] = 5.0
+CONNECTION_TEST_READ_TIMEOUT_SECONDS: Final[float] = 10.0
+
+type ConnectionTestResultKind = Literal[
+    "ok",
+    "auth_failed",
+    "timeout",
+    "rate_limited",
+    "server_error",
+    "model_not_found",
+    "network_error",
+]
+type InnerModelBuilder = Callable[["ResolvedModelTarget", float], tuple[Model, httpx.AsyncClient | None]]
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedModelTarget:
+    """已解析并解密密钥的单目标模型连接参数（内存短暂持有，严禁记录日志或序列化）。"""
+
+    model_id: UUID
+    provider_code: AiProviderCode
+    model_name: str
+    base_url: str
+    api_key: str
+    input_price_per_million: Decimal
+    output_price_per_million: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedSceneRoute:
+    """按“租户场景覆盖 → 平台默认路由”解析后的完整主备路由快照。"""
+
+    scene: AiScene
+    key_source: AiKeySource
+    prompt_version: str
+    primary: ResolvedModelTarget
+    backup: ResolvedModelTarget | None
+    monthly_token_quota: int
+    requests_per_user_per_minute: int
+    model_timeout_seconds: int
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectionTestResult:
+    """安全测试连接结果：严禁回显上游响应正文。"""
+
+    ok: bool
+    result_kind: ConnectionTestResultKind
+    latency_ms: int
+
+
+def get_scene_model_timeout_seconds(scene: AiScene, *, tenant_id: UUID) -> int:
+    """按场景从租户生效配置读取单次模型请求读超时（秒）。"""
+    if scene is AiScene.ASSISTANT_CHAT:
+        raw = get_tenant_config_value(AI_AGENT_MODEL_TIMEOUT_CHAT_SECONDS_KEY, tenant_id)
+        default = DEFAULT_AI_MODEL_TIMEOUT_CHAT_SECONDS
+    elif scene in {AiScene.LIST_FILTER, AiScene.FORM_FILL}:
+        raw = get_tenant_config_value(AI_AGENT_MODEL_TIMEOUT_FILTER_SECONDS_KEY, tenant_id)
+        default = DEFAULT_AI_MODEL_TIMEOUT_FILTER_SECONDS
+    else:
+        raw = get_tenant_config_value(AI_AGENT_MODEL_TIMEOUT_LONG_SECONDS_KEY, tenant_id)
+        default = DEFAULT_AI_MODEL_TIMEOUT_LONG_SECONDS
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        return default
+    return raw
+
+
+def _build_real_provider_model(
+    target: ResolvedModelTarget,
+    read_timeout_seconds: float,
+    *,
+    inner_transport: httpx.AsyncBaseTransport | None = None,
+) -> tuple[Model, httpx.AsyncClient]:
+    """显式按核准地址与 EgressGuardTransport 构造 Pydantic AI OpenAIChatModel（不读任何默认地址或环境变量）。"""
+    http_client = create_guarded_httpx_client(
+        allowed_urls=(target.base_url,),
+        read_timeout_seconds=read_timeout_seconds,
+        connect_timeout_seconds=CONNECT_TIMEOUT_SECONDS,
+        inner_transport=inner_transport,
+    )
+    if target.provider_code is AiProviderCode.DEEPSEEK:
+        provider: DeepSeekProvider | OpenAIProvider = DeepSeekProvider(
+            api_key=target.api_key,
+            base_url=target.base_url,
+            http_client=http_client,
+        )
+    else:
+        # dashscope_cn（显式指定中国内地地址）与 dev_local 均使用 OpenAIProvider
+        provider = OpenAIProvider(
+            base_url=target.base_url,
+            api_key=target.api_key,
+            http_client=http_client,
+        )
+    model = OpenAIChatModel(target.model_name, provider=provider)
+    return model, http_client
+
+
+def _classify_provider_error(exc: BaseException) -> tuple[AiModelCallOutcome, bool]:
+    """归类上游模型异常并判定是否允许主备切换 1 次（仅超时/网络/429/5xx 允许切换；400/401/403/404 禁止切换）。"""
+    if isinstance(exc, asyncio.CancelledError):
+        return AiModelCallOutcome.CANCELLED, False
+    if isinstance(exc, EgressGuardBlockedError):
+        return AiModelCallOutcome.NETWORK, False
+    if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+        return AiModelCallOutcome.TIMEOUT, True
+    if isinstance(exc, (httpx.ConnectError, httpx.NetworkError, httpx.RemoteProtocolError)):
+        return AiModelCallOutcome.NETWORK, True
+    if isinstance(exc, ModelHTTPError):
+        status = exc.status_code
+        if status == 429:
+            return AiModelCallOutcome.RATE_LIMITED, True
+        if 500 <= status <= 599:
+            return AiModelCallOutcome.SERVER_ERROR, True
+        if status in {401, 403}:
+            return AiModelCallOutcome.AUTH_FAILED, False
+        if status in {400, 404, 422}:
+            return AiModelCallOutcome.BAD_REQUEST, False
+        return AiModelCallOutcome.SERVER_ERROR, False
+    return AiModelCallOutcome.NETWORK, False
+
+
+def _unavailable_error(reason: str = "upstream_failed", message: str = "AI 服务暂时不可用，请稍后重试") -> AppError:
+    return AppError(ErrorCode.AI_UNAVAILABLE, message, detail={"reason": reason})
+
+
+async def resolve_scene_route(
+    platform_session: AsyncSession,
+    tenant_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    scene: AiScene,
+    app_env: AppEnv,
+    secret_box: SecretBox,
+) -> ResolvedSceneRoute:
+    """按“租户场景覆盖 → 平台默认路由”解析主备模型、密钥与租户套餐额度上限。"""
+    plan_row = (
+        await platform_session.execute(
+            select(Plan.ai_monthly_token_quota, Plan.ai_requests_per_user_per_minute)
+            .join(Tenant, Tenant.plan_id == Plan.id)
+            .where(Tenant.id == tenant_id)
+        )
+    ).one_or_none()
+    if plan_row is None:
+        raise _unavailable_error("route_not_configured", "无法读取租户套餐 AI 配额")
+    monthly_quota = int(plan_row[0])
+    rpm_limit = int(plan_row[1])
+
+    tenant_route = await tenant_session.get(AiTenantSceneRoute, scene)
+    if tenant_route is not None:
+        key_source = tenant_route.key_source
+        primary_model_id = tenant_route.primary_model_id
+        backup_model_id = tenant_route.backup_model_id
+        prompt_version = tenant_route.prompt_version
+    else:
+        platform_route = await platform_session.get(AiPlatformSceneRoute, scene)
+        if platform_route is None:
+            raise _unavailable_error("route_not_configured", "当前 AI 场景尚未配置模型路由，请联系管理员")
+        key_source = AiKeySource.PLATFORM
+        primary_model_id = platform_route.primary_model_id
+        backup_model_id = platform_route.backup_model_id
+        prompt_version = platform_route.prompt_version
+
+    model_ids = [primary_model_id] + ([backup_model_id] if backup_model_id is not None else [])
+    models_by_id = {
+        m.id: m
+        for m in (await platform_session.execute(select(AiModel).where(AiModel.id.in_(model_ids)))).scalars().all()
+    }
+    primary_model = models_by_id.get(primary_model_id)
+    if primary_model is None or not primary_model.enabled:
+        raise _unavailable_error("provider_disabled", "该场景主用 AI 模型已停用或不存在")
+
+    backup_model = models_by_id.get(backup_model_id) if backup_model_id is not None else None
+    if backup_model is not None and not backup_model.enabled:
+        backup_model = None
+
+    provider_codes = {primary_model.provider_code}
+    if backup_model is not None:
+        provider_codes.add(backup_model.provider_code)
+
+    providers_by_code = {
+        p.provider_code: p
+        for p in (
+            await platform_session.execute(select(AiProvider).where(AiProvider.provider_code.in_(provider_codes)))
+        )
+        .scalars()
+        .all()
+    }
+    tenant_keys_by_code: dict[AiProviderCode, AiTenantKey] = {}
+    if key_source is AiKeySource.TENANT:
+        tenant_keys_by_code = {
+            k.provider_code: k
+            for k in (
+                await tenant_session.execute(select(AiTenantKey).where(AiTenantKey.provider_code.in_(provider_codes)))
+            )
+            .scalars()
+            .all()
+        }
+
+    def _resolve_target(model_row: AiModel, *, is_primary: bool) -> ResolvedModelTarget | None:
+        spec = APPROVED_PROVIDERS.get(model_row.provider_code)
+        if spec is None or (spec.dev_only and app_env is not AppEnv.DEVELOPMENT):
+            if is_primary:
+                raise _unavailable_error("provider_disabled", "当前环境不允许使用该 AI 供应商")
+            return None
+        provider_row = providers_by_code.get(model_row.provider_code)
+        if provider_row is None or not provider_row.enabled:
+            if is_primary:
+                raise _unavailable_error("provider_disabled", "该场景关联的 AI 供应商尚未启用")
+            return None
+
+        base_url = resolve_provider_base_url(
+            model_row.provider_code,
+            dev_base_url=provider_row.dev_base_url,
+            app_env=app_env,
+        )
+
+        if key_source is AiKeySource.TENANT:
+            if model_row.provider_code is AiProviderCode.DEV_LOCAL:
+                if is_primary:
+                    raise _unavailable_error("tenant_key_missing", "租户自有密钥不可绑定开发测试用模型")
+                return None
+            t_key = tenant_keys_by_code.get(model_row.provider_code)
+            if t_key is None:
+                if is_primary:
+                    raise _unavailable_error("tenant_key_missing", "本租户尚未配置该供应商的自有 API 密钥")
+                return None
+            try:
+                api_key = secret_box.decrypt(
+                    t_key.api_key_ciphertext,
+                    aad=build_provider_key_aad(model_row.provider_code, tenant_id=tenant_id),
+                )
+            except SecretBoxDecryptError:
+                if is_primary:
+                    raise _unavailable_error("tenant_key_missing", "租户 API 密钥无法解密，请重新配置") from None
+                return None
+        else:
+            if provider_row.api_key_ciphertext is None:
+                if is_primary:
+                    raise _unavailable_error("provider_disabled", "平台尚未为该 AI 供应商配置 API 密钥")
+                return None
+            try:
+                api_key = secret_box.decrypt(
+                    provider_row.api_key_ciphertext,
+                    aad=build_provider_key_aad(model_row.provider_code, tenant_id=None),
+                )
+            except SecretBoxDecryptError:
+                if is_primary:
+                    raise _unavailable_error("provider_disabled", "平台 AI 供应商密钥无法解密，请重新配置") from None
+                return None
+
+        return ResolvedModelTarget(
+            model_id=model_row.id,
+            provider_code=model_row.provider_code,
+            model_name=model_row.model_name,
+            base_url=base_url,
+            api_key=api_key,
+            input_price_per_million=model_row.input_price_per_million,
+            output_price_per_million=model_row.output_price_per_million,
+        )
+
+    primary_target = _resolve_target(primary_model, is_primary=True)
+    assert primary_target is not None
+    backup_target = _resolve_target(backup_model, is_primary=False) if backup_model is not None else None
+
+    timeout_seconds = get_scene_model_timeout_seconds(scene, tenant_id=tenant_id)
+    return ResolvedSceneRoute(
+        scene=scene,
+        key_source=key_source,
+        prompt_version=prompt_version,
+        primary=primary_target,
+        backup=backup_target,
+        monthly_token_quota=monthly_quota,
+        requests_per_user_per_minute=rpm_limit,
+        model_timeout_seconds=timeout_seconds,
+    )
+
+
+class _GatewayStreamedResponse(StreamedResponse):
+    """包装内层供应商流式响应：将预读的首块事件无缝回放，并在首块后出错时禁止备切且准确结算计量。"""
+
+    def __init__(
+        self,
+        *,
+        inner: StreamedResponse,
+        inner_iter: AsyncIterator[ModelResponseStreamEvent],
+        has_first_event: bool,
+        first_event: ModelResponseStreamEvent | None,
+        on_midstream_error: Callable[[BaseException], Any],
+    ) -> None:
+        self._inner = inner
+        self._inner_iter = inner_iter
+        self._has_first_event = has_first_event
+        self._first_event = first_event
+        self._on_midstream_error = on_midstream_error
+        self._stream_error: BaseException | None = None
+        super().__init__(model_request_parameters=inner.model_request_parameters)
+
+    @property
+    def stream_error(self) -> BaseException | None:
+        return self._stream_error
+
+    async def _get_event_iterator(self) -> AsyncIterator[ModelResponseStreamEvent]:
+        async for event in self._inner._get_event_iterator():
+            yield event
+
+    def __aiter__(self) -> AsyncIterator[ModelResponseStreamEvent]:
+        async def _gen() -> AsyncIterator[ModelResponseStreamEvent]:
+            if self._has_first_event and self._first_event is not None:
+                evt = self._first_event
+                self._first_event = None
+                self._has_first_event = False
+                yield evt
+            try:
+                async for event in self._inner_iter:
+                    yield event
+            except Exception as exc:
+                self._stream_error = exc
+                await self._on_midstream_error(exc)
+                raise _unavailable_error("upstream_failed") from None
+
+        return _gen()
+
+    def get(self) -> ModelResponse:
+        return self._inner.get()
+
+    @property
+    def final_result_event(self) -> FinalResultEvent | None:
+        return self._inner.final_result_event
+
+    @final_result_event.setter
+    def final_result_event(self, value: FinalResultEvent | None) -> None:
+        if hasattr(self, "_inner"):
+            self._inner.final_result_event = value
+
+    @property
+    def usage(self) -> RequestUsage:
+        return self._inner.usage
+
+    @property
+    def model_name(self) -> str:
+        return self._inner.model_name
+
+    @property
+    def provider_name(self) -> str | None:
+        return self._inner.provider_name
+
+    @property
+    def provider_url(self) -> str | None:
+        return self._inner.provider_url
+
+    @property
+    def timestamp(self) -> datetime:
+        return self._inner.timestamp
+
+    async def cancel(self) -> None:
+        await self._inner.cancel()
+
+
+class GatewayModel(Model):
+    """Pydantic AI Model 子类：统一承载外发过滤脱敏、平台额度预留结算、主备 1 次切换与计量。"""
+
+    def __init__(
+        self,
+        *,
+        route: ResolvedSceneRoute,
+        platform_session_factory: async_sessionmaker[AsyncSession],
+        tenant_id: UUID,
+        account_id: UUID,
+        employee_id: UUID,
+        run_id: UUID,
+        conversation_id: UUID | None = None,
+        engine_pool: TenantEnginePool | None = None,
+        clock: Callable[[], datetime] | None = None,
+        inner_model_builder: InnerModelBuilder | None = None,
+        inner_transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        super().__init__()
+        self._route = route
+        self._platform_session_factory = platform_session_factory
+        self._tenant_id = tenant_id
+        self._account_id = account_id
+        self._employee_id = employee_id
+        self._run_id = run_id
+        self._conversation_id = conversation_id
+        self._engine_pool = engine_pool
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._inner_model_builder = inner_model_builder
+        self._inner_transport = inner_transport
+
+    @property
+    def route(self) -> ResolvedSceneRoute:
+        return self._route
+
+    @property
+    def model_name(self) -> str:
+        return self._route.primary.model_name
+
+    @property
+    def system(self) -> str:
+        return f"gateway:{self._route.primary.provider_code.value}"
+
+    def _effective_settings(self, model_settings: ModelSettings | None) -> ModelSettings:
+        merged: dict[str, Any] = dict(model_settings) if model_settings is not None else {}
+        scene_max = SCENE_MAX_OUTPUT_TOKENS[self._route.scene]
+        existing_max = merged.get("max_tokens")
+        if not isinstance(existing_max, int) or existing_max > scene_max or existing_max <= 0:
+            merged["max_tokens"] = scene_max
+        merged["timeout"] = float(self._route.model_timeout_seconds)
+        return cast(ModelSettings, merged)
+
+    def _construct_inner(self, target: ResolvedModelTarget) -> tuple[Model, httpx.AsyncClient | None]:
+        if self._inner_model_builder is not None:
+            return self._inner_model_builder(target, float(self._route.model_timeout_seconds))
+        return _build_real_provider_model(
+            target,
+            float(self._route.model_timeout_seconds),
+            inner_transport=self._inner_transport,
+        )
+
+    async def _reserve_quota_if_platform(self, estimated_tokens: int) -> UUID | None:
+        if self._route.key_source is not AiKeySource.PLATFORM:
+            return None
+        async with self._platform_session_factory() as p_sess, p_sess.begin():
+            return await reserve_platform_quota(
+                p_sess,
+                tenant_id=self._tenant_id,
+                account_id=self._account_id,
+                run_id=self._run_id,
+                scene=self._route.scene,
+                estimated_tokens=estimated_tokens,
+                monthly_quota=self._route.monthly_token_quota,
+                now=self._clock(),
+            )
+
+    async def _finalize_call(
+        self,
+        *,
+        reservation_id: UUID | None,
+        target: ResolvedModelTarget,
+        attempt: AiModelCallAttempt,
+        outcome: AiModelCallOutcome,
+        input_tokens: int,
+        output_tokens: int,
+        latency_ms: int,
+        settle_reservation: bool,
+        release_reservation: bool,
+        total_calls_for_quota: int = 1,
+        fallback_count_for_quota: int = 0,
+    ) -> None:
+        now = self._clock()
+        cost = calculate_cost_cny(
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            input_price_per_million=target.input_price_per_million,
+            output_price_per_million=target.output_price_per_million,
+        )
+        async with self._platform_session_factory() as p_sess:
+            try:
+                async with open_tenant_session(
+                    self._tenant_id,
+                    platform_session=p_sess,
+                    engine_pool=self._engine_pool,
+                    now=now,
+                ) as t_sess:
+                    await record_model_call_and_daily_usage(
+                        platform_session=p_sess,
+                        tenant_session=t_sess,
+                        tenant_id=self._tenant_id,
+                        run_id=self._run_id,
+                        conversation_id=self._conversation_id,
+                        account_id=self._account_id,
+                        employee_id=self._employee_id,
+                        scene=self._route.scene,
+                        provider_code=target.provider_code,
+                        model_name=target.model_name,
+                        attempt=attempt,
+                        key_source=self._route.key_source,
+                        input_tokens=input_tokens,
+                        output_tokens=output_tokens,
+                        cost_cny=cost,
+                        latency_ms=latency_ms,
+                        outcome=outcome,
+                        now=now,
+                    )
+                    if reservation_id is not None:
+                        if settle_reservation:
+                            await settle_platform_quota(
+                                p_sess,
+                                reservation_id=reservation_id,
+                                actual_tokens=input_tokens + output_tokens,
+                                cost_cny=cost,
+                                call_count=total_calls_for_quota,
+                                fallback_count=fallback_count_for_quota,
+                                now=now,
+                            )
+                        elif release_reservation:
+                            await release_platform_quota(
+                                p_sess,
+                                reservation_id=reservation_id,
+                                actual_tokens=input_tokens + output_tokens,
+                                cost_cny=cost,
+                                call_count=total_calls_for_quota,
+                                fallback_count=fallback_count_for_quota,
+                                now=now,
+                            )
+                    await t_sess.commit()
+                    await p_sess.commit()
+            except Exception:
+                await p_sess.rollback()
+                # 兜底确保平台预留绝不悬挂
+                if reservation_id is not None and (settle_reservation or release_reservation):
+                    async with self._platform_session_factory() as fallback_ps, fallback_ps.begin():
+                        if settle_reservation:
+                            await settle_platform_quota(
+                                fallback_ps,
+                                reservation_id=reservation_id,
+                                actual_tokens=input_tokens + output_tokens,
+                                cost_cny=cost,
+                                call_count=total_calls_for_quota,
+                                fallback_count=fallback_count_for_quota,
+                                now=now,
+                            )
+                        else:
+                            await release_platform_quota(
+                                fallback_ps,
+                                reservation_id=reservation_id,
+                                actual_tokens=input_tokens + output_tokens,
+                                cost_cny=cost,
+                                call_count=total_calls_for_quota,
+                                fallback_count=fallback_count_for_quota,
+                                now=now,
+                            )
+                raise
+
+    async def request(
+        self,
+        messages: list[ModelMessage],
+        model_settings: ModelSettings | None,
+        model_request_parameters: ModelRequestParameters,
+    ) -> ModelResponse:
+        filtered_messages = filter_for_egress(self._route.scene, messages)
+        effective_settings = self._effective_settings(model_settings)
+        est_tokens = estimate_request_tokens(self._route.scene, filtered_messages)
+        reservation_id = await self._reserve_quota_if_platform(est_tokens)
+
+        attempts: list[tuple[AiModelCallAttempt, ResolvedModelTarget]] = [
+            (AiModelCallAttempt.PRIMARY, self._route.primary),
+        ]
+        if self._route.backup is not None:
+            attempts.append((AiModelCallAttempt.FALLBACK, self._route.backup))
+
+        for idx, (attempt, target) in enumerate(attempts):
+            has_next = idx + 1 < len(attempts)
+            start_mono = time.perf_counter()
+            inner_model, http_client = self._construct_inner(target)
+            try:
+                async with AsyncExitStack() as stack:
+                    if http_client is not None:
+                        stack.push_async_callback(http_client.aclose)
+                    response = await inner_model.request(
+                        filtered_messages,
+                        effective_settings,
+                        model_request_parameters,
+                    )
+                latency_ms = int((time.perf_counter() - start_mono) * 1000)
+                in_tok = int(response.usage.input_tokens or 0)
+                out_tok = int(response.usage.output_tokens or 0)
+                await self._finalize_call(
+                    reservation_id=reservation_id,
+                    target=target,
+                    attempt=attempt,
+                    outcome=AiModelCallOutcome.OK,
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    latency_ms=latency_ms,
+                    settle_reservation=True,
+                    release_reservation=False,
+                    total_calls_for_quota=idx + 1,
+                    fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
+                )
+                return response
+            except asyncio.CancelledError:
+                latency_ms = int((time.perf_counter() - start_mono) * 1000)
+                with contextlib.suppress(Exception):
+                    await self._finalize_call(
+                        reservation_id=reservation_id,
+                        target=target,
+                        attempt=attempt,
+                        outcome=AiModelCallOutcome.CANCELLED,
+                        input_tokens=0,
+                        output_tokens=0,
+                        latency_ms=latency_ms,
+                        settle_reservation=False,
+                        release_reservation=True,
+                        total_calls_for_quota=idx + 1,
+                        fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
+                    )
+                raise
+            except Exception as exc:
+                latency_ms = int((time.perf_counter() - start_mono) * 1000)
+                outcome, retryable = _classify_provider_error(exc)
+                logger.warning(
+                    "AI 供应商请求失败",
+                    extra={
+                        "scene": self._route.scene.value,
+                        "provider_code": target.provider_code.value,
+                        "model_name": target.model_name,
+                        "attempt": attempt.value,
+                        "outcome": outcome.value,
+                        "retryable": retryable,
+                        "error_type": type(exc).__name__,
+                    },
+                )
+                should_fallback = retryable and has_next
+                await self._finalize_call(
+                    reservation_id=reservation_id,
+                    target=target,
+                    attempt=attempt,
+                    outcome=outcome,
+                    input_tokens=0,
+                    output_tokens=0,
+                    latency_ms=latency_ms,
+                    settle_reservation=False,
+                    release_reservation=not should_fallback,
+                    total_calls_for_quota=idx + 1,
+                    fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
+                )
+                if should_fallback:
+                    continue
+                raise _unavailable_error("upstream_failed") from None
+
+        raise _unavailable_error("upstream_failed")
+
+    @asynccontextmanager
+    async def request_stream(
+        self,
+        messages: list[ModelMessage],
+        model_settings: ModelSettings | None,
+        model_request_parameters: ModelRequestParameters,
+        run_context: RunContext[Any] | None = None,
+    ) -> AsyncGenerator[StreamedResponse]:
+        filtered_messages = filter_for_egress(self._route.scene, messages)
+        effective_settings = self._effective_settings(model_settings)
+        est_tokens = estimate_request_tokens(self._route.scene, filtered_messages)
+        reservation_id = await self._reserve_quota_if_platform(est_tokens)
+
+        attempts: list[tuple[AiModelCallAttempt, ResolvedModelTarget]] = [
+            (AiModelCallAttempt.PRIMARY, self._route.primary),
+        ]
+        if self._route.backup is not None:
+            attempts.append((AiModelCallAttempt.FALLBACK, self._route.backup))
+
+        active_stack: AsyncExitStack | None = None
+        active_inner: StreamedResponse | None = None
+        active_iter: AsyncIterator[ModelResponseStreamEvent] | None = None
+        active_attempt: AiModelCallAttempt = AiModelCallAttempt.PRIMARY
+        active_target: ResolvedModelTarget = self._route.primary
+        active_start_mono: float = time.perf_counter()
+        active_calls_count: int = 1
+        has_first_event = False
+        first_event: ModelResponseStreamEvent | None = None
+
+        for idx, (attempt, target) in enumerate(attempts):
+            has_next = idx + 1 < len(attempts)
+            start_mono = time.perf_counter()
+            stack = AsyncExitStack()
+            inner_model, http_client = self._construct_inner(target)
+            if http_client is not None:
+                stack.push_async_callback(http_client.aclose)
+            try:
+                inner_resp = await stack.enter_async_context(
+                    inner_model.request_stream(
+                        filtered_messages,
+                        effective_settings,
+                        model_request_parameters,
+                        run_context,
+                    )
+                )
+                inner_iter = inner_resp.__aiter__()
+                try:
+                    first_event = await anext(inner_iter)
+                    has_first_event = True
+                except StopAsyncIteration:
+                    first_event = None
+                    has_first_event = False
+
+                active_stack = stack
+                active_inner = inner_resp
+                active_iter = inner_iter
+                active_attempt = attempt
+                active_target = target
+                active_start_mono = start_mono
+                active_calls_count = idx + 1
+                break
+            except asyncio.CancelledError:
+                await stack.aclose()
+                latency_ms = int((time.perf_counter() - start_mono) * 1000)
+                with contextlib.suppress(Exception):
+                    await self._finalize_call(
+                        reservation_id=reservation_id,
+                        target=target,
+                        attempt=attempt,
+                        outcome=AiModelCallOutcome.CANCELLED,
+                        input_tokens=0,
+                        output_tokens=0,
+                        latency_ms=latency_ms,
+                        settle_reservation=False,
+                        release_reservation=True,
+                        total_calls_for_quota=idx + 1,
+                        fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
+                    )
+                raise
+            except Exception as exc:
+                await stack.aclose()
+                latency_ms = int((time.perf_counter() - start_mono) * 1000)
+                outcome, retryable = _classify_provider_error(exc)
+                logger.warning(
+                    "AI 流式请求首块前失败",
+                    extra={
+                        "scene": self._route.scene.value,
+                        "provider_code": target.provider_code.value,
+                        "model_name": target.model_name,
+                        "attempt": attempt.value,
+                        "outcome": outcome.value,
+                        "retryable": retryable,
+                        "error_type": type(exc).__name__,
+                    },
+                )
+                should_fallback = retryable and has_next
+                await self._finalize_call(
+                    reservation_id=reservation_id,
+                    target=target,
+                    attempt=attempt,
+                    outcome=outcome,
+                    input_tokens=0,
+                    output_tokens=0,
+                    latency_ms=latency_ms,
+                    settle_reservation=False,
+                    release_reservation=not should_fallback,
+                    total_calls_for_quota=idx + 1,
+                    fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
+                )
+                if should_fallback:
+                    continue
+                raise _unavailable_error("upstream_failed") from None
+
+        if active_stack is None or active_inner is None or active_iter is None:
+            raise _unavailable_error("upstream_failed")
+
+        finalized = False
+
+        async def _handle_midstream_error(exc: BaseException) -> None:
+            nonlocal finalized
+            if finalized:
+                return
+            finalized = True
+            latency_ms = int((time.perf_counter() - active_start_mono) * 1000)
+            outcome, _ = _classify_provider_error(exc)
+            in_tok = int(active_inner.usage.input_tokens or 0)
+            out_tok = int(active_inner.usage.output_tokens or 0)
+            logger.warning(
+                "AI 流式请求首块后失败（不触发备切）",
+                extra={
+                    "scene": self._route.scene.value,
+                    "provider_code": active_target.provider_code.value,
+                    "model_name": active_target.model_name,
+                    "attempt": active_attempt.value,
+                    "outcome": outcome.value,
+                    "error_type": type(exc).__name__,
+                },
+            )
+            await self._finalize_call(
+                reservation_id=reservation_id,
+                target=active_target,
+                attempt=active_attempt,
+                outcome=outcome,
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                latency_ms=latency_ms,
+                settle_reservation=False,
+                release_reservation=True,
+                total_calls_for_quota=active_calls_count,
+                fallback_count_for_quota=1 if active_attempt is AiModelCallAttempt.FALLBACK else 0,
+            )
+
+        wrapper = _GatewayStreamedResponse(
+            inner=active_inner,
+            inner_iter=active_iter,
+            has_first_event=has_first_event,
+            first_event=first_event,
+            on_midstream_error=_handle_midstream_error,
+        )
+        try:
+            yield wrapper
+        except BaseException as exc:
+            if not finalized:
+                finalized = True
+                latency_ms = int((time.perf_counter() - active_start_mono) * 1000)
+                outcome = (
+                    AiModelCallOutcome.CANCELLED
+                    if isinstance(exc, asyncio.CancelledError)
+                    else _classify_provider_error(exc)[0]
+                )
+                in_tok = int(active_inner.usage.input_tokens or 0)
+                out_tok = int(active_inner.usage.output_tokens or 0)
+                with contextlib.suppress(Exception):
+                    await self._finalize_call(
+                        reservation_id=reservation_id,
+                        target=active_target,
+                        attempt=active_attempt,
+                        outcome=outcome,
+                        input_tokens=in_tok,
+                        output_tokens=out_tok,
+                        latency_ms=latency_ms,
+                        settle_reservation=False,
+                        release_reservation=True,
+                        total_calls_for_quota=active_calls_count,
+                        fallback_count_for_quota=1 if active_attempt is AiModelCallAttempt.FALLBACK else 0,
+                    )
+            raise
+        finally:
+            try:
+                if not finalized:
+                    finalized = True
+                    latency_ms = int((time.perf_counter() - active_start_mono) * 1000)
+                    in_tok = int(active_inner.usage.input_tokens or 0)
+                    out_tok = int(active_inner.usage.output_tokens or 0)
+                    await self._finalize_call(
+                        reservation_id=reservation_id,
+                        target=active_target,
+                        attempt=active_attempt,
+                        outcome=AiModelCallOutcome.OK,
+                        input_tokens=in_tok,
+                        output_tokens=out_tok,
+                        latency_ms=latency_ms,
+                        settle_reservation=True,
+                        release_reservation=False,
+                        total_calls_for_quota=active_calls_count,
+                        fallback_count_for_quota=1 if active_attempt is AiModelCallAttempt.FALLBACK else 0,
+                    )
+            finally:
+                await active_stack.aclose()
+
+
+async def probe_provider_connection(
+    *,
+    provider_code: AiProviderCode,
+    base_url: str,
+    api_key: str,
+    model_name: str,
+    inner_transport: httpx.AsyncBaseTransport | None = None,
+) -> ConnectionTestResult:
+    """安全测试连接：仅通过 EgressGuardTransport 向核准固定地址发送极短请求，绝不回显响应正文。"""
+    endpoint = f"{base_url.rstrip('/')}/chat/completions"
+    start_mono = time.perf_counter()
+    http_client = create_guarded_httpx_client(
+        allowed_urls=(base_url,),
+        read_timeout_seconds=CONNECTION_TEST_READ_TIMEOUT_SECONDS,
+        connect_timeout_seconds=CONNECT_TIMEOUT_SECONDS,
+        inner_transport=inner_transport,
+    )
+    try:
+        resp = await http_client.post(
+            endpoint,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": model_name,
+                "messages": [{"role": "user", "content": "ping"}],
+                "max_tokens": 1,
+                "stream": False,
+            },
+        )
+        latency_ms = max(0, int((time.perf_counter() - start_mono) * 1000))
+        status = resp.status_code
+        if 200 <= status < 300:
+            return ConnectionTestResult(ok=True, result_kind="ok", latency_ms=latency_ms)
+        if status in {401, 403}:
+            return ConnectionTestResult(ok=False, result_kind="auth_failed", latency_ms=latency_ms)
+        if status == 404:
+            return ConnectionTestResult(ok=False, result_kind="model_not_found", latency_ms=latency_ms)
+        if status == 429:
+            return ConnectionTestResult(ok=False, result_kind="rate_limited", latency_ms=latency_ms)
+        if 500 <= status <= 599:
+            return ConnectionTestResult(ok=False, result_kind="server_error", latency_ms=latency_ms)
+        # 400 等客户端错误常见于模型名不存在，但不回显正文
+        return ConnectionTestResult(ok=False, result_kind="model_not_found", latency_ms=latency_ms)
+    except httpx.TimeoutException:
+        latency_ms = max(0, int((time.perf_counter() - start_mono) * 1000))
+        return ConnectionTestResult(ok=False, result_kind="timeout", latency_ms=latency_ms)
+    except EgressGuardBlockedError:
+        latency_ms = max(0, int((time.perf_counter() - start_mono) * 1000))
+        logger.warning("AI 测试连接被出网守卫拦截", extra={"provider_code": provider_code.value})
+        return ConnectionTestResult(ok=False, result_kind="network_error", latency_ms=latency_ms)
+    except httpx.HTTPError:
+        latency_ms = max(0, int((time.perf_counter() - start_mono) * 1000))
+        return ConnectionTestResult(ok=False, result_kind="network_error", latency_ms=latency_ms)
+    finally:
+        await http_client.aclose()
+
+
+async def build_scene_model(
+    *,
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    tenant_id: UUID,
+    account_id: UUID,
+    employee_id: UUID,
+    run_id: UUID,
+    scene: AiScene,
+    app_env: AppEnv,
+    secret_box: SecretBox,
+    conversation_id: UUID | None = None,
+    engine_pool: TenantEnginePool | None = None,
+    clock: Callable[[], datetime] | None = None,
+    inner_model_builder: InnerModelBuilder | None = None,
+    inner_transport: httpx.AsyncBaseTransport | None = None,
+) -> GatewayModel:
+    """解析场景路由并返回绑定当前租户与运行上下文的 GatewayModel。"""
+    now = (clock or (lambda: datetime.now(UTC)))()
+    async with (
+        platform_session_factory() as p_sess,
+        open_tenant_session(tenant_id, platform_session=p_sess, engine_pool=engine_pool, now=now) as t_sess,
+    ):
+        route = await resolve_scene_route(
+            p_sess,
+            t_sess,
+            tenant_id=tenant_id,
+            scene=scene,
+            app_env=app_env,
+            secret_box=secret_box,
+        )
+    return GatewayModel(
+        route=route,
+        platform_session_factory=platform_session_factory,
+        tenant_id=tenant_id,
+        account_id=account_id,
+        employee_id=employee_id,
+        run_id=run_id,
+        conversation_id=conversation_id,
+        engine_pool=engine_pool,
+        clock=clock,
+        inner_model_builder=inner_model_builder,
+        inner_transport=inner_transport,
+    )
+
+
+__all__ = [
+    "CONNECTION_TEST_READ_TIMEOUT_SECONDS",
+    "CONNECT_TIMEOUT_SECONDS",
+    "ConnectionTestResult",
+    "ConnectionTestResultKind",
+    "GatewayModel",
+    "InnerModelBuilder",
+    "ResolvedModelTarget",
+    "ResolvedSceneRoute",
+    "build_scene_model",
+    "get_scene_model_timeout_seconds",
+    "probe_provider_connection",
+    "resolve_scene_route",
+]

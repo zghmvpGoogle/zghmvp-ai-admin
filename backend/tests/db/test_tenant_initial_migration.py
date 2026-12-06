@@ -82,6 +82,7 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "app.db.tenant.config",
         "app.db.tenant.dictionaries",
         "app.db.tenant.notification_preferences",
+        "app.db.tenant.ai",
     } <= loaded
 
     assert set(TenantBase.metadata.tables) == {
@@ -126,6 +127,13 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "announcement_receipts",
         "stored_files",
         "tenant_storage_usage",
+        "ai_tenant_keys",
+        "ai_tenant_scene_routes",
+        "ai_conversations",
+        "ai_messages",
+        "ai_runs",
+        "ai_confirmations",
+        "ai_model_calls",
     }
     assert set(TenantBase.metadata.tables).isdisjoint(set(PlatformBase.metadata.tables))
 

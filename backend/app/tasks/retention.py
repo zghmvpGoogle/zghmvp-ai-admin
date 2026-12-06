@@ -107,6 +107,8 @@ async def run_tenant_retention_sweep_task(payload: TenantRetentionSweepPayload) 
             + result.deleted_files_purged
             + result.orphan_files_deleted
             + result.announcement_receipts_purged
+            + result.ai_conversations_purged
+            + result.ai_model_calls_purged
         )
     except TenantTaskMaintenanceError, TenantTaskUnavailableError:
         raise

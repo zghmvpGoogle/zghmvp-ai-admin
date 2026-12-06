@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
+import pydantic_ai.models
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -63,9 +64,14 @@ def _validate_admin_url(raw_url: str) -> URL:
     return parsed
 
 
+# 全局硬禁真实外部模型网络请求（ADR 0011 / #121 / #122）
+pydantic_ai.models.ALLOW_MODEL_REQUESTS = False
+
+
 def pytest_sessionstart(session: pytest.Session) -> None:
-    """按工单要求在每次测试会话启动时强制校验真实 PostgreSQL 18 管理库连接地址。"""
+    """按工单要求在每次测试会话启动时强制校验真实 PostgreSQL 18 管理库连接地址与模型出网禁令。"""
     _ = session
+    pydantic_ai.models.ALLOW_MODEL_REQUESTS = False
     os.environ.setdefault("FILE_STORAGE_ROOT", str(TEST_STORAGE_ROOT))
     os.environ.setdefault("FILE_DELIVERY_MODE", FileDeliveryMode.DIRECT.value)
     os.environ.setdefault("CONFIG_ENCRYPTION_KEY", TEST_CONFIG_ENCRYPTION_KEY)

@@ -148,17 +148,65 @@ class TenantAuditAction(StrEnum):
     ANNOUNCEMENT_REMINDED = "announcement.reminded"
     ANNOUNCEMENT_RECIPIENTS_EXPORTED = "announcement.recipients_exported"
     ANNOUNCEMENT_ACKNOWLEDGED = "announcement.acknowledged"
+    AI_KEY_UPDATED = "ai.key_updated"
+    AI_KEY_CLEARED = "ai.key_cleared"
+    AI_SCENE_ROUTE_UPDATED = "ai.scene_route_updated"
+    AI_SCENE_ROUTE_RESET = "ai.scene_route_reset"
+    AI_CONNECTION_TESTED = "ai.connection_tested"
+    AI_TOOL_CALLED = "ai.tool_called"
+    AI_PAGE_ASSIST_RUN = "ai.page_assist_run"
+    AI_CONVERSATION_DELETED = "ai.conversation_deleted"
+    AI_CONFIRMATION_DECIDED = "ai.confirmation_decided"
+    AI_WRITE_CONFIRMED = "ai.write_confirmed"
+    AI_WRITE_REJECTED = "ai.write_rejected"
 
 
-# 租户审计代理人保留键：对全部租户审计动作放行，用于记录委托与平台排障原始身份（#107 / #108）
+# 租户审计代理人与 AI 执行保留键：对全部租户审计动作放行（委托、排障、经由 AI 写入）
 TENANT_AUDIT_PROXY_DETAIL_KEYS: Final[frozenset[str]] = frozenset(
     {
         "delegation_ids",
         "delegator_employee_ids",
         "support_grant_id",
         "support_platform_account_id",
+        "via_ai",
+        "confirmation_id",
     }
 )
+
+
+@dataclass(frozen=True, slots=True)
+class TenantAuditAiContext:
+    """经由 AI 工具触发业务写入时附带的审计上下文（ADR 0008 / #121）。"""
+
+    via_ai: bool = True
+    confirmation_id: UUID | None = None
+
+    def to_detail_fields(self) -> dict[str, TenantAuditDetailScalar]:
+        fields: dict[str, TenantAuditDetailScalar] = {"via_ai": self.via_ai}
+        if self.confirmation_id is not None:
+            fields["confirmation_id"] = str(self.confirmation_id)
+        return fields
+
+
+_CURRENT_TENANT_AUDIT_AI_CONTEXT: contextvars.ContextVar[TenantAuditAiContext | None] = contextvars.ContextVar(
+    "current_tenant_audit_ai_context",
+    default=None,
+)
+
+
+def get_current_tenant_audit_ai_context() -> TenantAuditAiContext | None:
+    """获取当前上下文绑定的 AI 执行审计标记。"""
+    return _CURRENT_TENANT_AUDIT_AI_CONTEXT.get()
+
+
+@contextlib.contextmanager
+def bind_tenant_audit_ai_context(ai_ctx: TenantAuditAiContext | None) -> Generator[None]:
+    """在作用域内绑定 AI 工具执行审计上下文，业务服务写审计时自动附加 via_ai 与 confirmation_id。"""
+    token = _CURRENT_TENANT_AUDIT_AI_CONTEXT.set(ai_ctx)
+    try:
+        yield
+    finally:
+        _CURRENT_TENANT_AUDIT_AI_CONTEXT.reset(token)
 
 
 @dataclass(frozen=True, slots=True)
@@ -699,6 +747,8 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "deleted_files_purged": int,
                     "orphan_files_deleted": int,
                     "purged_announcement_receipt_count": int,
+                    "purged_ai_conversation_count": int,
+                    "purged_ai_call_count": int,
                     "usage_drifted": bool,
                 }
             ),
@@ -1221,6 +1271,123 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                 }
             ),
         ),
+        TenantAuditAction.AI_KEY_UPDATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "provider_code": str,
+                    "key_last4": str,
+                    "version": int,
+                }
+            ),
+        ),
+        TenantAuditAction.AI_KEY_CLEARED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType({"provider_code": str}),
+        ),
+        TenantAuditAction.AI_SCENE_ROUTE_UPDATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "scene": str,
+                    "key_source": str,
+                    "primary_model_id": str,
+                    "backup_model_id": (str, type(None)),
+                    "prompt_version": str,
+                    "version": int,
+                }
+            ),
+        ),
+        TenantAuditAction.AI_SCENE_ROUTE_RESET: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType({"scene": str}),
+        ),
+        TenantAuditAction.AI_CONNECTION_TESTED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "provider_code": str,
+                    "model_id": str,
+                    "model_name": str,
+                    "result_kind": str,
+                    "latency_ms": int,
+                }
+            ),
+        ),
+        TenantAuditAction.AI_TOOL_CALLED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "tool_name": str,
+                    "args_hash": str,
+                    "status": str,
+                    "run_id": str,
+                }
+            ),
+        ),
+        TenantAuditAction.AI_PAGE_ASSIST_RUN: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "scene": str,
+                    "page_key": str,
+                    "record_count": int,
+                    "run_id": str,
+                }
+            ),
+        ),
+        TenantAuditAction.AI_CONVERSATION_DELETED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "conversation_id": str,
+                    "purged_messages": int,
+                    "voided_confirmations": int,
+                }
+            ),
+        ),
+        TenantAuditAction.AI_CONFIRMATION_DECIDED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "tool_name": str,
+                    "decision": str,
+                    "void_reason": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.AI_WRITE_CONFIRMED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "tool_name": str,
+                    "outcome": str,
+                    "target_type": (str, type(None)),
+                    "target_id": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.AI_WRITE_REJECTED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "tool_name": str,
+                    "outcome": str,
+                    "void_reason": (str, type(None)),
+                }
+            ),
+        ),
     }
 )
 
@@ -1280,7 +1447,7 @@ def _validate_tenant_audit_detail(
             )
         expected_type: _DetailFieldTypeSpec | None = field_types.get(key)
         if expected_type is None and key in TENANT_AUDIT_PROXY_DETAIL_KEYS:
-            expected_type = str
+            expected_type = bool if key == "via_ai" else str
         if expected_type is None:
             unknown_keys.append(key)
             continue
@@ -1381,13 +1548,17 @@ async def write_tenant_audit(
         clean_denied_reason = None
 
     validated_detail = _validate_tenant_audit_detail(action, detail)
+    extra_context_fields: dict[str, TenantAuditDetailScalar] = {}
     if actor_type is TenantAuditActorType.ACCOUNT and resolved_proxy is not None:
-        proxy_fields = resolved_proxy.to_detail_fields()
-        if proxy_fields:
-            merged_detail: dict[str, TenantAuditDetailScalar] = dict(validated_detail)
-            for proxy_key, proxy_val in proxy_fields.items():
-                merged_detail.setdefault(proxy_key, proxy_val)
-            validated_detail = _validate_tenant_audit_detail(action, merged_detail)
+        extra_context_fields.update(resolved_proxy.to_detail_fields())
+    ai_ctx = get_current_tenant_audit_ai_context()
+    if actor_type is TenantAuditActorType.ACCOUNT and ai_ctx is not None:
+        extra_context_fields.update(ai_ctx.to_detail_fields())
+    if extra_context_fields:
+        merged_detail: dict[str, TenantAuditDetailScalar] = dict(validated_detail)
+        for ctx_key, ctx_val in extra_context_fields.items():
+            merged_detail.setdefault(ctx_key, ctx_val)
+        validated_detail = _validate_tenant_audit_detail(action, merged_detail)
 
     if target_id is None:
         normalized_target_id: str | None = None
@@ -1430,12 +1601,15 @@ __all__ = [
     "SensitiveViewedSource",
     "TenantAuditAction",
     "TenantAuditActorType",
+    "TenantAuditAiContext",
     "TenantAuditCategory",
     "TenantAuditDetailScalar",
     "TenantAuditDetailValidationError",
     "TenantAuditOutcome",
     "TenantAuditProxy",
+    "bind_tenant_audit_ai_context",
     "bind_tenant_audit_proxy",
+    "get_current_tenant_audit_ai_context",
     "get_current_tenant_audit_proxy",
     "get_tenant_audit_action_category",
     "set_current_tenant_audit_proxy",

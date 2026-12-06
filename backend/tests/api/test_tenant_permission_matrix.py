@@ -776,6 +776,7 @@ def test_s3a_three_module_data_scope_and_full_audit_plaintext_scan(platform_admi
                             "user:employee:export",
                             "role:role:read",
                             "role:assignment:update",
+                            "ai:assistant:use",
                         ],
                         "data_scope": {"type": "department_and_below"},
                         "field_policies": [{"field_key": "user.employee.phone", "level": "plain"}],

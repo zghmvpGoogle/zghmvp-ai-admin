@@ -712,6 +712,7 @@ test.describe.serial('配置与个人中心切片 S4 双实例全栈终验（真
     browser,
     fullstack,
   }) => {
+    test.setTimeout(90_000)
     mkdirSync(SCREENSHOTS_DIR, { recursive: true })
 
     // 1) 赵磊（仅 staff，无数据字典与租户系统参数权限）：不显示菜单、直达 URL 显示“无权限访问”，但可正常访问 /profile

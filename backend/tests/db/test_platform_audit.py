@@ -745,6 +745,60 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
                             "version_no": 1,
                         },
                     ),
+                    (
+                        AuditAction.PLATFORM_AI_PROVIDER_UPDATED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "provider_code": "deepseek",
+                            "enabled": True,
+                            "enabled_changed": True,
+                            "key_changed": True,
+                            "dev_base_url_changed": False,
+                            "version": 2,
+                        },
+                    ),
+                    (
+                        AuditAction.PLATFORM_AI_MODEL_CREATED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "provider_code": "deepseek",
+                            "model_name": "deepseek-chat",
+                            "display_name": "DeepSeek Chat",
+                            "enabled": True,
+                        },
+                    ),
+                    (
+                        AuditAction.PLATFORM_AI_MODEL_UPDATED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "provider_code": "deepseek",
+                            "model_name": "deepseek-chat",
+                            "enabled": False,
+                            "version": 2,
+                        },
+                    ),
+                    (
+                        AuditAction.PLATFORM_AI_SCENE_ROUTE_UPDATED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "scene": "assistant_chat",
+                            "primary_model_id": str(uuid4()),
+                            "backup_model_id": None,
+                            "prompt_version": "v1",
+                            "version": 2,
+                        },
+                    ),
+                    (
+                        AuditAction.PLATFORM_AI_CONNECTION_TESTED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "provider_code": "deepseek",
+                            "model_id": str(uuid4()),
+                            "model_name": "deepseek-chat",
+                            "result_kind": "ok",
+                            "latency_ms": 42,
+                        },
+                    ),
                 ]
                 assert {action for action, _, _ in samples} == set(AuditAction)
 

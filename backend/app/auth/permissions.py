@@ -189,6 +189,14 @@ PLATFORM_ANNOUNCEMENT_PUBLISH_FORCED: Final[str] = "platform:announcement:publis
 PLATFORM_ANNOUNCEMENT_REVOKE: Final[str] = "platform:announcement:revoke"
 PLATFORM_ANNOUNCEMENT_EXPORT: Final[str] = "platform:announcement:export"
 
+# 平台与租户 AI 管理及使用权限码（#121 / #122）
+PLATFORM_AI_READ: Final[str] = "platform:ai:read"
+PLATFORM_AI_EDIT: Final[str] = "platform:ai:edit"
+AI_SETTING_READ: Final[str] = "ai:setting:read"
+AI_SETTING_EDIT: Final[str] = "ai:setting:edit"
+AI_USAGE_READ: Final[str] = "ai:usage:read"
+AI_ASSISTANT_USE: Final[str] = "ai:assistant:use"
+
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
         code=PLATFORM_ADMIN_READ,
@@ -838,6 +846,54 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         name="导出平台公告阅读名单",
         description="导出带水印的平台公告版本收件与确认名单",
     ),
+    PermissionDescriptor(
+        code=PLATFORM_AI_READ,
+        scope=PermissionScope.PLATFORM,
+        module="ai",
+        module_title="AI 供应商",
+        name="查看平台 AI 供应商与用量",
+        description="查看核准 AI 供应商、模型、场景默认路由、提示词版本与全平台月度用量",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_AI_EDIT,
+        scope=PermissionScope.PLATFORM,
+        module="ai",
+        module_title="AI 供应商",
+        name="管理平台 AI 供应商与路由",
+        description="配置核准 AI 供应商密钥、维护模型与单价、配置场景默认路由及测试连接",
+    ),
+    PermissionDescriptor(
+        code=AI_SETTING_READ,
+        scope=PermissionScope.TENANT,
+        module="ai",
+        module_title="AI 助手",
+        name="查看租户 AI 配置",
+        description="查看本租户可选 AI 模型、自有密钥末四位、场景路由与提示词版本清单",
+    ),
+    PermissionDescriptor(
+        code=AI_SETTING_EDIT,
+        scope=PermissionScope.TENANT,
+        module="ai",
+        module_title="AI 助手",
+        name="管理租户 AI 密钥与路由",
+        description="配置或清除本租户自有供应商密钥、覆盖场景模型与提示词版本及测试连接",
+    ),
+    PermissionDescriptor(
+        code=AI_USAGE_READ,
+        scope=PermissionScope.TENANT,
+        module="ai",
+        module_title="AI 助手",
+        name="查看租户 AI 用量与额度",
+        description="按月查看本租户平台额度消耗、预留、费用以及按场景、模型和日期的分布",
+    ),
+    PermissionDescriptor(
+        code=AI_ASSISTANT_USE,
+        scope=PermissionScope.TENANT,
+        module="ai",
+        module_title="AI 助手",
+        name="使用 AI 助手与页面 AI",
+        description="使用全局 AI 助手侧栏、确认写入卡片及页面级 AI 筛选、摘要、填表与写作辅助",
+    ),
 )
 
 
@@ -930,6 +986,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         session_type=SessionType.PLATFORM,
         permission=PLATFORM_SETTING_READ,
         order=40,
+    ),
+    MenuDescriptor(
+        key="platform.ai_providers",
+        title="AI 供应商",
+        path="/platform/ai-providers",
+        session_type=SessionType.PLATFORM,
+        permission=PLATFORM_AI_READ,
+        order=42,
     ),
     MenuDescriptor(
         key="platform.announcements",
@@ -1050,6 +1114,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         session_type=SessionType.TENANT,
         permission=SETTING_CONFIG_READ,
         order=50,
+    ),
+    MenuDescriptor(
+        key="tenant.ai_settings",
+        title="AI 管理",
+        path="/system/ai-settings",
+        session_type=SessionType.TENANT,
+        permission=AI_SETTING_READ,
+        order=55,
     ),
     MenuDescriptor(
         key="tenant.files",
@@ -1218,6 +1290,10 @@ def filter_menus_for_session(
 
 
 __all__ = [
+    "AI_ASSISTANT_USE",
+    "AI_SETTING_EDIT",
+    "AI_SETTING_READ",
+    "AI_USAGE_READ",
     "ANNOUNCEMENT_DRAFT_EDIT",
     "ANNOUNCEMENT_ITEM_EXPORT",
     "ANNOUNCEMENT_ITEM_MANAGE",
@@ -1259,6 +1335,8 @@ __all__ = [
     "PLATFORM_ADMIN_READ",
     "PLATFORM_ADMIN_RESET_PASSWORD",
     "PLATFORM_ADMIN_UPDATE_STATUS",
+    "PLATFORM_AI_EDIT",
+    "PLATFORM_AI_READ",
     "PLATFORM_ANNOUNCEMENT_EDIT",
     "PLATFORM_ANNOUNCEMENT_EXPORT",
     "PLATFORM_ANNOUNCEMENT_PUBLISH",

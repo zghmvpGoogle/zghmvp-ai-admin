@@ -12,7 +12,7 @@
 | PostgreSQL | 18 | `.github/workflows/ci.yml`（`postgres:18`）与后端架构方案技术栈总览 |
 | uv | 本机安装（核对时 0.13.9） | — |
 | 前端依赖 | 全部精确版本（含 Tiptap 富文本 `@tiptap/react 3.35.1`、`@tiptap/starter-kit 3.35.1`、`@tiptap/pm 3.35.1`、`@tiptap/extensions 3.35.1`（仅使用 `Placeholder` 与 `CharacterCount`，不引入 `@tiptap/extension-image` 与 HTML 清洗库）） | `frontend/pnpm-lock.yaml` |
-| 后端依赖 | 全部精确版本（含运行底座 `psycopg 3.3.9`、`sqlalchemy[asyncio] 2.1.9`、`uvicorn 0.55.0`、`python-multipart 0.0.34`、`argon2-cffi 25.1.0`、`pyjwt 2.15.1`、`cryptography 51.0.1`、`procrastinate 3.12.0`、`openpyxl 3.1.5` 及测试客户端 `httpx2 2.17.0` dev） | `backend/pyproject.toml`、`backend/uv.lock` |
+| 后端依赖 | 全部精确版本（含运行底座 `psycopg 3.3.9`、`sqlalchemy[asyncio] 2.1.9`、`uvicorn 0.55.0`、`python-multipart 0.0.34`、`argon2-cffi 25.1.0`、`pyjwt 2.15.1`、`cryptography 51.0.1`、`procrastinate 3.12.0`、`openpyxl 3.1.5`、`pydantic-ai-slim 2.78.0`、`httpx2 2.17.0`（运行期 AI 出网守卫与测试客户端共用）、`markdown-it-py 4.3.0`） | `backend/pyproject.toml`、`backend/uv.lock` |
 
 后端 pytest 夹具依赖真实 PostgreSQL 18（通过环境变量 `TEST_POSTGRES_ADMIN_URL` 指定管理库连接串，如 `postgresql+psycopg://postgres:postgres@localhost:5432/postgres`；缺失时直接报错，不静默跳过）。
 
@@ -95,7 +95,22 @@ uv run python -m app.cli platform approve-high-risk <approval_id> --operator "<�
   ```
   1. 校验 `APP_ENV=development` 与连接串合法性并获取同库名 PG 实例级咨询锁；
   2. **阶段 1（全量只读核验）**：若目标平台库已存在，先核对平台库上的 worktree 归属标记匹配当前 worktree 生命周期标识、规范路径与当前库名；在平台库表共享锁与租户库咨询锁保护下读取本平台库登记的全部租户清单，逐一核对每个已登记租户对应物理库的存在性（仅第 1 步建库尚未成功且物理库确实不存在的 `provisioning` / `failed` 租户允许尚未建库；若物理库存在则标记仍须匹配）、真实连通性与库身份标记（`zghmvp-tenant:<tenant_id>`）。**只要平台库或任意一个登记租户库缺失、不可连接或标记不符，立即报错中止，一个库也不删（平台库与所有租户库均保持原状）**；
-  3. **阶段 2（统一删库并重建）**：全程持锁并复核登记租户集合未变后，按顺序先删除已核验的登记租户库，再强制断开残留连接并删除旧平台库（绝不删除未登记在当前平台库中的其他数据库），最后执行完整 `setup` 流程重新建库、迁移与种子化。
+  3. **阶段 2（统一删库并重建）**：全程持锁并复核登记租户集合未变后，按顺序先删除已核验的登记租户库，再强制断开残留连接并删除旧平台库（绝不删除未登记在当前平台库中的其他数据库），最后执行完整 `setup` 流程重新建库、迁移与种子化，并在末尾自动执行 `seed-ai`（若 `.env.local` 配置了 `DEV_AI_*`）。
+
+- **开发测试用 AI 模型一键录入（`seed-ai`，仅 `APP_ENV=development`）**：
+  ```bash
+  uv run python -m scripts.dev_env seed-ai
+  ```
+  1. 仅限 `APP_ENV=development` 在 Python 进程内读取 `.env.local` 中的 `DEV_AI_BASE_URL`、`DEV_AI_API_KEY`、`DEV_AI_MODEL`（缺失任一项时直接提示“未配置开发测试用模型，已跳过。”并正常退出）；
+  2. 经 `SecretBox` 加密写入 `ai_providers(dev_local)`、登记模型并把 5 个 AI 场景默认路由指向该模型，标准输出仅打印固定中文摘要“已录入开发测试用模型与默认路由。”，**严禁在日志、终端、审计或测试中查看、打印、复述或提交 `.env.local` 中的 `DEV_AI_*` 原值与末四位**；
+  3. 自动化测试与 CI 中统一使用临时目录虚构 `.env.local` 与本地模拟供应商，全局锁定 `pydantic_ai.models.ALLOW_MODEL_REQUESTS = False`。
+
+- **本地开发与 E2E 模拟供应商（`backend/scripts/mock_ai_provider.py`，仅开发/测试，应用代码不导入）**：
+  ```bash
+  uv run python -m scripts.mock_ai_provider --port 19999 --capture /tmp/ai-egress.jsonl
+  ```
+  - 仅绑定回环 `127.0.0.1`，实现 OpenAI 兼容 `GET /v1/models`、`POST /v1/chat/completions`（流式 SSE 与非流式 JSON、含 `tool_calls`）及故障注入控制口 `POST /__mock/fail-next`（支持 `429`、`500`、`timeout`）；
+  - 按最后一条用户消息中的确定性场景标记（如 `【模拟:双草稿】`、`【模拟:筛选】`、`【模拟:摘要】`、`【模拟:主用429】`）返回固定剧本，并把收到的完整请求体追加写入 `--capture` JSONL 文件以便外发脱敏断言。
 
 ### Worktree 归属标记与防误删保护
 

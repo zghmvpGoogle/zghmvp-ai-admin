@@ -1989,6 +1989,28 @@
                 },
                 "example": [
                   {
+                    "module": "ai",
+                    "module_title": "AI 助手",
+                    "permissions": [
+                      {
+                        "code": "ai:assistant:use",
+                        "title": "使用 AI 助手与页面 AI"
+                      },
+                      {
+                        "code": "ai:setting:edit",
+                        "title": "管理租户 AI 密钥与路由"
+                      },
+                      {
+                        "code": "ai:setting:read",
+                        "title": "查看租户 AI 配置"
+                      },
+                      {
+                        "code": "ai:usage:read",
+                        "title": "查看租户 AI 用量与额度"
+                      }
+                    ]
+                  },
+                  {
                     "module": "announcements",
                     "module_title": "公告管理",
                     "permissions": [
@@ -26032,6 +26054,2715 @@
         "x-route-category": "tenant",
         "x-permission": "audit:log:read"
       }
+    },
+    "/api/v1/platform/ai/providers": {
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "列出当前环境核准清单内的全部 AI 供应商及其模型",
+        "operationId": "listPlatformAiProviders",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformAiProvidersResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "provider_code": "deepseek",
+                      "name": "DeepSeek（官方）",
+                      "fixed_base_url": "https://api.deepseek.com",
+                      "dev_only": false,
+                      "enabled": true,
+                      "key": {
+                        "configured": true,
+                        "last4": "1234"
+                      },
+                      "dev_base_url": null,
+                      "version": 1,
+                      "updated_at": "2026-12-06T08:00:00Z",
+                      "models": [
+                        {
+                          "model_id": "00000000-0000-4000-8000-000000000601",
+                          "provider_code": "deepseek",
+                          "model_name": "deepseek-chat",
+                          "display_name": "DeepSeek Chat",
+                          "input_price_per_million": "2.0000",
+                          "output_price_per_million": "8.0000",
+                          "enabled": true,
+                          "version": 1,
+                          "updated_at": "2026-12-06T08:00:00Z"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "platform",
+        "x-permission": "platform:ai:read"
+      }
+    },
+    "/api/v1/platform/ai/providers/{provider_code}": {
+      "put": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "更新平台核准 AI 供应商启停、密钥或开发测试地址",
+        "operationId": "updatePlatformAiProvider",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "provider_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "核准供应商代码：deepseek、dashscope_cn 或 dev_local",
+              "title": "Provider Code"
+            },
+            "description": "核准供应商代码：deepseek、dashscope_cn 或 dev_local"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePlatformAiProviderRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformAiProviderItem"
+                },
+                "example": {
+                  "provider_code": "deepseek",
+                  "name": "DeepSeek（官方）",
+                  "fixed_base_url": "https://api.deepseek.com",
+                  "dev_only": false,
+                  "enabled": true,
+                  "key": {
+                    "configured": true,
+                    "last4": "1234"
+                  },
+                  "dev_base_url": null,
+                  "version": 1,
+                  "updated_at": "2026-12-06T08:00:00Z",
+                  "models": [
+                    {
+                      "model_id": "00000000-0000-4000-8000-000000000601",
+                      "provider_code": "deepseek",
+                      "model_name": "deepseek-chat",
+                      "display_name": "DeepSeek Chat",
+                      "input_price_per_million": "2.0000",
+                      "output_price_per_million": "8.0000",
+                      "enabled": true,
+                      "version": 1,
+                      "updated_at": "2026-12-06T08:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "数据已被他人更新，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:ai:edit"
+      }
+    },
+    "/api/v1/platform/ai/providers/{provider_code}/models": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "在核准 AI 供应商下新增模型与单价配置",
+        "operationId": "createPlatformAiModel",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "provider_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "核准供应商代码",
+              "title": "Provider Code"
+            },
+            "description": "核准供应商代码"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePlatformAiModelRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformAiModelItem"
+                },
+                "example": {
+                  "model_id": "00000000-0000-4000-8000-000000000601",
+                  "provider_code": "deepseek",
+                  "model_name": "deepseek-chat",
+                  "display_name": "DeepSeek Chat",
+                  "input_price_per_million": "2.0000",
+                  "output_price_per_million": "8.0000",
+                  "enabled": true,
+                  "version": 1,
+                  "updated_at": "2026-12-06T08:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:ai:edit"
+      }
+    },
+    "/api/v1/platform/ai/models/{model_id}": {
+      "patch": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "更新平台 AI 模型展示名、价格或启停状态",
+        "operationId": "updatePlatformAiModel",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "model_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Model Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePlatformAiModelRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformAiModelItem"
+                },
+                "example": {
+                  "model_id": "00000000-0000-4000-8000-000000000601",
+                  "provider_code": "deepseek",
+                  "model_name": "deepseek-chat",
+                  "display_name": "DeepSeek Chat",
+                  "input_price_per_million": "2.0000",
+                  "output_price_per_million": "8.0000",
+                  "enabled": true,
+                  "version": 1,
+                  "updated_at": "2026-12-06T08:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "数据已被他人更新，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:ai:edit"
+      }
+    },
+    "/api/v1/platform/ai/scene-routes": {
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "获取全部 5 个 AI 场景的平台默认主备路由",
+        "operationId": "listPlatformAiSceneRoutes",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformAiSceneRoutesResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "scene": "assistant_chat",
+                      "configured": true,
+                      "primary_model_id": "00000000-0000-4000-8000-000000000601",
+                      "primary_model_name": "DeepSeek Chat",
+                      "primary_provider_code": "deepseek",
+                      "backup_model_id": null,
+                      "backup_model_name": null,
+                      "backup_provider_code": null,
+                      "prompt_version": "v1",
+                      "version": 1,
+                      "updated_at": "2026-12-06T08:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "platform",
+        "x-permission": "platform:ai:read"
+      }
+    },
+    "/api/v1/platform/ai/scene-routes/{scene}": {
+      "put": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "配置指定 AI 场景的平台默认主备模型与提示词版本",
+        "operationId": "updatePlatformAiSceneRoute",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scene",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AiScene"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePlatformAiSceneRouteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformAiSceneRouteItem"
+                },
+                "example": {
+                  "scene": "assistant_chat",
+                  "configured": true,
+                  "primary_model_id": "00000000-0000-4000-8000-000000000601",
+                  "primary_model_name": "DeepSeek Chat",
+                  "primary_provider_code": "deepseek",
+                  "backup_model_id": null,
+                  "backup_model_name": null,
+                  "backup_provider_code": null,
+                  "prompt_version": "v1",
+                  "version": 1,
+                  "updated_at": "2026-12-06T08:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "数据已被他人更新，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:ai:edit"
+      }
+    },
+    "/api/v1/platform/ai/prompt-versions": {
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "只读获取各 AI 场景已发布的提示词版本清单",
+        "operationId": "listPlatformAiPromptVersions",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiPromptVersionsResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "scene": "assistant_chat",
+                      "version": "v1",
+                      "title": "全局 AI 助手（v1）",
+                      "released_at": "2026-12-06",
+                      "instructions": "你是企业数据分析后台的 AI 助手。",
+                      "is_default": true
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "platform",
+        "x-permission": "platform:ai:read"
+      }
+    },
+    "/api/v1/platform/ai/providers/{provider_code}/test": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "安全测试平台核准 AI 供应商连接（仅访固定地址，不回显响应正文，5 次/分限流）",
+        "operationId": "testPlatformAiProvider",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "provider_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "核准供应商代码",
+              "title": "Provider Code"
+            },
+            "description": "核准供应商代码"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestAiConnectionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestAiConnectionResponse"
+                },
+                "example": {
+                  "ok": true,
+                  "result_kind": "ok",
+                  "latency_ms": 128
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "请求过于频繁，请稍后重试",
+                  "detail": {
+                    "retry_after_seconds": 30
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:ai:edit"
+      }
+    },
+    "/api/v1/platform/ai/usage": {
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "按月查询全平台与各租户的 AI 额度、用量与分布统计",
+        "operationId": "getPlatformAiUsage",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "统计月份（YYYY-MM，缺省为本月）",
+              "title": "Month"
+            },
+            "description": "统计月份（YYYY-MM，缺省为本月）"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformAiUsageResponse"
+                },
+                "example": {
+                  "month": "2026-12",
+                  "total_used_tokens": 1800,
+                  "total_reserved_tokens": 0,
+                  "total_cost_cny": "0.007200",
+                  "total_calls": 3,
+                  "total_fallbacks": 0,
+                  "tenants": [
+                    {
+                      "tenant_id": "00000000-0000-4000-8000-000000000602",
+                      "tenant_code": "alpha",
+                      "tenant_name": "开发租户 Alpha",
+                      "quota_tokens": 5000000,
+                      "used_tokens": 1800,
+                      "reserved_tokens": 0,
+                      "used_cost_cny": "0.007200",
+                      "call_count": 3,
+                      "fallback_count": 0,
+                      "tenant_key_tokens": 0
+                    }
+                  ],
+                  "by_provider": [
+                    {
+                      "provider_code": "deepseek",
+                      "total_tokens": 1800,
+                      "cost_cny": "0.007200",
+                      "call_count": 3,
+                      "fallback_count": 0,
+                      "failed_count": 0
+                    }
+                  ],
+                  "by_model": [
+                    {
+                      "provider_code": "deepseek",
+                      "model_name": "deepseek-chat",
+                      "total_tokens": 1800,
+                      "cost_cny": "0.007200",
+                      "call_count": 3,
+                      "fallback_count": 0,
+                      "failed_count": 0
+                    }
+                  ],
+                  "by_scene": [
+                    {
+                      "scene": "assistant_chat",
+                      "total_tokens": 1800,
+                      "cost_cny": "0.007200",
+                      "call_count": 3,
+                      "fallback_count": 0,
+                      "failed_count": 0
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "platform",
+        "x-permission": "platform:ai:read"
+      }
+    },
+    "/api/v1/tenant/ai/settings": {
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "获取本租户 AI 管理配置（可选模型、自有密钥状态、5 场景生效路由与提示词版本）",
+        "operationId": "getTenantAiSettings",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAiSettingsResponse"
+                },
+                "example": {
+                  "available_models": [
+                    {
+                      "model_id": "00000000-0000-4000-8000-000000000601",
+                      "provider_code": "deepseek",
+                      "provider_name": "DeepSeek（官方）",
+                      "model_name": "deepseek-chat",
+                      "display_name": "DeepSeek Chat",
+                      "input_price_per_million": "2.0000",
+                      "output_price_per_million": "8.0000",
+                      "allows_tenant_key": true
+                    }
+                  ],
+                  "keys": [
+                    {
+                      "provider_code": "deepseek",
+                      "provider_name": "DeepSeek（官方）",
+                      "configured": true,
+                      "last4": "5678",
+                      "version": 1,
+                      "updated_at": "2026-12-06T08:00:00Z"
+                    }
+                  ],
+                  "scene_routes": [
+                    {
+                      "scene": "assistant_chat",
+                      "source": "platform",
+                      "configured": true,
+                      "key_source": "platform",
+                      "primary_model_id": "00000000-0000-4000-8000-000000000601",
+                      "primary_model_name": "DeepSeek Chat",
+                      "primary_provider_code": "deepseek",
+                      "backup_model_id": null,
+                      "backup_model_name": null,
+                      "backup_provider_code": null,
+                      "prompt_version": "v1",
+                      "version": 0,
+                      "updated_at": null
+                    }
+                  ],
+                  "prompt_versions": [
+                    {
+                      "scene": "assistant_chat",
+                      "version": "v1",
+                      "title": "全局 AI 助手（v1）",
+                      "released_at": "2026-12-06",
+                      "instructions": "你是企业数据分析后台的 AI 助手。",
+                      "is_default": true
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "ai:setting:read"
+      }
+    },
+    "/api/v1/tenant/ai/keys/{provider_code}": {
+      "put": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "配置或更换本租户核准供应商自有 API 密钥（禁止 dev_local）",
+        "operationId": "updateTenantAiKey",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "provider_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "核准正式供应商代码：deepseek 或 dashscope_cn",
+              "title": "Provider Code"
+            },
+            "description": "核准正式供应商代码：deepseek 或 dashscope_cn"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTenantAiKeyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAiKeyItem"
+                },
+                "example": {
+                  "provider_code": "deepseek",
+                  "provider_name": "DeepSeek（官方）",
+                  "configured": true,
+                  "last4": "5678",
+                  "version": 1,
+                  "updated_at": "2026-12-06T08:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "数据已被他人更新，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:setting:edit"
+      },
+      "delete": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "删除本租户自有供应商密钥（被租户场景路由引用时拒绝）",
+        "operationId": "deleteTenantAiKey",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "provider_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "核准正式供应商代码",
+              "title": "Provider Code"
+            },
+            "description": "核准正式供应商代码"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:setting:edit"
+      }
+    },
+    "/api/v1/tenant/ai/scene-routes/{scene}": {
+      "put": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "保存本租户指定 AI 场景的覆盖路由（密钥来源、主备模型与提示词版本）",
+        "operationId": "updateTenantAiSceneRoute",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scene",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AiScene"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTenantAiSceneRouteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAiSceneRouteItem"
+                },
+                "example": {
+                  "scene": "assistant_chat",
+                  "source": "platform",
+                  "configured": true,
+                  "key_source": "platform",
+                  "primary_model_id": "00000000-0000-4000-8000-000000000601",
+                  "primary_model_name": "DeepSeek Chat",
+                  "primary_provider_code": "deepseek",
+                  "backup_model_id": null,
+                  "backup_model_name": null,
+                  "backup_provider_code": null,
+                  "prompt_version": "v1",
+                  "version": 0,
+                  "updated_at": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "数据已被他人更新，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:setting:edit"
+      },
+      "delete": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "重置本租户指定 AI 场景路由覆盖，恢复跟随平台默认",
+        "operationId": "resetTenantAiSceneRoute",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scene",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AiScene"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:setting:edit"
+      }
+    },
+    "/api/v1/tenant/ai/keys/{provider_code}/test": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "安全测试本租户自有供应商 API 密钥连接",
+        "operationId": "testTenantAiKey",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "provider_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "核准正式供应商代码",
+              "title": "Provider Code"
+            },
+            "description": "核准正式供应商代码"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestAiConnectionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestAiConnectionResponse"
+                },
+                "example": {
+                  "ok": true,
+                  "result_kind": "ok",
+                  "latency_ms": 128
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "请求过于频繁，请稍后重试",
+                  "detail": {
+                    "retry_after_seconds": 30
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:setting:edit"
+      }
+    },
+    "/api/v1/tenant/ai/usage": {
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "按月查询本租户 AI 额度、平台与自有密钥用量及按场景/模型/日期分布",
+        "operationId": "getTenantAiUsage",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "统计月份（YYYY-MM，缺省为本月）",
+              "title": "Month"
+            },
+            "description": "统计月份（YYYY-MM，缺省为本月）"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAiUsageResponse"
+                },
+                "example": {
+                  "month": "2026-12",
+                  "quota_tokens": 5000000,
+                  "used_tokens": 1800,
+                  "reserved_tokens": 0,
+                  "remaining_tokens": 4998200,
+                  "used_cost_cny": "0.007200",
+                  "platform_key": {
+                    "input_tokens": 1200,
+                    "output_tokens": 600,
+                    "total_tokens": 1800,
+                    "cost_cny": "0.007200",
+                    "call_count": 3,
+                    "fallback_count": 0,
+                    "failed_count": 0
+                  },
+                  "tenant_key": {
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "total_tokens": 0,
+                    "cost_cny": "0",
+                    "call_count": 0,
+                    "fallback_count": 0,
+                    "failed_count": 0
+                  },
+                  "by_scene": [
+                    {
+                      "scene": "assistant_chat",
+                      "total_tokens": 1800,
+                      "cost_cny": "0.007200",
+                      "call_count": 3,
+                      "fallback_count": 0,
+                      "failed_count": 0
+                    }
+                  ],
+                  "by_model": [
+                    {
+                      "provider_code": "deepseek",
+                      "model_name": "deepseek-chat",
+                      "total_tokens": 1800,
+                      "cost_cny": "0.007200",
+                      "call_count": 3,
+                      "fallback_count": 0,
+                      "failed_count": 0
+                    }
+                  ],
+                  "by_day": [
+                    {
+                      "day": "2026-12-06",
+                      "key_source": "platform",
+                      "total_tokens": 1800,
+                      "cost_cny": "0.007200",
+                      "call_count": 3,
+                      "fallback_count": 0,
+                      "failed_count": 0
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:usage:read"
+      }
+    },
+    "/api/v1/tenant/ai/conversations": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "创建新的本人 AI 会话",
+        "operationId": "createAiConversation",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateAiConversationResponse"
+                },
+                "example": {
+                  "conversation_id": "00000000-0000-4000-8000-000000000603",
+                  "created_at": "2026-12-06T08:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      },
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "分页查询本人未删除的 AI 会话列表",
+        "operationId": "listAiConversations",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "每页条数",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiConversationListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "conversation_id": "00000000-0000-4000-8000-000000000603",
+                      "title": "查询华东大区在职员工",
+                      "created_at": "2026-12-06T08:00:00Z",
+                      "last_message_at": "2026-12-06T08:00:00Z",
+                      "has_pending_confirmation": false
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      }
+    },
+    "/api/v1/tenant/ai/conversations/{conversation_id}": {
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "获取本人单条 AI 会话详情（含 UI 消息与待确认卡片）",
+        "operationId": "getAiConversation",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiConversationDetailResponse"
+                },
+                "example": {
+                  "conversation_id": "00000000-0000-4000-8000-000000000603",
+                  "title": "查询华东大区在职员工",
+                  "created_at": "2026-12-06T08:00:00Z",
+                  "last_message_at": "2026-12-06T08:00:00Z",
+                  "has_pending_confirmation": false,
+                  "messages": [],
+                  "pending_confirmations": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      },
+      "delete": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "删除本人 AI 会话（物理清除正文与确认载荷，保留计量与审计元数据）",
+        "operationId": "deleteAiConversation",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AI_CONVERSATION_BUSY",
+                  "message": "该会话已有回复正在进行中",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      }
+    },
+    "/api/v1/tenant/ai/conversations/{conversation_id}/chat": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "AI 助手对话与审批续跑流式接口（AI SDK v7 UI 消息流，自定义数据块见 AiDataPart）",
+        "operationId": "streamAiChat",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiChatStreamRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "AI SDK v7 UI 消息流（text/event-stream；自定义数据块见 components.schemas.AiDataPart）",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "data: {\"type\":\"start\",\"messageId\":\"00000000-0000-4000-8000-000000000601\"}\n\ndata: {\"type\":\"data-ai-context\",\"data\":{\"route_name\":\"tenant.users\",\"route_label\":\"用户管理\",\"selected_count\":0,\"redacted\":true}}\n\ndata: {\"type\":\"text-start\",\"id\":\"text-1\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"text-1\",\"delta\":\"已为您查询到 2 名在职员工。\"}\n\ndata: {\"type\":\"text-end\",\"id\":\"text-1\"}\n\ndata: {\"type\":\"finish\",\"finishReason\":\"stop\"}\n\ndata: [DONE]\n\n"
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PLAN_LIMIT_EXCEEDED",
+                  "message": "本月平台 AI 额度已用尽",
+                  "detail": {
+                    "quota": "ai_monthly_tokens",
+                    "limit": 5000000,
+                    "used": 5000000
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AI_CONFIRMATION_INVALID",
+                  "message": "确认凭证已失效",
+                  "detail": {
+                    "reason": "batch_incomplete"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "请求过于频繁，请稍后重试",
+                  "detail": {
+                    "retry_after_seconds": 30
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AI_UNAVAILABLE",
+                  "message": "AI 服务暂时不可用，请稍后重试",
+                  "detail": {
+                    "reason": "route_not_configured"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      }
+    },
+    "/api/v1/tenant/ai/confirmations/{confirmation_id}/decision": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "逐卡保存一次性写入确认凭证决定（只记录决定，不消费、不执行）",
+        "operationId": "saveAiConfirmationDecision",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "confirmation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Confirmation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveAiConfirmationDecisionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveAiConfirmationDecisionResponse"
+                },
+                "example": {
+                  "confirmation_id": "00000000-0000-4000-8000-000000000604",
+                  "decision": "approved",
+                  "void_reason": null,
+                  "batch_complete": true
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AI_CONFIRMATION_INVALID",
+                  "message": "确认凭证已失效",
+                  "detail": {
+                    "reason": "batch_incomplete"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      }
+    },
+    "/api/v1/tenant/ai/list-filter": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "<AiFilter> 自然语言列表筛选建议（仅回填不自动查询）",
+        "operationId": "runAiListFilter",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiListFilterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiListFilterResponse"
+                },
+                "example": {
+                  "filter": {
+                    "member_status": "active"
+                  },
+                  "explanation": "已筛选正常在职员工",
+                  "unresolved": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PLAN_LIMIT_EXCEEDED",
+                  "message": "本月平台 AI 额度已用尽",
+                  "detail": {
+                    "quota": "ai_monthly_tokens",
+                    "limit": 5000000,
+                    "used": 5000000
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "请求过于频繁，请稍后重试",
+                  "detail": {
+                    "retry_after_seconds": 30
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AI_UNAVAILABLE",
+                  "message": "AI 服务暂时不可用，请稍后重试",
+                  "detail": {
+                    "reason": "route_not_configured"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      }
+    },
+    "/api/v1/tenant/ai/record-summary": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "<AiSummary> 受限记录摘要（由服务端按当前用户身份重取并按白名单脱敏）",
+        "operationId": "runAiRecordSummary",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiRecordSummaryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiRecordSummaryResponse"
+                },
+                "example": {
+                  "summary_markdown": "### 概览\n当前筛选范围内共 3 名正常在职员工。",
+                  "record_count": 3
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PLAN_LIMIT_EXCEEDED",
+                  "message": "本月平台 AI 额度已用尽",
+                  "detail": {
+                    "quota": "ai_monthly_tokens",
+                    "limit": 5000000,
+                    "used": 5000000
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "请求过于频繁，请稍后重试",
+                  "detail": {
+                    "retry_after_seconds": 30
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AI_UNAVAILABLE",
+                  "message": "AI 服务暂时不可用，请稍后重试",
+                  "detail": {
+                    "reason": "route_not_configured"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      }
+    },
+    "/api/v1/tenant/ai/form-fill": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "<AiFill> 自然语言表单预填（仅预览与回填白名单字段，不自动保存）",
+        "operationId": "runAiFormFill",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiFormFillRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiFormFillResponse"
+                },
+                "example": {
+                  "values": {
+                    "title": "关于周五系统维护的通知",
+                    "level": "important",
+                    "pinned": false
+                  },
+                  "unresolved": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PLAN_LIMIT_EXCEEDED",
+                  "message": "本月平台 AI 额度已用尽",
+                  "detail": {
+                    "quota": "ai_monthly_tokens",
+                    "limit": 5000000,
+                    "used": 5000000
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "请求过于频繁，请稍后重试",
+                  "detail": {
+                    "retry_after_seconds": 30
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AI_UNAVAILABLE",
+                  "message": "AI 服务暂时不可用，请稍后重试",
+                  "detail": {
+                    "reason": "route_not_configured"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      }
+    },
+    "/api/v1/tenant/ai/writing-assist": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "公告写作辅助（起草/润色/改写/总结，返回白名单 TiptapDoc，不保存草稿）",
+        "operationId": "runAiWritingAssist",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiWritingAssistRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiWritingAssistResponse"
+                },
+                "example": {
+                  "content": {
+                    "type": "doc",
+                    "content": [
+                      {
+                        "type": "paragraph",
+                        "content": [
+                          {
+                            "type": "text",
+                            "text": "各位同事好。"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "content_markdown": "各位同事好。",
+                  "title_suggestion": "关于系统维护的公告",
+                  "summary_suggestion": "本周五晚间进行例行维护。"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PLAN_LIMIT_EXCEEDED",
+                  "message": "本月平台 AI 额度已用尽",
+                  "detail": {
+                    "quota": "ai_monthly_tokens",
+                    "limit": 5000000,
+                    "used": 5000000
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "请求过于频繁，请稍后重试",
+                  "detail": {
+                    "retry_after_seconds": 30
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AI_UNAVAILABLE",
+                  "message": "AI 服务暂时不可用，请稍后重试",
+                  "detail": {
+                    "reason": "route_not_configured"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      }
     }
   },
   "components": {
@@ -26103,6 +28834,1165 @@
         ],
         "title": "AddUserGroupMembersRequest",
         "description": "批量添加用户组成员请求体。"
+      },
+      "AiChatContext": {
+        "properties": {
+          "route_name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Route Name",
+            "description": "当前页面路由名（须在已签定集合内）"
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiChatContextSelected"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前选中对象摘要"
+          },
+          "filter": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Filter",
+            "description": "当前页面筛选键值（外发前经脱敏）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "route_name"
+        ],
+        "title": "AiChatContext",
+        "description": "前端上报的当前页面语境（路由名须在签定集合 AI_CONTEXT_ROUTES 内）。"
+      },
+      "AiChatContextSelected": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Type",
+            "description": "选中对象类型"
+          },
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Ids",
+            "description": "选中对象编号列表（最多 20 个）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "title": "AiChatContextSelected",
+        "description": "前端上报的当前页面选中对象集合（仅编号，最多 20 个）。"
+      },
+      "AiChatStreamRequest": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id",
+            "description": "客户端传入的会话编号（以路径参数为准）"
+          },
+          "messages": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Messages",
+            "description": "AI SDK v7 UI 消息列表（服务端只取最新一条用户消息，丢弃伪造历史与系统消息）"
+          },
+          "trigger": {
+            "type": "string",
+            "enum": [
+              "submit-message",
+              "regenerate-message",
+              "resume-approval"
+            ],
+            "title": "Trigger",
+            "description": "触发类型：submit-message / regenerate-message / resume-approval",
+            "default": "submit-message"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiChatContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前页面语境（选填）"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "AiChatStreamRequest",
+        "description": "AI SDK v7 对话与审批续跑流式请求体。"
+      },
+      "AiConfirmationCardField": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "字段中文名"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value",
+            "description": "脱敏后的字段摘要值"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "label",
+          "value"
+        ],
+        "title": "AiConfirmationCardField",
+        "description": "确认凭证卡的双列键值展示项。"
+      },
+      "AiConfirmationCardPayload": {
+        "properties": {
+          "confirmation_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Confirmation Id",
+            "description": "一次性确认凭证编号"
+          },
+          "tool_call_id": {
+            "type": "string",
+            "title": "Tool Call Id",
+            "description": "对应模型工具调用编号（与审批请求编号一致）"
+          },
+          "tool_name": {
+            "type": "string",
+            "title": "Tool Name",
+            "description": "写入工具标识名"
+          },
+          "tool_title": {
+            "type": "string",
+            "title": "Tool Title",
+            "description": "写入工具中文名称"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "操作中文说明"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/AiConfirmationCardField"
+            },
+            "type": "array",
+            "title": "Fields",
+            "description": "双列键值参数摘要列表"
+          },
+          "target_display_name": {
+            "type": "string",
+            "title": "Target Display Name",
+            "description": "目标对象展示名称"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At",
+            "description": "凭证到期时间（UTC）"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AiConfirmationState",
+            "description": "凭证状态：open / consumed / void"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/AiConfirmationDecision",
+            "description": "用户决定：pending / approved / rejected"
+          },
+          "void_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Void Reason",
+            "description": "作废原因（未作废为 null）"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiConfirmationOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "执行结果（未执行为 null）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "confirmation_id",
+          "tool_call_id",
+          "tool_name",
+          "tool_title",
+          "description",
+          "target_display_name",
+          "expires_at",
+          "state",
+          "decision"
+        ],
+        "title": "AiConfirmationCardPayload",
+        "description": "确认凭证卡片载荷（随 data-ai-confirmation 块及会话详情返回）。"
+      },
+      "AiConfirmationDecision": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "approved",
+          "rejected"
+        ],
+        "title": "AiConfirmationDecision",
+        "description": "AI 写操作确认凭证的用户决定（只能从 pending 写一次）。"
+      },
+      "AiConfirmationOutcome": {
+        "type": "string",
+        "enum": [
+          "executed",
+          "rejected",
+          "invalid",
+          "version_conflict",
+          "failed"
+        ],
+        "title": "AiConfirmationOutcome",
+        "description": "AI 写操作确认凭证的最终执行结果。"
+      },
+      "AiConfirmationState": {
+        "type": "string",
+        "enum": [
+          "open",
+          "consumed",
+          "void"
+        ],
+        "title": "AiConfirmationState",
+        "description": "AI 写操作确认凭证状态（单向前进：open -> consumed | void）。"
+      },
+      "AiConversationDetailResponse": {
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Conversation Id",
+            "description": "会话编号"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title",
+            "description": "会话标题"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "创建时间"
+          },
+          "last_message_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message At",
+            "description": "最后消息时间"
+          },
+          "has_pending_confirmation": {
+            "type": "boolean",
+            "title": "Has Pending Confirmation",
+            "description": "是否存在待处理的写入确认凭证"
+          },
+          "messages": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Messages",
+            "description": "AI SDK v7 UIMessage 展示消息列表"
+          },
+          "pending_confirmations": {
+            "items": {
+              "$ref": "#/components/schemas/AiConfirmationCardPayload"
+            },
+            "type": "array",
+            "title": "Pending Confirmations",
+            "description": "当前暂停批次的全部确认凭证卡片（含状态与到期时间）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "conversation_id",
+          "created_at",
+          "has_pending_confirmation"
+        ],
+        "title": "AiConversationDetailResponse",
+        "description": "本人 AI 会话详情（含 UI 消息与待确认卡片）。"
+      },
+      "AiConversationListItem": {
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Conversation Id",
+            "description": "会话编号"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title",
+            "description": "会话标题（取首条消息前 30 字）"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "创建时间"
+          },
+          "last_message_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message At",
+            "description": "最后消息时间"
+          },
+          "has_pending_confirmation": {
+            "type": "boolean",
+            "title": "Has Pending Confirmation",
+            "description": "是否存在待处理的写入确认凭证"
+          }
+        },
+        "type": "object",
+        "required": [
+          "conversation_id",
+          "created_at",
+          "has_pending_confirmation"
+        ],
+        "title": "AiConversationListItem",
+        "description": "本人 AI 会话列表摘要项。"
+      },
+      "AiConversationListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AiConversationListItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前页会话列表"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "未删除会话总条数"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "当前页码"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "每页条数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "AiConversationListResponse",
+        "description": "本人 AI 会话分页列表响应。"
+      },
+      "AiDailyUsageItem": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day",
+            "description": "统计日期（Asia/Shanghai 自然日）"
+          },
+          "key_source": {
+            "$ref": "#/components/schemas/AiKeySource",
+            "description": "密钥来源：platform 或 tenant"
+          },
+          "total_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Tokens",
+            "description": "当日总 Token 数"
+          },
+          "cost_cny": {
+            "type": "string",
+            "title": "Cost Cny",
+            "description": "当日费用（元）"
+          },
+          "call_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Call Count",
+            "description": "当日调用次数"
+          },
+          "fallback_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Fallback Count",
+            "description": "当日备切次数"
+          },
+          "failed_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Failed Count",
+            "description": "当日失败次数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "key_source",
+          "total_tokens",
+          "cost_cny",
+          "call_count",
+          "fallback_count",
+          "failed_count"
+        ],
+        "title": "AiDailyUsageItem",
+        "description": "按日聚合的租户用量明细项。"
+      },
+      "AiFormFillRequest": {
+        "properties": {
+          "form_key": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Form Key",
+            "description": "已登记表单键，如 announcements.edit"
+          },
+          "input": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Input",
+            "description": "用户自然语言填表描述（1–1000 字）"
+          },
+          "current_values": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Current Values",
+            "description": "表单当前值"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "form_key",
+          "input"
+        ],
+        "title": "AiFormFillRequest",
+        "description": "自然语言表单预填请求（<AiFill>）。"
+      },
+      "AiFormFillResponse": {
+        "properties": {
+          "values": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Values",
+            "description": "经服务端白名单与可见目标再校验后的建议表单字段值"
+          },
+          "unresolved": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unresolved",
+            "description": "未能匹配或禁止 AI 填写的意图片段"
+          }
+        },
+        "type": "object",
+        "required": [
+          "values"
+        ],
+        "title": "AiFormFillResponse",
+        "description": "自然语言表单预填响应（仅预览并回填，不自动保存）。"
+      },
+      "AiKeySource": {
+        "type": "string",
+        "enum": [
+          "platform",
+          "tenant"
+        ],
+        "title": "AiKeySource",
+        "description": "AI 调用密钥与额度来源：平台额度或租户自有密钥。"
+      },
+      "AiKeyState": {
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "title": "Configured",
+            "description": "是否已配置密钥"
+          },
+          "last4": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last4",
+            "description": "密钥末四位（未配置时为 null）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "configured"
+        ],
+        "title": "AiKeyState",
+        "description": "API 密钥配置状态（接口永不回显明文，仅返回末四位）。"
+      },
+      "AiListFilterRequest": {
+        "properties": {
+          "page_key": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Page Key",
+            "description": "已登记的页面键，如 users.employees"
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Query",
+            "description": "用户自然语言筛选意图（1–500 字）"
+          },
+          "current_filter": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Current Filter",
+            "description": "当前筛选栏条件"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "page_key",
+          "query"
+        ],
+        "title": "AiListFilterRequest",
+        "description": "自然语言列表筛选请求（<AiFilter>）。"
+      },
+      "AiListFilterResponse": {
+        "properties": {
+          "filter": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Filter",
+            "description": "经服务端模型与数据范围再校验后的规范化筛选条件"
+          },
+          "explanation": {
+            "type": "string",
+            "title": "Explanation",
+            "description": "面向用户的中文条件说明"
+          },
+          "unresolved": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unresolved",
+            "description": "未能识别或超出可见范围的意图片段"
+          }
+        },
+        "type": "object",
+        "required": [
+          "filter",
+          "explanation"
+        ],
+        "title": "AiListFilterResponse",
+        "description": "自然语言列表筛选响应（仅回填建议条件，不自动触发查询）。"
+      },
+      "AiModelUsageItem": {
+        "properties": {
+          "provider_code": {
+            "$ref": "#/components/schemas/AiProviderCode",
+            "description": "供应商代码"
+          },
+          "model_name": {
+            "type": "string",
+            "title": "Model Name",
+            "description": "模型名"
+          },
+          "total_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Tokens",
+            "description": "总 Token 数"
+          },
+          "cost_cny": {
+            "type": "string",
+            "title": "Cost Cny",
+            "description": "费用（元）"
+          },
+          "call_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Call Count",
+            "description": "调用次数"
+          },
+          "fallback_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Fallback Count",
+            "description": "备切次数"
+          },
+          "failed_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Failed Count",
+            "description": "失败次数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider_code",
+          "model_name",
+          "total_tokens",
+          "cost_cny",
+          "call_count",
+          "fallback_count",
+          "failed_count"
+        ],
+        "title": "AiModelUsageItem",
+        "description": "按模型聚合的用量分布项。"
+      },
+      "AiPromptVersionItem": {
+        "properties": {
+          "scene": {
+            "$ref": "#/components/schemas/AiScene",
+            "description": "所属 AI 场景"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "提示词版本号，如 v1"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "提示词中文标题"
+          },
+          "released_at": {
+            "type": "string",
+            "title": "Released At",
+            "description": "版本发布日期（YYYY-MM-DD）"
+          },
+          "instructions": {
+            "type": "string",
+            "title": "Instructions",
+            "description": "提示词全文内容"
+          },
+          "is_default": {
+            "type": "boolean",
+            "title": "Is Default",
+            "description": "是否为该场景代码默认版本"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scene",
+          "version",
+          "title",
+          "released_at",
+          "instructions",
+          "is_default"
+        ],
+        "title": "AiPromptVersionItem",
+        "description": "已登记提示词版本只读展示项（不可在页面编辑或发布）。"
+      },
+      "AiPromptVersionsResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AiPromptVersionItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "按场景与版本排列的全部提示词版本"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "AiPromptVersionsResponse",
+        "description": "各场景提示词版本清单响应。"
+      },
+      "AiProviderCode": {
+        "type": "string",
+        "enum": [
+          "deepseek",
+          "dashscope_cn",
+          "dev_local"
+        ],
+        "title": "AiProviderCode",
+        "description": "核准 AI 供应商代码（dev_local 仅限开发环境使用）。"
+      },
+      "AiProviderUsageItem": {
+        "properties": {
+          "provider_code": {
+            "$ref": "#/components/schemas/AiProviderCode",
+            "description": "供应商代码"
+          },
+          "total_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Tokens",
+            "description": "总 Token 数"
+          },
+          "cost_cny": {
+            "type": "string",
+            "title": "Cost Cny",
+            "description": "费用（元）"
+          },
+          "call_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Call Count",
+            "description": "调用次数"
+          },
+          "fallback_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Fallback Count",
+            "description": "备切次数"
+          },
+          "failed_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Failed Count",
+            "description": "失败次数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider_code",
+          "total_tokens",
+          "cost_cny",
+          "call_count",
+          "fallback_count",
+          "failed_count"
+        ],
+        "title": "AiProviderUsageItem",
+        "description": "按供应商聚合的用量分布项。"
+      },
+      "AiRecordSummaryRequest": {
+        "properties": {
+          "page_key": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Page Key",
+            "description": "已登记页面键：users.employees 或 users.employee"
+          },
+          "target": {
+            "$ref": "#/components/schemas/AiRecordSummaryTarget",
+            "description": "服务端重取目标参数"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "page_key",
+          "target"
+        ],
+        "title": "AiRecordSummaryRequest",
+        "description": "受限记录摘要请求（<AiSummary>）。"
+      },
+      "AiRecordSummaryResponse": {
+        "properties": {
+          "summary_markdown": {
+            "type": "string",
+            "title": "Summary Markdown",
+            "description": "Markdown 格式的受限摘要正文"
+          },
+          "record_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Record Count",
+            "description": "纳入统计摘要的可见记录条数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "summary_markdown",
+          "record_count"
+        ],
+        "title": "AiRecordSummaryResponse",
+        "description": "受限记录摘要响应。"
+      },
+      "AiRecordSummaryTarget": {
+        "properties": {
+          "list_query": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Query",
+            "description": "列表查询参数（page_size ≤ 100）"
+          },
+          "record_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Record Id",
+            "description": "单条记录编号"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AiRecordSummaryTarget",
+        "description": "AI 受限摘要目标：按 list_query 或 record_id 由服务端重取，严禁提交行数据。"
+      },
+      "AiScene": {
+        "type": "string",
+        "enum": [
+          "list_filter",
+          "record_summary",
+          "announcement_draft",
+          "form_fill",
+          "assistant_chat"
+        ],
+        "title": "AiScene",
+        "description": "v1 签定的 5 个 AI 业务场景代码。"
+      },
+      "AiSceneUsageItem": {
+        "properties": {
+          "scene": {
+            "$ref": "#/components/schemas/AiScene",
+            "description": "AI 场景"
+          },
+          "total_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Tokens",
+            "description": "总 Token 数"
+          },
+          "cost_cny": {
+            "type": "string",
+            "title": "Cost Cny",
+            "description": "费用（元）"
+          },
+          "call_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Call Count",
+            "description": "调用次数"
+          },
+          "fallback_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Fallback Count",
+            "description": "备切次数"
+          },
+          "failed_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Failed Count",
+            "description": "失败次数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scene",
+          "total_tokens",
+          "cost_cny",
+          "call_count",
+          "fallback_count",
+          "failed_count"
+        ],
+        "title": "AiSceneUsageItem",
+        "description": "按 AI 场景聚合的用量分布项。"
+      },
+      "AiUsageSummaryBucket": {
+        "properties": {
+          "input_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Input Tokens",
+            "description": "输入 Token 总数"
+          },
+          "output_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Output Tokens",
+            "description": "输出 Token 总数"
+          },
+          "total_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Tokens",
+            "description": "总 Token 数"
+          },
+          "cost_cny": {
+            "type": "string",
+            "title": "Cost Cny",
+            "description": "总费用（元）"
+          },
+          "call_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Call Count",
+            "description": "调用总次数"
+          },
+          "fallback_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Fallback Count",
+            "description": "主备切换总次数"
+          },
+          "failed_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Failed Count",
+            "description": "失败调用总次数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "input_tokens",
+          "output_tokens",
+          "total_tokens",
+          "cost_cny",
+          "call_count",
+          "fallback_count",
+          "failed_count"
+        ],
+        "title": "AiUsageSummaryBucket",
+        "description": "按密钥来源或整体口径汇总的用量统计桶。"
+      },
+      "AiWritingAssistCurrent": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Title",
+            "description": "当前标题",
+            "default": ""
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary",
+            "description": "当前摘要"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content",
+            "description": "当前 Tiptap JSON 富文本正文"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level",
+            "description": "当前提醒级别"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Targets",
+            "description": "当前目标部门/角色/用户组展示名列表"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AiWritingAssistCurrent",
+        "description": "写作辅助提交的当前编辑器草稿状态（正文先过 TiptapDoc 校验再转 Markdown 脱敏）。"
+      },
+      "AiWritingAssistMode": {
+        "type": "string",
+        "enum": [
+          "draft",
+          "polish",
+          "rewrite",
+          "summarize"
+        ],
+        "title": "AiWritingAssistMode",
+        "description": "公告写作辅助模式枚举。"
+      },
+      "AiWritingAssistRequest": {
+        "properties": {
+          "form_key": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Form Key",
+            "description": "已登记表单键，如 announcements.edit"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AiWritingAssistMode",
+            "description": "写作模式：draft / polish / rewrite / summarize"
+          },
+          "instruction": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Instruction",
+            "description": "补充写作指令（最多 500 字）",
+            "default": ""
+          },
+          "current": {
+            "$ref": "#/components/schemas/AiWritingAssistCurrent",
+            "description": "当前草稿上下文"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "form_key",
+          "mode"
+        ],
+        "title": "AiWritingAssistRequest",
+        "description": "公告写作辅助请求。"
+      },
+      "AiWritingAssistResponse": {
+        "properties": {
+          "content": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Content",
+            "description": "通过 S5B 白名单校验的 Tiptap JSON 富文本正文"
+          },
+          "content_markdown": {
+            "type": "string",
+            "title": "Content Markdown",
+            "description": "对应 Markdown 文本"
+          },
+          "title_suggestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title Suggestion",
+            "description": "可选标题建议"
+          },
+          "summary_suggestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Suggestion",
+            "description": "可选摘要建议"
+          }
+        },
+        "type": "object",
+        "required": [
+          "content",
+          "content_markdown"
+        ],
+        "title": "AiWritingAssistResponse",
+        "description": "公告写作辅助响应（绝不自动保存草稿）。"
       },
       "AllowedIntRange": {
         "properties": {
@@ -28107,6 +31997,7 @@
           "retention",
           "users",
           "announcement",
+          "ai",
           "display",
           "monitoring",
           "system"
@@ -28175,6 +32066,18 @@
         "title": "ConfigValueType",
         "description": "配置值类型：secret 为加密敏感字符串，取代独立 sensitive 布尔。"
       },
+      "ConnectionTestResultKind": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "auth_failed",
+          "timeout",
+          "rate_limited",
+          "server_error",
+          "model_not_found",
+          "network_error"
+        ]
+      },
       "CopyEmployeePermissionsRequest": {
         "properties": {
           "source_employee_id": {
@@ -28196,6 +32099,29 @@
         ],
         "title": "CopyEmployeePermissionsRequest",
         "description": "复制员工权限请求体。"
+      },
+      "CreateAiConversationResponse": {
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Conversation Id",
+            "description": "服务端生成的 AI 会话编号"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "会话创建时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "conversation_id",
+          "created_at"
+        ],
+        "title": "CreateAiConversationResponse",
+        "description": "创建 AI 会话响应。"
       },
       "CreateAnnouncementDraftRequest": {
         "properties": {
@@ -28855,6 +32781,66 @@
         ],
         "title": "CreatePlanRequest",
         "description": "新建功能套餐请求体。"
+      },
+      "CreatePlatformAiModelRequest": {
+        "properties": {
+          "model_name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Model Name",
+            "description": "上游模型标识名"
+          },
+          "display_name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Display Name",
+            "description": "中文展示名称"
+          },
+          "input_price_per_million": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Input Price Per Million",
+            "description": "输入单价（元 / 百万 Token）",
+            "default": "0"
+          },
+          "output_price_per_million": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Output Price Per Million",
+            "description": "输出单价（元 / 百万 Token）",
+            "default": "0"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "是否启用",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model_name",
+          "display_name"
+        ],
+        "title": "CreatePlatformAiModelRequest",
+        "description": "新增平台模型配置请求。"
       },
       "CreatePlatformAnnouncementDraftRequest": {
         "properties": {
@@ -31402,6 +35388,8 @@
           "NOT_FOUND",
           "METHOD_NOT_ALLOWED",
           "AI_CONFIRMATION_INVALID",
+          "AI_CONVERSATION_BUSY",
+          "AI_UNAVAILABLE",
           "OBJECT_VERSION_CONFLICT",
           "LAST_PLATFORM_ADMIN",
           "OBJECT_IN_USE",
@@ -34698,6 +38686,475 @@
         "title": "PlatformAdminStatus",
         "description": "平台管理员身份状态：与平台账号状态分层（ADR 0002）。"
       },
+      "PlatformAiModelItem": {
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Model Id",
+            "description": "模型编号"
+          },
+          "provider_code": {
+            "$ref": "#/components/schemas/AiProviderCode",
+            "description": "所属核准供应商代码"
+          },
+          "model_name": {
+            "type": "string",
+            "title": "Model Name",
+            "description": "上游模型标识名"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "中文展示名称"
+          },
+          "input_price_per_million": {
+            "type": "string",
+            "title": "Input Price Per Million",
+            "description": "输入单价（元 / 百万 Token）"
+          },
+          "output_price_per_million": {
+            "type": "string",
+            "title": "Output Price Per Million",
+            "description": "输出单价（元 / 百万 Token）"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "是否启用"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "乐观锁版本号"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "最近修改时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "model_id",
+          "provider_code",
+          "model_name",
+          "display_name",
+          "input_price_per_million",
+          "output_price_per_million",
+          "enabled",
+          "version",
+          "updated_at"
+        ],
+        "title": "PlatformAiModelItem",
+        "description": "平台模型配置项。"
+      },
+      "PlatformAiProviderItem": {
+        "properties": {
+          "provider_code": {
+            "$ref": "#/components/schemas/AiProviderCode",
+            "description": "核准供应商代码"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "供应商中文名称"
+          },
+          "fixed_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed Base Url",
+            "description": "核准固定接口地址（仅 dev_local 为 null）"
+          },
+          "dev_only": {
+            "type": "boolean",
+            "title": "Dev Only",
+            "description": "是否仅开发环境可用"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "是否启用（未配置行时为 false）"
+          },
+          "key": {
+            "$ref": "#/components/schemas/AiKeyState",
+            "description": "平台密钥配置状态"
+          },
+          "dev_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev Base Url",
+            "description": "开发测试接口地址（仅 dev_local 返回）"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Version",
+            "description": "乐观锁版本号（尚未创建配置行时为 0）"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "最近修改时间（尚未配置时为 null）"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformAiModelItem"
+            },
+            "type": "array",
+            "title": "Models",
+            "description": "该供应商下登记的模型列表"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider_code",
+          "name",
+          "dev_only",
+          "enabled",
+          "key",
+          "version"
+        ],
+        "title": "PlatformAiProviderItem",
+        "description": "平台供应商展示项（非开发环境不返回 dev_local）。"
+      },
+      "PlatformAiProvidersResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformAiProviderItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前环境可用的核准供应商列表"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "PlatformAiProvidersResponse",
+        "description": "平台核准供应商清单响应。"
+      },
+      "PlatformAiSceneRouteItem": {
+        "properties": {
+          "scene": {
+            "$ref": "#/components/schemas/AiScene",
+            "description": "AI 场景标识"
+          },
+          "configured": {
+            "type": "boolean",
+            "title": "Configured",
+            "description": "是否已配置默认路由"
+          },
+          "primary_model_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Model Id",
+            "description": "主用模型编号"
+          },
+          "primary_model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Model Name",
+            "description": "主用模型展示名称"
+          },
+          "primary_provider_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiProviderCode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "主用模型所属供应商"
+          },
+          "backup_model_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Model Id",
+            "description": "备用模型编号（可空）"
+          },
+          "backup_model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Model Name",
+            "description": "备用模型展示名称（可空）"
+          },
+          "backup_provider_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiProviderCode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "备用模型所属供应商（可空）"
+          },
+          "prompt_version": {
+            "type": "string",
+            "title": "Prompt Version",
+            "description": "当前提示词版本号"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Version",
+            "description": "乐观锁版本号（未配置时为 0）"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "最近修改时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scene",
+          "configured",
+          "prompt_version",
+          "version"
+        ],
+        "title": "PlatformAiSceneRouteItem",
+        "description": "平台场景默认路由展示项。"
+      },
+      "PlatformAiSceneRoutesResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformAiSceneRouteItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "全部 5 个 AI 场景的默认路由配置"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "PlatformAiSceneRoutesResponse",
+        "description": "平台 5 场景默认路由列表响应。"
+      },
+      "PlatformAiTenantUsageItem": {
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Tenant Id",
+            "description": "租户编号"
+          },
+          "tenant_code": {
+            "type": "string",
+            "title": "Tenant Code",
+            "description": "租户编码"
+          },
+          "tenant_name": {
+            "type": "string",
+            "title": "Tenant Name",
+            "description": "租户名称"
+          },
+          "quota_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Quota Tokens",
+            "description": "套餐月度平台 Token 额度"
+          },
+          "used_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Used Tokens",
+            "description": "本月已用平台额度 Token"
+          },
+          "reserved_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Reserved Tokens",
+            "description": "当前预留中平台额度 Token"
+          },
+          "used_cost_cny": {
+            "type": "string",
+            "title": "Used Cost Cny",
+            "description": "本月已用平台额度费用（元）"
+          },
+          "call_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Call Count",
+            "description": "本月总调用次数"
+          },
+          "fallback_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Fallback Count",
+            "description": "本月主备切换次数"
+          },
+          "tenant_key_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Tenant Key Tokens",
+            "description": "本月使用租户自有密钥消耗的 Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tenant_id",
+          "tenant_code",
+          "tenant_name",
+          "quota_tokens",
+          "used_tokens",
+          "reserved_tokens",
+          "used_cost_cny",
+          "call_count",
+          "fallback_count",
+          "tenant_key_tokens"
+        ],
+        "title": "PlatformAiTenantUsageItem",
+        "description": "平台用量视图下的单租户明细项。"
+      },
+      "PlatformAiUsageResponse": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month",
+            "description": "统计月份（YYYY-MM）"
+          },
+          "total_used_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Used Tokens",
+            "description": "全平台已用平台额度 Token"
+          },
+          "total_reserved_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Reserved Tokens",
+            "description": "全平台预留中平台额度 Token"
+          },
+          "total_cost_cny": {
+            "type": "string",
+            "title": "Total Cost Cny",
+            "description": "全平台总费用（元）"
+          },
+          "total_calls": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Calls",
+            "description": "全平台总调用次数"
+          },
+          "total_fallbacks": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Fallbacks",
+            "description": "全平台总备切次数"
+          },
+          "tenants": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformAiTenantUsageItem"
+            },
+            "type": "array",
+            "title": "Tenants",
+            "description": "各租户额度与用量明细"
+          },
+          "by_provider": {
+            "items": {
+              "$ref": "#/components/schemas/AiProviderUsageItem"
+            },
+            "type": "array",
+            "title": "By Provider",
+            "description": "按供应商分布"
+          },
+          "by_model": {
+            "items": {
+              "$ref": "#/components/schemas/AiModelUsageItem"
+            },
+            "type": "array",
+            "title": "By Model",
+            "description": "按模型分布"
+          },
+          "by_scene": {
+            "items": {
+              "$ref": "#/components/schemas/AiSceneUsageItem"
+            },
+            "type": "array",
+            "title": "By Scene",
+            "description": "按场景分布"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "total_used_tokens",
+          "total_reserved_tokens",
+          "total_cost_cny",
+          "total_calls",
+          "total_fallbacks",
+          "tenants",
+          "by_provider",
+          "by_model",
+          "by_scene"
+        ],
+        "title": "PlatformAiUsageResponse",
+        "description": "平台按月 AI 用量统计响应。"
+      },
       "PlatformAnnouncementTargets": {
         "properties": {
           "all_tenants": {
@@ -36357,6 +40814,65 @@
         "title": "RolePermissionCatalogItem",
         "description": "当前租户套餐内单个可分配的有效权限码条目。"
       },
+      "SaveAiConfirmationDecisionRequest": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Decision",
+            "description": "用户决定：approve（批准）或 reject（拒绝）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "title": "SaveAiConfirmationDecisionRequest",
+        "description": "逐卡保存一次性确认凭证决定请求（仅保存决定，不消费、不执行）。"
+      },
+      "SaveAiConfirmationDecisionResponse": {
+        "properties": {
+          "confirmation_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Confirmation Id",
+            "description": "确认凭证编号"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/AiConfirmationDecision",
+            "description": "最终记录的决定：approved 或 rejected"
+          },
+          "void_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Void Reason",
+            "description": "若已过期或已作废，返回作废原因"
+          },
+          "batch_complete": {
+            "type": "boolean",
+            "title": "Batch Complete",
+            "description": "本暂停批次全部确认凭证是否均已作出决定"
+          }
+        },
+        "type": "object",
+        "required": [
+          "confirmation_id",
+          "decision",
+          "batch_complete"
+        ],
+        "title": "SaveAiConfirmationDecisionResponse",
+        "description": "逐卡保存确认凭证决定响应。"
+      },
       "SecretSettingState": {
         "properties": {
           "configured": {
@@ -37666,6 +42182,328 @@
         "title": "TenantAdminCandidateListResponse",
         "description": "初始租户管理员候选账号分页列表响应模型。"
       },
+      "TenantAiKeyItem": {
+        "properties": {
+          "provider_code": {
+            "$ref": "#/components/schemas/AiProviderCode",
+            "description": "核准正式供应商代码"
+          },
+          "provider_name": {
+            "type": "string",
+            "title": "Provider Name",
+            "description": "供应商中文名称"
+          },
+          "configured": {
+            "type": "boolean",
+            "title": "Configured",
+            "description": "是否已配置本租户自有密钥"
+          },
+          "last4": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last4",
+            "description": "密钥末四位（未配置时为 null）"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Version",
+            "description": "乐观锁版本号（未配置时为 0）"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "最近修改时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider_code",
+          "provider_name",
+          "configured",
+          "version"
+        ],
+        "title": "TenantAiKeyItem",
+        "description": "租户自有密钥配置状态项（仅核准正式供应商，不含 dev_local）。"
+      },
+      "TenantAiSceneRouteItem": {
+        "properties": {
+          "scene": {
+            "$ref": "#/components/schemas/AiScene",
+            "description": "AI 场景"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "platform",
+              "tenant"
+            ],
+            "title": "Source",
+            "description": "当前生效来源：platform（跟随平台）或 tenant（租户覆盖）"
+          },
+          "configured": {
+            "type": "boolean",
+            "title": "Configured",
+            "description": "当前场景是否存在可用路由"
+          },
+          "key_source": {
+            "$ref": "#/components/schemas/AiKeySource",
+            "description": "生效密钥来源：platform 或 tenant"
+          },
+          "primary_model_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Model Id",
+            "description": "主用模型编号"
+          },
+          "primary_model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Model Name",
+            "description": "主用模型展示名"
+          },
+          "primary_provider_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiProviderCode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "主用模型所属供应商"
+          },
+          "backup_model_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Model Id",
+            "description": "备用模型编号（可空）"
+          },
+          "backup_model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Model Name",
+            "description": "备用模型展示名（可空）"
+          },
+          "backup_provider_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiProviderCode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "备用模型所属供应商（可空）"
+          },
+          "prompt_version": {
+            "type": "string",
+            "title": "Prompt Version",
+            "description": "当前生效提示词版本号"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Version",
+            "description": "租户覆盖乐观锁版本号（跟随平台时为 0）"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "最近覆盖修改时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scene",
+          "source",
+          "configured",
+          "key_source",
+          "prompt_version",
+          "version"
+        ],
+        "title": "TenantAiSceneRouteItem",
+        "description": "租户场景生效路由展示项（支持区分平台默认与租户覆盖）。"
+      },
+      "TenantAiSettingsResponse": {
+        "properties": {
+          "available_models": {
+            "items": {
+              "$ref": "#/components/schemas/TenantAvailableAiModelItem"
+            },
+            "type": "array",
+            "title": "Available Models",
+            "description": "当前环境可用的平台启用模型清单"
+          },
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/TenantAiKeyItem"
+            },
+            "type": "array",
+            "title": "Keys",
+            "description": "本租户各核准供应商自有密钥配置状态"
+          },
+          "scene_routes": {
+            "items": {
+              "$ref": "#/components/schemas/TenantAiSceneRouteItem"
+            },
+            "type": "array",
+            "title": "Scene Routes",
+            "description": "全部 5 个 AI 场景的当前生效路由"
+          },
+          "prompt_versions": {
+            "items": {
+              "$ref": "#/components/schemas/AiPromptVersionItem"
+            },
+            "type": "array",
+            "title": "Prompt Versions",
+            "description": "各场景提示词版本只读清单（含全文）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "available_models",
+          "keys",
+          "scene_routes",
+          "prompt_versions"
+        ],
+        "title": "TenantAiSettingsResponse",
+        "description": "租户 AI 管理页全量配置响应。"
+      },
+      "TenantAiUsageResponse": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month",
+            "description": "统计月份（YYYY-MM）"
+          },
+          "quota_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Quota Tokens",
+            "description": "本月套餐平台 Token 额度"
+          },
+          "used_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Used Tokens",
+            "description": "本月已用平台额度 Token"
+          },
+          "reserved_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Reserved Tokens",
+            "description": "当前预留中平台额度 Token"
+          },
+          "remaining_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Remaining Tokens",
+            "description": "本月剩余可用平台额度 Token"
+          },
+          "used_cost_cny": {
+            "type": "string",
+            "title": "Used Cost Cny",
+            "description": "本月已用平台额度费用（元）"
+          },
+          "platform_key": {
+            "$ref": "#/components/schemas/AiUsageSummaryBucket",
+            "description": "使用平台额度口径的本月汇总"
+          },
+          "tenant_key": {
+            "$ref": "#/components/schemas/AiUsageSummaryBucket",
+            "description": "使用租户自有密钥口径的本月汇总"
+          },
+          "by_scene": {
+            "items": {
+              "$ref": "#/components/schemas/AiSceneUsageItem"
+            },
+            "type": "array",
+            "title": "By Scene",
+            "description": "按场景分布"
+          },
+          "by_model": {
+            "items": {
+              "$ref": "#/components/schemas/AiModelUsageItem"
+            },
+            "type": "array",
+            "title": "By Model",
+            "description": "按模型分布"
+          },
+          "by_day": {
+            "items": {
+              "$ref": "#/components/schemas/AiDailyUsageItem"
+            },
+            "type": "array",
+            "title": "By Day",
+            "description": "按日期与密钥来源分布"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "quota_tokens",
+          "used_tokens",
+          "reserved_tokens",
+          "remaining_tokens",
+          "used_cost_cny",
+          "platform_key",
+          "tenant_key",
+          "by_scene",
+          "by_model",
+          "by_day"
+        ],
+        "title": "TenantAiUsageResponse",
+        "description": "租户按月 AI 用量与额度响应（平台额度与租户自有密钥分列）。"
+      },
       "TenantApprovalActionInput": {
         "type": "string",
         "enum": [
@@ -37976,6 +42814,63 @@
         ],
         "title": "TenantAuditOutcome",
         "description": "租户审计判定结果。"
+      },
+      "TenantAvailableAiModelItem": {
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Model Id",
+            "description": "模型编号"
+          },
+          "provider_code": {
+            "$ref": "#/components/schemas/AiProviderCode",
+            "description": "所属供应商代码"
+          },
+          "provider_name": {
+            "type": "string",
+            "title": "Provider Name",
+            "description": "所属供应商中文名"
+          },
+          "model_name": {
+            "type": "string",
+            "title": "Model Name",
+            "description": "模型标识名"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "模型中文展示名"
+          },
+          "input_price_per_million": {
+            "type": "string",
+            "title": "Input Price Per Million",
+            "description": "输入单价（元 / 百万 Token）"
+          },
+          "output_price_per_million": {
+            "type": "string",
+            "title": "Output Price Per Million",
+            "description": "输出单价（元 / 百万 Token）"
+          },
+          "allows_tenant_key": {
+            "type": "boolean",
+            "title": "Allows Tenant Key",
+            "description": "是否允许绑定租户自有密钥（dev_local 为 false）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "model_id",
+          "provider_code",
+          "provider_name",
+          "model_name",
+          "display_name",
+          "input_price_per_million",
+          "output_price_per_million",
+          "allows_tenant_key"
+        ],
+        "title": "TenantAvailableAiModelItem",
+        "description": "租户侧可选的已启用核准模型项。"
       },
       "TenantDataScopeType": {
         "type": "string",
@@ -38845,6 +43740,50 @@
         ],
         "title": "TenantStorageUsageResponse"
       },
+      "TestAiConnectionRequest": {
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Model Id",
+            "description": "待测试的模型编号"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model_id"
+        ],
+        "title": "TestAiConnectionRequest",
+        "description": "安全测试连接入参（仅验证指定模型所属核准供应商的固定地址）。"
+      },
+      "TestAiConnectionResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "description": "测试连接是否成功"
+          },
+          "result_kind": {
+            "$ref": "#/components/schemas/ConnectionTestResultKind",
+            "description": "结果类别"
+          },
+          "latency_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "description": "耗时（毫秒）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "result_kind",
+          "latency_ms"
+        ],
+        "title": "TestAiConnectionResponse",
+        "description": "安全测试连接结果（不回显任何上游响应正文）。"
+      },
       "TransferEmployeeRequest": {
         "properties": {
           "to_department_id": {
@@ -39508,6 +44447,183 @@
         "title": "UpdatePlatformAdminStatusRequest",
         "description": "启用或禁用平台管理员请求体。"
       },
+      "UpdatePlatformAiModelRequest": {
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name",
+            "description": "中文展示名称"
+          },
+          "input_price_per_million": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Price Per Million",
+            "description": "输入单价（元 / 百万 Token）"
+          },
+          "output_price_per_million": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Price Per Million",
+            "description": "输出单价（元 / 百万 Token）"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled",
+            "description": "是否启用"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "description": "乐观锁版本号"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_version"
+        ],
+        "title": "UpdatePlatformAiModelRequest",
+        "description": "更新平台模型配置请求（停用被引用模型返回 ai_model_in_use）。"
+      },
+      "UpdatePlatformAiProviderRequest": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "是否启用该供应商"
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key",
+            "description": "新的平台 API 密钥（至少 12 个字符，不修改密钥时传 null）",
+            "writeOnly": true
+          },
+          "clear_api_key": {
+            "type": "boolean",
+            "title": "Clear Api Key",
+            "description": "是否清除现有平台 API 密钥",
+            "default": false
+          },
+          "dev_base_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev Base Url",
+            "description": "开发测试模型接口地址（仅 dev_local 允许填写，须为 https:// 或回环 http://）"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Version",
+            "description": "乐观锁版本号（首次配置为 0）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled",
+          "expected_version"
+        ],
+        "title": "UpdatePlatformAiProviderRequest",
+        "description": "更新平台核准供应商配置请求。"
+      },
+      "UpdatePlatformAiSceneRouteRequest": {
+        "properties": {
+          "primary_model_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Primary Model Id",
+            "description": "主用模型编号"
+          },
+          "backup_model_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Model Id",
+            "description": "备用模型编号（可选，不得与主用相同）"
+          },
+          "prompt_version": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Prompt Version",
+            "description": "提示词版本号"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Version",
+            "description": "乐观锁版本号（首次配置为 0）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "primary_model_id",
+          "prompt_version",
+          "expected_version"
+        ],
+        "title": "UpdatePlatformAiSceneRouteRequest",
+        "description": "更新平台场景默认路由请求。"
+      },
       "UpdatePlatformAnnouncementDraftRequest": {
         "properties": {
           "title": {
@@ -39797,6 +44913,81 @@
         ],
         "title": "UpdateSodRuleRequest",
         "description": "更新职责分离规则请求体。"
+      },
+      "UpdateTenantAiKeyRequest": {
+        "properties": {
+          "api_key": {
+            "type": "string",
+            "format": "password",
+            "title": "Api Key",
+            "description": "租户自有 API 密钥（至少 12 个字符，接口永不回显）",
+            "writeOnly": true
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Version",
+            "description": "乐观锁版本号（首次配置为 0）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "api_key",
+          "expected_version"
+        ],
+        "title": "UpdateTenantAiKeyRequest",
+        "description": "配置或更换本租户自有供应商 API 密钥请求。"
+      },
+      "UpdateTenantAiSceneRouteRequest": {
+        "properties": {
+          "key_source": {
+            "$ref": "#/components/schemas/AiKeySource",
+            "description": "密钥来源：platform（使用平台额度）或 tenant（使用本租户密钥）"
+          },
+          "primary_model_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Primary Model Id",
+            "description": "主用模型编号"
+          },
+          "backup_model_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Model Id",
+            "description": "备用模型编号（可选，不得与主用相同）"
+          },
+          "prompt_version": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Prompt Version",
+            "description": "提示词版本号"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Version",
+            "description": "乐观锁版本号（首次覆盖为 0）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key_source",
+          "primary_model_id",
+          "prompt_version",
+          "expected_version"
+        ],
+        "title": "UpdateTenantAiSceneRouteRequest",
+        "description": "保存租户场景路由覆盖请求。"
       },
       "UpdateTenantExpiryRequest": {
         "properties": {
@@ -41008,6 +46199,191 @@
           },
           {
             "$ref": "#/components/schemas/SseAnnouncementAcknowledgedEvent"
+          }
+        ]
+      },
+      "AiConfirmationDataPart": {
+        "additionalProperties": false,
+        "description": "AI SDK v7 自定义数据块：一次性写入确认凭证卡。",
+        "properties": {
+          "type": {
+            "const": "data-ai-confirmation",
+            "default": "data-ai-confirmation",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AiConfirmationCardPayload",
+            "description": "确认凭证卡片载荷"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "AiConfirmationDataPart",
+        "type": "object"
+      },
+      "AiContextDataPart": {
+        "additionalProperties": false,
+        "description": "AI SDK v7 自定义数据块：本轮实际外发语境摘要。",
+        "properties": {
+          "type": {
+            "const": "data-ai-context",
+            "default": "data-ai-context",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AiContextSummaryPayload",
+            "description": "语境摘要载荷"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "AiContextDataPart",
+        "type": "object"
+      },
+      "AiContextRouteName": {
+        "description": "已签定的租户工作区页面语境路由名集合（导出到 OpenAPI 供前端生成 AI_CONTEXT_ROUTES）。",
+        "enum": [
+          "tenant.workspace",
+          "tenant.users",
+          "tenant.departments",
+          "tenant.roles",
+          "tenant.groups",
+          "tenant.permission-holders",
+          "tenant.permission-templates",
+          "tenant.temporary-grants",
+          "tenant.sod-rules",
+          "tenant.approvals",
+          "tenant.support-access",
+          "tenant.settings",
+          "tenant.dictionaries",
+          "tenant.files",
+          "tenant.tasks",
+          "tenant.messages",
+          "tenant.announcements",
+          "tenant.announcements-edit",
+          "tenant.announcements-detail",
+          "tenant.audit",
+          "tenant.ai-settings",
+          "tenant.profile",
+          "tenant.my-delegation"
+        ],
+        "title": "AiContextRouteName",
+        "type": "string"
+      },
+      "AiContextSummaryPayload": {
+        "additionalProperties": false,
+        "description": "本轮实际外发的语境摘要（只含路由名、选中数量与脱敏标记，不含原始值）。",
+        "properties": {
+          "route_name": {
+            "$ref": "#/components/schemas/AiContextRouteName",
+            "description": "当前页面语境路由名"
+          },
+          "route_label": {
+            "description": "当前页面中文名称",
+            "title": "Route Label",
+            "type": "string"
+          },
+          "selected_count": {
+            "description": "当前选中对象数量",
+            "minimum": 0,
+            "title": "Selected Count",
+            "type": "integer"
+          },
+          "redacted": {
+            "default": true,
+            "description": "是否已按可外发字段清单自动脱敏",
+            "title": "Redacted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "route_name",
+          "route_label",
+          "selected_count"
+        ],
+        "title": "AiContextSummaryPayload",
+        "type": "object"
+      },
+      "AiErrorDataPart": {
+        "additionalProperties": false,
+        "description": "AI SDK v7 自定义数据块：流中受控错误。",
+        "properties": {
+          "type": {
+            "const": "data-ai-error",
+            "default": "data-ai-error",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AiErrorPayload",
+            "description": "错误载荷"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "AiErrorDataPart",
+        "type": "object"
+      },
+      "AiErrorPayload": {
+        "additionalProperties": false,
+        "description": "流式运行中发生的受控错误载荷（绝不暴露内部堆栈或上游原始报文）。",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode",
+            "description": "稳定错误码"
+          },
+          "message": {
+            "description": "可直接展示给用户的中文提示",
+            "title": "Message",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "受控附加信息",
+            "title": "Detail"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "AiErrorPayload",
+        "type": "object"
+      },
+      "AiDataPart": {
+        "discriminator": {
+          "mapping": {
+            "data-ai-confirmation": "#/components/schemas/AiConfirmationDataPart",
+            "data-ai-context": "#/components/schemas/AiContextDataPart",
+            "data-ai-error": "#/components/schemas/AiErrorDataPart"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AiConfirmationDataPart"
+          },
+          {
+            "$ref": "#/components/schemas/AiContextDataPart"
+          },
+          {
+            "$ref": "#/components/schemas/AiErrorDataPart"
           }
         ]
       }
