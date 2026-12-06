@@ -112,6 +112,27 @@ export function resolveRoleActionError(error: unknown): {
           message: '无权限执行该角色操作，或所选权限码超出当前租户套餐上限',
           shouldRefreshList: false,
         }
+      case ErrorCode.GRANT_EXCEEDS_OPERATOR: {
+        const permCode = typeof error.detail?.permission_code === 'string' ? error.detail.permission_code : null
+        return {
+          message: permCode
+            ? `超出您本人的授权范围：权限「${permCode}」`
+            : error.response.message || '超出您本人的授权范围',
+          shouldRefreshList: false,
+        }
+      }
+      case ErrorCode.SOD_CONFLICT: {
+        const codes = Array.isArray(error.detail?.permission_codes)
+          ? (error.detail.permission_codes as unknown[]).filter((c): c is string => typeof c === 'string')
+          : []
+        return {
+          message:
+            codes.length > 0
+              ? `违反职责分离规则（互斥权限：${codes.join(' × ')}）`
+              : error.response.message || '违反职责分离规则',
+          shouldRefreshList: false,
+        }
+      }
       default:
         return {
           message: error.response.message || '角色操作未能完成，请稍后重试',
@@ -145,6 +166,18 @@ export function resolveRoleAssignmentError(error: unknown): string | null {
         return '不能移除或撤销本租户最后一名有效租户管理员'
       case ErrorCode.PERMISSION_DENIED:
         return '无权限在该部门域分配或撤销此角色'
+      case ErrorCode.GRANT_EXCEEDS_OPERATOR: {
+        const permCode = typeof error.detail?.permission_code === 'string' ? error.detail.permission_code : null
+        return permCode ? `超出您本人的授权范围：权限「${permCode}」` : error.response.message || '超出您本人的授权范围'
+      }
+      case ErrorCode.SOD_CONFLICT: {
+        const codes = Array.isArray(error.detail?.permission_codes)
+          ? (error.detail.permission_codes as unknown[]).filter((c): c is string => typeof c === 'string')
+          : []
+        return codes.length > 0
+          ? `违反职责分离规则（互斥权限：${codes.join(' × ')}）`
+          : error.response.message || '违反职责分离规则'
+      }
       case ErrorCode.NOT_FOUND:
         return '目标员工、角色或部门不存在，请刷新后重试'
       default:

@@ -1,6 +1,6 @@
 import { Alert, Button, Card, CloseButton, Spinner } from '@heroui/react'
 import { useRouter } from '@tanstack/react-router'
-import { ArrowRight, Building2, LogOut, RefreshCw, ShieldCheck } from 'lucide-react'
+import { ArrowRight, Building2, Headphones, LogOut, RefreshCw, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import { useStore } from 'zustand'
 
@@ -9,11 +9,14 @@ import {
   MyTenantStatus,
   SessionType,
   type CurrentSessionResponse,
+  type MySupportAccessGrantItem,
   type MyTenantItem,
 } from '@/api/generated/model'
 import { ProChip, type ProChipColor } from '@/components/common'
 import { useListMyTenantsQuery, useLogoutMutation } from '@/features/session/hooks'
+import { SUPPORT_MAX_FIELD_LEVEL_SHORT_LABELS, useMySupportAccessGrantsQuery } from '@/features/support'
 import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { formatDateTime, formatRemainingDuration } from '@/lib/format'
 import { resolveDefaultRouteForSession, type SessionManager } from '@/lib/session-manager'
 
 export interface SelectTenantPageProps {
@@ -41,10 +44,15 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
   const [actionError, setActionError] = useState<string | null>(null)
 
   const tenantsQuery = useListMyTenantsQuery(sessionManager, { page: 1, page_size: 100 })
+  const supportGrantsQuery = useMySupportAccessGrantsQuery(sessionManager, {
+    enabled: liveSession.can_enter_platform,
+  })
   const logoutMutation = useLogoutMutation(sessionManager)
 
   const items: readonly MyTenantItem[] = tenantsQuery.data?.data.items ?? []
-  const hasAnyEntry = items.length > 0 || liveSession.can_enter_platform
+  const supportGrants: readonly MySupportAccessGrantItem[] =
+    supportGrantsQuery.data?.status === 200 ? supportGrantsQuery.data.data.items : []
+  const hasAnyEntry = items.length > 0 || liveSession.can_enter_platform || supportGrants.length > 0
   const isBusy = switchingTarget !== null || logoutMutation.isPending
 
   const handleEnterTenant = async (item: MyTenantItem) => {
@@ -119,6 +127,37 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
         return
       }
       setActionError('网络连接异常，进入平台管理工作区失败，请检查网络后重试')
+    } finally {
+      setSwitchingTarget(null)
+    }
+  }
+
+  const handleEnterSupport = async (grant: MySupportAccessGrantItem) => {
+    if (isBusy) {
+      return
+    }
+    setActionError(null)
+    setSwitchingTarget(`support:${grant.grant_id}`)
+    try {
+      await sessionManager.enterSupportWorkspace(grant.grant_id)
+    } catch (error) {
+      if (isStaleSessionResponseError(error)) {
+        return
+      }
+      if (error instanceof ApiError) {
+        if (
+          error.code === ErrorCode.AUTH_REQUIRED ||
+          error.code === ErrorCode.AUTH_SESSION_REVOKED ||
+          error.code === ErrorCode.PASSWORD_CHANGE_REQUIRED ||
+          error.code === ErrorCode.TENANT_MAINTENANCE ||
+          error.code === ErrorCode.TENANT_UNAVAILABLE
+        ) {
+          return
+        }
+        setActionError(error.response.message || '进入排障会话失败，请稍后重试')
+        return
+      }
+      setActionError('网络连接异常，进入排障会话失败，请检查网络后重试')
     } finally {
       setSwitchingTarget(null)
     }
@@ -295,6 +334,70 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
                     )}
                   </span>
                 </button>
+              </section>
+            ) : null}
+
+            {supportGrants.length > 0 ? (
+              <section aria-label="可用排障授权入口" className="flex flex-col gap-2.5">
+                <h2 className="text-xs font-semibold tracking-wide text-muted">
+                  平台排障限时授权（<span className="tabular-nums">{supportGrants.length}</span>）
+                </h2>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {supportGrants.map((grant) => {
+                    const isEnteringThis = switchingTarget === `support:${grant.grant_id}`
+                    return (
+                      <button
+                        key={grant.grant_id}
+                        type="button"
+                        disabled={isBusy}
+                        data-testid={`support-grant-card-${grant.tenant_code}`}
+                        onClick={() => {
+                          void handleEnterSupport(grant)
+                        }}
+                        className="group flex flex-col justify-between gap-3 rounded-lg border border-warning-border bg-surface p-4 text-left transition-colors hover:bg-surface-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <div className="flex w-full items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span
+                              aria-hidden="true"
+                              className="flex size-8 shrink-0 items-center justify-center rounded-md bg-warning-soft text-warning-soft-foreground"
+                            >
+                              <Headphones className="size-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <span className="block truncate text-sm font-semibold text-foreground">
+                                {grant.tenant_name}
+                              </span>
+                              <span className="font-mono text-xs text-muted">{grant.tenant_code}</span>
+                            </div>
+                          </div>
+                          <ProChip tone="warning">
+                            {SUPPORT_MAX_FIELD_LEVEL_SHORT_LABELS[grant.max_field_level]}
+                          </ProChip>
+                        </div>
+
+                        <div className="flex w-full items-center justify-between gap-2 border-t border-separator pt-2.5 text-xs">
+                          <span className="truncate text-muted tabular-nums">
+                            有效期至 {formatDateTime(grant.expires_at)}（{formatRemainingDuration(grant.expires_at)}）
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1 font-medium text-accent">
+                            {isEnteringThis ? (
+                              <>
+                                <Spinner color="current" size="sm" />
+                                进入中...
+                              </>
+                            ) : (
+                              <>
+                                进入排障
+                                <ArrowRight className="size-3.5" aria-hidden="true" />
+                              </>
+                            )}
+                          </span>
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
               </section>
             ) : null}
 

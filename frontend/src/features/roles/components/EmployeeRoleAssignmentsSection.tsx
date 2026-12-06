@@ -1,10 +1,11 @@
-import { Alert, Button, CloseButton } from '@heroui/react'
+import { Alert, Button, CloseButton, Input } from '@heroui/react'
 import { Plus, Shield, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
-import type { EmployeeRoleAssignmentItem } from '@/api/generated/model'
+import { ErrorCode, TenantApprovalActionInput, type EmployeeRoleAssignmentItem } from '@/api/generated/model'
 import { Can, hasPermission, ProChip } from '@/components/common'
+import { CreateApprovalModal, type CreateApprovalTarget } from '@/features/approvals'
 import { flattenDepartmentTree } from '@/features/org'
 import { ROLE_PERMISSIONS } from '@/features/roles/constants'
 import {
@@ -14,6 +15,8 @@ import {
   useRolesDepartmentTreeQuery,
 } from '@/features/roles/hooks'
 import { resolveRoleAssignmentError } from '@/features/roles/utils/role-helpers'
+import { ApiError } from '@/lib/api-client'
+import { formatDateTime, formatRemainingDuration, parseShanghaiDateTimeLocalToIso } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
 export interface AssignableDepartmentOption {
@@ -31,6 +34,7 @@ export interface AssignableRoleOption {
 
 export interface EmployeeRoleAssignmentsSectionProps {
   employeeId: string
+  employeeDisplayName?: string
   assignments: readonly EmployeeRoleAssignmentItem[]
   sessionManager?: SessionManager
   fallbackDepartments?: readonly AssignableDepartmentOption[]
@@ -40,6 +44,7 @@ export interface EmployeeRoleAssignmentsSectionProps {
 
 export function EmployeeRoleAssignmentsSection({
   employeeId,
+  employeeDisplayName,
   assignments,
   sessionManager = defaultSessionManager,
   fallbackDepartments = [],
@@ -57,6 +62,9 @@ export function EmployeeRoleAssignmentsSection({
 
   const [selectedDepartmentId, setSelectedDepartmentId] = useState('')
   const [selectedRoleId, setSelectedRoleId] = useState('')
+  const [expiresAtLocal, setExpiresAtLocal] = useState('')
+  const [pendingApprovalPayload, setPendingApprovalPayload] = useState<CreateApprovalTarget | null>(null)
+  const [approvalTarget, setApprovalTarget] = useState<CreateApprovalTarget | null>(null)
   const [revokingId, setRevokingId] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<{ status: 'success' | 'danger'; message: string } | null>(null)
 
@@ -92,7 +100,16 @@ export function EmployeeRoleAssignmentsSection({
       setFeedback({ status: 'danger', message: '请先选择生效部门域与角色' })
       return
     }
+    let expiresAtIso: string | null = null
+    if (expiresAtLocal.trim()) {
+      expiresAtIso = parseShanghaiDateTimeLocalToIso(expiresAtLocal)
+      if (expiresAtIso === null) {
+        setFeedback({ status: 'danger', message: '到期时间格式无效' })
+        return
+      }
+    }
     setFeedback(null)
+    setPendingApprovalPayload(null)
 
     try {
       const res = await createAssignmentMutation.mutateAsync({
@@ -100,10 +117,12 @@ export function EmployeeRoleAssignmentsSection({
           employee_id: employeeId,
           department_id: selectedDepartmentId,
           role_id: selectedRoleId,
+          ...(expiresAtIso ? { expires_at: expiresAtIso } : {}),
         },
       })
       if (res.status === 201) {
         setSelectedRoleId('')
+        setExpiresAtLocal('')
         setFeedback({
           status: 'success',
           message: `已为员工授予「${res.data.role.name}」（生效域：${res.data.department.name}）`,
@@ -111,6 +130,16 @@ export function EmployeeRoleAssignmentsSection({
         onChanged?.()
       }
     } catch (error) {
+      if (error instanceof ApiError && error.code === ErrorCode.APPROVAL_REQUIRED) {
+        setFeedback({ status: 'danger', message: '授予租户管理员需走高危审批' })
+        setPendingApprovalPayload({
+          surface: 'tenant',
+          action: TenantApprovalActionInput.grant_tenant_admin,
+          employeeId: typeof error.detail?.employee_id === 'string' ? error.detail.employee_id : employeeId,
+          targetLabel: employeeDisplayName ?? employeeId,
+        })
+        return
+      }
       const msg = resolveRoleAssignmentError(error)
       if (msg !== null) {
         setFeedback({ status: 'danger', message: msg })
@@ -160,10 +189,24 @@ export function EmployeeRoleAssignmentsSection({
             <Alert.Content>
               <Alert.Description>{feedback.message}</Alert.Description>
             </Alert.Content>
+            {pendingApprovalPayload !== null ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="open-grant-tenant-admin-approval-btn"
+                onPress={() => {
+                  setApprovalTarget(pendingApprovalPayload)
+                }}
+              >
+                发起审批单
+              </Button>
+            ) : null}
             <CloseButton
               aria-label="关闭角色分配提示"
               onPress={() => {
                 setFeedback(null)
+                setPendingApprovalPayload(null)
               }}
             />
           </Alert>
@@ -185,6 +228,14 @@ export function EmployeeRoleAssignmentsSection({
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="text-xs font-semibold text-foreground">{item.role.name}</span>
                 <ProChip tone="accent">{`部门域：${item.department.name}`}</ProChip>
+                {item.expires_at ? (
+                  <ProChip tone={item.expired ? 'danger' : 'warning'}>
+                    {item.expired
+                      ? `已到期（${formatDateTime(item.expires_at)}）`
+                      : `临时 · ${formatDateTime(item.expires_at)}（${formatRemainingDuration(item.expires_at)}）`}
+                  </ProChip>
+                ) : null}
+                {item.approval_id ? <ProChip tone="success">经高危审批</ProChip> : null}
               </div>
 
               <Can permission={ROLE_PERMISSIONS.assignmentUpdate}>
@@ -265,7 +316,23 @@ export function EmployeeRoleAssignmentsSection({
             </div>
           </div>
 
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <label htmlFor="assign-role-expires" className="text-[11px] whitespace-nowrap text-muted">
+                可选到期时间
+              </label>
+              <Input
+                id="assign-role-expires"
+                type="datetime-local"
+                step={1}
+                value={expiresAtLocal}
+                disabled={isMutating}
+                onChange={(event) => {
+                  setExpiresAtLocal(event.target.value)
+                }}
+                className="h-8 w-52 text-xs"
+              />
+            </div>
             <Button
               type="button"
               size="sm"
@@ -282,6 +349,21 @@ export function EmployeeRoleAssignmentsSection({
           </div>
         </div>
       </Can>
+
+      <CreateApprovalModal
+        key={approvalTarget ? `grant-admin:${employeeId}` : 'grant-admin-closed'}
+        target={approvalTarget}
+        onClose={() => {
+          setApprovalTarget(null)
+        }}
+        onCreated={(created) => {
+          setPendingApprovalPayload(null)
+          setFeedback({
+            status: 'success',
+            message: `已发起授予租户管理员高危审批单（${created.approval_id}）`,
+          })
+        }}
+      />
     </section>
   )
 }

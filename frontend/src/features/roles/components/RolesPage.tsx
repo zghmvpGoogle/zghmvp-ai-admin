@@ -74,6 +74,9 @@ export function RolesPage({
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-foreground">{role.name}</span>
             {role.has_deprecated_permissions ? <ProChip tone="danger">含已废弃权限码</ProChip> : null}
+            {(role.deny_rule_count ?? 0) > 0 ? (
+              <ProChip tone="warning">含 {formatNumber(role.deny_rule_count)} 条拒绝</ProChip>
+            ) : null}
           </div>
         ),
       },

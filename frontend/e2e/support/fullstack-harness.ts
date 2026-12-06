@@ -51,6 +51,12 @@ export interface ResetPlatformAdminPasswordCliResult {
   temporaryPassword: string
 }
 
+export interface ApproveHighRiskCliInput {
+  approvalId: string
+  operator: string
+  reason: string
+}
+
 export interface TenantDatabaseInspection {
   database: string
   exists: boolean
@@ -172,6 +178,7 @@ export interface FullstackEnv {
   readonly harnessLogPath: string
   createPlatformAdmin: (input: CreatePlatformAdminInput) => Promise<CreatedPlatformAdminCliResult>
   resetPlatformAdminPassword: (input: ResetPlatformAdminPasswordInput) => Promise<ResetPlatformAdminPasswordCliResult>
+  approveHighRiskByCli: (input: ApproveHighRiskCliInput) => Promise<CommandOutput>
   createConflictTenantDatabase: (tenantCode: string) => Promise<{ database: string }>
   dropConflictTenantDatabase: (tenantCode: string) => Promise<void>
   inspectTenantDatabase: (tenantCode: string) => Promise<TenantDatabaseInspection>
@@ -1376,6 +1383,27 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
           revokedSessionCount: Number.parseInt(revokedRaw, 10),
           temporaryPassword,
         }
+      },
+      async approveHighRiskByCli(input) {
+        return runHelperCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'app.cli',
+            'platform',
+            'approve-high-risk',
+            input.approvalId,
+            '--operator',
+            input.operator,
+            '--reason',
+            input.reason,
+          ],
+          { cwd: REPO_ROOT, env: backendEnv },
+        )
       },
       async createConflictTenantDatabase(tenantCode) {
         const result = await runHelperCommand(

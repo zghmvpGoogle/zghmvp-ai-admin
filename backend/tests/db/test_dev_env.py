@@ -61,6 +61,8 @@ from app.db.tenant.config import TenantConfigOverride
 from app.db.tenant.departments import Department
 from app.db.tenant.dictionaries import DictionaryItem, DictionaryType
 from app.db.tenant.employees import Employee, EmployeeDepartment, EmployeeType
+from app.db.tenant.grants import PermissionTemplate, SodRule
+from app.db.tenant.groups import UserGroup, UserGroupMember, UserGroupRoleAssignment
 from app.db.tenant.meta import TenantMeta
 from app.db.tenant.rbac import EmployeeDenyRule, EmployeeRoleAssignment, Role
 from app.main import create_app
@@ -659,7 +661,36 @@ def test_setup_first_run_creates_owned_db_migrates_seeds_and_allows_real_login(
                         system_emps = [e for e in emps if e.employee_type == EmployeeType.SYSTEM.value]
                         member_emps = [e for e in emps if e.employee_type == EmployeeType.MEMBER.value]
                         assert len(system_emps) == 1
-                        assert len(member_emps) == (10 if expected_code == "alpha" else 3)
+                        assert len(member_emps) == (11 if expected_code == "alpha" else 3)
+                        admin_role = (
+                            await t_sess.execute(select(Role).where(Role.code == "tenant_admin"))
+                        ).scalar_one()
+                        admin_assigns = list(
+                            (
+                                await t_sess.execute(
+                                    select(EmployeeRoleAssignment).where(
+                                        EmployeeRoleAssignment.role_id == admin_role.id
+                                    )
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        if expected_code == "alpha":
+                            assert len(admin_assigns) == 2
+                            sod_rules = list((await t_sess.execute(select(SodRule))).scalars().all())
+                            assert len(sod_rules) == 1
+                            assert sod_rules[0].name == dev_env.S3B_SOD_RULE_NAME
+                            groups = list((await t_sess.execute(select(UserGroup))).scalars().all())
+                            assert [g.code for g in groups] == [dev_env.S3B_GROUP_CODE]
+                            group_members = list((await t_sess.execute(select(UserGroupMember))).scalars().all())
+                            assert len(group_members) == 1
+                            group_roles = list((await t_sess.execute(select(UserGroupRoleAssignment))).scalars().all())
+                            assert len(group_roles) == 1
+                            templates = list((await t_sess.execute(select(PermissionTemplate))).scalars().all())
+                            assert [t.code for t in templates] == [dev_env.S3B_TEMPLATE_CODE]
+                        else:
+                            assert len(admin_assigns) == 1
                 finally:
                     await t_engine.dispose()
 
@@ -792,7 +823,7 @@ def test_setup_repeat_preserves_changed_password_and_case_insensitive_seed_idemp
             try:
                 async with factory() as session:
                     account_count = (await session.execute(select(func.count(PlatformAccount.id)))).scalar_one()
-                    assert account_count == 11
+                    assert account_count == 12
                     account = (
                         await session.execute(select(PlatformAccount).where(PlatformAccount.username == "admin"))
                     ).scalar_one()
@@ -1925,7 +1956,7 @@ def test_concurrent_reset_and_foreign_setup_serialized_by_pg_advisory_lock(
                 try:
                     async with factory() as session:
                         count = (await session.execute(select(func.count(PlatformAccount.id)))).scalar_one()
-                        assert count == 11
+                        assert count == 12
                 finally:
                     await engine.dispose()
 
@@ -2060,7 +2091,7 @@ def test_dual_pg18_instances_same_db_name_rejects_omitted_port_pgport_and_routin
             cur.execute("CREATE TABLE _inst_a_sentinel (val TEXT NOT NULL)")
             cur.execute("INSERT INTO _inst_a_sentinel VALUES ('a-intact')")
             cur.execute("SELECT COUNT(*) FROM platform_accounts")
-            assert cur.fetchone() == (11,)
+            assert cur.fetchone() == (12,)
             cur.execute("SELECT version_num FROM alembic_version ORDER BY version_num")
             before_versions_a = [row[0] for row in cur.fetchall()]
             assert before_versions_a
@@ -2144,7 +2175,7 @@ def test_dual_pg18_instances_same_db_name_rejects_omitted_port_pgport_and_routin
             cur.execute("SELECT val FROM _inst_a_sentinel")
             assert cur.fetchall() == [("a-intact",)]
             cur.execute("SELECT COUNT(*) FROM platform_accounts")
-            assert cur.fetchone() == (11,)
+            assert cur.fetchone() == (12,)
             cur.execute("SELECT version_num FROM alembic_version ORDER BY version_num")
             after_versions_a = [row[0] for row in cur.fetchall()]
             assert after_versions_a == before_versions_a
@@ -3275,7 +3306,7 @@ def test_setup_seeds_golden_sample_via_services_allows_subject_logins_and_repeat
             "chen_jing",
         }
         all_pwds = list(_INITIAL_PWD_RE.findall(out_text))
-        assert len(all_pwds) == 11
+        assert len(all_pwds) == 12
 
         async def _verify_golden_structures() -> tuple[str, str, int, int, int]:
             p_engine = create_platform_engine(db_url)

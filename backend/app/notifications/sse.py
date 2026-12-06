@@ -47,6 +47,7 @@ from app.db.platform.accounts import PlatformAccount, PlatformAdmin
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
 from app.db.platform.plans import Plan
 from app.db.platform.session import create_platform_session_factory
+from app.db.platform.support_access import SupportAccessGrant
 from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
 from app.tenancy import (
     TenantEnginePool,
@@ -896,12 +897,15 @@ class SseHub:
                     ServerSession.session_version,
                     ServerSession.session_type,
                     ServerSession.current_tenant_id,
+                    ServerSession.support_grant_id,
                     ServerSession.idle_expires_at,
                     ServerSession.absolute_expires_at,
                     Tenant.lifecycle_status,
                     Tenant.schema_revision,
                     Tenant.expires_at,
                     TenantMembership.status.label("membership_status"),
+                    SupportAccessGrant.revoked_at.label("support_revoked_at"),
+                    SupportAccessGrant.expires_at.label("support_expires_at"),
                 )
                 .select_from(ServerSession)
                 .outerjoin(Tenant, Tenant.id == ServerSession.current_tenant_id)
@@ -910,6 +914,7 @@ class SseHub:
                     (TenantMembership.tenant_id == ServerSession.current_tenant_id)
                     & (TenantMembership.account_id == ServerSession.account_id),
                 )
+                .outerjoin(SupportAccessGrant, SupportAccessGrant.id == ServerSession.support_grant_id)
                 .where(ServerSession.id.in_(session_ids))
             )
             rows = (await p_sess.execute(stmt)).all()
@@ -932,7 +937,15 @@ class SseHub:
                 if row.current_tenant_id != conn.tenant_id:
                     self.close_connection_with_reason(conn, "stale")
                     continue
-                if row.membership_status != TenantMembershipStatus.ACTIVE:
+                if row.support_grant_id is not None:
+                    if (
+                        row.support_expires_at is None
+                        or row.support_revoked_at is not None
+                        or now >= row.support_expires_at
+                    ):
+                        self.close_connection_with_reason(conn, "tenant_unavailable")
+                        continue
+                elif row.membership_status != TenantMembershipStatus.ACTIVE:
                     self.close_connection_with_reason(conn, "revoked")
                     continue
                 decision = evaluate_tenant_access(

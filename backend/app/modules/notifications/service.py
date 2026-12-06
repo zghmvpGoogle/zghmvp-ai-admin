@@ -19,8 +19,11 @@ from app.auth.permissions import is_available_platform_admin
 from app.auth.policy_runtime import PolicyRuntime
 from app.core.config_store import ConfigStore, ensure_tenant_config_loaded
 from app.core.errors import AppError, ErrorCode
-from app.db.platform.accounts import PlatformAccount, PlatformAdmin
+from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin
 from app.db.platform.auth_sessions import SessionType
+from app.db.platform.plans import Plan
+from app.db.platform.support_access import SupportAccessGrant
+from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
 from app.db.tenant.employees import Employee, EmployeeType
 from app.notifications.sse import (
     SseConfigVersions,
@@ -31,7 +34,13 @@ from app.notifications.sse import (
     compute_tenant_sse_capabilities,
     encode_sse_frame,
 )
-from app.tenancy import TenantUnavailableReason, open_tenant_session
+from app.tenancy import (
+    TenantUnavailableReason,
+    decision_to_app_error,
+    evaluate_tenant_access,
+    get_tenant_schema_head,
+    open_tenant_session,
+)
 
 
 def _get_sse_hub(request: Request) -> SseHub:
@@ -116,6 +125,79 @@ async def open_event_stream(
                 platform_session,
                 account_id=auth_session.account_id,
             )
+        elif auth_session.session_type is SessionType.TENANT and auth_session.support_grant_id is not None:
+            if auth_session.tenant_id is None:
+                raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先选择租户")
+            tenant_id = auth_session.tenant_id
+            account = await platform_session.get(PlatformAccount, auth_session.account_id)
+            admin = (
+                await platform_session.execute(
+                    select(PlatformAdmin).where(PlatformAdmin.account_id == auth_session.account_id)
+                )
+            ).scalar_one_or_none()
+            support_grant = await platform_session.get(SupportAccessGrant, auth_session.support_grant_id)
+            if (
+                support_grant is None
+                or support_grant.tenant_id != tenant_id
+                or support_grant.platform_admin_account_id != auth_session.account_id
+                or support_grant.revoked_at is not None
+                or now >= support_grant.expires_at
+                or not is_available_platform_admin(account, admin)
+            ):
+                raise AppError(
+                    ErrorCode.TENANT_UNAVAILABLE,
+                    "排障授权已到期或已失效，请重新选择工作区",
+                    detail={"reason": TenantUnavailableReason.SUPPORT_ACCESS_ENDED.value},
+                )
+            support_row = (
+                await platform_session.execute(
+                    select(Tenant, Plan, PlatformAccount, TenantMembership)
+                    .outerjoin(Plan, Plan.id == Tenant.plan_id)
+                    .outerjoin(PlatformAccount, PlatformAccount.id == support_grant.grantor_account_id)
+                    .outerjoin(
+                        TenantMembership,
+                        (TenantMembership.tenant_id == Tenant.id)
+                        & (TenantMembership.account_id == support_grant.grantor_account_id),
+                    )
+                    .where(Tenant.id == tenant_id)
+                )
+            ).one_or_none()
+            if support_row is None:
+                raise AppError(
+                    ErrorCode.TENANT_UNAVAILABLE,
+                    "租户不存在或不可用",
+                    detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
+                )
+            tenant, _plan, grantor_account, grantor_membership = support_row
+            decision = evaluate_tenant_access(
+                exists=True,
+                lifecycle_status=tenant.lifecycle_status,
+                schema_revision=tenant.schema_revision,
+                expected_schema_head=get_tenant_schema_head(),
+                expires_at=tenant.expires_at,
+                now=now,
+            )
+            if not decision.allowed:
+                raise decision_to_app_error(decision)
+            if (
+                grantor_account is None
+                or grantor_account.status is not PlatformAccountStatus.ACTIVE
+                or grantor_membership is None
+                or grantor_membership.status is not TenantMembershipStatus.ACTIVE
+            ):
+                raise AppError(
+                    ErrorCode.TENANT_UNAVAILABLE,
+                    "排障授权人状态已失效，排障访问已结束",
+                    detail={"reason": TenantUnavailableReason.SUPPORT_ACCESS_ENDED.value},
+                )
+            capabilities = set()
+            async with (
+                open_tenant_session(tenant.id, platform_session=platform_session, now=now) as tenant_session,
+                tenant_session.begin(),
+            ):
+                await tenant_session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+                await ensure_tenant_config_loaded(tenant.id, tenant_session=tenant_session)
+                tenant_config_version = config_store.tenant_version(tenant.id)
         elif auth_session.session_type is SessionType.TENANT:
             if auth_session.tenant_id is None:
                 raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先选择租户")

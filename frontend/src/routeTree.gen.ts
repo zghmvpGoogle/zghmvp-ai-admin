@@ -21,19 +21,30 @@ import { Route as TenantProfileRouteImport } from './routes/_tenant/profile'
 import { Route as TenantTasksRouteImport } from './routes/_tenant/tasks'
 import { Route as TenantWorkspaceRouteImport } from './routes/_tenant/workspace'
 import { Route as PlatformPlatformIndexRouteImport } from './routes/_platform/platform/index'
+import { Route as PlatformPlatformAccountsRouteImport } from './routes/_platform/platform/accounts'
 import { Route as PlatformPlatformAdminsRouteImport } from './routes/_platform/platform/admins'
+import { Route as PlatformPlatformApprovalsRouteImport } from './routes/_platform/platform/approvals'
 import { Route as PlatformPlatformAuditRouteImport } from './routes/_platform/platform/audit'
 import { Route as PlatformPlatformPlansRouteImport } from './routes/_platform/platform/plans'
 import { Route as PlatformPlatformProfileRouteImport } from './routes/_platform/platform/profile'
 import { Route as PlatformPlatformSettingsRouteImport } from './routes/_platform/platform/settings'
+import { Route as PlatformPlatformSupportAccessRouteImport } from './routes/_platform/platform/support-access'
 import { Route as PlatformPlatformTasksRouteImport } from './routes/_platform/platform/tasks'
 import { Route as PlatformPlatformTenantsRouteImport } from './routes/_platform/platform/tenants'
+import { Route as TenantMeDelegationsRouteImport } from './routes/_tenant/me/delegations'
+import { Route as TenantSystemApprovalsRouteImport } from './routes/_tenant/system/approvals'
 import { Route as TenantSystemAuditRouteImport } from './routes/_tenant/system/audit'
 import { Route as TenantSystemDepartmentsRouteImport } from './routes/_tenant/system/departments'
 import { Route as TenantSystemDictionariesRouteImport } from './routes/_tenant/system/dictionaries'
 import { Route as TenantSystemFilesRouteImport } from './routes/_tenant/system/files'
+import { Route as TenantSystemGroupsRouteImport } from './routes/_tenant/system/groups'
+import { Route as TenantSystemPermissionHoldersRouteImport } from './routes/_tenant/system/permission-holders'
+import { Route as TenantSystemPermissionTemplatesRouteImport } from './routes/_tenant/system/permission-templates'
 import { Route as TenantSystemRolesRouteImport } from './routes/_tenant/system/roles'
 import { Route as TenantSystemSettingsRouteImport } from './routes/_tenant/system/settings'
+import { Route as TenantSystemSodRulesRouteImport } from './routes/_tenant/system/sod-rules'
+import { Route as TenantSystemSupportAccessRouteImport } from './routes/_tenant/system/support-access'
+import { Route as TenantSystemTemporaryGrantsRouteImport } from './routes/_tenant/system/temporary-grants'
 import { Route as TenantSystemUsersRouteImport } from './routes/_tenant/system/users'
 
 const PlatformRouteRoute = PlatformRouteRouteImport.update({
@@ -93,11 +104,23 @@ const PlatformPlatformIndexRoute = PlatformPlatformIndexRouteImport.update({
   path: '/platform/',
   getParentRoute: () => PlatformRouteRoute,
 } as any)
+const PlatformPlatformAccountsRoute =
+  PlatformPlatformAccountsRouteImport.update({
+    id: '/platform/accounts',
+    path: '/platform/accounts',
+    getParentRoute: () => PlatformRouteRoute,
+  } as any)
 const PlatformPlatformAdminsRoute = PlatformPlatformAdminsRouteImport.update({
   id: '/platform/admins',
   path: '/platform/admins',
   getParentRoute: () => PlatformRouteRoute,
 } as any)
+const PlatformPlatformApprovalsRoute =
+  PlatformPlatformApprovalsRouteImport.update({
+    id: '/platform/approvals',
+    path: '/platform/approvals',
+    getParentRoute: () => PlatformRouteRoute,
+  } as any)
 const PlatformPlatformAuditRoute = PlatformPlatformAuditRouteImport.update({
   id: '/platform/audit',
   path: '/platform/audit',
@@ -119,6 +142,12 @@ const PlatformPlatformSettingsRoute =
     path: '/platform/settings',
     getParentRoute: () => PlatformRouteRoute,
   } as any)
+const PlatformPlatformSupportAccessRoute =
+  PlatformPlatformSupportAccessRouteImport.update({
+    id: '/platform/support-access',
+    path: '/platform/support-access',
+    getParentRoute: () => PlatformRouteRoute,
+  } as any)
 const PlatformPlatformTasksRoute = PlatformPlatformTasksRouteImport.update({
   id: '/platform/tasks',
   path: '/platform/tasks',
@@ -128,6 +157,16 @@ const PlatformPlatformTenantsRoute = PlatformPlatformTenantsRouteImport.update({
   id: '/platform/tenants',
   path: '/platform/tenants',
   getParentRoute: () => PlatformRouteRoute,
+} as any)
+const TenantMeDelegationsRoute = TenantMeDelegationsRouteImport.update({
+  id: '/me/delegations',
+  path: '/me/delegations',
+  getParentRoute: () => TenantRouteRoute,
+} as any)
+const TenantSystemApprovalsRoute = TenantSystemApprovalsRouteImport.update({
+  id: '/system/approvals',
+  path: '/system/approvals',
+  getParentRoute: () => TenantRouteRoute,
 } as any)
 const TenantSystemAuditRoute = TenantSystemAuditRouteImport.update({
   id: '/system/audit',
@@ -150,6 +189,23 @@ const TenantSystemFilesRoute = TenantSystemFilesRouteImport.update({
   path: '/system/files',
   getParentRoute: () => TenantRouteRoute,
 } as any)
+const TenantSystemGroupsRoute = TenantSystemGroupsRouteImport.update({
+  id: '/system/groups',
+  path: '/system/groups',
+  getParentRoute: () => TenantRouteRoute,
+} as any)
+const TenantSystemPermissionHoldersRoute =
+  TenantSystemPermissionHoldersRouteImport.update({
+    id: '/system/permission-holders',
+    path: '/system/permission-holders',
+    getParentRoute: () => TenantRouteRoute,
+  } as any)
+const TenantSystemPermissionTemplatesRoute =
+  TenantSystemPermissionTemplatesRouteImport.update({
+    id: '/system/permission-templates',
+    path: '/system/permission-templates',
+    getParentRoute: () => TenantRouteRoute,
+  } as any)
 const TenantSystemRolesRoute = TenantSystemRolesRouteImport.update({
   id: '/system/roles',
   path: '/system/roles',
@@ -160,6 +216,23 @@ const TenantSystemSettingsRoute = TenantSystemSettingsRouteImport.update({
   path: '/system/settings',
   getParentRoute: () => TenantRouteRoute,
 } as any)
+const TenantSystemSodRulesRoute = TenantSystemSodRulesRouteImport.update({
+  id: '/system/sod-rules',
+  path: '/system/sod-rules',
+  getParentRoute: () => TenantRouteRoute,
+} as any)
+const TenantSystemSupportAccessRoute =
+  TenantSystemSupportAccessRouteImport.update({
+    id: '/system/support-access',
+    path: '/system/support-access',
+    getParentRoute: () => TenantRouteRoute,
+  } as any)
+const TenantSystemTemporaryGrantsRoute =
+  TenantSystemTemporaryGrantsRouteImport.update({
+    id: '/system/temporary-grants',
+    path: '/system/temporary-grants',
+    getParentRoute: () => TenantRouteRoute,
+  } as any)
 const TenantSystemUsersRoute = TenantSystemUsersRouteImport.update({
   id: '/system/users',
   path: '/system/users',
@@ -175,19 +248,30 @@ export interface FileRoutesByFullPath {
   '/profile': typeof TenantProfileRoute
   '/tasks': typeof TenantTasksRoute
   '/workspace': typeof TenantWorkspaceRoute
+  '/platform/accounts': typeof PlatformPlatformAccountsRoute
   '/platform/admins': typeof PlatformPlatformAdminsRoute
+  '/platform/approvals': typeof PlatformPlatformApprovalsRoute
   '/platform/audit': typeof PlatformPlatformAuditRoute
   '/platform/plans': typeof PlatformPlatformPlansRoute
   '/platform/profile': typeof PlatformPlatformProfileRoute
   '/platform/settings': typeof PlatformPlatformSettingsRoute
+  '/platform/support-access': typeof PlatformPlatformSupportAccessRoute
   '/platform/tasks': typeof PlatformPlatformTasksRoute
   '/platform/tenants': typeof PlatformPlatformTenantsRoute
+  '/me/delegations': typeof TenantMeDelegationsRoute
+  '/system/approvals': typeof TenantSystemApprovalsRoute
   '/system/audit': typeof TenantSystemAuditRoute
   '/system/departments': typeof TenantSystemDepartmentsRoute
   '/system/dictionaries': typeof TenantSystemDictionariesRoute
   '/system/files': typeof TenantSystemFilesRoute
+  '/system/groups': typeof TenantSystemGroupsRoute
+  '/system/permission-holders': typeof TenantSystemPermissionHoldersRoute
+  '/system/permission-templates': typeof TenantSystemPermissionTemplatesRoute
   '/system/roles': typeof TenantSystemRolesRoute
   '/system/settings': typeof TenantSystemSettingsRoute
+  '/system/sod-rules': typeof TenantSystemSodRulesRoute
+  '/system/support-access': typeof TenantSystemSupportAccessRoute
+  '/system/temporary-grants': typeof TenantSystemTemporaryGrantsRoute
   '/system/users': typeof TenantSystemUsersRoute
   '/platform/': typeof PlatformPlatformIndexRoute
 }
@@ -200,19 +284,30 @@ export interface FileRoutesByTo {
   '/profile': typeof TenantProfileRoute
   '/tasks': typeof TenantTasksRoute
   '/workspace': typeof TenantWorkspaceRoute
+  '/platform/accounts': typeof PlatformPlatformAccountsRoute
   '/platform/admins': typeof PlatformPlatformAdminsRoute
+  '/platform/approvals': typeof PlatformPlatformApprovalsRoute
   '/platform/audit': typeof PlatformPlatformAuditRoute
   '/platform/plans': typeof PlatformPlatformPlansRoute
   '/platform/profile': typeof PlatformPlatformProfileRoute
   '/platform/settings': typeof PlatformPlatformSettingsRoute
+  '/platform/support-access': typeof PlatformPlatformSupportAccessRoute
   '/platform/tasks': typeof PlatformPlatformTasksRoute
   '/platform/tenants': typeof PlatformPlatformTenantsRoute
+  '/me/delegations': typeof TenantMeDelegationsRoute
+  '/system/approvals': typeof TenantSystemApprovalsRoute
   '/system/audit': typeof TenantSystemAuditRoute
   '/system/departments': typeof TenantSystemDepartmentsRoute
   '/system/dictionaries': typeof TenantSystemDictionariesRoute
   '/system/files': typeof TenantSystemFilesRoute
+  '/system/groups': typeof TenantSystemGroupsRoute
+  '/system/permission-holders': typeof TenantSystemPermissionHoldersRoute
+  '/system/permission-templates': typeof TenantSystemPermissionTemplatesRoute
   '/system/roles': typeof TenantSystemRolesRoute
   '/system/settings': typeof TenantSystemSettingsRoute
+  '/system/sod-rules': typeof TenantSystemSodRulesRoute
+  '/system/support-access': typeof TenantSystemSupportAccessRoute
+  '/system/temporary-grants': typeof TenantSystemTemporaryGrantsRoute
   '/system/users': typeof TenantSystemUsersRoute
   '/platform': typeof PlatformPlatformIndexRoute
 }
@@ -229,19 +324,30 @@ export interface FileRoutesById {
   '/_tenant/tasks': typeof TenantTasksRoute
   '/_tenant/workspace': typeof TenantWorkspaceRoute
   '/_public/': typeof PublicIndexRoute
+  '/_platform/platform/accounts': typeof PlatformPlatformAccountsRoute
   '/_platform/platform/admins': typeof PlatformPlatformAdminsRoute
+  '/_platform/platform/approvals': typeof PlatformPlatformApprovalsRoute
   '/_platform/platform/audit': typeof PlatformPlatformAuditRoute
   '/_platform/platform/plans': typeof PlatformPlatformPlansRoute
   '/_platform/platform/profile': typeof PlatformPlatformProfileRoute
   '/_platform/platform/settings': typeof PlatformPlatformSettingsRoute
+  '/_platform/platform/support-access': typeof PlatformPlatformSupportAccessRoute
   '/_platform/platform/tasks': typeof PlatformPlatformTasksRoute
   '/_platform/platform/tenants': typeof PlatformPlatformTenantsRoute
+  '/_tenant/me/delegations': typeof TenantMeDelegationsRoute
+  '/_tenant/system/approvals': typeof TenantSystemApprovalsRoute
   '/_tenant/system/audit': typeof TenantSystemAuditRoute
   '/_tenant/system/departments': typeof TenantSystemDepartmentsRoute
   '/_tenant/system/dictionaries': typeof TenantSystemDictionariesRoute
   '/_tenant/system/files': typeof TenantSystemFilesRoute
+  '/_tenant/system/groups': typeof TenantSystemGroupsRoute
+  '/_tenant/system/permission-holders': typeof TenantSystemPermissionHoldersRoute
+  '/_tenant/system/permission-templates': typeof TenantSystemPermissionTemplatesRoute
   '/_tenant/system/roles': typeof TenantSystemRolesRoute
   '/_tenant/system/settings': typeof TenantSystemSettingsRoute
+  '/_tenant/system/sod-rules': typeof TenantSystemSodRulesRoute
+  '/_tenant/system/support-access': typeof TenantSystemSupportAccessRoute
+  '/_tenant/system/temporary-grants': typeof TenantSystemTemporaryGrantsRoute
   '/_tenant/system/users': typeof TenantSystemUsersRoute
   '/_platform/platform/': typeof PlatformPlatformIndexRoute
 }
@@ -256,19 +362,30 @@ export interface FileRouteTypes {
     | '/profile'
     | '/tasks'
     | '/workspace'
+    | '/platform/accounts'
     | '/platform/admins'
+    | '/platform/approvals'
     | '/platform/audit'
     | '/platform/plans'
     | '/platform/profile'
     | '/platform/settings'
+    | '/platform/support-access'
     | '/platform/tasks'
     | '/platform/tenants'
+    | '/me/delegations'
+    | '/system/approvals'
     | '/system/audit'
     | '/system/departments'
     | '/system/dictionaries'
     | '/system/files'
+    | '/system/groups'
+    | '/system/permission-holders'
+    | '/system/permission-templates'
     | '/system/roles'
     | '/system/settings'
+    | '/system/sod-rules'
+    | '/system/support-access'
+    | '/system/temporary-grants'
     | '/system/users'
     | '/platform/'
   fileRoutesByTo: FileRoutesByTo
@@ -281,19 +398,30 @@ export interface FileRouteTypes {
     | '/profile'
     | '/tasks'
     | '/workspace'
+    | '/platform/accounts'
     | '/platform/admins'
+    | '/platform/approvals'
     | '/platform/audit'
     | '/platform/plans'
     | '/platform/profile'
     | '/platform/settings'
+    | '/platform/support-access'
     | '/platform/tasks'
     | '/platform/tenants'
+    | '/me/delegations'
+    | '/system/approvals'
     | '/system/audit'
     | '/system/departments'
     | '/system/dictionaries'
     | '/system/files'
+    | '/system/groups'
+    | '/system/permission-holders'
+    | '/system/permission-templates'
     | '/system/roles'
     | '/system/settings'
+    | '/system/sod-rules'
+    | '/system/support-access'
+    | '/system/temporary-grants'
     | '/system/users'
     | '/platform'
   id:
@@ -309,19 +437,30 @@ export interface FileRouteTypes {
     | '/_tenant/tasks'
     | '/_tenant/workspace'
     | '/_public/'
+    | '/_platform/platform/accounts'
     | '/_platform/platform/admins'
+    | '/_platform/platform/approvals'
     | '/_platform/platform/audit'
     | '/_platform/platform/plans'
     | '/_platform/platform/profile'
     | '/_platform/platform/settings'
+    | '/_platform/platform/support-access'
     | '/_platform/platform/tasks'
     | '/_platform/platform/tenants'
+    | '/_tenant/me/delegations'
+    | '/_tenant/system/approvals'
     | '/_tenant/system/audit'
     | '/_tenant/system/departments'
     | '/_tenant/system/dictionaries'
     | '/_tenant/system/files'
+    | '/_tenant/system/groups'
+    | '/_tenant/system/permission-holders'
+    | '/_tenant/system/permission-templates'
     | '/_tenant/system/roles'
     | '/_tenant/system/settings'
+    | '/_tenant/system/sod-rules'
+    | '/_tenant/system/support-access'
+    | '/_tenant/system/temporary-grants'
     | '/_tenant/system/users'
     | '/_platform/platform/'
   fileRoutesById: FileRoutesById
@@ -418,11 +557,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlatformPlatformIndexRouteImport
       parentRoute: typeof PlatformRouteRoute
     }
+    '/_platform/platform/accounts': {
+      id: '/_platform/platform/accounts'
+      path: '/platform/accounts'
+      fullPath: '/platform/accounts'
+      preLoaderRoute: typeof PlatformPlatformAccountsRouteImport
+      parentRoute: typeof PlatformRouteRoute
+    }
     '/_platform/platform/admins': {
       id: '/_platform/platform/admins'
       path: '/platform/admins'
       fullPath: '/platform/admins'
       preLoaderRoute: typeof PlatformPlatformAdminsRouteImport
+      parentRoute: typeof PlatformRouteRoute
+    }
+    '/_platform/platform/approvals': {
+      id: '/_platform/platform/approvals'
+      path: '/platform/approvals'
+      fullPath: '/platform/approvals'
+      preLoaderRoute: typeof PlatformPlatformApprovalsRouteImport
       parentRoute: typeof PlatformRouteRoute
     }
     '/_platform/platform/audit': {
@@ -453,6 +606,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlatformPlatformSettingsRouteImport
       parentRoute: typeof PlatformRouteRoute
     }
+    '/_platform/platform/support-access': {
+      id: '/_platform/platform/support-access'
+      path: '/platform/support-access'
+      fullPath: '/platform/support-access'
+      preLoaderRoute: typeof PlatformPlatformSupportAccessRouteImport
+      parentRoute: typeof PlatformRouteRoute
+    }
     '/_platform/platform/tasks': {
       id: '/_platform/platform/tasks'
       path: '/platform/tasks'
@@ -466,6 +626,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/platform/tenants'
       preLoaderRoute: typeof PlatformPlatformTenantsRouteImport
       parentRoute: typeof PlatformRouteRoute
+    }
+    '/_tenant/me/delegations': {
+      id: '/_tenant/me/delegations'
+      path: '/me/delegations'
+      fullPath: '/me/delegations'
+      preLoaderRoute: typeof TenantMeDelegationsRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
+    '/_tenant/system/approvals': {
+      id: '/_tenant/system/approvals'
+      path: '/system/approvals'
+      fullPath: '/system/approvals'
+      preLoaderRoute: typeof TenantSystemApprovalsRouteImport
+      parentRoute: typeof TenantRouteRoute
     }
     '/_tenant/system/audit': {
       id: '/_tenant/system/audit'
@@ -495,6 +669,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TenantSystemFilesRouteImport
       parentRoute: typeof TenantRouteRoute
     }
+    '/_tenant/system/groups': {
+      id: '/_tenant/system/groups'
+      path: '/system/groups'
+      fullPath: '/system/groups'
+      preLoaderRoute: typeof TenantSystemGroupsRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
+    '/_tenant/system/permission-holders': {
+      id: '/_tenant/system/permission-holders'
+      path: '/system/permission-holders'
+      fullPath: '/system/permission-holders'
+      preLoaderRoute: typeof TenantSystemPermissionHoldersRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
+    '/_tenant/system/permission-templates': {
+      id: '/_tenant/system/permission-templates'
+      path: '/system/permission-templates'
+      fullPath: '/system/permission-templates'
+      preLoaderRoute: typeof TenantSystemPermissionTemplatesRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
     '/_tenant/system/roles': {
       id: '/_tenant/system/roles'
       path: '/system/roles'
@@ -509,6 +704,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TenantSystemSettingsRouteImport
       parentRoute: typeof TenantRouteRoute
     }
+    '/_tenant/system/sod-rules': {
+      id: '/_tenant/system/sod-rules'
+      path: '/system/sod-rules'
+      fullPath: '/system/sod-rules'
+      preLoaderRoute: typeof TenantSystemSodRulesRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
+    '/_tenant/system/support-access': {
+      id: '/_tenant/system/support-access'
+      path: '/system/support-access'
+      fullPath: '/system/support-access'
+      preLoaderRoute: typeof TenantSystemSupportAccessRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
+    '/_tenant/system/temporary-grants': {
+      id: '/_tenant/system/temporary-grants'
+      path: '/system/temporary-grants'
+      fullPath: '/system/temporary-grants'
+      preLoaderRoute: typeof TenantSystemTemporaryGrantsRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
     '/_tenant/system/users': {
       id: '/_tenant/system/users'
       path: '/system/users'
@@ -520,22 +736,28 @@ declare module '@tanstack/react-router' {
 }
 
 interface PlatformRouteRouteChildren {
+  PlatformPlatformAccountsRoute: typeof PlatformPlatformAccountsRoute
   PlatformPlatformAdminsRoute: typeof PlatformPlatformAdminsRoute
+  PlatformPlatformApprovalsRoute: typeof PlatformPlatformApprovalsRoute
   PlatformPlatformAuditRoute: typeof PlatformPlatformAuditRoute
   PlatformPlatformPlansRoute: typeof PlatformPlatformPlansRoute
   PlatformPlatformProfileRoute: typeof PlatformPlatformProfileRoute
   PlatformPlatformSettingsRoute: typeof PlatformPlatformSettingsRoute
+  PlatformPlatformSupportAccessRoute: typeof PlatformPlatformSupportAccessRoute
   PlatformPlatformTasksRoute: typeof PlatformPlatformTasksRoute
   PlatformPlatformTenantsRoute: typeof PlatformPlatformTenantsRoute
   PlatformPlatformIndexRoute: typeof PlatformPlatformIndexRoute
 }
 
 const PlatformRouteRouteChildren: PlatformRouteRouteChildren = {
+  PlatformPlatformAccountsRoute: PlatformPlatformAccountsRoute,
   PlatformPlatformAdminsRoute: PlatformPlatformAdminsRoute,
+  PlatformPlatformApprovalsRoute: PlatformPlatformApprovalsRoute,
   PlatformPlatformAuditRoute: PlatformPlatformAuditRoute,
   PlatformPlatformPlansRoute: PlatformPlatformPlansRoute,
   PlatformPlatformProfileRoute: PlatformPlatformProfileRoute,
   PlatformPlatformSettingsRoute: PlatformPlatformSettingsRoute,
+  PlatformPlatformSupportAccessRoute: PlatformPlatformSupportAccessRoute,
   PlatformPlatformTasksRoute: PlatformPlatformTasksRoute,
   PlatformPlatformTenantsRoute: PlatformPlatformTenantsRoute,
   PlatformPlatformIndexRoute: PlatformPlatformIndexRoute,
@@ -569,12 +791,20 @@ interface TenantRouteRouteChildren {
   TenantProfileRoute: typeof TenantProfileRoute
   TenantTasksRoute: typeof TenantTasksRoute
   TenantWorkspaceRoute: typeof TenantWorkspaceRoute
+  TenantMeDelegationsRoute: typeof TenantMeDelegationsRoute
+  TenantSystemApprovalsRoute: typeof TenantSystemApprovalsRoute
   TenantSystemAuditRoute: typeof TenantSystemAuditRoute
   TenantSystemDepartmentsRoute: typeof TenantSystemDepartmentsRoute
   TenantSystemDictionariesRoute: typeof TenantSystemDictionariesRoute
   TenantSystemFilesRoute: typeof TenantSystemFilesRoute
+  TenantSystemGroupsRoute: typeof TenantSystemGroupsRoute
+  TenantSystemPermissionHoldersRoute: typeof TenantSystemPermissionHoldersRoute
+  TenantSystemPermissionTemplatesRoute: typeof TenantSystemPermissionTemplatesRoute
   TenantSystemRolesRoute: typeof TenantSystemRolesRoute
   TenantSystemSettingsRoute: typeof TenantSystemSettingsRoute
+  TenantSystemSodRulesRoute: typeof TenantSystemSodRulesRoute
+  TenantSystemSupportAccessRoute: typeof TenantSystemSupportAccessRoute
+  TenantSystemTemporaryGrantsRoute: typeof TenantSystemTemporaryGrantsRoute
   TenantSystemUsersRoute: typeof TenantSystemUsersRoute
 }
 
@@ -582,12 +812,20 @@ const TenantRouteRouteChildren: TenantRouteRouteChildren = {
   TenantProfileRoute: TenantProfileRoute,
   TenantTasksRoute: TenantTasksRoute,
   TenantWorkspaceRoute: TenantWorkspaceRoute,
+  TenantMeDelegationsRoute: TenantMeDelegationsRoute,
+  TenantSystemApprovalsRoute: TenantSystemApprovalsRoute,
   TenantSystemAuditRoute: TenantSystemAuditRoute,
   TenantSystemDepartmentsRoute: TenantSystemDepartmentsRoute,
   TenantSystemDictionariesRoute: TenantSystemDictionariesRoute,
   TenantSystemFilesRoute: TenantSystemFilesRoute,
+  TenantSystemGroupsRoute: TenantSystemGroupsRoute,
+  TenantSystemPermissionHoldersRoute: TenantSystemPermissionHoldersRoute,
+  TenantSystemPermissionTemplatesRoute: TenantSystemPermissionTemplatesRoute,
   TenantSystemRolesRoute: TenantSystemRolesRoute,
   TenantSystemSettingsRoute: TenantSystemSettingsRoute,
+  TenantSystemSodRulesRoute: TenantSystemSodRulesRoute,
+  TenantSystemSupportAccessRoute: TenantSystemSupportAccessRoute,
+  TenantSystemTemporaryGrantsRoute: TenantSystemTemporaryGrantsRoute,
   TenantSystemUsersRoute: TenantSystemUsersRoute,
 }
 

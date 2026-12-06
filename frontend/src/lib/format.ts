@@ -139,3 +139,68 @@ export function formatBytes(value: number | null | undefined, options?: { emptyT
   })
   return `${formatted} ${unit}`
 }
+
+export function formatRemainingDuration(
+  targetValue: string | number | Date | null | undefined,
+  options?: { nowMs?: number; emptyText?: string; expiredText?: string },
+): string {
+  const emptyText = options?.emptyText ?? EMPTY_DISPLAY
+  const expiredText = options?.expiredText ?? '已到期'
+  const date = toValidDate(targetValue)
+  if (date === null) {
+    return emptyText
+  }
+
+  const nowMs = options?.nowMs ?? Date.now()
+  const diffSeconds = Math.floor((date.getTime() - nowMs) / 1000)
+  if (diffSeconds <= 0) {
+    return expiredText
+  }
+
+  const days = Math.floor(diffSeconds / 86_400)
+  const hours = Math.floor((diffSeconds % 86_400) / 3_600)
+  const minutes = Math.floor((diffSeconds % 3_600) / 60)
+  const seconds = diffSeconds % 60
+
+  if (days > 0) {
+    return hours > 0 ? `剩余 ${String(days)} 天 ${String(hours)} 小时` : `剩余 ${String(days)} 天`
+  }
+  if (hours > 0) {
+    return minutes > 0 ? `剩余 ${String(hours)} 小时 ${String(minutes)} 分` : `剩余 ${String(hours)} 小时`
+  }
+  if (minutes > 0) {
+    return seconds > 0 ? `剩余 ${String(minutes)} 分 ${String(seconds)} 秒` : `剩余 ${String(minutes)} 分`
+  }
+  return `剩余 ${String(seconds)} 秒`
+}
+
+/**
+ * 将日期时间格式化为 Asia/Shanghai 时区的 datetime-local 控件值（YYYY-MM-DDTHH:mm:ss）。
+ */
+export function toShanghaiDateTimeLocalValue(value: string | number | Date | null | undefined): string {
+  const date = toValidDate(value)
+  if (date === null) {
+    return ''
+  }
+  const formatted = formatDateParts(date, DEFAULT_TIME_ZONE, 'datetime')
+  return formatted.replace(' ', 'T')
+}
+
+/**
+ * 将 Asia/Shanghai 时区的 datetime-local 控件值（YYYY-MM-DDTHH:mm 或 YYYY-MM-DDTHH:mm:ss）转换为 UTC ISO 字符串。
+ */
+export function parseShanghaiDateTimeLocalToIso(rawValue: string): string | null {
+  const trimmed = rawValue.trim()
+  if (!trimmed) {
+    return null
+  }
+  const normalized = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmed) ? `${trimmed}:00` : trimmed
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(normalized)) {
+    return null
+  }
+  const parsed = new Date(`${normalized}+08:00`)
+  if (Number.isNaN(parsed.getTime())) {
+    return null
+  }
+  return parsed.toISOString()
+}

@@ -23,6 +23,7 @@ export interface ExportDialogProps {
   getExport: (exportId: string) => Promise<ExportJobResponse>
   downloadExport: (exportId: string) => Promise<ExportDownloadPayload>
   triggerBrowserDownload?: (blob: Blob, fileName: string) => void
+  onRequestArchiveExport?: () => void
 }
 
 type ExportUiState =
@@ -38,7 +39,7 @@ type ExportUiState =
   | { phase: 'downloading'; exportId: string }
   | { phase: 'completed'; exportId: string; fileName: string; rowCount: number | null }
   | { phase: 'empty' }
-  | { phase: 'error'; message: string }
+  | { phase: 'error'; message: string; rowLimitExceeded?: boolean }
 
 function defaultTriggerBrowserDownload(blob: Blob, fileName: string): void {
   if (typeof URL.createObjectURL !== 'function' || typeof document === 'undefined') {
@@ -60,7 +61,9 @@ function defaultTriggerBrowserDownload(blob: Blob, fileName: string): void {
   }
 }
 
-function resolveExportActionError(error: unknown): { kind: 'not_ready' } | { kind: 'fatal'; message: string } | null {
+function resolveExportActionError(
+  error: unknown,
+): { kind: 'not_ready' } | { kind: 'fatal'; message: string; rowLimitExceeded?: boolean } | null {
   if (isStaleSessionResponseError(error)) {
     return null
   }
@@ -80,6 +83,7 @@ function resolveExportActionError(error: unknown): { kind: 'not_ready' } | { kin
         const limit = error.detail && typeof error.detail.limit === 'number' ? formatNumber(error.detail.limit) : null
         return {
           kind: 'fatal',
+          rowLimitExceeded: true,
           message:
             limit !== null
               ? `导出数据行数超过单次上限（${limit} 条），请缩小筛选条件`
@@ -108,6 +112,7 @@ export function ExportDialog({
   getExport,
   downloadExport,
   triggerBrowserDownload = defaultTriggerBrowserDownload,
+  onRequestArchiveExport,
 }: ExportDialogProps) {
   const [scope, setScope] = useState<ExportScope>(defaultScope)
   const [uiState, setUiState] = useState<ExportUiState>({ phase: 'idle' })
@@ -343,7 +348,7 @@ export function ExportDialog({
         return
       }
       if (resolved.kind === 'fatal') {
-        setUiState({ phase: 'error', message: resolved.message })
+        setUiState({ phase: 'error', message: resolved.message, rowLimitExceeded: resolved.rowLimitExceeded })
       }
     }
   }
@@ -502,6 +507,20 @@ export function ExportDialog({
                 <Alert.Content>
                   <Alert.Title>{uiState.message}</Alert.Title>
                 </Alert.Content>
+                {uiState.rowLimitExceeded && onRequestArchiveExport ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    data-testid="request-archive-export-btn"
+                    onPress={() => {
+                      handleClose()
+                      onRequestArchiveExport()
+                    }}
+                  >
+                    申请全量导出
+                  </Button>
+                ) : null}
               </Alert>
             ) : null}
           </Modal.Body>

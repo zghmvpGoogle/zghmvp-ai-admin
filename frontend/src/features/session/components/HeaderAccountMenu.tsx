@@ -1,5 +1,5 @@
 import { Button, Dropdown, Label } from '@heroui/react'
-import { ChevronDown, LogOut, User } from 'lucide-react'
+import { ChevronDown, LogOut, Share2, User } from 'lucide-react'
 
 export interface HeaderAccountMenuProps {
   displayName: string
@@ -8,6 +8,7 @@ export interface HeaderAccountMenuProps {
   testId: string
   isLoggingOut: boolean
   onNavigateProfile: () => void
+  onNavigateDelegations?: () => void
   onLogout: () => void
 }
 
@@ -18,6 +19,7 @@ export function HeaderAccountMenu({
   testId,
   isLoggingOut,
   onNavigateProfile,
+  onNavigateDelegations,
   onLogout,
 }: HeaderAccountMenuProps) {
   return (
@@ -47,6 +49,8 @@ export function HeaderAccountMenu({
           onAction={(key) => {
             if (key === 'profile') {
               onNavigateProfile()
+            } else if (key === 'delegations') {
+              onNavigateDelegations?.()
             } else if (key === 'logout' && !isLoggingOut) {
               onLogout()
             }
@@ -56,6 +60,12 @@ export function HeaderAccountMenu({
             <User className="size-4 shrink-0 text-muted" aria-hidden="true" />
             <Label>个人中心</Label>
           </Dropdown.Item>
+          {onNavigateDelegations ? (
+            <Dropdown.Item id="delegations" textValue="我的委托">
+              <Share2 className="size-4 shrink-0 text-muted" aria-hidden="true" />
+              <Label>我的委托</Label>
+            </Dropdown.Item>
+          ) : null}
           <Dropdown.Item id="logout" textValue="退出登录" variant="danger" isDisabled={isLoggingOut}>
             <LogOut className="size-4 shrink-0" aria-hidden="true" />
             <Label>{isLoggingOut ? '正在退出…' : '退出登录'}</Label>
