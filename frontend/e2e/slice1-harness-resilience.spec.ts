@@ -203,6 +203,9 @@ function waitForProbeEvent(
 }
 
 test.describe.serial('B2 回归：fullstack-harness 进程组清理、SIGTERM 韧性与 probe 命名空间兜底清理', () => {
+  // 该组用例启动真实 uvicorn + Vite + PG 18 并验证有界超时告警；2-vCPU CI 环境下需放宽单测超时（内部 5s/10s 有界断言不变）
+  test.describe.configure({ timeout: 90_000 })
+
   test('teardown 已开始但尚未删库时收到 SIGTERM：限时内退出并清除临时库与 uvicorn/Vite 进程组', async () => {
     const baseRunId = resolveBaseRunId()
     const runId = buildProbeRunId(baseRunId, 'td')
