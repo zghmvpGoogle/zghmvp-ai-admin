@@ -16,7 +16,8 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true,
-    "erasableSyntaxOnly": true
+    "erasableSyntaxOnly": true,
+    "forceConsistentCasingInFileNames": true
   },
   "include": ["vite.config.ts", "playwright.config.ts", "eslint.config.js", "orval.config.ts", "scripts", "e2e"]
 }

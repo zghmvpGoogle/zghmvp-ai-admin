@@ -2,15 +2,18 @@ import { Alert, Button, Card, CloseButton } from '@heroui/react'
 import { useLocation, useRouter } from '@tanstack/react-router'
 import {
   FileClock,
+  Headphones,
   LayoutGrid,
   Lock,
   LogOut,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   Sun,
+  UserCog,
   Users,
 } from 'lucide-react'
 import { type MouseEvent, type ReactNode, useEffect, useState } from 'react'
@@ -27,8 +30,10 @@ import type { SessionManager } from '@/lib/session-manager'
 
 const PLATFORM_ROUTE_PERMISSION_RULES: ReadonlyArray<{ prefix: string; permission: string }> = [
   { prefix: '/platform/admins', permission: 'platform:admin:read' },
+  { prefix: '/platform/accounts', permission: 'platform:account:read' },
   { prefix: '/platform/plans', permission: 'platform:plan:read' },
   { prefix: '/platform/tenants', permission: 'platform:tenant:read' },
+  { prefix: '/platform/approvals', permission: 'platform:approval:read' },
   { prefix: '/platform/settings', permission: 'platform:setting:read' },
   { prefix: '/platform/audit', permission: 'platform:audit:read' },
 ]
@@ -73,6 +78,15 @@ function isMenuPathActive(currentPathname: string, menuPath: string): boolean {
 function renderMenuIcon(menuKey: string) {
   if (menuKey === 'platform_admins' || menuKey === 'platform.admins') {
     return <Users className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey === 'platform.accounts' || menuKey.includes('account')) {
+    return <UserCog className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey === 'platform.approvals' || menuKey.includes('approval')) {
+    return <ShieldAlert className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey === 'platform.support' || menuKey.includes('support')) {
+    return <Headphones className="size-4 shrink-0" aria-hidden="true" />
   }
   if (menuKey === 'platform.settings' || menuKey.includes('setting')) {
     return <SlidersHorizontal className="size-4 shrink-0" aria-hidden="true" />

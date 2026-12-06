@@ -66,7 +66,12 @@ uv run python -m app.cli platform approve-high-risk <approval_id> --operator "<�
 >   - `alpha`：5 节点部门树（根部门 → `华东大区` → `销售一部` / `销售二部`，同级 `财务部`）；3 个自定义角色（`dept_manager` 本部门及下级 + 手机号明文、`staff` 本部门 + 手机号脱敏、`hidden_viewer` 本部门 + 手机号隐藏）；目标记录 `R1`（`golden_r1`，`销售一部`）、`R2`（`golden_r2`，`销售二部`）、`R3`（`golden_r3`，`财务部`）及 5 名测试主体 `zhang_ming`（张明，主部门 `销售一部` + 兼职 `销售二部`，`dept_manager@销售一部` + `staff@销售二部`）、`li_hua`（李华，`dept_manager@销售一部` + 经 `grants.service.create_deny_rule` 建立同域拒绝导出与拒绝手机号明文）、`zhao_lei`（赵磊，`staff@销售二部`）、`wang_fang`（王芳，`dept_manager@华东大区`）、`chen_jing`（陈静，`dept_manager@销售一部`）；
 >   - `beta`：部门 `运营部`、自定义角色 `hidden_viewer`、目标记录 `R4`（`golden_r4`，`运营部`）及复用同一平台账号的跨租户主体 `chen_jing`（陈静，`hidden_viewer@运营部`）；
 >   - S4 数据字典与系统参数覆盖样例（全部经服务层幂等写入，不写任何敏感配置值）：`alpha` 新增 2 个自定义字典类型（`customer_level`「客户等级」含 3 项、`contract_type`「合同类型」含 3 项）及 `session.idle_timeout_seconds = 14400` 调严覆盖；`beta` 开启 `watermark.enabled = true` 水印覆盖；
->   - 所有新建黄金样表平台账号均由服务层随机生成一次性初始密码，仅在首次创建时于终端打印一次（首次登录必须修改密码）；重复执行 `setup` 自动跳过已存在的部门、角色、员工、角色分配、拒绝规则、自定义字典与参数覆盖，绝不覆盖已改密码。
+>   - S5A 租户审计员样例：`alpha` 新增角色 `tenant_auditor`（`audit:log:read` + `audit:log:export`）与示例账号 `sun_lin`（孙林，工号 `S5A_AUDITOR`）；
+>   - S3B 权限治理与高危审批样例（全部经服务层幂等写入，不含任何硬编码密码）：
+>     - 平台保持 1 名可用平台管理员（`admin`），默认处于单首管 CLI 第二层复核场景；需测试平台网页双人审批 / 自审拦截时，由 `uv run python -m app.cli platform create-platform-admin` 补充第二名平台管理员；
+>     - `alpha` 保持 2 名可用租户管理员：初始管理员 `admin` + 第二名租户管理员 `zhou_min`（周敏，工号 `S3B_TADMIN2`，仅用于租户内双人审批与全量归档导出验证）；`beta` 保持 1 名可用租户管理员（仅 `admin`），用于单租户管理员跨层级补位（`tenant_cross_platform`）与 `#41` 全量导出前置阻断场景；
+>     - `alpha` 追加 1 条职责分离示例规则（`角色管理与审计导出职责分离`：`audit:log:export` × `role:role:update`）、1 个示例用户组（`sales_ops_group`「销售运营示例组」，成员张明，授予销售二部 `staff` 角色，不改变既有黄金样表有效权限）与 1 套岗位权限模板（`sales_staff_onboarding`「销售新员工标准模板」，含主部门 `staff` 角色与 `sales_ops_group` 用户组）；
+>   - 所有新建种子平台账号均由服务层随机生成一次性初始密码，仅在首次创建时于终端打印一次（首次登录必须修改密码）；重复执行 `setup` 自动跳过已存在的部门、角色、员工、角色分配、拒绝规则、自定义字典、参数覆盖、职责分离规则、用户组与权限模板，绝不覆盖已改密码。
 
 ### 常用命令（在 `backend/` 目录下执行）
 

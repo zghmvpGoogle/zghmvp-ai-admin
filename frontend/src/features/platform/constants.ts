@@ -5,6 +5,11 @@ export const PLATFORM_ADMIN_PERMISSIONS = {
   updateStatus: 'platform:admin:update_status',
 } as const
 
+export const PLATFORM_ACCOUNT_PERMISSIONS = {
+  read: 'platform:account:read',
+  ban: 'platform:account:ban',
+} as const
+
 export const DEFAULT_PLATFORM_ADMINS_PAGE = 1
 export const DEFAULT_PLATFORM_ADMINS_PAGE_SIZE = 20
 export const MAX_PLATFORM_ADMINS_PAGE_SIZE = 100

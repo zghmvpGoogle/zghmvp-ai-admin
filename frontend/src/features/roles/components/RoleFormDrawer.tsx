@@ -9,6 +9,7 @@ import {
   FieldPolicyLevel,
   TenantDataScopeType,
   type RoleDetail,
+  type RoleFieldDenyItem,
   type RoleFieldPolicyItem,
 } from '@/api/generated/model'
 import { applyServerValidationErrors, FormField, hasPermission, ProChip } from '@/components/common'
@@ -38,6 +39,8 @@ interface RoleFormValues {
   data_scope_type: TenantDataScopeType
   custom_department_ids: string[]
   field_levels: Record<string, FieldPolicyLevel>
+  deny_permission_codes: string[]
+  field_denies: Record<string, '' | 'plain' | 'mask'>
 }
 
 export interface RoleFormDrawerProps {
@@ -82,6 +85,8 @@ export function RoleFormDrawer({
       data_scope_type: TenantDataScopeType.department_and_below,
       custom_department_ids: [],
       field_levels: {},
+      deny_permission_codes: [],
+      field_denies: {},
     },
   })
 
@@ -89,6 +94,8 @@ export function RoleFormDrawer({
   const watchedPermissions = useWatch({ control: form.control, name: 'permission_codes' })
   const watchedCustomDepts = useWatch({ control: form.control, name: 'custom_department_ids' })
   const watchedFieldLevels = useWatch({ control: form.control, name: 'field_levels' })
+  const watchedDenyPermissions = useWatch({ control: form.control, name: 'deny_permission_codes' })
+  const watchedFieldDenies = useWatch({ control: form.control, name: 'field_denies' })
 
   const deptTreeQuery = useRolesDepartmentTreeQuery(sessionManager, {
     enabled: isOpen && watchedScopeType === TenantDataScopeType.custom_departments,
@@ -143,6 +150,8 @@ export function RoleFormDrawer({
         data_scope_type: TenantDataScopeType.department_and_below,
         custom_department_ids: [],
         field_levels: defaultLevels,
+        deny_permission_codes: [],
+        field_denies: {},
       })
       return
     }
@@ -151,6 +160,12 @@ export function RoleFormDrawer({
       const mergedLevels: Record<string, FieldPolicyLevel> = { ...defaultLevels }
       for (const policy of roleDetail.field_policies) {
         mergedLevels[policy.field_key] = policy.level
+      }
+      const mappedFieldDenies: Record<string, '' | 'plain' | 'mask'> = {}
+      for (const denyItem of roleDetail.field_denies ?? []) {
+        if (denyItem.denied_level === FieldPolicyLevel.plain || denyItem.denied_level === FieldPolicyLevel.mask) {
+          mappedFieldDenies[denyItem.field_key] = denyItem.denied_level
+        }
       }
       form.reset({
         code: roleDetail.code,
@@ -161,6 +176,8 @@ export function RoleFormDrawer({
         data_scope_type: roleDetail.data_scope.type,
         custom_department_ids: [...(roleDetail.data_scope.department_ids ?? [])],
         field_levels: mergedLevels,
+        deny_permission_codes: [...(roleDetail.deny_permission_codes ?? [])],
+        field_denies: mappedFieldDenies,
       })
     }
   }, [fieldCatalog, form, roleDetail, target])
@@ -174,10 +191,34 @@ export function RoleFormDrawer({
     const current = new Set(watchedPermissions)
     if (checked) {
       current.add(code)
+      if (watchedDenyPermissions.includes(code)) {
+        form.setValue(
+          'deny_permission_codes',
+          watchedDenyPermissions.filter((c) => c !== code),
+          { shouldDirty: true },
+        )
+      }
     } else {
       current.delete(code)
     }
     form.setValue('permission_codes', Array.from(current), { shouldDirty: true })
+  }
+
+  const toggleDenyPermissionCode = (code: string, checked: boolean) => {
+    const current = new Set(watchedDenyPermissions)
+    if (checked) {
+      current.add(code)
+      if (watchedPermissions.includes(code)) {
+        form.setValue(
+          'permission_codes',
+          watchedPermissions.filter((c) => c !== code),
+          { shouldDirty: true },
+        )
+      }
+    } else {
+      current.delete(code)
+    }
+    form.setValue('deny_permission_codes', Array.from(current), { shouldDirty: true })
   }
 
   const toggleCustomDepartment = (deptId: string, checked: boolean) => {
@@ -239,6 +280,13 @@ export function RoleFormDrawer({
       level: values.field_levels[item.field_key] ?? FieldPolicyLevel.mask,
     }))
 
+    const fieldDeniesPayload: RoleFieldDenyItem[] = Object.entries(values.field_denies)
+      .filter((entry): entry is [string, 'plain' | 'mask'] => entry[1] === 'plain' || entry[1] === 'mask')
+      .map(([field_key, denied_level]) => ({
+        field_key,
+        denied_level,
+      }))
+
     try {
       if (target.mode === 'create') {
         const res = await createMutation.mutateAsync({
@@ -250,6 +298,8 @@ export function RoleFormDrawer({
             permission_codes: values.permission_codes,
             data_scope: dataScopePayload,
             field_policies: fieldPoliciesPayload,
+            deny_permission_codes: values.deny_permission_codes,
+            field_denies: fieldDeniesPayload,
           },
         })
         if (res.status === 201) {
@@ -271,6 +321,8 @@ export function RoleFormDrawer({
           permission_codes: values.permission_codes,
           data_scope: dataScopePayload,
           field_policies: fieldPoliciesPayload,
+          deny_permission_codes: values.deny_permission_codes,
+          field_denies: fieldDeniesPayload,
           version: roleDetail.version,
         },
       })
@@ -593,6 +645,87 @@ export function RoleFormDrawer({
                     )
                   })}
                 </div>
+
+                {!isBuiltinReadOnly ? (
+                  <div className="flex flex-col gap-2.5" aria-label="角色级拒绝规则">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        角色级拒绝规则（在该角色生效域内优先于其他允许来源）
+                      </span>
+                      <ProChip tone="danger">
+                        已选{' '}
+                        {String(
+                          watchedDenyPermissions.length + Object.values(watchedFieldDenies).filter(Boolean).length,
+                        )}{' '}
+                        项
+                      </ProChip>
+                    </div>
+
+                    {permGroups.length > 0 ? (
+                      <div className="flex flex-col gap-2.5 rounded-md border border-separator bg-surface-secondary p-3">
+                        <span className="text-[11px] font-medium text-muted">
+                          拒绝权限码（勾选后将自动取消上方同名允许项）
+                        </span>
+                        {permGroups.map((group) => (
+                          <div key={`deny-${group.module}`} className="flex flex-col gap-1.5">
+                            <span className="text-xs font-semibold text-foreground">{group.module_title}</span>
+                            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                              {group.permissions.map((perm) => (
+                                <Checkbox
+                                  key={`deny-${perm.code}`}
+                                  isSelected={watchedDenyPermissions.includes(perm.code)}
+                                  isDisabled={isReadOnly || isPending}
+                                  onChange={(next) => {
+                                    toggleDenyPermissionCode(perm.code, next)
+                                  }}
+                                >
+                                  <Checkbox.Content className="text-xs text-foreground">
+                                    <Checkbox.Control>
+                                      <Checkbox.Indicator />
+                                    </Checkbox.Control>
+                                    <span>拒绝：{perm.title}</span>
+                                  </Checkbox.Content>
+                                </Checkbox>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    {fieldCatalog.length > 0 ? (
+                      <div className="flex flex-col gap-2 rounded-md border border-separator bg-surface-secondary p-3">
+                        <span className="text-[11px] font-medium text-muted">角色级敏感字段压降</span>
+                        {fieldCatalog.map((fieldItem) => (
+                          <div
+                            key={`deny-field-${fieldItem.field_key}`}
+                            className="flex items-center justify-between gap-2"
+                          >
+                            <span className="text-xs text-foreground">{fieldItem.title}</span>
+                            <select
+                              aria-label={`角色级拒绝字段：${fieldItem.title}`}
+                              value={watchedFieldDenies[fieldItem.field_key] ?? ''}
+                              disabled={isReadOnly || isPending}
+                              onChange={(event) => {
+                                const val = event.target.value as '' | 'plain' | 'mask'
+                                form.setValue(
+                                  'field_denies',
+                                  { ...watchedFieldDenies, [fieldItem.field_key]: val },
+                                  { shouldDirty: true },
+                                )
+                              }}
+                              className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
+                            >
+                              <option value="">不设置拒绝</option>
+                              <option value="plain">拒绝明文（压降至脱敏）</option>
+                              <option value="mask">拒绝脱敏（压降至隐藏）</option>
+                            </select>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
               </form>
             )}
           </Drawer.Body>

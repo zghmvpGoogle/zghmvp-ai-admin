@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test'
 
-const channel = process.env.PLAYWRIGHT_CHANNEL?.trim()
+const channel = process.env.PLAYWRIGHT_CHANNEL?.trim() || (process.env.CI ? undefined : 'chrome')
 const brandThemePort = process.env.PLAYWRIGHT_BRAND_THEME_PORT?.trim() || '5173'
 const brandThemeBaseURL = `http://localhost:${brandThemePort}`
 
@@ -19,7 +19,7 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: /\/(?:slice(?:1|2|3a)|s4|s5a)-[^/]+\.spec\.ts$/,
+      testIgnore: /\/(?:slice(?:1|2|3a)|s3b|s4|s5a)-[^/]+\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         baseURL: brandThemeBaseURL,
@@ -61,6 +61,14 @@ export default defineConfig({
     {
       name: 's5a-e2e',
       testMatch: /\/s5a-[^/]+\.spec\.ts$/,
+      use: {
+        ...devices['Desktop Chrome'],
+        ...(channel ? { channel } : {}),
+      },
+    },
+    {
+      name: 's3b-e2e',
+      testMatch: /\/s3b-[^/]+\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),

@@ -30,6 +30,7 @@ import time
 from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, NoReturn, TextIO
 from urllib.parse import quote, unquote, urlsplit
@@ -47,11 +48,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.pool import NullPool
 
 from app.auth import PolicyChangePublisher
+from app.auth.catalog_sync import TENANT_ADMIN_ROLE_CODE
 from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
 from app.auth.guard import build_cli_tenant_context
 from app.auth.permissions import (
     AUDIT_LOG_EXPORT,
     AUDIT_LOG_READ,
+    ROLE_ROLE_UPDATE,
     USER_EMPLOYEE_EDIT,
     USER_EMPLOYEE_EXPORT,
     USER_EMPLOYEE_READ,
@@ -82,6 +85,13 @@ from app.db.platform.tenants import (
 from app.db.tenant.departments import Department
 from app.db.tenant.dictionaries import DictionaryItemColor, DictionaryStatus, DictionaryType
 from app.db.tenant.employees import Employee, EmployeeType
+from app.db.tenant.grants import (
+    PermissionTemplate,
+    SodRule,
+    TemplateDepartmentMode,
+    TemplateItemType,
+)
+from app.db.tenant.groups import UserGroup, UserGroupMember, UserGroupRoleAssignment
 from app.db.tenant.rbac import (
     EmployeeDenyRule,
     EmployeeRoleAssignment,
@@ -94,8 +104,27 @@ from app.modules.dictionaries.schemas import (
     CreateDictionaryTypeRequest,
 )
 from app.modules.dictionaries.service import create_dictionary_item, create_dictionary_type
-from app.modules.grants.schemas import CreateDenyRuleRequest
-from app.modules.grants.service import create_deny_rule
+from app.modules.grants.schemas import (
+    CreateDenyRuleRequest,
+    CreatePermissionTemplateRequest,
+    CreateSodRuleRequest,
+    PermissionTemplateItemInput,
+)
+from app.modules.grants.service import (
+    create_deny_rule,
+    create_permission_template,
+    create_sod_rule,
+)
+from app.modules.groups.schemas import (
+    AddUserGroupMembersRequest,
+    CreateGroupRoleAssignmentRequest,
+    CreateUserGroupRequest,
+)
+from app.modules.groups.service import (
+    add_user_group_members,
+    create_group_role_assignment,
+    create_user_group,
+)
 from app.modules.org.schemas import CreateDepartmentRequest
 from app.modules.org.service import create_department
 from app.modules.plans.schemas import CreatePlanRequest
@@ -107,7 +136,7 @@ from app.modules.roles.schemas import (
     RoleDataScopeConfig,
     RoleFieldPolicyItem,
 )
-from app.modules.roles.service import create_role, create_role_assignment
+from app.modules.roles.service import create_role, create_role_assignment, grant_tenant_admin_execute
 from app.modules.settings.schemas import TenantSettingChangeInput, UpdateTenantSettingsRequest
 from app.modules.settings.service import get_tenant_settings, update_tenant_settings
 from app.modules.tenants.schemas import CreateTenantRequest, ExistingInitialAdminInput
@@ -349,6 +378,32 @@ class SeedS5aAuditorSampleResult:
     @property
     def any_created(self) -> bool:
         return (self.created_roles + self.created_employees + self.created_assignments) > 0
+
+
+@dataclass(frozen=True)
+class SeedS3bSampleResult:
+    """S3B 权限治理开发种子执行汇总（双租户管理员、职责分离、示例用户组与岗位权限模板）。"""
+
+    created_employees: int
+    created_admin_assignments: int
+    created_sod_rules: int
+    created_groups: int
+    created_group_members: int
+    created_group_assignments: int
+    created_templates: int
+    created_credentials: tuple[SeedCreatedAccountCredential, ...]
+
+    @property
+    def any_created(self) -> bool:
+        return (
+            self.created_employees
+            + self.created_admin_assignments
+            + self.created_sod_rules
+            + self.created_groups
+            + self.created_group_members
+            + self.created_group_assignments
+            + self.created_templates
+        ) > 0
 
 
 @dataclass(frozen=True)
@@ -2857,6 +2912,331 @@ async def seed_s5a_auditor_sample_data(
     )
 
 
+S3B_SECOND_ADMIN_EMPLOYEE_NO: Final[str] = "S3B_TADMIN2"
+S3B_SECOND_ADMIN_USERNAME: Final[str] = "zhou_min"
+S3B_SECOND_ADMIN_DISPLAY_NAME: Final[str] = "周敏"
+S3B_SECOND_ADMIN_EMAIL: Final[str] = "zhou_min@example.com"
+S3B_SOD_RULE_NAME: Final[str] = "角色管理与审计导出职责分离"
+S3B_SOD_CODE_A: Final[str] = AUDIT_LOG_EXPORT
+S3B_SOD_CODE_B: Final[str] = ROLE_ROLE_UPDATE
+S3B_GROUP_CODE: Final[str] = "sales_ops_group"
+S3B_GROUP_NAME: Final[str] = "销售运营示例组"
+S3B_TEMPLATE_CODE: Final[str] = "sales_staff_onboarding"
+S3B_TEMPLATE_NAME: Final[str] = "销售新员工标准模板"
+
+
+async def seed_s3b_sample_data(
+    platform_db_url: str,
+    *,
+    target_db: str,
+    marker: WorktreeOwnerMarker,
+    actor_account_id: UUID,
+    tenant_results: Sequence[SeedTenantResult],
+) -> SeedS3bSampleResult:
+    """在 S3A 黄金样表上幂等追加 S3B 示例数据：
+
+    - alpha 保持 2 名可用租户管理员（初始管理员 admin + 第二名租户管理员周敏 zhou_min），
+      beta 保持 1 名可用租户管理员（用于跨层级补位与 #41 场景），平台保持 1 名可用平台管理员（单首管场景）；
+    - alpha 追加 1 条职责分离示例规则、1 个示例用户组（组内成员张明、授予销售二部普通成员角色，
+      不改变既有黄金样表有效权限）与 1 套岗位权限模板。
+    """
+    tenant_by_code = {item.code: item for item in tenant_results}
+    alpha_item = tenant_by_code.get("alpha")
+    if alpha_item is None or alpha_item.status != TenantLifecycleStatus.READY.value:
+        return SeedS3bSampleResult(
+            created_employees=0,
+            created_admin_assignments=0,
+            created_sod_rules=0,
+            created_groups=0,
+            created_group_members=0,
+            created_group_assignments=0,
+            created_templates=0,
+            created_credentials=(),
+        )
+
+    engine = create_platform_engine(platform_db_url)
+    session_factory = create_platform_session_factory(engine)
+    local_pool = TenantEnginePool()
+    publisher = PolicyChangePublisher(platform_engine=engine, cache=None)
+
+    created_employees = 0
+    created_admin_assignments = 0
+    created_sod_rules = 0
+    created_groups = 0
+    created_group_members = 0
+    created_group_assignments = 0
+    created_templates = 0
+    created_credentials: list[SeedCreatedAccountCredential] = []
+
+    try:
+        async with session_factory() as verify_session:
+            await _verify_async_target_connection_ownership(
+                verify_session,
+                expected_db=target_db,
+                expected_marker=marker,
+                action_label="创建 S3B 权限治理开发种子",
+            )
+
+        async with (
+            session_factory() as p_sess,
+            open_tenant_session(
+                alpha_item.tenant_id,
+                platform_session=p_sess,
+                engine_pool=local_pool,
+            ) as t_sess,
+        ):
+            ctx = await build_cli_tenant_context(
+                p_sess,
+                t_sess,
+                tenant_id=alpha_item.tenant_id,
+                actor_account_id=actor_account_id,
+            )
+            root_dept_id = (
+                await t_sess.execute(select(Department.id).where(Department.parent_id.is_(None)).limit(1))
+            ).scalar_one_or_none()
+            sales2_dept_id = (
+                await t_sess.execute(select(Department.id).where(Department.name == "销售二部").limit(1))
+            ).scalar_one_or_none()
+            tenant_admin_role_id = (
+                await t_sess.execute(select(Role.id).where(Role.code == TENANT_ADMIN_ROLE_CODE))
+            ).scalar_one_or_none()
+            staff_role_id = (await t_sess.execute(select(Role.id).where(Role.code == "staff"))).scalar_one_or_none()
+            zm_emp_id = (
+                await t_sess.execute(
+                    select(Employee.id).where(
+                        Employee.employee_no == "SUBJ_ZM",
+                        Employee.employee_type == EmployeeType.MEMBER.value,
+                    )
+                )
+            ).scalar_one_or_none()
+            await _reset_sessions(p_sess, t_sess)
+            if root_dept_id is None or tenant_admin_role_id is None:
+                raise DevEnvError("开发租户 alpha 缺少根部门或内置租户管理员角色，无法初始化 S3B 示例数据")
+
+            # 1. alpha 第二名可用租户管理员（周敏 zhou_min）
+            second_admin_emp_id = (
+                await t_sess.execute(
+                    select(Employee.id).where(
+                        Employee.employee_no == S3B_SECOND_ADMIN_EMPLOYEE_NO,
+                        Employee.employee_type == EmployeeType.MEMBER.value,
+                    )
+                )
+            ).scalar_one_or_none()
+            await _reset_sessions(p_sess, t_sess)
+            if second_admin_emp_id is None:
+                acc_exists = (
+                    await p_sess.execute(
+                        select(PlatformAccount.id).where(
+                            func.lower(PlatformAccount.username) == S3B_SECOND_ADMIN_USERNAME.lower()
+                        )
+                    )
+                ).scalar_one_or_none() is not None
+                await _reset_sessions(p_sess, t_sess)
+                account_payload = (
+                    ExistingEmployeeAccountInput(mode="existing", login=S3B_SECOND_ADMIN_USERNAME)
+                    if acc_exists
+                    else NewEmployeeAccountInput(
+                        mode="new",
+                        username=S3B_SECOND_ADMIN_USERNAME,
+                        display_name=S3B_SECOND_ADMIN_DISPLAY_NAME,
+                        email=S3B_SECOND_ADMIN_EMAIL,
+                    )
+                )
+                created_emp = await create_employee(
+                    ctx,
+                    t_sess,
+                    p_sess,
+                    payload=CreateEmployeeRequest(
+                        account=account_payload,
+                        employee_no=S3B_SECOND_ADMIN_EMPLOYEE_NO,
+                        display_name=S3B_SECOND_ADMIN_DISPLAY_NAME,
+                        primary_department_id=root_dept_id,
+                    ),
+                )
+                await _reset_sessions(p_sess, t_sess)
+                second_admin_emp_id = created_emp.employee_id
+                created_employees += 1
+                if created_emp.initial_password is not None:
+                    created_credentials.append(
+                        SeedCreatedAccountCredential(
+                            username=S3B_SECOND_ADMIN_USERNAME,
+                            display_name=S3B_SECOND_ADMIN_DISPLAY_NAME,
+                            email=S3B_SECOND_ADMIN_EMAIL,
+                            tenant_code=alpha_item.code,
+                            employee_no=S3B_SECOND_ADMIN_EMPLOYEE_NO,
+                            initial_credential=SecretStr(created_emp.initial_password),
+                        )
+                    )
+
+            has_admin_role = (
+                await t_sess.execute(
+                    select(EmployeeRoleAssignment.id).where(
+                        EmployeeRoleAssignment.employee_id == second_admin_emp_id,
+                        EmployeeRoleAssignment.role_id == tenant_admin_role_id,
+                        EmployeeRoleAssignment.department_id == root_dept_id,
+                    )
+                )
+            ).scalar_one_or_none() is not None
+            await _reset_sessions(p_sess, t_sess)
+            if not has_admin_role:
+                await grant_tenant_admin_execute(
+                    t_sess,
+                    tenant_id=alpha_item.tenant_id,
+                    employee_id=second_admin_emp_id,
+                    approval_id=uuid4(),
+                    actor_account_id=actor_account_id,
+                    actor_employee_id=ctx.employee_id,
+                    cross_tier=False,
+                    publisher=publisher,
+                    now=datetime.now(UTC),
+                )
+                await t_sess.commit()
+                await _reset_sessions(p_sess, t_sess)
+                created_admin_assignments += 1
+
+            # 2. 职责分离示例规则（audit:log:export × role:role:update）
+            code_a, code_b = sorted((S3B_SOD_CODE_A, S3B_SOD_CODE_B))
+            sod_exists = (
+                await t_sess.execute(
+                    select(SodRule.id).where(
+                        SodRule.permission_code_a == code_a,
+                        SodRule.permission_code_b == code_b,
+                    )
+                )
+            ).scalar_one_or_none() is not None
+            await _reset_sessions(p_sess, t_sess)
+            if not sod_exists:
+                await create_sod_rule(
+                    ctx,
+                    t_sess,
+                    p_sess,
+                    publisher=publisher,
+                    payload=CreateSodRuleRequest(
+                        name=S3B_SOD_RULE_NAME,
+                        permission_code_a=code_a,
+                        permission_code_b=code_b,
+                        description="避免同一非管理员员工同时修改角色权限并导出审计日志（S3B 开发种子）",
+                    ),
+                )
+                await _reset_sessions(p_sess, t_sess)
+                created_sod_rules += 1
+
+            # 3. 示例用户组（sales_ops_group）
+            group_id = (
+                await t_sess.execute(select(UserGroup.id).where(UserGroup.code == S3B_GROUP_CODE))
+            ).scalar_one_or_none()
+            await _reset_sessions(p_sess, t_sess)
+            if group_id is None:
+                created_group = await create_user_group(
+                    ctx,
+                    t_sess,
+                    p_sess,
+                    publisher=publisher,
+                    payload=CreateUserGroupRequest(
+                        code=S3B_GROUP_CODE,
+                        name=S3B_GROUP_NAME,
+                        description="华东大区销售运营协作组（S3B 开发种子）",
+                    ),
+                )
+                await _reset_sessions(p_sess, t_sess)
+                group_id = created_group.group_id
+                created_groups += 1
+
+            if zm_emp_id is not None:
+                member_exists = (
+                    await t_sess.execute(
+                        select(UserGroupMember.group_id).where(
+                            UserGroupMember.group_id == group_id,
+                            UserGroupMember.employee_id == zm_emp_id,
+                        )
+                    )
+                ).scalar_one_or_none() is not None
+                await _reset_sessions(p_sess, t_sess)
+                if not member_exists:
+                    await add_user_group_members(
+                        ctx,
+                        t_sess,
+                        p_sess,
+                        publisher=publisher,
+                        group_id=group_id,
+                        payload=AddUserGroupMembersRequest(employee_ids=[zm_emp_id]),
+                    )
+                    await _reset_sessions(p_sess, t_sess)
+                    created_group_members += 1
+
+            if staff_role_id is not None and sales2_dept_id is not None:
+                grp_assign_exists = (
+                    await t_sess.execute(
+                        select(UserGroupRoleAssignment.id).where(
+                            UserGroupRoleAssignment.group_id == group_id,
+                            UserGroupRoleAssignment.role_id == staff_role_id,
+                            UserGroupRoleAssignment.department_id == sales2_dept_id,
+                        )
+                    )
+                ).scalar_one_or_none() is not None
+                await _reset_sessions(p_sess, t_sess)
+                if not grp_assign_exists:
+                    await create_group_role_assignment(
+                        ctx,
+                        t_sess,
+                        p_sess,
+                        publisher=publisher,
+                        group_id=group_id,
+                        payload=CreateGroupRoleAssignmentRequest(
+                            role_id=staff_role_id,
+                            department_id=sales2_dept_id,
+                        ),
+                    )
+                    await _reset_sessions(p_sess, t_sess)
+                    created_group_assignments += 1
+
+            # 4. 岗位权限模板示例（sales_staff_onboarding）
+            template_exists = (
+                await t_sess.execute(select(PermissionTemplate.id).where(PermissionTemplate.code == S3B_TEMPLATE_CODE))
+            ).scalar_one_or_none() is not None
+            await _reset_sessions(p_sess, t_sess)
+            if not template_exists and staff_role_id is not None:
+                await create_permission_template(
+                    ctx,
+                    t_sess,
+                    p_sess,
+                    publisher=publisher,
+                    payload=CreatePermissionTemplateRequest(
+                        code=S3B_TEMPLATE_CODE,
+                        name=S3B_TEMPLATE_NAME,
+                        description="新员工入职默认赋予主部门普通成员角色并加入销售运营示例组（S3B 开发种子）",
+                        items=[
+                            PermissionTemplateItemInput(
+                                item_type=TemplateItemType.ROLE,
+                                role_id=staff_role_id,
+                                department_mode=TemplateDepartmentMode.TARGET_PRIMARY,
+                            ),
+                            PermissionTemplateItemInput(
+                                item_type=TemplateItemType.GROUP,
+                                group_id=group_id,
+                            ),
+                        ],
+                    ),
+                )
+                await _reset_sessions(p_sess, t_sess)
+                created_templates += 1
+    finally:
+        await local_pool.dispose_all()
+        await dispose_all_tenant_engines()
+        await engine.dispose()
+
+    return SeedS3bSampleResult(
+        created_employees=created_employees,
+        created_admin_assignments=created_admin_assignments,
+        created_sod_rules=created_sod_rules,
+        created_groups=created_groups,
+        created_group_members=created_group_members,
+        created_group_assignments=created_group_assignments,
+        created_templates=created_templates,
+        created_credentials=tuple(created_credentials),
+    )
+
+
 def ensure_worktree_storage_dir(
     worktree_root: Path,
     *,
@@ -3106,6 +3486,33 @@ def _run_setup_pipeline(
             )
     else:
         stdout.write("S5A 租户审计员开发数据已存在，已跳过（保留现有账号与已改密码）。\n")
+
+    s3b_result = asyncio.run(
+        seed_s3b_sample_data(
+            config.platform_database_url.get_secret_value(),
+            target_db=config.target_database,
+            marker=marker,
+            actor_account_id=seed_result.account_id,
+            tenant_results=tenant_results,
+        )
+    )
+    if s3b_result.any_created:
+        stdout.write(
+            "已初始化 S3B 权限治理开发数据："
+            f"新增租户管理员 {s3b_result.created_employees} 名（授权 {s3b_result.created_admin_assignments} 条）、"
+            f"职责分离规则 {s3b_result.created_sod_rules} 条、"
+            f"示例用户组 {s3b_result.created_groups} 个（成员 {s3b_result.created_group_members} 人、"
+            f"组角色 {s3b_result.created_group_assignments} 条）、"
+            f"权限模板 {s3b_result.created_templates} 套（alpha 双租户管理员，beta 单租户管理员）。\n"
+        )
+        for cred in s3b_result.created_credentials:
+            stdout.write(
+                f"  S3B 租户管理员账号 {cred.username}（{cred.display_name}，租户：{cred.tenant_code}，"
+                f"工号：{cred.employee_no}）初始密码（仅显示一次，首次登录必须修改）："
+                f"{cred.initial_credential.get_secret_value()}\n"
+            )
+    else:
+        stdout.write("S3B 权限治理开发数据已存在，已跳过（保留现有账号与已改密码）。\n")
 
 
 def main(

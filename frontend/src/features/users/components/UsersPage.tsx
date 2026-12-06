@@ -7,12 +7,14 @@ import { useStore } from 'zustand'
 import {
   EmployeeAllowedAction,
   EmployeeSortField,
+  TenantApprovalActionInput,
   TenantMembershipStatus,
   type EmployeeListItem,
 } from '@/api/generated/model'
 import {
   Can,
   ExportDialog,
+  hasPermission,
   ProChip,
   ProRowActions,
   ProStatusDot,
@@ -22,6 +24,8 @@ import {
   type ProTableColumn,
   type QueryFilterItem,
 } from '@/components/common'
+import { APPROVAL_PERMISSIONS, CreateApprovalModal, type CreateApprovalTarget } from '@/features/approvals'
+import { EffectivePermissionsDrawer, GRANT_PERMISSIONS } from '@/features/grants'
 import {
   EmployeeInitialPasswordModal,
   EmployeeStatusDialog,
@@ -238,8 +242,14 @@ function UsersFilterBar({
 export function UsersPage({ search, sessionManager = defaultSessionManager, onSearchChange }: UsersPageProps) {
   const queryClient = useQueryClient()
   const currentEmployeeId = useStore(sessionManager.store, (state) => state.session?.employee?.employee_id ?? null)
+  const permissions = useStore(sessionManager.store, (state) => state.session?.permissions)
+  const canReadEffective = hasPermission(permissions, GRANT_PERMISSIONS.effectiveRead)
+  const canRequestArchiveExport =
+    hasPermission(permissions, APPROVAL_PERMISSIONS.tenantRead) && hasPermission(permissions, USER_PERMISSIONS.export)
 
   const [detailEmployeeId, setDetailEmployeeId] = useState<string | null>(null)
+  const [effectiveEmployeeId, setEffectiveEmployeeId] = useState<string | null>(null)
+  const [archiveApprovalTarget, setArchiveApprovalTarget] = useState<CreateApprovalTarget | null>(null)
   const [formTarget, setFormTarget] = useState<EmployeeFormTarget | null>(null)
   const [transferTarget, setTransferTarget] = useState<EmployeeListItem | null>(null)
   const [statusAction, setStatusAction] = useState<EmployeeStatusAction | null>(null)
@@ -432,6 +442,17 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
             },
           ]
 
+          if (canReadEffective) {
+            actions.push({
+              key: 'effective',
+              label: '有效权限',
+              onPress: () => {
+                setFeedback(null)
+                setEffectiveEmployeeId(emp.employee_id)
+              },
+            })
+          }
+
           if (emp.allowed_actions.includes(EmployeeAllowedAction.edit)) {
             actions.push({
               key: 'edit',
@@ -474,7 +495,7 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
         },
       },
     ],
-    [],
+    [canReadEffective],
   )
 
   return (
@@ -752,6 +773,41 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
         }}
         getExport={(exportId) => pollExportMutation.mutateAsync(exportId)}
         downloadExport={(exportId) => downloadExportMutation.mutateAsync(exportId)}
+        onRequestArchiveExport={
+          canRequestArchiveExport
+            ? () => {
+                setArchiveApprovalTarget({
+                  surface: 'tenant',
+                  action: TenantApprovalActionInput.tenant_full_export,
+                  dataSource: 'users.employees',
+                  targetLabel: '全租户员工数据（users.employees）',
+                })
+              }
+            : undefined
+        }
+      />
+
+      <EffectivePermissionsDrawer
+        key={effectiveEmployeeId ?? 'users-eff-closed'}
+        employeeId={effectiveEmployeeId}
+        sessionManager={sessionManager}
+        onClose={() => {
+          setEffectiveEmployeeId(null)
+        }}
+      />
+
+      <CreateApprovalModal
+        key={archiveApprovalTarget ? 'users-archive-export' : 'users-archive-export-closed'}
+        target={archiveApprovalTarget}
+        onClose={() => {
+          setArchiveApprovalTarget(null)
+        }}
+        onCreated={(created) => {
+          setFeedback({
+            status: 'success',
+            message: `已提交租户全量归档导出审批单（${created.approval_id}）`,
+          })
+        }}
       />
     </div>
   )

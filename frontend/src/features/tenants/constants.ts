@@ -6,6 +6,7 @@ export const TENANT_PERMISSIONS = {
   updateStatus: 'platform:tenant:update_status',
   updatePlan: 'platform:tenant:update_plan',
   updateExpiry: 'platform:tenant:update_expiry',
+  delete: 'platform:tenant:delete',
 } as const
 
 export const DEFAULT_TENANTS_PAGE = 1

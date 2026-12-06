@@ -4,7 +4,7 @@ import { Building2, Plus } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 
-import type { TenantDisplayStatus, TenantListItem } from '@/api/generated/model'
+import { PlatformApprovalActionInput, TenantDisplayStatus, type TenantListItem } from '@/api/generated/model'
 import {
   getGetTenantProvisioningQueryKey,
   getListTenantsQueryKey,
@@ -26,6 +26,7 @@ import {
   type ProRowActionItem,
   type ProTableColumn,
 } from '@/components/common'
+import { CreateApprovalModal, type CreateApprovalTarget } from '@/features/approvals'
 import { ChangeTenantExpiryModal } from '@/features/tenants/components/ChangeTenantExpiryModal'
 import { ChangeTenantPlanModal } from '@/features/tenants/components/ChangeTenantPlanModal'
 import { CreateTenantDrawer, type CreateTenantSuccessResult } from '@/features/tenants/components/CreateTenantDrawer'
@@ -88,6 +89,7 @@ export function TenantsPage({
   const [confirmAction, setConfirmAction] = useState<TenantStatusConfirmAction | null>(null)
   const [planTarget, setPlanTarget] = useState<TenantListItem | null>(null)
   const [expiryTarget, setExpiryTarget] = useState<TenantListItem | null>(null)
+  const [deleteApprovalTarget, setDeleteApprovalTarget] = useState<CreateApprovalTarget | null>(null)
   const [feedback, setFeedback] = useState<PageFeedback | null>(null)
 
   useEffect(() => {
@@ -162,6 +164,7 @@ export function TenantsPage({
   const canUpdateStatus = hasPermission(permissions, TENANT_PERMISSIONS.updateStatus)
   const canUpdatePlanPerm = hasPermission(permissions, TENANT_PERMISSIONS.updatePlan)
   const canUpdateExpiryPerm = hasPermission(permissions, TENANT_PERMISSIONS.updateExpiry)
+  const canDeletePerm = hasPermission(permissions, TENANT_PERMISSIONS.delete)
 
   const [dismissedInitialProvisioningId, setDismissedInitialProvisioningId] = useState<string | null>(null)
   const initialProvisioningTenant =
@@ -735,6 +738,23 @@ export function TenantsPage({
               },
             })
           }
+          if (tenant.status === TenantDisplayStatus.disabled && canDeletePerm) {
+            actions.push({
+              key: 'delete_tenant',
+              label: '申请删除',
+              tone: 'danger',
+              disabled: isAnyWritePending,
+              onPress: () => {
+                setFeedback(null)
+                setDeleteApprovalTarget({
+                  surface: 'platform',
+                  action: PlatformApprovalActionInput.delete_tenant,
+                  targetId: tenant.tenant_id,
+                  targetLabel: `${tenant.name}（${tenant.code}）`,
+                })
+              },
+            })
+          }
 
           return <ProRowActions items={actions} />
         },
@@ -742,6 +762,7 @@ export function TenantsPage({
     ],
     [
       canAbandonPerm,
+      canDeletePerm,
       canReadPerm,
       canRetryPerm,
       canUpdateExpiryPerm,
@@ -917,6 +938,21 @@ export function TenantsPage({
         }}
         onSubmit={handleSubmitExpiryChange}
         onFatalError={applyFatalErrorResolution}
+      />
+
+      <CreateApprovalModal
+        key={deleteApprovalTarget ? `del-tenant:${deleteApprovalTarget.action}` : 'del-tenant-closed'}
+        target={deleteApprovalTarget}
+        onClose={() => {
+          setDeleteApprovalTarget(null)
+        }}
+        onCreated={(created) => {
+          setFeedback({
+            status: 'success',
+            message: `已提交删除租户高危审批单（${created.approval_id}）`,
+          })
+          void refreshTenantsList()
+        }}
       />
     </div>
   )

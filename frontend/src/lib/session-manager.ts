@@ -9,12 +9,14 @@ import {
 } from '@/api/generated/model'
 import {
   getEnterPlatformUrl,
+  getEnterSupportSessionUrl,
   getEnterTenantUrl,
   getGetCurrentSessionQueryKey,
   getGetCurrentSessionUrl,
   getLogoutUrl,
   getRefreshSessionUrl,
   type enterPlatformResponseSuccess,
+  type enterSupportSessionResponseSuccess,
   type enterTenantResponseSuccess,
 } from '@/api/generated/react-query/session/session'
 import { operationContracts, type OperationContract } from '@/api/generated/response-schemas'
@@ -65,6 +67,7 @@ const TENANT_UNAVAILABLE_REASON_MESSAGES: Readonly<Record<string, string>> = {
   not_member: '您不是该租户的成员，请重新选择工作区',
   membership_disabled: '您在该租户的成员关系已停用，请重新选择工作区',
   profile_missing: '您在该租户中缺少员工资料，请联系租户管理员',
+  support_access_ended: '排障授权已结束，请重新选择工作区',
 }
 
 export function resolveTenantUnavailableMessage(
@@ -138,6 +141,7 @@ export interface SessionManager {
   syncCurrentSession: () => Promise<CurrentSessionResponse>
   switchSession: (options: SwitchSessionOptions) => Promise<CurrentSessionResponse>
   enterTenantWorkspace: (tenantId: string) => Promise<CurrentSessionResponse>
+  enterSupportWorkspace: (grantId: string) => Promise<CurrentSessionResponse>
   enterPlatformWorkspace: () => Promise<CurrentSessionResponse>
   clearAndResetSession: (options?: ClearAndResetSessionOptions) => Promise<void>
   logoutSession: () => Promise<void>
@@ -477,6 +481,26 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
         sessionType: response.data.session_type,
         sessionVersion: response.data.session_version,
         tenantId: response.data.tenant_id ?? tenantId,
+      },
+      navigateToWorkspaceHome: true,
+      broadcast: true,
+    })
+  }
+
+  async function enterSupportWorkspace(grantId: string): Promise<CurrentSessionResponse> {
+    coordinator.ensureConnected()
+    const response = await scopedApiFetch<enterSupportSessionResponseSuccess>(getEnterSupportSessionUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ grant_id: grantId }),
+    })
+    return switchSessionInternal({
+      accessToken: response.data.access_token,
+      expiresIn: response.data.expires_in,
+      tokenMeta: {
+        sessionType: response.data.session_type,
+        sessionVersion: response.data.session_version,
+        tenantId: response.data.tenant_id ?? null,
       },
       navigateToWorkspaceHome: true,
       broadcast: true,
@@ -1016,11 +1040,12 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
         })
         return
       }
+      const isSupportSession = store.getState().session?.support != null
       await apiRuntime.onTenantUnavailable?.(
         new ApiError(403, {
           code: ErrorCode.TENANT_UNAVAILABLE,
-          message: '当前工作区暂不可用，请重新选择工作区',
-          detail: null,
+          message: isSupportSession ? '排障授权已结束，请重新选择工作区' : '当前工作区暂不可用，请重新选择工作区',
+          detail: isSupportSession ? { reason: 'support_access_ended' } : null,
         }),
         originLocalVersion,
       )
@@ -1294,6 +1319,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     syncCurrentSession,
     switchSession,
     enterTenantWorkspace,
+    enterSupportWorkspace,
     enterPlatformWorkspace,
     clearAndResetSession,
     logoutSession,

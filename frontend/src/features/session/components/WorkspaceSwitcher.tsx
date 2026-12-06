@@ -1,13 +1,21 @@
 import { Alert, Button, Popover, Spinner } from '@heroui/react'
-import { Building2, Check, ChevronsUpDown, ShieldCheck } from 'lucide-react'
+import { Building2, Check, ChevronsUpDown, Headphones, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import { useStore } from 'zustand'
 
-import { ErrorCode, MyTenantStatus, SessionType, type MyTenantItem } from '@/api/generated/model'
+import {
+  ErrorCode,
+  MyTenantStatus,
+  SessionType,
+  type MySupportAccessGrantItem,
+  type MyTenantItem,
+} from '@/api/generated/model'
 import { ProChip } from '@/components/common'
 import { getTenantStatusMeta } from '@/features/session/components/SelectTenantPage'
 import { useListMyTenantsQuery } from '@/features/session/hooks'
+import { useMySupportAccessGrantsQuery } from '@/features/support'
 import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { formatRemainingDuration } from '@/lib/format'
 import type { SessionManager } from '@/lib/session-manager'
 
 export interface WorkspaceSwitcherProps {
@@ -21,7 +29,12 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
   const [switchError, setSwitchError] = useState<string | null>(null)
 
   const tenantsQuery = useListMyTenantsQuery(sessionManager, { page: 1, page_size: 100 }, { enabled: isOpen })
+  const supportGrantsQuery = useMySupportAccessGrantsQuery(sessionManager, {
+    enabled: isOpen && Boolean(session?.can_enter_platform),
+  })
   const items: readonly MyTenantItem[] = tenantsQuery.data?.data.items ?? []
+  const supportGrants: readonly MySupportAccessGrantItem[] =
+    supportGrantsQuery.data?.status === 200 ? supportGrantsQuery.data.data.items : []
 
   if (session === null) {
     return null
@@ -101,6 +114,43 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
         return
       }
       setSwitchError('网络异常，切换工作区失败')
+    } finally {
+      setSwitchingKey(null)
+    }
+  }
+
+  const handleSelectSupport = async (grant: MySupportAccessGrantItem) => {
+    if (switchingKey !== null) {
+      return
+    }
+    if (session.support?.grant_id === grant.grant_id) {
+      setIsOpen(false)
+      return
+    }
+    setSwitchError(null)
+    setSwitchingKey(`support:${grant.grant_id}`)
+    try {
+      await sessionManager.enterSupportWorkspace(grant.grant_id)
+      setIsOpen(false)
+    } catch (error) {
+      if (isStaleSessionResponseError(error)) {
+        return
+      }
+      if (error instanceof ApiError) {
+        if (
+          error.code === ErrorCode.AUTH_REQUIRED ||
+          error.code === ErrorCode.AUTH_SESSION_REVOKED ||
+          error.code === ErrorCode.PASSWORD_CHANGE_REQUIRED ||
+          error.code === ErrorCode.TENANT_MAINTENANCE ||
+          error.code === ErrorCode.TENANT_UNAVAILABLE
+        ) {
+          setIsOpen(false)
+          return
+        }
+        setSwitchError(error.response.message || '进入排障会话失败')
+        return
+      }
+      setSwitchError('网络异常，进入排障会话失败')
     } finally {
       setSwitchingKey(null)
     }
@@ -260,6 +310,50 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
               })
             )}
           </div>
+          {supportGrants.length > 0 ? (
+            <>
+              <div className="h-px bg-separator" role="separator" />
+              <div className="px-1.5 text-[11px] font-semibold text-muted">排障入口</div>
+              <div className="flex max-h-40 flex-col gap-1 overflow-y-auto">
+                {supportGrants.map((grant) => {
+                  const isActiveSupport = session.support?.grant_id === grant.grant_id
+                  const isSwitchingThis = switchingKey === `support:${grant.grant_id}`
+                  return (
+                    <button
+                      key={grant.grant_id}
+                      type="button"
+                      disabled={switchingKey !== null}
+                      onClick={() => {
+                        void handleSelectSupport(grant)
+                      }}
+                      className={`flex w-full flex-col gap-0.5 rounded-md px-2.5 py-2 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60 ${
+                        isActiveSupport
+                          ? 'bg-warning-soft text-warning-soft-foreground'
+                          : 'text-foreground hover:bg-surface-secondary'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <Headphones className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span className="truncate font-medium">{grant.tenant_name}</span>
+                        </span>
+                        {isSwitchingThis ? (
+                          <Spinner color="current" size="sm" />
+                        ) : isActiveSupport ? (
+                          <Check className="size-3.5 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <ProChip tone="warning">排障</ProChip>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-muted tabular-nums">
+                        {formatRemainingDuration(grant.expires_at)}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </>
+          ) : null}
         </Popover.Dialog>
       </Popover.Content>
     </Popover>

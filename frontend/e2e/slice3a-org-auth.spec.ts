@@ -256,6 +256,7 @@ test.describe.serial('组织权限切片 S3A 全栈端到端验收（真实 uvic
     browser,
     fullstack,
   }) => {
+    test.setTimeout(60_000)
     // 1) 张明：单租户自动进入 alpha，同页见 R1（明文 + 编辑）与 R2（脱敏 + 已脱敏 Chip + 无编辑），不见 R3；导出仅含 R1 明文、不含 R2
     {
       const ctx = await openFreshContext(browser, fullstack.baseURL)

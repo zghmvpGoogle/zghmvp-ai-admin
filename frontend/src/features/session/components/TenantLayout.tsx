@@ -3,8 +3,11 @@ import { useLocation, useRouter } from '@tanstack/react-router'
 import {
   BookOpen,
   Building2,
+  Clock,
   FileClock,
+  FileSpreadsheet,
   FolderOpen,
+  Headphones,
   KeyRound,
   LayoutGrid,
   Lock,
@@ -12,9 +15,13 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Scale,
+  SearchCheck,
+  ShieldAlert,
   SlidersHorizontal,
   Sun,
   Users,
+  UsersRound,
 } from 'lucide-react'
 import { type MouseEvent, type ReactNode, useEffect, useState } from 'react'
 import { useStore } from 'zustand'
@@ -23,6 +30,7 @@ import type { SessionMenuItem } from '@/api/generated/model'
 import { HeaderAccountMenu } from '@/features/session/components/HeaderAccountMenu'
 import { WorkspaceSwitcher } from '@/features/session/components/WorkspaceSwitcher'
 import { PageWatermark } from '@/features/settings'
+import { SupportSessionBanner } from '@/features/support'
 import { TaskIndicator } from '@/features/tasks'
 import { isStaleSessionResponseError } from '@/lib/api-client'
 import type { SessionManager } from '@/lib/session-manager'
@@ -35,6 +43,13 @@ const TENANT_ROUTE_PERMISSION_RULES: ReadonlyArray<{ prefix: string; permission:
   { prefix: '/system/departments', permission: 'org:department:read' },
   { prefix: '/system/users', permission: 'user:employee:read' },
   { prefix: '/system/roles', permission: 'role:role:read' },
+  { prefix: '/system/groups', permission: 'group:group:read' },
+  { prefix: '/system/temporary-grants', permission: 'grant:rule:read' },
+  { prefix: '/system/sod-rules', permission: 'grant:sod:read' },
+  { prefix: '/system/permission-templates', permission: 'grant:template:read' },
+  { prefix: '/system/permission-holders', permission: 'grant:effective:read' },
+  { prefix: '/system/approvals', permission: 'approval:request:read' },
+  { prefix: '/system/support-access', permission: 'support:access:read' },
   { prefix: '/system/dictionaries', permission: 'dictionary:type:read' },
   { prefix: '/system/settings', permission: 'setting:config:read' },
   { prefix: '/system/files', permission: 'file:item:read' },
@@ -70,6 +85,27 @@ function renderTenantMenuIcon(menuKey: string) {
   if (menuKey.includes('department') || menuKey.includes('org')) {
     return <Building2 className="size-4 shrink-0" aria-hidden="true" />
   }
+  if (menuKey.includes('group')) {
+    return <UsersRound className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey.includes('temporary')) {
+    return <Clock className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey.includes('sod')) {
+    return <Scale className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey.includes('template')) {
+    return <FileSpreadsheet className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey.includes('holder')) {
+    return <SearchCheck className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey.includes('approval')) {
+    return <ShieldAlert className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey.includes('support')) {
+    return <Headphones className="size-4 shrink-0" aria-hidden="true" />
+  }
   if (menuKey.includes('user') || menuKey.includes('employee')) {
     return <Users className="size-4 shrink-0" aria-hidden="true" />
   }
@@ -96,8 +132,15 @@ function getAvatarLabel(name: string): string {
   return trimmed.slice(0, 1).toUpperCase() || '员'
 }
 
-export function isTenantPathAuthorized(pathname: string, permissions: readonly string[]): boolean {
+export function isTenantPathAuthorized(
+  pathname: string,
+  permissions: readonly string[],
+  options?: { isSupportSession?: boolean },
+): boolean {
   const normalized = normalizePath(pathname)
+  if (options?.isSupportSession && (normalized === '/me/delegations' || normalized.startsWith('/me/delegations/'))) {
+    return false
+  }
   for (const rule of TENANT_ROUTE_PERMISSION_RULES) {
     if (normalized === rule.prefix || normalized.startsWith(`${rule.prefix}/`)) {
       return permissions.includes(rule.permission)
@@ -136,9 +179,10 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
   const permissions: readonly string[] = session?.permissions ?? []
   const tenantName = session?.tenant?.name ?? '单位工作区'
   const employeeName = session?.employee?.display_name ?? session?.account.display_name ?? '成员'
-  const departmentName = session?.employee?.primary_department.name ?? ''
+  const isSupportSession = session?.support !== null && session?.support !== undefined
+  const departmentName = isSupportSession ? '排障模式' : (session?.employee?.primary_department.name ?? '')
   const workspaceInstanceKey = `${session?.tenant?.tenant_id ?? 'none'}:${String(session?.session_version ?? 0)}`
-  const isAuthorized = session === null || isTenantPathAuthorized(pathname, permissions)
+  const isAuthorized = session === null || isTenantPathAuthorized(pathname, permissions, { isSupportSession })
 
   const handleToggleTheme = () => {
     const nextTheme: BrandTheme = theme === BRAND_DARK ? BRAND_LIGHT : BRAND_DARK
@@ -245,6 +289,13 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
             onNavigateProfile={() => {
               void router.navigate({ href: '/profile' })
             }}
+            onNavigateDelegations={
+              !isSupportSession
+                ? () => {
+                    void router.navigate({ href: '/me/delegations' })
+                  }
+                : undefined
+            }
             onLogout={() => {
               void handleLogout()
             }}
@@ -263,6 +314,8 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
           </Button>
         </div>
       </header>
+
+      <SupportSessionBanner sessionManager={sessionManager} />
 
       <div className="flex min-h-0 flex-1">
         <aside

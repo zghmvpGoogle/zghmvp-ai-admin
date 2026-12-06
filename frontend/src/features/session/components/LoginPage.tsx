@@ -97,6 +97,9 @@ export function LoginPage({ sessionManager }: LoginPageProps) {
           case ErrorCode.AUTH_INVALID_CREDENTIALS:
             setFormError('账号或密码错误')
             return
+          case ErrorCode.AUTH_ACCOUNT_BANNED:
+            setFormError('该账号已被封禁，请联系平台管理员处理')
+            return
           case ErrorCode.RATE_LIMITED:
             setFormError(formatRateLimitedMessage(error.detail))
             return
