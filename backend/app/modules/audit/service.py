@@ -778,6 +778,84 @@ async def export_tenant_audit_events(
     )
 
 
+async def find_platform_independence_violation(
+    platform_session: AsyncSession,
+    *,
+    initiator_account_id: UUID,
+    approver_account_id: UUID,
+    window_start: datetime,
+    window_end: datetime,
+    check_admin_enable: bool = True,
+) -> str | None:
+    """高危审批 24h 独立性核验（平台审计侧）：检测发起人在窗口内是否启用过审批人或重置过其密码。"""
+    actions = [AuditAction.PLATFORM_ADMIN_PASSWORD_RESET.value]
+    if check_admin_enable:
+        actions.append(AuditAction.PLATFORM_ADMIN_STATUS_CHANGED.value)
+
+    rows = (
+        await platform_session.execute(
+            select(PlatformAuditLog.action, PlatformAuditLog.detail)
+            .where(
+                PlatformAuditLog.actor_account_id == initiator_account_id,
+                PlatformAuditLog.target_id == str(approver_account_id),
+                PlatformAuditLog.outcome == AuditOutcome.ALLOWED,
+                PlatformAuditLog.action.in_(actions),
+                PlatformAuditLog.occurred_at >= window_start,
+                PlatformAuditLog.occurred_at <= window_end,
+            )
+            .order_by(PlatformAuditLog.occurred_at.desc())
+        )
+    ).all()
+    for action_val, raw_detail in rows:
+        if action_val == AuditAction.PLATFORM_ADMIN_PASSWORD_RESET.value:
+            return "password_reset_by_initiator"
+        if (
+            check_admin_enable
+            and action_val == AuditAction.PLATFORM_ADMIN_STATUS_CHANGED.value
+            and isinstance(raw_detail, dict)
+            and raw_detail.get("to_status") == "enabled"
+        ):
+            return "enabled_by_initiator"
+    return None
+
+
+async def find_tenant_independence_violation(
+    tenant_session: AsyncSession,
+    *,
+    initiator_account_id: UUID,
+    approver_account_id: UUID,
+    window_start: datetime,
+    window_end: datetime,
+) -> str | None:
+    """高危审批 24h 独立性核验（租户审计侧）：检测发起人在窗口内是否启用过审批人的本租户成员关系。"""
+    rows = (
+        (
+            await tenant_session.execute(
+                select(TenantAuditEvent.detail)
+                .where(
+                    TenantAuditEvent.actor_account_id == initiator_account_id,
+                    TenantAuditEvent.action == TenantAuditAction.EMPLOYEE_STATUS_CHANGED.value,
+                    TenantAuditEvent.outcome == TenantAuditOutcome.ALLOWED.value,
+                    TenantAuditEvent.occurred_at >= window_start,
+                    TenantAuditEvent.occurred_at <= window_end,
+                )
+                .order_by(TenantAuditEvent.occurred_at.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    target_acc = str(approver_account_id)
+    for raw_detail in rows:
+        if (
+            isinstance(raw_detail, dict)
+            and raw_detail.get("account_id") == target_acc
+            and raw_detail.get("to_status") == "active"
+        ):
+            return "enabled_by_initiator"
+    return None
+
+
 __all__ = [
     "AUDIT_PLATFORM_RETENTION_TASK_NAME",
     "MAX_AUDIT_QUERY_SPAN_DAYS",
@@ -792,6 +870,8 @@ __all__ = [
     "export_platform_audit_logs",
     "export_tenant_audit_events",
     "fanout_tenant_retention",
+    "find_platform_independence_violation",
+    "find_tenant_independence_violation",
     "list_platform_audit_actions",
     "list_platform_audit_logs",
     "list_tenant_audit_actions",

@@ -14,4 +14,5 @@ export type ExportScope = typeof ExportScope[keyof typeof ExportScope];
 export const ExportScope = {
   current_page: 'current_page',
   all_filtered: 'all_filtered',
+  tenant_archive: 'tenant_archive',
 } as const;

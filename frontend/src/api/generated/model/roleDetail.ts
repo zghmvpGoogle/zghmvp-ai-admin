@@ -6,6 +6,7 @@
  */
 import type { ParentRoleSummary } from './parentRoleSummary';
 import type { RoleDataScopeConfig } from './roleDataScopeConfig';
+import type { RoleFieldDenyItem } from './roleFieldDenyItem';
 import type { RoleFieldPolicyItem } from './roleFieldPolicyItem';
 import type { TenantDataScopeType } from './tenantDataScopeType';
 
@@ -35,6 +36,11 @@ export interface RoleDetail {
      * @minimum 0
      */
   assignment_count: number;
+  /**
+     * 角色级拒绝规则数量
+     * @minimum 0
+     */
+  deny_rule_count?: number;
   /** 是否直接引用了已废弃（deprecated）的权限码 */
   has_deprecated_permissions: boolean;
   /** 最后更新时间（UTC） */
@@ -47,6 +53,10 @@ export interface RoleDetail {
   data_scope: RoleDataScopeConfig;
   /** 角色敏感字段策略列表（按字段键升序排列） */
   field_policies: RoleFieldPolicyItem[];
+  /** 角色级拒绝权限码列表 */
+  deny_permission_codes?: string[];
+  /** 角色级敏感字段拒绝列表 */
+  field_denies?: RoleFieldDenyItem[];
   /**
      * 乐观锁版本号
      * @minimum 1

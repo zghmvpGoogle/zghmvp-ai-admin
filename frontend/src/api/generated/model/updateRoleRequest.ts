@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { RoleDataScopeConfig } from './roleDataScopeConfig';
+import type { RoleFieldDenyItem } from './roleFieldDenyItem';
 import type { RoleFieldPolicyItem } from './roleFieldPolicyItem';
 
 /**
@@ -27,6 +28,10 @@ export interface UpdateRoleRequest {
   data_scope: RoleDataScopeConfig;
   /** 角色敏感字段可见级别配置列表（全量覆盖） */
   field_policies?: RoleFieldPolicyItem[];
+  /** 角色级拒绝功能权限码列表（全量覆盖） */
+  deny_permission_codes?: string[];
+  /** 角色级敏感字段拒绝列表（全量覆盖） */
+  field_denies?: RoleFieldDenyItem[];
   /**
      * 当前角色乐观锁版本号（不匹配时返回 OBJECT_VERSION_CONFLICT）
      * @minimum 1

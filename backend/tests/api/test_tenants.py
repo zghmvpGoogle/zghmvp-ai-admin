@@ -219,13 +219,20 @@ def test_platform_session_exposes_tenants_menu_and_all_thirteen_permissions(
     body = resp.json()
     assert body["menus"] == [
         {"key": "platform.admins", "title": "平台管理员", "path": "/platform/admins"},
+        {"key": "platform.accounts", "title": "平台账号", "path": "/platform/accounts"},
         {"key": "platform.plans", "title": "功能套餐", "path": "/platform/plans"},
         {"key": "platform.tenants", "title": "租户管理", "path": "/platform/tenants"},
+        {"key": "platform.approvals", "title": "高危审批", "path": "/platform/approvals"},
+        {"key": "platform.support", "title": "我的排障授权", "path": "/platform/support-access"},
         {"key": "platform.settings", "title": "系统参数", "path": "/platform/settings"},
         {"key": "platform.audit", "title": "审计日志", "path": "/platform/audit"},
     ]
     assert body["permissions"] == sorted(
         [
+            "platform:account:ban",
+            "platform:account:read",
+            "platform:approval:read",
+            "platform:tenant:delete",
             PLATFORM_ADMIN_READ,
             PLATFORM_ADMIN_RESET_PASSWORD,
             PLATFORM_ADMIN_FORCE_LOGOUT,

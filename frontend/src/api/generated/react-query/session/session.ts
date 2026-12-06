@@ -27,6 +27,7 @@ import type {
   ChangePasswordRequest,
   ChangePasswordResponse,
   CurrentSessionResponse,
+  EnterSupportSessionRequest,
   EnterTenantRequest,
   ErrorResponse,
   ListMyTenantsParams,
@@ -93,6 +94,11 @@ export type loginResponse401 = {
   status: 401
 }
 
+export type loginResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
 export type loginResponse422 = {
   data: ErrorResponse
   status: 422
@@ -105,13 +111,13 @@ export type loginResponse429 = {
 
 export type loginResponseDefault = {
   data: ErrorResponse
-  status: Exclude<HTTPStatusCodes, 200 | 401 | 422 | 429>
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 422 | 429>
 }
 
 export type loginResponseSuccess = (loginResponse200) & {
   headers: Headers;
 };
-export type loginResponseError = (loginResponse401 | loginResponse422 | loginResponse429 | loginResponseDefault) & {
+export type loginResponseError = (loginResponse401 | loginResponse403 | loginResponse422 | loginResponse429 | loginResponseDefault) & {
   headers: Headers;
 };
 
@@ -647,6 +653,116 @@ export const useEnterTenant = <TError = ErrorResponse,
         TContext
       > => {
       return useMutation(getEnterTenantMutationOptions(options), queryClient);
+    }
+    export type enterSupportSessionResponse200 = {
+  data: SessionTokenResponse
+  status: 200
+}
+
+export type enterSupportSessionResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type enterSupportSessionResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type enterSupportSessionResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type enterSupportSessionResponse503 = {
+  data: ErrorResponse
+  status: 503
+}
+
+export type enterSupportSessionResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404 | 503>
+}
+
+export type enterSupportSessionResponseSuccess = (enterSupportSessionResponse200) & {
+  headers: Headers;
+};
+export type enterSupportSessionResponseError = (enterSupportSessionResponse401 | enterSupportSessionResponse403 | enterSupportSessionResponse404 | enterSupportSessionResponse503 | enterSupportSessionResponseDefault) & {
+  headers: Headers;
+};
+
+export type enterSupportSessionResponse = (enterSupportSessionResponseSuccess | enterSupportSessionResponseError)
+
+export const getEnterSupportSessionUrl = () => {
+
+
+
+
+  return `/api/v1/session/support`
+}
+
+/**
+ * @summary 凭有效排障授权进入目标租户只读排障会话
+ */
+export const enterSupportSession = async (enterSupportSessionRequest: EnterSupportSessionRequest, options?: RequestInit): Promise<enterSupportSessionResponse> => {
+
+  return apiFetch<enterSupportSessionResponse>(getEnterSupportSessionUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(enterSupportSessionRequest)
+  }
+);}
+
+
+
+
+
+export const getEnterSupportSessionMutationKey = () => ['enterSupportSession'] as const;
+
+export const getEnterSupportSessionMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof enterSupportSession>>, TError,EnterSupportSessionMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof enterSupportSession>>, TError,EnterSupportSessionMutationVariables, TContext> => {
+
+const mutationKey = getEnterSupportSessionMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof enterSupportSession>>, EnterSupportSessionMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  enterSupportSession(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type EnterSupportSessionMutationResult = NonNullable<Awaited<ReturnType<typeof enterSupportSession>>>
+    export type EnterSupportSessionMutationBody = EnterSupportSessionRequest
+    export type EnterSupportSessionMutationError = ErrorResponse
+    export type EnterSupportSessionMutationVariables = {data: EnterSupportSessionRequest}
+
+    /** @summary 凭有效排障授权进入目标租户只读排障会话 */
+export const useEnterSupportSession = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof enterSupportSession>>, TError,EnterSupportSessionMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof enterSupportSession>>,
+        TError,
+        EnterSupportSessionMutationVariables,
+        TContext
+      > => {
+      return useMutation(getEnterSupportSessionMutationOptions(options), queryClient);
     }
     export type changePasswordResponse200 = {
   data: ChangePasswordResponse

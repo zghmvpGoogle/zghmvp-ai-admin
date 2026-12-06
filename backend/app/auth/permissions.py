@@ -68,11 +68,13 @@ class MenuDescriptor:
     order: int = 0
 
 
-# 平台管理员管理模块权限码（#9 / #16）
+# 平台管理员管理模块权限码（#9 / #16 / #110）
 PLATFORM_ADMIN_READ: Final[str] = "platform:admin:read"
 PLATFORM_ADMIN_RESET_PASSWORD: Final[str] = "platform:admin:reset_password"
 PLATFORM_ADMIN_FORCE_LOGOUT: Final[str] = "platform:admin:force_logout"
 PLATFORM_ADMIN_UPDATE_STATUS: Final[str] = "platform:admin:update_status"
+PLATFORM_ACCOUNT_READ: Final[str] = "platform:account:read"
+PLATFORM_ACCOUNT_BAN: Final[str] = "platform:account:ban"
 
 # 功能套餐管理模块权限码（#26 / #33）
 PLATFORM_PLAN_READ: Final[str] = "platform:plan:read"
@@ -80,7 +82,7 @@ PLATFORM_PLAN_CREATE: Final[str] = "platform:plan:create"
 PLATFORM_PLAN_UPDATE: Final[str] = "platform:plan:update"
 PLATFORM_PLAN_UPDATE_STATUS: Final[str] = "platform:plan:update_status"
 
-# 租户管理模块权限码（#26 / #34 / #35）
+# 租户管理模块权限码（#26 / #34 / #35 / #110）
 PLATFORM_TENANT_READ: Final[str] = "platform:tenant:read"
 PLATFORM_TENANT_CREATE: Final[str] = "platform:tenant:create"
 PLATFORM_TENANT_RETRY_PROVISIONING: Final[str] = "platform:tenant:retry_provisioning"
@@ -88,6 +90,10 @@ PLATFORM_TENANT_ABANDON: Final[str] = "platform:tenant:abandon"
 PLATFORM_TENANT_UPDATE_STATUS: Final[str] = "platform:tenant:update_status"
 PLATFORM_TENANT_UPDATE_PLAN: Final[str] = "platform:tenant:update_plan"
 PLATFORM_TENANT_UPDATE_EXPIRY: Final[str] = "platform:tenant:update_expiry"
+PLATFORM_TENANT_DELETE: Final[str] = "platform:tenant:delete"
+
+# 平台高危审批权限码（#107 / #110）
+PLATFORM_APPROVAL_READ: Final[str] = "platform:approval:read"
 
 # 平台系统参数管理模块权限码（#94 / #95）
 PLATFORM_SETTING_READ: Final[str] = "platform:setting:read"
@@ -140,6 +146,29 @@ TASK_ITEM_READ: Final[str] = "task:item:read"
 # 租户审计日志模块权限码（#100 / #103）
 AUDIT_LOG_READ: Final[str] = "audit:log:read"
 AUDIT_LOG_EXPORT: Final[str] = "audit:log:export"
+
+# 租户用户组模块权限码（#107 / #109）
+GROUP_GROUP_READ: Final[str] = "group:group:read"
+GROUP_GROUP_CREATE: Final[str] = "group:group:create"
+GROUP_GROUP_UPDATE: Final[str] = "group:group:update"
+GROUP_GROUP_DELETE: Final[str] = "group:group:delete"
+
+# 租户高级授权治理模块权限码（#107 / #109）
+GRANT_RULE_READ: Final[str] = "grant:rule:read"
+GRANT_RULE_UPDATE: Final[str] = "grant:rule:update"
+GRANT_DELEGATION_READ: Final[str] = "grant:delegation:read"
+GRANT_DELEGATION_REVOKE: Final[str] = "grant:delegation:revoke"
+GRANT_SOD_READ: Final[str] = "grant:sod:read"
+GRANT_SOD_UPDATE: Final[str] = "grant:sod:update"
+GRANT_TEMPLATE_READ: Final[str] = "grant:template:read"
+GRANT_TEMPLATE_UPDATE: Final[str] = "grant:template:update"
+GRANT_TEMPLATE_APPLY: Final[str] = "grant:template:apply"
+GRANT_EFFECTIVE_READ: Final[str] = "grant:effective:read"
+
+# 租户高危审批与平台排障授权权限码（#107 / #110）
+APPROVAL_REQUEST_READ: Final[str] = "approval:request:read"
+SUPPORT_ACCESS_READ: Final[str] = "support:access:read"
+SUPPORT_ACCESS_MANAGE: Final[str] = "support:access:manage"
 
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
@@ -502,6 +531,174 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         name="导出租户审计日志",
         description="同步导出带水印的本租户审计日志 Excel 文件（记入数据访问审计）",
     ),
+    PermissionDescriptor(
+        code=GROUP_GROUP_READ,
+        scope=PermissionScope.TENANT,
+        module="groups",
+        module_title="用户组",
+        name="查看用户组",
+        description="查看本租户用户组列表、组成员与组角色授权",
+    ),
+    PermissionDescriptor(
+        code=GROUP_GROUP_CREATE,
+        scope=PermissionScope.TENANT,
+        module="groups",
+        module_title="用户组",
+        name="新增用户组",
+        description="新建用户组（编码、名称与说明）",
+    ),
+    PermissionDescriptor(
+        code=GROUP_GROUP_UPDATE,
+        scope=PermissionScope.TENANT,
+        module="groups",
+        module_title="用户组",
+        name="编辑用户组与成员",
+        description="修改用户组名称、说明以及添加或移出组成员",
+    ),
+    PermissionDescriptor(
+        code=GROUP_GROUP_DELETE,
+        scope=PermissionScope.TENANT,
+        module="groups",
+        module_title="用户组",
+        name="删除用户组",
+        description="删除未被权限模板引用的用户组",
+    ),
+    PermissionDescriptor(
+        code=GRANT_RULE_READ,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="查看直接授权、拒绝与临时授权",
+        description="查看员工的直接授权、拒绝规则与全租户临时授权总览",
+    ),
+    PermissionDescriptor(
+        code=GRANT_RULE_UPDATE,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="管理直接授权、拒绝与临时授权",
+        description="新增或删除直接授权、拒绝规则以及提前收回临时授权",
+    ),
+    PermissionDescriptor(
+        code=GRANT_DELEGATION_READ,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="查看全部委托",
+        description="查看管辖范围内员工的权限委托记录",
+    ),
+    PermissionDescriptor(
+        code=GRANT_DELEGATION_REVOKE,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="撤销他人委托",
+        description="强制撤销管辖范围内生效中或待生效的权限委托",
+    ),
+    PermissionDescriptor(
+        code=GRANT_SOD_READ,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="查看职责分离规则",
+        description="查看本租户配置的互斥权限职责分离规则",
+    ),
+    PermissionDescriptor(
+        code=GRANT_SOD_UPDATE,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="管理职责分离规则",
+        description="新增、编辑或删除职责分离规则",
+    ),
+    PermissionDescriptor(
+        code=GRANT_TEMPLATE_READ,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="查看权限模板",
+        description="查看本租户岗位权限模板及模板条目",
+    ),
+    PermissionDescriptor(
+        code=GRANT_TEMPLATE_UPDATE,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="管理权限模板",
+        description="新增、编辑或删除岗位权限模板",
+    ),
+    PermissionDescriptor(
+        code=GRANT_TEMPLATE_APPLY,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="套用模板与复制权限",
+        description="为目标员工一键套用岗位权限模板或复制同事长期权限",
+    ),
+    PermissionDescriptor(
+        code=GRANT_EFFECTIVE_READ,
+        scope=PermissionScope.TENANT,
+        module="grants",
+        module_title="授权治理",
+        name="查看有效权限与权限反查",
+        description="查看员工按域展开的有效权限溯源与按权限码反查持有人",
+    ),
+    PermissionDescriptor(
+        code=APPROVAL_REQUEST_READ,
+        scope=PermissionScope.TENANT,
+        module="approvals",
+        module_title="高危审批",
+        name="查看与处理高危审批",
+        description="查看租户高危审批单并按管理员资格发起、审批、拒绝或撤回申请",
+    ),
+    PermissionDescriptor(
+        code=SUPPORT_ACCESS_READ,
+        scope=PermissionScope.TENANT,
+        module="support",
+        module_title="排障授权",
+        name="查看排障授权",
+        description="查看平台管理员对本租户的限时只读排障授权记录",
+    ),
+    PermissionDescriptor(
+        code=SUPPORT_ACCESS_MANAGE,
+        scope=PermissionScope.TENANT,
+        module="support",
+        module_title="排障授权",
+        name="管理排障授权",
+        description="向平台管理员发放或撤销限时只读排障授权",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_ACCOUNT_READ,
+        scope=PermissionScope.PLATFORM,
+        module="platform",
+        module_title="平台管理",
+        name="查看平台账号",
+        description="查看全局平台账号列表、封禁状态与待审封禁单",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_ACCOUNT_BAN,
+        scope=PermissionScope.PLATFORM,
+        module="platform",
+        module_title="平台管理",
+        name="封禁申请与解封平台账号",
+        description="发起封禁平台账号高危审批申请以及解封已封禁平台账号",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_TENANT_DELETE,
+        scope=PermissionScope.PLATFORM,
+        module="tenants",
+        module_title="租户管理",
+        name="删除租户申请",
+        description="对已停用的就绪租户发起删除高危审批申请",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_APPROVAL_READ,
+        scope=PermissionScope.PLATFORM,
+        module="approvals",
+        module_title="高危审批",
+        name="查看与处理平台高危审批",
+        description="查看并处理平台级与跨层级租户高危审批申请",
+    ),
 )
 
 
@@ -548,6 +745,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         order=10,
     ),
     MenuDescriptor(
+        key="platform.accounts",
+        title="平台账号",
+        path="/platform/accounts",
+        session_type=SessionType.PLATFORM,
+        permission=PLATFORM_ACCOUNT_READ,
+        order=15,
+    ),
+    MenuDescriptor(
         key="platform.plans",
         title="功能套餐",
         path="/platform/plans",
@@ -562,6 +767,22 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         session_type=SessionType.PLATFORM,
         permission=PLATFORM_TENANT_READ,
         order=30,
+    ),
+    MenuDescriptor(
+        key="platform.approvals",
+        title="高危审批",
+        path="/platform/approvals",
+        session_type=SessionType.PLATFORM,
+        permission=PLATFORM_APPROVAL_READ,
+        order=35,
+    ),
+    MenuDescriptor(
+        key="platform.support",
+        title="我的排障授权",
+        path="/platform/support-access",
+        session_type=SessionType.PLATFORM,
+        permission=PLATFORM_ADMIN_READ,
+        order=38,
     ),
     MenuDescriptor(
         key="platform.settings",
@@ -602,6 +823,62 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         session_type=SessionType.TENANT,
         permission=ROLE_ROLE_READ,
         order=30,
+    ),
+    MenuDescriptor(
+        key="tenant.groups",
+        title="用户组",
+        path="/system/groups",
+        session_type=SessionType.TENANT,
+        permission=GROUP_GROUP_READ,
+        order=32,
+    ),
+    MenuDescriptor(
+        key="tenant.grants.temporary",
+        title="临时授权与委托",
+        path="/system/temporary-grants",
+        session_type=SessionType.TENANT,
+        permission=GRANT_RULE_READ,
+        order=34,
+    ),
+    MenuDescriptor(
+        key="tenant.grants.sod",
+        title="职责分离",
+        path="/system/sod-rules",
+        session_type=SessionType.TENANT,
+        permission=GRANT_SOD_READ,
+        order=35,
+    ),
+    MenuDescriptor(
+        key="tenant.grants.templates",
+        title="权限模板",
+        path="/system/permission-templates",
+        session_type=SessionType.TENANT,
+        permission=GRANT_TEMPLATE_READ,
+        order=36,
+    ),
+    MenuDescriptor(
+        key="tenant.grants.holders",
+        title="权限反查",
+        path="/system/permission-holders",
+        session_type=SessionType.TENANT,
+        permission=GRANT_EFFECTIVE_READ,
+        order=37,
+    ),
+    MenuDescriptor(
+        key="tenant.approvals",
+        title="高危审批",
+        path="/system/approvals",
+        session_type=SessionType.TENANT,
+        permission=APPROVAL_REQUEST_READ,
+        order=38,
+    ),
+    MenuDescriptor(
+        key="tenant.support",
+        title="排障授权",
+        path="/system/support-access",
+        session_type=SessionType.TENANT,
+        permission=SUPPORT_ACCESS_READ,
+        order=39,
     ),
     MenuDescriptor(
         key="tenant.dictionaries",
@@ -786,22 +1063,40 @@ def filter_menus_for_session(
 
 
 __all__ = [
+    "APPROVAL_REQUEST_READ",
     "DICTIONARY_ITEM_UPDATE",
     "DICTIONARY_TYPE_CREATE",
     "DICTIONARY_TYPE_DELETE",
     "DICTIONARY_TYPE_READ",
     "DICTIONARY_TYPE_UPDATE",
     "FILE_ITEM_READ",
+    "GRANT_DELEGATION_READ",
+    "GRANT_DELEGATION_REVOKE",
+    "GRANT_EFFECTIVE_READ",
+    "GRANT_RULE_READ",
+    "GRANT_RULE_UPDATE",
+    "GRANT_SOD_READ",
+    "GRANT_SOD_UPDATE",
+    "GRANT_TEMPLATE_APPLY",
+    "GRANT_TEMPLATE_READ",
+    "GRANT_TEMPLATE_UPDATE",
+    "GROUP_GROUP_CREATE",
+    "GROUP_GROUP_DELETE",
+    "GROUP_GROUP_READ",
+    "GROUP_GROUP_UPDATE",
     "MENU_CATALOG",
     "ORG_DEPARTMENT_CREATE",
     "ORG_DEPARTMENT_DELETE",
     "ORG_DEPARTMENT_READ",
     "ORG_DEPARTMENT_UPDATE",
     "PERMISSION_CATALOG",
+    "PLATFORM_ACCOUNT_BAN",
+    "PLATFORM_ACCOUNT_READ",
     "PLATFORM_ADMIN_FORCE_LOGOUT",
     "PLATFORM_ADMIN_READ",
     "PLATFORM_ADMIN_RESET_PASSWORD",
     "PLATFORM_ADMIN_UPDATE_STATUS",
+    "PLATFORM_APPROVAL_READ",
     "PLATFORM_PERMISSION_CODES",
     "PLATFORM_PLAN_CREATE",
     "PLATFORM_PLAN_READ",
@@ -811,6 +1106,7 @@ __all__ = [
     "PLATFORM_SETTING_UPDATE",
     "PLATFORM_TENANT_ABANDON",
     "PLATFORM_TENANT_CREATE",
+    "PLATFORM_TENANT_DELETE",
     "PLATFORM_TENANT_READ",
     "PLATFORM_TENANT_RETRY_PROVISIONING",
     "PLATFORM_TENANT_UPDATE_EXPIRY",
@@ -823,6 +1119,8 @@ __all__ = [
     "ROLE_ROLE_UPDATE",
     "SETTING_CONFIG_READ",
     "SETTING_CONFIG_UPDATE",
+    "SUPPORT_ACCESS_MANAGE",
+    "SUPPORT_ACCESS_READ",
     "USER_EMPLOYEE_CREATE",
     "USER_EMPLOYEE_EDIT",
     "USER_EMPLOYEE_EXPORT",

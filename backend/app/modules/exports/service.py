@@ -41,6 +41,7 @@ from app.auth.field_policy import FieldPolicyLevel, is_field_level_at_least
 from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.config_registry import (
+    EXPORT_ARCHIVE_MAX_ROWS_KEY,
     EXPORT_ASYNC_MAX_ROWS_KEY,
     EXPORT_FILE_RETENTION_DAYS_KEY,
     EXPORT_SYNC_MAX_ROWS_KEY,
@@ -199,6 +200,18 @@ def get_export_async_max_rows(tenant_id: UUID | None = None) -> int:
     )
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ValueError(f"配置项 {EXPORT_ASYNC_MAX_ROWS_KEY} 必须为正整数")
+    return value
+
+
+def get_export_archive_max_rows(tenant_id: UUID | None = None) -> int:
+    effective_tid = tenant_id if tenant_id is not None else _CURRENT_EXPORT_TENANT_ID.get()
+    value = (
+        get_tenant_config_value(EXPORT_ARCHIVE_MAX_ROWS_KEY, effective_tid)
+        if effective_tid is not None
+        else get_config_value(EXPORT_ARCHIVE_MAX_ROWS_KEY)
+    )
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"配置项 {EXPORT_ARCHIVE_MAX_ROWS_KEY} 必须为正整数")
     return value
 
 
@@ -491,6 +504,12 @@ async def create_export[Q](
 ) -> tuple[int, ExportJobResponse]:
     """创建正式导出任务：按实时资格过滤分流 empty(201) / 同步 ready(201) / 异步 queued(202) / 超限(422)。"""
     written_file: Path | None = None
+    if scope is ExportScope.TENANT_ARCHIVE:
+        raise AppError(
+            ErrorCode.APPROVAL_REQUIRED,
+            "全量归档导出属于高危操作，请经高危审批申请发起",
+            detail={"action": "tenant_full_export"},
+        )
     try:
         guard_res = await enter_tenant_write_guard(
             ctx,
@@ -807,10 +826,12 @@ async def download_export_file[Q](
     try:
         job = (
             await tenant_session.execute(
-                select(ExportJob).where(
+                select(ExportJob)
+                .where(
                     ExportJob.id == export_id,
                     ExportJob.source_key == source.source_key,
                 )
+                .with_for_update()
             )
         ).scalar_one_or_none()
         # 1. 任务存在且发起人为当前账号、当前租户（否则 NOT_FOUND）
@@ -851,6 +872,33 @@ async def download_export_file[Q](
                 ErrorCode.EXPORT_STALE,
                 "导出文件已过期，请按当前权限重新生成",
                 detail={"reason": "expired"},
+            )
+
+        # 3b. 全量归档导出一次性下载原子次数校验（行锁内校验）
+        if job.max_downloads is not None and job.download_count >= job.max_downloads:
+            await write_tenant_audit(
+                tenant_session,
+                action=TenantAuditAction.EXPORT_DOWNLOAD_DENIED,
+                actor_type=TenantAuditActorType.ACCOUNT,
+                actor_account_id=ctx.account_id,
+                actor_employee_id=ctx.employee_id,
+                outcome=TenantAuditOutcome.DENIED,
+                denied_reason="already_downloaded",
+                target_type="export_job",
+                target_id=job.id,
+                detail={
+                    "source_key": job.source_key,
+                    "scope": job.scope,
+                    "reason": "already_downloaded",
+                },
+            )
+            await tenant_session.commit()
+            await platform_session.rollback()
+            committed_denial = True
+            raise AppError(
+                ErrorCode.EXPORT_STALE,
+                "该全量归档导出文件仅允许下载一次，已达到下载次数上限",
+                detail={"reason": "already_downloaded"},
             )
 
         # 4. 以发起人当前授权（fresh=True）对快照逐行批量对称复核（单次批量 SQL 取当前对象状态，禁止逐行 SQL）
@@ -962,8 +1010,12 @@ async def download_export_file[Q](
             verify_integrity=True,
         )
 
-        # 6. 写入下载成功审计并提交（deliver 校验已通过）
+        # 6. 原子递增下载计数并写入下载成功审计并提交（deliver 校验已通过）
         try:
+            job.download_count = int(job.download_count) + 1
+            if job.first_downloaded_at is None:
+                job.first_downloaded_at = now
+            await tenant_session.flush()
             await write_tenant_audit(
                 tenant_session,
                 action=TenantAuditAction.EXPORT_DOWNLOADED,
@@ -1184,7 +1236,11 @@ async def execute_export_generate_task(
             scope = ExportScope(job.scope)
             token = _CURRENT_EXPORT_TENANT_ID.set(fresh_ctx.tenant_id)
             try:
-                async_max = get_export_async_max_rows()
+                async_max = (
+                    get_export_archive_max_rows()
+                    if scope is ExportScope.TENANT_ARCHIVE
+                    else get_export_async_max_rows()
+                )
             finally:
                 _CURRENT_EXPORT_TENANT_ID.reset(token)
             live_count = await source.count_eligible_rows(
@@ -1370,15 +1426,176 @@ async def execute_export_generate_task(
             raise
 
 
+# 不注册为 AI 工具：高危审批“租户全量归档导出”执行器，仅由 approvals.service 在审批通过后调用。
+async def create_archive_export(
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    tenant_code: str,
+    tenant_name: str,
+    plan_permissions: frozenset[str],
+    initiator_account_id: UUID,
+    initiator_employee_id: UUID,
+    source_key: str,
+    approval_id: UUID,
+    now: datetime,
+) -> dict[str, object]:
+    """按发起人 fresh=True 授权建立 tenant_archive 异步全量导出（按 approval_id 幂等，一次性下载 max_downloads=1）。"""
+    existing = (
+        await tenant_session.execute(select(ExportJob).where(ExportJob.approval_id == approval_id))
+    ).scalar_one_or_none()
+    if existing is not None:
+        return {"export_id": str(existing.id), "status": existing.status, "idempotent": True}
+
+    source = get_export_data_source(source_key)
+
+    initiator_emp = (
+        await tenant_session.execute(
+            select(Employee).where(
+                Employee.id == initiator_employee_id,
+                Employee.employee_type == EmployeeType.MEMBER,
+            )
+        )
+    ).scalar_one_or_none()
+    if initiator_emp is None:
+        raise AppError(ErrorCode.NOT_FOUND, "全量导出发起人已非本租户成员，无法执行导出")
+
+    initiator_mem = (
+        await platform_session.execute(
+            select(TenantMembership.status)
+            .join(PlatformAccount, PlatformAccount.id == TenantMembership.account_id)
+            .where(
+                TenantMembership.tenant_id == tenant_id,
+                TenantMembership.account_id == initiator_account_id,
+                TenantMembership.status == TenantMembershipStatus.ACTIVE,
+                PlatformAccount.status == PlatformAccountStatus.ACTIVE,
+            )
+        )
+    ).scalar_one_or_none()
+    if initiator_mem is None:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "全量导出发起人成员关系或账号当前不可用")
+
+    fresh_grants = await load_tenant_grants(
+        tenant_session,
+        tenant_id=tenant_id,
+        employee_id=initiator_employee_id,
+        plan_permissions=plan_permissions,
+        fresh=True,
+        now=now,
+        platform_session=platform_session,
+    )
+    fresh_ctx = TenantContext(
+        tenant_id=tenant_id,
+        tenant_code=tenant_code,
+        tenant_name=tenant_name,
+        account_id=initiator_account_id,
+        employee_id=initiator_employee_id,
+        session_id=None,
+        session_version=0,
+        plan_permissions=plan_permissions,
+        request_id=None,
+        grants=fresh_grants,
+    )
+
+    if not await source.has_any_export_domain(fresh_ctx, tenant_session):
+        raise AppError(ErrorCode.PERMISSION_DENIED, _NO_EXPORT_DOMAIN_MESSAGE)
+
+    parsed_query = source.parse_query({})
+    normalized = source.normalize_query(parsed_query)
+    normalized_json = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+    token = _CURRENT_EXPORT_TENANT_ID.set(tenant_id)
+    try:
+        archive_max = get_export_archive_max_rows(tenant_id)
+    finally:
+        _CURRENT_EXPORT_TENANT_ID.reset(token)
+
+    eligible_count = await source.count_eligible_rows(
+        fresh_ctx,
+        tenant_session,
+        platform_session,
+        parsed_query,
+        scope=ExportScope.TENANT_ARCHIVE,
+    )
+    if eligible_count > archive_max:
+        raise AppError(
+            ErrorCode.EXPORT_ROW_LIMIT_EXCEEDED,
+            f"全量归档导出记录共 {eligible_count} 行，超过全量归档上限 {archive_max} 行",
+            detail={"row_count": eligible_count, "limit": archive_max},
+        )
+
+    export_id = uuid4()
+    business_op_id = uuid4()
+    job = ExportJob(
+        id=export_id,
+        source_key=source.source_key,
+        scope=ExportScope.TENANT_ARCHIVE.value,
+        normalized_query=normalized,
+        initiator_account_id=initiator_account_id,
+        initiator_employee_id=initiator_employee_id,
+        status=ExportJobStatus.QUEUED.value,
+        row_count=eligible_count,
+        business_op_id=business_op_id,
+        approval_id=approval_id,
+        max_downloads=1,
+        download_count=0,
+        created_at=now,
+    )
+    tenant_session.add(job)
+    await tenant_session.flush()
+
+    await enqueue_tenant_task(
+        tenant_session,
+        task=EXPORT_GENERATE_TASK_NAME,
+        payload=ExportGeneratePayload(
+            payload_version=1,
+            tenant_id=tenant_id,
+            export_id=job.id,
+        ),
+        business_op_id=business_op_id,
+        meta=TaskCenterMeta(
+            kind=EXPORT_GENERATE_TASK_NAME,
+            title=f"全量归档导出{source.default_file_stem}",
+            initiator_account_id=initiator_account_id,
+            initiator_employee_id=initiator_employee_id,
+            subject_type="export_job",
+            subject_id=str(job.id),
+            progress_total=eligible_count,
+            stage_label="已批准并排队，等待生成全量归档文件",
+        ),
+    )
+    await write_tenant_audit(
+        tenant_session,
+        action=TenantAuditAction.EXPORT_CREATED,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=initiator_account_id,
+        actor_employee_id=initiator_employee_id,
+        outcome=TenantAuditOutcome.ALLOWED,
+        target_type="export_job",
+        target_id=job.id,
+        detail={
+            "source_key": source.source_key,
+            "scope": ExportScope.TENANT_ARCHIVE.value,
+            "normalized_query": normalized_json,
+            "row_count": eligible_count,
+            "mode": "async",
+        },
+    )
+    return {"export_id": str(job.id), "status": job.status, "row_count": eligible_count}
+
+
 __all__ = [
     "ExportColumnSpec",
     "ExportDataSource",
     "ExportObjectLiveState",
     "ExportRowRecord",
     "build_watermark_text",
+    "create_archive_export",
     "create_export",
     "download_export_file",
     "execute_export_generate_task",
+    "get_export_archive_max_rows",
     "get_export_async_max_rows",
     "get_export_data_source",
     "get_export_file_retention_days",

@@ -19,6 +19,12 @@ export interface RoleAssignmentResponse {
   role: ParentRoleSummary;
   /** 角色生效的部门域摘要 */
   department: RoleDepartmentSummary;
+  /** 到期时间（长期有效为 null） */
+  expires_at?: string | null;
+  /** 当前是否已到期 */
+  expired?: boolean;
+  /** 来源高危审批单编号（非审批授予为 null） */
+  approval_id?: string | null;
   /** 分配创建时间（UTC） */
   created_at: string;
 }

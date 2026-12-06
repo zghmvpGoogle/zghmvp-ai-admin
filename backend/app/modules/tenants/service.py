@@ -58,7 +58,9 @@ from app.core.errors import AppError, ErrorCode
 from app.core.security import generate_temporary_password, hash_password_async
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin
 from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, record_platform_audit
+from app.db.platform.auth_sessions import ServerSession, SessionStatus
 from app.db.platform.plans import Plan
+from app.db.platform.support_access import SupportAccessGrant
 from app.db.platform.tenants import (
     ProvisioningStepKey,
     ProvisioningStepStatus,
@@ -111,6 +113,7 @@ from app.tasks.dispatch import (
     PlatformTaskJobState,
     TaskCenterMeta,
     defer_platform_task,
+    delete_tenant_task_dispatches,
     get_platform_task_job_state,
     manual_retry_platform_task,
     mark_failed,
@@ -3083,6 +3086,99 @@ async def delete_membership(
     return True
 
 
+# 不注册为 AI 工具：高危审批“删除已就绪租户”执行器，涉及物理删库与全量平台清理，严禁开放给 AI。
+async def delete_tenant_execute(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    approval_id: UUID,
+    actor_type: AuditActorType,
+    actor_account_id: UUID | None,
+    now: datetime,
+    engine_pool: TenantEnginePool | None = None,
+    actor_description: str | None = None,
+) -> dict[str, object]:
+    """删除已开通且停用租户的高危执行器（核对前置条件、物理删库、清理平台关联、保留平台账号与审批历史）。"""
+    tenant = await _lock_tenant_for_update_or_none(platform_session, tenant_id)
+    if tenant is None:
+        raise AppError(ErrorCode.NOT_FOUND, "目标租户不存在或已被删除")
+
+    if tenant.lifecycle_status is not TenantLifecycleStatus.DISABLED or tenant.ready_at is None:
+        raise AppError(
+            ErrorCode.TENANT_STATE_CONFLICT,
+            "仅已完成开通且处于停用状态的租户允许执行删除",
+            detail={"lifecycle_status": tenant.lifecycle_status.value},
+        )
+
+    tenant_code = tenant.code
+    database_name = tenant.database_name
+    platform_url = _resolve_platform_url_from_session(platform_session)
+
+    # 1. 撤销并解绑全部引用该租户的会话（释放 tenants.id 外键约束）
+    sess_rows = list(
+        (
+            await platform_session.execute(
+                select(ServerSession).where(ServerSession.current_tenant_id == tenant_id).with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    revoked_session_count = 0
+    for sess in sess_rows:
+        if sess.status is SessionStatus.ACTIVE:
+            sess.status = SessionStatus.REVOKED
+            sess.revoked_at = now
+            sess.revoked_reason = "tenant_deleted"
+            revoked_session_count += 1
+        sess.current_tenant_id = None
+        sess.support_grant_id = None
+    await platform_session.flush()
+
+    # 2. 复用 S2 库身份核对物理删库原语
+    await drop_tenant_database(
+        platform_url,
+        tenant_id=tenant_id,
+        tenant_code=tenant_code,
+        database_name=database_name,
+        engine_pool=engine_pool,
+    )
+
+    # 3. 清理平台登记：成员关系、开通步骤、排障授权、任务派发登记、租户行（平台账号与审批历史保留）
+    mem_res = await platform_session.execute(delete(TenantMembership).where(TenantMembership.tenant_id == tenant_id))
+    deleted_membership_count = int(getattr(mem_res, "rowcount", 0) or 0)
+    await platform_session.execute(delete(TenantProvisioningStep).where(TenantProvisioningStep.tenant_id == tenant_id))
+    await platform_session.execute(delete(SupportAccessGrant).where(SupportAccessGrant.tenant_id == tenant_id))
+    await delete_tenant_task_dispatches(platform_session, tenant_id=tenant_id)
+    await platform_session.delete(tenant)
+    await platform_session.flush()
+
+    await record_platform_audit(
+        platform_session,
+        actor_type=actor_type,
+        actor_account_id=actor_account_id,
+        actor_description=actor_description,
+        action=AuditAction.TENANT_DELETED,
+        target_type="tenant",
+        target_id=tenant_id,
+        outcome=AuditOutcome.ALLOWED,
+        detail={
+            "tenant_id": str(tenant_id),
+            "tenant_code": tenant_code,
+            "database_name": database_name,
+            "approval_id": str(approval_id),
+            "revoked_session_count": revoked_session_count,
+            "deleted_membership_count": deleted_membership_count,
+        },
+    )
+    return {
+        "tenant_id": str(tenant_id),
+        "tenant_code": tenant_code,
+        "revoked_session_count": revoked_session_count,
+        "deleted_membership_count": deleted_membership_count,
+    }
+
+
 __all__ = [
     "MemberAccountView",
     "abandon_tenant_provisioning",
@@ -3091,6 +3187,7 @@ __all__ = [
     "create_tenant",
     "create_tenant_by_platform_admin",
     "delete_membership",
+    "delete_tenant_execute",
     "disable_tenant",
     "enable_tenant",
     "execute_tenant_provisioning",

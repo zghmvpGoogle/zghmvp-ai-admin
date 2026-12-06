@@ -29,6 +29,7 @@ class TenantUnavailableReason(StrEnum):
     NOT_MEMBER = "not_member"
     MEMBERSHIP_DISABLED = "membership_disabled"
     PROFILE_MISSING = "profile_missing"
+    SUPPORT_ACCESS_ENDED = "support_access_ended"
 
 
 @dataclass(frozen=True)

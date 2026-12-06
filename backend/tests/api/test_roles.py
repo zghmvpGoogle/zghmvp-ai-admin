@@ -12,7 +12,7 @@ from pydantic import SecretStr
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 
-import app.modules.roles.service as roles_service
+import app.modules.grants.service as grants_service
 from app.auth import (
     PolicyChangePublisher,
     TenantAuditAction,
@@ -45,7 +45,7 @@ from app.db.tenant.rbac import (
     TenantDenyRuleType,
 )
 from app.main import create_app
-from app.modules.roles.schemas import CreateDenyRuleInput
+from app.modules.grants.schemas import CreateDenyRuleRequest
 from app.tenancy import TenantEnginePool, dispose_all_tenant_engines, open_tenant_session
 from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
 from tests.fixtures.permission_matrix_sample import (
@@ -292,7 +292,7 @@ def test_golden_assignment_revoke_same_and_cross_process_and_deny_rule_lifecycle
                                             tenant_a.tenant_id, platform_session=p_s, engine_pool=pool
                                         ) as t_s,
                                     ):
-                                        await roles_service.delete_deny_rule(
+                                        await grants_service.delete_deny_rule(
                                             admin_ctx,
                                             t_s,
                                             p_s,
@@ -301,13 +301,13 @@ def test_golden_assignment_revoke_same_and_cross_process_and_deny_rule_lifecycle
                                         )
                             elif mode == "recreate_all":
                                 for deny_in in (
-                                    CreateDenyRuleInput(
+                                    CreateDenyRuleRequest(
                                         employee_id=lh_emp_id,
                                         department_id=tenant_a.departments["sales_1"],
                                         rule_type=TenantDenyRuleType.PERMISSION,
                                         permission_code=USER_EMPLOYEE_EXPORT,
                                     ),
-                                    CreateDenyRuleInput(
+                                    CreateDenyRuleRequest(
                                         employee_id=lh_emp_id,
                                         department_id=tenant_a.departments["sales_1"],
                                         rule_type=TenantDenyRuleType.FIELD,
@@ -321,7 +321,7 @@ def test_golden_assignment_revoke_same_and_cross_process_and_deny_rule_lifecycle
                                             tenant_a.tenant_id, platform_session=p_s, engine_pool=pool
                                         ) as t_s,
                                     ):
-                                        await roles_service.create_deny_rule(
+                                        await grants_service.create_deny_rule(
                                             admin_ctx,
                                             t_s,
                                             p_s,
@@ -601,6 +601,8 @@ def test_roles_crud_catalogs_scope_and_field_updates_validations_guards_and_audi
                 assert r_del_in_use.json()["code"] == ErrorCode.OBJECT_IN_USE
                 assert r_del_in_use.json()["detail"]["references"] == {
                     "role_assignments": 0,
+                    "group_role_assignments": 0,
+                    "permission_templates": 0,
                     "child_roles": 1,
                 }
 

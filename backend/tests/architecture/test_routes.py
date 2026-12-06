@@ -37,6 +37,12 @@ PUBLIC_OR_LIMITED_OPERATIONS = frozenset(
         "openEventStream",
         "listMyTasks",
         "getMyTask",
+        "listMyDelegations",
+        "listDelegatablePermissions",
+        "createMyDelegation",
+        "revokeMyDelegation",
+        "listMySupportAccessGrants",
+        "enterSupportSession",
     }
 )
 

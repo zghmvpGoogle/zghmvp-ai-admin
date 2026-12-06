@@ -12,9 +12,10 @@ from app.db.platform.base import PlatformBase
 
 
 class PlatformAccountStatus(StrEnum):
-    """平台账号状态：本切片仅含正常值，封禁随后续切片加入。"""
+    """平台账号状态：正常与封禁（封禁须走高危双人审批）。"""
 
     ACTIVE = "active"
+    BANNED = "banned"
 
 
 class PlatformAdminStatus(StrEnum):
@@ -38,6 +39,10 @@ class PlatformAccount(PlatformBase):
         CheckConstraint("btrim(username) <> ''", name="username_not_blank"),
         CheckConstraint("btrim(display_name) <> ''", name="display_name_not_blank"),
         CheckConstraint("btrim(email) <> ''", name="email_not_blank"),
+        CheckConstraint(
+            "(status::text = 'banned' AND banned_at IS NOT NULL) OR (status::text <> 'banned' AND banned_at IS NULL)",
+            name="banned_requires_banned_at",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -68,6 +73,12 @@ class PlatformAccount(PlatformBase):
         server_default=text("'active'"),
     )
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    banned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    banned_approval_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("high_risk_approvals.id", ondelete="RESTRICT", use_alter=True),
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

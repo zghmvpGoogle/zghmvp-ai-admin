@@ -46,11 +46,20 @@ class ServerSession(PlatformBase):
             "account_id",
             postgresql_where=text("status = 'active'"),
         ),
+        Index(
+            "ix_server_sessions_support_grant_active",
+            "support_grant_id",
+            postgresql_where=text("support_grant_id IS NOT NULL"),
+        ),
         CheckConstraint("session_version >= 1", name="session_version_positive"),
         CheckConstraint(
             "(session_type = 'tenant' AND current_tenant_id IS NOT NULL) "
             "OR (session_type <> 'tenant' AND current_tenant_id IS NULL)",
             name="current_tenant_matches_session_type",
+        ),
+        CheckConstraint(
+            "support_grant_id IS NULL OR session_type = 'tenant'",
+            name="support_grant_requires_tenant_session",
         ),
     )
 
@@ -76,6 +85,11 @@ class ServerSession(PlatformBase):
     current_tenant_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    support_grant_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("support_access_grants.id", ondelete="SET NULL"),
         nullable=True,
     )
     session_version: Mapped[int] = mapped_column(

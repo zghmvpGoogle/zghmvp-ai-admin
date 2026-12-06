@@ -15,4 +15,6 @@ export interface CreateRoleAssignmentRequest {
   role_id: string;
   /** 角色生效的部门域编号（调用方须在该部门域具备分配角色权限） */
   department_id: string;
+  /** 可选到期时间（UTC，留空表示长期有效） */
+  expires_at?: string | null;
 }

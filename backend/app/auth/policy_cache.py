@@ -1,6 +1,7 @@
-"""租户有效授权进程内 LRU 缓存与配置读取器（线程安全、纪元防串写、断线自动旁路）。
+"""租户有效授权进程内 LRU 缓存与配置读取器（线程安全、纪元防串写、valid_until 边界自动重算、断线旁路）。
 
-缓存值固定为仅按活跃权限目录封顶、未经功能套餐封顶的逐域 EffectiveGrants；每次请求在缓存外部实时套用当前套餐上限。
+缓存值固定为仅按活跃权限目录封顶、未经功能套餐封顶的逐域 EffectiveGrants（含委托分层与委托人账号映射）；
+每次请求在缓存外部实时核验委托人可用性并套用当前套餐上限。
 
 不注册为 AI 工具：本模块为后端鉴权底座内部缓存组件，严禁开放给 AI 智能体调用。
 """
@@ -10,6 +11,8 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from types import MappingProxyType
 from uuid import UUID
 
 from app.auth.permission_engine import EffectiveGrants
@@ -24,6 +27,14 @@ from app.core.config_registry import (
 from app.core.config_store import get_config_value
 
 type _CacheKey = tuple[UUID, UUID, int]
+
+
+@dataclass(frozen=True, slots=True)
+class CachedGrantsEntry:
+    """缓存中的单主体有效授权条目（包含委托人账号映射与 valid_until 时间边界）。"""
+
+    raw: EffectiveGrants
+    delegator_account_ids: Mapping[UUID, UUID | None] = MappingProxyType({})
 
 
 def get_grants_cache_max_entries() -> int:
@@ -68,7 +79,7 @@ class GrantsCacheStats:
 
 
 class GrantsCache:
-    """按 (tenant_id, employee_id, policy_version) 组织的线程安全、纪元安全进程内 LRU 有效授权缓存。"""
+    """按 (tenant_id, employee_id, policy_version) 组织的线程安全、纪元安全、valid_until 感知 LRU 缓存。"""
 
     def __init__(
         self,
@@ -87,7 +98,7 @@ class GrantsCache:
 
         self._clock = clock
         self._lock = threading.Lock()
-        self._entries: OrderedDict[_CacheKey, EffectiveGrants] = OrderedDict()
+        self._entries: OrderedDict[_CacheKey, CachedGrantsEntry] = OrderedDict()
         self._tenant_keys: dict[UUID, set[_CacheKey]] = {}
         self._known: dict[UUID, int] = {}
         self._verified_at: dict[UUID, float] = {}
@@ -152,9 +163,16 @@ class GrantsCache:
         with self._lock:
             return self._known.get(tenant_id)
 
-    def lookup(self, tenant_id: UUID, employee_id: UUID) -> tuple[int, EffectiveGrants | None, int]:
-        """原子查询缓存：未连接、校准中、校准失败租户、未知租户或超过校准周期上限时一律返回旁路元组。"""
+    def lookup_entry(
+        self,
+        tenant_id: UUID,
+        employee_id: UUID,
+        *,
+        now: datetime | None = None,
+    ) -> tuple[int, CachedGrantsEntry | None, int]:
+        """原子查询缓存条目：到期（now >= valid_until）即失效并触发重算。"""
         max_age = float(get_policy_calibration_interval_seconds())
+        effective_now = now if now is not None else datetime.now(UTC)
         with self._lock:
             verified_ts = self._verified_at.get(tenant_id)
             if (
@@ -171,14 +189,35 @@ class GrantsCache:
             ep = self._epoch
             kv = self._known[tenant_id]
             key: _CacheKey = (tenant_id, employee_id, kv)
-            grants = self._entries.get(key)
-            if grants is not None:
+            entry = self._entries.get(key)
+            if entry is not None:
+                valid_until = entry.raw.valid_until
+                if valid_until is not None and effective_now >= valid_until:
+                    self._entries.pop(key, None)
+                    t_keys = self._tenant_keys.get(tenant_id)
+                    if t_keys is not None:
+                        t_keys.discard(key)
+                        if not t_keys:
+                            self._tenant_keys.pop(tenant_id, None)
+                    self._misses += 1
+                    return (kv, None, ep)
                 self._entries.move_to_end(key)
                 self._hits += 1
-                return (kv, grants, ep)
+                return (kv, entry, ep)
 
             self._misses += 1
             return (kv, None, ep)
+
+    def lookup(
+        self,
+        tenant_id: UUID,
+        employee_id: UUID,
+        *,
+        now: datetime | None = None,
+    ) -> tuple[int, EffectiveGrants | None, int]:
+        """兼容 S3A 签名的原子查询入口，返回 (known_version, raw | None, epoch)。"""
+        kv, entry, ep = self.lookup_entry(tenant_id, employee_id, now=now)
+        return (kv, entry.raw if entry is not None else None, ep)
 
     def store(
         self,
@@ -188,10 +227,16 @@ class GrantsCache:
         raw: EffectiveGrants,
         *,
         epoch: int,
+        delegator_account_ids: Mapping[UUID, UUID | None] = MappingProxyType({}),
+        now: datetime | None = None,
     ) -> bool:
-        """在纪元、连接态、非校准态、新鲜度与已知策略版本全部严格匹配时回填缓存，并按 LRU 淘汰超限旧条目。"""
+        """在纪元、连接态、非校准态、新鲜度、valid_until 与已知策略版本全部匹配时回填缓存，超限按 LRU 淘汰。"""
         max_cap = self.max_entries
         max_age = float(get_policy_calibration_interval_seconds())
+        effective_now = now if now is not None else datetime.now(UTC)
+        if raw.valid_until is not None and effective_now >= raw.valid_until:
+            return False
+
         with self._lock:
             verified_ts = self._verified_at.get(tenant_id)
             if (
@@ -205,12 +250,16 @@ class GrantsCache:
             ):
                 return False
 
+            entry = CachedGrantsEntry(
+                raw=raw,
+                delegator_account_ids=MappingProxyType(dict(delegator_account_ids)),
+            )
             key: _CacheKey = (tenant_id, employee_id, policy_version)
             if key in self._entries:
-                self._entries[key] = raw
+                self._entries[key] = entry
                 self._entries.move_to_end(key)
             else:
-                self._entries[key] = raw
+                self._entries[key] = entry
                 self._tenant_keys.setdefault(tenant_id, set()).add(key)
             self._stores += 1
 
@@ -345,6 +394,7 @@ class GrantsCache:
 
 
 __all__ = [
+    "CachedGrantsEntry",
     "GrantsCache",
     "GrantsCacheStats",
     "get_grants_cache_max_entries",

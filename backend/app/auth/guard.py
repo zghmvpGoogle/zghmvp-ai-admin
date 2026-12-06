@@ -13,15 +13,18 @@ from uuid import UUID
 from fastapi import Depends, Request
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.auth.authorization import TenantContext, load_tenant_grants
+from app.auth.authorization import SupportGrantSpec, TenantContext, TenantGrants, load_tenant_grants
+from app.auth.field_policy import FieldPolicyLevel
+from app.auth.permission_engine import build_support_subject_grants, is_support_readable_permission
 from app.auth.permissions import (
     authorize_platform_permission,
     is_available_platform_admin,
     resolve_platform_subject,
 )
+from app.auth.policy_loader import load_raw_grants
 from app.auth.policy_runtime import PolicyRuntime, get_policy_runtime
 from app.auth.policy_version import lock_policy_version
 from app.auth.routes import PASSWORD_CHANGE_ALLOWED_OPERATIONS, RouteCategory, parse_route_policy
@@ -31,6 +34,7 @@ from app.auth.tenant_admins import (
     lock_tenant_membership_guard,
     query_available_tenant_admins_under_locks,
 )
+from app.auth.tenant_audit import TenantAuditProxy, set_current_tenant_audit_proxy
 from app.core.config_store import ensure_tenant_config_loaded
 from app.core.errors import AppError, ErrorCode
 from app.core.request_id import get_request_id
@@ -49,6 +53,7 @@ from app.db.platform.accounts import (
 )
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
 from app.db.platform.plans import Plan
+from app.db.platform.support_access import SupportAccessGrant
 from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
 from app.db.tenant.employees import Employee, EmployeeType
 from app.tenancy import (
@@ -80,6 +85,17 @@ class AuthenticatedSession:
     password_change_required: bool
     tenant_id: UUID | None = None
     access_token_expires_at: datetime | None = None
+    support_grant_id: UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SupportRequestAuditMeta:
+    """排障会话租户请求收尾审计元数据（由路由守卫写入 request.state，供收尾钩子写 support_access.request）。"""
+
+    tenant_id: UUID
+    platform_admin_account_id: UUID
+    support_grant_id: UUID
+    operation_id: str
 
 
 def _extract_bearer_token(request: Request) -> str:
@@ -249,6 +265,8 @@ async def enter_tenant_write_guard(
     count_admins: bool = False,
 ) -> TenantWriteGuardResult:
     """统一租户写入口守卫：强制 P -> T 连接池与锁序，并在锁内复核实时会话、成员、租户、员工与授权。"""
+    if ctx.is_support_session:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "排障会话仅允许只读操作，禁止执行写入")
     if tenant_session.in_transaction():
         raise RuntimeError("租户写守卫必须在租户库事务起点调用：禁止先持有租户库锁再取平台库锁")
 
@@ -326,6 +344,8 @@ async def enter_tenant_write_guard(
                 or server_session.current_tenant_id != ctx.tenant_id
             ):
                 raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先选择租户")
+            if server_session.support_grant_id is not None:
+                raise AppError(ErrorCode.PERMISSION_DENIED, "排障会话仅允许只读操作，禁止执行写入")
         else:
             cli_actor_row = (
                 await platform_session.execute(
@@ -406,11 +426,17 @@ async def enter_tenant_write_guard(
             plan_permissions=live_plan_permissions,
             cache=None,
             fresh=True,
+            now=now,
+            platform_session=platform_session,
         )
         if not fresh_grants.has_permission_anywhere(required_permission):
             raise AppError(ErrorCode.PERMISSION_DENIED, "无权执行此操作")
 
         fresh_ctx = replace(ctx, plan_permissions=live_plan_permissions, grants=fresh_grants)
+        if fresh_grants.raw.delegation_layers:
+            fresh_ctx.delegation_tracker.record(
+                fresh_grants.raw.delegations_used_for_permission_anywhere(required_permission)
+            )
         available_admins = (
             await query_available_tenant_admins_under_locks(
                 platform_session,
@@ -520,15 +546,18 @@ async def enforce_route_policy(
         now=now,
     )
 
-    # 第 2–9 步：在同一平台库会话内完成会话/账号/管理员核对，以及租户类路由的第 5–9 步核对
+    # 第 2–9 步：在同一平台库会话内完成会话/账号/管理员/排障授权核对，以及租户类路由的第 5–9 步核对
     factory = _get_platform_session_factory(request)
     tenant_context: TenantContext | None = None
+    request.state.support_audit_meta = None
+    request.state.route_operation_id = route.operation_id or ""
     async with factory() as db_session:
         row = (
             await db_session.execute(
-                select(ServerSession, PlatformAccount, PlatformAdmin)
+                select(ServerSession, PlatformAccount, PlatformAdmin, SupportAccessGrant)
                 .outerjoin(PlatformAccount, PlatformAccount.id == ServerSession.account_id)
                 .outerjoin(PlatformAdmin, PlatformAdmin.account_id == ServerSession.account_id)
+                .outerjoin(SupportAccessGrant, SupportAccessGrant.id == ServerSession.support_grant_id)
                 .where(ServerSession.id == claims.session_id)
             )
         ).one_or_none()
@@ -536,7 +565,7 @@ async def enforce_route_policy(
         if row is None:
             raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
 
-        server_session, account, platform_admin = row
+        server_session, account, platform_admin, support_grant = row
         if server_session.account_id != claims.account_id:
             raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
 
@@ -550,7 +579,7 @@ async def enforce_route_policy(
         if server_session.session_version != claims.session_version:
             raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，请刷新会话")
 
-        # 第 3 步：核对账号存在且状态正常
+        # 第 3 步：核对账号存在且状态正常（封禁账号同样返回 AUTH_SESSION_REVOKED）
         if account is None or account.status is not PlatformAccountStatus.ACTIVE:
             raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
 
@@ -570,73 +599,241 @@ async def enforce_route_policy(
             subject = resolve_platform_subject(account.id, is_active_platform_admin=True)
             authorize_platform_permission(subject, policy.permission)
 
-        # 第 5–9 步：租户类接口核对会话类型、成员关系、S2 租户判定、套餐权限码与租户库员工资料
+        # 第 5–9 步：租户类接口核对（支持正常成员会话与平台排障会话两条清晰路径）
         if policy.category is RouteCategory.TENANT:
             if server_session.session_type is not SessionType.TENANT or server_session.current_tenant_id is None:
                 raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先选择租户")
             if policy.permission is None:
                 raise RuntimeError("tenant 类路由缺少有效权限码")
 
-            tenant, _plan, _membership, plan_permissions = await verify_tenant_workspace_access(
-                db_session,
-                account_id=account.id,
-                tenant_id=server_session.current_tenant_id,
-                now=now,
-            )
-
-            # 第 8 步：核对接口声明的权限码在租户当前套餐内
-            if policy.permission not in plan_permissions:
-                raise AppError(
-                    ErrorCode.PLAN_LIMIT_EXCEEDED,
-                    "当前租户功能套餐未包含此功能权限",
-                    detail={"permission": policy.permission},
-                )
-
-            # 第 9–10 步：打开当前租户库只读一致性快照会话核对员工资料存在，并经统一判定入口核对路由权限码
-            async with (
-                open_tenant_session(tenant.id, platform_session=db_session, now=now) as tenant_session,
-                tenant_session.begin(),
-            ):
-                await tenant_session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-                employee = (
-                    await tenant_session.execute(
-                        select(Employee).where(
-                            Employee.account_id == account.id,
-                            Employee.employee_type == EmployeeType.MEMBER.value,
-                        )
-                    )
-                ).scalar_one_or_none()
-                if employee is None:
+            if server_session.support_grant_id is not None:
+                # 排障会话核对边界：授权存在/未撤销/未到期 + 被授权人仍为可用平台管理员 + 授权人成员与账号仍正常
+                if (
+                    support_grant is None
+                    or support_grant.tenant_id != server_session.current_tenant_id
+                    or support_grant.platform_admin_account_id != account.id
+                    or support_grant.revoked_at is not None
+                    or now >= support_grant.expires_at
+                    or not is_available_platform_admin(account, platform_admin)
+                ):
                     raise AppError(
                         ErrorCode.TENANT_UNAVAILABLE,
-                        "当前账号在该租户中缺少员工资料",
-                        detail={"reason": TenantUnavailableReason.PROFILE_MISSING.value},
+                        "排障授权已到期或已失效，请重新选择工作区",
+                        detail={"reason": TenantUnavailableReason.SUPPORT_ACCESS_ENDED.value},
                     )
-                policy_runtime = _get_policy_runtime(request)
-                grants = await load_tenant_grants(
-                    tenant_session,
-                    tenant_id=tenant.id,
-                    employee_id=employee.id,
-                    plan_permissions=plan_permissions,
-                    cache=policy_runtime.cache,
+
+                support_row = (
+                    await db_session.execute(
+                        select(Tenant, Plan, PlatformAccount, TenantMembership)
+                        .outerjoin(Plan, Plan.id == Tenant.plan_id)
+                        .outerjoin(PlatformAccount, PlatformAccount.id == support_grant.grantor_account_id)
+                        .outerjoin(
+                            TenantMembership,
+                            (TenantMembership.tenant_id == Tenant.id)
+                            & (TenantMembership.account_id == support_grant.grantor_account_id),
+                        )
+                        .where(Tenant.id == server_session.current_tenant_id)
+                    )
+                ).one_or_none()
+                if support_row is None:
+                    raise AppError(
+                        ErrorCode.TENANT_UNAVAILABLE,
+                        "租户不存在或不可用",
+                        detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
+                    )
+                tenant, plan, grantor_account, grantor_membership = support_row
+                decision = evaluate_tenant_access(
+                    exists=True,
+                    lifecycle_status=tenant.lifecycle_status,
+                    schema_revision=tenant.schema_revision,
+                    expected_schema_head=get_tenant_schema_head(),
+                    expires_at=tenant.expires_at,
+                    now=now,
                 )
-                await ensure_tenant_config_loaded(tenant.id, tenant_session=tenant_session)
+                if not decision.allowed:
+                    raise decision_to_app_error(decision)
+                if (
+                    grantor_account is None
+                    or grantor_account.status is not PlatformAccountStatus.ACTIVE
+                    or grantor_membership is None
+                    or grantor_membership.status is not TenantMembershipStatus.ACTIVE
+                ):
+                    raise AppError(
+                        ErrorCode.TENANT_UNAVAILABLE,
+                        "排障授权人状态已失效，排障访问已结束",
+                        detail={"reason": TenantUnavailableReason.SUPPORT_ACCESS_ENDED.value},
+                    )
+                if plan is None:
+                    raise RuntimeError(f"租户 {tenant.id} 绑定的功能套餐不存在")
+                plan_permissions = frozenset(plan.permission_codes)
 
-            if not grants.has_permission_anywhere(policy.permission):
-                raise AppError(ErrorCode.PERMISSION_DENIED, "无权执行此操作")
+                # 记录排障请求审计上下文：此后无论放行还是权限不足被拒均写一条 support_access.request
+                request.state.support_audit_meta = SupportRequestAuditMeta(
+                    tenant_id=tenant.id,
+                    platform_admin_account_id=account.id,
+                    support_grant_id=support_grant.id,
+                    operation_id=operation_id,
+                )
+                set_current_tenant_audit_proxy(
+                    TenantAuditProxy(
+                        support_grant_id=support_grant.id,
+                        support_platform_account_id=account.id,
+                    )
+                )
 
-            tenant_context = TenantContext(
-                tenant_id=tenant.id,
-                tenant_code=tenant.code,
-                tenant_name=tenant.name,
-                account_id=account.id,
-                employee_id=employee.id,
-                session_id=server_session.id,
-                session_version=server_session.session_version,
-                plan_permissions=plan_permissions,
-                request_id=get_request_id(),
-                grants=grants,
-            )
+                if not is_support_readable_permission(policy.permission):
+                    raise AppError(ErrorCode.PERMISSION_DENIED, "排障会话仅允许调用只读业务接口")
+
+                if policy.permission not in plan_permissions:
+                    raise AppError(
+                        ErrorCode.PLAN_LIMIT_EXCEEDED,
+                        "当前租户功能套餐未包含此功能权限",
+                        detail={"permission": policy.permission},
+                    )
+
+                max_field = FieldPolicyLevel(support_grant.max_field_level)
+                async with (
+                    open_tenant_session(tenant.id, platform_session=db_session, now=now) as tenant_session,
+                    tenant_session.begin(),
+                ):
+                    await tenant_session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+                    grantor_employee = (
+                        await tenant_session.execute(
+                            select(Employee).where(
+                                Employee.id == support_grant.grantor_employee_id,
+                                Employee.account_id == support_grant.grantor_account_id,
+                                Employee.employee_type == EmployeeType.MEMBER.value,
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if grantor_employee is None:
+                        raise AppError(
+                            ErrorCode.TENANT_UNAVAILABLE,
+                            "排障授权人缺少有效员工资料，排障访问已结束",
+                            detail={"reason": TenantUnavailableReason.SUPPORT_ACCESS_ENDED.value},
+                        )
+                    loaded = await load_raw_grants(
+                        tenant_session,
+                        employee_id=grantor_employee.id,
+                        now=now,
+                        include_delegations=False,
+                    )
+                    support_raw = build_support_subject_grants(
+                        loaded.raw,
+                        support_grant_id=support_grant.id,
+                        departments=loaded.departments,
+                        allowed_permission_codes=support_grant.permission_codes,
+                        scope_department_ids=support_grant.department_ids,
+                        max_field_level=max_field,
+                        expires_at=support_grant.expires_at,
+                        plan_permissions=plan_permissions,
+                    )
+                    await ensure_tenant_config_loaded(tenant.id, tenant_session=tenant_session)
+
+                grants = TenantGrants(
+                    raw=support_raw,
+                    plan_permissions=plan_permissions,
+                    policy_version=loaded.policy_version,
+                )
+                if not grants.has_permission_anywhere(policy.permission):
+                    raise AppError(ErrorCode.PERMISSION_DENIED, "排障授权未包含此权限或授权人权限已变化")
+
+                # 更新排障授权最近使用时间
+                await db_session.execute(
+                    update(SupportAccessGrant).where(SupportAccessGrant.id == support_grant.id).values(last_used_at=now)
+                )
+                await db_session.commit()
+
+                support_spec = SupportGrantSpec(
+                    grant_id=support_grant.id,
+                    grantor_employee_id=grantor_employee.id,
+                    platform_admin_account_id=account.id,
+                    permission_codes=frozenset(support_grant.permission_codes),
+                    department_ids=frozenset(support_grant.department_ids),
+                    max_field_level=max_field,
+                    expires_at=support_grant.expires_at,
+                )
+                tenant_context = TenantContext(
+                    tenant_id=tenant.id,
+                    tenant_code=tenant.code,
+                    tenant_name=tenant.name,
+                    account_id=account.id,
+                    employee_id=grantor_employee.id,
+                    session_id=server_session.id,
+                    session_version=server_session.session_version,
+                    plan_permissions=plan_permissions,
+                    request_id=get_request_id(),
+                    grants=grants,
+                    support_grant_id=support_grant.id,
+                    support_spec=support_spec,
+                )
+            else:
+                tenant, _plan, _membership, plan_permissions = await verify_tenant_workspace_access(
+                    db_session,
+                    account_id=account.id,
+                    tenant_id=server_session.current_tenant_id,
+                    now=now,
+                )
+
+                # 第 8 步：核对接口声明的权限码在租户当前套餐内
+                if policy.permission not in plan_permissions:
+                    raise AppError(
+                        ErrorCode.PLAN_LIMIT_EXCEEDED,
+                        "当前租户功能套餐未包含此功能权限",
+                        detail={"permission": policy.permission},
+                    )
+
+                # 第 9–10 步：打开当前租户库只读一致性快照会话核对员工资料存在，并经统一判定入口核对路由权限码
+                async with (
+                    open_tenant_session(tenant.id, platform_session=db_session, now=now) as tenant_session,
+                    tenant_session.begin(),
+                ):
+                    await tenant_session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+                    employee = (
+                        await tenant_session.execute(
+                            select(Employee).where(
+                                Employee.account_id == account.id,
+                                Employee.employee_type == EmployeeType.MEMBER.value,
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if employee is None:
+                        raise AppError(
+                            ErrorCode.TENANT_UNAVAILABLE,
+                            "当前账号在该租户中缺少员工资料",
+                            detail={"reason": TenantUnavailableReason.PROFILE_MISSING.value},
+                        )
+                    policy_runtime = _get_policy_runtime(request)
+                    grants = await load_tenant_grants(
+                        tenant_session,
+                        tenant_id=tenant.id,
+                        employee_id=employee.id,
+                        plan_permissions=plan_permissions,
+                        cache=policy_runtime.cache,
+                        now=now,
+                        platform_session=db_session,
+                    )
+                    await ensure_tenant_config_loaded(tenant.id, tenant_session=tenant_session)
+
+                if not grants.has_permission_anywhere(policy.permission):
+                    raise AppError(ErrorCode.PERMISSION_DENIED, "无权执行此操作")
+
+                tenant_context = TenantContext(
+                    tenant_id=tenant.id,
+                    tenant_code=tenant.code,
+                    tenant_name=tenant.name,
+                    account_id=account.id,
+                    employee_id=employee.id,
+                    session_id=server_session.id,
+                    session_version=server_session.session_version,
+                    plan_permissions=plan_permissions,
+                    request_id=get_request_id(),
+                    grants=grants,
+                )
+                if grants.raw.delegation_layers:
+                    tenant_context.delegation_tracker.record(
+                        grants.raw.delegations_used_for_permission_anywhere(policy.permission)
+                    )
 
     authenticated = AuthenticatedSession(
         session_id=server_session.id,
@@ -649,6 +846,7 @@ async def enforce_route_policy(
         password_change_required=account.password_change_required,
         tenant_id=server_session.current_tenant_id,
         access_token_expires_at=claims.expires_at,
+        support_grant_id=server_session.support_grant_id,
     )
     request.state.auth_session = authenticated
     request.state.tenant_context = tenant_context

@@ -21,6 +21,21 @@
 - 启动 worker：`uv run python -m app.tasks.worker`（监听 `default` 队列，并发数取自配置声明 `tasks.worker_concurrency`，默认 4）。
 - 健康探针：`uv run python -m app.tasks.worker healthcheck`（核对平台库可连、Procrastinate 结构就位且最近 30 秒内有活跃 worker 心跳；健康返回退出码 0，否则向标准错误打印中文原因并以非 0 退出码退出）。
 
+## 服务器高危第二层复核命令（`platform approve-high-risk`）
+
+仅当平台高危审批单在创建时因仅有 1 名可用平台管理员而被锁定为 `platform_cli_single` 模式时，须在受控服务器上由第二复核人执行：
+
+```sh
+cd backend
+uv run python -m app.cli platform approve-high-risk <approval_id> --operator "<执行人姓名>" --reason "<复核原因>"
+```
+
+安全边界（ADR 0012 / 0014）：
+
+- 所有参数均必填：`approval_id` 为合法 UUID，`--operator` 限 1–64 字，`--reason` 限 1–200 字；操作系统用户按进程真实 UID（`pwd.getpwuid(os.getuid())`）读取，不信任 `USER`/`LOGNAME`。
+- 仅接受 `mode = platform_cli_single`、`status = pending` 且未过期的审批单；对网页双人模式单、已过期、已执行、已撤回或不存在的编号一律输出中文错误并以非 0 码退出且不改审批单状态。
+- 不提供 CLI 列表/拒绝命令；标准输出仅打印审批单编号、高危动作、目标快照摘要与执行状态（绝不输出任何密码、令牌、密钥或数据库连接串），完整记录 `high_risk_approval.approved_cli` 平台审计。
+
 供应链策略：
 
 - pnpm 默认只接受发布满 1 天的版本（`minimumReleaseAge`），锁文件没有任何例外条目；uv 用 `exclude-newer = "1 day"` 保持同样的口径。
@@ -48,7 +63,7 @@
 > - 默认基础套餐：`code="basic"`、`name="基础套餐"`，采用套餐默认配额（用户数 200、存储 10 GB、并发任务 5、AI 月度 Token 500 万、单用户 AI 每分钟 10 次），权限码为当前权限目录中的全部租户类权限码；
 > - 双开发租户：`alpha`（`开发租户 Alpha`，物理库 `tenant_alpha`）与 `beta`（`开发租户 Beta`，物理库 `tenant_beta`），均绑定 `basic` 套餐并指定 `admin` 为初始管理员，命令内通过真实 Procrastinate worker 同步执行 6 步开通任务直至全部 `ready`。分权角色部署时，`PLATFORM_DATABASE_URL` 对应角色须具备 `CREATEDB` 权限以便运行期与种子执行租户建库/删库；
 > - 跨部门权限黄金样表（对齐 ADR 0014 §2.1）：
->   - `alpha`：5 节点部门树（根部门 → `华东大区` → `销售一部` / `销售二部`，同级 `财务部`）；3 个自定义角色（`dept_manager` 本部门及下级 + 手机号明文、`staff` 本部门 + 手机号脱敏、`hidden_viewer` 本部门 + 手机号隐藏）；目标记录 `R1`（`golden_r1`，`销售一部`）、`R2`（`golden_r2`，`销售二部`）、`R3`（`golden_r3`，`财务部`）及 5 名测试主体 `zhang_ming`（张明，主部门 `销售一部` + 兼职 `销售二部`，`dept_manager@销售一部` + `staff@销售二部`）、`li_hua`（李华，`dept_manager@销售一部` + 经 `roles.service.create_deny_rule` 建立同域拒绝导出与拒绝手机号明文）、`zhao_lei`（赵磊，`staff@销售二部`）、`wang_fang`（王芳，`dept_manager@华东大区`）、`chen_jing`（陈静，`dept_manager@销售一部`）；
+>   - `alpha`：5 节点部门树（根部门 → `华东大区` → `销售一部` / `销售二部`，同级 `财务部`）；3 个自定义角色（`dept_manager` 本部门及下级 + 手机号明文、`staff` 本部门 + 手机号脱敏、`hidden_viewer` 本部门 + 手机号隐藏）；目标记录 `R1`（`golden_r1`，`销售一部`）、`R2`（`golden_r2`，`销售二部`）、`R3`（`golden_r3`，`财务部`）及 5 名测试主体 `zhang_ming`（张明，主部门 `销售一部` + 兼职 `销售二部`，`dept_manager@销售一部` + `staff@销售二部`）、`li_hua`（李华，`dept_manager@销售一部` + 经 `grants.service.create_deny_rule` 建立同域拒绝导出与拒绝手机号明文）、`zhao_lei`（赵磊，`staff@销售二部`）、`wang_fang`（王芳，`dept_manager@华东大区`）、`chen_jing`（陈静，`dept_manager@销售一部`）；
 >   - `beta`：部门 `运营部`、自定义角色 `hidden_viewer`、目标记录 `R4`（`golden_r4`，`运营部`）及复用同一平台账号的跨租户主体 `chen_jing`（陈静，`hidden_viewer@运营部`）；
 >   - S4 数据字典与系统参数覆盖样例（全部经服务层幂等写入，不写任何敏感配置值）：`alpha` 新增 2 个自定义字典类型（`customer_level`「客户等级」含 3 项、`contract_type`「合同类型」含 3 项）及 `session.idle_timeout_seconds = 14400` 调严覆盖；`beta` 开启 `watermark.enabled = true` 水印覆盖；
 >   - 所有新建黄金样表平台账号均由服务层随机生成一次性初始密码，仅在首次创建时于终端打印一次（首次登录必须修改密码）；重复执行 `setup` 自动跳过已存在的部门、角色、员工、角色分配、拒绝规则、自定义字典与参数覆盖，绝不覆盖已改密码。

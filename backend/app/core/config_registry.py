@@ -48,6 +48,27 @@ RETENTION_DATA_ACCESS_AUDIT_DAYS_KEY: Final[str] = "retention.data_access_audit_
 AUDIT_EXPORT_MAX_ROWS_KEY: Final[str] = "audit.export_max_rows"
 SSE_HEARTBEAT_SECONDS_KEY: Final[str] = "sse.heartbeat_seconds"
 SSE_MAX_CONNECTIONS_PER_ACCOUNT_KEY: Final[str] = "sse.max_connections_per_account"
+AUTH_TEMPORARY_GRANT_MAX_DAYS_KEY: Final[str] = "auth.temporary_grant_max_days"
+AUTH_DELEGATION_MAX_DAYS_KEY: Final[str] = "auth.delegation_max_days"
+APPROVAL_TTL_HOURS_KEY: Final[str] = "approval.ttl_hours"
+SUPPORT_ACCESS_MAX_HOURS_KEY: Final[str] = "support_access.max_hours"
+EXPORT_ARCHIVE_MAX_ROWS_KEY: Final[str] = "export.archive_max_rows"
+
+DEFAULT_AUTH_TEMPORARY_GRANT_MAX_DAYS: Final[int] = 90
+MIN_AUTH_TEMPORARY_GRANT_MAX_DAYS: Final[int] = 1
+MAX_AUTH_TEMPORARY_GRANT_MAX_DAYS: Final[int] = 365
+DEFAULT_AUTH_DELEGATION_MAX_DAYS: Final[int] = 30
+MIN_AUTH_DELEGATION_MAX_DAYS: Final[int] = 1
+MAX_AUTH_DELEGATION_MAX_DAYS: Final[int] = 90
+DEFAULT_APPROVAL_TTL_HOURS: Final[int] = 24
+MIN_APPROVAL_TTL_HOURS: Final[int] = 1
+MAX_APPROVAL_TTL_HOURS: Final[int] = 72
+DEFAULT_SUPPORT_ACCESS_MAX_HOURS: Final[int] = 24
+MIN_SUPPORT_ACCESS_MAX_HOURS: Final[int] = 1
+MAX_SUPPORT_ACCESS_MAX_HOURS: Final[int] = 72
+DEFAULT_EXPORT_ARCHIVE_MAX_ROWS: Final[int] = 1_000_000
+MIN_EXPORT_ARCHIVE_MAX_ROWS: Final[int] = 100_000
+MAX_EXPORT_ARCHIVE_MAX_ROWS: Final[int] = 2_000_000
 
 ALLOWED_UPLOAD_EXTENSIONS_UNIVERSE: Final[frozenset[str]] = frozenset(
     {"jpg", "jpeg", "png", "webp", "gif", "pdf", "xlsx", "xls", "csv", "docx", "pptx", "txt"}
@@ -174,6 +195,7 @@ class ConfigUnit(StrEnum):
     """前端展示单位枚举。"""
 
     SECONDS = "seconds"
+    HOURS = "hours"
     DAYS = "days"
     ROWS = "rows"
     TIMES = "times"
@@ -184,6 +206,7 @@ class ConfigUnit(StrEnum):
 
 UNIT_LABELS_ZH: Final[dict[ConfigUnit, str]] = {
     ConfigUnit.SECONDS: "秒",
+    ConfigUnit.HOURS: "小时",
     ConfigUnit.DAYS: "天",
     ConfigUnit.ROWS: "行",
     ConfigUnit.TIMES: "次",
@@ -984,6 +1007,76 @@ for _default_declaration in (
         minimum=MIN_AUDIT_EXPORT_MAX_ROWS,
         maximum=MAX_AUDIT_EXPORT_MAX_ROWS,
     ),
+    ConfigDeclaration(
+        name=AUTH_TEMPORARY_GRANT_MAX_DAYS_KEY,
+        title="临时授权最长天数",
+        description="角色分配、组授权与直接授权允许设置的最长有效天数（租户仅可调短）",
+        category=ConfigCategory.SECURITY,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_AUTH_TEMPORARY_GRANT_MAX_DAYS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.DAYS,
+        minimum=MIN_AUTH_TEMPORARY_GRANT_MAX_DAYS,
+        maximum=MAX_AUTH_TEMPORARY_GRANT_MAX_DAYS,
+    ),
+    ConfigDeclaration(
+        name=AUTH_DELEGATION_MAX_DAYS_KEY,
+        title="权限委托最长天数",
+        description="员工发起单次权限委托允许设置的最长有效天数（租户仅可调短）",
+        category=ConfigCategory.SECURITY,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_AUTH_DELEGATION_MAX_DAYS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.DAYS,
+        minimum=MIN_AUTH_DELEGATION_MAX_DAYS,
+        maximum=MAX_AUTH_DELEGATION_MAX_DAYS,
+    ),
+    ConfigDeclaration(
+        name=APPROVAL_TTL_HOURS_KEY,
+        title="高危审批有效期",
+        description="高危审批申请创建后自动过期的有效小时数（仅平台级配置）",
+        category=ConfigCategory.SECURITY,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_APPROVAL_TTL_HOURS,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.HOURS,
+        minimum=MIN_APPROVAL_TTL_HOURS,
+        maximum=MAX_APPROVAL_TTL_HOURS,
+    ),
+    ConfigDeclaration(
+        name=SUPPORT_ACCESS_MAX_HOURS_KEY,
+        title="排障授权最长时长",
+        description="租户向平台管理员发放单次排障只读授权的最长小时数（租户仅可调短）",
+        category=ConfigCategory.SECURITY,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_SUPPORT_ACCESS_MAX_HOURS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.HOURS,
+        minimum=MIN_SUPPORT_ACCESS_MAX_HOURS,
+        maximum=MAX_SUPPORT_ACCESS_MAX_HOURS,
+    ),
+    ConfigDeclaration(
+        name=EXPORT_ARCHIVE_MAX_ROWS_KEY,
+        title="全量归档导出行数上限",
+        description="经高危双人审批发起租户全量归档导出的单次最大行数上限（租户仅可调小）",
+        category=ConfigCategory.EXPORT,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_EXPORT_ARCHIVE_MAX_ROWS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.ROWS,
+        minimum=MIN_EXPORT_ARCHIVE_MAX_ROWS,
+        maximum=MAX_EXPORT_ARCHIVE_MAX_ROWS,
+    ),
 ):
     CONFIG_REGISTRY.register(_default_declaration)
 
@@ -1007,6 +1100,11 @@ for _cross_rule in (
         left_key=EXPORT_SYNC_MAX_ROWS_KEY,
         right_key=EXPORT_ASYNC_MAX_ROWS_KEY,
         message="同步导出行数上限不能大于异步导出硬上限",
+    ),
+    ConfigCrossRule(
+        left_key=EXPORT_ASYNC_MAX_ROWS_KEY,
+        right_key=EXPORT_ARCHIVE_MAX_ROWS_KEY,
+        message="异步导出行数上限不能大于全量归档导出上限",
     ),
     ConfigCrossRule(
         left_key=UPLOAD_MAX_INLINE_IMAGE_MB_KEY,

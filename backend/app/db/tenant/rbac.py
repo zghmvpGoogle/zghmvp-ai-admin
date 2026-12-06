@@ -195,14 +195,78 @@ class RoleFieldPolicy(TenantBase):
     level: Mapped[str] = mapped_column(String(16), nullable=False)
 
 
+class RoleDenyRule(TenantBase):
+    """角色级拒绝规则表：在该角色生效的部门域内拒绝指定权限码或压降敏感字段级别，随角色级联删除。"""
+
+    __tablename__ = "role_deny_rules"
+    __table_args__ = (
+        CheckConstraint("rule_type IN ('permission', 'field')", name="rule_type"),
+        CheckConstraint("denied_level IS NULL OR denied_level IN ('plain', 'mask')", name="denied_level"),
+        CheckConstraint(
+            "(rule_type = 'permission' AND permission_code IS NOT NULL AND btrim(permission_code) <> '' "
+            "AND field_key IS NULL AND denied_level IS NULL) "
+            "OR (rule_type = 'field' AND permission_code IS NULL AND field_key IS NOT NULL "
+            "AND btrim(field_key) <> '' AND denied_level IS NOT NULL AND denied_level IN ('plain', 'mask'))",
+            name="rule_type_columns_match",
+        ),
+        Index(
+            "uq_role_deny_rules_role_perm",
+            "role_id",
+            "permission_code",
+            unique=True,
+            postgresql_where=text("rule_type = 'permission'"),
+        ),
+        Index(
+            "uq_role_deny_rules_role_field",
+            "role_id",
+            "field_key",
+            unique=True,
+            postgresql_where=text("rule_type = 'field'"),
+        ),
+        Index("ix_role_deny_rules_role_id", "role_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    role_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("roles.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    rule_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    permission_code: Mapped[str | None] = mapped_column(
+        String(128),
+        ForeignKey("permission_catalog.code", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    field_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    denied_level: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
 class EmployeeRoleAssignment(TenantBase):
-    """成员-部门域-角色分配表：(employee_id, role_id, department_id) 唯一。"""
+    """成员-部门域-角色分配表：(employee_id, role_id, department_id) 唯一，支持可选有效期与审批单留痕。"""
 
     __tablename__ = "employee_role_assignments"
     __table_args__ = (
         UniqueConstraint("employee_id", "role_id", "department_id", name="uq_employee_role_assignments_emp_role_dept"),
+        CheckConstraint("expires_at IS NULL OR expires_at > created_at", name="expires_after_created"),
+        Index(
+            "uq_employee_role_assignments_approval_id",
+            "approval_id",
+            unique=True,
+            postgresql_where=text("approval_id IS NOT NULL"),
+        ),
         Index("ix_employee_role_assignments_role_id", "role_id"),
         Index("ix_employee_role_assignments_department_id", "department_id"),
+        Index(
+            "ix_employee_role_assignments_expires_at",
+            "expires_at",
+            postgresql_where=text("expires_at IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
@@ -221,6 +285,8 @@ class EmployeeRoleAssignment(TenantBase):
         ForeignKey("departments.id", ondelete="RESTRICT"),
         nullable=False,
     )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approval_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     created_by_employee_id: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("employees.id", ondelete="RESTRICT"),

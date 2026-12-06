@@ -8,7 +8,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from app.auth.field_policy import FieldPolicyLevel
-from app.db.tenant.rbac import TenantDataScopeType, TenantDenyRuleType
+from app.db.tenant.rbac import TenantDataScopeType
 
 DEFAULT_ROLE_PAGE_SIZE: Final[int] = 20
 ROLE_CODE_PATTERN: Final[str] = r"^[a-z][a-z0-9_]{1,31}$"
@@ -90,6 +90,15 @@ class RoleFieldPolicyItem(BaseModel):
     level: FieldPolicyLevel = Field(description="可见级别（plain / mask / hide）")
 
 
+class RoleFieldDenyItem(BaseModel):
+    """单条角色级敏感字段拒绝配置项（被拒级别仅限 plain 或 mask）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    field_key: str = Field(description="敏感字段键（来自字段目录）")
+    denied_level: FieldPolicyLevel = Field(description="被拒绝的敏感字段级别（仅限 plain 或 mask）")
+
+
 class RoleListItem(BaseModel):
     """角色分页列表单行响应模型。"""
 
@@ -101,6 +110,7 @@ class RoleListItem(BaseModel):
     data_scope_type: TenantDataScopeType = Field(description="数据范围类型")
     permission_count: int = Field(ge=0, description="角色自身直接绑定的权限码数量")
     assignment_count: int = Field(ge=0, description="当前已分配的成员-部门域记录数量")
+    deny_rule_count: int = Field(default=0, ge=0, description="角色级拒绝规则数量")
     has_deprecated_permissions: bool = Field(description="是否直接引用了已废弃（deprecated）的权限码")
     updated_at: datetime = Field(description="最后更新时间（UTC）")
 
@@ -121,6 +131,8 @@ class RoleDetail(RoleListItem):
     permission_codes: list[str] = Field(description="角色自身直接绑定的权限码列表（按字典序排列）")
     data_scope: RoleDataScopeConfig = Field(description="角色自身数据范围配置")
     field_policies: list[RoleFieldPolicyItem] = Field(description="角色敏感字段策略列表（按字段键升序排列）")
+    deny_permission_codes: list[str] = Field(default_factory=list, description="角色级拒绝权限码列表")
+    field_denies: list[RoleFieldDenyItem] = Field(default_factory=list, description="角色级敏感字段拒绝列表")
     version: int = Field(ge=1, description="乐观锁版本号")
 
 
@@ -181,6 +193,14 @@ class CreateRoleRequest(BaseModel):
         default_factory=list,
         description="角色敏感字段可见级别配置列表",
     )
+    deny_permission_codes: list[str] = Field(
+        default_factory=list,
+        description="角色级拒绝功能权限码列表（同一角色同一权限码不得既授予又拒绝）",
+    )
+    field_denies: list[RoleFieldDenyItem] = Field(
+        default_factory=list,
+        description="角色级敏感字段拒绝列表（仅限 plain 或 mask）",
+    )
 
     @field_validator("code")
     @classmethod
@@ -228,6 +248,14 @@ class UpdateRoleRequest(BaseModel):
         default_factory=list,
         description="角色敏感字段可见级别配置列表（全量覆盖）",
     )
+    deny_permission_codes: list[str] = Field(
+        default_factory=list,
+        description="角色级拒绝功能权限码列表（全量覆盖）",
+    )
+    field_denies: list[RoleFieldDenyItem] = Field(
+        default_factory=list,
+        description="角色级敏感字段拒绝列表（全量覆盖）",
+    )
     version: StrictInt = Field(
         ge=1,
         description="当前角色乐观锁版本号（不匹配时返回 OBJECT_VERSION_CONFLICT）",
@@ -249,10 +277,12 @@ class RoleReferences(BaseModel):
 
     role_assignments: int = Field(ge=0, description="当前绑定该角色的成员分配数量")
     child_roles: int = Field(ge=0, description="以该角色为上级角色的直接下级角色数量")
+    group_role_assignments: int = Field(default=0, ge=0, description="当前绑定该角色的用户组授权数量")
+    permission_templates: int = Field(default=0, ge=0, description="当前引用该角色的权限模板条目数量")
 
     @property
     def total(self) -> int:
-        return self.role_assignments + self.child_roles
+        return self.role_assignments + self.child_roles + self.group_role_assignments + self.permission_templates
 
 
 class CreateRoleAssignmentRequest(BaseModel):
@@ -263,6 +293,7 @@ class CreateRoleAssignmentRequest(BaseModel):
     employee_id: UUID = Field(description="目标员工编号（须在当前主体员工读取范围内）")
     role_id: UUID = Field(description="分配的角色编号")
     department_id: UUID = Field(description="角色生效的部门域编号（调用方须在该部门域具备分配角色权限）")
+    expires_at: datetime | None = Field(default=None, description="可选到期时间（UTC，留空表示长期有效）")
 
 
 class RoleAssignmentResponse(BaseModel):
@@ -272,54 +303,17 @@ class RoleAssignmentResponse(BaseModel):
     employee_id: UUID = Field(description="目标员工编号")
     role: ParentRoleSummary = Field(description="分配的角色摘要")
     department: RoleDepartmentSummary = Field(description="角色生效的部门域摘要")
+    expires_at: datetime | None = Field(default=None, description="到期时间（长期有效为 null）")
+    expired: bool = Field(default=False, description="当前是否已到期")
+    approval_id: UUID | None = Field(default=None, description="来源高危审批单编号（非审批授予为 null）")
     created_at: datetime = Field(description="分配创建时间（UTC）")
-
-
-class CreateDenyRuleInput(BaseModel):
-    """新建成员显式拒绝规则服务层入参（接口与页面随 S3B 交付，本切片仅供服务层/种子/夹具调用）。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    employee_id: UUID = Field(description="目标员工编号")
-    department_id: UUID | None = Field(
-        default=None,
-        description="拒绝生效的部门域编号（覆盖该部门及下级；为 null 时全租户不限域生效）",
-    )
-    rule_type: TenantDenyRuleType = Field(description="拒绝规则类型（permission / field）")
-    permission_code: str | None = Field(
-        default=None,
-        description="被拒绝的功能权限码（仅 rule_type=permission 时填写）",
-    )
-    field_key: str | None = Field(
-        default=None,
-        description="被降级的敏感字段键（仅 rule_type=field 时填写）",
-    )
-    denied_level: FieldPolicyLevel | None = Field(
-        default=None,
-        description="被拒绝的敏感字段级别（仅 rule_type=field 时填写，取 plain 或 mask）",
-    )
-
-
-class DenyRuleItem(BaseModel):
-    """成员显式拒绝规则服务层返回模型。"""
-
-    rule_id: UUID = Field(description="拒绝规则编号")
-    employee_id: UUID = Field(description="目标员工编号")
-    department_id: UUID | None = Field(description="拒绝生效的部门域编号（全租户不限域时为 null）")
-    rule_type: TenantDenyRuleType = Field(description="拒绝规则类型")
-    permission_code: str | None = Field(description="被拒绝的功能权限码")
-    field_key: str | None = Field(description="被降级的敏感字段键")
-    denied_level: FieldPolicyLevel | None = Field(description="被拒绝的敏感字段级别")
-    created_at: datetime = Field(description="创建时间（UTC）")
 
 
 __all__ = [
     "DEFAULT_ROLE_PAGE_SIZE",
     "ROLE_CODE_PATTERN",
-    "CreateDenyRuleInput",
     "CreateRoleAssignmentRequest",
     "CreateRoleRequest",
-    "DenyRuleItem",
     "ListRolesQuery",
     "ParentRoleSummary",
     "RoleAssignmentResponse",
@@ -327,6 +321,7 @@ __all__ = [
     "RoleDepartmentSummary",
     "RoleDetail",
     "RoleFieldCatalogItem",
+    "RoleFieldDenyItem",
     "RoleFieldPolicyItem",
     "RoleListItem",
     "RoleListResponse",

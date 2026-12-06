@@ -78,6 +78,18 @@ class AuditAction(StrEnum):
     PLATFORM_AUDIT_EXPORTED = "platform_audit.exported"
     AUDIT_PARTITION_DROPPED = "audit.partition_dropped"
     RETENTION_CLI_RUN = "retention.cli_run"
+    PLATFORM_ACCOUNT_BANNED = "platform_account.banned"
+    PLATFORM_ACCOUNT_UNBANNED = "platform_account.unbanned"
+    TENANT_DELETED = "tenant.deleted"
+    HIGH_RISK_APPROVAL_CREATED = "high_risk_approval.created"
+    HIGH_RISK_APPROVAL_APPROVED = "high_risk_approval.approved"
+    HIGH_RISK_APPROVAL_APPROVED_CLI = "high_risk_approval.approved_cli"
+    HIGH_RISK_APPROVAL_REJECTED = "high_risk_approval.rejected"
+    HIGH_RISK_APPROVAL_CANCELLED = "high_risk_approval.cancelled"
+    HIGH_RISK_APPROVAL_EXECUTED = "high_risk_approval.executed"
+    HIGH_RISK_APPROVAL_FAILED = "high_risk_approval.failed"
+    HIGH_RISK_APPROVAL_APPROVE_DENIED = "high_risk_approval.approve_denied"
+    SUPPORT_ACCESS_ENTERED = "support_access.entered"
 
 
 @dataclass(frozen=True)
@@ -221,6 +233,50 @@ _ACTION_POLICIES: Final[Mapping[AuditAction, _AuditActionPolicy]] = MappingProxy
             allowed_actor_types=frozenset({AuditActorType.CLI}),
             allow_empty_account_id=True,
             cli_required_detail_keys=frozenset({"os_user", "hostname"}),
+        ),
+        AuditAction.PLATFORM_ACCOUNT_BANNED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT, AuditActorType.CLI}),
+            allow_empty_account_id=True,
+        ),
+        AuditAction.PLATFORM_ACCOUNT_UNBANNED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.TENANT_DELETED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT, AuditActorType.CLI}),
+            allow_empty_account_id=True,
+        ),
+        AuditAction.HIGH_RISK_APPROVAL_CREATED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.HIGH_RISK_APPROVAL_APPROVED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.HIGH_RISK_APPROVAL_APPROVED_CLI: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.CLI}),
+            allow_empty_account_id=True,
+            cli_requires_reason=True,
+            cli_required_detail_keys=frozenset({"os_user", "hostname", "operator"}),
+        ),
+        AuditAction.HIGH_RISK_APPROVAL_REJECTED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.HIGH_RISK_APPROVAL_CANCELLED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.HIGH_RISK_APPROVAL_EXECUTED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT, AuditActorType.CLI}),
+            allow_empty_account_id=True,
+        ),
+        AuditAction.HIGH_RISK_APPROVAL_FAILED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT, AuditActorType.CLI}),
+            allow_empty_account_id=True,
+        ),
+        AuditAction.HIGH_RISK_APPROVAL_APPROVE_DENIED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT, AuditActorType.CLI}),
+            allow_empty_account_id=True,
+        ),
+        AuditAction.SUPPORT_ACCESS_ENTERED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
         ),
     }
 )
@@ -464,6 +520,52 @@ AUDIT_DETAIL_WHITELIST: Final[Mapping[AuditAction, frozenset[str]]] = MappingPro
                 "dropped_partition_count",
                 "purged_file_count",
                 "orphan_file_count",
+            }
+        ),
+        AuditAction.PLATFORM_ACCOUNT_BANNED: frozenset(
+            {"account_id", "username", "approval_id", "revoked_session_count"}
+        ),
+        AuditAction.PLATFORM_ACCOUNT_UNBANNED: frozenset({"account_id", "username", "reason"}),
+        AuditAction.TENANT_DELETED: frozenset(
+            {
+                "tenant_id",
+                "tenant_code",
+                "database_name",
+                "approval_id",
+                "revoked_session_count",
+                "deleted_membership_count",
+            }
+        ),
+        AuditAction.HIGH_RISK_APPROVAL_CREATED: frozenset(
+            {"scope", "action", "mode", "tenant_id", "target_summary", "reason", "expires_at"}
+        ),
+        AuditAction.HIGH_RISK_APPROVAL_APPROVED: frozenset({"scope", "action", "mode", "tenant_id", "comment"}),
+        AuditAction.HIGH_RISK_APPROVAL_APPROVED_CLI: frozenset(
+            {
+                "scope",
+                "action",
+                "mode",
+                "initiator_account_id",
+                "os_user",
+                "hostname",
+                "operator",
+                "reason",
+                "approved_at",
+            }
+        ),
+        AuditAction.HIGH_RISK_APPROVAL_REJECTED: frozenset({"scope", "action", "mode", "tenant_id", "comment"}),
+        AuditAction.HIGH_RISK_APPROVAL_CANCELLED: frozenset({"scope", "action", "mode", "tenant_id"}),
+        AuditAction.HIGH_RISK_APPROVAL_EXECUTED: frozenset({"scope", "action", "mode", "tenant_id", "result_summary"}),
+        AuditAction.HIGH_RISK_APPROVAL_FAILED: frozenset({"scope", "action", "mode", "tenant_id", "failure_reason"}),
+        AuditAction.HIGH_RISK_APPROVAL_APPROVE_DENIED: frozenset({"scope", "action", "mode", "tenant_id", "reason"}),
+        AuditAction.SUPPORT_ACCESS_ENTERED: frozenset(
+            {
+                "session_id",
+                "tenant_id",
+                "support_grant_id",
+                "grantor_account_id",
+                "new_session_version",
+                "expires_at",
             }
         ),
     }

@@ -10,6 +10,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, NoReturn, TextIO
+from uuid import UUID
 
 from alembic.config import Config
 
@@ -19,6 +20,7 @@ from app.core.logging import configure_logging
 from app.core.secret_box import SecretBox
 from app.core.settings import AUTO_ENV_FILE, Settings, SettingsError, load_settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
+from app.modules.approvals.service import approve_by_cli
 from app.modules.audit.service import run_retention_cli
 from app.modules.platform.service import create_platform_admin, reset_platform_admin_password_cli
 from app.tenancy.cli import register_tenants_subcommands, run_tenants_migrate_cli
@@ -36,7 +38,7 @@ _ALLOWED_OPTION_NAMES: Final[tuple[str, ...]] = (
     "--tenant",
     "--platform",
 )
-_ALLOWED_REQUIRED_LABELS: Final[frozenset[str]] = frozenset({"命令", "子命令", *_ALLOWED_OPTION_NAMES})
+_ALLOWED_REQUIRED_LABELS: Final[frozenset[str]] = frozenset({"命令", "子命令", "approval_id", *_ALLOWED_OPTION_NAMES})
 
 
 class _CliArgumentError(Exception):
@@ -64,7 +66,8 @@ def _translate_argparse_error(message: str) -> str:
         return "--platform 与 --tenant 参数不能同时指定"
     if "invalid choice:" in message:
         return (
-            "无效的子命令或参数值，可用子命令：create-platform-admin、reset-platform-admin-password、tenants、retention"
+            "无效的子命令或参数值，可用子命令："
+            "create-platform-admin、reset-platform-admin-password、tenants、retention、platform"
         )
     return "命令行参数格式不正确，请使用 --help 查看允许的参数"
 
@@ -119,6 +122,25 @@ def build_parser() -> argparse.ArgumentParser:
     scope_group = retention_run_parser.add_mutually_exclusive_group(required=True)
     scope_group.add_argument("--platform", action="store_true", help="清理平台审计过期分区并预建未来分区")
     scope_group.add_argument("--tenant", metavar="编码", help="清理指定租户编码的审计分区、过期文件与孤立磁盘文件")
+
+    platform_parser = subparsers.add_parser(
+        "platform",
+        help="平台高危双人审批第二层服务器命令组",
+        description="仅在单平台管理员模式下对 platform_cli_single 高危审批单执行第二层复核。",
+    )
+    platform_subparsers = platform_parser.add_subparsers(
+        dest="platform_command",
+        required=True,
+        metavar="子命令",
+    )
+    approve_parser = platform_subparsers.add_parser(
+        "approve-high-risk",
+        help="对单平台管理员高危审批单执行第二层复核并立即执行",
+        description="仅允许复核 platform_cli_single 模式的待处理高危审批单，输出不含任何敏感值。",
+    )
+    approve_parser.add_argument("approval_id", help="高危审批单编号（UUID）")
+    approve_parser.add_argument("--operator", required=True, help="第二复核人姓名或标识（1–64 字，必填）")
+    approve_parser.add_argument("--reason", required=True, help="复核原因说明（1–200 字，必填）")
 
     return parser
 
@@ -265,8 +287,45 @@ async def _dispatch_command(
                     )
                     return 0
 
+                if args.command == "platform":
+                    if args.platform_command != "approve-high-risk":
+                        raise _CliArgumentError("无效的子命令或参数值，可用子命令：platform approve-high-risk")
+                    try:
+                        parsed_approval_id = UUID(str(args.approval_id).strip())
+                    except ValueError as exc:
+                        raise _CliArgumentError("审批单编号格式无效，必须为标准 UUID") from exc
+
+                    cli_result = await approve_by_cli(
+                        session,
+                        approval_id=parsed_approval_id,
+                        operator=args.operator,
+                        reason=args.reason,
+                        os_user=os_user,
+                        hostname=hostname,
+                    )
+                    logger.info(
+                        "服务器命令已复核平台高危审批单：approval_id=%s action=%s status=%s os_user=%s operator=%s",
+                        cli_result.approval_id,
+                        cli_result.action.value,
+                        cli_result.status.value,
+                        os_user,
+                        args.operator.strip(),
+                    )
+                    stdout.write(
+                        "高危审批单复核结果：\n"
+                        f"  审批单编号：{cli_result.approval_id}\n"
+                        f"  高危动作：{cli_result.action.value}\n"
+                        f"  目标快照：{cli_result.target_summary}\n"
+                        f"  执行状态：{cli_result.status.value}\n"
+                    )
+                    if cli_result.failure_reason:
+                        stdout.write(f"  失败原因：{cli_result.failure_reason}\n")
+                        return 1
+                    return 0
+
                 raise _CliArgumentError(
-                    "无效的子命令，可用子命令：create-platform-admin、reset-platform-admin-password、tenants、retention"
+                    "无效的子命令，可用子命令："
+                    "create-platform-admin、reset-platform-admin-password、tenants、retention、platform"
                 )
     finally:
         await engine.dispose()

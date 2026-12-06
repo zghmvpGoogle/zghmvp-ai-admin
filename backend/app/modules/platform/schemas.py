@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from app.db.platform.accounts import PlatformAdminStatus
+from app.db.platform.accounts import PlatformAccountStatus, PlatformAdminStatus
 
 DEFAULT_PLATFORM_ADMIN_PAGE_SIZE: Final[int] = 20
 
@@ -86,14 +86,61 @@ class UpdatePlatformAdminStatusRequest(BaseModel):
     status: PlatformAdminStatus = Field(description="目标平台管理员状态：enabled（启用）或 disabled（禁用）")
 
 
+class ListPlatformAccountsQuery(BaseModel):
+    """查询全局平台账号列表参数。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    keyword: str | None = Field(default=None, max_length=128, description="按用户名、姓名或邮箱模糊筛选")
+    status: PlatformAccountStatus | None = Field(default=None, description="按账号状态筛选：active / disabled / banned")
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=DEFAULT_PLATFORM_ADMIN_PAGE_SIZE, ge=1, le=200)
+
+
+class PlatformAccountListItem(BaseModel):
+    """全局平台账号列表行。"""
+
+    account_id: UUID
+    username: str
+    display_name: str
+    email: str
+    status: PlatformAccountStatus
+    is_platform_admin: bool
+    tenant_count: int = Field(ge=0)
+    banned_at: datetime | None = None
+    pending_ban_approval_id: UUID | None = None
+
+
+class PlatformAccountListResponse(BaseModel):
+    """全局平台账号分页响应。"""
+
+    items: list[PlatformAccountListItem]
+    total: int = Field(ge=0)
+    page: int = Field(ge=1)
+    page_size: int = Field(ge=1)
+
+
+class UnbanPlatformAccountRequest(BaseModel):
+    """解封平台账号请求体。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=200, description="解封原因（写入平台审计）")
+
+
 __all__ = [
     "DEFAULT_PLATFORM_ADMIN_PAGE_SIZE",
     "CreatedPlatformAdmin",
+    "ListPlatformAccountsQuery",
     "ListPlatformAdminsQuery",
+    "PlatformAccountListItem",
+    "PlatformAccountListResponse",
+    "PlatformAccountStatus",
     "PlatformAdminListItem",
     "PlatformAdminListResponse",
     "PlatformAdminStatus",
     "ResetPlatformAdminPasswordResponse",
     "ResetPlatformAdminPasswordResult",
+    "UnbanPlatformAccountRequest",
     "UpdatePlatformAdminStatusRequest",
 ]

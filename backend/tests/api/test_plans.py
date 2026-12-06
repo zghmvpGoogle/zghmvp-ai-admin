@@ -140,13 +140,20 @@ def test_platform_session_exposes_plans_menu_and_all_eight_platform_permissions(
     body = resp.json()
     assert body["menus"] == [
         {"key": "platform.admins", "title": "平台管理员", "path": "/platform/admins"},
+        {"key": "platform.accounts", "title": "平台账号", "path": "/platform/accounts"},
         {"key": "platform.plans", "title": "功能套餐", "path": "/platform/plans"},
         {"key": "platform.tenants", "title": "租户管理", "path": "/platform/tenants"},
+        {"key": "platform.approvals", "title": "高危审批", "path": "/platform/approvals"},
+        {"key": "platform.support", "title": "我的排障授权", "path": "/platform/support-access"},
         {"key": "platform.settings", "title": "系统参数", "path": "/platform/settings"},
         {"key": "platform.audit", "title": "审计日志", "path": "/platform/audit"},
     ]
     assert body["permissions"] == sorted(
         [
+            "platform:account:ban",
+            "platform:account:read",
+            "platform:approval:read",
+            "platform:tenant:delete",
             PLATFORM_ADMIN_READ,
             PLATFORM_ADMIN_RESET_PASSWORD,
             PLATFORM_ADMIN_FORCE_LOGOUT,
@@ -503,6 +510,13 @@ def test_list_get_and_permission_options_with_real_tenant_count_and_pagination(
     assert resp_opts_default.status_code == 200
     assert resp_opts_default.json() == [
         {
+            "module": "approvals",
+            "module_title": "高危审批",
+            "permissions": [
+                {"code": "approval:request:read", "title": "查看与处理高危审批"},
+            ],
+        },
+        {
             "module": "audit",
             "module_title": "审计日志",
             "permissions": [
@@ -526,6 +540,32 @@ def test_list_get_and_permission_options_with_real_tenant_count_and_pagination(
             "module_title": "文件管理",
             "permissions": [
                 {"code": "file:item:read", "title": "查看文件与存储用量"},
+            ],
+        },
+        {
+            "module": "grants",
+            "module_title": "授权治理",
+            "permissions": [
+                {"code": "grant:delegation:read", "title": "查看全部委托"},
+                {"code": "grant:delegation:revoke", "title": "撤销他人委托"},
+                {"code": "grant:effective:read", "title": "查看有效权限与权限反查"},
+                {"code": "grant:rule:read", "title": "查看直接授权、拒绝与临时授权"},
+                {"code": "grant:rule:update", "title": "管理直接授权、拒绝与临时授权"},
+                {"code": "grant:sod:read", "title": "查看职责分离规则"},
+                {"code": "grant:sod:update", "title": "管理职责分离规则"},
+                {"code": "grant:template:apply", "title": "套用模板与复制权限"},
+                {"code": "grant:template:read", "title": "查看权限模板"},
+                {"code": "grant:template:update", "title": "管理权限模板"},
+            ],
+        },
+        {
+            "module": "groups",
+            "module_title": "用户组",
+            "permissions": [
+                {"code": "group:group:create", "title": "新增用户组"},
+                {"code": "group:group:delete", "title": "删除用户组"},
+                {"code": "group:group:read", "title": "查看用户组"},
+                {"code": "group:group:update", "title": "编辑用户组与成员"},
             ],
         },
         {
@@ -555,6 +595,14 @@ def test_list_get_and_permission_options_with_real_tenant_count_and_pagination(
             "permissions": [
                 {"code": "setting:config:read", "title": "查看租户系统参数"},
                 {"code": "setting:config:update", "title": "修改租户系统参数"},
+            ],
+        },
+        {
+            "module": "support",
+            "module_title": "排障授权",
+            "permissions": [
+                {"code": "support:access:manage", "title": "管理排障授权"},
+                {"code": "support:access:read", "title": "查看排障授权"},
             ],
         },
         {
@@ -1173,16 +1221,20 @@ def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
     ]["application/json"]["example"]
     assert perm_opts_example == [group.model_dump(mode="json") for group in service_list_plan_permission_options()]
     assert [group["module"] for group in perm_opts_example] == [
+        "approvals",
         "audit",
         "dictionaries",
         "files",
+        "grants",
+        "groups",
         "org",
         "roles",
         "settings",
+        "support",
         "tasks",
         "users",
     ]
-    assert sum(len(group["permissions"]) for group in perm_opts_example) == 25
+    assert sum(len(group["permissions"]) for group in perm_opts_example) == 42
 
     create_example = openapi["paths"]["/api/v1/platform/plans"]["post"]["responses"]["201"]["content"][
         "application/json"

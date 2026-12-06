@@ -174,3 +174,33 @@ _Avoid_: 消息主通道、全量推送流
 **审计留存类 / 自然 6 个月保底**：
 按合规口径划分的三条独立审计留存通道——平台审计（`platform_audit_logs`）、租户操作与授权审计（`tenant_audit_events_ops`）、租户数据访问审计（`tenant_audit_events_access`），均按 `Asia/Shanghai` 自然月分区并由专用数据库属主角色 `zghmvp_audit_owner` 与 `SECURITY DEFINER` 函数维护。清理历史分区在应用侧与数据库函数侧双重强制**自然 6 个月保底**：仅当分区上界同时早于等于 `now - 配置留存天数`、`now - 180 天` 与 `Asia/Shanghai` 日历下的 `now - 6 months` 时才允许 `DROP`。
 _Avoid_: 审计归档表、半年删除窗口
+
+## 高级权限治理、高危双人审批与平台排障（S3B）
+
+**用户组**：
+存在租户库 `user_groups` 的成员集合与组角色授权容器；组成员自动继承组上全部未到期的部门域角色授权，用户组本身不嵌套，严禁分配内置角色 `tenant_admin`。
+_Avoid_: 角色组、部门分组
+
+**直接授权 / 临时授权**：
+不经过角色、直接挂在单个员工上的部门域权限码或敏感字段授权（`employee_direct_grants`），以及带 `expires_at` 到期时间的角色分配、组授权或直接授权。到期判定完全按请求时钟实时生效，不依赖后台定时任务，缓存条目随最早到期时间 `valid_until` 自动失效。
+_Avoid_: 特例权限、永久豁免
+
+**权限委托 / 委托封顶 / 不可再委托**：
+员工将本人有效授权（不含已收到的他人委托）中的非授权管理类业务权限，按指定部门范围与时间窗口临时委托给本租户其他正常成员（`permission_delegations`）。被委托人实际获得的权限与字段级别实时受限于委托人当前本人授权（委托人被降权、停用成员关系或封禁账号时下一次请求立即失效），且被委托人不能再把收到的权限二次委托；依赖委托层放行的请求写入 `delegation.used` 审计并附带代理人保留键。
+_Avoid_: 账号共享、代登、二级转授
+
+**分级管理员越权拦截 / 职责分离（SoD）**：
+所有授权写入路径统一经过 `grant_guard` 两道约束：① 操作人只能授出自己本人来源（不含委托层）在对应部门域持有的权限码与不超过自身级别的敏感字段，否则拦截返回 `GRANT_EXCEEDS_OPERATOR` 并写入 `grant.denied` 审计；② 存在职责分离互斥规则（`sod_rules`）时，任何写入途径导致非 `tenant_admin` 员工同时拥有互斥两码均被原子回滚并返回 `SOD_CONFLICT`。
+_Avoid_: 前端按钮隐藏、事后审计告警
+
+**高危审批单 / 审批模式 / 跨层级复核 / 第二层复核命令 / 独立性校验**：
+针对封闭清单动作（`ban_platform_account`、`delete_tenant`、`grant_tenant_admin`、`tenant_full_export`）统一存于平台库 `high_risk_approvals` 的双人审批单。审批单在创建时即按可用管理员人数锁定**审批模式**（`platform_web_dual`、`platform_cli_single`、`tenant_dual`、`tenant_cross_platform`）且此后不随人数变化；当租户仅剩 1 名可用租户管理员发起 `grant_tenant_admin` 补位时走平台管理员**跨层级复核**（`tenant_cross_platform`），而 `platform_cli_single` 仅允许经服务器**第二层复核命令**（`python -m app.cli platform approve-high-risk`）执行。除 CLI 模式外，Web 复核统一执行**独立性校验**：禁止自审，且发起人在 `[created_at - 24h, expires_at]` 窗口内对审批人执行过启用管理员/成员或重置密码时拒绝返回 `APPROVAL_SELF_REVIEW` 并记录 `approve_denied` 审计。
+_Avoid_: 审批流引擎、万能审批
+
+**全量导出申请**：
+经 `tenant_full_export` 高危双人审批通过后创建的 `tenant_archive` 归档导出任务（仅限有至少 2 名可用租户管理员时发起，单租户管理员直接返回 `APPROVAL_NO_SECOND_APPROVER`）；经租户发件箱异步落盘至文件模块，仅允许发起人下载且在行锁内原子限制为一次性下载（第二次下载返回 `EXPORT_STALE`，`reason=already_downloaded`）。
+_Avoid_: 绕过权限导出、无限制导出
+
+**排障授权 / 排障会话**：
+租户管理员向可用平台管理员发放的限时、只读（仅 `:read` 且排除授权管理类模块）、敏感字段最高 `mask` 的跨租户排障授权（`support_access_grants`）。平台管理员凭有效授权调用 `enterSupportSession` 进入**排障会话**（`session_type=tenant` + `support_grant_id`），每次租户请求均实时核验授权未撤销/未到期且授权人及平台管理员仍有效（失效即返回 `TENANT_UNAVAILABLE`，`reason=support_access_ended`），撤销授权时同事务撤销全部关联排障会话，且每次请求均写入 `support_access.request` 租户审计。
+_Avoid_: 超级管理员直连、借用租户账号

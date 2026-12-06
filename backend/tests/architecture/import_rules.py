@@ -37,6 +37,7 @@ DISPATCH_FACADE_PUBLIC_API: frozenset[str] = frozenset(
         "TaskWorkspace",
         "TenantTaskPayload",
         "defer_platform_task",
+        "delete_tenant_task_dispatches",
         "enqueue_tenant_task",
         "get_my_task",
         "get_platform_task_job_state",
@@ -139,6 +140,39 @@ _TABLE_LITERAL_RULES: tuple[_TableLiteralRule, ...] = (
             }
         ),
         scope_label="app.core.config_store、配置表 ORM 模型定义与迁移目录",
+    ),
+    _TableLiteralRule(
+        tokens=("user_groups", "user_group_members", "user_group_role_assignments"),
+        allowed_prefixes=("app.modules.groups", "app.modules.grants", "app.auth", "migrations"),
+        allowed_modules=frozenset({"app.db.tenant.groups", "app.db.tenant.grants"}),
+        scope_label="app.modules.groups、app.modules.grants、app.auth、用户组模型定义与迁移目录",
+    ),
+    _TableLiteralRule(
+        tokens=(
+            "employee_direct_grants",
+            "role_deny_rules",
+            "delegations",
+            "delegation_permissions",
+            "delegation_departments",
+            "sod_rules",
+            "permission_templates",
+            "permission_template_items",
+        ),
+        allowed_prefixes=("app.modules.grants", "app.modules.roles", "app.modules.groups", "app.auth", "migrations"),
+        allowed_modules=frozenset({"app.db.tenant.grants", "app.db.tenant.delegations", "app.db.tenant.rbac"}),
+        scope_label="app.modules.{grants,roles,groups}、app.auth、授权模型定义与迁移目录",
+    ),
+    _TableLiteralRule(
+        tokens=("high_risk_approvals",),
+        allowed_prefixes=("app.modules.approvals", "app.modules.platform", "migrations"),
+        allowed_modules=frozenset({"app.db.platform.approvals", "app.db.platform.accounts"}),
+        scope_label="app.modules.approvals、app.modules.platform、高危审批模型定义与迁移目录",
+    ),
+    _TableLiteralRule(
+        tokens=("support_access_grants",),
+        allowed_prefixes=("app.modules.support", "app.auth", "migrations"),
+        allowed_modules=frozenset({"app.db.platform.support_access", "app.db.platform.auth_sessions"}),
+        scope_label="app.modules.support、app.auth、排障授权模型定义与迁移目录",
     ),
 )
 

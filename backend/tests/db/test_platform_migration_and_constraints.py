@@ -85,7 +85,7 @@ def test_platform_migration_creates_expected_tables_enums_and_session_tenant_col
                     )
                 ).all()
             ]
-        assert account_statuses == ["active"]
+        assert account_statuses == ["active", "banned"]
         assert session_types == ["pending_tenant", "platform", "tenant"]
     finally:
         engine.dispose()
