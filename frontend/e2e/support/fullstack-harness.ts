@@ -107,6 +107,51 @@ export interface Slice3aGoldenSeedResult {
   initialPasswords: Record<string, string>
 }
 
+export interface S5aAuditorSeedResult {
+  username: string
+  displayName: string
+  employeeNo: string
+  employeeId: string
+  initialPassword: string
+}
+
+export interface PlatformSessionsInspection {
+  total: number
+  activeCount: number
+  revokedCount: number
+  latestStatus: string | null
+}
+
+export interface S5aRetentionFixtureResult {
+  platformOldPartition: string
+  platformKeepPartition: string
+  tenantOpsOldPartition: string
+  tenantOpsKeepPartition: string
+  tenantAccessOldPartition: string
+  tenantAccessKeepPartition: string
+  expiredExportFileId: string
+  expiredExportDiskPath: string
+  staleStagedFileId: string
+  staleStagedDiskPath: string
+  usedBytesBefore: number
+}
+
+export interface S5aRetentionStateInspection {
+  platformPartitions: Record<string, boolean>
+  tenantPartitions: Record<string, boolean>
+  fileStatuses: Record<string, string | null>
+  diskExists: Record<string, boolean>
+  usedBytes: number
+}
+
+export interface XlsxWatermarkInspection {
+  sheetTitle: string
+  headerText: string
+  footerText: string
+  firstRowValues: string[]
+  rowCount: number
+}
+
 export interface FullstackEnv {
   readonly baseURL: string
   readonly backendURL: string
@@ -136,6 +181,22 @@ export interface FullstackEnv {
   removeStep5FailureTrigger: () => Promise<void>
   seedSlice3aGoldenSample: (input: { alphaCode: string; betaCode: string }) => Promise<Slice3aGoldenSeedResult>
   seedSlice3aBulkEmployees: (input: { tenantCode: string; departmentName?: string; count?: number }) => Promise<number>
+  seedS5aAuditor: (tenantCode: string) => Promise<S5aAuditorSeedResult>
+  inspectPlatformSessions: (username: string) => Promise<PlatformSessionsInspection>
+  installExportTechFailTrigger: (tenantCode: string) => Promise<void>
+  removeExportTechFailTrigger: (tenantCode: string) => Promise<void>
+  installExportPermRevokeTrigger: (tenantCode: string) => Promise<void>
+  removeExportPermRevokeTrigger: (tenantCode: string) => Promise<void>
+  prepareS5aRetentionFixture: (tenantCode: string) => Promise<S5aRetentionFixtureResult>
+  inspectS5aRetentionState: (input: {
+    tenantCode: string
+    platformPartitions: readonly string[]
+    tenantPartitions: readonly string[]
+    fileIds: readonly string[]
+    diskPaths: readonly string[]
+  }) => Promise<S5aRetentionStateInspection>
+  runRetentionCli: (input: { platform?: boolean; tenantCode?: string }) => Promise<CommandOutput>
+  inspectXlsxWatermark: (filePath: string) => Promise<XlsxWatermarkInspection>
   /** 仅用于进程组清理韧性回归测试：经同一受追踪辅助进程组通道运行内联 Node 脚本。 */
   runTrackedHelperScript: (nodeScript: string) => Promise<CommandOutput>
   stop: () => Promise<void>
@@ -1587,6 +1648,290 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         }
         const parsed = parseLastJsonLine(result.stdout, 'seed-slice3a-bulk-employees')
         return Number(parsed.created)
+      },
+      async seedS5aAuditor(tenantCode) {
+        const result = await runHelperCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'seed-s5a-auditor',
+            '--database',
+            databaseName,
+            '--run-id',
+            runId,
+            '--tenant-code',
+            tenantCode,
+          ],
+          { cwd: REPO_ROOT, env: backendEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`初始化 S5A 租户审计员失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+        const parsed = parseLastJsonLine(result.stdout, 'seed-s5a-auditor')
+        return {
+          username: String(parsed.username),
+          displayName: String(parsed.display_name),
+          employeeNo: String(parsed.employee_no),
+          employeeId: String(parsed.employee_id),
+          initialPassword: String(parsed.initial_password),
+        }
+      },
+      async inspectPlatformSessions(username) {
+        const result = await runHelperCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'inspect-platform-sessions',
+            '--database',
+            databaseName,
+            '--run-id',
+            runId,
+            '--username',
+            username,
+          ],
+          { cwd: REPO_ROOT, env: dbEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`核验平台会话状态失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+        const parsed = parseLastJsonLine(result.stdout, 'inspect-platform-sessions')
+        return {
+          total: Number(parsed.total),
+          activeCount: Number(parsed.active_count),
+          revokedCount: Number(parsed.revoked_count),
+          latestStatus: typeof parsed.latest_status === 'string' ? parsed.latest_status : null,
+        }
+      },
+      async installExportTechFailTrigger(tenantCode) {
+        const result = await runHelperCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'install-export-tech-fail-trigger',
+            '--database',
+            databaseName,
+            '--run-id',
+            runId,
+            '--tenant-code',
+            tenantCode,
+          ],
+          { cwd: REPO_ROOT, env: dbEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`安装导出技术故障触发器失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+      },
+      async removeExportTechFailTrigger(tenantCode) {
+        const result = await runHelperCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'remove-export-tech-fail-trigger',
+            '--database',
+            databaseName,
+            '--run-id',
+            runId,
+            '--tenant-code',
+            tenantCode,
+          ],
+          { cwd: REPO_ROOT, env: dbEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`移除导出技术故障触发器失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+      },
+      async installExportPermRevokeTrigger(tenantCode) {
+        const result = await runHelperCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'install-export-perm-revoke-trigger',
+            '--database',
+            databaseName,
+            '--run-id',
+            runId,
+            '--tenant-code',
+            tenantCode,
+          ],
+          { cwd: REPO_ROOT, env: dbEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`安装导出权限撤销触发器失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+      },
+      async removeExportPermRevokeTrigger(tenantCode) {
+        const result = await runHelperCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'remove-export-perm-revoke-trigger',
+            '--database',
+            databaseName,
+            '--run-id',
+            runId,
+            '--tenant-code',
+            tenantCode,
+          ],
+          { cwd: REPO_ROOT, env: dbEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`移除导出权限撤销触发器失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+      },
+      async prepareS5aRetentionFixture(tenantCode) {
+        const result = await runHelperCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'prepare-s5a-retention-fixture',
+            '--database',
+            databaseName,
+            '--run-id',
+            runId,
+            '--tenant-code',
+            tenantCode,
+            '--storage-root',
+            storageDir,
+          ],
+          { cwd: REPO_ROOT, env: backendEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`预置 S5A 留存清理夹具失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+        const parsed = parseLastJsonLine(result.stdout, 'prepare-s5a-retention-fixture')
+        return {
+          platformOldPartition: String(parsed.platform_old_partition),
+          platformKeepPartition: String(parsed.platform_keep_partition),
+          tenantOpsOldPartition: String(parsed.tenant_ops_old_partition),
+          tenantOpsKeepPartition: String(parsed.tenant_ops_keep_partition),
+          tenantAccessOldPartition: String(parsed.tenant_access_old_partition),
+          tenantAccessKeepPartition: String(parsed.tenant_access_keep_partition),
+          expiredExportFileId: String(parsed.expired_export_file_id),
+          expiredExportDiskPath: String(parsed.expired_export_disk_path),
+          staleStagedFileId: String(parsed.stale_staged_file_id),
+          staleStagedDiskPath: String(parsed.stale_staged_disk_path),
+          usedBytesBefore: Number(parsed.used_bytes_before),
+        }
+      },
+      async inspectS5aRetentionState(input) {
+        const result = await runHelperCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'inspect-s5a-retention-state',
+            '--database',
+            databaseName,
+            '--run-id',
+            runId,
+            '--tenant-code',
+            input.tenantCode,
+            '--platform-partitions',
+            ...input.platformPartitions,
+            '--tenant-partitions',
+            ...input.tenantPartitions,
+            '--file-ids',
+            ...input.fileIds,
+            '--disk-paths',
+            ...input.diskPaths,
+          ],
+          { cwd: REPO_ROOT, env: dbEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`核验留存清理状态失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+        const parsed = parseLastJsonLine(result.stdout, 'inspect-s5a-retention-state')
+        return {
+          platformPartitions: parsed.platform_partitions as Record<string, boolean>,
+          tenantPartitions: parsed.tenant_partitions as Record<string, boolean>,
+          fileStatuses: parsed.file_statuses as Record<string, string | null>,
+          diskExists: parsed.disk_exists as Record<string, boolean>,
+          usedBytes: Number(parsed.used_bytes),
+        }
+      },
+      async runRetentionCli(input) {
+        const scopeArgs = input.platform ? ['--platform'] : ['--tenant', input.tenantCode ?? '']
+        return runHelperCommand(
+          'uv',
+          ['run', '--directory', BACKEND_DIR, 'python', '-m', 'app.cli', 'retention', 'run', ...scopeArgs],
+          { cwd: REPO_ROOT, env: backendEnv },
+        )
+      },
+      async inspectXlsxWatermark(filePath) {
+        const result = await runHelperCommand(
+          'uv',
+          [
+            'run',
+            '--directory',
+            BACKEND_DIR,
+            'python',
+            '-m',
+            'scripts.e2e_db',
+            'inspect-xlsx-watermark',
+            '--file-path',
+            filePath,
+          ],
+          { cwd: REPO_ROOT, env: dbEnv },
+        )
+        if (result.exitCode !== 0) {
+          const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
+          throw new Error(`解析导出工作簿水印失败（exit=${String(result.exitCode)}）：${detail}`)
+        }
+        const parsed = parseLastJsonLine(result.stdout, 'inspect-xlsx-watermark')
+        return {
+          sheetTitle: String(parsed.sheet_title),
+          headerText: String(parsed.header_text),
+          footerText: String(parsed.footer_text),
+          firstRowValues: Array.isArray(parsed.first_row_values) ? parsed.first_row_values.map(String) : [],
+          rowCount: Number(parsed.row_count),
+        }
       },
       async runTrackedHelperScript(nodeScript) {
         return runHelperCommand(process.execPath, ['-e', nodeScript], { cwd: FRONTEND_DIR, env: dbEnv })

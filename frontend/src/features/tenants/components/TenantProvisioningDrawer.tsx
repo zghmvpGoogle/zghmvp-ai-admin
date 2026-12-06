@@ -17,11 +17,7 @@ import {
 } from '@/api/generated/react-query/tenants/tenants'
 import { Can } from '@/components/common'
 import { TenantStatusBadge } from '@/features/tenants/components/TenantStatusBadge'
-import {
-  PROVISIONING_POLL_INTERVAL_MS,
-  PROVISIONING_TOTAL_STEPS,
-  TENANT_PERMISSIONS,
-} from '@/features/tenants/constants'
+import { PROVISIONING_TOTAL_STEPS, TENANT_PERMISSIONS } from '@/features/tenants/constants'
 import {
   countCompletedProvisioningSteps,
   formatProvisioningDuration,
@@ -31,6 +27,7 @@ import {
 } from '@/features/tenants/utils/provisioning-helpers'
 import { resolveTenantProvisioningError } from '@/features/tenants/utils/tenant-errors'
 import { formatDateTime, formatNumber } from '@/lib/format'
+import { useSseEvent, useSseResync, type SseClient } from '@/lib/sse'
 
 export interface ProvisioningDrawerFeedback {
   status: 'danger' | 'success'
@@ -42,6 +39,7 @@ export interface TenantProvisioningDrawerProps {
   actionFeedback: ProvisioningDrawerFeedback | null
   isRetrying: boolean
   isAbandoning: boolean
+  sseClient?: SseClient | null
   getRequestGeneration?: (tenantId: string) => number
   isTaskSuperseded?: (tenantId: string, taskId: string) => boolean
   onClose: () => void
@@ -91,6 +89,7 @@ interface TenantProvisioningDrawerContentProps {
   actionFeedback: ProvisioningDrawerFeedback | null
   isRetrying: boolean
   isAbandoning: boolean
+  sseClient?: SseClient | null
   getRequestGeneration?: (tenantId: string) => number
   isTaskSuperseded?: (tenantId: string, taskId: string) => boolean
   onClose: () => void
@@ -111,6 +110,7 @@ function TenantProvisioningDrawerContent({
   actionFeedback,
   isRetrying,
   isAbandoning,
+  sseClient,
   getRequestGeneration,
   isTaskSuperseded,
   onClose,
@@ -151,17 +151,6 @@ function TenantProvisioningDrawerContent({
       staleTime: 0,
       gcTime: 0,
       refetchOnWindowFocus: false,
-      refetchIntervalInBackground: false,
-      refetchInterval: (query) => {
-        if (query.state.error !== null) {
-          return false
-        }
-        const response = query.state.data
-        if (response?.status === 200) {
-          return isProvisioningInProgress(response.data.status) ? PROVISIONING_POLL_INTERVAL_MS : false
-        }
-        return false
-      },
     },
   })
 
@@ -173,8 +162,34 @@ function TenantProvisioningDrawerContent({
     : tenant.provisioning.completed_steps
   const totalSteps = sortedSteps.length > 0 ? sortedSteps.length : PROVISIONING_TOTAL_STEPS
   const progressValue = totalSteps > 0 ? Math.round((completedSteps / totalSteps) * 100) : 0
-  const isPolling = provisioningData !== undefined && isProvisioningInProgress(provisioningData.status)
+  const isLiveSyncing = provisioningData !== undefined && isProvisioningInProgress(provisioningData.status)
   const isFailed = displayStatus === TenantDisplayStatus.failed
+
+  const lastSseStateVersionRef = useRef(0)
+
+  useSseEvent(
+    'task.updated',
+    (event) => {
+      if (event.data.subject_type !== 'tenant' || event.data.subject_id !== tenant.tenant_id) {
+        return
+      }
+      if (event.data.state_version <= lastSseStateVersionRef.current) {
+        return
+      }
+      lastSseStateVersionRef.current = event.data.state_version
+      void provisioningQuery.refetch()
+    },
+    { client: sseClient },
+  )
+
+  useSseResync(
+    () => {
+      if (isProvisioningInProgress(displayStatus)) {
+        void provisioningQuery.refetch()
+      }
+    },
+    { client: sseClient },
+  )
 
   useEffect(() => {
     if (provisioningData === undefined) {
@@ -238,9 +253,10 @@ function TenantProvisioningDrawerContent({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <TenantStatusBadge status={displayStatus} />
-              {isPolling ? (
+              {isLiveSyncing ? (
                 <span className="inline-flex items-center gap-1.5 text-xs text-accent-soft-foreground">
-                  <span aria-hidden="true" className="size-1.5 rounded-full bg-accent" />每 2 秒自动刷新
+                  <span aria-hidden="true" className="size-1.5 rounded-full bg-accent" />
+                  实时同步进度中
                 </span>
               ) : null}
             </div>
@@ -421,6 +437,7 @@ export function TenantProvisioningDrawer({
   actionFeedback,
   isRetrying,
   isAbandoning,
+  sseClient,
   getRequestGeneration,
   isTaskSuperseded,
   onClose,
@@ -452,6 +469,7 @@ export function TenantProvisioningDrawer({
               actionFeedback={actionFeedback}
               isRetrying={isRetrying}
               isAbandoning={isAbandoning}
+              sseClient={sseClient}
               getRequestGeneration={getRequestGeneration}
               isTaskSuperseded={isTaskSuperseded}
               onClose={onClose}

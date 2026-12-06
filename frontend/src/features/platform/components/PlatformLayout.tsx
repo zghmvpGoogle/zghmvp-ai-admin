@@ -1,6 +1,7 @@
 import { Alert, Button, Card, CloseButton } from '@heroui/react'
 import { useLocation, useRouter } from '@tanstack/react-router'
 import {
+  FileClock,
   LayoutGrid,
   Lock,
   LogOut,
@@ -20,6 +21,7 @@ import { ProChip } from '@/components/common'
 import { BRAND_THEMES, type BrandTheme } from '@/features/platform/constants'
 import { HeaderAccountMenu, WorkspaceSwitcher } from '@/features/session'
 import { PageWatermark } from '@/features/settings'
+import { TaskIndicator } from '@/features/tasks'
 import { isStaleSessionResponseError } from '@/lib/api-client'
 import type { SessionManager } from '@/lib/session-manager'
 
@@ -28,6 +30,7 @@ const PLATFORM_ROUTE_PERMISSION_RULES: ReadonlyArray<{ prefix: string; permissio
   { prefix: '/platform/plans', permission: 'platform:plan:read' },
   { prefix: '/platform/tenants', permission: 'platform:tenant:read' },
   { prefix: '/platform/settings', permission: 'platform:setting:read' },
+  { prefix: '/platform/audit', permission: 'platform:audit:read' },
 ]
 
 export function isPlatformPathAuthorized(pathname: string, permissions: readonly string[]): boolean {
@@ -73,6 +76,9 @@ function renderMenuIcon(menuKey: string) {
   }
   if (menuKey === 'platform.settings' || menuKey.includes('setting')) {
     return <SlidersHorizontal className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey === 'platform.audit' || menuKey.includes('audit')) {
+    return <FileClock className="size-4 shrink-0" aria-hidden="true" />
   }
   return <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
 }
@@ -182,6 +188,8 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          <TaskIndicator workspace="platform" sessionManager={sessionManager} />
+
           <Button
             size="sm"
             variant="ghost"

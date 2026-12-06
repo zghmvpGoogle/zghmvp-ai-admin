@@ -56,6 +56,7 @@ import { sessionManager as defaultSessionManager, type SessionManager } from '@/
 export interface TenantsPageProps {
   page: number
   pageSize: number
+  initialProvisioningTenantId?: string
   sessionManager?: SessionManager
   headerActions?: ReactNode
   onPaginationChange: (next: { page: number; page_size: number }) => void
@@ -69,6 +70,7 @@ interface PageFeedback {
 export function TenantsPage({
   page,
   pageSize,
+  initialProvisioningTenantId,
   sessionManager = defaultSessionManager,
   headerActions,
   onPaginationChange,
@@ -161,10 +163,18 @@ export function TenantsPage({
   const canUpdatePlanPerm = hasPermission(permissions, TENANT_PERMISSIONS.updatePlan)
   const canUpdateExpiryPerm = hasPermission(permissions, TENANT_PERMISSIONS.updateExpiry)
 
+  const [dismissedInitialProvisioningId, setDismissedInitialProvisioningId] = useState<string | null>(null)
+  const initialProvisioningTenant =
+    provisioningTarget === null &&
+    initialProvisioningTenantId !== undefined &&
+    dismissedInitialProvisioningId !== initialProvisioningTenantId
+      ? (items.find((item) => item.tenant_id === initialProvisioningTenantId) ?? null)
+      : null
+
   const activeProvisioningTenant =
     provisioningTarget !== null
       ? (items.find((item) => item.tenant_id === provisioningTarget.tenant_id) ?? provisioningTarget)
-      : null
+      : initialProvisioningTenant
 
   const refreshTenantsList = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: getListTenantsQueryKey() })
@@ -296,8 +306,11 @@ export function TenantsPage({
   }
 
   const handleCloseProvisioningDrawer = () => {
-    const closedTenantId = provisioningTarget?.tenant_id ?? null
+    const closedTenantId = activeProvisioningTenant?.tenant_id ?? null
     setProvisioningTarget(null)
+    if (initialProvisioningTenantId !== undefined) {
+      setDismissedInitialProvisioningId(initialProvisioningTenantId)
+    }
     setDrawerFeedback(null)
 
     if (closedTenantId !== null) {
@@ -851,6 +864,7 @@ export function TenantsPage({
         actionFeedback={drawerFeedback}
         isRetrying={retryProvisioningMutation.isPending}
         isAbandoning={abandonProvisioningMutation.isPending}
+        sseClient={sessionManager.sseClient}
         getRequestGeneration={getProvisioningGeneration}
         isTaskSuperseded={isProvisioningTaskSuperseded}
         onClose={handleCloseProvisioningDrawer}

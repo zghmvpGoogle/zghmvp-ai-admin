@@ -1006,3 +1006,56 @@ def test_audit_writer_enforces_action_actor_and_required_field_contracts(platfor
             await engine.dispose()
 
     _run_async(_scenario())
+
+
+def test_cli_audit_action_without_os_user_detail_requires_actor_description(platform_db_url: str) -> None:
+    """不要求 detail.os_user 的 CLI 动作（如 retention run 清理审计分区）必须正常落盘且拒绝空 actor_description。"""
+
+    async def _scenario() -> None:
+        engine = create_platform_engine(platform_db_url)
+        factory = create_platform_session_factory(engine)
+        try:
+            async with factory() as session:
+                entry = await record_platform_audit(
+                    session,
+                    actor_type=AuditActorType.CLI,
+                    actor_description="retention.run.cli",
+                    action=AuditAction.AUDIT_PARTITION_DROPPED,
+                    target_type="audit_partition",
+                    target_id="platform_audit_logs_2024_01",
+                    outcome=AuditOutcome.ALLOWED,
+                    detail={
+                        "parent_table": "platform_audit_logs",
+                        "partition_name": "platform_audit_logs_2024_01",
+                        "partition_month": "2024-01",
+                        "row_count_before_drop": 0,
+                        "retention_days": 180,
+                        "effective_cutoff": "2025-01-01",
+                    },
+                )
+                assert entry.actor_type is AuditActorType.CLI
+                assert entry.actor_description == "retention.run.cli"
+                assert entry.action == AuditAction.AUDIT_PARTITION_DROPPED.value
+
+                with pytest.raises(ValueError, match="actor_description"):
+                    await record_platform_audit(
+                        session,
+                        actor_type=AuditActorType.CLI,
+                        actor_description="   ",
+                        action=AuditAction.AUDIT_PARTITION_DROPPED,
+                        target_type="audit_partition",
+                        target_id="platform_audit_logs_2024_02",
+                        outcome=AuditOutcome.ALLOWED,
+                        detail={
+                            "parent_table": "platform_audit_logs",
+                            "partition_name": "platform_audit_logs_2024_02",
+                            "partition_month": "2024-02",
+                            "row_count_before_drop": 0,
+                            "retention_days": 180,
+                            "effective_cutoff": "2025-01-01",
+                        },
+                    )
+        finally:
+            await engine.dispose()
+
+    _run_async(_scenario())

@@ -187,3 +187,32 @@
 - **HeroUI 技能与 DESIGN.md**：运行 `scripts/install-heroui-skills.sh`。摘要不一致时脚本会停下：先人工审阅新的官方安装脚本、技能压缩包（或 DESIGN.md）的内容，确认无误后把新的 sha256 写进脚本和本文，再重新运行。DESIGN.md 更新后要重新套用本项目主题。
 - **TanStack 技能**：升级 `frontend` 中的 TanStack 包后执行 `pnpm exec intent install`（更新 `AGENTS.md` 中的块）；要调整允许清单用 `pnpm exec intent install --review`。
 - **依赖**：前端用 `pnpm add -E <包>@<版本>`，后端用 `uv add <包>==<版本>`；新增依赖先按方案的选型原则评估并在方案中登记，经批准后才能加入锁文件。
+
+## S5A 开发种子与全栈端到端验收运行方式
+
+### 开发种子（`backend/scripts/dev_env.py`）
+
+- 仅限 `APP_ENV=development` 运行 `cd backend && uv run python -m scripts.dev_env setup`（或 `reset`）；所有记录均经正规服务层函数写入，严禁读取或打印 `.env.local` 中的模型密钥。
+- 默认 `basic` 基础套餐自动包含 S5A 全部租户权限码（`file:item:read`、`task:item:read`、`audit:log:read`、`audit:log:export`）。
+- 开发租户 `alpha` 幂等预置租户审计员角色 `tenant_auditor`（“租户审计员”，持有 `audit:log:read` + `audit:log:export`，全租户数据范围）与示例员工账号 `sun_lin`（工号 `SUBJ_SL`，姓名“孙林”，邮箱 `sun_lin@example.com`）；首次创建时在标准输出打印一次随机初始密码，首次登录必须改密，重复运行 `setup` 幂等跳过并保留已改密码。
+
+### S5A 全栈端到端验收与 D1 安全网复核
+
+本地运行需先启动 PostgreSQL 18 并提供 `TEST_POSTGRES_ADMIN_URL`：
+
+```bash
+# 1) D1 最小权限运行角色审计只追加安全网 + 路由白名单 / 权限矩阵复核（pytest）
+cd backend && \
+TEST_POSTGRES_ADMIN_URL=postgresql+psycopg://postgres:postgres@localhost:5432/postgres \
+FILE_STORAGE_ROOT=/tmp/zghmvp-local-storage \
+FILE_DELIVERY_MODE=direct \
+CONFIG_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+uv run pytest tests/db/test_s5a_migrations_and_audit_partitions.py tests/architecture/test_routes.py tests/architecture/test_permission_matrix.py
+
+# 2) S5A 双实例全栈 Playwright E2E（真实 uvicorn ×2 + Procrastinate worker + PostgreSQL 18 + Chromium）
+cd frontend && \
+TEST_POSTGRES_ADMIN_URL=postgresql+psycopg://postgres:postgres@localhost:5432/postgres \
+pnpm exec playwright test e2e/s5a-sse-tasks-files-audit.spec.ts
+```
+
+端到端验收通过 `FILE_DELIVERY_MODE=direct` 覆盖双标签页令牌与 SSE 同时到期单飞刷新恢复、异步导出 SSE 实时推进/重试/权限变更禁重试、跨租户文件下载 404 与零路径泄露、跨实例撤销会话即断连、切换租户 SSE 断流隔离、开通 6 步 SSE 无轮询、租户审计查询/明细/带水印导出、`uv run python -m app.cli retention run` 留存清理（保护未满自然 6 个月的分区）及亮暗模式截图与零控制台错误。

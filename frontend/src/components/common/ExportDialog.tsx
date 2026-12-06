@@ -1,10 +1,11 @@
-import { Alert, Button, Description, Label, Modal, Radio, RadioGroup, Spinner } from '@heroui/react'
+import { Alert, Button, Description, Label, Modal, ProgressBar, Radio, RadioGroup, Spinner } from '@heroui/react'
 import { CheckCircle2, Download, FileSpreadsheet } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { ErrorCode, ExportJobStatus, ExportScope, type ExportJobResponse } from '@/api/generated/model'
+import { ErrorCode, ExportJobStatus, ExportScope, TaskStatus, type ExportJobResponse } from '@/api/generated/model'
 import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
+import { useSseEvent, useSseResync, type SseClient } from '@/lib/sse'
 
 export interface ExportDownloadPayload {
   blob: Blob
@@ -17,7 +18,7 @@ export interface ExportDialogProps {
   title?: string
   defaultScope?: ExportScope
   defaultFileName?: string
-  pollIntervalMs?: number
+  sseClient?: SseClient | null
   createExport: (scope: ExportScope) => Promise<ExportJobResponse>
   getExport: (exportId: string) => Promise<ExportJobResponse>
   downloadExport: (exportId: string) => Promise<ExportDownloadPayload>
@@ -27,7 +28,13 @@ export interface ExportDialogProps {
 type ExportUiState =
   | { phase: 'idle' }
   | { phase: 'submitting' }
-  | { phase: 'polling'; exportId: string; rowCount: number | null; pollTick: number; notice?: string }
+  | {
+      phase: 'waiting'
+      exportId: string
+      rowCount: number | null
+      progressPercent: number | null
+      notice?: string
+    }
   | { phase: 'downloading'; exportId: string }
   | { phase: 'completed'; exportId: string; fileName: string; rowCount: number | null }
   | { phase: 'empty' }
@@ -96,7 +103,7 @@ export function ExportDialog({
   title = '导出数据',
   defaultScope = ExportScope.all_filtered,
   defaultFileName = '导出数据.xlsx',
-  pollIntervalMs = 2000,
+  sseClient,
   createExport,
   getExport,
   downloadExport,
@@ -106,7 +113,8 @@ export function ExportDialog({
   const [uiState, setUiState] = useState<ExportUiState>({ phase: 'idle' })
 
   const activeRunIdRef = useRef(0)
-  const pollSeqRef = useRef(0)
+  const lastStateVersionRef = useRef(0)
+  const syncInFlightRef = useRef(false)
   const callbacksRef = useRef({
     getExport,
     downloadExport,
@@ -127,6 +135,8 @@ export function ExportDialog({
 
   const cancelActiveRun = useCallback(() => {
     activeRunIdRef.current += 1
+    lastStateVersionRef.current = 0
+    syncInFlightRef.current = false
   }, [])
 
   useEffect(() => {
@@ -167,10 +177,10 @@ export function ExportDialog({
         }
         if (resolved.kind === 'not_ready') {
           setUiState({
-            phase: 'polling',
+            phase: 'waiting',
             exportId,
             rowCount,
-            pollTick: 1,
+            progressPercent: null,
             notice: '导出文件尚未生成完成，正在继续等待…',
           })
           return
@@ -181,82 +191,113 @@ export function ExportDialog({
     [isRunActive],
   )
 
-  const pollingExportId = uiState.phase === 'polling' ? uiState.exportId : null
-  const pollingRowCount = uiState.phase === 'polling' ? uiState.rowCount : null
-  const pollingTick = uiState.phase === 'polling' ? uiState.pollTick : 0
-
-  useEffect(() => {
-    if (!isOpen || pollingExportId === null) {
-      return
-    }
-
-    const runId = activeRunIdRef.current
-    pollSeqRef.current += 1
-    const currentSeq = pollSeqRef.current
-    const isCurrentPoll = () => pollSeqRef.current === currentSeq && isRunActive(runId)
-
-    const timer = setTimeout(() => {
-      void (async () => {
-        if (!isCurrentPoll()) {
+  const syncExportStatus = useCallback(
+    async (runId: number, exportId: string) => {
+      if (!isRunActive(runId) || syncInFlightRef.current) {
+        return
+      }
+      syncInFlightRef.current = true
+      try {
+        const job = await callbacksRef.current.getExport(exportId)
+        if (!isRunActive(runId)) {
           return
         }
-        try {
-          const job = await callbacksRef.current.getExport(pollingExportId)
-          if (!isCurrentPoll()) {
-            return
-          }
 
-          if (job.status === ExportJobStatus.empty) {
-            setUiState({ phase: 'empty' })
-            return
-          }
-          if (job.status === ExportJobStatus.failed) {
-            setUiState({
-              phase: 'error',
-              message: job.error_message?.trim() || '导出任务生成失败，请重新发起导出',
-            })
-            return
-          }
-          if (job.status === ExportJobStatus.ready) {
-            await performDownload(runId, pollingExportId, job.file_name ?? null, job.row_count ?? pollingRowCount)
-            return
-          }
-
-          const nextRowCount = job.row_count ?? pollingRowCount
-          setUiState({
-            phase: 'polling',
-            exportId: pollingExportId,
-            rowCount: nextRowCount,
-            pollTick: pollingTick + 1,
-          })
-        } catch (error) {
-          if (!isCurrentPoll()) {
-            return
-          }
-          const resolved = resolveExportActionError(error)
-          if (resolved === null) {
-            return
-          }
-          if (resolved.kind === 'not_ready') {
-            setUiState({
-              phase: 'polling',
-              exportId: pollingExportId,
-              rowCount: pollingRowCount,
-              pollTick: pollingTick + 1,
-              notice: '导出文件尚未生成完成，正在继续等待…',
-            })
-            return
-          }
-          setUiState({ phase: 'error', message: resolved.message })
+        if (job.status === ExportJobStatus.empty) {
+          setUiState({ phase: 'empty' })
+          return
         }
-      })()
-    }, pollIntervalMs)
+        if (job.status === ExportJobStatus.failed) {
+          setUiState({
+            phase: 'error',
+            message: job.error_message?.trim() || '导出任务生成失败，请重新发起导出',
+          })
+          return
+        }
+        if (job.status === ExportJobStatus.ready) {
+          await performDownload(runId, exportId, job.file_name ?? null, job.row_count ?? null)
+          return
+        }
 
-    return () => {
-      pollSeqRef.current += 1
-      clearTimeout(timer)
-    }
-  }, [isOpen, isRunActive, performDownload, pollIntervalMs, pollingExportId, pollingRowCount, pollingTick])
+        setUiState((prev) =>
+          prev.phase === 'waiting' && prev.exportId === exportId
+            ? {
+                ...prev,
+                rowCount: job.row_count ?? prev.rowCount,
+                notice: undefined,
+              }
+            : prev,
+        )
+      } catch (error) {
+        if (!isRunActive(runId)) {
+          return
+        }
+        const resolved = resolveExportActionError(error)
+        if (resolved === null) {
+          return
+        }
+        if (resolved.kind === 'not_ready') {
+          setUiState((prev) =>
+            prev.phase === 'waiting' && prev.exportId === exportId
+              ? {
+                  ...prev,
+                  notice: '导出文件尚未生成完成，正在继续等待…',
+                }
+              : prev,
+          )
+          return
+        }
+        setUiState({ phase: 'error', message: resolved.message })
+      } finally {
+        syncInFlightRef.current = false
+      }
+    },
+    [isRunActive, performDownload],
+  )
+
+  const waitingExportId = uiState.phase === 'waiting' ? uiState.exportId : null
+
+  useSseEvent(
+    'task.updated',
+    (event) => {
+      if (
+        waitingExportId === null ||
+        event.data.subject_type !== 'export_job' ||
+        event.data.subject_id !== waitingExportId
+      ) {
+        return
+      }
+      if (event.data.state_version <= lastStateVersionRef.current) {
+        return
+      }
+      lastStateVersionRef.current = event.data.state_version
+
+      const nextPercent = event.data.progress_percent ?? null
+      setUiState((prev) =>
+        prev.phase === 'waiting' && prev.exportId === waitingExportId
+          ? {
+              ...prev,
+              progressPercent: nextPercent ?? prev.progressPercent,
+              notice: undefined,
+            }
+          : prev,
+      )
+
+      if (event.data.status === TaskStatus.succeeded || event.data.status === TaskStatus.failed) {
+        void syncExportStatus(activeRunIdRef.current, waitingExportId)
+      }
+    },
+    { enabled: isOpen && waitingExportId !== null, client: sseClient },
+  )
+
+  useSseResync(
+    () => {
+      if (waitingExportId !== null) {
+        void syncExportStatus(activeRunIdRef.current, waitingExportId)
+      }
+    },
+    { enabled: isOpen && waitingExportId !== null, client: sseClient },
+  )
 
   const handleStartExport = async () => {
     cancelActiveRun()
@@ -287,12 +328,11 @@ export function ExportDialog({
         return
       }
 
-      const initialRowCount = job.row_count ?? null
       setUiState({
-        phase: 'polling',
+        phase: 'waiting',
         exportId: job.export_id,
-        rowCount: initialRowCount,
-        pollTick: 0,
+        rowCount: job.row_count ?? null,
+        progressPercent: null,
       })
     } catch (error) {
       if (!isRunActive(runId)) {
@@ -315,7 +355,7 @@ export function ExportDialog({
     onClose()
   }
 
-  const isBusy = uiState.phase === 'submitting' || uiState.phase === 'polling' || uiState.phase === 'downloading'
+  const isBusy = uiState.phase === 'submitting' || uiState.phase === 'waiting' || uiState.phase === 'downloading'
 
   return (
     <Modal.Backdrop
@@ -374,24 +414,46 @@ export function ExportDialog({
               </Radio>
             </RadioGroup>
 
-            {uiState.phase === 'polling' || uiState.phase === 'downloading' ? (
+            {uiState.phase === 'waiting' || uiState.phase === 'downloading' ? (
               <div
                 role="status"
                 aria-live="polite"
-                className="flex items-center gap-3 rounded-lg border border-separator bg-surface-secondary px-3.5 py-3"
+                className="flex flex-col gap-2.5 rounded-lg border border-separator bg-surface-secondary px-3.5 py-3"
               >
-                <Spinner size="sm" color="accent" />
-                <div className="flex flex-col gap-0.5 text-xs">
-                  <span className="font-medium text-foreground">
-                    {uiState.phase === 'downloading' ? '正在校验并下载导出文件…' : '正在后台生成导出文件，请稍候…'}
-                  </span>
-                  {uiState.phase === 'polling' && uiState.rowCount !== null ? (
-                    <span className="text-muted tabular-nums">预计导出 {formatNumber(uiState.rowCount)} 条记录</span>
-                  ) : null}
-                  {uiState.phase === 'polling' && uiState.notice ? (
-                    <span className="text-muted">{uiState.notice}</span>
-                  ) : null}
+                <div className="flex items-center gap-3">
+                  <Spinner size="sm" color="accent" />
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-xs">
+                    <span className="font-medium text-foreground">
+                      {uiState.phase === 'downloading'
+                        ? '正在校验并下载导出文件…'
+                        : '正在后台生成导出文件，进度将实时推送…'}
+                    </span>
+                    {uiState.phase === 'waiting' && uiState.rowCount !== null ? (
+                      <span className="text-muted tabular-nums">预计导出 {formatNumber(uiState.rowCount)} 条记录</span>
+                    ) : null}
+                    {uiState.phase === 'waiting' && uiState.notice ? (
+                      <span className="text-muted">{uiState.notice}</span>
+                    ) : null}
+                  </div>
                 </div>
+
+                {uiState.phase === 'waiting' && uiState.progressPercent !== null ? (
+                  <ProgressBar
+                    aria-label="导出生成进度"
+                    valueLabel={`已完成 ${String(uiState.progressPercent)}%`}
+                    color="accent"
+                    size="sm"
+                    value={uiState.progressPercent}
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <Label className="text-xs text-muted">实时进度</Label>
+                      <span className="font-medium text-foreground tabular-nums">{uiState.progressPercent}%</span>
+                    </div>
+                    <ProgressBar.Track>
+                      <ProgressBar.Fill />
+                    </ProgressBar.Track>
+                  </ProgressBar>
+                ) : null}
               </div>
             ) : null}
 

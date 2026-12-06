@@ -10,9 +10,11 @@ import {
   ProvisioningStepKey,
   ProvisioningStepStatus,
   SessionType,
+  TaskStatus,
   TenantDisplayStatus,
   type CurrentSessionResponse,
   type PlanListItem,
+  type SseEvent,
   type TenantAdminCandidateItem,
   type TenantListItem,
   type TenantProvisioningResponse,
@@ -249,7 +251,45 @@ function makePlatformSession(permissions: string[]): CurrentSessionResponse {
   }
 }
 
+function createControllableSseStream() {
+  const encoder = new TextEncoder()
+  let controller: ReadableStreamDefaultController<Uint8Array> | null = null
+
+  const sseFetchImpl: typeof fetch = () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        controller = ctrl
+      },
+      cancel() {
+        controller = null
+      },
+    })
+    return Promise.resolve(
+      new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+      }),
+    )
+  }
+
+  return {
+    sseFetchImpl,
+    pushEvent(event: SseEvent) {
+      if (controller !== null) {
+        controller.enqueue(encoder.encode(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`))
+      }
+    },
+    close() {
+      if (controller !== null) {
+        controller.close()
+        controller = null
+      }
+    },
+  }
+}
+
 function mountTenantsApp(permissions = ALL_TENANT_PERMISSIONS) {
+  const sseStream = createControllableSseStream()
   server.use(
     http.post('*/api/v1/session/refresh', () =>
       HttpResponse.json(responseExamples.refreshSession['200'], { status: 200 }),
@@ -262,6 +302,7 @@ function mountTenantsApp(permissions = ALL_TENANT_PERMISSIONS) {
     queryClient: createAppQueryClient(),
     lockProvider: createInMemoryLockProvider(),
     broadcastChannel: createNoopChannel(),
+    sseFetchImpl: sseStream.sseFetchImpl,
   })
   setDefaultApiRuntime(manager.apiRuntime)
 
@@ -272,7 +313,7 @@ function mountTenantsApp(permissions = ALL_TENANT_PERMISSIONS) {
   })
 
   const rendered = render(<RouterProvider router={router} />)
-  return { manager, router, container: rendered.container }
+  return { manager, router, container: rendered.container, sseStream }
 }
 
 describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续跑/放弃', () => {
@@ -637,7 +678,7 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
     }
   })
 
-  test('6 步进度抽屉轮询不变量（假定时器）：provisioning 期间每 2 秒轮询，变为 ready 后立即停止并刷新列表', async () => {
+  test('6 步进度抽屉 SSE 实时同步（假定时器下零周期轮询）：收到 task.updated 才刷新，变为 ready 后刷新列表', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false })
 
     let provisioningCalls = 0
@@ -755,7 +796,7 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       }),
     )
 
-    const { manager } = mountTenantsApp()
+    const { manager, sseStream } = mountTenantsApp()
 
     try {
       await act(async () => {
@@ -773,34 +814,64 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
 
       const drawer = screen.getByRole('dialog')
       expect(provisioningCalls).toBe(1)
-      expect(within(drawer).getByText('每 2 秒自动刷新')).toBeInTheDocument()
+      expect(within(drawer).getByText('实时同步进度中')).toBeInTheDocument()
       expect(within(drawer).getByText('创建租户数据库')).toBeInTheDocument()
       expect(within(drawer).getByText('耗时：2.5 秒')).toBeInTheDocument()
 
-      // 不足 2 秒（再前进 1900ms，总 1950ms）不触发下一次轮询
+      // 假定时器推进 15 秒 → 零周期轮询，请求数仍为 1
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(1900)
+        await vi.advanceTimersByTimeAsync(15_000)
       })
       expect(provisioningCalls).toBe(1)
 
-      // 到达 2000ms → 触发第 2 次轮询（仍为 provisioning）
+      // 收到对应租户的 SSE task.updated 事件 → 触发第 2 次刷新
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(100)
+        sseStream.pushEvent({
+          type: 'task.updated',
+          tenant_id: null,
+          session_version: 2,
+          emitted_at: '2026-12-04T09:00:05Z',
+          data: {
+            task_id: '00000000-0000-4000-8000-000000000401',
+            kind: 'tenants.provision',
+            status: TaskStatus.running,
+            state_version: 2,
+            progress_percent: 33,
+            subject_type: 'tenant',
+            subject_id: TENANT_PROVISIONING.tenant_id,
+          },
+        })
+        await vi.advanceTimersByTimeAsync(50)
       })
       expect(provisioningCalls).toBe(2)
 
-      // 再过 2000ms → 触发第 3 次轮询，状态跳变为 ready
+      // 收到完成事件 → 触发第 3 次刷新，状态跳变为 ready
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(2000)
+        sseStream.pushEvent({
+          type: 'task.updated',
+          tenant_id: null,
+          session_version: 2,
+          emitted_at: '2026-12-04T09:00:08Z',
+          data: {
+            task_id: '00000000-0000-4000-8000-000000000401',
+            kind: 'tenants.provision',
+            status: TaskStatus.succeeded,
+            state_version: 3,
+            progress_percent: 100,
+            subject_type: 'tenant',
+            subject_id: TENANT_PROVISIONING.tenant_id,
+          },
+        })
+        await vi.advanceTimersByTimeAsync(50)
       })
       expect(provisioningCalls).toBe(3)
       expect(within(drawer).getByText('已完成 6 / 6 步')).toBeInTheDocument()
-      expect(within(drawer).queryByText('每 2 秒自动刷新')).not.toBeInTheDocument()
+      expect(within(drawer).queryByText('实时同步进度中')).not.toBeInTheDocument()
 
       // 状态跳变后同步刷新租户列表行
       expect(listCalls).toBeGreaterThanOrEqual(2)
 
-      // 继续推进 10 秒 → 轮询已彻底停止，请求数不再增加
+      // 继续推进 10 秒 → 无额外请求
       await act(async () => {
         await vi.advanceTimersByTimeAsync(10_000)
       })
@@ -810,7 +881,7 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
     }
   })
 
-  test('6 步进度抽屉轮询不变量（假定时器）：变为 failed 或在 provisioning 期间关闭抽屉均立即停止轮询', async () => {
+  test('6 步进度抽屉 SSE 失败与关闭解绑（假定时器）：收到失败事件展示中文原因与续跑/放弃；关闭抽屉后不再响应事件', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false })
 
     let provisioningCalls = 0
@@ -840,7 +911,7 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       }),
     )
 
-    const { manager } = mountTenantsApp()
+    const { manager, sseStream } = mountTenantsApp()
 
     try {
       await act(async () => {
@@ -856,9 +927,24 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       })
       expect(provisioningCalls).toBe(1)
 
-      // 推进 2 秒 → 跳变为 failed，展示中文失败原因与续跑/放弃开通按钮
+      // 推送失败 SSE 事件 → 跳变为 failed，展示中文失败原因与续跑/放弃开通按钮
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(2000)
+        sseStream.pushEvent({
+          type: 'task.updated',
+          tenant_id: null,
+          session_version: 2,
+          emitted_at: '2026-12-04T09:00:02Z',
+          data: {
+            task_id: '00000000-0000-4000-8000-000000000401',
+            kind: 'tenants.provision',
+            status: TaskStatus.failed,
+            state_version: 2,
+            progress_percent: 16,
+            subject_type: 'tenant',
+            subject_id: TENANT_PROVISIONING.tenant_id,
+          },
+        })
+        await vi.advanceTimersByTimeAsync(50)
       })
       expect(provisioningCalls).toBe(2)
 
@@ -867,13 +953,7 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       expect(within(drawer).getByRole('button', { name: '续跑' })).toBeInTheDocument()
       expect(within(drawer).getByRole('button', { name: '放弃开通' })).toBeInTheDocument()
 
-      // 继续推进 10 秒 → failed 状态不再轮询
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(10_000)
-      })
-      expect(provisioningCalls).toBe(2)
-
-      // 关闭抽屉，切换为持续 provisioning 模式并重新打开，随后在中途关闭抽屉 → 轮询应立即停止
+      // 关闭抽屉，切换为持续 provisioning 模式并重新打开，随后在中途关闭抽屉 → 不再响应后续事件
       fireEvent.click(within(drawer).getByRole('button', { name: '关闭' }))
       await act(async () => {
         await vi.advanceTimersByTimeAsync(50)
@@ -890,17 +970,27 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       })
       expect(provisioningCalls).toBe(1)
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(2000)
-      })
-      expect(provisioningCalls).toBe(2)
-
       // 在 provisioning 期间关闭抽屉
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭' }))
       await act(async () => {
+        sseStream.pushEvent({
+          type: 'task.updated',
+          tenant_id: null,
+          session_version: 2,
+          emitted_at: '2026-12-04T09:00:05Z',
+          data: {
+            task_id: '00000000-0000-4000-8000-000000000401',
+            kind: 'tenants.provision',
+            status: TaskStatus.running,
+            state_version: 5,
+            progress_percent: 50,
+            subject_type: 'tenant',
+            subject_id: TENANT_PROVISIONING.tenant_id,
+          },
+        })
         await vi.advanceTimersByTimeAsync(10_000)
       })
-      expect(provisioningCalls).toBe(2)
+      expect(provisioningCalls).toBe(1)
     } finally {
       manager.dispose()
     }
@@ -1137,7 +1227,7 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
     }
   })
 
-  test('行操作“续跑”成功后自动打开进度抽屉并重启每 2 秒轮询，且轮询遇 NOT_FOUND 时关闭抽屉并停止轮询', async () => {
+  test('行操作“续跑”成功后自动打开进度抽屉并经 SSE 同步，遇 NOT_FOUND 时关闭抽屉且停止响应后续事件', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false })
 
     let retryCalls = 0
@@ -1173,7 +1263,7 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       }),
     )
 
-    const { manager } = mountTenantsApp()
+    const { manager, sseStream } = mountTenantsApp()
 
     try {
       await act(async () => {
@@ -1191,9 +1281,30 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       expect(screen.getByRole('heading', { name: '租户开通进度' })).toBeInTheDocument()
       expect(provisioningCalls).toBe(1)
 
-      // 2 秒后轮询命中 404 NOT_FOUND → 关闭进度抽屉、展示中文提示并停止后续轮询
+      // 假定时器推进 10 秒不会产生周期轮询
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(2000)
+        await vi.advanceTimersByTimeAsync(10_000)
+      })
+      expect(provisioningCalls).toBe(1)
+
+      // SSE 推送事件触发刷新命中 404 NOT_FOUND → 关闭进度抽屉、展示中文提示并解绑
+      await act(async () => {
+        sseStream.pushEvent({
+          type: 'task.updated',
+          tenant_id: null,
+          session_version: 2,
+          emitted_at: '2026-12-04T09:05:00Z',
+          data: {
+            task_id: '00000000-0000-4000-8000-000000000401',
+            kind: 'tenants.provision',
+            status: TaskStatus.running,
+            state_version: 2,
+            progress_percent: 33,
+            subject_type: 'tenant',
+            subject_id: TENANT_FAILED.tenant_id,
+          },
+        })
+        await vi.advanceTimersByTimeAsync(50)
       })
       expect(provisioningCalls).toBe(2)
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -1269,7 +1380,7 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
     }
   })
 
-  test('B2 回归：failed 抽屉手动刷新挂起期间点击续跑返回新批次 202，放行旧批次 failed 响应不得覆盖新批次或停掉 2 秒轮询，终态 ready 后停止并刷新列表', async () => {
+  test('B2 回归：failed 抽屉手动刷新挂起期间点击续跑返回新批次 202，放行旧批次 failed 响应不得覆盖新批次，收到 SSE 完成事件后变为 ready 并刷新列表', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false })
 
     const OLD_ATTEMPT_ID = '00000000-0000-4000-8000-000000000411'
@@ -1362,7 +1473,7 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       }),
     )
 
-    const { manager } = mountTenantsApp()
+    const { manager, sseStream } = mountTenantsApp()
 
     try {
       await act(async () => {
@@ -1396,9 +1507,9 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       })
       expect(staleGetAborted).toBe(true)
       expect(within(drawer).getByText(NEW_ATTEMPT_ID)).toBeInTheDocument()
-      expect(within(drawer).getByText('每 2 秒自动刷新')).toBeInTheDocument()
+      expect(within(drawer).getByText('实时同步进度中')).toBeInTheDocument()
 
-      // 放行旧批次 failed 响应 → 不得覆盖新批次或停掉轮询
+      // 放行旧批次 failed 响应 → 不得覆盖新批次
       act(() => {
         releaseStaleGet?.()
       })
@@ -1407,23 +1518,38 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       })
       expect(within(drawer).getByText(NEW_ATTEMPT_ID)).toBeInTheDocument()
       expect(within(drawer).queryByText(/迟到的旧批次失败响应/)).not.toBeInTheDocument()
-      expect(within(drawer).getByText('每 2 秒自动刷新')).toBeInTheDocument()
+      expect(within(drawer).getByText('实时同步进度中')).toBeInTheDocument()
 
-      const listCallsBeforeReadyPoll = listCalls
+      const listCallsBeforeReady = listCalls
 
-      // 推进 2 秒 → 轮询仍正常运行，发起 GET #3 并变为 ready
+      // 收到 SSE 完成事件 → 发起 GET #3 并变为 ready
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(2000)
+        sseStream.pushEvent({
+          type: 'task.updated',
+          tenant_id: null,
+          session_version: 2,
+          emitted_at: '2026-12-04T09:10:00Z',
+          data: {
+            task_id: NEW_ATTEMPT_ID,
+            kind: 'tenants.provision',
+            status: TaskStatus.succeeded,
+            state_version: 3,
+            progress_percent: 100,
+            subject_type: 'tenant',
+            subject_id: TENANT_FAILED.tenant_id,
+          },
+        })
+        await vi.advanceTimersByTimeAsync(50)
       })
       expect(provisioningCalls).toBe(3)
       expect(within(drawer).getByText('已完成 6 / 6 步')).toBeInTheDocument()
-      expect(within(drawer).queryByText('每 2 秒自动刷新')).not.toBeInTheDocument()
-      expect(listCalls).toBeGreaterThan(listCallsBeforeReadyPoll)
+      expect(within(drawer).queryByText('实时同步进度中')).not.toBeInTheDocument()
+      expect(listCalls).toBeGreaterThan(listCallsBeforeReady)
       expect(
         within(within(table).getByRole('row', { name: 'zeta', hidden: true })).getByText('已就绪'),
       ).toBeInTheDocument()
 
-      // 终态后继续推进 10 秒 → 轮询已彻底停止
+      // 终态后继续推进 10 秒 → 无任何额外请求
       await act(async () => {
         await vi.advanceTimersByTimeAsync(10_000)
       })

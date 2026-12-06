@@ -646,16 +646,19 @@ async def record_platform_audit(
                 raise ValueError(f"服务器命令执行 {action.value} 必须在 detail 中提供非空字符串字段 {required_key}")
             cli_fields[required_key] = raw_val.strip()
 
-        generated_desc = (
-            f"os_user={cli_fields['os_user']}, operator={cli_fields['operator']}"
-            if "operator" in cli_fields
-            else f"os_user={cli_fields['os_user']}"
-        )
-        if actor_description is not None and clean_actor_desc != generated_desc:
-            raise ValueError(
-                f"服务器命令执行 {action.value} 的 actor_description 与已校验字段矛盾，期望 {generated_desc!r}"
+        if "os_user" in cli_fields:
+            generated_desc = (
+                f"os_user={cli_fields['os_user']}, operator={cli_fields['operator']}"
+                if "operator" in cli_fields
+                else f"os_user={cli_fields['os_user']}"
             )
-        clean_actor_desc = generated_desc
+            if actor_description is not None and clean_actor_desc != generated_desc:
+                raise ValueError(
+                    f"服务器命令执行 {action.value} 的 actor_description 与已校验字段矛盾，期望 {generated_desc!r}"
+                )
+            clean_actor_desc = generated_desc
+        elif not clean_actor_desc:
+            raise ValueError(f"服务器命令执行 {action.value} 必须提供非空 actor_description")
 
     normalized_target_id = str(target_id) if isinstance(target_id, UUID) else target_id
 

@@ -3,6 +3,8 @@ import { useLocation, useRouter } from '@tanstack/react-router'
 import {
   BookOpen,
   Building2,
+  FileClock,
+  FolderOpen,
   KeyRound,
   LayoutGrid,
   Lock,
@@ -21,6 +23,7 @@ import type { SessionMenuItem } from '@/api/generated/model'
 import { HeaderAccountMenu } from '@/features/session/components/HeaderAccountMenu'
 import { WorkspaceSwitcher } from '@/features/session/components/WorkspaceSwitcher'
 import { PageWatermark } from '@/features/settings'
+import { TaskIndicator } from '@/features/tasks'
 import { isStaleSessionResponseError } from '@/lib/api-client'
 import type { SessionManager } from '@/lib/session-manager'
 
@@ -34,6 +37,8 @@ const TENANT_ROUTE_PERMISSION_RULES: ReadonlyArray<{ prefix: string; permission:
   { prefix: '/system/roles', permission: 'role:role:read' },
   { prefix: '/system/dictionaries', permission: 'dictionary:type:read' },
   { prefix: '/system/settings', permission: 'setting:config:read' },
+  { prefix: '/system/files', permission: 'file:item:read' },
+  { prefix: '/system/audit', permission: 'audit:log:read' },
 ]
 
 export interface TenantLayoutProps {
@@ -76,6 +81,12 @@ function renderTenantMenuIcon(menuKey: string) {
   }
   if (menuKey.includes('setting')) {
     return <SlidersHorizontal className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey.includes('file')) {
+    return <FolderOpen className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey.includes('audit')) {
+    return <FileClock className="size-4 shrink-0" aria-hidden="true" />
   }
   return <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
 }
@@ -204,6 +215,8 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          <TaskIndicator workspace="tenant" sessionManager={sessionManager} />
+
           <Button
             size="sm"
             variant="ghost"
