@@ -3,6 +3,7 @@ import { DEFAULT_TENANTS_PAGE, DEFAULT_TENANTS_PAGE_SIZE, MAX_TENANTS_PAGE_SIZE 
 export interface TenantsSearch {
   page: number
   page_size: number
+  provisioning_tenant_id?: string
 }
 
 function parsePositiveInteger(raw: unknown, fallback: number, max?: number): number {
@@ -27,8 +28,12 @@ function parsePositiveInteger(raw: unknown, fallback: number, max?: number): num
 }
 
 export function parseTenantsSearch(search: Record<string, unknown>): TenantsSearch {
-  return {
+  const result: TenantsSearch = {
     page: parsePositiveInteger(search.page, DEFAULT_TENANTS_PAGE),
     page_size: parsePositiveInteger(search.page_size, DEFAULT_TENANTS_PAGE_SIZE, MAX_TENANTS_PAGE_SIZE),
   }
+  if (typeof search.provisioning_tenant_id === 'string' && search.provisioning_tenant_id.trim().length > 0) {
+    result.provisioning_tenant_id = search.provisioning_tenant_id.trim()
+  }
+  return result
 }

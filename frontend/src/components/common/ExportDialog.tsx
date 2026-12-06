@@ -440,7 +440,7 @@ export function ExportDialog({
                 {uiState.phase === 'waiting' && uiState.progressPercent !== null ? (
                   <ProgressBar
                     aria-label="导出生成进度"
-                    aria-valuetext={`已完成 ${String(uiState.progressPercent)}%`}
+                    valueLabel={`已完成 ${String(uiState.progressPercent)}%`}
                     color="accent"
                     size="sm"
                     value={uiState.progressPercent}

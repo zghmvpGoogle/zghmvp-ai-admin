@@ -114,3 +114,28 @@ export function formatPercent(
     emptyText: options?.emptyText,
   })
 }
+
+const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const
+
+export function formatBytes(value: number | null | undefined, options?: { emptyText?: string }): string {
+  const emptyText = options?.emptyText ?? EMPTY_DISPLAY
+  if (value === null || value === undefined || Number.isNaN(value) || value < 0) {
+    return emptyText
+  }
+  if (value === 0) {
+    return '0 B'
+  }
+  let unitIndex = 0
+  let current = value
+  while (current >= 1024 && unitIndex < BYTE_UNITS.length - 1) {
+    current /= 1024
+    unitIndex += 1
+  }
+  const unit = BYTE_UNITS[unitIndex] ?? 'B'
+  const fractionDigits = unitIndex === 0 ? 0 : current >= 100 ? 1 : 2
+  const formatted = formatNumber(current, {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: fractionDigits,
+  })
+  return `${formatted} ${unit}`
+}
