@@ -17,6 +17,7 @@ import { Route as PublicChangePasswordRouteImport } from './routes/_public/chang
 import { Route as PublicLoginRouteImport } from './routes/_public/login'
 import { Route as PublicMaintenanceRouteImport } from './routes/_public/maintenance'
 import { Route as PublicSelectTenantRouteImport } from './routes/_public/select-tenant'
+import { Route as TenantMessagesRouteImport } from './routes/_tenant/messages'
 import { Route as TenantProfileRouteImport } from './routes/_tenant/profile'
 import { Route as TenantTasksRouteImport } from './routes/_tenant/tasks'
 import { Route as TenantWorkspaceRouteImport } from './routes/_tenant/workspace'
@@ -25,6 +26,7 @@ import { Route as PlatformPlatformAccountsRouteImport } from './routes/_platform
 import { Route as PlatformPlatformAdminsRouteImport } from './routes/_platform/platform/admins'
 import { Route as PlatformPlatformApprovalsRouteImport } from './routes/_platform/platform/approvals'
 import { Route as PlatformPlatformAuditRouteImport } from './routes/_platform/platform/audit'
+import { Route as PlatformPlatformMessagesRouteImport } from './routes/_platform/platform/messages'
 import { Route as PlatformPlatformPlansRouteImport } from './routes/_platform/platform/plans'
 import { Route as PlatformPlatformProfileRouteImport } from './routes/_platform/platform/profile'
 import { Route as PlatformPlatformSettingsRouteImport } from './routes/_platform/platform/settings'
@@ -46,6 +48,15 @@ import { Route as TenantSystemSodRulesRouteImport } from './routes/_tenant/syste
 import { Route as TenantSystemSupportAccessRouteImport } from './routes/_tenant/system/support-access'
 import { Route as TenantSystemTemporaryGrantsRouteImport } from './routes/_tenant/system/temporary-grants'
 import { Route as TenantSystemUsersRouteImport } from './routes/_tenant/system/users'
+import { Route as PlatformPlatformAnnouncementsIndexRouteImport } from './routes/_platform/platform/announcements/index'
+import { Route as PlatformPlatformAnnouncementsNewRouteImport } from './routes/_platform/platform/announcements/new'
+import { Route as TenantAnnouncementsSourceVersionIdRouteImport } from './routes/_tenant/announcements/$source/$versionId'
+import { Route as TenantSystemAnnouncementsIndexRouteImport } from './routes/_tenant/system/announcements/index'
+import { Route as TenantSystemAnnouncementsNewRouteImport } from './routes/_tenant/system/announcements/new'
+import { Route as PlatformPlatformAnnouncementsAnnouncementIdIndexRouteImport } from './routes/_platform/platform/announcements/$announcementId/index'
+import { Route as PlatformPlatformAnnouncementsAnnouncementIdStatsRouteImport } from './routes/_platform/platform/announcements/$announcementId/stats'
+import { Route as TenantSystemAnnouncementsAnnouncementIdIndexRouteImport } from './routes/_tenant/system/announcements/$announcementId/index'
+import { Route as TenantSystemAnnouncementsAnnouncementIdStatsRouteImport } from './routes/_tenant/system/announcements/$announcementId/stats'
 
 const PlatformRouteRoute = PlatformRouteRouteImport.update({
   id: '/_platform',
@@ -83,6 +94,11 @@ const PublicSelectTenantRoute = PublicSelectTenantRouteImport.update({
   id: '/select-tenant',
   path: '/select-tenant',
   getParentRoute: () => PublicRouteRoute,
+} as any)
+const TenantMessagesRoute = TenantMessagesRouteImport.update({
+  id: '/messages',
+  path: '/messages',
+  getParentRoute: () => TenantRouteRoute,
 } as any)
 const TenantProfileRoute = TenantProfileRouteImport.update({
   id: '/profile',
@@ -126,6 +142,12 @@ const PlatformPlatformAuditRoute = PlatformPlatformAuditRouteImport.update({
   path: '/platform/audit',
   getParentRoute: () => PlatformRouteRoute,
 } as any)
+const PlatformPlatformMessagesRoute =
+  PlatformPlatformMessagesRouteImport.update({
+    id: '/platform/messages',
+    path: '/platform/messages',
+    getParentRoute: () => PlatformRouteRoute,
+  } as any)
 const PlatformPlatformPlansRoute = PlatformPlatformPlansRouteImport.update({
   id: '/platform/plans',
   path: '/platform/plans',
@@ -238,6 +260,60 @@ const TenantSystemUsersRoute = TenantSystemUsersRouteImport.update({
   path: '/system/users',
   getParentRoute: () => TenantRouteRoute,
 } as any)
+const PlatformPlatformAnnouncementsIndexRoute =
+  PlatformPlatformAnnouncementsIndexRouteImport.update({
+    id: '/platform/announcements/',
+    path: '/platform/announcements/',
+    getParentRoute: () => PlatformRouteRoute,
+  } as any)
+const PlatformPlatformAnnouncementsNewRoute =
+  PlatformPlatformAnnouncementsNewRouteImport.update({
+    id: '/platform/announcements/new',
+    path: '/platform/announcements/new',
+    getParentRoute: () => PlatformRouteRoute,
+  } as any)
+const TenantAnnouncementsSourceVersionIdRoute =
+  TenantAnnouncementsSourceVersionIdRouteImport.update({
+    id: '/announcements/$source/$versionId',
+    path: '/announcements/$source/$versionId',
+    getParentRoute: () => TenantRouteRoute,
+  } as any)
+const TenantSystemAnnouncementsIndexRoute =
+  TenantSystemAnnouncementsIndexRouteImport.update({
+    id: '/system/announcements/',
+    path: '/system/announcements/',
+    getParentRoute: () => TenantRouteRoute,
+  } as any)
+const TenantSystemAnnouncementsNewRoute =
+  TenantSystemAnnouncementsNewRouteImport.update({
+    id: '/system/announcements/new',
+    path: '/system/announcements/new',
+    getParentRoute: () => TenantRouteRoute,
+  } as any)
+const PlatformPlatformAnnouncementsAnnouncementIdIndexRoute =
+  PlatformPlatformAnnouncementsAnnouncementIdIndexRouteImport.update({
+    id: '/platform/announcements/$announcementId/',
+    path: '/platform/announcements/$announcementId/',
+    getParentRoute: () => PlatformRouteRoute,
+  } as any)
+const PlatformPlatformAnnouncementsAnnouncementIdStatsRoute =
+  PlatformPlatformAnnouncementsAnnouncementIdStatsRouteImport.update({
+    id: '/platform/announcements/$announcementId/stats',
+    path: '/platform/announcements/$announcementId/stats',
+    getParentRoute: () => PlatformRouteRoute,
+  } as any)
+const TenantSystemAnnouncementsAnnouncementIdIndexRoute =
+  TenantSystemAnnouncementsAnnouncementIdIndexRouteImport.update({
+    id: '/system/announcements/$announcementId/',
+    path: '/system/announcements/$announcementId/',
+    getParentRoute: () => TenantRouteRoute,
+  } as any)
+const TenantSystemAnnouncementsAnnouncementIdStatsRoute =
+  TenantSystemAnnouncementsAnnouncementIdStatsRouteImport.update({
+    id: '/system/announcements/$announcementId/stats',
+    path: '/system/announcements/$announcementId/stats',
+    getParentRoute: () => TenantRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof PublicIndexRoute
@@ -245,6 +321,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof PublicLoginRoute
   '/maintenance': typeof PublicMaintenanceRoute
   '/select-tenant': typeof PublicSelectTenantRoute
+  '/messages': typeof TenantMessagesRoute
   '/profile': typeof TenantProfileRoute
   '/tasks': typeof TenantTasksRoute
   '/workspace': typeof TenantWorkspaceRoute
@@ -252,6 +329,7 @@ export interface FileRoutesByFullPath {
   '/platform/admins': typeof PlatformPlatformAdminsRoute
   '/platform/approvals': typeof PlatformPlatformApprovalsRoute
   '/platform/audit': typeof PlatformPlatformAuditRoute
+  '/platform/messages': typeof PlatformPlatformMessagesRoute
   '/platform/plans': typeof PlatformPlatformPlansRoute
   '/platform/profile': typeof PlatformPlatformProfileRoute
   '/platform/settings': typeof PlatformPlatformSettingsRoute
@@ -274,6 +352,15 @@ export interface FileRoutesByFullPath {
   '/system/temporary-grants': typeof TenantSystemTemporaryGrantsRoute
   '/system/users': typeof TenantSystemUsersRoute
   '/platform/': typeof PlatformPlatformIndexRoute
+  '/platform/announcements/new': typeof PlatformPlatformAnnouncementsNewRoute
+  '/announcements/$source/$versionId': typeof TenantAnnouncementsSourceVersionIdRoute
+  '/system/announcements/new': typeof TenantSystemAnnouncementsNewRoute
+  '/platform/announcements/': typeof PlatformPlatformAnnouncementsIndexRoute
+  '/system/announcements/': typeof TenantSystemAnnouncementsIndexRoute
+  '/platform/announcements/$announcementId/stats': typeof PlatformPlatformAnnouncementsAnnouncementIdStatsRoute
+  '/system/announcements/$announcementId/stats': typeof TenantSystemAnnouncementsAnnouncementIdStatsRoute
+  '/platform/announcements/$announcementId/': typeof PlatformPlatformAnnouncementsAnnouncementIdIndexRoute
+  '/system/announcements/$announcementId/': typeof TenantSystemAnnouncementsAnnouncementIdIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof PublicIndexRoute
@@ -281,6 +368,7 @@ export interface FileRoutesByTo {
   '/login': typeof PublicLoginRoute
   '/maintenance': typeof PublicMaintenanceRoute
   '/select-tenant': typeof PublicSelectTenantRoute
+  '/messages': typeof TenantMessagesRoute
   '/profile': typeof TenantProfileRoute
   '/tasks': typeof TenantTasksRoute
   '/workspace': typeof TenantWorkspaceRoute
@@ -288,6 +376,7 @@ export interface FileRoutesByTo {
   '/platform/admins': typeof PlatformPlatformAdminsRoute
   '/platform/approvals': typeof PlatformPlatformApprovalsRoute
   '/platform/audit': typeof PlatformPlatformAuditRoute
+  '/platform/messages': typeof PlatformPlatformMessagesRoute
   '/platform/plans': typeof PlatformPlatformPlansRoute
   '/platform/profile': typeof PlatformPlatformProfileRoute
   '/platform/settings': typeof PlatformPlatformSettingsRoute
@@ -310,6 +399,15 @@ export interface FileRoutesByTo {
   '/system/temporary-grants': typeof TenantSystemTemporaryGrantsRoute
   '/system/users': typeof TenantSystemUsersRoute
   '/platform': typeof PlatformPlatformIndexRoute
+  '/platform/announcements/new': typeof PlatformPlatformAnnouncementsNewRoute
+  '/announcements/$source/$versionId': typeof TenantAnnouncementsSourceVersionIdRoute
+  '/system/announcements/new': typeof TenantSystemAnnouncementsNewRoute
+  '/platform/announcements': typeof PlatformPlatformAnnouncementsIndexRoute
+  '/system/announcements': typeof TenantSystemAnnouncementsIndexRoute
+  '/platform/announcements/$announcementId/stats': typeof PlatformPlatformAnnouncementsAnnouncementIdStatsRoute
+  '/system/announcements/$announcementId/stats': typeof TenantSystemAnnouncementsAnnouncementIdStatsRoute
+  '/platform/announcements/$announcementId': typeof PlatformPlatformAnnouncementsAnnouncementIdIndexRoute
+  '/system/announcements/$announcementId': typeof TenantSystemAnnouncementsAnnouncementIdIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -320,6 +418,7 @@ export interface FileRoutesById {
   '/_public/login': typeof PublicLoginRoute
   '/_public/maintenance': typeof PublicMaintenanceRoute
   '/_public/select-tenant': typeof PublicSelectTenantRoute
+  '/_tenant/messages': typeof TenantMessagesRoute
   '/_tenant/profile': typeof TenantProfileRoute
   '/_tenant/tasks': typeof TenantTasksRoute
   '/_tenant/workspace': typeof TenantWorkspaceRoute
@@ -328,6 +427,7 @@ export interface FileRoutesById {
   '/_platform/platform/admins': typeof PlatformPlatformAdminsRoute
   '/_platform/platform/approvals': typeof PlatformPlatformApprovalsRoute
   '/_platform/platform/audit': typeof PlatformPlatformAuditRoute
+  '/_platform/platform/messages': typeof PlatformPlatformMessagesRoute
   '/_platform/platform/plans': typeof PlatformPlatformPlansRoute
   '/_platform/platform/profile': typeof PlatformPlatformProfileRoute
   '/_platform/platform/settings': typeof PlatformPlatformSettingsRoute
@@ -350,6 +450,15 @@ export interface FileRoutesById {
   '/_tenant/system/temporary-grants': typeof TenantSystemTemporaryGrantsRoute
   '/_tenant/system/users': typeof TenantSystemUsersRoute
   '/_platform/platform/': typeof PlatformPlatformIndexRoute
+  '/_platform/platform/announcements/new': typeof PlatformPlatformAnnouncementsNewRoute
+  '/_tenant/announcements/$source/$versionId': typeof TenantAnnouncementsSourceVersionIdRoute
+  '/_tenant/system/announcements/new': typeof TenantSystemAnnouncementsNewRoute
+  '/_platform/platform/announcements/': typeof PlatformPlatformAnnouncementsIndexRoute
+  '/_tenant/system/announcements/': typeof TenantSystemAnnouncementsIndexRoute
+  '/_platform/platform/announcements/$announcementId/stats': typeof PlatformPlatformAnnouncementsAnnouncementIdStatsRoute
+  '/_tenant/system/announcements/$announcementId/stats': typeof TenantSystemAnnouncementsAnnouncementIdStatsRoute
+  '/_platform/platform/announcements/$announcementId/': typeof PlatformPlatformAnnouncementsAnnouncementIdIndexRoute
+  '/_tenant/system/announcements/$announcementId/': typeof TenantSystemAnnouncementsAnnouncementIdIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -359,6 +468,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/maintenance'
     | '/select-tenant'
+    | '/messages'
     | '/profile'
     | '/tasks'
     | '/workspace'
@@ -366,6 +476,7 @@ export interface FileRouteTypes {
     | '/platform/admins'
     | '/platform/approvals'
     | '/platform/audit'
+    | '/platform/messages'
     | '/platform/plans'
     | '/platform/profile'
     | '/platform/settings'
@@ -388,6 +499,15 @@ export interface FileRouteTypes {
     | '/system/temporary-grants'
     | '/system/users'
     | '/platform/'
+    | '/platform/announcements/new'
+    | '/announcements/$source/$versionId'
+    | '/system/announcements/new'
+    | '/platform/announcements/'
+    | '/system/announcements/'
+    | '/platform/announcements/$announcementId/stats'
+    | '/system/announcements/$announcementId/stats'
+    | '/platform/announcements/$announcementId/'
+    | '/system/announcements/$announcementId/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -395,6 +515,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/maintenance'
     | '/select-tenant'
+    | '/messages'
     | '/profile'
     | '/tasks'
     | '/workspace'
@@ -402,6 +523,7 @@ export interface FileRouteTypes {
     | '/platform/admins'
     | '/platform/approvals'
     | '/platform/audit'
+    | '/platform/messages'
     | '/platform/plans'
     | '/platform/profile'
     | '/platform/settings'
@@ -424,6 +546,15 @@ export interface FileRouteTypes {
     | '/system/temporary-grants'
     | '/system/users'
     | '/platform'
+    | '/platform/announcements/new'
+    | '/announcements/$source/$versionId'
+    | '/system/announcements/new'
+    | '/platform/announcements'
+    | '/system/announcements'
+    | '/platform/announcements/$announcementId/stats'
+    | '/system/announcements/$announcementId/stats'
+    | '/platform/announcements/$announcementId'
+    | '/system/announcements/$announcementId'
   id:
     | '__root__'
     | '/_platform'
@@ -433,6 +564,7 @@ export interface FileRouteTypes {
     | '/_public/login'
     | '/_public/maintenance'
     | '/_public/select-tenant'
+    | '/_tenant/messages'
     | '/_tenant/profile'
     | '/_tenant/tasks'
     | '/_tenant/workspace'
@@ -441,6 +573,7 @@ export interface FileRouteTypes {
     | '/_platform/platform/admins'
     | '/_platform/platform/approvals'
     | '/_platform/platform/audit'
+    | '/_platform/platform/messages'
     | '/_platform/platform/plans'
     | '/_platform/platform/profile'
     | '/_platform/platform/settings'
@@ -463,6 +596,15 @@ export interface FileRouteTypes {
     | '/_tenant/system/temporary-grants'
     | '/_tenant/system/users'
     | '/_platform/platform/'
+    | '/_platform/platform/announcements/new'
+    | '/_tenant/announcements/$source/$versionId'
+    | '/_tenant/system/announcements/new'
+    | '/_platform/platform/announcements/'
+    | '/_tenant/system/announcements/'
+    | '/_platform/platform/announcements/$announcementId/stats'
+    | '/_tenant/system/announcements/$announcementId/stats'
+    | '/_platform/platform/announcements/$announcementId/'
+    | '/_tenant/system/announcements/$announcementId/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -529,6 +671,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PublicSelectTenantRouteImport
       parentRoute: typeof PublicRouteRoute
     }
+    '/_tenant/messages': {
+      id: '/_tenant/messages'
+      path: '/messages'
+      fullPath: '/messages'
+      preLoaderRoute: typeof TenantMessagesRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
     '/_tenant/profile': {
       id: '/_tenant/profile'
       path: '/profile'
@@ -583,6 +732,13 @@ declare module '@tanstack/react-router' {
       path: '/platform/audit'
       fullPath: '/platform/audit'
       preLoaderRoute: typeof PlatformPlatformAuditRouteImport
+      parentRoute: typeof PlatformRouteRoute
+    }
+    '/_platform/platform/messages': {
+      id: '/_platform/platform/messages'
+      path: '/platform/messages'
+      fullPath: '/platform/messages'
+      preLoaderRoute: typeof PlatformPlatformMessagesRouteImport
       parentRoute: typeof PlatformRouteRoute
     }
     '/_platform/platform/plans': {
@@ -732,6 +888,69 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TenantSystemUsersRouteImport
       parentRoute: typeof TenantRouteRoute
     }
+    '/_platform/platform/announcements/': {
+      id: '/_platform/platform/announcements/'
+      path: '/platform/announcements'
+      fullPath: '/platform/announcements/'
+      preLoaderRoute: typeof PlatformPlatformAnnouncementsIndexRouteImport
+      parentRoute: typeof PlatformRouteRoute
+    }
+    '/_platform/platform/announcements/new': {
+      id: '/_platform/platform/announcements/new'
+      path: '/platform/announcements/new'
+      fullPath: '/platform/announcements/new'
+      preLoaderRoute: typeof PlatformPlatformAnnouncementsNewRouteImport
+      parentRoute: typeof PlatformRouteRoute
+    }
+    '/_tenant/announcements/$source/$versionId': {
+      id: '/_tenant/announcements/$source/$versionId'
+      path: '/announcements/$source/$versionId'
+      fullPath: '/announcements/$source/$versionId'
+      preLoaderRoute: typeof TenantAnnouncementsSourceVersionIdRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
+    '/_tenant/system/announcements/': {
+      id: '/_tenant/system/announcements/'
+      path: '/system/announcements'
+      fullPath: '/system/announcements/'
+      preLoaderRoute: typeof TenantSystemAnnouncementsIndexRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
+    '/_tenant/system/announcements/new': {
+      id: '/_tenant/system/announcements/new'
+      path: '/system/announcements/new'
+      fullPath: '/system/announcements/new'
+      preLoaderRoute: typeof TenantSystemAnnouncementsNewRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
+    '/_platform/platform/announcements/$announcementId/': {
+      id: '/_platform/platform/announcements/$announcementId/'
+      path: '/platform/announcements/$announcementId'
+      fullPath: '/platform/announcements/$announcementId/'
+      preLoaderRoute: typeof PlatformPlatformAnnouncementsAnnouncementIdIndexRouteImport
+      parentRoute: typeof PlatformRouteRoute
+    }
+    '/_platform/platform/announcements/$announcementId/stats': {
+      id: '/_platform/platform/announcements/$announcementId/stats'
+      path: '/platform/announcements/$announcementId/stats'
+      fullPath: '/platform/announcements/$announcementId/stats'
+      preLoaderRoute: typeof PlatformPlatformAnnouncementsAnnouncementIdStatsRouteImport
+      parentRoute: typeof PlatformRouteRoute
+    }
+    '/_tenant/system/announcements/$announcementId/': {
+      id: '/_tenant/system/announcements/$announcementId/'
+      path: '/system/announcements/$announcementId'
+      fullPath: '/system/announcements/$announcementId/'
+      preLoaderRoute: typeof TenantSystemAnnouncementsAnnouncementIdIndexRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
+    '/_tenant/system/announcements/$announcementId/stats': {
+      id: '/_tenant/system/announcements/$announcementId/stats'
+      path: '/system/announcements/$announcementId/stats'
+      fullPath: '/system/announcements/$announcementId/stats'
+      preLoaderRoute: typeof TenantSystemAnnouncementsAnnouncementIdStatsRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
   }
 }
 
@@ -740,6 +959,7 @@ interface PlatformRouteRouteChildren {
   PlatformPlatformAdminsRoute: typeof PlatformPlatformAdminsRoute
   PlatformPlatformApprovalsRoute: typeof PlatformPlatformApprovalsRoute
   PlatformPlatformAuditRoute: typeof PlatformPlatformAuditRoute
+  PlatformPlatformMessagesRoute: typeof PlatformPlatformMessagesRoute
   PlatformPlatformPlansRoute: typeof PlatformPlatformPlansRoute
   PlatformPlatformProfileRoute: typeof PlatformPlatformProfileRoute
   PlatformPlatformSettingsRoute: typeof PlatformPlatformSettingsRoute
@@ -747,6 +967,10 @@ interface PlatformRouteRouteChildren {
   PlatformPlatformTasksRoute: typeof PlatformPlatformTasksRoute
   PlatformPlatformTenantsRoute: typeof PlatformPlatformTenantsRoute
   PlatformPlatformIndexRoute: typeof PlatformPlatformIndexRoute
+  PlatformPlatformAnnouncementsNewRoute: typeof PlatformPlatformAnnouncementsNewRoute
+  PlatformPlatformAnnouncementsIndexRoute: typeof PlatformPlatformAnnouncementsIndexRoute
+  PlatformPlatformAnnouncementsAnnouncementIdStatsRoute: typeof PlatformPlatformAnnouncementsAnnouncementIdStatsRoute
+  PlatformPlatformAnnouncementsAnnouncementIdIndexRoute: typeof PlatformPlatformAnnouncementsAnnouncementIdIndexRoute
 }
 
 const PlatformRouteRouteChildren: PlatformRouteRouteChildren = {
@@ -754,6 +978,7 @@ const PlatformRouteRouteChildren: PlatformRouteRouteChildren = {
   PlatformPlatformAdminsRoute: PlatformPlatformAdminsRoute,
   PlatformPlatformApprovalsRoute: PlatformPlatformApprovalsRoute,
   PlatformPlatformAuditRoute: PlatformPlatformAuditRoute,
+  PlatformPlatformMessagesRoute: PlatformPlatformMessagesRoute,
   PlatformPlatformPlansRoute: PlatformPlatformPlansRoute,
   PlatformPlatformProfileRoute: PlatformPlatformProfileRoute,
   PlatformPlatformSettingsRoute: PlatformPlatformSettingsRoute,
@@ -761,6 +986,13 @@ const PlatformRouteRouteChildren: PlatformRouteRouteChildren = {
   PlatformPlatformTasksRoute: PlatformPlatformTasksRoute,
   PlatformPlatformTenantsRoute: PlatformPlatformTenantsRoute,
   PlatformPlatformIndexRoute: PlatformPlatformIndexRoute,
+  PlatformPlatformAnnouncementsNewRoute: PlatformPlatformAnnouncementsNewRoute,
+  PlatformPlatformAnnouncementsIndexRoute:
+    PlatformPlatformAnnouncementsIndexRoute,
+  PlatformPlatformAnnouncementsAnnouncementIdStatsRoute:
+    PlatformPlatformAnnouncementsAnnouncementIdStatsRoute,
+  PlatformPlatformAnnouncementsAnnouncementIdIndexRoute:
+    PlatformPlatformAnnouncementsAnnouncementIdIndexRoute,
 }
 
 const PlatformRouteRouteWithChildren = PlatformRouteRoute._addFileChildren(
@@ -788,6 +1020,7 @@ const PublicRouteRouteWithChildren = PublicRouteRoute._addFileChildren(
 )
 
 interface TenantRouteRouteChildren {
+  TenantMessagesRoute: typeof TenantMessagesRoute
   TenantProfileRoute: typeof TenantProfileRoute
   TenantTasksRoute: typeof TenantTasksRoute
   TenantWorkspaceRoute: typeof TenantWorkspaceRoute
@@ -806,9 +1039,15 @@ interface TenantRouteRouteChildren {
   TenantSystemSupportAccessRoute: typeof TenantSystemSupportAccessRoute
   TenantSystemTemporaryGrantsRoute: typeof TenantSystemTemporaryGrantsRoute
   TenantSystemUsersRoute: typeof TenantSystemUsersRoute
+  TenantAnnouncementsSourceVersionIdRoute: typeof TenantAnnouncementsSourceVersionIdRoute
+  TenantSystemAnnouncementsNewRoute: typeof TenantSystemAnnouncementsNewRoute
+  TenantSystemAnnouncementsIndexRoute: typeof TenantSystemAnnouncementsIndexRoute
+  TenantSystemAnnouncementsAnnouncementIdStatsRoute: typeof TenantSystemAnnouncementsAnnouncementIdStatsRoute
+  TenantSystemAnnouncementsAnnouncementIdIndexRoute: typeof TenantSystemAnnouncementsAnnouncementIdIndexRoute
 }
 
 const TenantRouteRouteChildren: TenantRouteRouteChildren = {
+  TenantMessagesRoute: TenantMessagesRoute,
   TenantProfileRoute: TenantProfileRoute,
   TenantTasksRoute: TenantTasksRoute,
   TenantWorkspaceRoute: TenantWorkspaceRoute,
@@ -827,6 +1066,14 @@ const TenantRouteRouteChildren: TenantRouteRouteChildren = {
   TenantSystemSupportAccessRoute: TenantSystemSupportAccessRoute,
   TenantSystemTemporaryGrantsRoute: TenantSystemTemporaryGrantsRoute,
   TenantSystemUsersRoute: TenantSystemUsersRoute,
+  TenantAnnouncementsSourceVersionIdRoute:
+    TenantAnnouncementsSourceVersionIdRoute,
+  TenantSystemAnnouncementsNewRoute: TenantSystemAnnouncementsNewRoute,
+  TenantSystemAnnouncementsIndexRoute: TenantSystemAnnouncementsIndexRoute,
+  TenantSystemAnnouncementsAnnouncementIdStatsRoute:
+    TenantSystemAnnouncementsAnnouncementIdStatsRoute,
+  TenantSystemAnnouncementsAnnouncementIdIndexRoute:
+    TenantSystemAnnouncementsAnnouncementIdIndexRoute,
 }
 
 const TenantRouteRouteWithChildren = TenantRouteRoute._addFileChildren(

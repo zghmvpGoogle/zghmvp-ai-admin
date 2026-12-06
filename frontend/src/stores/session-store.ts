@@ -48,6 +48,10 @@ export interface SessionState {
   notification: SessionNotificationRecord | null
   /** 最近一次会话同步（如 /session/me 或启动初始化）失败的可观察错误信息 */
   lastSyncError: string | null
+  /** 当前租户工作会话是否处于强制紧急公告确认拦截期 */
+  announcementAckBlocked: boolean
+  /** 每次收到 ANNOUNCEMENT_ACK_REQUIRED 时递增，驱动 ReminderHost 立即拉取待处理公告并弹出紧急遮罩 */
+  announcementAckTriggerCount: number
 }
 
 export interface BeginSessionTransitionOptions {
@@ -80,6 +84,8 @@ export interface SessionActions {
   pushNotification: (notification: SessionNotificationInput) => SessionNotificationRecord
   dismissNotification: (id?: number) => void
   setLastSyncError: (message: string | null) => void
+  setAnnouncementAckBlocked: (blocked: boolean) => void
+  triggerAnnouncementAckRequired: () => void
   reset: () => void
 }
 
@@ -101,6 +107,8 @@ const INITIAL_SESSION_STATE: SessionState = {
   workspaceUnavailableMessage: null,
   notification: null,
   lastSyncError: null,
+  announcementAckBlocked: false,
+  announcementAckTriggerCount: 0,
 }
 
 export function createSessionStore(): SessionStore {
@@ -152,6 +160,8 @@ export function createSessionStore(): SessionStore {
         revokedReasonMessage: null,
         workspaceUnavailableMessage: null,
         lastSyncError: null,
+        announcementAckBlocked: false,
+        announcementAckTriggerCount: 0,
       })
       return nextVersion
     },
@@ -182,6 +192,8 @@ export function createSessionStore(): SessionStore {
         revokedReasonMessage,
         workspaceUnavailableMessage: null,
         lastSyncError: null,
+        announcementAckBlocked: false,
+        announcementAckTriggerCount: 0,
       })
 
       return nextVersion
@@ -239,6 +251,17 @@ export function createSessionStore(): SessionStore {
 
     setLastSyncError(message) {
       set({ lastSyncError: message })
+    },
+
+    setAnnouncementAckBlocked(blocked) {
+      set({ announcementAckBlocked: blocked })
+    },
+
+    triggerAnnouncementAckRequired() {
+      set((state) => ({
+        announcementAckBlocked: true,
+        announcementAckTriggerCount: state.announcementAckTriggerCount + 1,
+      }))
     },
 
     reset() {

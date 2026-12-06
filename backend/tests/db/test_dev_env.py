@@ -3335,7 +3335,14 @@ def test_setup_seeds_golden_sample_via_services_allows_subject_logins_and_repeat
                         depts_a = {d.name: d for d in (await a_sess.execute(select(Department))).scalars().all()}
                         assert set(depts_a) == {"开发租户 Alpha", "华东大区", "财务部", "销售一部", "销售二部"}
                         roles_a = {r.code for r in (await a_sess.execute(select(Role))).scalars().all()}
-                        assert roles_a == {"tenant_admin", "dept_manager", "staff", "hidden_viewer", "tenant_auditor"}
+                        assert roles_a == {
+                            "tenant_admin",
+                            "dept_manager",
+                            "staff",
+                            "hidden_viewer",
+                            "tenant_auditor",
+                            "announcement_publisher",
+                        }
                         emps_a = {
                             str(e.employee_no): e
                             for e in (await a_sess.execute(select(Employee))).scalars().all()

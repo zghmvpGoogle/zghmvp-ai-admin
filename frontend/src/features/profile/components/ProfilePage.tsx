@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react'
 
 import { ErrorCode, SessionType, type MySessionItem } from '@/api/generated/model'
 import { ProChip, ProRowActions, ProTable, type ProTableColumn } from '@/components/common'
+import { NotificationPreferencesCard } from '@/features/notifications'
 import { ChangePasswordDialog } from '@/features/profile/components/ChangePasswordDialog'
 import { EditProfileDrawer } from '@/features/profile/components/EditProfileDrawer'
 import {
@@ -389,6 +390,8 @@ export function ProfilePage({ sessionManager = defaultSessionManager }: ProfileP
               建议定期更新登录密码；修改密码后系统将自动撤销其他设备上的全部会话，当前页面保持在线。
             </Card.Content>
           </Card>
+
+          <NotificationPreferencesCard sessionManager={sessionManager} />
 
           <ProTable
             title="登录设备"

@@ -9,4 +9,10 @@ import type { WatermarkDisplayInfo } from './watermarkDisplayInfo';
 export interface SessionDisplayInfo {
   /** 当前工作区页面水印展示配置 */
   watermark: WatermarkDisplayInfo;
+  /**
+     * 当前工作区生效的公告最短阅读秒数上限
+     * @minimum 0
+     * @maximum 300
+     */
+  announcement_max_min_read_seconds?: number;
 }

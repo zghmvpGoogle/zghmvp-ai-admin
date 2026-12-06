@@ -1498,7 +1498,8 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
                 "watermark": {
                     "enabled": True,
                     "text": f"{created.display_name} {created.username}",
-                }
+                },
+                "announcement_max_min_read_seconds": 60,
             },
         }
 

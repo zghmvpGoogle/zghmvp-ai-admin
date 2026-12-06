@@ -136,6 +136,12 @@ class WatermarkDisplayInfo(BaseModel):
 
 class SessionDisplayInfo(BaseModel):
     watermark: WatermarkDisplayInfo = Field(description="当前工作区页面水印展示配置")
+    announcement_max_min_read_seconds: int = Field(
+        default=60,
+        ge=0,
+        le=300,
+        description="当前工作区生效的公告最短阅读秒数上限",
+    )
 
 
 __all__ = [

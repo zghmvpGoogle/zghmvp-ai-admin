@@ -7,6 +7,7 @@ export interface TasksSearchParams {
   tab: TasksTab
   status?: TaskStatus
   kind?: string
+  task_id?: string
   page: number
   page_size: number
 }
@@ -26,6 +27,8 @@ function parsePositiveInt(raw: unknown, fallback: number, max?: number): number 
   return max !== undefined ? Math.min(num, max) : num
 }
 
+const UUID_PARAM_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 export function validateTasksSearchParams(raw: Record<string, unknown>): TasksSearchParams {
   const tab: TasksTab = raw.tab === 'all' ? 'all' : 'mine'
   const page = parsePositiveInt(raw.page, TASKS_DEFAULT_PAGE)
@@ -37,6 +40,9 @@ export function validateTasksSearchParams(raw: Record<string, unknown>): TasksSe
   }
   if (typeof raw.kind === 'string' && raw.kind.trim().length > 0) {
     result.kind = raw.kind.trim()
+  }
+  if (typeof raw.task_id === 'string' && UUID_PARAM_RE.test(raw.task_id.trim())) {
+    result.task_id = raw.task_id.trim()
   }
   return result
 }

@@ -290,6 +290,20 @@ async function mockTenantsApi(page: Page) {
     })
   })
 
+  await page.route('**/api/v1/me/notifications/summary', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        unread_count: 0,
+        urgent_pending: [],
+        important_unread: [],
+        active_banners: [],
+        server_now: '2026-12-04T05:00:00Z',
+      }),
+    })
+  })
+
   await page.route('**/api/v1/events/stream', async (route) => {
     const readyPayload = JSON.stringify({
       type: 'ready',
