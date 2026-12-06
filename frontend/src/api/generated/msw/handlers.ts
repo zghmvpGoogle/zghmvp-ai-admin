@@ -26,6 +26,57 @@ export const responseExamples = {
       }
     }
   },
+  "acknowledgeMyAnnouncement": {
+    "200": {
+      "version_id": "00000000-0000-4000-8000-000000000802",
+      "acknowledged_at": "2026-12-06T08:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ANNOUNCEMENT_MIN_READ_NOT_MET",
+      "message": "请至少阅读满 5 秒后再确认（剩余 3 秒）",
+      "detail": {
+        "reason": "too_early",
+        "ack_available_at": "2026-12-06T08:00:05+00:00",
+        "remaining_seconds": 3
+      }
+    }
+  },
+  "acknowledgeMyNotification": {
+    "200": {
+      "notification_id": "00000000-0000-4000-8000-000000000501",
+      "acknowledged_at": "2026-12-06T08:05:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "TENANT_SELECTION_REQUIRED",
+      "message": "请先选择租户或进入平台管理后再继续操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "通知不存在",
+      "detail": null
+    }
+  },
   "addUserGroupMembers": {
     "200": {
       "group_id": "00000000-0000-4000-8000-000000000501",
@@ -418,6 +469,62 @@ export const responseExamples = {
       }
     }
   },
+  "copyAnnouncement": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000801",
+      "status": "draft",
+      "version": 1,
+      "title": "系统维护通知",
+      "summary": "本周日晚间例行维护",
+      "content": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph"
+          }
+        ]
+      },
+      "level": "important",
+      "enforced": false,
+      "min_read_seconds": 0,
+      "targets": {
+        "all": true,
+        "departments": [],
+        "roles": [],
+        "groups": [],
+        "employees": []
+      },
+      "scheduled_at": null,
+      "expires_at": null,
+      "pinned": false,
+      "current_version_no": 0,
+      "owner_id": "00000000-0000-4000-8000-000000000804",
+      "owner_name": "管理员",
+      "can_edit": true,
+      "can_manage_collaborators": true,
+      "revoked_at": null,
+      "revoke_reason": null,
+      "created_at": "2026-12-06T08:00:00Z",
+      "updated_at": "2026-12-06T08:00:00Z",
+      "versions": [],
+      "collaborators": []
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    }
+  },
   "copyEmployeePermissions": {
     "200": {
       "created": {
@@ -469,6 +576,129 @@ export const responseExamples = {
             ],
             "code": "invalid_permission_code",
             "message": "参数不合法"
+          }
+        ]
+      }
+    }
+  },
+  "copyPlatformAnnouncement": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000801",
+      "status": "draft",
+      "version": 1,
+      "title": "系统维护通知",
+      "summary": "本周日晚间例行维护",
+      "content": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph"
+          }
+        ]
+      },
+      "level": "important",
+      "enforced": false,
+      "min_read_seconds": 0,
+      "targets": {
+        "all": true,
+        "departments": [],
+        "roles": [],
+        "groups": [],
+        "employees": []
+      },
+      "scheduled_at": null,
+      "expires_at": null,
+      "pinned": false,
+      "current_version_no": 0,
+      "owner_id": "00000000-0000-4000-8000-000000000804",
+      "owner_name": "管理员",
+      "can_edit": true,
+      "can_manage_collaborators": true,
+      "revoked_at": null,
+      "revoke_reason": null,
+      "created_at": "2026-12-06T08:00:00Z",
+      "updated_at": "2026-12-06T08:00:00Z",
+      "versions": [],
+      "collaborators": []
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    }
+  },
+  "createAnnouncementDraft": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000801",
+      "status": "draft",
+      "version": 1,
+      "title": "系统维护通知",
+      "summary": "本周日晚间例行维护",
+      "content": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph"
+          }
+        ]
+      },
+      "level": "important",
+      "enforced": false,
+      "min_read_seconds": 0,
+      "targets": {
+        "all": true,
+        "departments": [],
+        "roles": [],
+        "groups": [],
+        "employees": []
+      },
+      "scheduled_at": null,
+      "expires_at": null,
+      "pinned": false,
+      "current_version_no": 0,
+      "owner_id": "00000000-0000-4000-8000-000000000804",
+      "owner_name": "管理员",
+      "can_edit": true,
+      "can_manage_collaborators": true,
+      "revoked_at": null,
+      "revoke_reason": null,
+      "created_at": "2026-12-06T08:00:00Z",
+      "updated_at": "2026-12-06T08:00:00Z",
+      "versions": [],
+      "collaborators": []
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "请求参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "title"
+            ],
+            "code": "title_required",
+            "message": "发布公告前必须填写标题"
           }
         ]
       }
@@ -1040,6 +1270,73 @@ export const responseExamples = {
       }
     }
   },
+  "createPlatformAnnouncementDraft": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000801",
+      "status": "draft",
+      "version": 1,
+      "title": "系统维护通知",
+      "summary": "本周日晚间例行维护",
+      "content": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph"
+          }
+        ]
+      },
+      "level": "important",
+      "enforced": false,
+      "min_read_seconds": 0,
+      "targets": {
+        "all": true,
+        "departments": [],
+        "roles": [],
+        "groups": [],
+        "employees": []
+      },
+      "scheduled_at": null,
+      "expires_at": null,
+      "pinned": false,
+      "current_version_no": 0,
+      "owner_id": "00000000-0000-4000-8000-000000000804",
+      "owner_name": "管理员",
+      "can_edit": true,
+      "can_manage_collaborators": true,
+      "revoked_at": null,
+      "revoke_reason": null,
+      "created_at": "2026-12-06T08:00:00Z",
+      "updated_at": "2026-12-06T08:00:00Z",
+      "versions": [],
+      "collaborators": []
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "请求参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "title"
+            ],
+            "code": "title_required",
+            "message": "发布公告前必须填写标题"
+          }
+        ]
+      }
+    }
+  },
   "createPlatformApproval": {
     "201": {
       "approval_id": "00000000-0000-4000-8000-000000000801",
@@ -1568,6 +1865,34 @@ export const responseExamples = {
       ]
     }
   },
+  "deleteAnnouncementDraft": {
+    "200": {
+      "deleted_id": "00000000-0000-4000-8000-000000000801"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ANNOUNCEMENT_STATE_CONFLICT",
+      "message": "当前公告状态不允许执行该操作",
+      "detail": {
+        "status": "revoked",
+        "reason": "already_revoked"
+      }
+    }
+  },
   "deleteDenyRule": {
     "401": {
       "code": "AUTH_REQUIRED",
@@ -1742,6 +2067,34 @@ export const responseExamples = {
       "code": "NOT_FOUND",
       "message": "目标资源不存在",
       "detail": null
+    }
+  },
+  "deletePlatformAnnouncementDraft": {
+    "200": {
+      "deleted_id": "00000000-0000-4000-8000-000000000801"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ANNOUNCEMENT_STATE_CONFLICT",
+      "message": "当前公告状态不允许执行该操作",
+      "detail": {
+        "status": "revoked",
+        "reason": "already_revoked"
+      }
     }
   },
   "deleteRole": {
@@ -1937,6 +2290,94 @@ export const responseExamples = {
       }
     }
   },
+  "dismissMyAnnouncementBanner": {
+    "200": {
+      "version_id": "00000000-0000-4000-8000-000000000802",
+      "dismissed_at": "2026-12-06T08:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "ANNOUNCEMENT_ACK_REQUIRED",
+      "message": "您有必须阅读并确认的紧急公告，请确认后再继续操作",
+      "detail": {
+        "pending_count": 1
+      }
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ANNOUNCEMENT_STATE_CONFLICT",
+      "message": "当前公告状态不允许执行该操作",
+      "detail": {
+        "status": "revoked",
+        "reason": "already_revoked"
+      }
+    }
+  },
+  "dismissMyNotificationBanner": {
+    "200": {
+      "notification_id": "00000000-0000-4000-8000-000000000501",
+      "dismissed_at": "2026-12-06T08:05:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "TENANT_SELECTION_REQUIRED",
+      "message": "请先选择租户或进入平台管理后再继续操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "通知不存在",
+      "detail": null
+    }
+  },
+  "downloadAnnouncementAsset": {
+    "200": "iVBORw0KGgo=",
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    }
+  },
+  "downloadAnnouncementStagedAsset": {
+    "200": "iVBORw0KGgo=",
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    }
+  },
   "downloadEmployeeExport": {
     "200": "UEsDBBQAAAAIAAAAIQAAAAAAAAAAAAAAAAAJAAAAdGVzdC54bHN4UEsFBgAAAAABAAEAOwAAADcAAAAAAA==",
     "401": {
@@ -1960,6 +2401,60 @@ export const responseExamples = {
       "detail": {
         "reason": "authorization_changed"
       }
+    }
+  },
+  "downloadMyAnnouncementAsset": {
+    "200": "iVBORw0KGgo=",
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    }
+  },
+  "downloadPlatformAnnouncementAsset": {
+    "200": "iVBORw0KGgo=",
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    }
+  },
+  "downloadPlatformAnnouncementStagedAsset": {
+    "200": "iVBORw0KGgo=",
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
     }
   },
   "enableEmployee": {
@@ -2117,6 +2612,100 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "estimateAnnouncementRecipients": {
+    "200": {
+      "estimated_count": 42,
+      "target_tenant_count": null
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    }
+  },
+  "estimatePlatformAnnouncementRecipients": {
+    "200": {
+      "estimated_count": 128,
+      "target_tenant_count": 3
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    }
+  },
+  "exportAnnouncementVersionRecipients": {
+    "200": "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==",
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    },
+    "422": {
+      "code": "EXPORT_ROW_LIMIT_EXCEEDED",
+      "message": "阅读名单导出行数超过上限，请缩小筛选范围",
+      "detail": {
+        "row_count": 50001,
+        "max_rows": 50000
+      }
+    }
+  },
+  "exportPlatformAnnouncementVersionRecipients": {
+    "200": "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==",
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    },
+    "422": {
+      "code": "EXPORT_ROW_LIMIT_EXCEEDED",
+      "message": "阅读名单导出行数超过上限，请缩小筛选范围",
+      "detail": {
+        "row_count": 50001,
+        "max_rows": 50000
+      }
+    }
+  },
   "exportPlatformAuditLogs": {
     "200": "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==",
     "401": {
@@ -2178,6 +2767,144 @@ export const responseExamples = {
     "409": {
       "code": "LAST_PLATFORM_ADMIN",
       "message": "至少需保留一名可用平台管理员，无法执行该操作",
+      "detail": null
+    }
+  },
+  "getAnnouncement": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000801",
+      "status": "draft",
+      "version": 1,
+      "title": "系统维护通知",
+      "summary": "本周日晚间例行维护",
+      "content": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph"
+          }
+        ]
+      },
+      "level": "important",
+      "enforced": false,
+      "min_read_seconds": 0,
+      "targets": {
+        "all": true,
+        "departments": [],
+        "roles": [],
+        "groups": [],
+        "employees": []
+      },
+      "scheduled_at": null,
+      "expires_at": null,
+      "pinned": false,
+      "current_version_no": 0,
+      "owner_id": "00000000-0000-4000-8000-000000000804",
+      "owner_name": "管理员",
+      "can_edit": true,
+      "can_manage_collaborators": true,
+      "revoked_at": null,
+      "revoke_reason": null,
+      "created_at": "2026-12-06T08:00:00Z",
+      "updated_at": "2026-12-06T08:00:00Z",
+      "versions": [],
+      "collaborators": []
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    }
+  },
+  "getAnnouncementVersion": {
+    "200": {
+      "version_id": "00000000-0000-4000-8000-000000000802",
+      "version_no": 1,
+      "title": "系统维护通知",
+      "level": "important",
+      "enforced": false,
+      "min_read_seconds": 0,
+      "status": "active",
+      "recipient_count": 25,
+      "scheduled_at": null,
+      "expires_at": null,
+      "publish_requested_at": "2026-12-06T08:00:00Z",
+      "activated_at": "2026-12-06T08:00:00Z",
+      "superseded_at": null,
+      "revoked_at": null,
+      "announcement_id": "00000000-0000-4000-8000-000000000801",
+      "summary": "本周日晚间例行维护",
+      "content": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph"
+          }
+        ]
+      },
+      "targets": {
+        "all": true
+      },
+      "pinned": false,
+      "file_ids": []
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    }
+  },
+  "getAnnouncementVersionStats": {
+    "200": {
+      "announcement_id": "00000000-0000-4000-8000-000000000801",
+      "version_id": "00000000-0000-4000-8000-000000000802",
+      "version_no": 1,
+      "status": "active",
+      "level": "urgent",
+      "enforced": true,
+      "total_recipients": 20,
+      "viewed_count": 15,
+      "unviewed_count": 5,
+      "acknowledged_count": 12,
+      "unacknowledged_count": 8,
+      "dismissed_count": 0,
+      "view_rate": 0.75,
+      "ack_rate": 0.6,
+      "last_reminded_at": null
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
       "detail": null
     }
   },
@@ -2466,6 +3193,95 @@ export const responseExamples = {
       "status": "ok"
     }
   },
+  "getMyAnnouncement": {
+    "200": {
+      "source": "tenant",
+      "announcement_id": "00000000-0000-4000-8000-000000000801",
+      "version_id": "00000000-0000-4000-8000-000000000802",
+      "version_no": 1,
+      "title": "紧急安全公告",
+      "summary": "请务必在 5 秒阅读后点击确认",
+      "level": "urgent",
+      "enforced": true,
+      "min_read_seconds": 5,
+      "pinned": true,
+      "status": "active",
+      "activated_at": "2026-12-06T08:00:00Z",
+      "expires_at": null,
+      "first_viewed_at": null,
+      "acknowledged_at": null,
+      "dismissed_at": null,
+      "ack_available_at": null,
+      "content": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph"
+          }
+        ]
+      },
+      "server_now": "2026-12-06T08:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    }
+  },
+  "getMyNotificationPreferences": {
+    "200": {
+      "items": [
+        {
+          "level": "normal",
+          "channel": "in_app",
+          "enabled": true
+        },
+        {
+          "level": "silent",
+          "channel": "in_app",
+          "enabled": true
+        }
+      ]
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "TENANT_SELECTION_REQUIRED",
+      "message": "请先选择租户或进入平台管理后再继续操作",
+      "detail": null
+    }
+  },
+  "getMyNotificationSummary": {
+    "200": {
+      "unread_count": 1,
+      "urgent_pending": [],
+      "important_unread": [],
+      "active_banners": []
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "TENANT_SELECTION_REQUIRED",
+      "message": "请先选择租户或进入平台管理后再继续操作",
+      "detail": null
+    }
+  },
   "getMyProfile": {
     "200": {
       "account": {
@@ -2632,6 +3448,144 @@ export const responseExamples = {
     "404": {
       "code": "NOT_FOUND",
       "message": "功能套餐不存在",
+      "detail": null
+    }
+  },
+  "getPlatformAnnouncement": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000801",
+      "status": "draft",
+      "version": 1,
+      "title": "系统维护通知",
+      "summary": "本周日晚间例行维护",
+      "content": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph"
+          }
+        ]
+      },
+      "level": "important",
+      "enforced": false,
+      "min_read_seconds": 0,
+      "targets": {
+        "all": true,
+        "departments": [],
+        "roles": [],
+        "groups": [],
+        "employees": []
+      },
+      "scheduled_at": null,
+      "expires_at": null,
+      "pinned": false,
+      "current_version_no": 0,
+      "owner_id": "00000000-0000-4000-8000-000000000804",
+      "owner_name": "管理员",
+      "can_edit": true,
+      "can_manage_collaborators": true,
+      "revoked_at": null,
+      "revoke_reason": null,
+      "created_at": "2026-12-06T08:00:00Z",
+      "updated_at": "2026-12-06T08:00:00Z",
+      "versions": [],
+      "collaborators": []
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    }
+  },
+  "getPlatformAnnouncementVersion": {
+    "200": {
+      "version_id": "00000000-0000-4000-8000-000000000802",
+      "version_no": 1,
+      "title": "系统维护通知",
+      "level": "important",
+      "enforced": false,
+      "min_read_seconds": 0,
+      "status": "active",
+      "recipient_count": 25,
+      "scheduled_at": null,
+      "expires_at": null,
+      "publish_requested_at": "2026-12-06T08:00:00Z",
+      "activated_at": "2026-12-06T08:00:00Z",
+      "superseded_at": null,
+      "revoked_at": null,
+      "announcement_id": "00000000-0000-4000-8000-000000000801",
+      "summary": "本周日晚间例行维护",
+      "content": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph"
+          }
+        ]
+      },
+      "targets": {
+        "all": true
+      },
+      "pinned": false,
+      "file_ids": []
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    }
+  },
+  "getPlatformAnnouncementVersionStats": {
+    "200": {
+      "announcement_id": "00000000-0000-4000-8000-000000000801",
+      "version_id": "00000000-0000-4000-8000-000000000802",
+      "version_no": 1,
+      "status": "active",
+      "level": "urgent",
+      "enforced": true,
+      "total_recipients": 50,
+      "viewed_count": 40,
+      "unviewed_count": 10,
+      "acknowledged_count": 35,
+      "unacknowledged_count": 15,
+      "dismissed_count": 0,
+      "view_rate": 0.8,
+      "ack_rate": 0.7,
+      "last_reminded_at": null
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
       "detail": null
     }
   },
@@ -3074,6 +4028,105 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "listAnnouncements": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000801",
+          "status": "published",
+          "version": 2,
+          "title": "系统维护通知",
+          "summary": "本周日晚间例行维护",
+          "level": "important",
+          "enforced": false,
+          "min_read_seconds": 0,
+          "pinned": false,
+          "current_version_no": 1,
+          "current_version_id": "00000000-0000-4000-8000-000000000802",
+          "current_version_status": "active",
+          "recipient_count": 25,
+          "viewed_count": 18,
+          "acknowledged_count": 0,
+          "scheduled_at": null,
+          "activated_at": "2026-12-06T08:00:00Z",
+          "expires_at": null,
+          "owner_name": "管理员",
+          "updated_at": "2026-12-06T08:00:00Z",
+          "created_at": "2026-12-06T08:00:00Z"
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    }
+  },
+  "listAnnouncementTargetOptions": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000804",
+          "name": "研发部",
+          "subtitle": null
+        }
+      ]
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    }
+  },
+  "listAnnouncementVersionRecipients": {
+    "200": {
+      "items": [
+        {
+          "recipient_id": "00000000-0000-4000-8000-000000000804",
+          "display_name": "张三",
+          "employee_no": "E001",
+          "username": null,
+          "department_name": "研发部",
+          "first_viewed_at": "2026-12-06T08:00:00Z",
+          "acknowledged_at": "2026-12-06T08:00:00Z",
+          "dismissed_at": null,
+          "remind_count": 0,
+          "last_reminded_at": null
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    }
+  },
   "listDelegatablePermissions": {
     "200": [
       {
@@ -3422,6 +4475,46 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "listMyAnnouncements": {
+    "200": {
+      "items": [
+        {
+          "source": "tenant",
+          "announcement_id": "00000000-0000-4000-8000-000000000801",
+          "version_id": "00000000-0000-4000-8000-000000000802",
+          "version_no": 1,
+          "title": "紧急安全公告",
+          "summary": "请务必在 5 秒阅读后点击确认",
+          "level": "urgent",
+          "enforced": true,
+          "min_read_seconds": 5,
+          "pinned": true,
+          "status": "active",
+          "activated_at": "2026-12-06T08:00:00Z",
+          "expires_at": null,
+          "first_viewed_at": null,
+          "acknowledged_at": null,
+          "dismissed_at": null,
+          "ack_available_at": null
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "ANNOUNCEMENT_ACK_REQUIRED",
+      "message": "您有必须阅读并确认的紧急公告，请确认后再继续操作",
+      "detail": {
+        "pending_count": 1
+      }
+    }
+  },
   "listMyDelegations": {
     "200": {
       "items": [
@@ -3490,6 +4583,38 @@ export const responseExamples = {
           }
         ]
       }
+    }
+  },
+  "listMyNotifications": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000501",
+          "level": "normal",
+          "template_code": "task.succeeded",
+          "title": "任务已完成：导出员工名单",
+          "body": "您发起的任务「导出员工名单」已执行完成，可前往任务中心查看结果。",
+          "link": null,
+          "created_at": "2026-12-06T08:00:00Z",
+          "read_at": null,
+          "acknowledged_at": null,
+          "dismissed_at": null,
+          "expires_at": null
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "TENANT_SELECTION_REQUIRED",
+      "message": "请先选择租户或进入平台管理后再继续操作",
+      "detail": null
     }
   },
   "listMySessions": {
@@ -3622,6 +4747,44 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "listPendingAnnouncements": {
+    "200": {
+      "server_now": "2026-12-06T08:00:00Z",
+      "urgent_pending": [
+        {
+          "source": "tenant",
+          "announcement_id": "00000000-0000-4000-8000-000000000801",
+          "version_id": "00000000-0000-4000-8000-000000000802",
+          "version_no": 1,
+          "title": "紧急安全公告",
+          "summary": "请务必在 5 秒阅读后点击确认",
+          "level": "urgent",
+          "enforced": true,
+          "min_read_seconds": 5,
+          "pinned": true,
+          "status": "active",
+          "activated_at": "2026-12-06T08:00:00Z",
+          "expires_at": null,
+          "first_viewed_at": null,
+          "acknowledged_at": null,
+          "dismissed_at": null,
+          "ack_available_at": null
+        }
+      ],
+      "important_unread": [],
+      "active_banners": []
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    }
+  },
   "listPermissionCatalog": {
     "200": [
       {
@@ -3751,6 +4914,44 @@ export const responseExamples = {
   },
   "listPlanPermissionOptions": {
     "200": [
+      {
+        "module": "announcements",
+        "module_title": "公告管理",
+        "permissions": [
+          {
+            "code": "announcement:draft:edit",
+            "title": "编辑公告草稿"
+          },
+          {
+            "code": "announcement:item:export",
+            "title": "导出公告阅读名单"
+          },
+          {
+            "code": "announcement:item:manage",
+            "title": "全量管理公告"
+          },
+          {
+            "code": "announcement:item:publish",
+            "title": "发布公告"
+          },
+          {
+            "code": "announcement:item:publish_forced",
+            "title": "发布强制公告"
+          },
+          {
+            "code": "announcement:item:publish_urgent",
+            "title": "发布紧急公告"
+          },
+          {
+            "code": "announcement:item:read",
+            "title": "查看公告与统计"
+          },
+          {
+            "code": "announcement:item:revoke",
+            "title": "撤回公告"
+          }
+        ]
+      },
       {
         "module": "approvals",
         "module_title": "高危审批",
@@ -4108,6 +5309,105 @@ export const responseExamples = {
     "403": {
       "code": "TENANT_SELECTION_REQUIRED",
       "message": "请先进入平台管理工作区",
+      "detail": null
+    }
+  },
+  "listPlatformAnnouncements": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000801",
+          "status": "published",
+          "version": 2,
+          "title": "系统维护通知",
+          "summary": "本周日晚间例行维护",
+          "level": "important",
+          "enforced": false,
+          "min_read_seconds": 0,
+          "pinned": false,
+          "current_version_no": 1,
+          "current_version_id": "00000000-0000-4000-8000-000000000802",
+          "current_version_status": "active",
+          "recipient_count": 25,
+          "viewed_count": 18,
+          "acknowledged_count": 0,
+          "scheduled_at": null,
+          "activated_at": "2026-12-06T08:00:00Z",
+          "expires_at": null,
+          "owner_name": "管理员",
+          "updated_at": "2026-12-06T08:00:00Z",
+          "created_at": "2026-12-06T08:00:00Z"
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    }
+  },
+  "listPlatformAnnouncementTargetOptions": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000804",
+          "name": "示例企业",
+          "subtitle": "acme"
+        }
+      ]
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    }
+  },
+  "listPlatformAnnouncementVersionRecipients": {
+    "200": {
+      "items": [
+        {
+          "recipient_id": "00000000-0000-4000-8000-000000000804",
+          "display_name": "李四",
+          "employee_no": null,
+          "username": "lisi",
+          "department_name": null,
+          "first_viewed_at": "2026-12-06T08:00:00Z",
+          "acknowledged_at": "2026-12-06T08:00:00Z",
+          "dismissed_at": null,
+          "remind_count": 0,
+          "last_reminded_at": null
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
       "detail": null
     }
   },
@@ -4870,6 +6170,22 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "markMyNotificationsRead": {
+    "200": {
+      "updated_count": 1,
+      "read_at": "2026-12-06T08:05:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "TENANT_SELECTION_REQUIRED",
+      "message": "请先选择租户或进入平台管理后再继续操作",
+      "detail": null
+    }
+  },
   "moveDepartment": {
     "200": {
       "department_id": "00000000-0000-4000-8000-000000000203",
@@ -4927,7 +6243,7 @@ export const responseExamples = {
     },
     "403": {
       "code": "TENANT_SELECTION_REQUIRED",
-      "message": "请先选择租户或进入平台管理后再建立实时连接",
+      "message": "请先选择租户或进入平台管理后再继续操作",
       "detail": null
     },
     "429": {
@@ -4995,6 +6311,125 @@ export const responseExamples = {
           }
         ]
       }
+    }
+  },
+  "publishAnnouncement": {
+    "200": {
+      "announcement_id": "00000000-0000-4000-8000-000000000801",
+      "version_id": "00000000-0000-4000-8000-000000000802",
+      "version_no": 1,
+      "status": "publishing",
+      "scheduled_at": null
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ANNOUNCEMENT_STATE_CONFLICT",
+      "message": "当前公告状态不允许执行该操作",
+      "detail": {
+        "status": "revoked",
+        "reason": "already_revoked"
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "请求参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "title"
+            ],
+            "code": "title_required",
+            "message": "发布公告前必须填写标题"
+          }
+        ]
+      }
+    }
+  },
+  "publishPlatformAnnouncement": {
+    "200": {
+      "announcement_id": "00000000-0000-4000-8000-000000000801",
+      "version_id": "00000000-0000-4000-8000-000000000802",
+      "version_no": 1,
+      "status": "publishing",
+      "scheduled_at": null
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ANNOUNCEMENT_STATE_CONFLICT",
+      "message": "当前公告状态不允许执行该操作",
+      "detail": {
+        "status": "revoked",
+        "reason": "already_revoked"
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "请求参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "title"
+            ],
+            "code": "title_required",
+            "message": "发布公告前必须填写标题"
+          }
+        ]
+      }
+    }
+  },
+  "recordMyAnnouncementView": {
+    "200": {
+      "version_id": "00000000-0000-4000-8000-000000000802",
+      "first_viewed_at": "2026-12-06T08:00:00Z",
+      "ack_available_at": "2026-12-06T08:00:00Z",
+      "server_now": "2026-12-06T08:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
     }
   },
   "refreshSession": {
@@ -5133,6 +6568,82 @@ export const responseExamples = {
       "detail": {
         "status": "pending",
         "reason": "duplicate_pending"
+      }
+    }
+  },
+  "remindAnnouncementUnviewed": {
+    "200": {
+      "announcement_id": "00000000-0000-4000-8000-000000000801",
+      "version_id": "00000000-0000-4000-8000-000000000802",
+      "reminded_count": 5,
+      "reminded_at": "2026-12-06T08:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ANNOUNCEMENT_STATE_CONFLICT",
+      "message": "当前公告状态不允许执行该操作",
+      "detail": {
+        "status": "revoked",
+        "reason": "already_revoked"
+      }
+    },
+    "429": {
+      "code": "RATE_LIMITED",
+      "message": "同一版本两次提醒间隔不得少于 60 分钟，请稍后再试",
+      "detail": {
+        "retry_after_seconds": 1800
+      }
+    }
+  },
+  "remindPlatformAnnouncementUnviewed": {
+    "200": {
+      "announcement_id": "00000000-0000-4000-8000-000000000801",
+      "version_id": "00000000-0000-4000-8000-000000000802",
+      "reminded_count": 10,
+      "reminded_at": "2026-12-06T08:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ANNOUNCEMENT_STATE_CONFLICT",
+      "message": "当前公告状态不允许执行该操作",
+      "detail": {
+        "status": "revoked",
+        "reason": "already_revoked"
+      }
+    },
+    "429": {
+      "code": "RATE_LIMITED",
+      "message": "同一版本两次提醒间隔不得少于 60 分钟，请稍后再试",
+      "detail": {
+        "retry_after_seconds": 1800
       }
     }
   },
@@ -5343,6 +6854,54 @@ export const responseExamples = {
       }
     }
   },
+  "revokeAnnouncement": {
+    "200": {
+      "announcement_id": "00000000-0000-4000-8000-000000000801",
+      "status": "revoked",
+      "revoked_at": "2026-12-06T08:00:00Z",
+      "revoke_reason": "内容需修正",
+      "revoked_version_count": 1
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ANNOUNCEMENT_STATE_CONFLICT",
+      "message": "当前公告状态不允许执行该操作",
+      "detail": {
+        "status": "revoked",
+        "reason": "already_revoked"
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "请求参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "title"
+            ],
+            "code": "title_required",
+            "message": "发布公告前必须填写标题"
+          }
+        ]
+      }
+    }
+  },
   "revokeDelegation": {
     "200": {
       "delegation_id": "00000000-0000-4000-8000-000000000603",
@@ -5541,6 +7100,54 @@ export const responseExamples = {
       }
     }
   },
+  "revokePlatformAnnouncement": {
+    "200": {
+      "announcement_id": "00000000-0000-4000-8000-000000000801",
+      "status": "revoked",
+      "revoked_at": "2026-12-06T08:00:00Z",
+      "revoke_reason": "内容需修正",
+      "revoked_version_count": 1
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ANNOUNCEMENT_STATE_CONFLICT",
+      "message": "当前公告状态不允许执行该操作",
+      "detail": {
+        "status": "revoked",
+        "reason": "already_revoked"
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "请求参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "title"
+            ],
+            "code": "title_required",
+            "message": "发布公告前必须填写标题"
+          }
+        ]
+      }
+    }
+  },
   "revokeSupportAccessGrant": {
     "200": {
       "grant_id": "00000000-0000-4000-8000-000000000901",
@@ -5712,6 +7319,122 @@ export const responseExamples = {
             ],
             "code": "enum",
             "message": "Input should be 'enabled' or 'disabled'"
+          }
+        ]
+      }
+    }
+  },
+  "updateAnnouncementCollaborators": {
+    "200": {
+      "announcement_id": "00000000-0000-4000-8000-000000000801",
+      "collaborators": []
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "请求参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "title"
+            ],
+            "code": "title_required",
+            "message": "发布公告前必须填写标题"
+          }
+        ]
+      }
+    }
+  },
+  "updateAnnouncementDraft": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000801",
+      "status": "draft",
+      "version": 1,
+      "title": "系统维护通知",
+      "summary": "本周日晚间例行维护",
+      "content": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph"
+          }
+        ]
+      },
+      "level": "important",
+      "enforced": false,
+      "min_read_seconds": 0,
+      "targets": {
+        "all": true,
+        "departments": [],
+        "roles": [],
+        "groups": [],
+        "employees": []
+      },
+      "scheduled_at": null,
+      "expires_at": null,
+      "pinned": false,
+      "current_version_no": 0,
+      "owner_id": "00000000-0000-4000-8000-000000000804",
+      "owner_name": "管理员",
+      "can_edit": true,
+      "can_manage_collaborators": true,
+      "revoked_at": null,
+      "revoke_reason": null,
+      "created_at": "2026-12-06T08:00:00Z",
+      "updated_at": "2026-12-06T08:00:00Z",
+      "versions": [],
+      "collaborators": []
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "公告草稿已被他人更新，请重新加载后再保存",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "请求参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "title"
+            ],
+            "code": "title_required",
+            "message": "发布公告前必须填写标题"
           }
         ]
       }
@@ -6012,6 +7735,32 @@ export const responseExamples = {
       }
     }
   },
+  "updateMyNotificationPreferences": {
+    "200": {
+      "items": [
+        {
+          "level": "normal",
+          "channel": "in_app",
+          "enabled": false
+        },
+        {
+          "level": "silent",
+          "channel": "in_app",
+          "enabled": true
+        }
+      ]
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "TENANT_SELECTION_REQUIRED",
+      "message": "请先选择租户或进入平台管理后再继续操作",
+      "detail": null
+    }
+  },
   "updateMyProfile": {
     "200": {
       "account": {
@@ -6274,6 +8023,85 @@ export const responseExamples = {
             ],
             "code": "enum",
             "message": "Input should be 'enabled' or 'disabled'"
+          }
+        ]
+      }
+    }
+  },
+  "updatePlatformAnnouncementDraft": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000801",
+      "status": "draft",
+      "version": 1,
+      "title": "系统维护通知",
+      "summary": "本周日晚间例行维护",
+      "content": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph"
+          }
+        ]
+      },
+      "level": "important",
+      "enforced": false,
+      "min_read_seconds": 0,
+      "targets": {
+        "all": true,
+        "departments": [],
+        "roles": [],
+        "groups": [],
+        "employees": []
+      },
+      "scheduled_at": null,
+      "expires_at": null,
+      "pinned": false,
+      "current_version_no": 0,
+      "owner_id": "00000000-0000-4000-8000-000000000804",
+      "owner_name": "管理员",
+      "can_edit": true,
+      "can_manage_collaborators": true,
+      "revoked_at": null,
+      "revoke_reason": null,
+      "created_at": "2026-12-06T08:00:00Z",
+      "updated_at": "2026-12-06T08:00:00Z",
+      "versions": [],
+      "collaborators": []
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "公告不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "公告草稿已被他人更新，请重新加载后再保存",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "请求参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "title"
+            ],
+            "code": "title_required",
+            "message": "发布公告前必须填写标题"
           }
         ]
       }
@@ -6704,6 +8532,78 @@ export const responseExamples = {
       "message": "用户组已被他人修改",
       "detail": null
     }
+  },
+  "uploadAnnouncementAsset": {
+    "200": {
+      "file_id": "00000000-0000-4000-8000-000000000803",
+      "original_name": "cover.png",
+      "extension": "png",
+      "mime_type": "image/png",
+      "size_bytes": 12800,
+      "purpose": "inline_image"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "请求参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "title"
+            ],
+            "code": "title_required",
+            "message": "发布公告前必须填写标题"
+          }
+        ]
+      }
+    }
+  },
+  "uploadPlatformAnnouncementAsset": {
+    "200": {
+      "file_id": "00000000-0000-4000-8000-000000000803",
+      "original_name": "cover.png",
+      "extension": "png",
+      "mime_type": "image/png",
+      "size_bytes": 12800,
+      "purpose": "inline_image"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "请求参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "title"
+            ],
+            "code": "title_required",
+            "message": "发布公告前必须填写标题"
+          }
+        ]
+      }
+    }
   }
 } as const
 
@@ -6768,6 +8668,17 @@ export const errorHandlers = {
     "404": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/abandon", () => HttpResponse.json(responseExamples["abandonTenantProvisioning"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/abandon", () => HttpResponse.json(responseExamples["abandonTenantProvisioning"]["409"], { status: 409 })),
   },
+  "acknowledgeMyAnnouncement": {
+    "401": http.post("*/api/v1/me/announcements/:source/:version_id/ack", () => HttpResponse.json(responseExamples["acknowledgeMyAnnouncement"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/me/announcements/:source/:version_id/ack", () => HttpResponse.json(responseExamples["acknowledgeMyAnnouncement"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/me/announcements/:source/:version_id/ack", () => HttpResponse.json(responseExamples["acknowledgeMyAnnouncement"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/me/announcements/:source/:version_id/ack", () => HttpResponse.json(responseExamples["acknowledgeMyAnnouncement"]["409"], { status: 409 })),
+  },
+  "acknowledgeMyNotification": {
+    "401": http.post("*/api/v1/me/notifications/:notification_id/ack", () => HttpResponse.json(responseExamples["acknowledgeMyNotification"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/me/notifications/:notification_id/ack", () => HttpResponse.json(responseExamples["acknowledgeMyNotification"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/me/notifications/:notification_id/ack", () => HttpResponse.json(responseExamples["acknowledgeMyNotification"]["404"], { status: 404 })),
+  },
   "addUserGroupMembers": {
     "403": http.post("*/api/v1/tenant/groups/:group_id/members", () => HttpResponse.json(responseExamples["addUserGroupMembers"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/tenant/groups/:group_id/members", () => HttpResponse.json(responseExamples["addUserGroupMembers"]["404"], { status: 404 })),
@@ -6802,12 +8713,27 @@ export const errorHandlers = {
     "401": http.post("*/api/v1/session/password", () => HttpResponse.json(responseExamples["changePassword"]["401"], { status: 401 })),
     "422": http.post("*/api/v1/session/password", () => HttpResponse.json(responseExamples["changePassword"]["422"], { status: 422 })),
   },
+  "copyAnnouncement": {
+    "401": http.post("*/api/v1/tenant/announcements/:announcement_id/copy", () => HttpResponse.json(responseExamples["copyAnnouncement"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/announcements/:announcement_id/copy", () => HttpResponse.json(responseExamples["copyAnnouncement"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/announcements/:announcement_id/copy", () => HttpResponse.json(responseExamples["copyAnnouncement"]["404"], { status: 404 })),
+  },
   "copyEmployeePermissions": {
     "401": http.post("*/api/v1/tenant/grants/copy", () => HttpResponse.json(responseExamples["copyEmployeePermissions"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/tenant/grants/copy", () => HttpResponse.json(responseExamples["copyEmployeePermissions"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/tenant/grants/copy", () => HttpResponse.json(responseExamples["copyEmployeePermissions"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/tenant/grants/copy", () => HttpResponse.json(responseExamples["copyEmployeePermissions"]["409"], { status: 409 })),
     "422": http.post("*/api/v1/tenant/grants/copy", () => HttpResponse.json(responseExamples["copyEmployeePermissions"]["422"], { status: 422 })),
+  },
+  "copyPlatformAnnouncement": {
+    "401": http.post("*/api/v1/platform/announcements/:announcement_id/copy", () => HttpResponse.json(responseExamples["copyPlatformAnnouncement"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/platform/announcements/:announcement_id/copy", () => HttpResponse.json(responseExamples["copyPlatformAnnouncement"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/platform/announcements/:announcement_id/copy", () => HttpResponse.json(responseExamples["copyPlatformAnnouncement"]["404"], { status: 404 })),
+  },
+  "createAnnouncementDraft": {
+    "401": http.post("*/api/v1/tenant/announcements", () => HttpResponse.json(responseExamples["createAnnouncementDraft"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/announcements", () => HttpResponse.json(responseExamples["createAnnouncementDraft"]["403"], { status: 403 })),
+    "422": http.post("*/api/v1/tenant/announcements", () => HttpResponse.json(responseExamples["createAnnouncementDraft"]["422"], { status: 422 })),
   },
   "createDenyRule": {
     "401": http.post("*/api/v1/tenant/grants/deny-rules", () => HttpResponse.json(responseExamples["createDenyRule"]["401"], { status: 401 })),
@@ -6869,6 +8795,11 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["403"], { status: 403 })),
     "422": http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["422"], { status: 422 })),
   },
+  "createPlatformAnnouncementDraft": {
+    "401": http.post("*/api/v1/platform/announcements", () => HttpResponse.json(responseExamples["createPlatformAnnouncementDraft"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/platform/announcements", () => HttpResponse.json(responseExamples["createPlatformAnnouncementDraft"]["403"], { status: 403 })),
+    "422": http.post("*/api/v1/platform/announcements", () => HttpResponse.json(responseExamples["createPlatformAnnouncementDraft"]["422"], { status: 422 })),
+  },
   "createPlatformApproval": {
     "403": http.post("*/api/v1/platform/approvals", () => HttpResponse.json(responseExamples["createPlatformApproval"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/platform/approvals", () => HttpResponse.json(responseExamples["createPlatformApproval"]["404"], { status: 404 })),
@@ -6907,6 +8838,12 @@ export const errorHandlers = {
     "409": http.post("*/api/v1/tenant/approvals", () => HttpResponse.json(responseExamples["createTenantApproval"]["409"], { status: 409 })),
     "422": http.post("*/api/v1/tenant/approvals", () => HttpResponse.json(responseExamples["createTenantApproval"]["422"], { status: 422 })),
   },
+  "deleteAnnouncementDraft": {
+    "401": http.delete("*/api/v1/tenant/announcements/:announcement_id", () => HttpResponse.json(responseExamples["deleteAnnouncementDraft"]["401"], { status: 401 })),
+    "403": http.delete("*/api/v1/tenant/announcements/:announcement_id", () => HttpResponse.json(responseExamples["deleteAnnouncementDraft"]["403"], { status: 403 })),
+    "404": http.delete("*/api/v1/tenant/announcements/:announcement_id", () => HttpResponse.json(responseExamples["deleteAnnouncementDraft"]["404"], { status: 404 })),
+    "409": http.delete("*/api/v1/tenant/announcements/:announcement_id", () => HttpResponse.json(responseExamples["deleteAnnouncementDraft"]["409"], { status: 409 })),
+  },
   "deleteDenyRule": {
     "401": http.delete("*/api/v1/tenant/grants/deny-rules/:rule_id", () => HttpResponse.json(responseExamples["deleteDenyRule"]["401"], { status: 401 })),
     "403": http.delete("*/api/v1/tenant/grants/deny-rules/:rule_id", () => HttpResponse.json(responseExamples["deleteDenyRule"]["403"], { status: 403 })),
@@ -6941,6 +8878,12 @@ export const errorHandlers = {
     "403": http.delete("*/api/v1/tenant/grants/templates/:template_id", () => HttpResponse.json(responseExamples["deletePermissionTemplate"]["403"], { status: 403 })),
     "404": http.delete("*/api/v1/tenant/grants/templates/:template_id", () => HttpResponse.json(responseExamples["deletePermissionTemplate"]["404"], { status: 404 })),
   },
+  "deletePlatformAnnouncementDraft": {
+    "401": http.delete("*/api/v1/platform/announcements/:announcement_id", () => HttpResponse.json(responseExamples["deletePlatformAnnouncementDraft"]["401"], { status: 401 })),
+    "403": http.delete("*/api/v1/platform/announcements/:announcement_id", () => HttpResponse.json(responseExamples["deletePlatformAnnouncementDraft"]["403"], { status: 403 })),
+    "404": http.delete("*/api/v1/platform/announcements/:announcement_id", () => HttpResponse.json(responseExamples["deletePlatformAnnouncementDraft"]["404"], { status: 404 })),
+    "409": http.delete("*/api/v1/platform/announcements/:announcement_id", () => HttpResponse.json(responseExamples["deletePlatformAnnouncementDraft"]["409"], { status: 409 })),
+  },
   "deleteRole": {
     "401": http.delete("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["deleteRole"]["401"], { status: 401 })),
     "403": http.delete("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["deleteRole"]["403"], { status: 403 })),
@@ -6972,11 +8915,47 @@ export const errorHandlers = {
     "404": http.post("*/api/v1/platform/tenants/:tenant_id/disable", () => HttpResponse.json(responseExamples["disableTenant"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/platform/tenants/:tenant_id/disable", () => HttpResponse.json(responseExamples["disableTenant"]["409"], { status: 409 })),
   },
+  "dismissMyAnnouncementBanner": {
+    "401": http.post("*/api/v1/me/announcements/:source/:version_id/dismiss", () => HttpResponse.json(responseExamples["dismissMyAnnouncementBanner"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/me/announcements/:source/:version_id/dismiss", () => HttpResponse.json(responseExamples["dismissMyAnnouncementBanner"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/me/announcements/:source/:version_id/dismiss", () => HttpResponse.json(responseExamples["dismissMyAnnouncementBanner"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/me/announcements/:source/:version_id/dismiss", () => HttpResponse.json(responseExamples["dismissMyAnnouncementBanner"]["409"], { status: 409 })),
+  },
+  "dismissMyNotificationBanner": {
+    "401": http.post("*/api/v1/me/notifications/:notification_id/dismiss", () => HttpResponse.json(responseExamples["dismissMyNotificationBanner"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/me/notifications/:notification_id/dismiss", () => HttpResponse.json(responseExamples["dismissMyNotificationBanner"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/me/notifications/:notification_id/dismiss", () => HttpResponse.json(responseExamples["dismissMyNotificationBanner"]["404"], { status: 404 })),
+  },
+  "downloadAnnouncementAsset": {
+    "401": http.get("*/api/v1/tenant/announcements/:announcement_id/assets/:file_id", () => HttpResponse.json(responseExamples["downloadAnnouncementAsset"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/announcements/:announcement_id/assets/:file_id", () => HttpResponse.json(responseExamples["downloadAnnouncementAsset"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/announcements/:announcement_id/assets/:file_id", () => HttpResponse.json(responseExamples["downloadAnnouncementAsset"]["404"], { status: 404 })),
+  },
+  "downloadAnnouncementStagedAsset": {
+    "401": http.get("*/api/v1/tenant/announcements/assets/:file_id", () => HttpResponse.json(responseExamples["downloadAnnouncementStagedAsset"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/announcements/assets/:file_id", () => HttpResponse.json(responseExamples["downloadAnnouncementStagedAsset"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/announcements/assets/:file_id", () => HttpResponse.json(responseExamples["downloadAnnouncementStagedAsset"]["404"], { status: 404 })),
+  },
   "downloadEmployeeExport": {
     "401": http.get("*/api/v1/tenant/users/exports/:export_id/file", () => HttpResponse.json(responseExamples["downloadEmployeeExport"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/users/exports/:export_id/file", () => HttpResponse.json(responseExamples["downloadEmployeeExport"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/tenant/users/exports/:export_id/file", () => HttpResponse.json(responseExamples["downloadEmployeeExport"]["404"], { status: 404 })),
     "409": http.get("*/api/v1/tenant/users/exports/:export_id/file", () => HttpResponse.json(responseExamples["downloadEmployeeExport"]["409"], { status: 409 })),
+  },
+  "downloadMyAnnouncementAsset": {
+    "401": http.get("*/api/v1/me/announcements/:source/:version_id/assets/:file_id", () => HttpResponse.json(responseExamples["downloadMyAnnouncementAsset"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/me/announcements/:source/:version_id/assets/:file_id", () => HttpResponse.json(responseExamples["downloadMyAnnouncementAsset"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/me/announcements/:source/:version_id/assets/:file_id", () => HttpResponse.json(responseExamples["downloadMyAnnouncementAsset"]["404"], { status: 404 })),
+  },
+  "downloadPlatformAnnouncementAsset": {
+    "401": http.get("*/api/v1/platform/announcements/:announcement_id/assets/:file_id", () => HttpResponse.json(responseExamples["downloadPlatformAnnouncementAsset"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/platform/announcements/:announcement_id/assets/:file_id", () => HttpResponse.json(responseExamples["downloadPlatformAnnouncementAsset"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/platform/announcements/:announcement_id/assets/:file_id", () => HttpResponse.json(responseExamples["downloadPlatformAnnouncementAsset"]["404"], { status: 404 })),
+  },
+  "downloadPlatformAnnouncementStagedAsset": {
+    "401": http.get("*/api/v1/platform/announcements/assets/:file_id", () => HttpResponse.json(responseExamples["downloadPlatformAnnouncementStagedAsset"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/platform/announcements/assets/:file_id", () => HttpResponse.json(responseExamples["downloadPlatformAnnouncementStagedAsset"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/platform/announcements/assets/:file_id", () => HttpResponse.json(responseExamples["downloadPlatformAnnouncementStagedAsset"]["404"], { status: 404 })),
   },
   "enableEmployee": {
     "401": http.post("*/api/v1/tenant/users/employees/:employee_id/enable", () => HttpResponse.json(responseExamples["enableEmployee"]["401"], { status: 401 })),
@@ -7011,6 +8990,28 @@ export const errorHandlers = {
     },
     "503": http.post("*/api/v1/session/tenant", () => HttpResponse.json(responseExamples["enterTenant"]["503"], { status: 503 })),
   },
+  "estimateAnnouncementRecipients": {
+    "401": http.post("*/api/v1/tenant/announcements/:announcement_id/recipient-estimate", () => HttpResponse.json(responseExamples["estimateAnnouncementRecipients"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/announcements/:announcement_id/recipient-estimate", () => HttpResponse.json(responseExamples["estimateAnnouncementRecipients"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/announcements/:announcement_id/recipient-estimate", () => HttpResponse.json(responseExamples["estimateAnnouncementRecipients"]["404"], { status: 404 })),
+  },
+  "estimatePlatformAnnouncementRecipients": {
+    "401": http.post("*/api/v1/platform/announcements/:announcement_id/recipient-estimate", () => HttpResponse.json(responseExamples["estimatePlatformAnnouncementRecipients"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/platform/announcements/:announcement_id/recipient-estimate", () => HttpResponse.json(responseExamples["estimatePlatformAnnouncementRecipients"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/platform/announcements/:announcement_id/recipient-estimate", () => HttpResponse.json(responseExamples["estimatePlatformAnnouncementRecipients"]["404"], { status: 404 })),
+  },
+  "exportAnnouncementVersionRecipients": {
+    "401": http.post("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/recipients/exports", () => HttpResponse.json(responseExamples["exportAnnouncementVersionRecipients"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/recipients/exports", () => HttpResponse.json(responseExamples["exportAnnouncementVersionRecipients"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/recipients/exports", () => HttpResponse.json(responseExamples["exportAnnouncementVersionRecipients"]["404"], { status: 404 })),
+    "422": http.post("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/recipients/exports", () => HttpResponse.json(responseExamples["exportAnnouncementVersionRecipients"]["422"], { status: 422 })),
+  },
+  "exportPlatformAnnouncementVersionRecipients": {
+    "401": http.post("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/recipients/exports", () => HttpResponse.json(responseExamples["exportPlatformAnnouncementVersionRecipients"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/recipients/exports", () => HttpResponse.json(responseExamples["exportPlatformAnnouncementVersionRecipients"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/recipients/exports", () => HttpResponse.json(responseExamples["exportPlatformAnnouncementVersionRecipients"]["404"], { status: 404 })),
+    "422": http.post("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/recipients/exports", () => HttpResponse.json(responseExamples["exportPlatformAnnouncementVersionRecipients"]["422"], { status: 422 })),
+  },
   "exportPlatformAuditLogs": {
     "401": http.post("*/api/v1/platform/audit-logs/exports", () => HttpResponse.json(responseExamples["exportPlatformAuditLogs"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/platform/audit-logs/exports", () => HttpResponse.json(responseExamples["exportPlatformAuditLogs"]["403"], { status: 403 })),
@@ -7026,6 +9027,21 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/platform/admins/:account_id/force-logout", () => HttpResponse.json(responseExamples["forcePlatformAdminLogout"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/platform/admins/:account_id/force-logout", () => HttpResponse.json(responseExamples["forcePlatformAdminLogout"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/platform/admins/:account_id/force-logout", () => HttpResponse.json(responseExamples["forcePlatformAdminLogout"]["409"], { status: 409 })),
+  },
+  "getAnnouncement": {
+    "401": http.get("*/api/v1/tenant/announcements/:announcement_id", () => HttpResponse.json(responseExamples["getAnnouncement"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/announcements/:announcement_id", () => HttpResponse.json(responseExamples["getAnnouncement"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/announcements/:announcement_id", () => HttpResponse.json(responseExamples["getAnnouncement"]["404"], { status: 404 })),
+  },
+  "getAnnouncementVersion": {
+    "401": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id", () => HttpResponse.json(responseExamples["getAnnouncementVersion"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id", () => HttpResponse.json(responseExamples["getAnnouncementVersion"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id", () => HttpResponse.json(responseExamples["getAnnouncementVersion"]["404"], { status: 404 })),
+  },
+  "getAnnouncementVersionStats": {
+    "401": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/stats", () => HttpResponse.json(responseExamples["getAnnouncementVersionStats"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/stats", () => HttpResponse.json(responseExamples["getAnnouncementVersionStats"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/stats", () => HttpResponse.json(responseExamples["getAnnouncementVersionStats"]["404"], { status: 404 })),
   },
   "getCurrentSession": {
     "401": http.get("*/api/v1/session/me", () => HttpResponse.json(responseExamples["getCurrentSession"]["401"], { status: 401 })),
@@ -7053,6 +9069,19 @@ export const errorHandlers = {
     "403": http.get("*/api/v1/tenant/users/exports/:export_id", () => HttpResponse.json(responseExamples["getEmployeeExport"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/tenant/users/exports/:export_id", () => HttpResponse.json(responseExamples["getEmployeeExport"]["404"], { status: 404 })),
   },
+  "getMyAnnouncement": {
+    "401": http.get("*/api/v1/me/announcements/:source/:version_id", () => HttpResponse.json(responseExamples["getMyAnnouncement"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/me/announcements/:source/:version_id", () => HttpResponse.json(responseExamples["getMyAnnouncement"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/me/announcements/:source/:version_id", () => HttpResponse.json(responseExamples["getMyAnnouncement"]["404"], { status: 404 })),
+  },
+  "getMyNotificationPreferences": {
+    "401": http.get("*/api/v1/me/notification-preferences", () => HttpResponse.json(responseExamples["getMyNotificationPreferences"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/me/notification-preferences", () => HttpResponse.json(responseExamples["getMyNotificationPreferences"]["403"], { status: 403 })),
+  },
+  "getMyNotificationSummary": {
+    "401": http.get("*/api/v1/me/notifications/summary", () => HttpResponse.json(responseExamples["getMyNotificationSummary"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/me/notifications/summary", () => HttpResponse.json(responseExamples["getMyNotificationSummary"]["403"], { status: 403 })),
+  },
   "getMyProfile": {
     "401": http.get("*/api/v1/profile/me", () => HttpResponse.json(responseExamples["getMyProfile"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/profile/me", () => HttpResponse.json(responseExamples["getMyProfile"]["403"], { status: 403 })),
@@ -7070,6 +9099,21 @@ export const errorHandlers = {
     "401": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["404"], { status: 404 })),
+  },
+  "getPlatformAnnouncement": {
+    "401": http.get("*/api/v1/platform/announcements/:announcement_id", () => HttpResponse.json(responseExamples["getPlatformAnnouncement"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/platform/announcements/:announcement_id", () => HttpResponse.json(responseExamples["getPlatformAnnouncement"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/platform/announcements/:announcement_id", () => HttpResponse.json(responseExamples["getPlatformAnnouncement"]["404"], { status: 404 })),
+  },
+  "getPlatformAnnouncementVersion": {
+    "401": http.get("*/api/v1/platform/announcements/:announcement_id/versions/:version_id", () => HttpResponse.json(responseExamples["getPlatformAnnouncementVersion"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/platform/announcements/:announcement_id/versions/:version_id", () => HttpResponse.json(responseExamples["getPlatformAnnouncementVersion"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/platform/announcements/:announcement_id/versions/:version_id", () => HttpResponse.json(responseExamples["getPlatformAnnouncementVersion"]["404"], { status: 404 })),
+  },
+  "getPlatformAnnouncementVersionStats": {
+    "401": http.get("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/stats", () => HttpResponse.json(responseExamples["getPlatformAnnouncementVersionStats"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/stats", () => HttpResponse.json(responseExamples["getPlatformAnnouncementVersionStats"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/stats", () => HttpResponse.json(responseExamples["getPlatformAnnouncementVersionStats"]["404"], { status: 404 })),
   },
   "getPlatformApproval": {
     "404": http.get("*/api/v1/platform/approvals/:approval_id", () => HttpResponse.json(responseExamples["getPlatformApproval"]["404"], { status: 404 })),
@@ -7098,6 +9142,19 @@ export const errorHandlers = {
   },
   "getUserGroup": {
     "404": http.get("*/api/v1/tenant/groups/:group_id", () => HttpResponse.json(responseExamples["getUserGroup"]["404"], { status: 404 })),
+  },
+  "listAnnouncements": {
+    "401": http.get("*/api/v1/tenant/announcements", () => HttpResponse.json(responseExamples["listAnnouncements"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/announcements", () => HttpResponse.json(responseExamples["listAnnouncements"]["403"], { status: 403 })),
+  },
+  "listAnnouncementTargetOptions": {
+    "401": http.get("*/api/v1/tenant/announcements/target-options", () => HttpResponse.json(responseExamples["listAnnouncementTargetOptions"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/announcements/target-options", () => HttpResponse.json(responseExamples["listAnnouncementTargetOptions"]["403"], { status: 403 })),
+  },
+  "listAnnouncementVersionRecipients": {
+    "401": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/recipients", () => HttpResponse.json(responseExamples["listAnnouncementVersionRecipients"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/recipients", () => HttpResponse.json(responseExamples["listAnnouncementVersionRecipients"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/recipients", () => HttpResponse.json(responseExamples["listAnnouncementVersionRecipients"]["404"], { status: 404 })),
   },
   "listDelegatablePermissions": {
     "401": http.get("*/api/v1/tenant/me/delegations/delegatable", () => HttpResponse.json(responseExamples["listDelegatablePermissions"]["401"], { status: 401 })),
@@ -7129,10 +9186,18 @@ export const errorHandlers = {
     "401": http.get("*/api/v1/tenant/roles/field-catalog", () => HttpResponse.json(responseExamples["listFieldCatalog"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/roles/field-catalog", () => HttpResponse.json(responseExamples["listFieldCatalog"]["403"], { status: 403 })),
   },
+  "listMyAnnouncements": {
+    "401": http.get("*/api/v1/me/announcements", () => HttpResponse.json(responseExamples["listMyAnnouncements"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/me/announcements", () => HttpResponse.json(responseExamples["listMyAnnouncements"]["403"], { status: 403 })),
+  },
   "listMyDelegations": {
     "401": http.get("*/api/v1/tenant/me/delegations", () => HttpResponse.json(responseExamples["listMyDelegations"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/me/delegations", () => HttpResponse.json(responseExamples["listMyDelegations"]["403"], { status: 403 })),
     "422": http.get("*/api/v1/tenant/me/delegations", () => HttpResponse.json(responseExamples["listMyDelegations"]["422"], { status: 422 })),
+  },
+  "listMyNotifications": {
+    "401": http.get("*/api/v1/me/notifications", () => HttpResponse.json(responseExamples["listMyNotifications"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/me/notifications", () => HttpResponse.json(responseExamples["listMyNotifications"]["403"], { status: 403 })),
   },
   "listMySessions": {
     "401": http.get("*/api/v1/profile/sessions", () => HttpResponse.json(responseExamples["listMySessions"]["401"], { status: 401 })),
@@ -7147,6 +9212,10 @@ export const errorHandlers = {
   "listMyTenants": {
     "401": http.get("*/api/v1/session/tenants", () => HttpResponse.json(responseExamples["listMyTenants"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/session/tenants", () => HttpResponse.json(responseExamples["listMyTenants"]["403"], { status: 403 })),
+  },
+  "listPendingAnnouncements": {
+    "401": http.get("*/api/v1/me/announcements/pending", () => HttpResponse.json(responseExamples["listPendingAnnouncements"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/me/announcements/pending", () => HttpResponse.json(responseExamples["listPendingAnnouncements"]["403"], { status: 403 })),
   },
   "listPermissionCatalog": {
     "401": http.get("*/api/v1/tenant/roles/permission-catalog", () => HttpResponse.json(responseExamples["listPermissionCatalog"]["401"], { status: 401 })),
@@ -7178,6 +9247,19 @@ export const errorHandlers = {
   "listPlatformAdmins": {
     "401": http.get("*/api/v1/platform/admins", () => HttpResponse.json(responseExamples["listPlatformAdmins"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/platform/admins", () => HttpResponse.json(responseExamples["listPlatformAdmins"]["403"], { status: 403 })),
+  },
+  "listPlatformAnnouncements": {
+    "401": http.get("*/api/v1/platform/announcements", () => HttpResponse.json(responseExamples["listPlatformAnnouncements"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/platform/announcements", () => HttpResponse.json(responseExamples["listPlatformAnnouncements"]["403"], { status: 403 })),
+  },
+  "listPlatformAnnouncementTargetOptions": {
+    "401": http.get("*/api/v1/platform/announcements/target-options", () => HttpResponse.json(responseExamples["listPlatformAnnouncementTargetOptions"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/platform/announcements/target-options", () => HttpResponse.json(responseExamples["listPlatformAnnouncementTargetOptions"]["403"], { status: 403 })),
+  },
+  "listPlatformAnnouncementVersionRecipients": {
+    "401": http.get("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/recipients", () => HttpResponse.json(responseExamples["listPlatformAnnouncementVersionRecipients"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/recipients", () => HttpResponse.json(responseExamples["listPlatformAnnouncementVersionRecipients"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/recipients", () => HttpResponse.json(responseExamples["listPlatformAnnouncementVersionRecipients"]["404"], { status: 404 })),
   },
   "listPlatformAuditActions": {
     "401": http.get("*/api/v1/platform/audit-actions", () => HttpResponse.json(responseExamples["listPlatformAuditActions"]["401"], { status: 401 })),
@@ -7243,6 +9325,10 @@ export const errorHandlers = {
   "logout": {
     "401": http.post("*/api/v1/session/logout", () => HttpResponse.json(responseExamples["logout"]["401"], { status: 401 })),
   },
+  "markMyNotificationsRead": {
+    "401": http.post("*/api/v1/me/notifications/read", () => HttpResponse.json(responseExamples["markMyNotificationsRead"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/me/notifications/read", () => HttpResponse.json(responseExamples["markMyNotificationsRead"]["403"], { status: 403 })),
+  },
   "moveDepartment": {
     "401": http.post("*/api/v1/tenant/org/departments/:department_id/move", () => HttpResponse.json(responseExamples["moveDepartment"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/tenant/org/departments/:department_id/move", () => HttpResponse.json(responseExamples["moveDepartment"]["403"], { status: 403 })),
@@ -7262,6 +9348,25 @@ export const errorHandlers = {
     "404": http.post("*/api/v1/tenant/users/employees/:employee_id/transfer/preview", () => HttpResponse.json(responseExamples["previewEmployeeTransfer"]["404"], { status: 404 })),
     "422": http.post("*/api/v1/tenant/users/employees/:employee_id/transfer/preview", () => HttpResponse.json(responseExamples["previewEmployeeTransfer"]["422"], { status: 422 })),
   },
+  "publishAnnouncement": {
+    "401": http.post("*/api/v1/tenant/announcements/:announcement_id/publish", () => HttpResponse.json(responseExamples["publishAnnouncement"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/announcements/:announcement_id/publish", () => HttpResponse.json(responseExamples["publishAnnouncement"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/announcements/:announcement_id/publish", () => HttpResponse.json(responseExamples["publishAnnouncement"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/announcements/:announcement_id/publish", () => HttpResponse.json(responseExamples["publishAnnouncement"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/tenant/announcements/:announcement_id/publish", () => HttpResponse.json(responseExamples["publishAnnouncement"]["422"], { status: 422 })),
+  },
+  "publishPlatformAnnouncement": {
+    "401": http.post("*/api/v1/platform/announcements/:announcement_id/publish", () => HttpResponse.json(responseExamples["publishPlatformAnnouncement"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/platform/announcements/:announcement_id/publish", () => HttpResponse.json(responseExamples["publishPlatformAnnouncement"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/platform/announcements/:announcement_id/publish", () => HttpResponse.json(responseExamples["publishPlatformAnnouncement"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/platform/announcements/:announcement_id/publish", () => HttpResponse.json(responseExamples["publishPlatformAnnouncement"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/platform/announcements/:announcement_id/publish", () => HttpResponse.json(responseExamples["publishPlatformAnnouncement"]["422"], { status: 422 })),
+  },
+  "recordMyAnnouncementView": {
+    "401": http.post("*/api/v1/me/announcements/:source/:version_id/view", () => HttpResponse.json(responseExamples["recordMyAnnouncementView"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/me/announcements/:source/:version_id/view", () => HttpResponse.json(responseExamples["recordMyAnnouncementView"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/me/announcements/:source/:version_id/view", () => HttpResponse.json(responseExamples["recordMyAnnouncementView"]["404"], { status: 404 })),
+  },
   "refreshSession": {
     "401": {
       "auth_required": http.post("*/api/v1/session/refresh", () => HttpResponse.json(namedResponseExamples["refreshSession"]["401"]["auth_required"], { status: 401 })),
@@ -7277,6 +9382,20 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/tenant/approvals/:approval_id/reject", () => HttpResponse.json(responseExamples["rejectTenantApproval"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/tenant/approvals/:approval_id/reject", () => HttpResponse.json(responseExamples["rejectTenantApproval"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/tenant/approvals/:approval_id/reject", () => HttpResponse.json(responseExamples["rejectTenantApproval"]["409"], { status: 409 })),
+  },
+  "remindAnnouncementUnviewed": {
+    "401": http.post("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/remind", () => HttpResponse.json(responseExamples["remindAnnouncementUnviewed"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/remind", () => HttpResponse.json(responseExamples["remindAnnouncementUnviewed"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/remind", () => HttpResponse.json(responseExamples["remindAnnouncementUnviewed"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/remind", () => HttpResponse.json(responseExamples["remindAnnouncementUnviewed"]["409"], { status: 409 })),
+    "429": http.post("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/remind", () => HttpResponse.json(responseExamples["remindAnnouncementUnviewed"]["429"], { status: 429 })),
+  },
+  "remindPlatformAnnouncementUnviewed": {
+    "401": http.post("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/remind", () => HttpResponse.json(responseExamples["remindPlatformAnnouncementUnviewed"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/remind", () => HttpResponse.json(responseExamples["remindPlatformAnnouncementUnviewed"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/remind", () => HttpResponse.json(responseExamples["remindPlatformAnnouncementUnviewed"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/remind", () => HttpResponse.json(responseExamples["remindPlatformAnnouncementUnviewed"]["409"], { status: 409 })),
+    "429": http.post("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/remind", () => HttpResponse.json(responseExamples["remindPlatformAnnouncementUnviewed"]["429"], { status: 429 })),
   },
   "reorderDictionaryItems": {
     "403": http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["403"], { status: 403 })),
@@ -7300,6 +9419,13 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["409"], { status: 409 })),
+  },
+  "revokeAnnouncement": {
+    "401": http.post("*/api/v1/tenant/announcements/:announcement_id/revoke", () => HttpResponse.json(responseExamples["revokeAnnouncement"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/announcements/:announcement_id/revoke", () => HttpResponse.json(responseExamples["revokeAnnouncement"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/announcements/:announcement_id/revoke", () => HttpResponse.json(responseExamples["revokeAnnouncement"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/announcements/:announcement_id/revoke", () => HttpResponse.json(responseExamples["revokeAnnouncement"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/tenant/announcements/:announcement_id/revoke", () => HttpResponse.json(responseExamples["revokeAnnouncement"]["422"], { status: 422 })),
   },
   "revokeDelegation": {
     "401": http.post("*/api/v1/tenant/grants/delegations/:delegation_id/revoke", () => HttpResponse.json(responseExamples["revokeDelegation"]["401"], { status: 401 })),
@@ -7325,6 +9451,13 @@ export const errorHandlers = {
     "404": http.post("*/api/v1/profile/sessions/:session_id/revoke", () => HttpResponse.json(responseExamples["revokeMySession"]["404"], { status: 404 })),
     "422": http.post("*/api/v1/profile/sessions/:session_id/revoke", () => HttpResponse.json(responseExamples["revokeMySession"]["422"], { status: 422 })),
   },
+  "revokePlatformAnnouncement": {
+    "401": http.post("*/api/v1/platform/announcements/:announcement_id/revoke", () => HttpResponse.json(responseExamples["revokePlatformAnnouncement"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/platform/announcements/:announcement_id/revoke", () => HttpResponse.json(responseExamples["revokePlatformAnnouncement"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/platform/announcements/:announcement_id/revoke", () => HttpResponse.json(responseExamples["revokePlatformAnnouncement"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/platform/announcements/:announcement_id/revoke", () => HttpResponse.json(responseExamples["revokePlatformAnnouncement"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/platform/announcements/:announcement_id/revoke", () => HttpResponse.json(responseExamples["revokePlatformAnnouncement"]["422"], { status: 422 })),
+  },
   "revokeSupportAccessGrant": {
     "404": http.post("*/api/v1/tenant/support-access/:grant_id/revoke", () => HttpResponse.json(responseExamples["revokeSupportAccessGrant"]["404"], { status: 404 })),
     "422": http.post("*/api/v1/tenant/support-access/:grant_id/revoke", () => HttpResponse.json(responseExamples["revokeSupportAccessGrant"]["422"], { status: 422 })),
@@ -7346,6 +9479,19 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/platform/accounts/:account_id/unban", () => HttpResponse.json(responseExamples["unbanPlatformAccount"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/platform/accounts/:account_id/unban", () => HttpResponse.json(responseExamples["unbanPlatformAccount"]["404"], { status: 404 })),
     "422": http.post("*/api/v1/platform/accounts/:account_id/unban", () => HttpResponse.json(responseExamples["unbanPlatformAccount"]["422"], { status: 422 })),
+  },
+  "updateAnnouncementCollaborators": {
+    "401": http.put("*/api/v1/tenant/announcements/:announcement_id/collaborators", () => HttpResponse.json(responseExamples["updateAnnouncementCollaborators"]["401"], { status: 401 })),
+    "403": http.put("*/api/v1/tenant/announcements/:announcement_id/collaborators", () => HttpResponse.json(responseExamples["updateAnnouncementCollaborators"]["403"], { status: 403 })),
+    "404": http.put("*/api/v1/tenant/announcements/:announcement_id/collaborators", () => HttpResponse.json(responseExamples["updateAnnouncementCollaborators"]["404"], { status: 404 })),
+    "422": http.put("*/api/v1/tenant/announcements/:announcement_id/collaborators", () => HttpResponse.json(responseExamples["updateAnnouncementCollaborators"]["422"], { status: 422 })),
+  },
+  "updateAnnouncementDraft": {
+    "401": http.patch("*/api/v1/tenant/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updateAnnouncementDraft"]["401"], { status: 401 })),
+    "403": http.patch("*/api/v1/tenant/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updateAnnouncementDraft"]["403"], { status: 403 })),
+    "404": http.patch("*/api/v1/tenant/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updateAnnouncementDraft"]["404"], { status: 404 })),
+    "409": http.patch("*/api/v1/tenant/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updateAnnouncementDraft"]["409"], { status: 409 })),
+    "422": http.patch("*/api/v1/tenant/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updateAnnouncementDraft"]["422"], { status: 422 })),
   },
   "updateDepartment": {
     "401": http.put("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["updateDepartment"]["401"], { status: 401 })),
@@ -7379,6 +9525,10 @@ export const errorHandlers = {
     "409": http.put("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["updateEmployee"]["409"], { status: 409 })),
     "422": http.put("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["updateEmployee"]["422"], { status: 422 })),
   },
+  "updateMyNotificationPreferences": {
+    "401": http.put("*/api/v1/me/notification-preferences", () => HttpResponse.json(responseExamples["updateMyNotificationPreferences"]["401"], { status: 401 })),
+    "403": http.put("*/api/v1/me/notification-preferences", () => HttpResponse.json(responseExamples["updateMyNotificationPreferences"]["403"], { status: 403 })),
+  },
   "updateMyProfile": {
     "401": http.put("*/api/v1/profile/me", () => HttpResponse.json(responseExamples["updateMyProfile"]["401"], { status: 401 })),
     "403": http.put("*/api/v1/profile/me", () => HttpResponse.json(responseExamples["updateMyProfile"]["403"], { status: 403 })),
@@ -7409,6 +9559,13 @@ export const errorHandlers = {
     "404": http.put("*/api/v1/platform/admins/:account_id/status", () => HttpResponse.json(responseExamples["updatePlatformAdminStatus"]["404"], { status: 404 })),
     "409": http.put("*/api/v1/platform/admins/:account_id/status", () => HttpResponse.json(responseExamples["updatePlatformAdminStatus"]["409"], { status: 409 })),
     "422": http.put("*/api/v1/platform/admins/:account_id/status", () => HttpResponse.json(responseExamples["updatePlatformAdminStatus"]["422"], { status: 422 })),
+  },
+  "updatePlatformAnnouncementDraft": {
+    "401": http.patch("*/api/v1/platform/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updatePlatformAnnouncementDraft"]["401"], { status: 401 })),
+    "403": http.patch("*/api/v1/platform/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updatePlatformAnnouncementDraft"]["403"], { status: 403 })),
+    "404": http.patch("*/api/v1/platform/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updatePlatformAnnouncementDraft"]["404"], { status: 404 })),
+    "409": http.patch("*/api/v1/platform/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updatePlatformAnnouncementDraft"]["409"], { status: 409 })),
+    "422": http.patch("*/api/v1/platform/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updatePlatformAnnouncementDraft"]["422"], { status: 422 })),
   },
   "updatePlatformSettings": {
     "409": http.put("*/api/v1/platform/settings", () => HttpResponse.json(responseExamples["updatePlatformSettings"]["409"], { status: 409 })),
@@ -7448,6 +9605,16 @@ export const errorHandlers = {
     "404": http.put("*/api/v1/tenant/groups/:group_id", () => HttpResponse.json(responseExamples["updateUserGroup"]["404"], { status: 404 })),
     "409": http.put("*/api/v1/tenant/groups/:group_id", () => HttpResponse.json(responseExamples["updateUserGroup"]["409"], { status: 409 })),
   },
+  "uploadAnnouncementAsset": {
+    "401": http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["403"], { status: 403 })),
+    "422": http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["422"], { status: 422 })),
+  },
+  "uploadPlatformAnnouncementAsset": {
+    "401": http.post("*/api/v1/platform/announcements/assets", () => HttpResponse.json(responseExamples["uploadPlatformAnnouncementAsset"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/platform/announcements/assets", () => HttpResponse.json(responseExamples["uploadPlatformAnnouncementAsset"]["403"], { status: 403 })),
+    "422": http.post("*/api/v1/platform/announcements/assets", () => HttpResponse.json(responseExamples["uploadPlatformAnnouncementAsset"]["422"], { status: 422 })),
+  },
 } as const
 
 export const handlers = [
@@ -7466,6 +9633,8 @@ export const handlers = [
   http.get("*/api/v1/tenant/users/exports/:export_id/file", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadEmployeeExport"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),
   http.post("*/api/v1/tenant/users/exports/:export_id/retry", () => HttpResponse.json(responseExamples["retryEmployeeExport"]["202"], { status: 202 })),
   http.post("*/api/v1/tenant/grants/temporary/:source_type/:source_id/revoke", () => new HttpResponse(null, { status: 204 })),
+  http.get("*/api/v1/platform/announcements/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadPlatformAnnouncementStagedAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
+  http.get("*/api/v1/tenant/announcements/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnnouncementStagedAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
   http.delete("*/api/v1/tenant/dictionaries/items/:item_id", () => new HttpResponse(null, { status: 204 })),
   http.put("*/api/v1/tenant/dictionaries/items/:item_id", () => HttpResponse.json(responseExamples["updateDictionaryItem"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/dictionaries/types/:type_id", () => new HttpResponse(null, { status: 204 })),
@@ -7484,10 +9653,17 @@ export const handlers = [
   http.get("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["getEmployee"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/users/employees/:employee_id", () => HttpResponse.json(responseExamples["updateEmployee"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/users/exports/:export_id", () => HttpResponse.json(responseExamples["getEmployeeExport"]["200"], { status: 200 })),
+  http.get("*/api/v1/me/announcements/pending", () => HttpResponse.json(responseExamples["listPendingAnnouncements"]["200"], { status: 200 })),
+  http.post("*/api/v1/me/notifications/read", () => HttpResponse.json(responseExamples["markMyNotificationsRead"]["200"], { status: 200 })),
+  http.get("*/api/v1/me/notifications/summary", () => HttpResponse.json(responseExamples["getMyNotificationSummary"]["200"], { status: 200 })),
+  http.post("*/api/v1/platform/announcements/assets", () => HttpResponse.json(responseExamples["uploadPlatformAnnouncementAsset"]["200"], { status: 200 })),
+  http.get("*/api/v1/platform/announcements/target-options", () => HttpResponse.json(responseExamples["listPlatformAnnouncementTargetOptions"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/audit-logs/exports", () => new HttpResponse(Uint8Array.from(atob(responseExamples["exportPlatformAuditLogs"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),
   http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants/admin-candidates", () => HttpResponse.json(responseExamples["listTenantAdminCandidates"]["200"], { status: 200 })),
   http.post("*/api/v1/profile/sessions/revoke-others", () => HttpResponse.json(responseExamples["revokeMyOtherSessions"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/announcements/target-options", () => HttpResponse.json(responseExamples["listAnnouncementTargetOptions"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/audit-events/exports", () => new HttpResponse(Uint8Array.from(atob(responseExamples["exportTenantAuditEvents"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),
   http.get("*/api/v1/tenant/dictionaries/types", () => HttpResponse.json(responseExamples["listDictionaryTypes"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/dictionaries/types", () => HttpResponse.json(responseExamples["createDictionaryType"]["201"], { status: 201 })),
@@ -7516,12 +9692,31 @@ export const handlers = [
   http.get("*/api/v1/tenant/users/filter-options", () => HttpResponse.json(responseExamples["listEmployeeFilterOptions"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/abandon", () => new HttpResponse(null, { status: 204 })),
   http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/retry", () => HttpResponse.json(responseExamples["retryTenantProvisioning"]["202"], { status: 202 })),
+  http.post("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/recipients/exports", () => new HttpResponse(Uint8Array.from(atob(responseExamples["exportPlatformAnnouncementVersionRecipients"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),
+  http.post("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/recipients/exports", () => new HttpResponse(Uint8Array.from(atob(responseExamples["exportAnnouncementVersionRecipients"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),
+  http.get("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/recipients", () => HttpResponse.json(responseExamples["listPlatformAnnouncementVersionRecipients"]["200"], { status: 200 })),
+  http.post("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/remind", () => HttpResponse.json(responseExamples["remindPlatformAnnouncementUnviewed"]["200"], { status: 200 })),
+  http.get("*/api/v1/platform/announcements/:announcement_id/versions/:version_id/stats", () => HttpResponse.json(responseExamples["getPlatformAnnouncementVersionStats"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/recipients", () => HttpResponse.json(responseExamples["listAnnouncementVersionRecipients"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/remind", () => HttpResponse.json(responseExamples["remindAnnouncementUnviewed"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/stats", () => HttpResponse.json(responseExamples["getAnnouncementVersionStats"]["200"], { status: 200 })),
+  http.get("*/api/v1/platform/announcements/:announcement_id/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadPlatformAnnouncementAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
+  http.get("*/api/v1/platform/announcements/:announcement_id/versions/:version_id", () => HttpResponse.json(responseExamples["getPlatformAnnouncementVersion"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/announcements/:announcement_id/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnnouncementAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
+  http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id", () => HttpResponse.json(responseExamples["getAnnouncementVersion"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/groups/:group_id/members/:employee_id", () => new HttpResponse(null, { status: 204 })),
   http.delete("*/api/v1/tenant/groups/:group_id/role-assignments/:assignment_id", () => new HttpResponse(null, { status: 204 })),
+  http.post("*/api/v1/me/notifications/:notification_id/ack", () => HttpResponse.json(responseExamples["acknowledgeMyNotification"]["200"], { status: 200 })),
+  http.post("*/api/v1/me/notifications/:notification_id/dismiss", () => HttpResponse.json(responseExamples["dismissMyNotificationBanner"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/accounts/:account_id/unban", () => HttpResponse.json(responseExamples["unbanPlatformAccount"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/admins/:account_id/force-logout", () => new HttpResponse(null, { status: 204 })),
   http.post("*/api/v1/platform/admins/:account_id/reset-password", () => HttpResponse.json(responseExamples["resetPlatformAdminPassword"]["200"], { status: 200 })),
   http.put("*/api/v1/platform/admins/:account_id/status", () => HttpResponse.json(responseExamples["updatePlatformAdminStatus"]["200"], { status: 200 })),
+  http.post("*/api/v1/platform/announcements/:announcement_id/copy", () => HttpResponse.json(responseExamples["copyPlatformAnnouncement"]["200"], { status: 200 })),
+  http.patch("*/api/v1/platform/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updatePlatformAnnouncementDraft"]["200"], { status: 200 })),
+  http.post("*/api/v1/platform/announcements/:announcement_id/publish", () => HttpResponse.json(responseExamples["publishPlatformAnnouncement"]["200"], { status: 200 })),
+  http.post("*/api/v1/platform/announcements/:announcement_id/recipient-estimate", () => HttpResponse.json(responseExamples["estimatePlatformAnnouncementRecipients"]["200"], { status: 200 })),
+  http.post("*/api/v1/platform/announcements/:announcement_id/revoke", () => HttpResponse.json(responseExamples["revokePlatformAnnouncement"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/approvals/:approval_id/approve", () => HttpResponse.json(responseExamples["approvePlatformApproval"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/approvals/:approval_id/cancel", () => HttpResponse.json(responseExamples["cancelPlatformApproval"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/approvals/:approval_id/reject", () => HttpResponse.json(responseExamples["rejectPlatformApproval"]["200"], { status: 200 })),
@@ -7532,6 +9727,12 @@ export const handlers = [
   http.put("*/api/v1/platform/tenants/:tenant_id/plan", () => HttpResponse.json(responseExamples["updateTenantPlan"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants/:tenant_id/provisioning", () => HttpResponse.json(responseExamples["getTenantProvisioning"]["200"], { status: 200 })),
   http.post("*/api/v1/profile/sessions/:session_id/revoke", () => new HttpResponse(null, { status: 204 })),
+  http.put("*/api/v1/tenant/announcements/:announcement_id/collaborators", () => HttpResponse.json(responseExamples["updateAnnouncementCollaborators"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/announcements/:announcement_id/copy", () => HttpResponse.json(responseExamples["copyAnnouncement"]["200"], { status: 200 })),
+  http.patch("*/api/v1/tenant/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updateAnnouncementDraft"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/announcements/:announcement_id/publish", () => HttpResponse.json(responseExamples["publishAnnouncement"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/announcements/:announcement_id/recipient-estimate", () => HttpResponse.json(responseExamples["estimateAnnouncementRecipients"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/announcements/:announcement_id/revoke", () => HttpResponse.json(responseExamples["revokeAnnouncement"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/approvals/:approval_id/approve", () => HttpResponse.json(responseExamples["approveTenantApproval"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/approvals/:approval_id/cancel", () => HttpResponse.json(responseExamples["cancelTenantApproval"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/approvals/:approval_id/reject", () => HttpResponse.json(responseExamples["rejectTenantApproval"]["200"], { status: 200 })),
@@ -7540,11 +9741,20 @@ export const handlers = [
   http.post("*/api/v1/tenant/groups/:group_id/members", () => HttpResponse.json(responseExamples["addUserGroupMembers"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/groups/:group_id/role-assignments", () => HttpResponse.json(responseExamples["createGroupRoleAssignment"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/support-access/:grant_id/revoke", () => HttpResponse.json(responseExamples["revokeSupportAccessGrant"]["200"], { status: 200 })),
+  http.get("*/api/v1/me/announcements/:source/:version_id/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadMyAnnouncementAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
+  http.post("*/api/v1/me/announcements/:source/:version_id/ack", () => HttpResponse.json(responseExamples["acknowledgeMyAnnouncement"]["200"], { status: 200 })),
+  http.post("*/api/v1/me/announcements/:source/:version_id/dismiss", () => HttpResponse.json(responseExamples["dismissMyAnnouncementBanner"]["200"], { status: 200 })),
+  http.post("*/api/v1/me/announcements/:source/:version_id/view", () => HttpResponse.json(responseExamples["recordMyAnnouncementView"]["200"], { status: 200 })),
+  http.get("*/api/v1/me/announcements/:source/:version_id", () => HttpResponse.json(responseExamples["getMyAnnouncement"]["200"], { status: 200 })),
   http.get("*/api/v1/me/tasks/:task_id", () => HttpResponse.json(responseExamples["getMyTask"]["200"], { status: 200 })),
+  http.delete("*/api/v1/platform/announcements/:announcement_id", () => HttpResponse.json(responseExamples["deletePlatformAnnouncementDraft"]["200"], { status: 200 })),
+  http.get("*/api/v1/platform/announcements/:announcement_id", () => HttpResponse.json(responseExamples["getPlatformAnnouncement"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/approvals/:approval_id", () => HttpResponse.json(responseExamples["getPlatformApproval"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["200"], { status: 200 })),
   http.put("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["updatePlan"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants/:tenant_id", () => HttpResponse.json(responseExamples["getTenant"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/announcements/:announcement_id", () => HttpResponse.json(responseExamples["deleteAnnouncementDraft"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/announcements/:announcement_id", () => HttpResponse.json(responseExamples["getAnnouncement"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/approvals/:approval_id", () => HttpResponse.json(responseExamples["getTenantApproval"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/groups/:group_id", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/v1/tenant/groups/:group_id", () => HttpResponse.json(responseExamples["getUserGroup"]["200"], { status: 200 })),
@@ -7553,9 +9763,15 @@ export const handlers = [
   http.get("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["getRole"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["updateRole"]["200"], { status: 200 })),
   http.get("*/api/v1/events/stream", () => new HttpResponse(responseExamples["openEventStream"]["200"], { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })),
+  http.get("*/api/v1/me/announcements", () => HttpResponse.json(responseExamples["listMyAnnouncements"]["200"], { status: 200 })),
+  http.get("*/api/v1/me/notification-preferences", () => HttpResponse.json(responseExamples["getMyNotificationPreferences"]["200"], { status: 200 })),
+  http.put("*/api/v1/me/notification-preferences", () => HttpResponse.json(responseExamples["updateMyNotificationPreferences"]["200"], { status: 200 })),
+  http.get("*/api/v1/me/notifications", () => HttpResponse.json(responseExamples["listMyNotifications"]["200"], { status: 200 })),
   http.get("*/api/v1/me/tasks", () => HttpResponse.json(responseExamples["listMyTasks"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/accounts", () => HttpResponse.json(responseExamples["listPlatformAccounts"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/admins", () => HttpResponse.json(responseExamples["listPlatformAdmins"]["200"], { status: 200 })),
+  http.get("*/api/v1/platform/announcements", () => HttpResponse.json(responseExamples["listPlatformAnnouncements"]["200"], { status: 200 })),
+  http.post("*/api/v1/platform/announcements", () => HttpResponse.json(responseExamples["createPlatformAnnouncementDraft"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/approvals", () => HttpResponse.json(responseExamples["listPlatformApprovals"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/approvals", () => HttpResponse.json(responseExamples["createPlatformApproval"]["201"], { status: 201 })),
   http.get("*/api/v1/platform/audit-actions", () => HttpResponse.json(responseExamples["listPlatformAuditActions"]["200"], { status: 200 })),
@@ -7580,6 +9796,8 @@ export const handlers = [
   http.post("*/api/v1/session/support", () => HttpResponse.json(responseExamples["enterSupportSession"]["200"], { status: 200 })),
   http.post("*/api/v1/session/tenant", () => HttpResponse.json(responseExamples["enterTenant"]["200"], { status: 200 })),
   http.get("*/api/v1/session/tenants", () => HttpResponse.json(responseExamples["listMyTenants"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/announcements", () => HttpResponse.json(responseExamples["listAnnouncements"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/announcements", () => HttpResponse.json(responseExamples["createAnnouncementDraft"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/approvals", () => HttpResponse.json(responseExamples["listTenantApprovals"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/approvals", () => HttpResponse.json(responseExamples["createTenantApproval"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/audit-actions", () => HttpResponse.json(responseExamples["listTenantAuditActions"]["200"], { status: 200 })),

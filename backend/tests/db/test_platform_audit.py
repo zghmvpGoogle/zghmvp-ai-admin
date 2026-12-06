@@ -656,6 +656,95 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
                             "expires_at": "2026-12-05T14:00:00+00:00",
                         },
                     ),
+                    (
+                        AuditAction.PLATFORM_ANNOUNCEMENT_CREATED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "title": "系统升级公告",
+                            "level": "normal",
+                            "enforced": False,
+                        },
+                    ),
+                    (
+                        AuditAction.PLATFORM_ANNOUNCEMENT_DRAFT_SAVED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "changed_fields": "title,body",
+                            "version": 2,
+                        },
+                    ),
+                    (
+                        AuditAction.PLATFORM_ANNOUNCEMENT_DELETED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "title": "已删草稿",
+                        },
+                    ),
+                    (
+                        AuditAction.PLATFORM_ANNOUNCEMENT_PUBLISHED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "version_no": 1,
+                            "version_id": str(uuid4()),
+                            "level": "urgent",
+                            "enforced": True,
+                            "target_summary": "全部租户",
+                            "scheduled_at": None,
+                        },
+                    ),
+                    (
+                        AuditAction.PLATFORM_ANNOUNCEMENT_ACTIVATED,
+                        {"actor_type": AuditActorType.SYSTEM, "actor_account_id": None},
+                        {
+                            "version_no": 1,
+                            "version_id": str(uuid4()),
+                            "recipient_count": 10,
+                            "superseded_version_id": None,
+                        },
+                    ),
+                    (
+                        AuditAction.PLATFORM_ANNOUNCEMENT_REVOKED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "reason": "内容需修正",
+                            "revoked_version_count": 1,
+                        },
+                    ),
+                    (
+                        AuditAction.PLATFORM_ANNOUNCEMENT_COPIED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "source_announcement_id": str(uuid4()),
+                            "source_version_no": 1,
+                        },
+                    ),
+                    (
+                        AuditAction.PLATFORM_ANNOUNCEMENT_REMINDED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "version_id": str(uuid4()),
+                            "version_no": 1,
+                            "reminded_count": 3,
+                        },
+                    ),
+                    (
+                        AuditAction.PLATFORM_ANNOUNCEMENT_RECIPIENTS_EXPORTED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "version_id": str(uuid4()),
+                            "version_no": 1,
+                            "row_count": 10,
+                        },
+                    ),
+                    (
+                        AuditAction.PLATFORM_ANNOUNCEMENT_ACKNOWLEDGED,
+                        {"actor_type": AuditActorType.ACCOUNT, "actor_account_id": account_id},
+                        {
+                            "announcement_id": str(uuid4()),
+                            "version_id": str(uuid4()),
+                            "version_no": 1,
+                        },
+                    ),
                 ]
                 assert {action for action, _, _ in samples} == set(AuditAction)
 

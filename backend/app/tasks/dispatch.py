@@ -523,14 +523,17 @@ async def enqueue_tenant_task(
     business_op_id: UUID,
     meta: TaskCenterMeta,
     run_no: int = 1,
+    not_before: datetime | None = None,
 ) -> OutboxEnqueueResult:
-    """在调用方租户库事务内写入 tenant_outbox 一行（携带 run_no 与 task_meta），绝不自行提交。"""
+    """在调用方租户库事务内写入 tenant_outbox 一行（携带 run_no、task_meta 与可选定时 not_before），绝不自行提交。"""
     from app.db.tenant.outbox import TenantOutbox
 
     if not isinstance(meta, TaskCenterMeta):
         raise TypeError("meta 必须为 TaskCenterMeta 实例")
     if isinstance(run_no, bool) or not isinstance(run_no, int) or run_no < 1:
         raise ValueError("任务运行序号 run_no 必须为正整数")
+    if not_before is not None and not_before.utcoffset() is None:
+        raise ValueError("定时投递时间 not_before 必须包含时区信息")
 
     task_name, _queue, _lock, _lock_mode = _resolve_task_target(task)
     serialized_payload = serialize_task_payload(task_name, payload)
@@ -541,6 +544,7 @@ async def enqueue_tenant_task(
         task_name=task_name,
         payload=serialized_payload,
         task_meta=meta.to_storage_dict(),
+        not_before=not_before,
     )
     tenant_session.add(entry)
     await tenant_session.flush()

@@ -137,6 +137,17 @@ class TenantAuditAction(StrEnum):
     HIGH_RISK_APPROVAL_EXECUTED = "high_risk_approval.executed"
     HIGH_RISK_APPROVAL_FAILED = "high_risk_approval.failed"
     HIGH_RISK_APPROVAL_APPROVE_DENIED = "high_risk_approval.approve_denied"
+    ANNOUNCEMENT_CREATED = "announcement.created"
+    ANNOUNCEMENT_DRAFT_SAVED = "announcement.draft_saved"
+    ANNOUNCEMENT_DELETED = "announcement.deleted"
+    ANNOUNCEMENT_PUBLISHED = "announcement.published"
+    ANNOUNCEMENT_ACTIVATED = "announcement.activated"
+    ANNOUNCEMENT_REVOKED = "announcement.revoked"
+    ANNOUNCEMENT_COPIED = "announcement.copied"
+    ANNOUNCEMENT_COLLABORATORS_UPDATED = "announcement.collaborators_updated"
+    ANNOUNCEMENT_REMINDED = "announcement.reminded"
+    ANNOUNCEMENT_RECIPIENTS_EXPORTED = "announcement.recipients_exported"
+    ANNOUNCEMENT_ACKNOWLEDGED = "announcement.acknowledged"
 
 
 # 租户审计代理人保留键：对全部租户审计动作放行，用于记录委托与平台排障原始身份（#107 / #108）
@@ -687,6 +698,7 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "staged_files_purged": int,
                     "deleted_files_purged": int,
                     "orphan_files_deleted": int,
+                    "purged_announcement_receipt_count": int,
                     "usage_drifted": bool,
                 }
             ),
@@ -1088,6 +1100,124 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "action": str,
                     "mode": str,
                     "reason": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ANNOUNCEMENT_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "title": str,
+                    "level": str,
+                    "enforced": bool,
+                }
+            ),
+        ),
+        TenantAuditAction.ANNOUNCEMENT_DRAFT_SAVED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "changed_fields": str,
+                    "version": int,
+                }
+            ),
+        ),
+        TenantAuditAction.ANNOUNCEMENT_DELETED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "title": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ANNOUNCEMENT_PUBLISHED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "version_no": int,
+                    "version_id": str,
+                    "level": str,
+                    "enforced": bool,
+                    "target_summary": str,
+                    "scheduled_at": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.ANNOUNCEMENT_ACTIVATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.SYSTEM}),
+            detail_field_types=MappingProxyType(
+                {
+                    "version_no": int,
+                    "version_id": str,
+                    "recipient_count": int,
+                    "superseded_version_id": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.ANNOUNCEMENT_REVOKED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "reason": str,
+                    "revoked_version_count": int,
+                }
+            ),
+        ),
+        TenantAuditAction.ANNOUNCEMENT_COPIED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "source_announcement_id": str,
+                    "source_version_no": (int, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.ANNOUNCEMENT_COLLABORATORS_UPDATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "grant_count": int,
+                }
+            ),
+        ),
+        TenantAuditAction.ANNOUNCEMENT_REMINDED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "version_id": str,
+                    "version_no": int,
+                    "reminded_count": int,
+                }
+            ),
+        ),
+        TenantAuditAction.ANNOUNCEMENT_RECIPIENTS_EXPORTED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "version_id": str,
+                    "version_no": int,
+                    "row_count": int,
+                }
+            ),
+        ),
+        TenantAuditAction.ANNOUNCEMENT_ACKNOWLEDGED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "announcement_id": str,
+                    "version_id": str,
+                    "version_no": int,
                 }
             ),
         ),

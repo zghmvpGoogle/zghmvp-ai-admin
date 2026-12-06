@@ -204,3 +204,45 @@ _Avoid_: 绕过权限导出、无限制导出
 **排障授权 / 排障会话**：
 租户管理员向可用平台管理员发放的限时、只读（仅 `:read` 且排除授权管理类模块）、敏感字段最高 `mask` 的跨租户排障授权（`support_access_grants`）。平台管理员凭有效授权调用 `enterSupportSession` 进入**排障会话**（`session_type=tenant` + `support_grant_id`），每次租户请求均实时核验授权未撤销/未到期且授权人及平台管理员仍有效（失效即返回 `TENANT_UNAVAILABLE`，`reason=support_access_ended`），撤销授权时同事务撤销全部关联排障会话，且每次请求均写入 `support_access.request` 租户审计。
 _Avoid_: 超级管理员直连、借用租户账号
+
+## 通知、公告与强制确认门禁（S5B）
+
+**提醒级别**：
+通知与公告共用的五档提醒级别（`urgent` 紧急、`important` 重要、`banner` 横幅、`normal` 普通、`silent` 静默）；仅 `normal` 与 `silent` 允许用户在通知偏好中关闭，`urgent` / `important` / `banner` 不可关闭。
+_Avoid_: 优先级、紧急度
+
+**通知去重键**：
+调用 `notify()` / `notify_platform()` 传入的业务幂等键（`dedup_key`）；在租户库 `(recipient_id, dedup_key)` 或平台库 `(account_id, dedup_key)` 上唯一约束（`NULL` 不参与去重），用于任务重试或重复回调时防重复投递。
+_Avoid_: 消息幂等 ID、业务主键
+
+**保留渠道**：
+站内通知渠道之外，通过 `NotificationChannel` 协议在 v1 预留的外部渠道扩展槽位（`dingtalk`、`email`、`sms`）；v1 仅校验注册且默认静默空实现，不发真实外网请求。
+_Avoid_: 外部通道插件、消息代理
+
+**草稿版本号**：
+公告草稿表（`announcements` / `platform_announcements`）上的单调递增乐观锁整数（`draft_version`），保存草稿（含预留给 S6 AI 写工具 `announcement_update_draft` 的 `save_draft`）必传 `expected_draft_version`，冲突返回 `OBJECT_VERSION_CONFLICT`。
+_Avoid_: 修订号、文档版本
+
+**公告版本**：
+公告每次发布或“发布修订版”生成的不可变快照行（`announcement_versions` / `platform_announcement_versions`，`version_no` 从 1 递增）；已发布版本严禁原地改写，正文、附件与模式均定格在该版本快照上。
+_Avoid_: 公告历史记录、发布副本
+
+**收件快照**：
+公告发布（或定时到期发布、发布修订版）时按发布瞬间目标范围解析并落盘的收件记录集合（`announcement_receipts` / `platform_announcement_receipts`），全部批次写入完成后版本才进入 `active` 生效态；此后的组织、角色或用户组变动不改变该版本的收件人，修订版则于发布时重新生成快照。
+_Avoid_: 动态受众、实时收件列表
+
+**强制模式门禁**：
+路由守卫第 4b 步（`app/auth/announcement_gate.py`，位于 `password_change_required` 之后、平台/租户会话判定之前）对当前会话实时核查生效中的未确认强制公告（`status='active'`、`is_forced=true`、`acknowledged_at IS NULL` 且未过期）；存在任一条时除 9 个签定放行 `operationId` 外一律返回 403 `ANNOUNCEMENT_ACK_REQUIRED`（含租户会话与跨租户平台强制公告，以及 AI 对话与产物下载）。
+_Avoid_: 前端弹窗拦截、公告过滤器
+
+**首次查看时间**：
+服务端在收件记录上以数据库时钟首次记录的 `first_viewed_at`（不可被后续调用篡改）；强制公告的 `min_read_seconds` 最短阅读倒计时严格以 `now() - first_viewed_at >= min_read_seconds` 校验，未满返回 409 `ANNOUNCEMENT_MIN_READ_NOT_MET`（附 `remaining_seconds`）。
+_Avoid_: 阅读开始时间戳、客户端计时
+
+**修订版 / 被替代**：
+对已发布公告执行“发布修订版”时生成的新增版本号快照（`version_no + 1`）；旧版本在同一发布收口事务中置为 `superseded`（被替代），立即停止强制拦截且完整保留旧版查看与确认记录，新版本重新生成收件快照并要求全部收件人重新确认。
+_Avoid_: 覆盖发布、热更新公告
+
+**对象级授权 / 协作者**：
+存在租户库 `object_grants`（受 `app/auth/object_access.py` 统一判定）的业务对象级共享授权，支持按员工或部门授予 `read` / `edit` 权限；S5B 首个落地场景为公告草稿**协作者**（所有者与具备 `edit` 授权的协作者可编辑同一草稿，删除/协作者管理仅限所有者或具全量公告权限管理员）。
+_Avoid_: 共享白名单、草稿编辑组

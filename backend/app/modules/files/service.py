@@ -31,6 +31,7 @@ from app.core.config_registry import (
 from app.core.config_store import get_config_value, get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
 from app.core.settings import FileDeliveryMode
+from app.db.platform.files import PlatformStoredFile
 from app.db.platform.plans import Plan
 from app.db.platform.tenants import Tenant
 from app.db.tenant.employees import Employee
@@ -68,6 +69,7 @@ type UploadPurpose = Literal["general", "inline_image"]
 
 _BYTES_PER_MB: Final[int] = 1024 * 1024
 _BYTES_PER_GB: Final[int] = 1024 * 1024 * 1024
+INLINE_IMAGE_EXTENSIONS: Final[frozenset[str]] = frozenset({"jpg", "jpeg", "png", "webp", "gif"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +93,35 @@ def _validation_error(field: str, code: str, message: str) -> AppError:
         message,
         detail={"fields": [{"loc": ["body", field], "code": code, "message": message}]},
     )
+
+
+def _get_platform_upload_extensions() -> frozenset[str]:
+    raw = get_config_value(UPLOAD_ALLOWED_EXTENSIONS_KEY)
+    if not isinstance(raw, str) or not raw.strip():
+        raise RuntimeError(f"配置项 {UPLOAD_ALLOWED_EXTENSIONS_KEY} 无效")
+    return frozenset(tok for tok in parse_upload_extensions(raw) if tok)
+
+
+def _get_platform_upload_max_bytes(*, purpose: UploadPurpose) -> int:
+    key = UPLOAD_MAX_INLINE_IMAGE_MB_KEY if purpose == "inline_image" else UPLOAD_MAX_FILE_MB_KEY
+    raw = get_config_value(key)
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        raise RuntimeError(f"配置项 {key} 必须为正整数")
+    return raw * _BYTES_PER_MB
+
+
+def _get_platform_deleted_attachment_days() -> int:
+    raw = get_config_value(RETENTION_DELETED_ATTACHMENT_DAYS_KEY)
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        raise RuntimeError(f"配置项 {RETENTION_DELETED_ATTACHMENT_DAYS_KEY} 必须为正整数")
+    return raw
+
+
+def get_upload_max_bytes(tenant_id: UUID | None, *, purpose: UploadPurpose) -> int:
+    """获取当前租户或平台级生效的上传大小上限（字节）。"""
+    if tenant_id is None:
+        return _get_platform_upload_max_bytes(purpose=purpose)
+    return _get_tenant_upload_max_bytes(tenant_id, purpose=purpose)
 
 
 def _get_tenant_upload_extensions(tenant_id: UUID) -> frozenset[str]:
@@ -194,6 +225,8 @@ async def stage_upload(
     clean_name, ext = sanitize_filename(filename)
 
     allowed_exts = _get_tenant_upload_extensions(tenant_id)
+    if purpose == "inline_image":
+        allowed_exts = allowed_exts & INLINE_IMAGE_EXTENSIONS
     if ext not in allowed_exts:
         raise _validation_error("file", "file_type_not_allowed", f"不允许上传 .{ext} 类型的文件")
 
@@ -363,9 +396,11 @@ async def bind_files(
     object_type: str,
     object_id: str,
     target_category: FileCategory | None = None,
+    tenant_id: UUID | None = None,
+    storage_root: Path | None = None,
     now: datetime | None = None,
 ) -> list[StoredFile]:
-    """将调用方本人上传的暂存文件（staged）绑定至指定业务对象（staged -> bound）。"""
+    """将调用方本人上传的暂存文件（staged）绑定至指定业务对象（staged -> bound），支持按需变更文件类别。"""
     if not file_ids:
         return []
     effective_now = utc_now() if now is None else now
@@ -390,21 +425,191 @@ async def bind_files(
     )
     rows_by_id = {row.id: row for row in rows}
     bound: list[StoredFile] = []
-    for fid in unique_ids:
-        row = rows_by_id.get(fid)
-        if row is None or row.owner_account_id != owner_account_id or row.status != FileStatus.STAGED.value:
-            raise AppError(ErrorCode.NOT_FOUND, "指定的暂存文件不存在或不可绑定")
-        row.status = FileStatus.BOUND.value
-        row.bound_object_type = clean_obj_type
-        row.bound_object_id = clean_obj_id
-        row.bound_at = effective_now
-        row.purge_after = None
-        if target_category is not None and row.category == FileCategory.STAGED_UPLOAD.value:
-            # 保持 storage_key 与 category 约束一致，暂存文件保留原 category 或由新路径迁移时变更
-            _ = target_category
-        bound.append(row)
-    await tenant_session.flush()
-    return bound
+    moved_files: list[tuple[Path, Path]] = []
+    try:
+        for fid in unique_ids:
+            row = rows_by_id.get(fid)
+            if row is None or row.owner_account_id != owner_account_id or row.status != FileStatus.STAGED.value:
+                raise AppError(ErrorCode.NOT_FOUND, "指定的暂存文件不存在或不可绑定")
+            row.status = FileStatus.BOUND.value
+            row.bound_object_type = clean_obj_type
+            row.bound_object_id = clean_obj_id
+            row.bound_at = effective_now
+            row.purge_after = None
+            if (
+                target_category is not None
+                and row.category != target_category.value
+                and tenant_id is not None
+                and storage_root is not None
+            ):
+                namespace = StorageNamespace.tenant(tenant_id)
+                old_path = resolve_storage_path(storage_root, namespace, row.storage_key, file_id=row.id)
+                new_key = build_storage_key(
+                    namespace,
+                    category=target_category,
+                    file_id=row.id,
+                    created_at=row.created_at,
+                )
+                new_path = commit_tmp_file(storage_root, namespace, old_path, new_key, file_id=row.id)
+                moved_files.append((old_path, new_path))
+                row.category = target_category.value
+                row.storage_key = new_key
+            bound.append(row)
+        await tenant_session.flush()
+        return bound
+    except BaseException:
+        for old_path, new_path in reversed(moved_files):
+            with contextlib.suppress(OSError):
+                if new_path.exists() and not old_path.exists():
+                    old_path.parent.mkdir(parents=True, exist_ok=True)
+                    new_path.replace(old_path)
+        raise
+
+
+# 不注册为 AI 工具：释放已不再被引用的指定已绑定文件仅供业务保存草稿时内部调用。
+async def release_specific_files(
+    tenant_session: AsyncSession,
+    *,
+    file_ids: Sequence[UUID],
+    tenant_id: UUID,
+    object_type: str,
+    object_id: str,
+    now: datetime | None = None,
+) -> int:
+    """将指定编号且绑定到给定业务对象的文件标记为 deleted 并设置计划清理时间。"""
+    unique_ids = list(dict.fromkeys(file_ids))
+    if not unique_ids:
+        return 0
+    effective_now = utc_now() if now is None else now
+    retention_days = _get_tenant_deleted_attachment_days(tenant_id)
+    purge_after = effective_now + timedelta(days=retention_days)
+
+    rows = list(
+        (
+            await tenant_session.execute(
+                select(StoredFile)
+                .where(
+                    StoredFile.id.in_(unique_ids),
+                    StoredFile.bound_object_type == object_type,
+                    StoredFile.bound_object_id == object_id,
+                    StoredFile.status == FileStatus.BOUND.value,
+                )
+                .order_by(StoredFile.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for row in rows:
+        row.status = FileStatus.DELETED.value
+        row.bound_object_type = None
+        row.bound_object_id = None
+        row.deleted_at = effective_now
+        row.purge_after = purge_after
+    if rows:
+        await tenant_session.flush()
+    return len(rows)
+
+
+# 不注册为 AI 工具：复制已绑定文件并计入租户配额仅供复制公告草稿等业务服务内部调用。
+async def duplicate_files(
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    file_ids: Sequence[UUID],
+    owner_account_id: UUID,
+    owner_employee_id: UUID | None,
+    object_type: str,
+    object_id: str,
+    category: FileCategory,
+    storage_root: Path,
+    now: datetime | None = None,
+) -> tuple[dict[UUID, StoredFile], list[Path]]:
+    """复制一组租户文件至新业务对象（按真实字节数扣减配额，返回旧编号 -> 新记录映射与新建物理路径列表）。"""
+    unique_ids = list(dict.fromkeys(file_ids))
+    if not unique_ids:
+        return {}, []
+    effective_now = utc_now() if now is None else now
+    quota_bytes = await _read_tenant_storage_quota_bytes(platform_session, tenant_id)
+    namespace = StorageNamespace.tenant(tenant_id)
+
+    sources = list(
+        (
+            await tenant_session.execute(
+                select(StoredFile).where(StoredFile.id.in_(unique_ids)).order_by(StoredFile.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    src_by_id = {row.id: row for row in sources}
+
+    created_map: dict[UUID, StoredFile] = {}
+    created_paths: list[Path] = []
+    try:
+        for old_id in unique_ids:
+            src = src_by_id.get(old_id)
+            if src is None or src.status == FileStatus.PURGED.value:
+                raise AppError(ErrorCode.NOT_FOUND, "源公告引用的素材文件已失效，无法复制")
+            with open_file_nofollow(storage_root, namespace, src.storage_key, file_id=src.id) as fp:
+                tmp_path, size_bytes, sha256 = write_bytes_to_tmp(
+                    storage_root,
+                    namespace,
+                    _iter_file_chunks(fp),
+                    max_bytes=None,
+                )
+            try:
+                await _lock_and_reserve_quota(
+                    tenant_session,
+                    quota_bytes=quota_bytes,
+                    required_bytes=size_bytes,
+                    now=effective_now,
+                )
+                new_file_id = uuid4()
+                new_key = build_storage_key(
+                    namespace,
+                    category=category,
+                    file_id=new_file_id,
+                    created_at=effective_now,
+                )
+                final_path = commit_tmp_file(storage_root, namespace, tmp_path, new_key, file_id=new_file_id)
+                tmp_path = None
+                created_paths.append(final_path)
+            except BaseException:
+                if tmp_path is not None:
+                    with contextlib.suppress(OSError):
+                        tmp_path.unlink()
+                raise
+
+            cloned = StoredFile(
+                id=new_file_id,
+                category=category.value,
+                status=FileStatus.BOUND.value,
+                owner_account_id=owner_account_id,
+                owner_employee_id=owner_employee_id,
+                bound_object_type=object_type,
+                bound_object_id=object_id,
+                original_name=src.original_name,
+                extension=src.extension,
+                mime_type=src.mime_type,
+                size_bytes=size_bytes,
+                sha256=sha256,
+                storage_key=new_key,
+                created_at=effective_now,
+                bound_at=effective_now,
+            )
+            tenant_session.add(cloned)
+            created_map[old_id] = cloned
+        await tenant_session.flush()
+        return created_map, created_paths
+    except BaseException:
+        for path in created_paths:
+            with contextlib.suppress(OSError):
+                path.unlink()
+        raise
 
 
 # 不注册为 AI 工具：业务对象删除时释放关联附件由业务服务内部调用。
@@ -644,6 +849,522 @@ async def get_stored_file_by_id(tenant_session: AsyncSession, file_id: UUID) -> 
     return (await tenant_session.execute(select(StoredFile).where(StoredFile.id == file_id))).scalar_one_or_none()
 
 
+# 不注册为 AI 工具：按文件编号集合批量查询租户文件记录仅供公告白名单引用校验内部调用。
+async def get_stored_files_by_ids(
+    tenant_session: AsyncSession,
+    file_ids: Sequence[UUID],
+) -> dict[UUID, StoredFile]:
+    unique_ids = list(dict.fromkeys(file_ids))
+    if not unique_ids:
+        return {}
+    rows = (await tenant_session.execute(select(StoredFile).where(StoredFile.id.in_(unique_ids)))).scalars().all()
+    return {row.id: row for row in rows}
+
+
+# 不注册为 AI 工具：查询绑定到指定业务对象的全部活跃租户文件编号（用于草稿文件引用差集释放）。
+async def list_bound_file_ids(
+    tenant_session: AsyncSession,
+    *,
+    object_type: str,
+    object_id: str,
+) -> set[UUID]:
+    rows = (
+        (
+            await tenant_session.execute(
+                select(StoredFile.id).where(
+                    StoredFile.bound_object_type == object_type,
+                    StoredFile.bound_object_id == object_id,
+                    StoredFile.status == FileStatus.BOUND.value,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return set(rows)
+
+
+# ---------------------------------------------------------------------------
+# 平台命名空间文件服务（与租户命名空间共用同一校验、落盘与交付管线，不扣租户配额）
+# ---------------------------------------------------------------------------
+
+
+# 不注册为 AI 工具：平台公告素材暂存上传仅供平台上传接口调用。
+async def stage_platform_upload(
+    platform_session: AsyncSession,
+    *,
+    owner_account_id: UUID,
+    purpose: UploadPurpose,
+    filename: str,
+    declared_content_type: str | None,
+    chunks: Iterable[bytes] | AsyncIterable[bytes],
+    storage_root: Path,
+    clock: UtcClock = utc_now,
+) -> tuple[PlatformStoredFile, Path]:
+    """平台命名空间暂存上传：复用同一文件名净化、扩展名白名单与内容嗅探管线，不扣租户配额。"""
+    _ = declared_content_type
+    now = read_clock(clock)
+    clean_name, ext = sanitize_filename(filename)
+
+    allowed_exts = _get_platform_upload_extensions()
+    if purpose == "inline_image":
+        allowed_exts = allowed_exts & INLINE_IMAGE_EXTENSIONS
+    if ext not in allowed_exts:
+        raise _validation_error("file", "file_type_not_allowed", f"不允许上传 .{ext} 类型的文件")
+
+    max_bytes = _get_platform_upload_max_bytes(purpose=purpose)
+    namespace = StorageNamespace.platform()
+
+    tmp_path: Path | None = None
+    final_path: Path | None = None
+    try:
+        try:
+            if isinstance(chunks, AsyncIterable):
+                tmp_path, size_bytes, sha256 = await write_async_chunks_to_tmp(
+                    storage_root,
+                    namespace,
+                    chunks,
+                    max_bytes=max_bytes,
+                )
+            else:
+                tmp_path, size_bytes, sha256 = write_bytes_to_tmp(
+                    storage_root,
+                    namespace,
+                    chunks,
+                    max_bytes=max_bytes,
+                )
+        except FileTooLargeError:
+            max_mb = max_bytes // _BYTES_PER_MB
+            raise _validation_error("file", "file_too_large", f"文件大小超过上限（最大 {max_mb} MB）") from None
+
+        sniffed_mime = sniff_file_content(tmp_path, ext)
+
+        file_id = uuid4()
+        storage_key = build_storage_key(
+            namespace,
+            category=FileCategory.STAGED_UPLOAD,
+            file_id=file_id,
+            created_at=now,
+        )
+        final_path = commit_tmp_file(storage_root, namespace, tmp_path, storage_key, file_id=file_id)
+        tmp_path = None
+
+        record = PlatformStoredFile(
+            id=file_id,
+            category=FileCategory.STAGED_UPLOAD.value,
+            status=FileStatus.STAGED.value,
+            owner_account_id=owner_account_id,
+            bound_object_type=None,
+            bound_object_id=None,
+            original_name=clean_name,
+            extension=ext,
+            mime_type=sniffed_mime,
+            size_bytes=size_bytes,
+            sha256=sha256,
+            storage_key=storage_key,
+            created_at=now,
+        )
+        platform_session.add(record)
+        await platform_session.flush()
+        return record, final_path
+    except BaseException:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+        if final_path is not None:
+            with contextlib.suppress(OSError):
+                final_path.unlink()
+        raise
+
+
+# 不注册为 AI 工具：平台文件绑定仅供平台公告服务在同事务内调用。
+async def bind_platform_files(
+    platform_session: AsyncSession,
+    *,
+    file_ids: Sequence[UUID],
+    owner_account_id: UUID,
+    object_type: str,
+    object_id: str,
+    target_category: FileCategory | None = None,
+    storage_root: Path | None = None,
+    now: datetime | None = None,
+) -> list[PlatformStoredFile]:
+    """将平台管理员本人上传的暂存文件绑定至指定平台业务对象。"""
+    if not file_ids:
+        return []
+    effective_now = utc_now() if now is None else now
+    clean_obj_type = object_type.strip()
+    clean_obj_id = object_id.strip()
+    if not clean_obj_type or not clean_obj_id:
+        raise ValueError("绑定对象类型与编号不能为空")
+
+    unique_ids = list(dict.fromkeys(file_ids))
+    rows = list(
+        (
+            await platform_session.execute(
+                select(PlatformStoredFile)
+                .where(PlatformStoredFile.id.in_(unique_ids))
+                .order_by(PlatformStoredFile.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    rows_by_id = {row.id: row for row in rows}
+    bound: list[PlatformStoredFile] = []
+    moved_files: list[tuple[Path, Path]] = []
+    namespace = StorageNamespace.platform()
+    try:
+        for fid in unique_ids:
+            row = rows_by_id.get(fid)
+            if row is None or row.owner_account_id != owner_account_id or row.status != FileStatus.STAGED.value:
+                raise AppError(ErrorCode.NOT_FOUND, "指定的暂存文件不存在或不可绑定")
+            row.status = FileStatus.BOUND.value
+            row.bound_object_type = clean_obj_type
+            row.bound_object_id = clean_obj_id
+            row.bound_at = effective_now
+            row.purge_after = None
+            if target_category is not None and row.category != target_category.value and storage_root is not None:
+                old_path = resolve_storage_path(storage_root, namespace, row.storage_key, file_id=row.id)
+                new_key = build_storage_key(
+                    namespace,
+                    category=target_category,
+                    file_id=row.id,
+                    created_at=row.created_at,
+                )
+                new_path = commit_tmp_file(storage_root, namespace, old_path, new_key, file_id=row.id)
+                moved_files.append((old_path, new_path))
+                row.category = target_category.value
+                row.storage_key = new_key
+            bound.append(row)
+        await platform_session.flush()
+        return bound
+    except BaseException:
+        for old_path, new_path in reversed(moved_files):
+            with contextlib.suppress(OSError):
+                if new_path.exists() and not old_path.exists():
+                    old_path.parent.mkdir(parents=True, exist_ok=True)
+                    new_path.replace(old_path)
+        raise
+
+
+# 不注册为 AI 工具：释放平台业务对象已绑定附件仅供平台业务服务调用。
+async def release_platform_bound_files(
+    platform_session: AsyncSession,
+    *,
+    object_type: str,
+    object_id: str,
+    now: datetime | None = None,
+) -> int:
+    effective_now = utc_now() if now is None else now
+    retention_days = _get_platform_deleted_attachment_days()
+    purge_after = effective_now + timedelta(days=retention_days)
+    rows = list(
+        (
+            await platform_session.execute(
+                select(PlatformStoredFile)
+                .where(
+                    PlatformStoredFile.bound_object_type == object_type,
+                    PlatformStoredFile.bound_object_id == object_id,
+                    PlatformStoredFile.status == FileStatus.BOUND.value,
+                )
+                .order_by(PlatformStoredFile.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for row in rows:
+        row.status = FileStatus.DELETED.value
+        row.bound_object_type = None
+        row.bound_object_id = None
+        row.deleted_at = effective_now
+        row.purge_after = purge_after
+    if rows:
+        await platform_session.flush()
+    return len(rows)
+
+
+# 不注册为 AI 工具：释放平台业务对象中不再被引用的指定附件。
+async def release_specific_platform_files(
+    platform_session: AsyncSession,
+    *,
+    file_ids: Sequence[UUID],
+    object_type: str,
+    object_id: str,
+    now: datetime | None = None,
+) -> int:
+    unique_ids = list(dict.fromkeys(file_ids))
+    if not unique_ids:
+        return 0
+    effective_now = utc_now() if now is None else now
+    retention_days = _get_platform_deleted_attachment_days()
+    purge_after = effective_now + timedelta(days=retention_days)
+    rows = list(
+        (
+            await platform_session.execute(
+                select(PlatformStoredFile)
+                .where(
+                    PlatformStoredFile.id.in_(unique_ids),
+                    PlatformStoredFile.bound_object_type == object_type,
+                    PlatformStoredFile.bound_object_id == object_id,
+                    PlatformStoredFile.status == FileStatus.BOUND.value,
+                )
+                .order_by(PlatformStoredFile.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for row in rows:
+        row.status = FileStatus.DELETED.value
+        row.bound_object_type = None
+        row.bound_object_id = None
+        row.deleted_at = effective_now
+        row.purge_after = purge_after
+    if rows:
+        await platform_session.flush()
+    return len(rows)
+
+
+# 不注册为 AI 工具：复制平台命名空间已绑定文件仅供复制平台公告草稿调用。
+async def duplicate_platform_files(
+    platform_session: AsyncSession,
+    *,
+    file_ids: Sequence[UUID],
+    owner_account_id: UUID,
+    object_type: str,
+    object_id: str,
+    category: FileCategory,
+    storage_root: Path,
+    now: datetime | None = None,
+) -> tuple[dict[UUID, PlatformStoredFile], list[Path]]:
+    unique_ids = list(dict.fromkeys(file_ids))
+    if not unique_ids:
+        return {}, []
+    effective_now = utc_now() if now is None else now
+    namespace = StorageNamespace.platform()
+
+    sources = list(
+        (
+            await platform_session.execute(
+                select(PlatformStoredFile)
+                .where(PlatformStoredFile.id.in_(unique_ids))
+                .order_by(PlatformStoredFile.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    src_by_id = {row.id: row for row in sources}
+
+    created_map: dict[UUID, PlatformStoredFile] = {}
+    created_paths: list[Path] = []
+    try:
+        for old_id in unique_ids:
+            src = src_by_id.get(old_id)
+            if src is None or src.status == FileStatus.PURGED.value:
+                raise AppError(ErrorCode.NOT_FOUND, "源平台公告引用的素材文件已失效，无法复制")
+            with open_file_nofollow(storage_root, namespace, src.storage_key, file_id=src.id) as fp:
+                tmp_path, size_bytes, sha256 = write_bytes_to_tmp(
+                    storage_root,
+                    namespace,
+                    _iter_file_chunks(fp),
+                    max_bytes=None,
+                )
+            try:
+                new_file_id = uuid4()
+                new_key = build_storage_key(
+                    namespace,
+                    category=category,
+                    file_id=new_file_id,
+                    created_at=effective_now,
+                )
+                final_path = commit_tmp_file(storage_root, namespace, tmp_path, new_key, file_id=new_file_id)
+                tmp_path = None
+                created_paths.append(final_path)
+            except BaseException:
+                if tmp_path is not None:
+                    with contextlib.suppress(OSError):
+                        tmp_path.unlink()
+                raise
+
+            cloned = PlatformStoredFile(
+                id=new_file_id,
+                category=category.value,
+                status=FileStatus.BOUND.value,
+                owner_account_id=owner_account_id,
+                bound_object_type=object_type,
+                bound_object_id=object_id,
+                original_name=src.original_name,
+                extension=src.extension,
+                mime_type=src.mime_type,
+                size_bytes=size_bytes,
+                sha256=sha256,
+                storage_key=new_key,
+                created_at=effective_now,
+                bound_at=effective_now,
+            )
+            platform_session.add(cloned)
+            created_map[old_id] = cloned
+        await platform_session.flush()
+        return created_map, created_paths
+    except BaseException:
+        for path in created_paths:
+            with contextlib.suppress(OSError):
+                path.unlink()
+        raise
+
+
+# 不注册为 AI 工具：按文件编号获取平台文件记录。
+async def get_platform_stored_file_by_id(
+    platform_session: AsyncSession,
+    file_id: UUID,
+) -> PlatformStoredFile | None:
+    return (
+        await platform_session.execute(select(PlatformStoredFile).where(PlatformStoredFile.id == file_id))
+    ).scalar_one_or_none()
+
+
+# 不注册为 AI 工具：按文件编号集合批量查询平台文件记录。
+async def get_platform_stored_files_by_ids(
+    platform_session: AsyncSession,
+    file_ids: Sequence[UUID],
+) -> dict[UUID, PlatformStoredFile]:
+    unique_ids = list(dict.fromkeys(file_ids))
+    if not unique_ids:
+        return {}
+    rows = (
+        (await platform_session.execute(select(PlatformStoredFile).where(PlatformStoredFile.id.in_(unique_ids))))
+        .scalars()
+        .all()
+    )
+    return {row.id: row for row in rows}
+
+
+# 不注册为 AI 工具：查询绑定到指定平台业务对象的全部活跃文件编号。
+async def list_platform_bound_file_ids(
+    platform_session: AsyncSession,
+    *,
+    object_type: str,
+    object_id: str,
+) -> set[UUID]:
+    rows = (
+        (
+            await platform_session.execute(
+                select(PlatformStoredFile.id).where(
+                    PlatformStoredFile.bound_object_type == object_type,
+                    PlatformStoredFile.bound_object_id == object_id,
+                    PlatformStoredFile.status == FileStatus.BOUND.value,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return set(rows)
+
+
+# 不注册为 AI 工具：查询平台命名空间待清理的超期暂存文件与到期已删附件。
+async def list_platform_files_for_retention(
+    platform_session: AsyncSession,
+    *,
+    now: datetime,
+    staged_cutoff: datetime,
+) -> tuple[list[PlatformStoredFile], list[PlatformStoredFile]]:
+    expired_staged = list(
+        (
+            await platform_session.execute(
+                select(PlatformStoredFile)
+                .where(
+                    PlatformStoredFile.status == FileStatus.STAGED.value,
+                    PlatformStoredFile.created_at <= staged_cutoff,
+                )
+                .order_by(PlatformStoredFile.id.asc())
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    expired_deleted = list(
+        (
+            await platform_session.execute(
+                select(PlatformStoredFile)
+                .where(
+                    PlatformStoredFile.status == FileStatus.DELETED.value,
+                    PlatformStoredFile.purge_after.is_not(None),
+                    PlatformStoredFile.purge_after <= now,
+                )
+                .order_by(PlatformStoredFile.id.asc())
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return expired_staged, expired_deleted
+
+
+# 不注册为 AI 工具：物理清理单个平台文件。
+async def purge_platform_file(
+    platform_session: AsyncSession,
+    *,
+    file_record: PlatformStoredFile,
+    storage_root: Path,
+    now: datetime | None = None,
+) -> bool:
+    if file_record.status == FileStatus.PURGED.value:
+        return False
+    effective_now = utc_now() if now is None else now
+    namespace = StorageNamespace.platform()
+    try:
+        full_path = resolve_storage_path(storage_root, namespace, file_record.storage_key, file_id=file_record.id)
+        with contextlib.suppress(FileNotFoundError):
+            full_path.unlink()
+    except AppError:
+        logger.warning("清理平台文件时存储路径校验异常，继续标记为已清理", extra={"file_id": str(file_record.id)})
+    file_record.status = FileStatus.PURGED.value
+    file_record.bound_object_type = None
+    file_record.bound_object_id = None
+    file_record.purged_at = effective_now
+    await platform_session.flush()
+    return True
+
+
+# 不注册为 AI 工具：扫描平台命名空间 24h 孤立磁盘文件。
+async def find_platform_orphan_disk_files(
+    platform_session: AsyncSession,
+    *,
+    storage_root: Path,
+    min_age_seconds: float = 86_400.0,
+    now: datetime | None = None,
+) -> list[Path]:
+    effective_now = utc_now() if now is None else now
+    known_keys = set(
+        (
+            await platform_session.execute(
+                select(PlatformStoredFile.storage_key).where(PlatformStoredFile.status != FileStatus.PURGED.value)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return find_orphan_paths(
+        storage_root,
+        StorageNamespace.platform(),
+        known_keys,
+        min_age_seconds=min_age_seconds,
+        now_ts=effective_now.timestamp(),
+    )
+
+
 def _iter_file_chunks(fp: BinaryIO) -> Iterator[bytes]:
     try:
         while True:
@@ -655,23 +1376,20 @@ def _iter_file_chunks(fp: BinaryIO) -> Iterator[bytes]:
         fp.close()
 
 
-# 不注册为 AI 工具：统一下载出口仅供已通过业务鉴权的路由服务调用。
-def deliver(
-    stored_file: StoredFile,
+def _deliver_in_namespace(
+    stored_file: StoredFile | PlatformStoredFile,
     *,
-    tenant_id: UUID,
+    namespace: StorageNamespace,
     storage_root: Path,
     delivery_mode: FileDeliveryMode,
     download_name: str | None = None,
     ascii_fallback_name: str = "download",
     verify_integrity: bool = True,
 ) -> Response:
-    """统一下载出口：核对状态、符号链接与 SHA-256，按 FILE_DELIVERY_MODE 输出 X-Accel-Redirect 或直出流。"""
     if stored_file.status == FileStatus.PURGED.value:
         logger.error("尝试下载已物理清理的文件", extra={"file_id": str(stored_file.id)})
         raise AppError(ErrorCode.INTERNAL_ERROR, "文件已清理或不可用")
 
-    namespace = StorageNamespace.tenant(tenant_id)
     fp = open_file_nofollow(storage_root, namespace, stored_file.storage_key, file_id=stored_file.id)
     try:
         if verify_integrity:
@@ -685,7 +1403,7 @@ def deliver(
             if not hmac.compare_digest(actual_sha256, stored_file.sha256):
                 logger.error(
                     "文件 SHA-256 完整性校验不匹配",
-                    extra={"file_id": str(stored_file.id), "tenant_id": str(tenant_id)},
+                    extra={"file_id": str(stored_file.id), "namespace": namespace.prefix},
                 )
                 raise AppError(ErrorCode.INTERNAL_ERROR, "文件完整性校验失败，请重新生成或上传")
             fp.seek(0)
@@ -720,6 +1438,51 @@ def deliver(
         with contextlib.suppress(OSError):
             fp.close()
         raise
+
+
+# 不注册为 AI 工具：统一下载出口仅供已通过业务鉴权的路由服务调用。
+def deliver(
+    stored_file: StoredFile,
+    *,
+    tenant_id: UUID,
+    storage_root: Path,
+    delivery_mode: FileDeliveryMode,
+    download_name: str | None = None,
+    ascii_fallback_name: str = "download",
+    verify_integrity: bool = True,
+) -> Response:
+    """租户命名空间统一下载出口：核对状态、符号链接与 SHA-256，按 FILE_DELIVERY_MODE 输出 X-Accel-Redirect 或直出流。"""
+    return _deliver_in_namespace(
+        stored_file,
+        namespace=StorageNamespace.tenant(tenant_id),
+        storage_root=storage_root,
+        delivery_mode=delivery_mode,
+        download_name=download_name,
+        ascii_fallback_name=ascii_fallback_name,
+        verify_integrity=verify_integrity,
+    )
+
+
+# 不注册为 AI 工具：平台命名空间统一下载出口仅供已通过业务鉴权的平台/收件人下载路由调用。
+def deliver_platform(
+    stored_file: PlatformStoredFile,
+    *,
+    storage_root: Path,
+    delivery_mode: FileDeliveryMode,
+    download_name: str | None = None,
+    ascii_fallback_name: str = "download",
+    verify_integrity: bool = True,
+) -> Response:
+    """平台命名空间统一下载出口：与租户下载共用同一完整性校验与交付实现。"""
+    return _deliver_in_namespace(
+        stored_file,
+        namespace=StorageNamespace.platform(),
+        storage_root=storage_root,
+        delivery_mode=delivery_mode,
+        download_name=download_name,
+        ascii_fallback_name=ascii_fallback_name,
+        verify_integrity=verify_integrity,
+    )
 
 
 # 不注册为 AI 工具：租户存储用量管理接口仅供文件管理页面使用。
@@ -880,18 +1643,36 @@ async def list_tenant_files(
 
 
 __all__ = [
+    "INLINE_IMAGE_EXTENSIONS",
     "StorageCalibrationResult",
     "UploadPurpose",
     "bind_files",
+    "bind_platform_files",
     "deliver",
+    "deliver_platform",
+    "duplicate_files",
+    "duplicate_platform_files",
     "find_orphan_disk_files",
+    "find_platform_orphan_disk_files",
+    "get_platform_stored_file_by_id",
+    "get_platform_stored_files_by_ids",
     "get_stored_file_by_id",
+    "get_stored_files_by_ids",
     "get_tenant_storage_usage",
+    "get_upload_max_bytes",
+    "list_bound_file_ids",
     "list_files_for_retention",
+    "list_platform_bound_file_ids",
+    "list_platform_files_for_retention",
     "list_tenant_files",
     "purge_file",
+    "purge_platform_file",
     "recalculate_usage",
     "release_bound_files",
+    "release_platform_bound_files",
+    "release_specific_files",
+    "release_specific_platform_files",
+    "stage_platform_upload",
     "stage_upload",
     "store_generated",
 ]

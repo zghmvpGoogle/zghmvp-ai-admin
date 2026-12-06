@@ -2,13 +2,20 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import { z } from 'zod'
 
 import {
+  AnnouncementChangeType,
+  AnnouncementSource,
   ErrorCode,
+  NotificationChangeReason,
+  NotificationLevel,
   SessionType,
   TaskStatus,
   type ErrorResponse,
   type SessionTokenResponse,
+  type SseAnnouncementAcknowledgedEvent,
+  type SseAnnouncementChangedEvent,
   type SseConfigChangedEvent,
   type SseEvent,
+  type SseNotificationChangedEvent,
   type SsePermissionsChangedEvent,
   type SseReadyEvent,
   type SseReauthRequiredEvent,
@@ -74,6 +81,16 @@ export const DEFAULT_SSE_JITTER_RATIO = 0.2
 
 const errorCodeValues = Object.values(ErrorCode) as [ErrorCode, ...ErrorCode[]]
 const taskStatusValues = Object.values(TaskStatus) as [TaskStatus, ...TaskStatus[]]
+const notificationChangeReasonValues = Object.values(NotificationChangeReason) as [
+  NotificationChangeReason,
+  ...NotificationChangeReason[],
+]
+const notificationLevelValues = Object.values(NotificationLevel) as [NotificationLevel, ...NotificationLevel[]]
+const announcementSourceValues = Object.values(AnnouncementSource) as [AnnouncementSource, ...AnnouncementSource[]]
+const announcementChangeTypeValues = Object.values(AnnouncementChangeType) as [
+  AnnouncementChangeType,
+  ...AnnouncementChangeType[],
+]
 
 const jsonValueSchema: z.ZodType = z.lazy(() =>
   z.union([
@@ -168,6 +185,36 @@ const sseResyncRequiredEventSchema = z.object({
   }),
 })
 
+const sseNotificationChangedEventSchema = z.object({
+  ...envelopeBaseFields,
+  type: z.literal('notification.changed'),
+  data: z.object({
+    reason: z.enum(notificationChangeReasonValues),
+    notification_id: z.string().min(1).nullable().optional(),
+    level: z.enum(notificationLevelValues).nullable().optional(),
+  }),
+})
+
+const sseAnnouncementChangedEventSchema = z.object({
+  ...envelopeBaseFields,
+  type: z.literal('announcement.changed'),
+  data: z.object({
+    source: z.enum(announcementSourceValues),
+    version_id: z.string().min(1),
+    change: z.enum(announcementChangeTypeValues),
+  }),
+})
+
+const sseAnnouncementAcknowledgedEventSchema = z.object({
+  ...envelopeBaseFields,
+  type: z.literal('announcement.acknowledged'),
+  data: z.object({
+    source: z.enum(announcementSourceValues),
+    version_id: z.string().min(1),
+    acknowledged_at: z.string().min(1),
+  }),
+})
+
 const sseEventSchema = z.discriminatedUnion('type', [
   sseReadyEventSchema,
   sseTaskUpdatedEventSchema,
@@ -176,6 +223,9 @@ const sseEventSchema = z.discriminatedUnion('type', [
   sseReauthRequiredEventSchema,
   sseSessionClosedEventSchema,
   sseResyncRequiredEventSchema,
+  sseNotificationChangedEventSchema,
+  sseAnnouncementChangedEventSchema,
+  sseAnnouncementAcknowledgedEventSchema,
 ])
 
 const TERMINAL_CONNECT_ERROR_CODES = new Set<ErrorCode>([
@@ -386,6 +436,9 @@ type ListenerMap = {
   reauth_required: Set<(event: SseReauthRequiredEvent) => void>
   session_closed: Set<(event: SseSessionClosedEvent) => void>
   resync_required: Set<(event: SseResyncRequiredEvent) => void>
+  'notification.changed': Set<(event: SseNotificationChangedEvent) => void>
+  'announcement.changed': Set<(event: SseAnnouncementChangedEvent) => void>
+  'announcement.acknowledged': Set<(event: SseAnnouncementAcknowledgedEvent) => void>
 }
 
 export function createSseClient(options: CreateSseClientOptions): SseClient {
@@ -406,6 +459,9 @@ export function createSseClient(options: CreateSseClientOptions): SseClient {
     reauth_required: new Set(),
     session_closed: new Set(),
     resync_required: new Set(),
+    'notification.changed': new Set(),
+    'announcement.changed': new Set(),
+    'announcement.acknowledged': new Set(),
   }
   const resyncListeners = new Set<(event: SseReadyEvent) => void>()
 
@@ -484,6 +540,21 @@ export function createSseClient(options: CreateSseClientOptions): SseClient {
         break
       case 'resync_required':
         for (const handler of [...listeners.resync_required]) {
+          handler(event)
+        }
+        break
+      case 'notification.changed':
+        for (const handler of [...listeners['notification.changed']]) {
+          handler(event)
+        }
+        break
+      case 'announcement.changed':
+        for (const handler of [...listeners['announcement.changed']]) {
+          handler(event)
+        }
+        break
+      case 'announcement.acknowledged':
+        for (const handler of [...listeners['announcement.acknowledged']]) {
           handler(event)
         }
         break

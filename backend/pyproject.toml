@@ -16,6 +16,7 @@ dependencies = [
     "pydantic==2.14.4",
     "pydantic-ai-slim[openai]==2.78.0",
     "pyjwt==2.15.1",
+    "python-multipart==0.0.34",
     "sentry-sdk==3.0.2",
     "sqlalchemy[asyncio]==2.1.9",
     "uvicorn==0.55.0",

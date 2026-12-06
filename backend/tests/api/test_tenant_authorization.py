@@ -307,6 +307,7 @@ def test_inv3_inv6_and_refresh_tenant_grants_end_to_end(platform_admin_url: str)
                     {"key": "tenant.approvals", "title": "高危审批", "path": "/system/approvals"},
                     {"key": "tenant.support", "title": "排障授权", "path": "/system/support-access"},
                     {"key": "tenant.dictionaries", "title": "数据字典", "path": "/system/dictionaries"},
+                    {"key": "tenant.announcements", "title": "公告管理", "path": "/system/announcements"},
                     {"key": "tenant.settings", "title": "系统参数", "path": "/system/settings"},
                     {"key": "tenant.files", "title": "文件管理", "path": "/system/files"},
                     {"key": "tenant.audit", "title": "审计日志", "path": "/system/audit"},

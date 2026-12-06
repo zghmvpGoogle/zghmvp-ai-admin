@@ -53,6 +53,23 @@ AUTH_DELEGATION_MAX_DAYS_KEY: Final[str] = "auth.delegation_max_days"
 APPROVAL_TTL_HOURS_KEY: Final[str] = "approval.ttl_hours"
 SUPPORT_ACCESS_MAX_HOURS_KEY: Final[str] = "support_access.max_hours"
 EXPORT_ARCHIVE_MAX_ROWS_KEY: Final[str] = "export.archive_max_rows"
+ANNOUNCEMENT_MAX_MIN_READ_SECONDS_KEY: Final[str] = "announcement.max_min_read_seconds"
+RETENTION_ANNOUNCEMENT_ACK_DAYS_KEY: Final[str] = "retention.announcement_ack_days"
+ANNOUNCEMENT_EXPORT_MAX_ROWS_KEY: Final[str] = "announcement.export_max_rows"
+ANNOUNCEMENT_REMIND_MIN_INTERVAL_MINUTES_KEY: Final[str] = "announcement.remind_min_interval_minutes"
+
+DEFAULT_ANNOUNCEMENT_MAX_MIN_READ_SECONDS: Final[int] = 60
+MIN_ANNOUNCEMENT_MAX_MIN_READ_SECONDS: Final[int] = 0
+MAX_ANNOUNCEMENT_MAX_MIN_READ_SECONDS: Final[int] = 300
+DEFAULT_RETENTION_ANNOUNCEMENT_ACK_DAYS: Final[int] = 730
+MIN_RETENTION_ANNOUNCEMENT_ACK_DAYS: Final[int] = 180
+MAX_RETENTION_ANNOUNCEMENT_ACK_DAYS: Final[int] = 1825
+DEFAULT_ANNOUNCEMENT_EXPORT_MAX_ROWS: Final[int] = 10000
+MIN_ANNOUNCEMENT_EXPORT_MAX_ROWS: Final[int] = 1000
+MAX_ANNOUNCEMENT_EXPORT_MAX_ROWS: Final[int] = 50000
+DEFAULT_ANNOUNCEMENT_REMIND_MIN_INTERVAL_MINUTES: Final[int] = 10
+MIN_ANNOUNCEMENT_REMIND_MIN_INTERVAL_MINUTES: Final[int] = 1
+MAX_ANNOUNCEMENT_REMIND_MIN_INTERVAL_MINUTES: Final[int] = 1440
 
 DEFAULT_AUTH_TEMPORARY_GRANT_MAX_DAYS: Final[int] = 90
 MIN_AUTH_TEMPORARY_GRANT_MAX_DAYS: Final[int] = 1
@@ -144,6 +161,7 @@ class ConfigCategory(StrEnum):
     UPLOAD = "upload"
     RETENTION = "retention"
     USERS = "users"
+    ANNOUNCEMENT = "announcement"
     DISPLAY = "display"
     MONITORING = "monitoring"
     SYSTEM = "system"
@@ -166,6 +184,7 @@ CONFIG_CATEGORIES: Final[tuple[ConfigCategoryMeta, ...]] = (
     ConfigCategoryMeta(key=ConfigCategory.UPLOAD, title="文件上传", order=45),
     ConfigCategoryMeta(key=ConfigCategory.RETENTION, title="数据留存", order=48),
     ConfigCategoryMeta(key=ConfigCategory.USERS, title="用户管理", order=50),
+    ConfigCategoryMeta(key=ConfigCategory.ANNOUNCEMENT, title="公告", order=55),
     ConfigCategoryMeta(key=ConfigCategory.DISPLAY, title="页面显示", order=60),
     ConfigCategoryMeta(key=ConfigCategory.MONITORING, title="错误监控", order=70),
     ConfigCategoryMeta(key=ConfigCategory.SYSTEM, title="系统运行", order=80),
@@ -195,6 +214,7 @@ class ConfigUnit(StrEnum):
     """前端展示单位枚举。"""
 
     SECONDS = "seconds"
+    MINUTES = "minutes"
     HOURS = "hours"
     DAYS = "days"
     ROWS = "rows"
@@ -206,6 +226,7 @@ class ConfigUnit(StrEnum):
 
 UNIT_LABELS_ZH: Final[dict[ConfigUnit, str]] = {
     ConfigUnit.SECONDS: "秒",
+    ConfigUnit.MINUTES: "分钟",
     ConfigUnit.HOURS: "小时",
     ConfigUnit.DAYS: "天",
     ConfigUnit.ROWS: "行",
@@ -1076,6 +1097,62 @@ for _default_declaration in (
         unit=ConfigUnit.ROWS,
         minimum=MIN_EXPORT_ARCHIVE_MAX_ROWS,
         maximum=MAX_EXPORT_ARCHIVE_MAX_ROWS,
+    ),
+    ConfigDeclaration(
+        name=ANNOUNCEMENT_MAX_MIN_READ_SECONDS_KEY,
+        title="紧急公告最长阅读倒计时",
+        description="紧急公告允许设置的最短阅读时间上限（秒，租户仅可调小）",
+        category=ConfigCategory.ANNOUNCEMENT,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_ANNOUNCEMENT_MAX_MIN_READ_SECONDS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=MIN_ANNOUNCEMENT_MAX_MIN_READ_SECONDS,
+        maximum=MAX_ANNOUNCEMENT_MAX_MIN_READ_SECONDS,
+    ),
+    ConfigDeclaration(
+        name=RETENTION_ANNOUNCEMENT_ACK_DAYS_KEY,
+        title="公告确认记录留存天数",
+        description="公告版本结束后收件与确认记录的最短留存天数（租户仅可调大，ADR 0014 §5.1）",
+        category=ConfigCategory.RETENTION,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_RETENTION_ANNOUNCEMENT_ACK_DAYS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.HIGHER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.DAYS,
+        minimum=MIN_RETENTION_ANNOUNCEMENT_ACK_DAYS,
+        maximum=MAX_RETENTION_ANNOUNCEMENT_ACK_DAYS,
+    ),
+    ConfigDeclaration(
+        name=ANNOUNCEMENT_EXPORT_MAX_ROWS_KEY,
+        title="公告名单导出最大行数",
+        description="同步导出带水印公告阅读与确认名单的单次最大行数上限（租户仅可调小）",
+        category=ConfigCategory.EXPORT,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_ANNOUNCEMENT_EXPORT_MAX_ROWS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.ROWS,
+        minimum=MIN_ANNOUNCEMENT_EXPORT_MAX_ROWS,
+        maximum=MAX_ANNOUNCEMENT_EXPORT_MAX_ROWS,
+    ),
+    ConfigDeclaration(
+        name=ANNOUNCEMENT_REMIND_MIN_INTERVAL_MINUTES_KEY,
+        title="未读再提醒最短间隔",
+        description="同一公告版本两次向未读人员发送再提醒的最短间隔（分钟，租户仅可调大）",
+        category=ConfigCategory.ANNOUNCEMENT,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_ANNOUNCEMENT_REMIND_MIN_INTERVAL_MINUTES,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.HIGHER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.MINUTES,
+        minimum=MIN_ANNOUNCEMENT_REMIND_MIN_INTERVAL_MINUTES,
+        maximum=MAX_ANNOUNCEMENT_REMIND_MIN_INTERVAL_MINUTES,
     ),
 ):
     CONFIG_REGISTRY.register(_default_declaration)

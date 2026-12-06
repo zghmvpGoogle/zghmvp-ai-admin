@@ -4,6 +4,7 @@
 """
 
 import contextlib
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import NoReturn
 from uuid import UUID, uuid4
@@ -1013,6 +1014,77 @@ async def delete_group_role_assignment(
         raise
 
 
+# 不注册为 AI 工具：供公告等跨模块按关键词检索用户组目标可选项（仅返回编号、名称与编码）。
+async def list_group_target_options(
+    tenant_session: AsyncSession,
+    *,
+    keyword: str | None = None,
+    limit: int = 50,
+) -> list[tuple[UUID, str, str | None]]:
+    stmt = select(UserGroup.id, UserGroup.name, UserGroup.code)
+    if keyword is not None and keyword.strip():
+        pattern = f"%{_escape_like(keyword.strip())}%"
+        stmt = stmt.where(
+            or_(
+                UserGroup.name.ilike(pattern, escape="\\"),
+                UserGroup.code.ilike(pattern, escape="\\"),
+            )
+        )
+    rows = (await tenant_session.execute(stmt.order_by(UserGroup.name.asc(), UserGroup.id.asc()).limit(limit))).all()
+    return [(row[0], row[1], row[2]) for row in rows]
+
+
+# 不注册为 AI 工具：供公告发布目标解析用户组成员员工编号集合。
+async def resolve_group_member_employee_ids(
+    tenant_session: AsyncSession,
+    group_ids: Sequence[UUID],
+) -> set[UUID]:
+    unique_ids = tuple(dict.fromkeys(group_ids))
+    if not unique_ids:
+        return set()
+    rows = (
+        (
+            await tenant_session.execute(
+                select(UserGroupMember.employee_id).where(UserGroupMember.group_id.in_(unique_ids)).distinct()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return set(rows)
+
+
+# 不注册为 AI 工具：供公告按角色目标解析通过未过期用户组角色授权持有指定角色的员工编号集合。
+async def resolve_group_role_holder_employee_ids(
+    tenant_session: AsyncSession,
+    role_ids: Sequence[UUID],
+    *,
+    now: datetime,
+) -> set[UUID]:
+    unique_ids = tuple(dict.fromkeys(role_ids))
+    if not unique_ids:
+        return set()
+    rows = (
+        (
+            await tenant_session.execute(
+                select(UserGroupMember.employee_id)
+                .join(UserGroupRoleAssignment, UserGroupRoleAssignment.group_id == UserGroupMember.group_id)
+                .where(
+                    UserGroupRoleAssignment.role_id.in_(unique_ids),
+                    or_(
+                        UserGroupRoleAssignment.expires_at.is_(None),
+                        UserGroupRoleAssignment.expires_at > now,
+                    ),
+                )
+                .distinct()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return set(rows)
+
+
 __all__ = [
     "add_user_group_members",
     "create_group_role_assignment",
@@ -1020,7 +1092,10 @@ __all__ = [
     "delete_group_role_assignment",
     "delete_user_group",
     "get_user_group",
+    "list_group_target_options",
     "list_user_groups",
     "remove_user_group_member",
+    "resolve_group_member_employee_ids",
+    "resolve_group_role_holder_employee_ids",
     "update_user_group",
 ]

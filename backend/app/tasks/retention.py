@@ -47,8 +47,18 @@ async def run_platform_audit_retention_task(payload: PeriodicRetentionPayload) -
     runtime = get_current_task_runtime()
     if runtime is None:
         raise RuntimeError("留存清理任务运行上下文未初始化")
-    result = await audit_service.run_platform_audit_retention(runtime.platform_session_factory)
-    return len(result.dropped_partitions)
+    storage_root = _resolve_storage_root(runtime.file_storage_root)
+    result = await audit_service.run_platform_audit_retention(
+        runtime.platform_session_factory,
+        storage_root=storage_root,
+    )
+    return (
+        len(result.dropped_partitions)
+        + result.announcement_receipts_purged
+        + result.staged_files_purged
+        + result.deleted_files_purged
+        + result.orphan_files_deleted
+    )
 
 
 @register_task(
@@ -96,6 +106,7 @@ async def run_tenant_retention_sweep_task(payload: TenantRetentionSweepPayload) 
             + result.staged_files_purged
             + result.deleted_files_purged
             + result.orphan_files_deleted
+            + result.announcement_receipts_purged
         )
     except TenantTaskMaintenanceError, TenantTaskUnavailableError:
         raise

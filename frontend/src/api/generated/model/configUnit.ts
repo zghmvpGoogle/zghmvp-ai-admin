@@ -13,6 +13,7 @@ export type ConfigUnit = typeof ConfigUnit[keyof typeof ConfigUnit];
 
 export const ConfigUnit = {
   seconds: 'seconds',
+  minutes: 'minutes',
   hours: 'hours',
   days: 'days',
   rows: 'rows',
