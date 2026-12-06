@@ -88,6 +88,9 @@ server {
         if (-f /etc/nginx/runtime/maintenance.on) {
             return 503;
         }
+        error_page 429 = @rate_limited;
+        error_page 502 = @upstream_502;
+        error_page 504 = @upstream_504;
         error_page 503 = @maintenance_api;
         limit_req zone=api_zone burst=40 nodelay;
         include /etc/nginx/security_headers.conf;
@@ -111,6 +114,9 @@ server {
         if (-f /etc/nginx/runtime/maintenance.on) {
             return 503;
         }
+        error_page 429 = @rate_limited;
+        error_page 502 = @upstream_502;
+        error_page 504 = @upstream_504;
         error_page 503 = @maintenance_api;
         limit_req zone=auth_zone burst=10 nodelay;
         include /etc/nginx/security_headers.conf;
@@ -129,6 +135,9 @@ server {
         if (-f /etc/nginx/runtime/maintenance.on) {
             return 503;
         }
+        error_page 429 = @rate_limited;
+        error_page 502 = @upstream_502;
+        error_page 504 = @upstream_504;
         error_page 503 = @maintenance_api;
         limit_req zone=api_zone burst=40 nodelay;
         include /etc/nginx/security_headers.conf;

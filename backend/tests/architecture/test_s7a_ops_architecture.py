@@ -197,3 +197,24 @@ def test_nginx_templates_enforce_security_headers_csp_ratelimit_and_internal_fil
     log_block = nginx_conf.split("log_format json_access", 1)[1].split(";", 1)[0]
     assert "$request_uri" not in log_block
     assert "$uri" in log_block
+
+    # 防止 Nginx error_page 继承覆盖陷阱：
+    # 凡是局部声明 error_page 503 的 API location 必须显式保留 429/502/504 JSON 处理器
+    for api_location_header in (
+        "location = /api/v1/events/stream {",
+        "location ~ ^/api/v1/session/(login|refresh|password|platform)$ {",
+        "location /api/ {",
+    ):
+        assert api_location_header in site_tpl, f"缺少 API location：{api_location_header}"
+        start_idx = site_tpl.index(api_location_header)
+        end_idx = site_tpl.index("\n    }", start_idx)
+        loc_block = site_tpl[start_idx:end_idx]
+        for err_directive in (
+            "error_page 429 = @rate_limited;",
+            "error_page 502 = @upstream_502;",
+            "error_page 504 = @upstream_504;",
+            "error_page 503 = @maintenance_api;",
+        ):
+            assert err_directive in loc_block, (
+                f"{api_location_header} 必须显式保留 {err_directive}，避免覆盖 server 级 JSON 错误映射"
+            )

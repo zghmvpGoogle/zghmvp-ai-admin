@@ -1027,23 +1027,31 @@ except Exception:
       expect(gtEventsRaw, `GlitchTip 事件泄露敏感信息：${secret}`).not.toContain(secret)
     }
 
-    // 3. 登录限流：1 分钟内连续请求触发 429 RATE_LIMITED JSON 与 Retry-After 头
-    let hit429 = false
-    for (let i = 0; i < 20; i += 1) {
-      const r = await requestRaw(`${BASE_URL}/api/v1/session/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-        body: JSON.stringify({ login: 'rate_limit_probe_user', password: 'WrongPassword#123' }),
-      })
-      if (r.status === 429) {
-        hit429 = true
-        const parsed = JSON.parse(r.text) as { code: string; detail?: { retry_after_seconds?: number } }
-        expect(parsed.code).toBe('RATE_LIMITED')
-        expect(r.headers['retry-after'] ?? '').not.toBe('')
-        break
-      }
+    // 3. 登录限流：并发发送 18 个互不相同的随机用户名（规避后端单账号锁定，真正触发 Nginx auth_zone 10r/m burst=10），
+    //    校验返回 429 JSON RATE_LIMITED、Retry-After: 60、application/json 与全部安全响应头
+    const probeSeed = Date.now()
+    const rateResponses = await Promise.all(
+      Array.from({ length: 18 }, (_, i) =>
+        requestRaw(`${BASE_URL}/api/v1/session/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+          body: JSON.stringify({
+            login: `nginx_rl_probe_${String(probeSeed)}_${String(i)}`,
+            password: 'WrongPassword#123',
+          }),
+        }),
+      ),
+    )
+    const nginx429 = rateResponses.find((r) => r.status === 429)
+    expect(nginx429, '并发 18 次独立用户名登录请求未触发 Nginx auth_zone 429 限流').toBeDefined()
+    if (nginx429) {
+      expect(nginx429.headers['content-type'] ?? '').toContain('application/json')
+      expect(nginx429.headers['retry-after']).toBe('60')
+      const parsed = JSON.parse(nginx429.text) as { code: string; detail?: { retry_after_seconds?: number } }
+      expect(parsed.code).toBe('RATE_LIMITED')
+      expect(parsed.detail?.retry_after_seconds).toBe(60)
+      assertSecurityHeaders(nginx429.headers, 'Nginx 429 RATE_LIMITED')
     }
-    expect(hit429, '连续 20 次登录请求未触发 Nginx 429 RATE_LIMITED 限流').toBe(true)
 
     // 4. 收集 web / worker / nginx 全量日志，断言后端日志为结构化 JSON 且带 request_id，全部日志零敏感信息
     for (const svc of ['web', 'worker'] as const) {
