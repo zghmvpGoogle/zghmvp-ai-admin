@@ -1,0 +1,129 @@
+"""通知模板声明登记处与纯文本渲染器（Fail-Fast 校验模板变量）。
+
+不注册为 AI 工具：通知模板声明由代码登记并仅供 app/notifications/notify.py 调用。
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from types import MappingProxyType
+from typing import Final
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.db.tenant.notification_preferences import NotificationLevel
+from app.notifications.links import LinkTarget
+
+MAX_NOTIFICATION_TITLE_LEN: Final[int] = 200
+MAX_NOTIFICATION_BODY_LEN: Final[int] = 2000
+
+
+class TemplateCode(StrEnum):
+    """v1 代码登记通知模板枚举。"""
+
+    TASK_SUCCEEDED = "task.succeeded"
+    TASK_FAILED = "task.failed"
+
+
+class TaskSucceededVariables(BaseModel):
+    """task.succeeded 模板变量模型。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    task_title: str = Field(min_length=1, max_length=200)
+
+
+class TaskFailedVariables(BaseModel):
+    """task.failed 模板变量模型。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    task_title: str = Field(min_length=1, max_length=200)
+    error_message: str = Field(min_length=1, max_length=500)
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateDeclaration:
+    """单条通知模板声明元数据。"""
+
+    code: TemplateCode
+    level: NotificationLevel
+    title: str
+    body: str
+    variables_model: type[BaseModel]
+    link_target: LinkTarget | None = None
+
+
+_REGISTERED_TEMPLATES: Final[tuple[TemplateDeclaration, ...]] = (
+    TemplateDeclaration(
+        code=TemplateCode.TASK_SUCCEEDED,
+        level=NotificationLevel.NORMAL,
+        title="任务已完成：{task_title}",
+        body="您发起的任务「{task_title}」已执行完成，可前往任务中心查看结果。",
+        variables_model=TaskSucceededVariables,
+        link_target=LinkTarget.TASKS_DETAIL,
+    ),
+    TemplateDeclaration(
+        code=TemplateCode.TASK_FAILED,
+        level=NotificationLevel.NORMAL,
+        title="任务执行失败：{task_title}",
+        body="您发起的任务「{task_title}」执行失败：{error_message}",
+        variables_model=TaskFailedVariables,
+        link_target=LinkTarget.TASKS_DETAIL,
+    ),
+)
+
+
+def _build_template_registry(
+    declarations: tuple[TemplateDeclaration, ...],
+) -> Mapping[TemplateCode, TemplateDeclaration]:
+    registry: dict[TemplateCode, TemplateDeclaration] = {}
+    for decl in declarations:
+        if decl.code in registry:
+            raise ValueError(f"通知模板代码重复登记：{decl.code.value}")
+        if not decl.title.strip() or not decl.body.strip():
+            raise ValueError(f"通知模板 {decl.code.value} 标题或正文不能为空")
+        registry[decl.code] = decl
+    return MappingProxyType(registry)
+
+
+TEMPLATE_REGISTRY: Final[Mapping[TemplateCode, TemplateDeclaration]] = _build_template_registry(_REGISTERED_TEMPLATES)
+
+
+def get_template_declaration(code: TemplateCode) -> TemplateDeclaration:
+    decl = TEMPLATE_REGISTRY.get(code)
+    if decl is None:
+        raise KeyError(f"未登记的通知模板代码：{code}")
+    return decl
+
+
+def render_template(
+    code: TemplateCode,
+    variables: Mapping[str, str | int],
+) -> tuple[TemplateDeclaration, str, str]:
+    """用模板对应 Pydantic 模型严格校验变量（缺项/多余即抛）并渲染纯文本标题与正文。"""
+    decl = get_template_declaration(code)
+    validated = decl.variables_model.model_validate(dict(variables))
+    params = validated.model_dump()
+    rendered_title = decl.title.format(**params).strip()
+    rendered_body = decl.body.format(**params).strip()
+    if len(rendered_title) > MAX_NOTIFICATION_TITLE_LEN:
+        rendered_title = rendered_title[: MAX_NOTIFICATION_TITLE_LEN - 1] + "…"
+    if len(rendered_body) > MAX_NOTIFICATION_BODY_LEN:
+        rendered_body = rendered_body[: MAX_NOTIFICATION_BODY_LEN - 1] + "…"
+    if not rendered_title or not rendered_body:
+        raise ValueError(f"通知模板 {code.value} 渲染后标题或正文不能为空")
+    return decl, rendered_title, rendered_body
+
+
+__all__ = [
+    "MAX_NOTIFICATION_BODY_LEN",
+    "MAX_NOTIFICATION_TITLE_LEN",
+    "TEMPLATE_REGISTRY",
+    "TaskFailedVariables",
+    "TaskSucceededVariables",
+    "TemplateCode",
+    "TemplateDeclaration",
+    "get_template_declaration",
+    "render_template",
+]

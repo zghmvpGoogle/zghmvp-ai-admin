@@ -35,6 +35,7 @@ from app.db.audit_partitioning import (
 from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, record_platform_audit
 from app.db.platform.tenants import Tenant, TenantLifecycleStatus
 from app.db.tenant.audit import TenantAuditActorType, TenantAuditOutcome
+from app.modules.announcements import service as announcements_service
 from app.modules.audit.schemas import (
     RETENTION_TENANT_SWEEP_TASK_NAME,
     TenantRetentionSweepPayload,
@@ -110,6 +111,10 @@ class DroppedPartitionInfo:
 class PlatformRetentionResult:
     ensured_count: int
     dropped_partitions: tuple[DroppedPartitionInfo, ...]
+    announcement_receipts_purged: int = 0
+    staged_files_purged: int = 0
+    deleted_files_purged: int = 0
+    orphan_files_deleted: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +135,7 @@ class TenantRetentionResult:
     deleted_files_purged: int
     orphan_files_deleted: int
     usage_drifted: bool
+    announcement_receipts_purged: int = 0
 
 
 async def _ensure_and_drop_partitions(
@@ -177,44 +183,105 @@ async def _ensure_and_drop_partitions(
     return ensured_count, dropped_infos
 
 
-# 不注册为 AI 工具：平台审计留存分区清理。
+# 不注册为 AI 工具：平台审计留存分区、平台公告到期收件与平台文件清理。
 async def run_platform_audit_retention(
     platform_session_factory: async_sessionmaker[AsyncSession],
     *,
+    storage_root: Path | None = None,
     now: datetime | None = None,
     actor_type: AuditActorType = AuditActorType.SYSTEM,
     actor_description: str = "系统审计留存任务",
 ) -> PlatformRetentionResult:
-    """执行平台审计分区预建与到期分区删除，每删一个分区写入 platform_audit_logs 留痕。"""
+    """执行平台审计分区清理、平台到期公告收件清理与平台命名空间超期/孤立文件清理。"""
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
     retention_days = _read_positive_int_config(RETENTION_PLATFORM_AUDIT_DAYS_KEY, DEFAULT_RETENTION_AUDIT_DAYS)
+    staged_days = _read_positive_int_config(RETENTION_STAGED_UPLOAD_DAYS_KEY, DEFAULT_RETENTION_STAGED_UPLOAD_DAYS)
+    staged_cutoff = effective_now - timedelta(days=staged_days)
 
-    async with platform_session_factory() as p_sess, p_sess.begin():
-        ensured_count, dropped = await _ensure_and_drop_partitions(
-            p_sess,
-            parent_table=PLATFORM_AUDIT_PARENT,
-            retention_days=retention_days,
-            now=effective_now,
-        )
-        for info in dropped:
-            await record_platform_audit(
+    staged_files_purged = 0
+    deleted_files_purged = 0
+    orphan_files_deleted = 0
+
+    async with platform_session_factory() as p_sess:
+        async with p_sess.begin():
+            ensured_count, dropped = await _ensure_and_drop_partitions(
                 p_sess,
-                actor_type=actor_type,
-                actor_description=actor_description,
-                action=AuditAction.AUDIT_PARTITION_DROPPED,
-                target_type="audit_partition",
-                target_id=info.partition_name,
-                outcome=AuditOutcome.ALLOWED,
-                detail={
-                    "parent_table": info.parent_table,
-                    "partition_name": info.partition_name,
-                    "partition_month": info.partition_month,
-                    "row_count_before_drop": info.row_count_before_drop,
-                    "retention_days": info.retention_days,
-                    "effective_cutoff": info.effective_cutoff.isoformat(),
-                },
+                parent_table=PLATFORM_AUDIT_PARENT,
+                retention_days=retention_days,
+                now=effective_now,
             )
-    return PlatformRetentionResult(ensured_count=ensured_count, dropped_partitions=tuple(dropped))
+            announcement_receipts_purged = await announcements_service.purge_expired_platform_announcement_receipts(
+                p_sess,
+                now=effective_now,
+            )
+            if storage_root is not None:
+                expired_staged, expired_deleted = await files_service.list_platform_files_for_retention(
+                    p_sess,
+                    now=effective_now,
+                    staged_cutoff=staged_cutoff,
+                )
+                for file_record in expired_staged:
+                    if await files_service.purge_platform_file(
+                        p_sess,
+                        file_record=file_record,
+                        storage_root=storage_root,
+                        now=effective_now,
+                    ):
+                        staged_files_purged += 1
+                for file_record in expired_deleted:
+                    if await files_service.purge_platform_file(
+                        p_sess,
+                        file_record=file_record,
+                        storage_root=storage_root,
+                        now=effective_now,
+                    ):
+                        deleted_files_purged += 1
+            for info in dropped:
+                await record_platform_audit(
+                    p_sess,
+                    actor_type=actor_type,
+                    actor_description=actor_description,
+                    action=AuditAction.AUDIT_PARTITION_DROPPED,
+                    target_type="audit_partition",
+                    target_id=info.partition_name,
+                    outcome=AuditOutcome.ALLOWED,
+                    detail={
+                        "parent_table": info.parent_table,
+                        "partition_name": info.partition_name,
+                        "partition_month": info.partition_month,
+                        "row_count_before_drop": info.row_count_before_drop,
+                        "retention_days": info.retention_days,
+                        "effective_cutoff": info.effective_cutoff.isoformat(),
+                    },
+                )
+
+        if storage_root is not None:
+            orphan_paths = await files_service.find_platform_orphan_disk_files(
+                p_sess,
+                storage_root=storage_root,
+                min_age_seconds=_ORPHAN_MIN_AGE_SECONDS,
+                now=effective_now,
+            )
+            if p_sess.in_transaction():
+                await p_sess.rollback()
+            for orphan_path in orphan_paths:
+                try:
+                    orphan_path.unlink(missing_ok=True)
+                    orphan_files_deleted += 1
+                except OSError as exc:
+                    logger.warning(
+                        "清理平台孤立磁盘文件失败，将在下一轮留存任务重试",
+                        extra={"error_type": type(exc).__name__},
+                    )
+
+    return PlatformRetentionResult(
+        ensured_count=ensured_count,
+        dropped_partitions=tuple(dropped),
+        announcement_receipts_purged=announcement_receipts_purged,
+        staged_files_purged=staged_files_purged,
+        deleted_files_purged=deleted_files_purged,
+        orphan_files_deleted=orphan_files_deleted,
+    )
 
 
 # 不注册为 AI 工具：全平台已就绪租户留存清理扇出。
@@ -401,8 +468,13 @@ async def run_tenant_retention_sweep(
                     extra={"tenant_id": str(tenant_id), "error_type": type(exc).__name__},
                 )
 
-        # 4) 重算存储用量并在租户库写入 retention.swept 审计
+        # 4) 清理到期公告收件记录、重算存储用量并在租户库写入 retention.swept 审计
         async with t_sess.begin():
+            announcement_receipts_purged = await announcements_service.purge_expired_announcement_receipts(
+                t_sess,
+                tenant_id=tenant_id,
+                now=effective_now,
+            )
             recalc = await files_service.recalculate_usage(t_sess, tenant_id=tenant_id)
             await write_tenant_audit(
                 t_sess,
@@ -420,6 +492,7 @@ async def run_tenant_retention_sweep(
                     "staged_files_purged": staged_files_purged,
                     "deleted_files_purged": deleted_files_purged,
                     "orphan_files_deleted": orphan_deleted,
+                    "purged_announcement_receipt_count": announcement_receipts_purged,
                     "usage_drifted": recalc.drifted,
                 },
             )
@@ -457,6 +530,7 @@ async def run_tenant_retention_sweep(
         deleted_files_purged=deleted_files_purged,
         orphan_files_deleted=orphan_deleted,
         usage_drifted=recalc.drifted,
+        announcement_receipts_purged=announcement_receipts_purged,
     )
 
 
@@ -480,6 +554,7 @@ async def run_retention_cli(
     if run_platform:
         plat_res = await run_platform_audit_retention(
             platform_session_factory,
+            storage_root=storage_root,
             now=effective_now,
             actor_type=AuditActorType.CLI,
             actor_description=actor_desc,
@@ -499,8 +574,8 @@ async def run_retention_cli(
                     "target_scope": "platform",
                     "tenant_code": None,
                     "dropped_partition_count": len(plat_res.dropped_partitions),
-                    "purged_file_count": 0,
-                    "orphan_file_count": 0,
+                    "purged_file_count": plat_res.staged_files_purged + plat_res.deleted_files_purged,
+                    "orphan_file_count": plat_res.orphan_files_deleted,
                 },
             )
     elif tenant_code is not None:

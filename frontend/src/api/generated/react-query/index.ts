@@ -1,9 +1,10 @@
-export type { HTTPStatusCode1xx } from './approvals/approvals';
-export type { HTTPStatusCode2xx } from './approvals/approvals';
-export type { HTTPStatusCode3xx } from './approvals/approvals';
-export type { HTTPStatusCode4xx } from './approvals/approvals';
-export type { HTTPStatusCode5xx } from './approvals/approvals';
-export type { HTTPStatusCodes } from './approvals/approvals';
+export type { HTTPStatusCode1xx } from './announcements/announcements';
+export type { HTTPStatusCode2xx } from './announcements/announcements';
+export type { HTTPStatusCode3xx } from './announcements/announcements';
+export type { HTTPStatusCode4xx } from './announcements/announcements';
+export type { HTTPStatusCode5xx } from './announcements/announcements';
+export type { HTTPStatusCodes } from './announcements/announcements';
+export * from './announcements/announcements';
 export * from './approvals/approvals';
 export * from './audit/audit';
 export * from './dictionaries/dictionaries';

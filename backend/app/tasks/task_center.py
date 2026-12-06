@@ -20,7 +20,12 @@ from app.core.errors import AppError, ErrorCode
 from app.db.platform.accounts import PlatformAccount
 from app.db.platform.auth_sessions import SessionType
 from app.db.platform.task_dispatches import TaskDispatch, TaskStatus, TaskVisibility
+from app.db.tenant.employees import Employee
+from app.notifications.links import LinkTarget, NotificationLink
+from app.notifications.notify import AccountRecipient, EmployeeRecipient, notify, notify_platform
 from app.notifications.sse import SseTaskUpdatedData, emit_sse_event_in_session
+from app.notifications.templates import TemplateCode
+from app.tenancy import open_tenant_session
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +136,20 @@ for _builtin_kind in (
         kind_label="租户留存清理",
         workspace=TaskWorkspace.TENANT,
         default_visibility=TaskVisibility.SYSTEM,
+        progress_total_known=False,
+    ),
+    TaskKindDescriptor(
+        kind="announcements.publish",
+        kind_label="发布公告",
+        workspace=TaskWorkspace.TENANT,
+        default_visibility=TaskVisibility.LISTED,
+        progress_total_known=False,
+    ),
+    TaskKindDescriptor(
+        kind="announcements.platform_publish",
+        kind_label="发布平台公告",
+        workspace=TaskWorkspace.PLATFORM,
+        default_visibility=TaskVisibility.LISTED,
         progress_total_known=False,
     ),
 ):
@@ -426,6 +445,117 @@ async def report_progress(
     return True
 
 
+async def _emit_task_terminal_notification(
+    platform_session: AsyncSession,
+    dispatch: TaskDispatch,
+    *,
+    succeeded: bool,
+    now: datetime,
+    tenant_session: AsyncSession | None = None,
+) -> None:
+    """任务终态通知钩子：对 listed 且有发起人的任务写去重站内通知（去重键 task:<op>:<run_no>:<status>）。"""
+    if dispatch.visibility != TaskVisibility.LISTED.value or dispatch.initiator_account_id is None:
+        return
+    descriptor = find_task_kind_descriptor(dispatch.kind)
+    if descriptor is None:
+        return
+
+    terminal_tag = "succeeded" if succeeded else "failed"
+    dedupe_key = f"task:{dispatch.business_op_id}:{dispatch.run_no}:{terminal_tag}"
+    link = NotificationLink(target=LinkTarget.TASKS_DETAIL, params={"task_id": str(dispatch.business_op_id)})
+    if succeeded:
+        template = TemplateCode.TASK_SUCCEEDED
+        variables: dict[str, str | int] = {"task_title": dispatch.title}
+    else:
+        template = TemplateCode.TASK_FAILED
+        variables = {
+            "task_title": dispatch.title,
+            "error_message": dispatch.error_message or SAFE_TECHNICAL_FAILURE_MESSAGE,
+        }
+
+    if descriptor.workspace is TaskWorkspace.PLATFORM:
+        # 平台任务在当前 platform_session 事务内直接写入 platform_notifications 并经同事务 pg_notify 提示
+        account_exists = (
+            await platform_session.execute(
+                select(PlatformAccount.id).where(PlatformAccount.id == dispatch.initiator_account_id)
+            )
+        ).scalar_one_or_none()
+        if account_exists is None:
+            return
+        await notify_platform(
+            platform_session,
+            recipients=(AccountRecipient(account_id=dispatch.initiator_account_id),),
+            template=template,
+            variables=variables,
+            dedupe_key=dedupe_key,
+            link=link,
+            now=now,
+        )
+        return
+
+    # 租户任务：优先复用调用方租户会话，否则经当前运行上下文连接池打开短命租户会话
+    if dispatch.tenant_id is None or dispatch.initiator_employee_id is None:
+        return
+
+    recipient = EmployeeRecipient(
+        employee_id=dispatch.initiator_employee_id,
+        account_id=dispatch.initiator_account_id,
+    )
+    if tenant_session is not None:
+        await notify(
+            tenant_session,
+            recipients=(recipient,),
+            template=template,
+            variables=variables,
+            dedupe_key=dedupe_key,
+            link=link,
+            tenant_id=dispatch.tenant_id,
+            platform_session=platform_session,
+            now=now,
+        )
+        return
+
+    from app.tasks.tenant_context import get_current_task_runtime
+
+    runtime = get_current_task_runtime()
+    engine_pool = runtime.engine_pool if runtime is not None else None
+    try:
+        async with (
+            open_tenant_session(
+                dispatch.tenant_id,
+                platform_session=platform_session,
+                engine_pool=engine_pool,
+                now=now,
+            ) as t_sess,
+            t_sess.begin(),
+        ):
+            emp_exists = (
+                await t_sess.execute(select(Employee.id).where(Employee.id == dispatch.initiator_employee_id))
+            ).scalar_one_or_none()
+            if emp_exists is None:
+                return
+            await notify(
+                t_sess,
+                recipients=(recipient,),
+                template=template,
+                variables=variables,
+                dedupe_key=dedupe_key,
+                link=link,
+                tenant_id=dispatch.tenant_id,
+                platform_session=platform_session,
+                now=now,
+            )
+    except Exception as exc:
+        logger.warning(
+            "写入租户任务终态通知失败，不影响任务终态落库",
+            extra={
+                "tenant_id": str(dispatch.tenant_id),
+                "task_id": str(dispatch.business_op_id),
+                "error_type": type(exc).__name__,
+            },
+        )
+
+
 async def mark_succeeded(
     platform_session: AsyncSession,
     *,
@@ -435,8 +565,9 @@ async def mark_succeeded(
     progress_done: int | None = None,
     progress_total: int | None = None,
     clock: UtcClock = _utc_now,
+    tenant_session: AsyncSession | None = None,
 ) -> TaskDispatch | None:
-    """标记任务成功完成并广播终态 task.updated。"""
+    """标记任务成功完成、发送终态去重通知并广播 task.updated。"""
     dispatch = await _find_dispatch_for_update(
         platform_session,
         tenant_id=tenant_id,
@@ -463,6 +594,13 @@ async def mark_succeeded(
     dispatch.updated_at = now
     await platform_session.flush()
     await emit_task_updated_after_commit(platform_session, dispatch)
+    await _emit_task_terminal_notification(
+        platform_session,
+        dispatch,
+        succeeded=True,
+        now=now,
+        tenant_session=tenant_session,
+    )
     return dispatch
 
 
@@ -472,7 +610,7 @@ async def mark_succeeded_by_job_id(
     procrastinate_job_id: int,
     clock: UtcClock = _utc_now,
 ) -> TaskDispatch | None:
-    """若业务函数未自行写终态，worker 在作业成功返回后兜底标记 succeeded。"""
+    """若业务函数未自行写终态，worker 在作业成功返回后兜底标记 succeeded 并发送终态通知。"""
     dispatch = await _find_dispatch_by_job_id_for_update(
         platform_session,
         procrastinate_job_id=procrastinate_job_id,
@@ -492,6 +630,7 @@ async def mark_succeeded_by_job_id(
     dispatch.updated_at = now
     await platform_session.flush()
     await emit_task_updated_after_commit(platform_session, dispatch)
+    await _emit_task_terminal_notification(platform_session, dispatch, succeeded=True, now=now)
     return dispatch
 
 
@@ -504,6 +643,7 @@ async def mark_failed(
     retryable: bool,
     stage_label: str | None = None,
     clock: UtcClock = _utc_now,
+    tenant_session: AsyncSession | None = None,
 ) -> TaskDispatch | None:
     """标记任务失败（区分可手动重试与不可重试；调用方须提供安全中文提示，不得外泄异常堆栈）。"""
     dispatch = await _find_dispatch_for_update(
@@ -527,6 +667,13 @@ async def mark_failed(
     dispatch.updated_at = now
     await platform_session.flush()
     await emit_task_updated_after_commit(platform_session, dispatch)
+    await _emit_task_terminal_notification(
+        platform_session,
+        dispatch,
+        succeeded=False,
+        now=now,
+        tenant_session=tenant_session,
+    )
     return dispatch
 
 
@@ -557,6 +704,7 @@ async def mark_failed_by_job_id(
     dispatch.updated_at = now
     await platform_session.flush()
     await emit_task_updated_after_commit(platform_session, dispatch)
+    await _emit_task_terminal_notification(platform_session, dispatch, succeeded=False, now=now)
     return dispatch
 
 

@@ -10,6 +10,7 @@ export const SETTINGS_PERMISSIONS = {
 
 export const CONFIG_UNIT_LABELS: Readonly<Record<ConfigUnit, string>> = {
   [ConfigUnit.seconds]: '秒',
+  [ConfigUnit.minutes]: '分钟',
   [ConfigUnit.hours]: '小时',
   [ConfigUnit.days]: '天',
   [ConfigUnit.rows]: '行',

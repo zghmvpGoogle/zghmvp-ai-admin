@@ -225,12 +225,20 @@ def test_platform_session_exposes_tenants_menu_and_all_thirteen_permissions(
         {"key": "platform.approvals", "title": "高危审批", "path": "/platform/approvals"},
         {"key": "platform.support", "title": "我的排障授权", "path": "/platform/support-access"},
         {"key": "platform.settings", "title": "系统参数", "path": "/platform/settings"},
+        {"key": "platform.announcements", "title": "平台公告", "path": "/platform/announcements"},
         {"key": "platform.audit", "title": "审计日志", "path": "/platform/audit"},
     ]
     assert body["permissions"] == sorted(
         [
             "platform:account:ban",
             "platform:account:read",
+            "platform:announcement:edit",
+            "platform:announcement:export",
+            "platform:announcement:publish",
+            "platform:announcement:publish_forced",
+            "platform:announcement:publish_urgent",
+            "platform:announcement:read",
+            "platform:announcement:revoke",
             "platform:approval:read",
             "platform:tenant:delete",
             PLATFORM_ADMIN_READ,

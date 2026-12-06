@@ -49,6 +49,7 @@ from app.db.platform.plans import Plan
 from app.db.platform.session import create_platform_session_factory
 from app.db.platform.support_access import SupportAccessGrant
 from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
+from app.db.tenant.notification_preferences import NotificationLevel
 from app.tenancy import (
     TenantEnginePool,
     evaluate_tenant_access,
@@ -65,7 +66,16 @@ SSE_HEARTBEAT_FRAME: Final[bytes] = b": ping\n\n"
 _CALIBRATION_TIMEOUT_SECONDS: Final[float] = 5.0
 _RATE_LIMIT_RETRY_AFTER_SECONDS: Final[int] = 5
 
-type SseTargetScope = Literal["platform", "tenant"]
+type SseTargetScope = Literal["platform", "tenant", "all_tenants"]
+type SseBroadcastEventType = Literal[
+    "task.updated",
+    "notification.changed",
+    "announcement.changed",
+    "announcement.acknowledged",
+]
+type NotificationChangeReason = Literal["created", "read", "acknowledged", "dismissed"]
+type AnnouncementSource = Literal["tenant", "platform"]
+type AnnouncementChangeType = Literal["published", "revoked", "superseded", "reminded"]
 type UtcClock = Callable[[], datetime]
 
 
@@ -148,6 +158,24 @@ class SseResyncRequiredData(BaseModel):
     reason: Literal["overflow"] = Field(default="overflow", description="需全量重同步原因")
 
 
+class SseNotificationChangedData(BaseModel):
+    reason: NotificationChangeReason = Field(description="通知变更原因：created / read / acknowledged / dismissed")
+    notification_id: UUID | None = Field(default=None, description="相关通知编号（批量已读时可空）")
+    level: NotificationLevel | None = Field(default=None, description="通知提醒级别（可空）")
+
+
+class SseAnnouncementChangedData(BaseModel):
+    source: AnnouncementSource = Field(description="公告来源：tenant / platform")
+    version_id: UUID = Field(description="公告版本编号")
+    change: AnnouncementChangeType = Field(description="变更类型：published / revoked / superseded / reminded")
+
+
+class SseAnnouncementAcknowledgedData(BaseModel):
+    source: AnnouncementSource = Field(description="公告来源：tenant / platform")
+    version_id: UUID = Field(description="公告版本编号")
+    acknowledged_at: datetime = Field(description="服务端记录的确认时间（UTC）")
+
+
 class _SseEnvelopeBase(BaseModel):
     tenant_id: UUID | None = Field(default=None, description="当前工作租户编号（平台管理会话为 null）")
     session_version: int = Field(ge=1, description="连接绑定的服务端会话版本号")
@@ -189,6 +217,21 @@ class SseResyncRequiredEvent(_SseEnvelopeBase):
     data: SseResyncRequiredData
 
 
+class SseNotificationChangedEvent(_SseEnvelopeBase):
+    type: Literal["notification.changed"] = "notification.changed"
+    data: SseNotificationChangedData
+
+
+class SseAnnouncementChangedEvent(_SseEnvelopeBase):
+    type: Literal["announcement.changed"] = "announcement.changed"
+    data: SseAnnouncementChangedData
+
+
+class SseAnnouncementAcknowledgedEvent(_SseEnvelopeBase):
+    type: Literal["announcement.acknowledged"] = "announcement.acknowledged"
+    data: SseAnnouncementAcknowledgedData
+
+
 SseEvent = Annotated[
     SseReadyEvent
     | SseTaskUpdatedEvent
@@ -196,7 +239,10 @@ SseEvent = Annotated[
     | SseConfigChangedEvent
     | SseReauthRequiredEvent
     | SseSessionClosedEvent
-    | SseResyncRequiredEvent,
+    | SseResyncRequiredEvent
+    | SseNotificationChangedEvent
+    | SseAnnouncementChangedEvent
+    | SseAnnouncementAcknowledgedEvent,
     Field(discriminator="type"),
 ]
 
@@ -226,11 +272,58 @@ def encode_sse_frame(event: SseEvent) -> bytes:
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True, slots=True)
+class SseTarget:
+    """SSE 广播目标声明：支持平台管理连接、单租户全体或指定账号、以及指定账号的全部租户工作连接。"""
+
+    scope: SseTargetScope
+    tenant_id: UUID | None = None
+    account_ids: tuple[UUID, ...] | None = None
+    required_capability: str | None = None
+
+    @classmethod
+    def platform_accounts(cls, account_ids: Collection[UUID], *, required_capability: str | None = None) -> SseTarget:
+        return cls(
+            scope="platform",
+            tenant_id=None,
+            account_ids=tuple(sorted(set(account_ids), key=str)),
+            required_capability=required_capability,
+        )
+
+    @classmethod
+    def tenant_all(cls, tenant_id: UUID) -> SseTarget:
+        return cls(scope="tenant", tenant_id=tenant_id, account_ids=None, required_capability=None)
+
+    @classmethod
+    def tenant_accounts(
+        cls,
+        tenant_id: UUID,
+        account_ids: Collection[UUID],
+        *,
+        required_capability: str | None = None,
+    ) -> SseTarget:
+        return cls(
+            scope="tenant",
+            tenant_id=tenant_id,
+            account_ids=tuple(sorted(set(account_ids), key=str)),
+            required_capability=required_capability,
+        )
+
+    @classmethod
+    def all_tenant_sessions_for_accounts(cls, account_ids: Collection[UUID]) -> SseTarget:
+        return cls(
+            scope="all_tenants",
+            tenant_id=None,
+            account_ids=tuple(sorted(set(account_ids), key=str)),
+            required_capability=None,
+        )
+
+
 def build_sse_notify_payload(
     *,
     target_scope: SseTargetScope,
     tenant_id: UUID | None,
-    event_type: Literal["task.updated"],
+    event_type: SseBroadcastEventType,
     data: Mapping[str, Any] | BaseModel,
     account_ids: Collection[UUID] | None = None,
     required_capability: str | None = None,
@@ -240,6 +333,11 @@ def build_sse_notify_payload(
         raise ValueError("租户作用域的 SSE 广播事件必须提供 tenant_id")
     if target_scope == "platform" and tenant_id is not None:
         raise ValueError("平台作用域的 SSE 广播事件不得携带 tenant_id")
+    if target_scope == "all_tenants":
+        if tenant_id is not None:
+            raise ValueError("全租户作用域的 SSE 事件不得携带 tenant_id")
+        if not account_ids:
+            raise ValueError("全租户作用域的 SSE 事件必须指定 account_ids")
     raw_data = data.model_dump(mode="json") if isinstance(data, BaseModel) else dict(data)
     envelope = {
         "target_scope": target_scope,
@@ -260,7 +358,7 @@ async def emit_sse_event_in_session(
     *,
     target_scope: SseTargetScope,
     tenant_id: UUID | None,
-    event_type: Literal["task.updated"],
+    event_type: SseBroadcastEventType,
     data: Mapping[str, Any] | BaseModel,
     account_ids: Collection[UUID] | None = None,
     required_capability: str | None = None,
@@ -285,7 +383,7 @@ async def publish_sse_event_via_engine(
     *,
     target_scope: SseTargetScope,
     tenant_id: UUID | None,
-    event_type: Literal["task.updated"],
+    event_type: SseBroadcastEventType,
     data: Mapping[str, Any] | BaseModel,
     account_ids: Collection[UUID] | None = None,
     required_capability: str | None = None,
@@ -306,6 +404,36 @@ async def publish_sse_event_via_engine(
         )
 
 
+async def publish_event(
+    platform_target: AsyncEngine | AsyncSession,
+    *,
+    target: SseTarget,
+    event_type: SseBroadcastEventType,
+    data: Mapping[str, Any] | BaseModel,
+) -> None:
+    """统一 SSE 事件发布入口（支持事务内平台库会话与事务外平台库引擎）。"""
+    if isinstance(platform_target, AsyncSession):
+        await emit_sse_event_in_session(
+            platform_target,
+            target_scope=target.scope,
+            tenant_id=target.tenant_id,
+            event_type=event_type,
+            data=data,
+            account_ids=target.account_ids,
+            required_capability=target.required_capability,
+        )
+    else:
+        await publish_sse_event_via_engine(
+            platform_target,
+            target_scope=target.scope,
+            tenant_id=target.tenant_id,
+            event_type=event_type,
+            data=data,
+            account_ids=target.account_ids,
+            required_capability=target.required_capability,
+        )
+
+
 def should_deliver_sse_event(
     *,
     conn_session_type: SessionType,
@@ -321,6 +449,10 @@ def should_deliver_sse_event(
     if target_scope == "platform":
         if conn_session_type is not SessionType.PLATFORM or conn_tenant_id is not None:
             return False
+    elif target_scope == "all_tenants":
+        if conn_session_type is not SessionType.TENANT or conn_tenant_id is None:
+            return False
+        return bool(target_account_ids and conn_account_id in target_account_ids)
     else:
         if conn_session_type is not SessionType.TENANT or conn_tenant_id != target_tenant_id:
             return False
@@ -709,9 +841,13 @@ class SseHub:
             if not isinstance(parsed, dict):
                 return True
             target_scope_raw = parsed.get("target_scope")
-            if target_scope_raw not in {"platform", "tenant"}:
+            if target_scope_raw not in {"platform", "tenant", "all_tenants"}:
                 return True
-            target_scope: SseTargetScope = "platform" if target_scope_raw == "platform" else "tenant"
+            target_scope: SseTargetScope = (
+                "platform"
+                if target_scope_raw == "platform"
+                else ("all_tenants" if target_scope_raw == "all_tenants" else "tenant")
+            )
             raw_tid = parsed.get("tenant_id")
             target_tenant_id = UUID(raw_tid) if isinstance(raw_tid, str) else None
             raw_accounts = parsed.get("account_ids")
@@ -722,9 +858,24 @@ class SseHub:
             required_capability = str(raw_cap) if isinstance(raw_cap, str) and raw_cap else None
             event_type = parsed.get("event_type")
             raw_data = parsed.get("data")
-            if event_type != "task.updated" or not isinstance(raw_data, dict):
+            if not isinstance(raw_data, dict):
                 return True
-            task_data = SseTaskUpdatedData.model_validate(raw_data)
+            validated_data: (
+                SseTaskUpdatedData
+                | SseNotificationChangedData
+                | SseAnnouncementChangedData
+                | SseAnnouncementAcknowledgedData
+            )
+            if event_type == "task.updated":
+                validated_data = SseTaskUpdatedData.model_validate(raw_data)
+            elif event_type == "notification.changed":
+                validated_data = SseNotificationChangedData.model_validate(raw_data)
+            elif event_type == "announcement.changed":
+                validated_data = SseAnnouncementChangedData.model_validate(raw_data)
+            elif event_type == "announcement.acknowledged":
+                validated_data = SseAnnouncementAcknowledgedData.model_validate(raw_data)
+            else:
+                return True
         except Exception as exc:
             logger.warning("忽略格式非法的 sse_event 通知", extra={"error_type": type(exc).__name__})
             return True
@@ -732,6 +883,11 @@ class SseHub:
         now = self._clock()
         if target_scope == "tenant" and target_tenant_id is not None:
             candidate_ids = list(self._by_tenant.get(target_tenant_id, ()))
+        elif target_scope == "all_tenants" and target_account_ids:
+            acc_conns: set[str] = set()
+            for aid in target_account_ids:
+                acc_conns.update(self._by_account.get(aid, ()))
+            candidate_ids = list(acc_conns)
         else:
             candidate_ids = list(self._connections.keys())
 
@@ -750,12 +906,35 @@ class SseHub:
                 required_capability=required_capability,
             ):
                 continue
-            event = SseTaskUpdatedEvent(
-                tenant_id=conn.tenant_id,
-                session_version=conn.session_version,
-                emitted_at=now,
-                data=task_data,
-            )
+            event: SseEvent
+            if isinstance(validated_data, SseTaskUpdatedData):
+                event = SseTaskUpdatedEvent(
+                    tenant_id=conn.tenant_id,
+                    session_version=conn.session_version,
+                    emitted_at=now,
+                    data=validated_data,
+                )
+            elif isinstance(validated_data, SseNotificationChangedData):
+                event = SseNotificationChangedEvent(
+                    tenant_id=conn.tenant_id,
+                    session_version=conn.session_version,
+                    emitted_at=now,
+                    data=validated_data,
+                )
+            elif isinstance(validated_data, SseAnnouncementChangedData):
+                event = SseAnnouncementChangedEvent(
+                    tenant_id=conn.tenant_id,
+                    session_version=conn.session_version,
+                    emitted_at=now,
+                    data=validated_data,
+                )
+            else:
+                event = SseAnnouncementAcknowledgedEvent(
+                    tenant_id=conn.tenant_id,
+                    session_version=conn.session_version,
+                    emitted_at=now,
+                    data=validated_data,
+                )
             self.enqueue_event(conn, event)
         return True
 

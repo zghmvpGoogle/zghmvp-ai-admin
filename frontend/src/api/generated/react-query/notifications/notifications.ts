@@ -5,22 +5,35 @@
  * OpenAPI spec version: 0.1.0
  */
 import {
+  useMutation,
   useQuery
 } from '@tanstack/react-query';
 import type {
   DataTag,
   DefinedInitialDataOptions,
   DefinedUseQueryResult,
+  MutationFunction,
   QueryClient,
   QueryFunction,
   QueryKey,
   UndefinedInitialDataOptions,
+  UseMutationOptions,
+  UseMutationResult,
   UseQueryOptions,
   UseQueryResult
 } from '@tanstack/react-query';
 
 import type {
-  ErrorResponse
+  AcknowledgeNotificationResponse,
+  DismissNotificationBannerResponse,
+  ErrorResponse,
+  ListMyNotificationsParams,
+  MarkNotificationsReadRequest,
+  MarkNotificationsReadResponse,
+  MyNotificationListResponse,
+  NotificationPreferencesResponse,
+  NotificationSummaryResponse,
+  UpdateNotificationPreferencesRequest
 } from '../../model';
 
 import { apiFetch } from '../../../../lib/api-client';
@@ -33,6 +46,26 @@ export type HTTPStatusCode5xx = 500 | 501 | 502 | 503 | 504 | 505 | 507 | 511;
 export type HTTPStatusCodes = HTTPStatusCode1xx | HTTPStatusCode2xx | HTTPStatusCode3xx | HTTPStatusCode4xx | HTTPStatusCode5xx;
 
 
+
+const getHeaders = (...sources: (RequestInit['headers'] | Record<string, string | number | boolean | bigint | readonly string[] | undefined>)[]) => {
+  const seen = new Set<string>();
+  const layers: [string, string | readonly string[]][][] = [];
+  for (const source of sources.reverse()) {
+    if (!source) continue;
+    const entries = source instanceof Headers
+      ? source.entries()
+      : Symbol.iterator in source
+        ? Array.from(source as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string])
+        : Object.entries<string | number | boolean | bigint | readonly string[] | undefined>(source);
+    const layer: [string, string | readonly string[]][] = [];
+    for (const [name, value] of entries) {
+      if (value !== undefined && !seen.has(name.toLowerCase())) layer.push([name, typeof value === 'object' ? value : String(value)]);
+    }
+    for (const [name] of layer) seen.add(name.toLowerCase());
+    layers.push(layer);
+  }
+  return Object.fromEntries(layers.reverse().flat()) as Extract<RequestInit['headers'], Record<string, unknown>>;
+};
 
 
 const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
@@ -189,3 +222,807 @@ export function useOpenEventStream<TData = Awaited<ReturnType<typeof openEventSt
 
 
 
+export type listMyNotificationsResponse200 = {
+  data: MyNotificationListResponse
+  status: 200
+}
+
+export type listMyNotificationsResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type listMyNotificationsResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type listMyNotificationsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403>
+}
+
+export type listMyNotificationsResponseSuccess = (listMyNotificationsResponse200) & {
+  headers: Headers;
+};
+export type listMyNotificationsResponseError = (listMyNotificationsResponse401 | listMyNotificationsResponse403 | listMyNotificationsResponseDefault) & {
+  headers: Headers;
+};
+
+export type listMyNotificationsResponse = (listMyNotificationsResponseSuccess | listMyNotificationsResponseError)
+
+export const getListMyNotificationsUrl = (params?: ListMyNotificationsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/me/notifications?${stringifiedParams}` : `/api/v1/me/notifications`
+}
+
+/**
+ * @summary 分页查询当前工作区属于本人的站内通知
+ */
+export const listMyNotifications = async (params?: ListMyNotificationsParams, options?: RequestInit): Promise<listMyNotificationsResponse> => {
+
+  return apiFetch<listMyNotificationsResponse>(getListMyNotificationsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListMyNotificationsQueryKey = (params?: ListMyNotificationsParams,) => {
+    return [
+    `/api/v1/me/notifications`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListMyNotificationsQueryOptions = <TData = Awaited<ReturnType<typeof listMyNotifications>>, TError = ErrorResponse>(params?: ListMyNotificationsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listMyNotifications>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListMyNotificationsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listMyNotifications>>> = ({ signal }) => listMyNotifications(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listMyNotifications>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListMyNotificationsQueryResult = NonNullable<Awaited<ReturnType<typeof listMyNotifications>>>
+export type ListMyNotificationsQueryError = ErrorResponse
+
+
+/** @summary 分页查询当前工作区属于本人的站内通知 */
+export function useListMyNotifications<TData = Awaited<ReturnType<typeof listMyNotifications>>, TError = ErrorResponse>(
+ params: undefined |  ListMyNotificationsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listMyNotifications>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listMyNotifications>>,
+          TError,
+          Awaited<ReturnType<typeof listMyNotifications>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 分页查询当前工作区属于本人的站内通知 */
+export function useListMyNotifications<TData = Awaited<ReturnType<typeof listMyNotifications>>, TError = ErrorResponse>(
+ params?: ListMyNotificationsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listMyNotifications>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listMyNotifications>>,
+          TError,
+          Awaited<ReturnType<typeof listMyNotifications>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 分页查询当前工作区属于本人的站内通知 */
+export function useListMyNotifications<TData = Awaited<ReturnType<typeof listMyNotifications>>, TError = ErrorResponse>(
+ params?: ListMyNotificationsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listMyNotifications>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 分页查询当前工作区属于本人的站内通知 */
+export function useListMyNotifications<TData = Awaited<ReturnType<typeof listMyNotifications>>, TError = ErrorResponse>(
+ params?: ListMyNotificationsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listMyNotifications>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListMyNotificationsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type getMyNotificationSummaryResponse200 = {
+  data: NotificationSummaryResponse
+  status: 200
+}
+
+export type getMyNotificationSummaryResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type getMyNotificationSummaryResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type getMyNotificationSummaryResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403>
+}
+
+export type getMyNotificationSummaryResponseSuccess = (getMyNotificationSummaryResponse200) & {
+  headers: Headers;
+};
+export type getMyNotificationSummaryResponseError = (getMyNotificationSummaryResponse401 | getMyNotificationSummaryResponse403 | getMyNotificationSummaryResponseDefault) & {
+  headers: Headers;
+};
+
+export type getMyNotificationSummaryResponse = (getMyNotificationSummaryResponseSuccess | getMyNotificationSummaryResponseError)
+
+export const getGetMyNotificationSummaryUrl = () => {
+
+
+
+
+  return `/api/v1/me/notifications/summary`
+}
+
+/**
+ * @summary 获取当前工作区本人通知摘要（未读数、待确认紧急、未读重要、生效中横幅）
+ */
+export const getMyNotificationSummary = async ( options?: RequestInit): Promise<getMyNotificationSummaryResponse> => {
+
+  return apiFetch<getMyNotificationSummaryResponse>(getGetMyNotificationSummaryUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetMyNotificationSummaryQueryKey = () => {
+    return [
+    `/api/v1/me/notifications/summary`
+    ] as const;
+    }
+
+
+export const getGetMyNotificationSummaryQueryOptions = <TData = Awaited<ReturnType<typeof getMyNotificationSummary>>, TError = ErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMyNotificationSummary>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetMyNotificationSummaryQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getMyNotificationSummary>>> = ({ signal }) => getMyNotificationSummary({ signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getMyNotificationSummary>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetMyNotificationSummaryQueryResult = NonNullable<Awaited<ReturnType<typeof getMyNotificationSummary>>>
+export type GetMyNotificationSummaryQueryError = ErrorResponse
+
+
+/** @summary 获取当前工作区本人通知摘要（未读数、待确认紧急、未读重要、生效中横幅） */
+export function useGetMyNotificationSummary<TData = Awaited<ReturnType<typeof getMyNotificationSummary>>, TError = ErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMyNotificationSummary>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getMyNotificationSummary>>,
+          TError,
+          Awaited<ReturnType<typeof getMyNotificationSummary>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 获取当前工作区本人通知摘要（未读数、待确认紧急、未读重要、生效中横幅） */
+export function useGetMyNotificationSummary<TData = Awaited<ReturnType<typeof getMyNotificationSummary>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMyNotificationSummary>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getMyNotificationSummary>>,
+          TError,
+          Awaited<ReturnType<typeof getMyNotificationSummary>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 获取当前工作区本人通知摘要（未读数、待确认紧急、未读重要、生效中横幅） */
+export function useGetMyNotificationSummary<TData = Awaited<ReturnType<typeof getMyNotificationSummary>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMyNotificationSummary>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 获取当前工作区本人通知摘要（未读数、待确认紧急、未读重要、生效中横幅） */
+export function useGetMyNotificationSummary<TData = Awaited<ReturnType<typeof getMyNotificationSummary>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMyNotificationSummary>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetMyNotificationSummaryQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type markMyNotificationsReadResponse200 = {
+  data: MarkNotificationsReadResponse
+  status: 200
+}
+
+export type markMyNotificationsReadResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type markMyNotificationsReadResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type markMyNotificationsReadResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403>
+}
+
+export type markMyNotificationsReadResponseSuccess = (markMyNotificationsReadResponse200) & {
+  headers: Headers;
+};
+export type markMyNotificationsReadResponseError = (markMyNotificationsReadResponse401 | markMyNotificationsReadResponse403 | markMyNotificationsReadResponseDefault) & {
+  headers: Headers;
+};
+
+export type markMyNotificationsReadResponse = (markMyNotificationsReadResponseSuccess | markMyNotificationsReadResponseError)
+
+export const getMarkMyNotificationsReadUrl = () => {
+
+
+
+
+  return `/api/v1/me/notifications/read`
+}
+
+/**
+ * @summary 批量将本人通知标记为已读（支持指定 ids 或全部未读）
+ */
+export const markMyNotificationsRead = async (markNotificationsReadRequest: MarkNotificationsReadRequest, options?: RequestInit): Promise<markMyNotificationsReadResponse> => {
+
+  return apiFetch<markMyNotificationsReadResponse>(getMarkMyNotificationsReadUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(markNotificationsReadRequest)
+  }
+);}
+
+
+
+
+
+export const getMarkMyNotificationsReadMutationKey = () => ['markMyNotificationsRead'] as const;
+
+export const getMarkMyNotificationsReadMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof markMyNotificationsRead>>, TError,MarkMyNotificationsReadMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof markMyNotificationsRead>>, TError,MarkMyNotificationsReadMutationVariables, TContext> => {
+
+const mutationKey = getMarkMyNotificationsReadMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof markMyNotificationsRead>>, MarkMyNotificationsReadMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  markMyNotificationsRead(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type MarkMyNotificationsReadMutationResult = NonNullable<Awaited<ReturnType<typeof markMyNotificationsRead>>>
+    export type MarkMyNotificationsReadMutationBody = MarkNotificationsReadRequest
+    export type MarkMyNotificationsReadMutationError = ErrorResponse
+    export type MarkMyNotificationsReadMutationVariables = {data: MarkNotificationsReadRequest}
+
+    /** @summary 批量将本人通知标记为已读（支持指定 ids 或全部未读） */
+export const useMarkMyNotificationsRead = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof markMyNotificationsRead>>, TError,MarkMyNotificationsReadMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof markMyNotificationsRead>>,
+        TError,
+        MarkMyNotificationsReadMutationVariables,
+        TContext
+      > => {
+      return useMutation(getMarkMyNotificationsReadMutationOptions(options), queryClient);
+    }
+    export type acknowledgeMyNotificationResponse200 = {
+  data: AcknowledgeNotificationResponse
+  status: 200
+}
+
+export type acknowledgeMyNotificationResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type acknowledgeMyNotificationResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type acknowledgeMyNotificationResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type acknowledgeMyNotificationResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404>
+}
+
+export type acknowledgeMyNotificationResponseSuccess = (acknowledgeMyNotificationResponse200) & {
+  headers: Headers;
+};
+export type acknowledgeMyNotificationResponseError = (acknowledgeMyNotificationResponse401 | acknowledgeMyNotificationResponse403 | acknowledgeMyNotificationResponse404 | acknowledgeMyNotificationResponseDefault) & {
+  headers: Headers;
+};
+
+export type acknowledgeMyNotificationResponse = (acknowledgeMyNotificationResponseSuccess | acknowledgeMyNotificationResponseError)
+
+export const getAcknowledgeMyNotificationUrl = (notificationId: string,) => {
+
+
+
+
+  return `/api/v1/me/notifications/${notificationId}/ack`
+}
+
+/**
+ * @summary 确认本人收到的紧急通知（幂等返回确认时间）
+ */
+export const acknowledgeMyNotification = async (notificationId: string, options?: RequestInit): Promise<acknowledgeMyNotificationResponse> => {
+
+  return apiFetch<acknowledgeMyNotificationResponse>(getAcknowledgeMyNotificationUrl(notificationId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getAcknowledgeMyNotificationMutationKey = () => ['acknowledgeMyNotification'] as const;
+
+export const getAcknowledgeMyNotificationMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof acknowledgeMyNotification>>, TError,AcknowledgeMyNotificationMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof acknowledgeMyNotification>>, TError,AcknowledgeMyNotificationMutationVariables, TContext> => {
+
+const mutationKey = getAcknowledgeMyNotificationMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof acknowledgeMyNotification>>, AcknowledgeMyNotificationMutationVariables> = (props) => {
+          const {notificationId} = props ?? {};
+
+          return  acknowledgeMyNotification(notificationId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AcknowledgeMyNotificationMutationResult = NonNullable<Awaited<ReturnType<typeof acknowledgeMyNotification>>>
+
+    export type AcknowledgeMyNotificationMutationError = ErrorResponse
+    export type AcknowledgeMyNotificationMutationVariables = {notificationId: string}
+
+    /** @summary 确认本人收到的紧急通知（幂等返回确认时间） */
+export const useAcknowledgeMyNotification = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof acknowledgeMyNotification>>, TError,AcknowledgeMyNotificationMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof acknowledgeMyNotification>>,
+        TError,
+        AcknowledgeMyNotificationMutationVariables,
+        TContext
+      > => {
+      return useMutation(getAcknowledgeMyNotificationMutationOptions(options), queryClient);
+    }
+    export type dismissMyNotificationBannerResponse200 = {
+  data: DismissNotificationBannerResponse
+  status: 200
+}
+
+export type dismissMyNotificationBannerResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type dismissMyNotificationBannerResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type dismissMyNotificationBannerResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type dismissMyNotificationBannerResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404>
+}
+
+export type dismissMyNotificationBannerResponseSuccess = (dismissMyNotificationBannerResponse200) & {
+  headers: Headers;
+};
+export type dismissMyNotificationBannerResponseError = (dismissMyNotificationBannerResponse401 | dismissMyNotificationBannerResponse403 | dismissMyNotificationBannerResponse404 | dismissMyNotificationBannerResponseDefault) & {
+  headers: Headers;
+};
+
+export type dismissMyNotificationBannerResponse = (dismissMyNotificationBannerResponseSuccess | dismissMyNotificationBannerResponseError)
+
+export const getDismissMyNotificationBannerUrl = (notificationId: string,) => {
+
+
+
+
+  return `/api/v1/me/notifications/${notificationId}/dismiss`
+}
+
+/**
+ * @summary 收起本人收到的横幅通知（幂等返回收起时间）
+ */
+export const dismissMyNotificationBanner = async (notificationId: string, options?: RequestInit): Promise<dismissMyNotificationBannerResponse> => {
+
+  return apiFetch<dismissMyNotificationBannerResponse>(getDismissMyNotificationBannerUrl(notificationId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getDismissMyNotificationBannerMutationKey = () => ['dismissMyNotificationBanner'] as const;
+
+export const getDismissMyNotificationBannerMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof dismissMyNotificationBanner>>, TError,DismissMyNotificationBannerMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof dismissMyNotificationBanner>>, TError,DismissMyNotificationBannerMutationVariables, TContext> => {
+
+const mutationKey = getDismissMyNotificationBannerMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof dismissMyNotificationBanner>>, DismissMyNotificationBannerMutationVariables> = (props) => {
+          const {notificationId} = props ?? {};
+
+          return  dismissMyNotificationBanner(notificationId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DismissMyNotificationBannerMutationResult = NonNullable<Awaited<ReturnType<typeof dismissMyNotificationBanner>>>
+
+    export type DismissMyNotificationBannerMutationError = ErrorResponse
+    export type DismissMyNotificationBannerMutationVariables = {notificationId: string}
+
+    /** @summary 收起本人收到的横幅通知（幂等返回收起时间） */
+export const useDismissMyNotificationBanner = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof dismissMyNotificationBanner>>, TError,DismissMyNotificationBannerMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof dismissMyNotificationBanner>>,
+        TError,
+        DismissMyNotificationBannerMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDismissMyNotificationBannerMutationOptions(options), queryClient);
+    }
+    export type getMyNotificationPreferencesResponse200 = {
+  data: NotificationPreferencesResponse
+  status: 200
+}
+
+export type getMyNotificationPreferencesResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type getMyNotificationPreferencesResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type getMyNotificationPreferencesResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403>
+}
+
+export type getMyNotificationPreferencesResponseSuccess = (getMyNotificationPreferencesResponse200) & {
+  headers: Headers;
+};
+export type getMyNotificationPreferencesResponseError = (getMyNotificationPreferencesResponse401 | getMyNotificationPreferencesResponse403 | getMyNotificationPreferencesResponseDefault) & {
+  headers: Headers;
+};
+
+export type getMyNotificationPreferencesResponse = (getMyNotificationPreferencesResponseSuccess | getMyNotificationPreferencesResponseError)
+
+export const getGetMyNotificationPreferencesUrl = () => {
+
+
+
+
+  return `/api/v1/me/notification-preferences`
+}
+
+/**
+ * @summary 读取当前租户下本人的站内通知偏好（normal / silent × in_app）
+ */
+export const getMyNotificationPreferences = async ( options?: RequestInit): Promise<getMyNotificationPreferencesResponse> => {
+
+  return apiFetch<getMyNotificationPreferencesResponse>(getGetMyNotificationPreferencesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetMyNotificationPreferencesQueryKey = () => {
+    return [
+    `/api/v1/me/notification-preferences`
+    ] as const;
+    }
+
+
+export const getGetMyNotificationPreferencesQueryOptions = <TData = Awaited<ReturnType<typeof getMyNotificationPreferences>>, TError = ErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMyNotificationPreferences>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetMyNotificationPreferencesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getMyNotificationPreferences>>> = ({ signal }) => getMyNotificationPreferences({ signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getMyNotificationPreferences>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetMyNotificationPreferencesQueryResult = NonNullable<Awaited<ReturnType<typeof getMyNotificationPreferences>>>
+export type GetMyNotificationPreferencesQueryError = ErrorResponse
+
+
+/** @summary 读取当前租户下本人的站内通知偏好（normal / silent × in_app） */
+export function useGetMyNotificationPreferences<TData = Awaited<ReturnType<typeof getMyNotificationPreferences>>, TError = ErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMyNotificationPreferences>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getMyNotificationPreferences>>,
+          TError,
+          Awaited<ReturnType<typeof getMyNotificationPreferences>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 读取当前租户下本人的站内通知偏好（normal / silent × in_app） */
+export function useGetMyNotificationPreferences<TData = Awaited<ReturnType<typeof getMyNotificationPreferences>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMyNotificationPreferences>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getMyNotificationPreferences>>,
+          TError,
+          Awaited<ReturnType<typeof getMyNotificationPreferences>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 读取当前租户下本人的站内通知偏好（normal / silent × in_app） */
+export function useGetMyNotificationPreferences<TData = Awaited<ReturnType<typeof getMyNotificationPreferences>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMyNotificationPreferences>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 读取当前租户下本人的站内通知偏好（normal / silent × in_app） */
+export function useGetMyNotificationPreferences<TData = Awaited<ReturnType<typeof getMyNotificationPreferences>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMyNotificationPreferences>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetMyNotificationPreferencesQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type updateMyNotificationPreferencesResponse200 = {
+  data: NotificationPreferencesResponse
+  status: 200
+}
+
+export type updateMyNotificationPreferencesResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type updateMyNotificationPreferencesResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type updateMyNotificationPreferencesResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403>
+}
+
+export type updateMyNotificationPreferencesResponseSuccess = (updateMyNotificationPreferencesResponse200) & {
+  headers: Headers;
+};
+export type updateMyNotificationPreferencesResponseError = (updateMyNotificationPreferencesResponse401 | updateMyNotificationPreferencesResponse403 | updateMyNotificationPreferencesResponseDefault) & {
+  headers: Headers;
+};
+
+export type updateMyNotificationPreferencesResponse = (updateMyNotificationPreferencesResponseSuccess | updateMyNotificationPreferencesResponseError)
+
+export const getUpdateMyNotificationPreferencesUrl = () => {
+
+
+
+
+  return `/api/v1/me/notification-preferences`
+}
+
+/**
+ * @summary 更新当前租户下本人的站内通知偏好（仅允许 normal / silent × in_app）
+ */
+export const updateMyNotificationPreferences = async (updateNotificationPreferencesRequest: UpdateNotificationPreferencesRequest, options?: RequestInit): Promise<updateMyNotificationPreferencesResponse> => {
+
+  return apiFetch<updateMyNotificationPreferencesResponse>(getUpdateMyNotificationPreferencesUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(updateNotificationPreferencesRequest)
+  }
+);}
+
+
+
+
+
+export const getUpdateMyNotificationPreferencesMutationKey = () => ['updateMyNotificationPreferences'] as const;
+
+export const getUpdateMyNotificationPreferencesMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateMyNotificationPreferences>>, TError,UpdateMyNotificationPreferencesMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof updateMyNotificationPreferences>>, TError,UpdateMyNotificationPreferencesMutationVariables, TContext> => {
+
+const mutationKey = getUpdateMyNotificationPreferencesMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateMyNotificationPreferences>>, UpdateMyNotificationPreferencesMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateMyNotificationPreferences(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateMyNotificationPreferencesMutationResult = NonNullable<Awaited<ReturnType<typeof updateMyNotificationPreferences>>>
+    export type UpdateMyNotificationPreferencesMutationBody = UpdateNotificationPreferencesRequest
+    export type UpdateMyNotificationPreferencesMutationError = ErrorResponse
+    export type UpdateMyNotificationPreferencesMutationVariables = {data: UpdateNotificationPreferencesRequest}
+
+    /** @summary 更新当前租户下本人的站内通知偏好（仅允许 normal / silent × in_app） */
+export const useUpdateMyNotificationPreferences = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateMyNotificationPreferences>>, TError,UpdateMyNotificationPreferencesMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateMyNotificationPreferences>>,
+        TError,
+        UpdateMyNotificationPreferencesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateMyNotificationPreferencesMutationOptions(options), queryClient);
+    }

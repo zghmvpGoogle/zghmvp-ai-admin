@@ -4,7 +4,10 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { SseAnnouncementAcknowledgedEvent } from './sseAnnouncementAcknowledgedEvent';
+import type { SseAnnouncementChangedEvent } from './sseAnnouncementChangedEvent';
 import type { SseConfigChangedEvent } from './sseConfigChangedEvent';
+import type { SseNotificationChangedEvent } from './sseNotificationChangedEvent';
 import type { SsePermissionsChangedEvent } from './ssePermissionsChangedEvent';
 import type { SseReadyEvent } from './sseReadyEvent';
 import type { SseReauthRequiredEvent } from './sseReauthRequiredEvent';
@@ -12,4 +15,4 @@ import type { SseResyncRequiredEvent } from './sseResyncRequiredEvent';
 import type { SseSessionClosedEvent } from './sseSessionClosedEvent';
 import type { SseTaskUpdatedEvent } from './sseTaskUpdatedEvent';
 
-export type SseEvent = SseReadyEvent | SseTaskUpdatedEvent | SsePermissionsChangedEvent | SseConfigChangedEvent | SseReauthRequiredEvent | SseSessionClosedEvent | SseResyncRequiredEvent;
+export type SseEvent = SseReadyEvent | SseTaskUpdatedEvent | SsePermissionsChangedEvent | SseConfigChangedEvent | SseReauthRequiredEvent | SseSessionClosedEvent | SseResyncRequiredEvent | SseNotificationChangedEvent | SseAnnouncementChangedEvent | SseAnnouncementAcknowledgedEvent;

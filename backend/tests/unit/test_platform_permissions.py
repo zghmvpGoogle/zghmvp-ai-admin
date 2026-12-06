@@ -6,6 +6,14 @@ from uuid import uuid4
 import pytest
 
 from app.auth.permissions import (
+    ANNOUNCEMENT_DRAFT_EDIT,
+    ANNOUNCEMENT_ITEM_EXPORT,
+    ANNOUNCEMENT_ITEM_MANAGE,
+    ANNOUNCEMENT_ITEM_PUBLISH,
+    ANNOUNCEMENT_ITEM_PUBLISH_FORCED,
+    ANNOUNCEMENT_ITEM_PUBLISH_URGENT,
+    ANNOUNCEMENT_ITEM_READ,
+    ANNOUNCEMENT_ITEM_REVOKE,
     APPROVAL_REQUEST_READ,
     AUDIT_LOG_EXPORT,
     AUDIT_LOG_READ,
@@ -41,6 +49,13 @@ from app.auth.permissions import (
     PLATFORM_ADMIN_READ,
     PLATFORM_ADMIN_RESET_PASSWORD,
     PLATFORM_ADMIN_UPDATE_STATUS,
+    PLATFORM_ANNOUNCEMENT_EDIT,
+    PLATFORM_ANNOUNCEMENT_EXPORT,
+    PLATFORM_ANNOUNCEMENT_PUBLISH,
+    PLATFORM_ANNOUNCEMENT_PUBLISH_FORCED,
+    PLATFORM_ANNOUNCEMENT_PUBLISH_URGENT,
+    PLATFORM_ANNOUNCEMENT_READ,
+    PLATFORM_ANNOUNCEMENT_REVOKE,
     PLATFORM_APPROVAL_READ,
     PLATFORM_AUDIT_EXPORT,
     PLATFORM_AUDIT_READ,
@@ -164,11 +179,46 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
     assert audit_codes == {"platform:audit:read", "platform:audit:export"}
     approval_codes = {PLATFORM_APPROVAL_READ}
     assert approval_codes == {"platform:approval:read"}
-    expected_codes = admin_codes | plan_codes | tenant_codes | setting_codes | task_codes | audit_codes | approval_codes
+    announcement_codes = {
+        PLATFORM_ANNOUNCEMENT_READ,
+        PLATFORM_ANNOUNCEMENT_EDIT,
+        PLATFORM_ANNOUNCEMENT_PUBLISH,
+        PLATFORM_ANNOUNCEMENT_PUBLISH_URGENT,
+        PLATFORM_ANNOUNCEMENT_PUBLISH_FORCED,
+        PLATFORM_ANNOUNCEMENT_REVOKE,
+        PLATFORM_ANNOUNCEMENT_EXPORT,
+    }
+    assert announcement_codes == {
+        "platform:announcement:read",
+        "platform:announcement:edit",
+        "platform:announcement:publish",
+        "platform:announcement:publish_urgent",
+        "platform:announcement:publish_forced",
+        "platform:announcement:revoke",
+        "platform:announcement:export",
+    }
+    expected_codes = (
+        admin_codes
+        | plan_codes
+        | tenant_codes
+        | setting_codes
+        | task_codes
+        | audit_codes
+        | approval_codes
+        | announcement_codes
+    )
     assert expected_codes == PLATFORM_PERMISSION_CODES
     assert list_permission_codes(scope=PermissionScope.PLATFORM) == tuple(sorted(PLATFORM_PERMISSION_CODES))
 
     expected_tenant_scope_codes = {
+        ANNOUNCEMENT_DRAFT_EDIT,
+        ANNOUNCEMENT_ITEM_EXPORT,
+        ANNOUNCEMENT_ITEM_MANAGE,
+        ANNOUNCEMENT_ITEM_PUBLISH,
+        ANNOUNCEMENT_ITEM_PUBLISH_FORCED,
+        ANNOUNCEMENT_ITEM_PUBLISH_URGENT,
+        ANNOUNCEMENT_ITEM_READ,
+        ANNOUNCEMENT_ITEM_REVOKE,
         APPROVAL_REQUEST_READ,
         AUDIT_LOG_READ,
         AUDIT_LOG_EXPORT,
@@ -213,6 +263,14 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         TASK_ITEM_READ,
     }
     assert expected_tenant_scope_codes == {
+        "announcement:draft:edit",
+        "announcement:item:export",
+        "announcement:item:manage",
+        "announcement:item:publish",
+        "announcement:item:publish_forced",
+        "announcement:item:publish_urgent",
+        "announcement:item:read",
+        "announcement:item:revoke",
         "approval:request:read",
         "audit:log:read",
         "audit:log:export",
@@ -315,7 +373,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         for item in MENU_CATALOG
     )
 
-    # 平台会话 + 持有全部平台权限码 -> 返回全部 8 项平台菜单
+    # 平台会话 + 持有全部平台权限码 -> 返回全部 9 项平台菜单
     visible = filter_menus_for_session(SessionType.PLATFORM, PLATFORM_PERMISSION_CODES)
     assert [(m.key, m.title, m.path) for m in visible] == [
         ("platform.admins", "平台管理员", "/platform/admins"),
@@ -325,6 +383,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         ("platform.approvals", "高危审批", "/platform/approvals"),
         ("platform.support", "我的排障授权", "/platform/support-access"),
         ("platform.settings", "系统参数", "/platform/settings"),
+        ("platform.announcements", "平台公告", "/platform/announcements"),
         ("platform.audit", "审计日志", "/platform/audit"),
     ]
 
@@ -347,7 +406,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
     # 待选租户会话即便传入全部平台权限码也固定返回空菜单
     assert filter_menus_for_session(SessionType.PENDING_TENANT, PLATFORM_PERMISSION_CODES) == []
 
-    # 租户会话按持有的租户权限码过滤出全部 14 项租户菜单（按 order 排列）
+    # 租户会话按持有的租户权限码过滤出全部 15 项租户菜单（按 order 排列）
     tenant_visible = filter_menus_for_session(
         SessionType.TENANT,
         list_permission_codes(scope=PermissionScope.TENANT),
@@ -364,6 +423,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         ("tenant.approvals", "高危审批", "/system/approvals"),
         ("tenant.support", "排障授权", "/system/support-access"),
         ("tenant.dictionaries", "数据字典", "/system/dictionaries"),
+        ("tenant.announcements", "公告管理", "/system/announcements"),
         ("tenant.settings", "系统参数", "/system/settings"),
         ("tenant.files", "文件管理", "/system/files"),
         ("tenant.audit", "审计日志", "/system/audit"),
@@ -390,8 +450,22 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
 
 
 def test_list_grouped_permission_options_filters_tenant_scope_and_sorts_deterministically() -> None:
-    # S3B 登记全部租户类权限码，按模块稳定分组与权限码升序返回
+    # S5B 登记全部租户类权限码，按模块稳定分组与权限码升序返回
     assert list_grouped_permission_options(scope=PermissionScope.TENANT) == (
+        PermissionOptionGroup(
+            module="announcements",
+            module_title="公告管理",
+            permissions=(
+                PermissionOptionItem(code="announcement:draft:edit", title="编辑公告草稿"),
+                PermissionOptionItem(code="announcement:item:export", title="导出公告阅读名单"),
+                PermissionOptionItem(code="announcement:item:manage", title="全量管理公告"),
+                PermissionOptionItem(code="announcement:item:publish", title="发布公告"),
+                PermissionOptionItem(code="announcement:item:publish_forced", title="发布强制公告"),
+                PermissionOptionItem(code="announcement:item:publish_urgent", title="发布紧急公告"),
+                PermissionOptionItem(code="announcement:item:read", title="查看公告与统计"),
+                PermissionOptionItem(code="announcement:item:revoke", title="撤回公告"),
+            ),
+        ),
         PermissionOptionGroup(
             module="approvals",
             module_title="高危审批",

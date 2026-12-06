@@ -2,6 +2,12 @@
 
 from typing import Final
 
+from app.modules.announcements.schemas import (
+    ANNOUNCEMENT_PUBLISH_TASK_NAME,
+    PLATFORM_ANNOUNCEMENT_PUBLISH_TASK_NAME,
+    AnnouncementPublishPayload,
+    PlatformAnnouncementPublishPayload,
+)
 from app.modules.audit.schemas import (
     AUDIT_PLATFORM_RETENTION_TASK_NAME,
     RETENTION_TENANT_FANOUT_TASK_NAME,
@@ -48,19 +54,39 @@ RETENTION_TENANT_SWEEP_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.reg
     queue=DEFAULT_QUEUE,
 )
 
+# 租户公告收件快照与激活任务契约（S5B-P2 / #116）
+ANNOUNCEMENT_PUBLISH_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
+    name=ANNOUNCEMENT_PUBLISH_TASK_NAME,
+    payload_models={1: AnnouncementPublishPayload},
+    queue=DEFAULT_QUEUE,
+)
+
+# 平台公告跨租户收件快照与激活任务契约（S5B-P2 / #116）
+PLATFORM_ANNOUNCEMENT_PUBLISH_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
+    name=PLATFORM_ANNOUNCEMENT_PUBLISH_TASK_NAME,
+    payload_models={1: PlatformAnnouncementPublishPayload},
+    queue=DEFAULT_QUEUE,
+)
+
 __all__ = [
+    "ANNOUNCEMENT_PUBLISH_CONTRACT",
+    "ANNOUNCEMENT_PUBLISH_TASK_NAME",
     "AUDIT_PLATFORM_RETENTION_CONTRACT",
     "AUDIT_PLATFORM_RETENTION_TASK_NAME",
     "EXPORT_GENERATE_CONTRACT",
     "EXPORT_GENERATE_TASK_NAME",
+    "PLATFORM_ANNOUNCEMENT_PUBLISH_CONTRACT",
+    "PLATFORM_ANNOUNCEMENT_PUBLISH_TASK_NAME",
     "RETENTION_TENANT_FANOUT_CONTRACT",
     "RETENTION_TENANT_FANOUT_TASK_NAME",
     "RETENTION_TENANT_SWEEP_CONTRACT",
     "RETENTION_TENANT_SWEEP_TASK_NAME",
     "TENANT_PROVISION_CONTRACT",
     "TENANT_PROVISION_TASK_NAME",
+    "AnnouncementPublishPayload",
     "ExportGeneratePayload",
     "PeriodicRetentionPayload",
+    "PlatformAnnouncementPublishPayload",
     "TenantProvisionPayload",
     "TenantRetentionSweepPayload",
 ]

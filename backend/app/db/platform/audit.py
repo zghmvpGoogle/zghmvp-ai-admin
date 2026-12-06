@@ -90,6 +90,16 @@ class AuditAction(StrEnum):
     HIGH_RISK_APPROVAL_FAILED = "high_risk_approval.failed"
     HIGH_RISK_APPROVAL_APPROVE_DENIED = "high_risk_approval.approve_denied"
     SUPPORT_ACCESS_ENTERED = "support_access.entered"
+    PLATFORM_ANNOUNCEMENT_CREATED = "platform_announcement.created"
+    PLATFORM_ANNOUNCEMENT_DRAFT_SAVED = "platform_announcement.draft_saved"
+    PLATFORM_ANNOUNCEMENT_DELETED = "platform_announcement.deleted"
+    PLATFORM_ANNOUNCEMENT_PUBLISHED = "platform_announcement.published"
+    PLATFORM_ANNOUNCEMENT_ACTIVATED = "platform_announcement.activated"
+    PLATFORM_ANNOUNCEMENT_REVOKED = "platform_announcement.revoked"
+    PLATFORM_ANNOUNCEMENT_COPIED = "platform_announcement.copied"
+    PLATFORM_ANNOUNCEMENT_REMINDED = "platform_announcement.reminded"
+    PLATFORM_ANNOUNCEMENT_RECIPIENTS_EXPORTED = "platform_announcement.recipients_exported"
+    PLATFORM_ANNOUNCEMENT_ACKNOWLEDGED = "platform_announcement.acknowledged"
 
 
 @dataclass(frozen=True)
@@ -276,6 +286,37 @@ _ACTION_POLICIES: Final[Mapping[AuditAction, _AuditActionPolicy]] = MappingProxy
             allow_empty_account_id=True,
         ),
         AuditAction.SUPPORT_ACCESS_ENTERED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLATFORM_ANNOUNCEMENT_CREATED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLATFORM_ANNOUNCEMENT_DRAFT_SAVED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLATFORM_ANNOUNCEMENT_DELETED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLATFORM_ANNOUNCEMENT_PUBLISHED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLATFORM_ANNOUNCEMENT_ACTIVATED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.SYSTEM}),
+            allow_empty_account_id=True,
+        ),
+        AuditAction.PLATFORM_ANNOUNCEMENT_REVOKED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLATFORM_ANNOUNCEMENT_COPIED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLATFORM_ANNOUNCEMENT_REMINDED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLATFORM_ANNOUNCEMENT_RECIPIENTS_EXPORTED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.PLATFORM_ANNOUNCEMENT_ACKNOWLEDGED: _AuditActionPolicy(
             allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
         ),
     }
@@ -568,6 +609,20 @@ AUDIT_DETAIL_WHITELIST: Final[Mapping[AuditAction, frozenset[str]]] = MappingPro
                 "expires_at",
             }
         ),
+        AuditAction.PLATFORM_ANNOUNCEMENT_CREATED: frozenset({"title", "level", "enforced"}),
+        AuditAction.PLATFORM_ANNOUNCEMENT_DRAFT_SAVED: frozenset({"changed_fields", "version"}),
+        AuditAction.PLATFORM_ANNOUNCEMENT_DELETED: frozenset({"title"}),
+        AuditAction.PLATFORM_ANNOUNCEMENT_PUBLISHED: frozenset(
+            {"version_no", "version_id", "level", "enforced", "target_summary", "scheduled_at"}
+        ),
+        AuditAction.PLATFORM_ANNOUNCEMENT_ACTIVATED: frozenset(
+            {"version_no", "version_id", "recipient_count", "superseded_version_id"}
+        ),
+        AuditAction.PLATFORM_ANNOUNCEMENT_REVOKED: frozenset({"reason", "revoked_version_count"}),
+        AuditAction.PLATFORM_ANNOUNCEMENT_COPIED: frozenset({"source_announcement_id", "source_version_no"}),
+        AuditAction.PLATFORM_ANNOUNCEMENT_REMINDED: frozenset({"version_id", "version_no", "reminded_count"}),
+        AuditAction.PLATFORM_ANNOUNCEMENT_RECIPIENTS_EXPORTED: frozenset({"version_id", "version_no", "row_count"}),
+        AuditAction.PLATFORM_ANNOUNCEMENT_ACKNOWLEDGED: frozenset({"announcement_id", "version_id", "version_no"}),
     }
 )
 

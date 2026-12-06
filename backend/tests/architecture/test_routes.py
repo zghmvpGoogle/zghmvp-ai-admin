@@ -43,6 +43,20 @@ PUBLIC_OR_LIMITED_OPERATIONS = frozenset(
         "revokeMyDelegation",
         "listMySupportAccessGrants",
         "enterSupportSession",
+        "listMyNotifications",
+        "getMyNotificationSummary",
+        "markMyNotificationsRead",
+        "acknowledgeMyNotification",
+        "dismissMyNotificationBanner",
+        "getMyNotificationPreferences",
+        "updateMyNotificationPreferences",
+        "listMyAnnouncements",
+        "listPendingAnnouncements",
+        "getMyAnnouncement",
+        "downloadMyAnnouncementAsset",
+        "recordMyAnnouncementView",
+        "acknowledgeMyAnnouncement",
+        "dismissMyAnnouncementBanner",
     }
 )
 

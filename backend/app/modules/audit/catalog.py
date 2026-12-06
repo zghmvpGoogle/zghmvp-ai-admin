@@ -71,6 +71,16 @@ PLATFORM_ACTION_LABELS: Final[Mapping[AuditAction, str]] = MappingProxyType(
         AuditAction.HIGH_RISK_APPROVAL_FAILED: "高危审批执行失败",
         AuditAction.HIGH_RISK_APPROVAL_APPROVE_DENIED: "高危审批复核被拒",
         AuditAction.SUPPORT_ACCESS_ENTERED: "进入租户排障会话",
+        AuditAction.PLATFORM_ANNOUNCEMENT_CREATED: "新建平台公告草稿",
+        AuditAction.PLATFORM_ANNOUNCEMENT_DRAFT_SAVED: "保存平台公告草稿",
+        AuditAction.PLATFORM_ANNOUNCEMENT_DELETED: "删除平台公告草稿",
+        AuditAction.PLATFORM_ANNOUNCEMENT_PUBLISHED: "发布平台公告",
+        AuditAction.PLATFORM_ANNOUNCEMENT_ACTIVATED: "平台公告生效",
+        AuditAction.PLATFORM_ANNOUNCEMENT_REVOKED: "撤回平台公告",
+        AuditAction.PLATFORM_ANNOUNCEMENT_COPIED: "复制平台公告",
+        AuditAction.PLATFORM_ANNOUNCEMENT_REMINDED: "再次提醒未查看平台公告",
+        AuditAction.PLATFORM_ANNOUNCEMENT_RECIPIENTS_EXPORTED: "导出平台公告阅读名单",
+        AuditAction.PLATFORM_ANNOUNCEMENT_ACKNOWLEDGED: "确认已读平台紧急公告",
     }
 )
 
@@ -149,6 +159,17 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.HIGH_RISK_APPROVAL_EXECUTED: "租户高危审批执行成功",
         TenantAuditAction.HIGH_RISK_APPROVAL_FAILED: "租户高危审批执行失败",
         TenantAuditAction.HIGH_RISK_APPROVAL_APPROVE_DENIED: "租户高危审批复核被拒",
+        TenantAuditAction.ANNOUNCEMENT_CREATED: "新建公告草稿",
+        TenantAuditAction.ANNOUNCEMENT_DRAFT_SAVED: "保存公告草稿",
+        TenantAuditAction.ANNOUNCEMENT_DELETED: "删除公告草稿",
+        TenantAuditAction.ANNOUNCEMENT_PUBLISHED: "发布公告",
+        TenantAuditAction.ANNOUNCEMENT_ACTIVATED: "公告生效",
+        TenantAuditAction.ANNOUNCEMENT_REVOKED: "撤回公告",
+        TenantAuditAction.ANNOUNCEMENT_COPIED: "复制公告",
+        TenantAuditAction.ANNOUNCEMENT_COLLABORATORS_UPDATED: "更新公告协作者",
+        TenantAuditAction.ANNOUNCEMENT_REMINDED: "再次提醒未查看公告",
+        TenantAuditAction.ANNOUNCEMENT_RECIPIENTS_EXPORTED: "导出公告阅读名单",
+        TenantAuditAction.ANNOUNCEMENT_ACKNOWLEDGED: "确认已读紧急公告",
     }
 )
 
@@ -394,6 +415,22 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "grantor_account_id": "授权人平台账号编号",
         "grantor_employee_id": "授权人员工编号",
         "max_field_level": "敏感字段可见上限",
+        "announcement_id": "公告编号",
+        "purged_announcement_receipt_count": "清理到期公告收件记录数",
+        "changed_fields": "变更字段列表",
+        "enforced": "是否开启强制模式",
+        "grant_count": "协作者授权条数",
+        "level": "提醒级别",
+        "recipient_count": "收件人数",
+        "reminded_count": "提醒人数",
+        "revoked_version_count": "撤回版本数",
+        "scheduled_at": "定时发布时间",
+        "source_announcement_id": "源公告编号",
+        "source_version_no": "源公告版本号",
+        "superseded_version_id": "被替代版本编号",
+        "title": "标题",
+        "version_id": "公告版本编号",
+        "version_no": "公告版本号",
     }
 )
 

@@ -518,11 +518,12 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
     expect(ListPlansQueryParams.safeParse({}).success).toBe(true)
     expect(ListPlansQueryParams.safeParse({ status: null }).success).toBe(false)
 
-    // 3) 默认 MSW 处理器：listPlanPermissionOptions 返回已登记的 12 组 42 项租户权限码，createPlan 返回 201 且 tenant_count=0
+    // 3) 默认 MSW 处理器：listPlanPermissionOptions 返回已登记的 13 组 50 项租户权限码，createPlan 返回 201 且 tenant_count=0
     const permOptions = await listPlanPermissionOptions()
     expect(permOptions.status).toBe(200)
     expect(permOptions.data).toEqual(responseExamples.listPlanPermissionOptions['200'])
     expect(responseExamples.listPlanPermissionOptions['200'].map((group) => group.module)).toEqual([
+      'announcements',
       'approvals',
       'audit',
       'dictionaries',
@@ -538,7 +539,7 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
     ])
     expect(
       responseExamples.listPlanPermissionOptions['200'].reduce((sum, group) => sum + group.permissions.length, 0),
-    ).toBe(42)
+    ).toBe(50)
 
     const created = await createPlan({ code: 'basic', name: '基础套餐' })
     expect(created.status).toBe(201)

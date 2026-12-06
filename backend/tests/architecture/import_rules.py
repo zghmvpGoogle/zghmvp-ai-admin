@@ -114,8 +114,22 @@ _TABLE_LITERAL_RULES: tuple[_TableLiteralRule, ...] = (
     _TableLiteralRule(
         tokens=("stored_files",),
         allowed_prefixes=("app.modules.files", "migrations"),
-        allowed_modules=frozenset({"app.db.tenant.files", "app.db.tenant.exports"}),
-        scope_label="app.modules.files、文件/导出外键模型定义与迁移目录",
+        allowed_modules=frozenset(
+            {
+                "app.db.tenant.files",
+                "app.db.tenant.exports",
+                "app.db.tenant.announcements",
+                "app.db.platform.files",
+                "app.db.platform.announcements",
+            }
+        ),
+        scope_label="app.modules.files、文件/导出/公告外键模型定义与迁移目录",
+    ),
+    _TableLiteralRule(
+        tokens=("platform_stored_files",),
+        allowed_prefixes=("app.modules.files", "migrations"),
+        allowed_modules=frozenset({"app.db.platform.files", "app.db.platform.announcements"}),
+        scope_label="app.modules.files、平台文件/平台公告外键模型定义与迁移目录",
     ),
     _TableLiteralRule(
         tokens=("tenant_storage_usage",),
@@ -173,6 +187,38 @@ _TABLE_LITERAL_RULES: tuple[_TableLiteralRule, ...] = (
         allowed_prefixes=("app.modules.support", "app.auth", "migrations"),
         allowed_modules=frozenset({"app.db.platform.support_access", "app.db.platform.auth_sessions"}),
         scope_label="app.modules.support、app.auth、排障授权模型定义与迁移目录",
+    ),
+    _TableLiteralRule(
+        tokens=("platform_notifications", "notification_preferences"),
+        allowed_prefixes=("app.notifications", "app.modules.notifications", "migrations"),
+        allowed_modules=frozenset(
+            {
+                "app.db.platform.notifications",
+                "app.db.tenant.notifications",
+                "app.db.tenant.notification_preferences",
+            }
+        ),
+        scope_label="app.notifications、app.modules.notifications、通知模型定义与迁移目录",
+    ),
+    _TableLiteralRule(
+        tokens=("object_grants",),
+        allowed_prefixes=("app.auth", "migrations"),
+        allowed_modules=frozenset({"app.db.tenant.object_grants"}),
+        scope_label="app.auth、对象级授权模型定义与迁移目录",
+    ),
+    _TableLiteralRule(
+        tokens=(
+            "announcement_versions",
+            "announcement_version_files",
+            "announcement_receipts",
+            "platform_announcements",
+            "platform_announcement_versions",
+            "platform_announcement_version_files",
+            "platform_announcement_receipts",
+        ),
+        allowed_prefixes=("app.modules.announcements", "app.auth.announcement_gate", "migrations"),
+        allowed_modules=frozenset({"app.db.tenant.announcements", "app.db.platform.announcements"}),
+        scope_label="app.modules.announcements、app.auth.announcement_gate、公告模型定义与迁移目录",
     ),
 )
 

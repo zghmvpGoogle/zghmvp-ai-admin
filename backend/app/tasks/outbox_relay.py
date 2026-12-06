@@ -357,6 +357,7 @@ async def relay_tenant_outbox(
                                             business_op_id=row.business_op_id,
                                             meta=parsed_meta,
                                             run_no=row.run_no,
+                                            schedule_at=row.not_before,
                                         )
 
                             if dispatch_result is not None:

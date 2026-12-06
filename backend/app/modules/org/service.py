@@ -1021,6 +1021,25 @@ async def department_exists(
     return found is not None
 
 
+# 不注册为 AI 工具：供公告等跨模块按关键词检索部门目标可选项（仅返回编号与名称）。
+async def list_department_target_options(
+    tenant_session: AsyncSession,
+    *,
+    keyword: str | None = None,
+    limit: int = 50,
+) -> list[tuple[UUID, str]]:
+    stmt = select(Department.id, Department.name)
+    if keyword is not None and keyword.strip():
+        escaped = keyword.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        stmt = stmt.where(Department.name.ilike(f"%{escaped}%", escape="\\"))
+    rows = (
+        await tenant_session.execute(
+            stmt.order_by(Department.sort_order.asc(), Department.name.asc(), Department.id.asc()).limit(limit)
+        )
+    ).all()
+    return [(row[0], row[1]) for row in rows]
+
+
 __all__ = [
     "DepartmentSnapshot",
     "assemble_department_tree",
@@ -1032,6 +1051,7 @@ __all__ = [
     "department_exists",
     "get_department_names",
     "get_department_tree",
+    "list_department_target_options",
     "move_department",
     "subtree_department_ids",
     "update_department",

@@ -170,6 +170,25 @@ APPROVAL_REQUEST_READ: Final[str] = "approval:request:read"
 SUPPORT_ACCESS_READ: Final[str] = "support:access:read"
 SUPPORT_ACCESS_MANAGE: Final[str] = "support:access:manage"
 
+# 租户公告管理模块权限码（#114 / #115）
+ANNOUNCEMENT_ITEM_READ: Final[str] = "announcement:item:read"
+ANNOUNCEMENT_ITEM_MANAGE: Final[str] = "announcement:item:manage"
+ANNOUNCEMENT_DRAFT_EDIT: Final[str] = "announcement:draft:edit"
+ANNOUNCEMENT_ITEM_PUBLISH: Final[str] = "announcement:item:publish"
+ANNOUNCEMENT_ITEM_PUBLISH_URGENT: Final[str] = "announcement:item:publish_urgent"
+ANNOUNCEMENT_ITEM_PUBLISH_FORCED: Final[str] = "announcement:item:publish_forced"
+ANNOUNCEMENT_ITEM_REVOKE: Final[str] = "announcement:item:revoke"
+ANNOUNCEMENT_ITEM_EXPORT: Final[str] = "announcement:item:export"
+
+# 平台公告管理模块权限码（#114 / #115）
+PLATFORM_ANNOUNCEMENT_READ: Final[str] = "platform:announcement:read"
+PLATFORM_ANNOUNCEMENT_EDIT: Final[str] = "platform:announcement:edit"
+PLATFORM_ANNOUNCEMENT_PUBLISH: Final[str] = "platform:announcement:publish"
+PLATFORM_ANNOUNCEMENT_PUBLISH_URGENT: Final[str] = "platform:announcement:publish_urgent"
+PLATFORM_ANNOUNCEMENT_PUBLISH_FORCED: Final[str] = "platform:announcement:publish_forced"
+PLATFORM_ANNOUNCEMENT_REVOKE: Final[str] = "platform:announcement:revoke"
+PLATFORM_ANNOUNCEMENT_EXPORT: Final[str] = "platform:announcement:export"
+
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
         code=PLATFORM_ADMIN_READ,
@@ -699,6 +718,126 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         name="查看与处理平台高危审批",
         description="查看并处理平台级与跨层级租户高危审批申请",
     ),
+    PermissionDescriptor(
+        code=ANNOUNCEMENT_ITEM_READ,
+        scope=PermissionScope.TENANT,
+        module="announcements",
+        module_title="公告管理",
+        name="查看公告与统计",
+        description="查看有对象访问权限的租户公告、版本快照、已绑定素材与阅读统计",
+    ),
+    PermissionDescriptor(
+        code=ANNOUNCEMENT_ITEM_MANAGE,
+        scope=PermissionScope.TENANT,
+        module="announcements",
+        module_title="公告管理",
+        name="全量管理公告",
+        description="管理本租户全部公告（跨对象级授权范围查看、编辑与维护协作者）",
+    ),
+    PermissionDescriptor(
+        code=ANNOUNCEMENT_DRAFT_EDIT,
+        scope=PermissionScope.TENANT,
+        module="announcements",
+        module_title="公告管理",
+        name="编辑公告草稿",
+        description="新建、保存、删除、复制租户公告草稿、上传素材与维护协作者",
+    ),
+    PermissionDescriptor(
+        code=ANNOUNCEMENT_ITEM_PUBLISH,
+        scope=PermissionScope.TENANT,
+        module="announcements",
+        module_title="公告管理",
+        name="发布公告",
+        description="发布普通、静默、横幅与重要级别租户公告、修订版及未读再提醒",
+    ),
+    PermissionDescriptor(
+        code=ANNOUNCEMENT_ITEM_PUBLISH_URGENT,
+        scope=PermissionScope.TENANT,
+        module="announcements",
+        module_title="公告管理",
+        name="发布紧急公告",
+        description="发布紧急级别租户公告并设置最短阅读时间",
+    ),
+    PermissionDescriptor(
+        code=ANNOUNCEMENT_ITEM_PUBLISH_FORCED,
+        scope=PermissionScope.TENANT,
+        module="announcements",
+        module_title="公告管理",
+        name="发布强制公告",
+        description="对紧急级别租户公告开启服务端强制确认模式",
+    ),
+    PermissionDescriptor(
+        code=ANNOUNCEMENT_ITEM_REVOKE,
+        scope=PermissionScope.TENANT,
+        module="announcements",
+        module_title="公告管理",
+        name="撤回公告",
+        description="填写原因撤回已发布或定时中的租户公告",
+    ),
+    PermissionDescriptor(
+        code=ANNOUNCEMENT_ITEM_EXPORT,
+        scope=PermissionScope.TENANT,
+        module="announcements",
+        module_title="公告管理",
+        name="导出公告阅读名单",
+        description="导出带水印的租户公告版本收件与确认名单",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_ANNOUNCEMENT_READ,
+        scope=PermissionScope.PLATFORM,
+        module="announcements",
+        module_title="平台公告",
+        name="查看平台公告与统计",
+        description="查看平台公告列表、版本快照、素材与阅读统计",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_ANNOUNCEMENT_EDIT,
+        scope=PermissionScope.PLATFORM,
+        module="announcements",
+        module_title="平台公告",
+        name="编辑平台公告草稿",
+        description="新建、保存、删除、复制平台公告草稿并上传素材",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_ANNOUNCEMENT_PUBLISH,
+        scope=PermissionScope.PLATFORM,
+        module="announcements",
+        module_title="平台公告",
+        name="发布平台公告",
+        description="发布平台公告、修订版及未读再提醒",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_ANNOUNCEMENT_PUBLISH_URGENT,
+        scope=PermissionScope.PLATFORM,
+        module="announcements",
+        module_title="平台公告",
+        name="发布平台紧急公告",
+        description="发布紧急级别平台公告并设置最短阅读时间",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_ANNOUNCEMENT_PUBLISH_FORCED,
+        scope=PermissionScope.PLATFORM,
+        module="announcements",
+        module_title="平台公告",
+        name="发布平台强制公告",
+        description="对紧急级别平台公告开启服务端强制确认模式",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_ANNOUNCEMENT_REVOKE,
+        scope=PermissionScope.PLATFORM,
+        module="announcements",
+        module_title="平台公告",
+        name="撤回平台公告",
+        description="填写原因撤回已发布或定时中的平台公告",
+    ),
+    PermissionDescriptor(
+        code=PLATFORM_ANNOUNCEMENT_EXPORT,
+        scope=PermissionScope.PLATFORM,
+        module="announcements",
+        module_title="平台公告",
+        name="导出平台公告阅读名单",
+        description="导出带水印的平台公告版本收件与确认名单",
+    ),
 )
 
 
@@ -791,6 +930,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         session_type=SessionType.PLATFORM,
         permission=PLATFORM_SETTING_READ,
         order=40,
+    ),
+    MenuDescriptor(
+        key="platform.announcements",
+        title="平台公告",
+        path="/platform/announcements",
+        session_type=SessionType.PLATFORM,
+        permission=PLATFORM_ANNOUNCEMENT_READ,
+        order=45,
     ),
     MenuDescriptor(
         key="platform.audit",
@@ -887,6 +1034,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         session_type=SessionType.TENANT,
         permission=DICTIONARY_TYPE_READ,
         order=40,
+    ),
+    MenuDescriptor(
+        key="tenant.announcements",
+        title="公告管理",
+        path="/system/announcements",
+        session_type=SessionType.TENANT,
+        permission=ANNOUNCEMENT_ITEM_READ,
+        order=45,
     ),
     MenuDescriptor(
         key="tenant.settings",
@@ -1063,6 +1218,14 @@ def filter_menus_for_session(
 
 
 __all__ = [
+    "ANNOUNCEMENT_DRAFT_EDIT",
+    "ANNOUNCEMENT_ITEM_EXPORT",
+    "ANNOUNCEMENT_ITEM_MANAGE",
+    "ANNOUNCEMENT_ITEM_PUBLISH",
+    "ANNOUNCEMENT_ITEM_PUBLISH_FORCED",
+    "ANNOUNCEMENT_ITEM_PUBLISH_URGENT",
+    "ANNOUNCEMENT_ITEM_READ",
+    "ANNOUNCEMENT_ITEM_REVOKE",
     "APPROVAL_REQUEST_READ",
     "DICTIONARY_ITEM_UPDATE",
     "DICTIONARY_TYPE_CREATE",
@@ -1096,6 +1259,13 @@ __all__ = [
     "PLATFORM_ADMIN_READ",
     "PLATFORM_ADMIN_RESET_PASSWORD",
     "PLATFORM_ADMIN_UPDATE_STATUS",
+    "PLATFORM_ANNOUNCEMENT_EDIT",
+    "PLATFORM_ANNOUNCEMENT_EXPORT",
+    "PLATFORM_ANNOUNCEMENT_PUBLISH",
+    "PLATFORM_ANNOUNCEMENT_PUBLISH_FORCED",
+    "PLATFORM_ANNOUNCEMENT_PUBLISH_URGENT",
+    "PLATFORM_ANNOUNCEMENT_READ",
+    "PLATFORM_ANNOUNCEMENT_REVOKE",
     "PLATFORM_APPROVAL_READ",
     "PLATFORM_PERMISSION_CODES",
     "PLATFORM_PLAN_CREATE",

@@ -16,6 +16,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.auth.announcement_gate import enforce_announcement_ack_gate
 from app.auth.authorization import SupportGrantSpec, TenantContext, TenantGrants, load_tenant_grants
 from app.auth.field_policy import FieldPolicyLevel
 from app.auth.permission_engine import build_support_subject_grants, is_support_readable_permission
@@ -587,6 +588,15 @@ async def enforce_route_policy(
         operation_id = route.operation_id or ""
         if account.password_change_required and operation_id not in PASSWORD_CHANGE_ALLOWED_OPERATIONS:
             raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
+
+        # 第 4b 步：强制紧急公告门禁（需改密之后、平台/租户权限核对之前；仅作用于非排障租户工作会话）
+        await enforce_announcement_ack_gate(
+            db_session,
+            server_session=server_session,
+            account=account,
+            operation_id=operation_id,
+            now=now,
+        )
 
         # 第 5–6 步：平台类接口核对会话类型、可用平台管理员身份与统一权限码判定
         if policy.category is RouteCategory.PLATFORM:

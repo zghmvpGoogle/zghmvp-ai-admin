@@ -12,7 +12,7 @@
 | PostgreSQL | 18 | `.github/workflows/ci.yml`（`postgres:18`）与后端架构方案技术栈总览 |
 | uv | 本机安装（核对时 0.13.9） | — |
 | 前端依赖 | 全部精确版本 | `frontend/pnpm-lock.yaml` |
-| 后端依赖 | 全部精确版本（含运行底座 `psycopg 3.3.9`、`sqlalchemy[asyncio] 2.1.9`、`uvicorn 0.55.0`、`argon2-cffi 25.1.0`、`pyjwt 2.15.1`、`cryptography 51.0.1`、`procrastinate 3.12.0`、`openpyxl 3.1.5` 及测试客户端 `httpx2 2.17.0` dev） | `backend/pyproject.toml`、`backend/uv.lock` |
+| 后端依赖 | 全部精确版本（含运行底座 `psycopg 3.3.9`、`sqlalchemy[asyncio] 2.1.9`、`uvicorn 0.55.0`、`python-multipart 0.0.34`、`argon2-cffi 25.1.0`、`pyjwt 2.15.1`、`cryptography 51.0.1`、`procrastinate 3.12.0`、`openpyxl 3.1.5` 及测试客户端 `httpx2 2.17.0` dev） | `backend/pyproject.toml`、`backend/uv.lock` |
 
 后端 pytest 夹具依赖真实 PostgreSQL 18（通过环境变量 `TEST_POSTGRES_ADMIN_URL` 指定管理库连接串，如 `postgresql+psycopg://postgres:postgres@localhost:5432/postgres`；缺失时直接报错，不静默跳过）。
 

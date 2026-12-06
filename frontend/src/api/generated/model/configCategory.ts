@@ -19,6 +19,7 @@ export const ConfigCategory = {
   upload: 'upload',
   retention: 'retention',
   users: 'users',
+  announcement: 'announcement',
   display: 'display',
   monitoring: 'monitoring',
   system: 'system',

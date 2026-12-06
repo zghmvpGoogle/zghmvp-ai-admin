@@ -1,3 +1,4 @@
+export * from './announcements/announcements.zod';
 export * from './approvals/approvals.zod';
 export * from './audit/audit.zod';
 export * from './dictionaries/dictionaries.zod';

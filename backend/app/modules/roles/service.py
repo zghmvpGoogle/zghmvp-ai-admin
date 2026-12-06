@@ -11,7 +11,7 @@ from typing import Final, NoReturn
 from uuid import UUID, uuid4
 
 from psycopg import errors as psycopg_errors
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -1803,6 +1803,52 @@ async def grant_tenant_admin_execute(
     }
 
 
+# 不注册为 AI 工具：供公告等跨模块按关键词检索角色目标可选项（仅返回编号、名称与编码）。
+async def list_role_target_options(
+    tenant_session: AsyncSession,
+    *,
+    keyword: str | None = None,
+    limit: int = 50,
+) -> list[tuple[UUID, str, str | None]]:
+    stmt = select(Role.id, Role.name, Role.code)
+    if keyword is not None and keyword.strip():
+        escaped = keyword.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        stmt = stmt.where(or_(Role.name.ilike(pattern, escape="\\"), Role.code.ilike(pattern, escape="\\")))
+    rows = (await tenant_session.execute(stmt.order_by(Role.name.asc(), Role.id.asc()).limit(limit))).all()
+    return [(row[0], row[1], row[2]) for row in rows]
+
+
+# 不注册为 AI 工具：供公告发布目标解析当前未过期直接持有指定角色的员工编号集合。
+async def resolve_direct_role_holder_employee_ids(
+    tenant_session: AsyncSession,
+    role_ids: Sequence[UUID],
+    *,
+    now: datetime,
+) -> set[UUID]:
+    unique_ids = tuple(dict.fromkeys(role_ids))
+    if not unique_ids:
+        return set()
+    rows = (
+        (
+            await tenant_session.execute(
+                select(EmployeeRoleAssignment.employee_id)
+                .where(
+                    EmployeeRoleAssignment.role_id.in_(unique_ids),
+                    or_(
+                        EmployeeRoleAssignment.expires_at.is_(None),
+                        EmployeeRoleAssignment.expires_at > now,
+                    ),
+                )
+                .distinct()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return set(rows)
+
+
 __all__ = [
     "create_role",
     "create_role_assignment",
@@ -1812,6 +1858,8 @@ __all__ = [
     "grant_tenant_admin_execute",
     "list_field_catalog",
     "list_permission_catalog",
+    "list_role_target_options",
     "list_roles",
+    "resolve_direct_role_holder_employee_ids",
     "update_role",
 ]

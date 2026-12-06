@@ -146,12 +146,20 @@ def test_platform_session_exposes_plans_menu_and_all_eight_platform_permissions(
         {"key": "platform.approvals", "title": "高危审批", "path": "/platform/approvals"},
         {"key": "platform.support", "title": "我的排障授权", "path": "/platform/support-access"},
         {"key": "platform.settings", "title": "系统参数", "path": "/platform/settings"},
+        {"key": "platform.announcements", "title": "平台公告", "path": "/platform/announcements"},
         {"key": "platform.audit", "title": "审计日志", "path": "/platform/audit"},
     ]
     assert body["permissions"] == sorted(
         [
             "platform:account:ban",
             "platform:account:read",
+            "platform:announcement:edit",
+            "platform:announcement:export",
+            "platform:announcement:publish",
+            "platform:announcement:publish_forced",
+            "platform:announcement:publish_urgent",
+            "platform:announcement:read",
+            "platform:announcement:revoke",
             "platform:approval:read",
             "platform:tenant:delete",
             PLATFORM_ADMIN_READ,
@@ -509,6 +517,20 @@ def test_list_get_and_permission_options_with_real_tenant_count_and_pagination(
     resp_opts_default = https_client.get("/api/v1/platform/plans/permission-options", headers=_auth_headers(token))
     assert resp_opts_default.status_code == 200
     assert resp_opts_default.json() == [
+        {
+            "module": "announcements",
+            "module_title": "公告管理",
+            "permissions": [
+                {"code": "announcement:draft:edit", "title": "编辑公告草稿"},
+                {"code": "announcement:item:export", "title": "导出公告阅读名单"},
+                {"code": "announcement:item:manage", "title": "全量管理公告"},
+                {"code": "announcement:item:publish", "title": "发布公告"},
+                {"code": "announcement:item:publish_forced", "title": "发布强制公告"},
+                {"code": "announcement:item:publish_urgent", "title": "发布紧急公告"},
+                {"code": "announcement:item:read", "title": "查看公告与统计"},
+                {"code": "announcement:item:revoke", "title": "撤回公告"},
+            ],
+        },
         {
             "module": "approvals",
             "module_title": "高危审批",
@@ -1221,6 +1243,7 @@ def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
     ]["application/json"]["example"]
     assert perm_opts_example == [group.model_dump(mode="json") for group in service_list_plan_permission_options()]
     assert [group["module"] for group in perm_opts_example] == [
+        "announcements",
         "approvals",
         "audit",
         "dictionaries",
@@ -1234,7 +1257,7 @@ def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
         "tasks",
         "users",
     ]
-    assert sum(len(group["permissions"]) for group in perm_opts_example) == 42
+    assert sum(len(group["permissions"]) for group in perm_opts_example) == 50
 
     create_example = openapi["paths"]["/api/v1/platform/plans"]["post"]["responses"]["201"]["content"][
         "application/json"
