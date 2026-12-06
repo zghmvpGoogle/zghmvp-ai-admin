@@ -856,6 +856,46 @@ async def find_tenant_independence_violation(
     return None
 
 
+async def count_recent_platform_audit_actions(
+    platform_session: AsyncSession,
+    *,
+    action: AuditAction,
+    actor_account_id: UUID,
+    since: datetime,
+) -> tuple[int, datetime | None]:
+    """统计指定平台账号在时间窗口内的某平台审计动作次数与最早发生时间（供安全测试连接限频使用）。"""
+    row = (
+        await platform_session.execute(
+            select(func.count(PlatformAuditLog.id), func.min(PlatformAuditLog.occurred_at)).where(
+                PlatformAuditLog.action == action.value,
+                PlatformAuditLog.actor_account_id == actor_account_id,
+                PlatformAuditLog.occurred_at > since,
+            )
+        )
+    ).one()
+    return int(row[0] or 0), row[1]
+
+
+async def count_recent_tenant_audit_actions(
+    tenant_session: AsyncSession,
+    *,
+    action: TenantAuditAction,
+    actor_account_id: UUID,
+    since: datetime,
+) -> tuple[int, datetime | None]:
+    """统计指定账号在当前租户时间窗口内的某租户审计动作次数与最早发生时间（供安全测试连接限频使用）。"""
+    row = (
+        await tenant_session.execute(
+            select(func.count(TenantAuditEvent.id), func.min(TenantAuditEvent.occurred_at)).where(
+                TenantAuditEvent.action == action.value,
+                TenantAuditEvent.actor_account_id == actor_account_id,
+                TenantAuditEvent.occurred_at > since,
+            )
+        )
+    ).one()
+    return int(row[0] or 0), row[1]
+
+
 __all__ = [
     "AUDIT_PLATFORM_RETENTION_TASK_NAME",
     "MAX_AUDIT_QUERY_SPAN_DAYS",
@@ -867,6 +907,8 @@ __all__ = [
     "TenantRetentionResult",
     "TenantRetentionSweepPayload",
     "compute_effective_audit_cutoff",
+    "count_recent_platform_audit_actions",
+    "count_recent_tenant_audit_actions",
     "export_platform_audit_logs",
     "export_tenant_audit_events",
     "fanout_tenant_retention",

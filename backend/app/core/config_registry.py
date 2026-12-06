@@ -57,6 +57,43 @@ ANNOUNCEMENT_MAX_MIN_READ_SECONDS_KEY: Final[str] = "announcement.max_min_read_s
 RETENTION_ANNOUNCEMENT_ACK_DAYS_KEY: Final[str] = "retention.announcement_ack_days"
 ANNOUNCEMENT_EXPORT_MAX_ROWS_KEY: Final[str] = "announcement.export_max_rows"
 ANNOUNCEMENT_REMIND_MIN_INTERVAL_MINUTES_KEY: Final[str] = "announcement.remind_min_interval_minutes"
+AI_CONFIRMATION_TTL_SECONDS_KEY: Final[str] = "ai.confirmation_ttl_seconds"
+AI_AGENT_REQUEST_LIMIT_KEY: Final[str] = "ai.agent.request_limit"
+AI_AGENT_TOOL_CALLS_LIMIT_KEY: Final[str] = "ai.agent.tool_calls_limit"
+AI_AGENT_TOOL_TIMEOUT_SECONDS_KEY: Final[str] = "ai.agent.tool_timeout_seconds"
+AI_AGENT_READ_TOOL_RETRIES_KEY: Final[str] = "ai.agent.read_tool_retries"
+AI_AGENT_RUN_TIMEOUT_SECONDS_KEY: Final[str] = "ai.agent.run_timeout_seconds"
+AI_AGENT_MODEL_TIMEOUT_CHAT_SECONDS_KEY: Final[str] = "ai.agent.model_timeout_chat_seconds"
+AI_AGENT_MODEL_TIMEOUT_FILTER_SECONDS_KEY: Final[str] = "ai.agent.model_timeout_filter_seconds"
+AI_AGENT_MODEL_TIMEOUT_LONG_SECONDS_KEY: Final[str] = "ai.agent.model_timeout_long_seconds"
+RETENTION_AI_MESSAGE_DAYS_KEY: Final[str] = "retention.ai_message_days"
+
+DEFAULT_AI_CONFIRMATION_TTL_SECONDS: Final[int] = 300
+MIN_AI_CONFIRMATION_TTL_SECONDS: Final[int] = 60
+MAX_AI_CONFIRMATION_TTL_SECONDS: Final[int] = 900
+DEFAULT_AI_AGENT_REQUEST_LIMIT: Final[int] = 8
+MIN_AI_AGENT_REQUEST_LIMIT: Final[int] = 2
+MAX_AI_AGENT_REQUEST_LIMIT: Final[int] = 15
+DEFAULT_AI_AGENT_TOOL_CALLS_LIMIT: Final[int] = 6
+MIN_AI_AGENT_TOOL_CALLS_LIMIT: Final[int] = 1
+MAX_AI_AGENT_TOOL_CALLS_LIMIT: Final[int] = 12
+DEFAULT_AI_AGENT_TOOL_TIMEOUT_SECONDS: Final[int] = 15
+MIN_AI_AGENT_TOOL_TIMEOUT_SECONDS: Final[int] = 3
+MAX_AI_AGENT_TOOL_TIMEOUT_SECONDS: Final[int] = 30
+DEFAULT_AI_AGENT_READ_TOOL_RETRIES: Final[int] = 2
+MIN_AI_AGENT_READ_TOOL_RETRIES: Final[int] = 0
+MAX_AI_AGENT_READ_TOOL_RETRIES: Final[int] = 3
+DEFAULT_AI_AGENT_RUN_TIMEOUT_SECONDS: Final[int] = 90
+MIN_AI_AGENT_RUN_TIMEOUT_SECONDS: Final[int] = 15
+MAX_AI_AGENT_RUN_TIMEOUT_SECONDS: Final[int] = 180
+DEFAULT_AI_MODEL_TIMEOUT_CHAT_SECONDS: Final[int] = 30
+DEFAULT_AI_MODEL_TIMEOUT_FILTER_SECONDS: Final[int] = 20
+DEFAULT_AI_MODEL_TIMEOUT_LONG_SECONDS: Final[int] = 45
+MIN_AI_MODEL_TIMEOUT_SECONDS: Final[int] = 10
+MAX_AI_MODEL_TIMEOUT_SECONDS: Final[int] = 60
+DEFAULT_RETENTION_AI_MESSAGE_DAYS: Final[int] = 90
+MIN_RETENTION_AI_MESSAGE_DAYS: Final[int] = 7
+MAX_RETENTION_AI_MESSAGE_DAYS: Final[int] = 365
 
 DEFAULT_ANNOUNCEMENT_MAX_MIN_READ_SECONDS: Final[int] = 60
 MIN_ANNOUNCEMENT_MAX_MIN_READ_SECONDS: Final[int] = 0
@@ -162,6 +199,7 @@ class ConfigCategory(StrEnum):
     RETENTION = "retention"
     USERS = "users"
     ANNOUNCEMENT = "announcement"
+    AI = "ai"
     DISPLAY = "display"
     MONITORING = "monitoring"
     SYSTEM = "system"
@@ -185,6 +223,7 @@ CONFIG_CATEGORIES: Final[tuple[ConfigCategoryMeta, ...]] = (
     ConfigCategoryMeta(key=ConfigCategory.RETENTION, title="数据留存", order=48),
     ConfigCategoryMeta(key=ConfigCategory.USERS, title="用户管理", order=50),
     ConfigCategoryMeta(key=ConfigCategory.ANNOUNCEMENT, title="公告", order=55),
+    ConfigCategoryMeta(key=ConfigCategory.AI, title="AI 助手", order=58),
     ConfigCategoryMeta(key=ConfigCategory.DISPLAY, title="页面显示", order=60),
     ConfigCategoryMeta(key=ConfigCategory.MONITORING, title="错误监控", order=70),
     ConfigCategoryMeta(key=ConfigCategory.SYSTEM, title="系统运行", order=80),
@@ -197,6 +236,7 @@ _SECURITY_STRICT_CATEGORIES: Final[frozenset[ConfigCategory]] = frozenset(
         ConfigCategory.EXPORT,
         ConfigCategory.UPLOAD,
         ConfigCategory.RETENTION,
+        ConfigCategory.AI,
     }
 )
 
@@ -324,11 +364,11 @@ class ConfigDeclaration:
 
 @dataclass(frozen=True, slots=True)
 class ConfigCrossRule:
-    """登记表级跨项约束（按生效值校验：left_key <= right_key）。"""
+    """登记表级跨项约束（按生效值校验：支持 left_key <= right_key 或 left_key < right_key）。"""
 
     left_key: str
     right_key: str
-    operator: Literal["<="] = "<="
+    operator: Literal["<=", "<"] = "<="
     message: str = ""
 
 
@@ -501,7 +541,11 @@ class ConfigRegistry:
             raise ConfigRegistryError(f"跨项约束 {rule.left_key} {rule.operator} {rule.right_key} 仅支持整数配置项")
         assert isinstance(left.default, int)
         assert isinstance(right.default, int)
-        if left.default > right.default:
+        if rule.operator == "<" and left.default >= right.default:
+            raise ConfigRegistryError(
+                f"跨项约束默认值自检失败：{rule.left_key}({left.default}) >= {rule.right_key}({right.default})"
+            )
+        if rule.operator == "<=" and left.default > right.default:
             raise ConfigRegistryError(
                 f"跨项约束默认值自检失败：{rule.left_key}({left.default}) > {rule.right_key}({right.default})"
             )
@@ -1154,6 +1198,146 @@ for _default_declaration in (
         minimum=MIN_ANNOUNCEMENT_REMIND_MIN_INTERVAL_MINUTES,
         maximum=MAX_ANNOUNCEMENT_REMIND_MIN_INTERVAL_MINUTES,
     ),
+    ConfigDeclaration(
+        name=AI_CONFIRMATION_TTL_SECONDS_KEY,
+        title="AI 确认凭证有效期",
+        description="AI 写操作确认卡片一次性凭证的有效时长（秒，租户仅可调短，ADR 0014 §8）",
+        category=ConfigCategory.AI,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_AI_CONFIRMATION_TTL_SECONDS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=MIN_AI_CONFIRMATION_TTL_SECONDS,
+        maximum=MAX_AI_CONFIRMATION_TTL_SECONDS,
+    ),
+    ConfigDeclaration(
+        name=AI_AGENT_REQUEST_LIMIT_KEY,
+        title="AI 每轮最大请求次数",
+        description="AI 智能体单轮对话允许的模型请求上限（次，租户仅可调小，ADR 0014 §10）",
+        category=ConfigCategory.AI,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_AI_AGENT_REQUEST_LIMIT,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.TIMES,
+        minimum=MIN_AI_AGENT_REQUEST_LIMIT,
+        maximum=MAX_AI_AGENT_REQUEST_LIMIT,
+    ),
+    ConfigDeclaration(
+        name=AI_AGENT_TOOL_CALLS_LIMIT_KEY,
+        title="AI 每轮最大工具次数",
+        description="AI 智能体单轮对话允许调用工具的次数上限（次，不得大于请求次数上限，租户仅可调小）",
+        category=ConfigCategory.AI,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_AI_AGENT_TOOL_CALLS_LIMIT,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.TIMES,
+        minimum=MIN_AI_AGENT_TOOL_CALLS_LIMIT,
+        maximum=MAX_AI_AGENT_TOOL_CALLS_LIMIT,
+    ),
+    ConfigDeclaration(
+        name=AI_AGENT_TOOL_TIMEOUT_SECONDS_KEY,
+        title="AI 工具调用超时",
+        description="单个 AI 工具调用的最长等待时间（秒，租户仅可调短）",
+        category=ConfigCategory.AI,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_AI_AGENT_TOOL_TIMEOUT_SECONDS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=MIN_AI_AGENT_TOOL_TIMEOUT_SECONDS,
+        maximum=MAX_AI_AGENT_TOOL_TIMEOUT_SECONDS,
+    ),
+    ConfigDeclaration(
+        name=AI_AGENT_READ_TOOL_RETRIES_KEY,
+        title="AI 只读工具重试次数",
+        description="只读 AI 工具出错后允许模型自动重试的次数上限（写入类工具固定 0 次，租户仅可调小）",
+        category=ConfigCategory.AI,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_AI_AGENT_READ_TOOL_RETRIES,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.TIMES,
+        minimum=MIN_AI_AGENT_READ_TOOL_RETRIES,
+        maximum=MAX_AI_AGENT_READ_TOOL_RETRIES,
+    ),
+    ConfigDeclaration(
+        name=AI_AGENT_RUN_TIMEOUT_SECONDS_KEY,
+        title="AI 单轮运行总时长",
+        description="AI 智能体单轮运行总超时上限（秒，等待确认卡时间不计入，租户仅可调短）",
+        category=ConfigCategory.AI,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_AI_AGENT_RUN_TIMEOUT_SECONDS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=MIN_AI_AGENT_RUN_TIMEOUT_SECONDS,
+        maximum=MAX_AI_AGENT_RUN_TIMEOUT_SECONDS,
+    ),
+    ConfigDeclaration(
+        name=AI_AGENT_MODEL_TIMEOUT_CHAT_SECONDS_KEY,
+        title="AI 对话模型超时",
+        description="侧栏对话场景单次外部模型请求读超时上限（秒，须小于单轮总时长，租户仅可调短）",
+        category=ConfigCategory.AI,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_AI_MODEL_TIMEOUT_CHAT_SECONDS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=MIN_AI_MODEL_TIMEOUT_SECONDS,
+        maximum=MAX_AI_MODEL_TIMEOUT_SECONDS,
+    ),
+    ConfigDeclaration(
+        name=AI_AGENT_MODEL_TIMEOUT_FILTER_SECONDS_KEY,
+        title="AI 筛选填表模型超时",
+        description="列表筛选与表单填写场景单次模型请求读超时上限（秒，须小于单轮总时长，租户仅可调短）",
+        category=ConfigCategory.AI,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_AI_MODEL_TIMEOUT_FILTER_SECONDS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=MIN_AI_MODEL_TIMEOUT_SECONDS,
+        maximum=MAX_AI_MODEL_TIMEOUT_SECONDS,
+    ),
+    ConfigDeclaration(
+        name=AI_AGENT_MODEL_TIMEOUT_LONG_SECONDS_KEY,
+        title="AI 摘要草稿模型超时",
+        description="受限摘要与公告草稿场景单次模型请求读超时上限（秒，须小于单轮总时长，租户仅可调短）",
+        category=ConfigCategory.AI,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_AI_MODEL_TIMEOUT_LONG_SECONDS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=MIN_AI_MODEL_TIMEOUT_SECONDS,
+        maximum=MAX_AI_MODEL_TIMEOUT_SECONDS,
+    ),
+    ConfigDeclaration(
+        name=RETENTION_AI_MESSAGE_DAYS_KEY,
+        title="AI 会话正文留存天数",
+        description="AI 助手非活跃会话正文自动物理清除天数（租户仅可调短，审计元数据仍按数据访问留存期保留）",
+        category=ConfigCategory.AI,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_RETENTION_AI_MESSAGE_DAYS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.DAYS,
+        minimum=MIN_RETENTION_AI_MESSAGE_DAYS,
+        maximum=MAX_RETENTION_AI_MESSAGE_DAYS,
+    ),
 ):
     CONFIG_REGISTRY.register(_default_declaration)
 
@@ -1187,6 +1371,30 @@ for _cross_rule in (
         left_key=UPLOAD_MAX_INLINE_IMAGE_MB_KEY,
         right_key=UPLOAD_MAX_FILE_MB_KEY,
         message="富文本内嵌图片大小上限不能大于单文件上传大小上限",
+    ),
+    ConfigCrossRule(
+        left_key=AI_AGENT_TOOL_CALLS_LIMIT_KEY,
+        right_key=AI_AGENT_REQUEST_LIMIT_KEY,
+        operator="<=",
+        message="AI 每轮最大工具次数不能大于每轮最大请求次数",
+    ),
+    ConfigCrossRule(
+        left_key=AI_AGENT_MODEL_TIMEOUT_CHAT_SECONDS_KEY,
+        right_key=AI_AGENT_RUN_TIMEOUT_SECONDS_KEY,
+        operator="<",
+        message="AI 对话模型超时必须小于单轮运行总时长",
+    ),
+    ConfigCrossRule(
+        left_key=AI_AGENT_MODEL_TIMEOUT_FILTER_SECONDS_KEY,
+        right_key=AI_AGENT_RUN_TIMEOUT_SECONDS_KEY,
+        operator="<",
+        message="AI 筛选填表模型超时必须小于单轮运行总时长",
+    ),
+    ConfigCrossRule(
+        left_key=AI_AGENT_MODEL_TIMEOUT_LONG_SECONDS_KEY,
+        right_key=AI_AGENT_RUN_TIMEOUT_SECONDS_KEY,
+        operator="<",
+        message="AI 摘要草稿模型超时必须小于单轮运行总时长",
     ),
 ):
     CONFIG_REGISTRY.register_cross_rule(_cross_rule)

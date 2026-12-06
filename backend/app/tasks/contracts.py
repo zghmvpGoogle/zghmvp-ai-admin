@@ -2,6 +2,10 @@
 
 from typing import Final
 
+from app.modules.ai.schemas import (
+    AI_RELEASE_STALE_RESERVATIONS_TASK_NAME,
+    AiReleaseStaleReservationsPayload,
+)
 from app.modules.announcements.schemas import (
     ANNOUNCEMENT_PUBLISH_TASK_NAME,
     PLATFORM_ANNOUNCEMENT_PUBLISH_TASK_NAME,
@@ -68,7 +72,16 @@ PLATFORM_ANNOUNCEMENT_PUBLISH_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGIS
     queue=DEFAULT_QUEUE,
 )
 
+# AI 孤立额度预留释放与限流事件清理周期任务契约（S6-P1 / #122）
+AI_RELEASE_STALE_RESERVATIONS_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
+    name=AI_RELEASE_STALE_RESERVATIONS_TASK_NAME,
+    payload_models={1: AiReleaseStaleReservationsPayload},
+    queue=DEFAULT_QUEUE,
+)
+
 __all__ = [
+    "AI_RELEASE_STALE_RESERVATIONS_CONTRACT",
+    "AI_RELEASE_STALE_RESERVATIONS_TASK_NAME",
     "ANNOUNCEMENT_PUBLISH_CONTRACT",
     "ANNOUNCEMENT_PUBLISH_TASK_NAME",
     "AUDIT_PLATFORM_RETENTION_CONTRACT",
@@ -83,6 +96,7 @@ __all__ = [
     "RETENTION_TENANT_SWEEP_TASK_NAME",
     "TENANT_PROVISION_CONTRACT",
     "TENANT_PROVISION_TASK_NAME",
+    "AiReleaseStaleReservationsPayload",
     "AnnouncementPublishPayload",
     "ExportGeneratePayload",
     "PeriodicRetentionPayload",

@@ -292,18 +292,20 @@ def _check_cross_rules(
             or not isinstance(right_val, int)
         ):
             continue
-        if left_val > right_val:
+        violated = (left_val >= right_val) if rule.operator == "<" else (left_val > right_val)
+        if violated:
             target_idx = changed_indices.get(rule.left_key)
             if target_idx is None:
                 target_idx = changed_indices.get(rule.right_key)
             loc: list[JsonValue] = (
                 ["body", "changes", target_idx, "value"] if target_idx is not None else ["body", "changes"]
             )
+            default_op_msg = "必须小于" if rule.operator == "<" else "不能大于"
             errors.append(
                 {
                     "loc": loc,
                     "code": "config_cross_rule",
-                    "message": rule.message or f"配置项 {rule.left_key} 不能大于 {rule.right_key}",
+                    "message": rule.message or f"配置项 {rule.left_key} {default_op_msg} {rule.right_key}",
                 }
             )
     return errors

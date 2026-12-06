@@ -1449,6 +1449,11 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
                     "path": "/platform/settings",
                 },
                 {
+                    "key": "platform.ai_providers",
+                    "title": "AI 供应商",
+                    "path": "/platform/ai-providers",
+                },
+                {
                     "key": "platform.announcements",
                     "title": "平台公告",
                     "path": "/platform/announcements",
@@ -1463,6 +1468,8 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
                 [
                     "platform:account:ban",
                     "platform:account:read",
+                    "platform:ai:edit",
+                    "platform:ai:read",
                     "platform:announcement:edit",
                     "platform:announcement:export",
                     "platform:announcement:publish",
@@ -2820,7 +2827,7 @@ def test_refresh_session_rotates_token_preserves_last_login_and_tracks_platform_
         assert me_platform.status_code == 200
         assert me_platform.json()["session_type"] == "platform"
         assert me_platform.json()["session_version"] == 3
-        assert len(me_platform.json()["permissions"]) == 31
+        assert len(me_platform.json()["permissions"]) == 33
 
         db_sess_2, db_acc_2 = _run_db(platform_db_url, _inspect_db)
         assert db_sess_2 is not None

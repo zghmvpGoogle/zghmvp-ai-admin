@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 import app.modules.tenants.service as tenants_service
 from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
 from app.auth.permissions import (
+    AI_ASSISTANT_USE,
     USER_EMPLOYEE_EDIT,
     USER_EMPLOYEE_EXPORT,
     USER_EMPLOYEE_READ,
@@ -468,18 +469,21 @@ async def build_golden_sample(
                     RolePermission(role_id=role_dept_mgr.id, permission_code=USER_EMPLOYEE_READ),
                     RolePermission(role_id=role_dept_mgr.id, permission_code=USER_EMPLOYEE_EDIT),
                     RolePermission(role_id=role_dept_mgr.id, permission_code=USER_EMPLOYEE_EXPORT),
+                    RolePermission(role_id=role_dept_mgr.id, permission_code=AI_ASSISTANT_USE),
                     RoleFieldPolicy(
                         role_id=role_dept_mgr.id,
                         field_key=FIELD_EMPLOYEE_PHONE,
                         level=FieldPolicyLevel.PLAIN.value,
                     ),
                     RolePermission(role_id=role_staff.id, permission_code=USER_EMPLOYEE_READ),
+                    RolePermission(role_id=role_staff.id, permission_code=AI_ASSISTANT_USE),
                     RoleFieldPolicy(
                         role_id=role_staff.id,
                         field_key=FIELD_EMPLOYEE_PHONE,
                         level=FieldPolicyLevel.MASK.value,
                     ),
                     RolePermission(role_id=role_hidden_a.id, permission_code=USER_EMPLOYEE_READ),
+                    RolePermission(role_id=role_hidden_a.id, permission_code=AI_ASSISTANT_USE),
                     RoleFieldPolicy(
                         role_id=role_hidden_a.id,
                         field_key=FIELD_EMPLOYEE_PHONE,
@@ -686,6 +690,7 @@ async def build_golden_sample(
             t_sess_b.add_all(
                 [
                     RolePermission(role_id=role_hidden_b.id, permission_code=USER_EMPLOYEE_READ),
+                    RolePermission(role_id=role_hidden_b.id, permission_code=AI_ASSISTANT_USE),
                     RoleFieldPolicy(
                         role_id=role_hidden_b.id,
                         field_key=FIELD_EMPLOYEE_PHONE,

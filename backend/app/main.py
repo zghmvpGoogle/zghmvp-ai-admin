@@ -8,6 +8,8 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, FastAPI
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.ai.protocol import merge_ai_data_part_into_openapi
+from app.ai.providers import verify_ai_startup_safety
 from app.auth.authorization import TenantContext
 from app.auth.guard import SupportRequestAuditMeta, enforce_route_policy
 from app.auth.policy_runtime import PolicyRuntime
@@ -27,6 +29,7 @@ from app.core.request_id import RequestIdMiddleware
 from app.core.secret_box import SecretBox
 from app.core.settings import AUTO_ENV_FILE, Settings, load_settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
+from app.modules.ai.router import router as ai_router
 from app.modules.announcements.router import router as announcements_router
 from app.modules.approvals.router import router as approvals_router
 from app.modules.audit.router import router as audit_router
@@ -71,6 +74,7 @@ api_router.include_router(tasks_router)
 api_router.include_router(notifications_router)
 api_router.include_router(announcements_router)
 api_router.include_router(audit_router)
+api_router.include_router(ai_router)
 
 
 class _TenantProxyAuditMiddleware:
@@ -202,8 +206,11 @@ def create_app(
         engine = create_platform_engine(resolved.platform_database_url.get_secret_value())
         secret_box = SecretBox(resolved.config_encryption_key.get_secret_value())
         config_store = ConfigStore(platform_engine=engine, secret_box=secret_box, engine_pool=None)
+        platform_session_factory = create_platform_session_factory(engine)
         try:
             await verify_platform_schema_head(engine)
+            async with platform_session_factory() as p_sess:
+                await verify_ai_startup_safety(p_sess, app_env=resolved.app_env)
             await config_store.load_platform_snapshot()
         except Exception:
             await engine.dispose()
@@ -226,8 +233,9 @@ def create_app(
             await sse_hub.start()
 
         application.state.settings = resolved
+        application.state.secret_box = secret_box
         application.state.platform_engine = engine
-        application.state.platform_session_factory = create_platform_session_factory(engine)
+        application.state.platform_session_factory = platform_session_factory
         application.state.platform_listener = policy_runtime.listener
         application.state.config_store = config_store
         application.state.policy_runtime = policy_runtime
@@ -266,6 +274,7 @@ def create_app(
         if application.openapi_schema is None:
             schema = original_openapi()
             merge_sse_event_into_openapi(schema)
+            merge_ai_data_part_into_openapi(schema)
             application.openapi_schema = schema
         return application.openapi_schema
 

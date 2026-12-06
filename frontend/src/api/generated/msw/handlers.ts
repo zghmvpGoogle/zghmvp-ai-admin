@@ -637,6 +637,12 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "createAiConversation": {
+    "201": {
+      "conversation_id": "00000000-0000-4000-8000-000000000603",
+      "created_at": "2026-12-06T08:00:00Z"
+    }
+  },
   "createAnnouncementDraft": {
     "200": {
       "id": "00000000-0000-4000-8000-000000000801",
@@ -1270,6 +1276,35 @@ export const responseExamples = {
       }
     }
   },
+  "createPlatformAiModel": {
+    "201": {
+      "model_id": "00000000-0000-4000-8000-000000000601",
+      "provider_code": "deepseek",
+      "model_name": "deepseek-chat",
+      "display_name": "DeepSeek Chat",
+      "input_price_per_million": "2.0000",
+      "output_price_per_million": "8.0000",
+      "enabled": true,
+      "version": 1,
+      "updated_at": "2026-12-06T08:00:00Z"
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
+          }
+        ]
+      }
+    }
+  },
   "createPlatformAnnouncementDraft": {
     "200": {
       "id": "00000000-0000-4000-8000-000000000801",
@@ -1865,6 +1900,18 @@ export const responseExamples = {
       ]
     }
   },
+  "deleteAiConversation": {
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "资源不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "AI_CONVERSATION_BUSY",
+      "message": "该会话已有回复正在进行中",
+      "detail": null
+    }
+  },
   "deleteAnnouncementDraft": {
     "200": {
       "deleted_id": "00000000-0000-4000-8000-000000000801"
@@ -2179,6 +2226,29 @@ export const responseExamples = {
       "code": "NOT_FOUND",
       "message": "目标资源不存在",
       "detail": null
+    }
+  },
+  "deleteTenantAiKey": {
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "资源不存在",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
+          }
+        ]
+      }
     }
   },
   "deleteUserGroup": {},
@@ -2767,6 +2837,22 @@ export const responseExamples = {
     "409": {
       "code": "LAST_PLATFORM_ADMIN",
       "message": "至少需保留一名可用平台管理员，无法执行该操作",
+      "detail": null
+    }
+  },
+  "getAiConversation": {
+    "200": {
+      "conversation_id": "00000000-0000-4000-8000-000000000603",
+      "title": "查询华东大区在职员工",
+      "created_at": "2026-12-06T08:00:00Z",
+      "last_message_at": "2026-12-06T08:00:00Z",
+      "has_pending_confirmation": false,
+      "messages": [],
+      "pending_confirmations": []
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "资源不存在",
       "detail": null
     }
   },
@@ -3451,6 +3537,77 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "getPlatformAiUsage": {
+    "200": {
+      "month": "2026-12",
+      "total_used_tokens": 1800,
+      "total_reserved_tokens": 0,
+      "total_cost_cny": "0.007200",
+      "total_calls": 3,
+      "total_fallbacks": 0,
+      "tenants": [
+        {
+          "tenant_id": "00000000-0000-4000-8000-000000000602",
+          "tenant_code": "alpha",
+          "tenant_name": "开发租户 Alpha",
+          "quota_tokens": 5000000,
+          "used_tokens": 1800,
+          "reserved_tokens": 0,
+          "used_cost_cny": "0.007200",
+          "call_count": 3,
+          "fallback_count": 0,
+          "tenant_key_tokens": 0
+        }
+      ],
+      "by_provider": [
+        {
+          "provider_code": "deepseek",
+          "total_tokens": 1800,
+          "cost_cny": "0.007200",
+          "call_count": 3,
+          "fallback_count": 0,
+          "failed_count": 0
+        }
+      ],
+      "by_model": [
+        {
+          "provider_code": "deepseek",
+          "model_name": "deepseek-chat",
+          "total_tokens": 1800,
+          "cost_cny": "0.007200",
+          "call_count": 3,
+          "fallback_count": 0,
+          "failed_count": 0
+        }
+      ],
+      "by_scene": [
+        {
+          "scene": "assistant_chat",
+          "total_tokens": 1800,
+          "cost_cny": "0.007200",
+          "call_count": 3,
+          "fallback_count": 0,
+          "failed_count": 0
+        }
+      ]
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
+          }
+        ]
+      }
+    }
+  },
   "getPlatformAnnouncement": {
     "200": {
       "id": "00000000-0000-4000-8000-000000000801",
@@ -3789,6 +3946,135 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "getTenantAiSettings": {
+    "200": {
+      "available_models": [
+        {
+          "model_id": "00000000-0000-4000-8000-000000000601",
+          "provider_code": "deepseek",
+          "provider_name": "DeepSeek（官方）",
+          "model_name": "deepseek-chat",
+          "display_name": "DeepSeek Chat",
+          "input_price_per_million": "2.0000",
+          "output_price_per_million": "8.0000",
+          "allows_tenant_key": true
+        }
+      ],
+      "keys": [
+        {
+          "provider_code": "deepseek",
+          "provider_name": "DeepSeek（官方）",
+          "configured": true,
+          "last4": "5678",
+          "version": 1,
+          "updated_at": "2026-12-06T08:00:00Z"
+        }
+      ],
+      "scene_routes": [
+        {
+          "scene": "assistant_chat",
+          "source": "platform",
+          "configured": true,
+          "key_source": "platform",
+          "primary_model_id": "00000000-0000-4000-8000-000000000601",
+          "primary_model_name": "DeepSeek Chat",
+          "primary_provider_code": "deepseek",
+          "backup_model_id": null,
+          "backup_model_name": null,
+          "backup_provider_code": null,
+          "prompt_version": "v1",
+          "version": 0,
+          "updated_at": null
+        }
+      ],
+      "prompt_versions": [
+        {
+          "scene": "assistant_chat",
+          "version": "v1",
+          "title": "全局 AI 助手（v1）",
+          "released_at": "2026-12-06",
+          "instructions": "你是企业数据分析后台的 AI 助手。",
+          "is_default": true
+        }
+      ]
+    }
+  },
+  "getTenantAiUsage": {
+    "200": {
+      "month": "2026-12",
+      "quota_tokens": 5000000,
+      "used_tokens": 1800,
+      "reserved_tokens": 0,
+      "remaining_tokens": 4998200,
+      "used_cost_cny": "0.007200",
+      "platform_key": {
+        "input_tokens": 1200,
+        "output_tokens": 600,
+        "total_tokens": 1800,
+        "cost_cny": "0.007200",
+        "call_count": 3,
+        "fallback_count": 0,
+        "failed_count": 0
+      },
+      "tenant_key": {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0,
+        "cost_cny": "0",
+        "call_count": 0,
+        "fallback_count": 0,
+        "failed_count": 0
+      },
+      "by_scene": [
+        {
+          "scene": "assistant_chat",
+          "total_tokens": 1800,
+          "cost_cny": "0.007200",
+          "call_count": 3,
+          "fallback_count": 0,
+          "failed_count": 0
+        }
+      ],
+      "by_model": [
+        {
+          "provider_code": "deepseek",
+          "model_name": "deepseek-chat",
+          "total_tokens": 1800,
+          "cost_cny": "0.007200",
+          "call_count": 3,
+          "fallback_count": 0,
+          "failed_count": 0
+        }
+      ],
+      "by_day": [
+        {
+          "day": "2026-12-06",
+          "key_source": "platform",
+          "total_tokens": 1800,
+          "cost_cny": "0.007200",
+          "call_count": 3,
+          "fallback_count": 0,
+          "failed_count": 0
+        }
+      ]
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
+          }
+        ]
+      }
+    }
+  },
   "getTenantApproval": {
     "200": {
       "approval_id": "00000000-0000-4000-8000-000000000801",
@@ -4026,6 +4312,22 @@ export const responseExamples = {
       "code": "NOT_FOUND",
       "message": "用户组不存在",
       "detail": null
+    }
+  },
+  "listAiConversations": {
+    "200": {
+      "items": [
+        {
+          "conversation_id": "00000000-0000-4000-8000-000000000603",
+          "title": "查询华东大区在职员工",
+          "created_at": "2026-12-06T08:00:00Z",
+          "last_message_at": "2026-12-06T08:00:00Z",
+          "has_pending_confirmation": false
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
     }
   },
   "listAnnouncements": {
@@ -4895,6 +5197,28 @@ export const responseExamples = {
   "listPlanPermissionOptions": {
     "200": [
       {
+        "module": "ai",
+        "module_title": "AI 助手",
+        "permissions": [
+          {
+            "code": "ai:assistant:use",
+            "title": "使用 AI 助手与页面 AI"
+          },
+          {
+            "code": "ai:setting:edit",
+            "title": "管理租户 AI 密钥与路由"
+          },
+          {
+            "code": "ai:setting:read",
+            "title": "查看租户 AI 配置"
+          },
+          {
+            "code": "ai:usage:read",
+            "title": "查看租户 AI 用量与额度"
+          }
+        ]
+      },
+      {
         "module": "announcements",
         "module_title": "公告管理",
         "permissions": [
@@ -5290,6 +5614,72 @@ export const responseExamples = {
       "code": "TENANT_SELECTION_REQUIRED",
       "message": "请先进入平台管理工作区",
       "detail": null
+    }
+  },
+  "listPlatformAiPromptVersions": {
+    "200": {
+      "items": [
+        {
+          "scene": "assistant_chat",
+          "version": "v1",
+          "title": "全局 AI 助手（v1）",
+          "released_at": "2026-12-06",
+          "instructions": "你是企业数据分析后台的 AI 助手。",
+          "is_default": true
+        }
+      ]
+    }
+  },
+  "listPlatformAiProviders": {
+    "200": {
+      "items": [
+        {
+          "provider_code": "deepseek",
+          "name": "DeepSeek（官方）",
+          "fixed_base_url": "https://api.deepseek.com",
+          "dev_only": false,
+          "enabled": true,
+          "key": {
+            "configured": true,
+            "last4": "1234"
+          },
+          "dev_base_url": null,
+          "version": 1,
+          "updated_at": "2026-12-06T08:00:00Z",
+          "models": [
+            {
+              "model_id": "00000000-0000-4000-8000-000000000601",
+              "provider_code": "deepseek",
+              "model_name": "deepseek-chat",
+              "display_name": "DeepSeek Chat",
+              "input_price_per_million": "2.0000",
+              "output_price_per_million": "8.0000",
+              "enabled": true,
+              "version": 1,
+              "updated_at": "2026-12-06T08:00:00Z"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "listPlatformAiSceneRoutes": {
+    "200": {
+      "items": [
+        {
+          "scene": "assistant_chat",
+          "configured": true,
+          "primary_model_id": "00000000-0000-4000-8000-000000000601",
+          "primary_model_name": "DeepSeek Chat",
+          "primary_provider_code": "deepseek",
+          "backup_model_id": null,
+          "backup_model_name": null,
+          "backup_provider_code": null,
+          "prompt_version": "v1",
+          "version": 1,
+          "updated_at": "2026-12-06T08:00:00Z"
+        }
+      ]
     }
   },
   "listPlatformAnnouncements": {
@@ -6708,6 +7098,7 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "resetTenantAiSceneRoute": {},
   "retryEmployeeExport": {
     "202": {
       "export_id": "00000000-0000-4000-8000-000000000601",
@@ -7196,6 +7587,357 @@ export const responseExamples = {
       "code": "NOT_FOUND",
       "message": "目标资源不存在",
       "detail": null
+    }
+  },
+  "runAiFormFill": {
+    "200": {
+      "values": {
+        "title": "关于周五系统维护的通知",
+        "level": "important",
+        "pinned": false
+      },
+      "unresolved": []
+    },
+    "403": {
+      "code": "PLAN_LIMIT_EXCEEDED",
+      "message": "本月平台 AI 额度已用尽",
+      "detail": {
+        "quota": "ai_monthly_tokens",
+        "limit": 5000000,
+        "used": 5000000
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
+          }
+        ]
+      }
+    },
+    "429": {
+      "code": "RATE_LIMITED",
+      "message": "请求过于频繁，请稍后重试",
+      "detail": {
+        "retry_after_seconds": 30
+      }
+    },
+    "503": {
+      "code": "AI_UNAVAILABLE",
+      "message": "AI 服务暂时不可用，请稍后重试",
+      "detail": {
+        "reason": "route_not_configured"
+      }
+    }
+  },
+  "runAiListFilter": {
+    "200": {
+      "filter": {
+        "member_status": "active"
+      },
+      "explanation": "已筛选正常在职员工",
+      "unresolved": []
+    },
+    "403": {
+      "code": "PLAN_LIMIT_EXCEEDED",
+      "message": "本月平台 AI 额度已用尽",
+      "detail": {
+        "quota": "ai_monthly_tokens",
+        "limit": 5000000,
+        "used": 5000000
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
+          }
+        ]
+      }
+    },
+    "429": {
+      "code": "RATE_LIMITED",
+      "message": "请求过于频繁，请稍后重试",
+      "detail": {
+        "retry_after_seconds": 30
+      }
+    },
+    "503": {
+      "code": "AI_UNAVAILABLE",
+      "message": "AI 服务暂时不可用，请稍后重试",
+      "detail": {
+        "reason": "route_not_configured"
+      }
+    }
+  },
+  "runAiRecordSummary": {
+    "200": {
+      "summary_markdown": "### 概览\n当前筛选范围内共 3 名正常在职员工。",
+      "record_count": 3
+    },
+    "403": {
+      "code": "PLAN_LIMIT_EXCEEDED",
+      "message": "本月平台 AI 额度已用尽",
+      "detail": {
+        "quota": "ai_monthly_tokens",
+        "limit": 5000000,
+        "used": 5000000
+      }
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "资源不存在",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
+          }
+        ]
+      }
+    },
+    "429": {
+      "code": "RATE_LIMITED",
+      "message": "请求过于频繁，请稍后重试",
+      "detail": {
+        "retry_after_seconds": 30
+      }
+    },
+    "503": {
+      "code": "AI_UNAVAILABLE",
+      "message": "AI 服务暂时不可用，请稍后重试",
+      "detail": {
+        "reason": "route_not_configured"
+      }
+    }
+  },
+  "runAiWritingAssist": {
+    "200": {
+      "content": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "各位同事好。"
+              }
+            ]
+          }
+        ]
+      },
+      "content_markdown": "各位同事好。",
+      "title_suggestion": "关于系统维护的公告",
+      "summary_suggestion": "本周五晚间进行例行维护。"
+    },
+    "403": {
+      "code": "PLAN_LIMIT_EXCEEDED",
+      "message": "本月平台 AI 额度已用尽",
+      "detail": {
+        "quota": "ai_monthly_tokens",
+        "limit": 5000000,
+        "used": 5000000
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
+          }
+        ]
+      }
+    },
+    "429": {
+      "code": "RATE_LIMITED",
+      "message": "请求过于频繁，请稍后重试",
+      "detail": {
+        "retry_after_seconds": 30
+      }
+    },
+    "503": {
+      "code": "AI_UNAVAILABLE",
+      "message": "AI 服务暂时不可用，请稍后重试",
+      "detail": {
+        "reason": "route_not_configured"
+      }
+    }
+  },
+  "saveAiConfirmationDecision": {
+    "200": {
+      "confirmation_id": "00000000-0000-4000-8000-000000000604",
+      "decision": "approved",
+      "void_reason": null,
+      "batch_complete": true
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "资源不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "AI_CONFIRMATION_INVALID",
+      "message": "确认凭证已失效",
+      "detail": {
+        "reason": "batch_incomplete"
+      }
+    }
+  },
+  "streamAiChat": {
+    "200": "data: {\"type\":\"start\",\"messageId\":\"00000000-0000-4000-8000-000000000601\"}\n\ndata: {\"type\":\"data-ai-context\",\"data\":{\"route_name\":\"tenant.users\",\"route_label\":\"用户管理\",\"selected_count\":0,\"redacted\":true}}\n\ndata: {\"type\":\"text-start\",\"id\":\"text-1\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"text-1\",\"delta\":\"已为您查询到 2 名在职员工。\"}\n\ndata: {\"type\":\"text-end\",\"id\":\"text-1\"}\n\ndata: {\"type\":\"finish\",\"finishReason\":\"stop\"}\n\ndata: [DONE]\n\n",
+    "403": {
+      "code": "PLAN_LIMIT_EXCEEDED",
+      "message": "本月平台 AI 额度已用尽",
+      "detail": {
+        "quota": "ai_monthly_tokens",
+        "limit": 5000000,
+        "used": 5000000
+      }
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "资源不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "AI_CONFIRMATION_INVALID",
+      "message": "确认凭证已失效",
+      "detail": {
+        "reason": "batch_incomplete"
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
+          }
+        ]
+      }
+    },
+    "429": {
+      "code": "RATE_LIMITED",
+      "message": "请求过于频繁，请稍后重试",
+      "detail": {
+        "retry_after_seconds": 30
+      }
+    },
+    "503": {
+      "code": "AI_UNAVAILABLE",
+      "message": "AI 服务暂时不可用，请稍后重试",
+      "detail": {
+        "reason": "route_not_configured"
+      }
+    }
+  },
+  "testPlatformAiProvider": {
+    "200": {
+      "ok": true,
+      "result_kind": "ok",
+      "latency_ms": 128
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "资源不存在",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
+          }
+        ]
+      }
+    },
+    "429": {
+      "code": "RATE_LIMITED",
+      "message": "请求过于频繁，请稍后重试",
+      "detail": {
+        "retry_after_seconds": 30
+      }
+    }
+  },
+  "testTenantAiKey": {
+    "200": {
+      "ok": true,
+      "result_kind": "ok",
+      "latency_ms": 128
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "资源不存在",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
+          }
+        ]
+      }
+    },
+    "429": {
+      "code": "RATE_LIMITED",
+      "message": "请求过于频繁，请稍后重试",
+      "detail": {
+        "retry_after_seconds": 30
+      }
     }
   },
   "transferEmployee": {
@@ -8008,6 +8750,137 @@ export const responseExamples = {
       }
     }
   },
+  "updatePlatformAiModel": {
+    "200": {
+      "model_id": "00000000-0000-4000-8000-000000000601",
+      "provider_code": "deepseek",
+      "model_name": "deepseek-chat",
+      "display_name": "DeepSeek Chat",
+      "input_price_per_million": "2.0000",
+      "output_price_per_million": "8.0000",
+      "enabled": true,
+      "version": 1,
+      "updated_at": "2026-12-06T08:00:00Z"
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "资源不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "数据已被他人更新，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
+          }
+        ]
+      }
+    }
+  },
+  "updatePlatformAiProvider": {
+    "200": {
+      "provider_code": "deepseek",
+      "name": "DeepSeek（官方）",
+      "fixed_base_url": "https://api.deepseek.com",
+      "dev_only": false,
+      "enabled": true,
+      "key": {
+        "configured": true,
+        "last4": "1234"
+      },
+      "dev_base_url": null,
+      "version": 1,
+      "updated_at": "2026-12-06T08:00:00Z",
+      "models": [
+        {
+          "model_id": "00000000-0000-4000-8000-000000000601",
+          "provider_code": "deepseek",
+          "model_name": "deepseek-chat",
+          "display_name": "DeepSeek Chat",
+          "input_price_per_million": "2.0000",
+          "output_price_per_million": "8.0000",
+          "enabled": true,
+          "version": 1,
+          "updated_at": "2026-12-06T08:00:00Z"
+        }
+      ]
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "数据已被他人更新，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
+          }
+        ]
+      }
+    }
+  },
+  "updatePlatformAiSceneRoute": {
+    "200": {
+      "scene": "assistant_chat",
+      "configured": true,
+      "primary_model_id": "00000000-0000-4000-8000-000000000601",
+      "primary_model_name": "DeepSeek Chat",
+      "primary_provider_code": "deepseek",
+      "backup_model_id": null,
+      "backup_model_name": null,
+      "backup_provider_code": null,
+      "prompt_version": "v1",
+      "version": 1,
+      "updated_at": "2026-12-06T08:00:00Z"
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "数据已被他人更新，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
+          }
+        ]
+      }
+    }
+  },
   "updatePlatformAnnouncementDraft": {
     "200": {
       "id": "00000000-0000-4000-8000-000000000801",
@@ -8295,6 +9168,79 @@ export const responseExamples = {
             ],
             "code": "invalid_permission_code",
             "message": "参数不合法"
+          }
+        ]
+      }
+    }
+  },
+  "updateTenantAiKey": {
+    "200": {
+      "provider_code": "deepseek",
+      "provider_name": "DeepSeek（官方）",
+      "configured": true,
+      "last4": "5678",
+      "version": 1,
+      "updated_at": "2026-12-06T08:00:00Z"
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "数据已被他人更新，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
+          }
+        ]
+      }
+    }
+  },
+  "updateTenantAiSceneRoute": {
+    "200": {
+      "scene": "assistant_chat",
+      "source": "platform",
+      "configured": true,
+      "key_source": "platform",
+      "primary_model_id": "00000000-0000-4000-8000-000000000601",
+      "primary_model_name": "DeepSeek Chat",
+      "primary_provider_code": "deepseek",
+      "backup_model_id": null,
+      "backup_model_name": null,
+      "backup_provider_code": null,
+      "prompt_version": "v1",
+      "version": 0,
+      "updated_at": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "数据已被他人更新，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
           }
         ]
       }
@@ -8775,6 +9721,9 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["403"], { status: 403 })),
     "422": http.post("*/api/v1/platform/plans", () => HttpResponse.json(responseExamples["createPlan"]["422"], { status: 422 })),
   },
+  "createPlatformAiModel": {
+    "422": http.post("*/api/v1/platform/ai/providers/:provider_code/models", () => HttpResponse.json(responseExamples["createPlatformAiModel"]["422"], { status: 422 })),
+  },
   "createPlatformAnnouncementDraft": {
     "401": http.post("*/api/v1/platform/announcements", () => HttpResponse.json(responseExamples["createPlatformAnnouncementDraft"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/platform/announcements", () => HttpResponse.json(responseExamples["createPlatformAnnouncementDraft"]["403"], { status: 403 })),
@@ -8817,6 +9766,10 @@ export const errorHandlers = {
     "404": http.post("*/api/v1/tenant/approvals", () => HttpResponse.json(responseExamples["createTenantApproval"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/tenant/approvals", () => HttpResponse.json(responseExamples["createTenantApproval"]["409"], { status: 409 })),
     "422": http.post("*/api/v1/tenant/approvals", () => HttpResponse.json(responseExamples["createTenantApproval"]["422"], { status: 422 })),
+  },
+  "deleteAiConversation": {
+    "404": http.delete("*/api/v1/tenant/ai/conversations/:conversation_id", () => HttpResponse.json(responseExamples["deleteAiConversation"]["404"], { status: 404 })),
+    "409": http.delete("*/api/v1/tenant/ai/conversations/:conversation_id", () => HttpResponse.json(responseExamples["deleteAiConversation"]["409"], { status: 409 })),
   },
   "deleteAnnouncementDraft": {
     "401": http.delete("*/api/v1/tenant/announcements/:announcement_id", () => HttpResponse.json(responseExamples["deleteAnnouncementDraft"]["401"], { status: 401 })),
@@ -8881,6 +9834,10 @@ export const errorHandlers = {
     "401": http.delete("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["deleteSodRule"]["401"], { status: 401 })),
     "403": http.delete("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["deleteSodRule"]["403"], { status: 403 })),
     "404": http.delete("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["deleteSodRule"]["404"], { status: 404 })),
+  },
+  "deleteTenantAiKey": {
+    "404": http.delete("*/api/v1/tenant/ai/keys/:provider_code", () => HttpResponse.json(responseExamples["deleteTenantAiKey"]["404"], { status: 404 })),
+    "422": http.delete("*/api/v1/tenant/ai/keys/:provider_code", () => HttpResponse.json(responseExamples["deleteTenantAiKey"]["422"], { status: 422 })),
   },
   "disableEmployee": {
     "401": http.post("*/api/v1/tenant/users/employees/:employee_id/disable", () => HttpResponse.json(responseExamples["disableEmployee"]["401"], { status: 401 })),
@@ -9008,6 +9965,9 @@ export const errorHandlers = {
     "404": http.post("*/api/v1/platform/admins/:account_id/force-logout", () => HttpResponse.json(responseExamples["forcePlatformAdminLogout"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/platform/admins/:account_id/force-logout", () => HttpResponse.json(responseExamples["forcePlatformAdminLogout"]["409"], { status: 409 })),
   },
+  "getAiConversation": {
+    "404": http.get("*/api/v1/tenant/ai/conversations/:conversation_id", () => HttpResponse.json(responseExamples["getAiConversation"]["404"], { status: 404 })),
+  },
   "getAnnouncement": {
     "401": http.get("*/api/v1/tenant/announcements/:announcement_id", () => HttpResponse.json(responseExamples["getAnnouncement"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/announcements/:announcement_id", () => HttpResponse.json(responseExamples["getAnnouncement"]["403"], { status: 403 })),
@@ -9080,6 +10040,9 @@ export const errorHandlers = {
     "403": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/platform/plans/:plan_id", () => HttpResponse.json(responseExamples["getPlan"]["404"], { status: 404 })),
   },
+  "getPlatformAiUsage": {
+    "422": http.get("*/api/v1/platform/ai/usage", () => HttpResponse.json(responseExamples["getPlatformAiUsage"]["422"], { status: 422 })),
+  },
   "getPlatformAnnouncement": {
     "401": http.get("*/api/v1/platform/announcements/:announcement_id", () => HttpResponse.json(responseExamples["getPlatformAnnouncement"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/platform/announcements/:announcement_id", () => HttpResponse.json(responseExamples["getPlatformAnnouncement"]["403"], { status: 403 })),
@@ -9107,6 +10070,9 @@ export const errorHandlers = {
     "401": http.get("*/api/v1/platform/tenants/:tenant_id", () => HttpResponse.json(responseExamples["getTenant"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/platform/tenants/:tenant_id", () => HttpResponse.json(responseExamples["getTenant"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/platform/tenants/:tenant_id", () => HttpResponse.json(responseExamples["getTenant"]["404"], { status: 404 })),
+  },
+  "getTenantAiUsage": {
+    "422": http.get("*/api/v1/tenant/ai/usage", () => HttpResponse.json(responseExamples["getTenantAiUsage"]["422"], { status: 422 })),
   },
   "getTenantApproval": {
     "404": http.get("*/api/v1/tenant/approvals/:approval_id", () => HttpResponse.json(responseExamples["getTenantApproval"]["404"], { status: 404 })),
@@ -9447,6 +10413,53 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/tenant/grants/temporary/:source_type/:source_id/revoke", () => HttpResponse.json(responseExamples["revokeTemporaryGrant"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/tenant/grants/temporary/:source_type/:source_id/revoke", () => HttpResponse.json(responseExamples["revokeTemporaryGrant"]["404"], { status: 404 })),
   },
+  "runAiFormFill": {
+    "403": http.post("*/api/v1/tenant/ai/form-fill", () => HttpResponse.json(responseExamples["runAiFormFill"]["403"], { status: 403 })),
+    "422": http.post("*/api/v1/tenant/ai/form-fill", () => HttpResponse.json(responseExamples["runAiFormFill"]["422"], { status: 422 })),
+    "429": http.post("*/api/v1/tenant/ai/form-fill", () => HttpResponse.json(responseExamples["runAiFormFill"]["429"], { status: 429 })),
+    "503": http.post("*/api/v1/tenant/ai/form-fill", () => HttpResponse.json(responseExamples["runAiFormFill"]["503"], { status: 503 })),
+  },
+  "runAiListFilter": {
+    "403": http.post("*/api/v1/tenant/ai/list-filter", () => HttpResponse.json(responseExamples["runAiListFilter"]["403"], { status: 403 })),
+    "422": http.post("*/api/v1/tenant/ai/list-filter", () => HttpResponse.json(responseExamples["runAiListFilter"]["422"], { status: 422 })),
+    "429": http.post("*/api/v1/tenant/ai/list-filter", () => HttpResponse.json(responseExamples["runAiListFilter"]["429"], { status: 429 })),
+    "503": http.post("*/api/v1/tenant/ai/list-filter", () => HttpResponse.json(responseExamples["runAiListFilter"]["503"], { status: 503 })),
+  },
+  "runAiRecordSummary": {
+    "403": http.post("*/api/v1/tenant/ai/record-summary", () => HttpResponse.json(responseExamples["runAiRecordSummary"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/ai/record-summary", () => HttpResponse.json(responseExamples["runAiRecordSummary"]["404"], { status: 404 })),
+    "422": http.post("*/api/v1/tenant/ai/record-summary", () => HttpResponse.json(responseExamples["runAiRecordSummary"]["422"], { status: 422 })),
+    "429": http.post("*/api/v1/tenant/ai/record-summary", () => HttpResponse.json(responseExamples["runAiRecordSummary"]["429"], { status: 429 })),
+    "503": http.post("*/api/v1/tenant/ai/record-summary", () => HttpResponse.json(responseExamples["runAiRecordSummary"]["503"], { status: 503 })),
+  },
+  "runAiWritingAssist": {
+    "403": http.post("*/api/v1/tenant/ai/writing-assist", () => HttpResponse.json(responseExamples["runAiWritingAssist"]["403"], { status: 403 })),
+    "422": http.post("*/api/v1/tenant/ai/writing-assist", () => HttpResponse.json(responseExamples["runAiWritingAssist"]["422"], { status: 422 })),
+    "429": http.post("*/api/v1/tenant/ai/writing-assist", () => HttpResponse.json(responseExamples["runAiWritingAssist"]["429"], { status: 429 })),
+    "503": http.post("*/api/v1/tenant/ai/writing-assist", () => HttpResponse.json(responseExamples["runAiWritingAssist"]["503"], { status: 503 })),
+  },
+  "saveAiConfirmationDecision": {
+    "404": http.post("*/api/v1/tenant/ai/confirmations/:confirmation_id/decision", () => HttpResponse.json(responseExamples["saveAiConfirmationDecision"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/ai/confirmations/:confirmation_id/decision", () => HttpResponse.json(responseExamples["saveAiConfirmationDecision"]["409"], { status: 409 })),
+  },
+  "streamAiChat": {
+    "403": http.post("*/api/v1/tenant/ai/conversations/:conversation_id/chat", () => HttpResponse.json(responseExamples["streamAiChat"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/ai/conversations/:conversation_id/chat", () => HttpResponse.json(responseExamples["streamAiChat"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/ai/conversations/:conversation_id/chat", () => HttpResponse.json(responseExamples["streamAiChat"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/tenant/ai/conversations/:conversation_id/chat", () => HttpResponse.json(responseExamples["streamAiChat"]["422"], { status: 422 })),
+    "429": http.post("*/api/v1/tenant/ai/conversations/:conversation_id/chat", () => HttpResponse.json(responseExamples["streamAiChat"]["429"], { status: 429 })),
+    "503": http.post("*/api/v1/tenant/ai/conversations/:conversation_id/chat", () => HttpResponse.json(responseExamples["streamAiChat"]["503"], { status: 503 })),
+  },
+  "testPlatformAiProvider": {
+    "404": http.post("*/api/v1/platform/ai/providers/:provider_code/test", () => HttpResponse.json(responseExamples["testPlatformAiProvider"]["404"], { status: 404 })),
+    "422": http.post("*/api/v1/platform/ai/providers/:provider_code/test", () => HttpResponse.json(responseExamples["testPlatformAiProvider"]["422"], { status: 422 })),
+    "429": http.post("*/api/v1/platform/ai/providers/:provider_code/test", () => HttpResponse.json(responseExamples["testPlatformAiProvider"]["429"], { status: 429 })),
+  },
+  "testTenantAiKey": {
+    "404": http.post("*/api/v1/tenant/ai/keys/:provider_code/test", () => HttpResponse.json(responseExamples["testTenantAiKey"]["404"], { status: 404 })),
+    "422": http.post("*/api/v1/tenant/ai/keys/:provider_code/test", () => HttpResponse.json(responseExamples["testTenantAiKey"]["422"], { status: 422 })),
+    "429": http.post("*/api/v1/tenant/ai/keys/:provider_code/test", () => HttpResponse.json(responseExamples["testTenantAiKey"]["429"], { status: 429 })),
+  },
   "transferEmployee": {
     "401": http.post("*/api/v1/tenant/users/employees/:employee_id/transfer", () => HttpResponse.json(responseExamples["transferEmployee"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/tenant/users/employees/:employee_id/transfer", () => HttpResponse.json(responseExamples["transferEmployee"]["403"], { status: 403 })),
@@ -9540,6 +10553,19 @@ export const errorHandlers = {
     "409": http.put("*/api/v1/platform/admins/:account_id/status", () => HttpResponse.json(responseExamples["updatePlatformAdminStatus"]["409"], { status: 409 })),
     "422": http.put("*/api/v1/platform/admins/:account_id/status", () => HttpResponse.json(responseExamples["updatePlatformAdminStatus"]["422"], { status: 422 })),
   },
+  "updatePlatformAiModel": {
+    "404": http.patch("*/api/v1/platform/ai/models/:model_id", () => HttpResponse.json(responseExamples["updatePlatformAiModel"]["404"], { status: 404 })),
+    "409": http.patch("*/api/v1/platform/ai/models/:model_id", () => HttpResponse.json(responseExamples["updatePlatformAiModel"]["409"], { status: 409 })),
+    "422": http.patch("*/api/v1/platform/ai/models/:model_id", () => HttpResponse.json(responseExamples["updatePlatformAiModel"]["422"], { status: 422 })),
+  },
+  "updatePlatformAiProvider": {
+    "409": http.put("*/api/v1/platform/ai/providers/:provider_code", () => HttpResponse.json(responseExamples["updatePlatformAiProvider"]["409"], { status: 409 })),
+    "422": http.put("*/api/v1/platform/ai/providers/:provider_code", () => HttpResponse.json(responseExamples["updatePlatformAiProvider"]["422"], { status: 422 })),
+  },
+  "updatePlatformAiSceneRoute": {
+    "409": http.put("*/api/v1/platform/ai/scene-routes/:scene", () => HttpResponse.json(responseExamples["updatePlatformAiSceneRoute"]["409"], { status: 409 })),
+    "422": http.put("*/api/v1/platform/ai/scene-routes/:scene", () => HttpResponse.json(responseExamples["updatePlatformAiSceneRoute"]["422"], { status: 422 })),
+  },
   "updatePlatformAnnouncementDraft": {
     "401": http.patch("*/api/v1/platform/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updatePlatformAnnouncementDraft"]["401"], { status: 401 })),
     "403": http.patch("*/api/v1/platform/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updatePlatformAnnouncementDraft"]["403"], { status: 403 })),
@@ -9564,6 +10590,14 @@ export const errorHandlers = {
     "404": http.put("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["updateSodRule"]["404"], { status: 404 })),
     "409": http.put("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["updateSodRule"]["409"], { status: 409 })),
     "422": http.put("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["updateSodRule"]["422"], { status: 422 })),
+  },
+  "updateTenantAiKey": {
+    "409": http.put("*/api/v1/tenant/ai/keys/:provider_code", () => HttpResponse.json(responseExamples["updateTenantAiKey"]["409"], { status: 409 })),
+    "422": http.put("*/api/v1/tenant/ai/keys/:provider_code", () => HttpResponse.json(responseExamples["updateTenantAiKey"]["422"], { status: 422 })),
+  },
+  "updateTenantAiSceneRoute": {
+    "409": http.put("*/api/v1/tenant/ai/scene-routes/:scene", () => HttpResponse.json(responseExamples["updateTenantAiSceneRoute"]["409"], { status: 409 })),
+    "422": http.put("*/api/v1/tenant/ai/scene-routes/:scene", () => HttpResponse.json(responseExamples["updateTenantAiSceneRoute"]["422"], { status: 422 })),
   },
   "updateTenantExpiry": {
     "401": http.put("*/api/v1/platform/tenants/:tenant_id/expiry", () => HttpResponse.json(responseExamples["updateTenantExpiry"]["401"], { status: 401 })),
@@ -9601,6 +10635,11 @@ export const handlers = [
   http.get("*/api/v1/tenant/me/delegations/delegatable", () => HttpResponse.json(responseExamples["listDelegatablePermissions"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees/:employee_id/transfer/preview", () => HttpResponse.json(responseExamples["previewEmployeeTransfer"]["200"], { status: 200 })),
+  http.post("*/api/v1/platform/ai/providers/:provider_code/models", () => HttpResponse.json(responseExamples["createPlatformAiModel"]["201"], { status: 201 })),
+  http.post("*/api/v1/platform/ai/providers/:provider_code/test", () => HttpResponse.json(responseExamples["testPlatformAiProvider"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/ai/confirmations/:confirmation_id/decision", () => HttpResponse.json(responseExamples["saveAiConfirmationDecision"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/ai/conversations/:conversation_id/chat", () => new HttpResponse(responseExamples["streamAiChat"]["200"], { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })),
+  http.post("*/api/v1/tenant/ai/keys/:provider_code/test", () => HttpResponse.json(responseExamples["testTenantAiKey"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/items", () => HttpResponse.json(responseExamples["createDictionaryItem"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/status", () => HttpResponse.json(responseExamples["updateDictionaryTypeStatus"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/grants/delegations/:delegation_id/revoke", () => HttpResponse.json(responseExamples["revokeDelegation"]["200"], { status: 200 })),
@@ -9613,7 +10652,16 @@ export const handlers = [
   http.get("*/api/v1/tenant/users/exports/:export_id/file", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadEmployeeExport"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),
   http.post("*/api/v1/tenant/users/exports/:export_id/retry", () => HttpResponse.json(responseExamples["retryEmployeeExport"]["202"], { status: 202 })),
   http.post("*/api/v1/tenant/grants/temporary/:source_type/:source_id/revoke", () => new HttpResponse(null, { status: 204 })),
+  http.patch("*/api/v1/platform/ai/models/:model_id", () => HttpResponse.json(responseExamples["updatePlatformAiModel"]["200"], { status: 200 })),
+  http.put("*/api/v1/platform/ai/providers/:provider_code", () => HttpResponse.json(responseExamples["updatePlatformAiProvider"]["200"], { status: 200 })),
+  http.put("*/api/v1/platform/ai/scene-routes/:scene", () => HttpResponse.json(responseExamples["updatePlatformAiSceneRoute"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/announcements/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadPlatformAnnouncementStagedAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
+  http.delete("*/api/v1/tenant/ai/conversations/:conversation_id", () => new HttpResponse(null, { status: 204 })),
+  http.get("*/api/v1/tenant/ai/conversations/:conversation_id", () => HttpResponse.json(responseExamples["getAiConversation"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/ai/keys/:provider_code", () => new HttpResponse(null, { status: 204 })),
+  http.put("*/api/v1/tenant/ai/keys/:provider_code", () => HttpResponse.json(responseExamples["updateTenantAiKey"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/ai/scene-routes/:scene", () => new HttpResponse(null, { status: 204 })),
+  http.put("*/api/v1/tenant/ai/scene-routes/:scene", () => HttpResponse.json(responseExamples["updateTenantAiSceneRoute"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnnouncementStagedAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
   http.delete("*/api/v1/tenant/dictionaries/items/:item_id", () => new HttpResponse(null, { status: 204 })),
   http.put("*/api/v1/tenant/dictionaries/items/:item_id", () => HttpResponse.json(responseExamples["updateDictionaryItem"]["200"], { status: 200 })),
@@ -9636,12 +10684,24 @@ export const handlers = [
   http.get("*/api/v1/me/announcements/pending", () => HttpResponse.json(responseExamples["listPendingAnnouncements"]["200"], { status: 200 })),
   http.post("*/api/v1/me/notifications/read", () => HttpResponse.json(responseExamples["markMyNotificationsRead"]["200"], { status: 200 })),
   http.get("*/api/v1/me/notifications/summary", () => HttpResponse.json(responseExamples["getMyNotificationSummary"]["200"], { status: 200 })),
+  http.get("*/api/v1/platform/ai/prompt-versions", () => HttpResponse.json(responseExamples["listPlatformAiPromptVersions"]["200"], { status: 200 })),
+  http.get("*/api/v1/platform/ai/providers", () => HttpResponse.json(responseExamples["listPlatformAiProviders"]["200"], { status: 200 })),
+  http.get("*/api/v1/platform/ai/scene-routes", () => HttpResponse.json(responseExamples["listPlatformAiSceneRoutes"]["200"], { status: 200 })),
+  http.get("*/api/v1/platform/ai/usage", () => HttpResponse.json(responseExamples["getPlatformAiUsage"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/announcements/assets", () => HttpResponse.json(responseExamples["uploadPlatformAnnouncementAsset"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/announcements/target-options", () => HttpResponse.json(responseExamples["listPlatformAnnouncementTargetOptions"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/audit-logs/exports", () => new HttpResponse(Uint8Array.from(atob(responseExamples["exportPlatformAuditLogs"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),
   http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants/admin-candidates", () => HttpResponse.json(responseExamples["listTenantAdminCandidates"]["200"], { status: 200 })),
   http.post("*/api/v1/profile/sessions/revoke-others", () => HttpResponse.json(responseExamples["revokeMyOtherSessions"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/ai/conversations", () => HttpResponse.json(responseExamples["listAiConversations"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/ai/conversations", () => HttpResponse.json(responseExamples["createAiConversation"]["201"], { status: 201 })),
+  http.post("*/api/v1/tenant/ai/form-fill", () => HttpResponse.json(responseExamples["runAiFormFill"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/ai/list-filter", () => HttpResponse.json(responseExamples["runAiListFilter"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/ai/record-summary", () => HttpResponse.json(responseExamples["runAiRecordSummary"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/ai/settings", () => HttpResponse.json(responseExamples["getTenantAiSettings"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/ai/usage", () => HttpResponse.json(responseExamples["getTenantAiUsage"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/ai/writing-assist", () => HttpResponse.json(responseExamples["runAiWritingAssist"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/target-options", () => HttpResponse.json(responseExamples["listAnnouncementTargetOptions"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/audit-events/exports", () => new HttpResponse(Uint8Array.from(atob(responseExamples["exportTenantAuditEvents"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),

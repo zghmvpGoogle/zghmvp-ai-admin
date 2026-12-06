@@ -1,0 +1,360 @@
+"""AI 租户库 ORM 模型（自有密钥、场景覆盖路由、会话、消息、运行、写入确认凭证、模型调用计量）。"""
+
+from datetime import datetime
+from decimal import Decimal
+from enum import StrEnum
+from typing import Any
+from uuid import UUID, uuid4
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    Numeric,
+    String,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.ai_enums import (
+    AiConfirmationDecision,
+    AiConfirmationOutcome,
+    AiConfirmationState,
+    AiConversationPurgeReason,
+    AiKeySource,
+    AiModelCallAttempt,
+    AiModelCallOutcome,
+    AiProviderCode,
+    AiRunStatus,
+    AiRunType,
+    AiScene,
+)
+from app.db.tenant.base import TenantBase
+
+
+def _enum_values(enum_cls: type[StrEnum]) -> list[str]:
+    return [member.value for member in enum_cls]
+
+
+class AiTenantKey(TenantBase):
+    """租户自有 AI 供应商密钥（严禁绑定 dev_local；密文以租户 AAD 加密，仅返末四位）。"""
+
+    __tablename__ = "ai_tenant_keys"
+    __table_args__ = (
+        CheckConstraint("provider_code <> 'dev_local'", name="forbid_dev_local"),
+        CheckConstraint("char_length(key_last4) = 4", name="key_last4_len"),
+        CheckConstraint("version >= 1", name="version_positive"),
+    )
+
+    provider_code: Mapped[AiProviderCode] = mapped_column(
+        Enum(AiProviderCode, name="ai_provider_code", values_callable=_enum_values),
+        primary_key=True,
+    )
+    api_key_ciphertext: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    key_last4: Mapped[str] = mapped_column(String(4), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    updated_by_employee_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class AiTenantSceneRoute(TenantBase):
+    """租户场景路由覆盖（无行即跟随平台默认路由；模型编号跨库引用平台模型表由服务层校验）。"""
+
+    __tablename__ = "ai_tenant_scene_routes"
+    __table_args__ = (
+        CheckConstraint("backup_model_id IS NULL OR primary_model_id <> backup_model_id", name="primary_ne_backup"),
+        CheckConstraint("btrim(prompt_version) <> ''", name="prompt_version_not_blank"),
+        CheckConstraint("version >= 1", name="version_positive"),
+    )
+
+    scene: Mapped[AiScene] = mapped_column(
+        Enum(AiScene, name="ai_scene", values_callable=_enum_values),
+        primary_key=True,
+    )
+    key_source: Mapped[AiKeySource] = mapped_column(
+        Enum(AiKeySource, name="ai_key_source", values_callable=_enum_values),
+        nullable=False,
+    )
+    primary_model_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    backup_model_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    prompt_version: Mapped[str] = mapped_column(String(20), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    updated_by_employee_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class AiConversation(TenantBase):
+    """AI 助手个人会话元数据（仅本人可见；正文清除后保留 ADR 0014 §5.3 元数据）。"""
+
+    __tablename__ = "ai_conversations"
+    __table_args__ = (
+        CheckConstraint("(active_run_id IS NULL) = (active_run_lease_until IS NULL)", name="active_lease_pair"),
+        CheckConstraint("(body_purged_at IS NULL) = (purge_reason IS NULL)", name="purge_pair"),
+        Index("ix_ai_conversations_account_deleted_last", "account_id", "deleted_at", "last_message_at"),
+        Index("ix_ai_conversations_purge_last", "body_purged_at", "last_message_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    account_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    employee_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    title: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    active_run_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    active_run_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    last_message_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    body_purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    purge_reason: Mapped[AiConversationPurgeReason | None] = mapped_column(
+        Enum(AiConversationPurgeReason, name="ai_conversation_purge_reason", values_callable=_enum_values),
+        nullable=True,
+    )
+
+
+class AiMessage(TenantBase):
+    """AI 会话消息正文（model_messages 为唯一历史依据；删除/留存到期时物理删除）。"""
+
+    __tablename__ = "ai_messages"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "seq", name="uq_ai_messages_conversation_seq"),
+        CheckConstraint("seq >= 1", name="seq_positive"),
+        CheckConstraint("role IN ('user', 'assistant', 'system', 'tool')", name="role_valid"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    conversation_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("ai_conversations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    run_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    role: Mapped[str] = mapped_column(String(20), nullable=False)
+    ui_message: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    model_messages: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AiRun(TenantBase):
+    """AI 单次运行记录（同一会话至多一个 paused / resuming 运行）。"""
+
+    __tablename__ = "ai_runs"
+    __table_args__ = (
+        CheckConstraint("elapsed_ms >= 0", name="elapsed_ms_non_negative"),
+        Index(
+            "uq_ai_runs_conversation_paused_or_resuming",
+            "conversation_id",
+            unique=True,
+            postgresql_where=text("conversation_id IS NOT NULL AND status IN ('paused', 'resuming')"),
+        ),
+        Index("ix_ai_runs_conversation_started", "conversation_id", "started_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    conversation_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("ai_conversations.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    scene: Mapped[AiScene] = mapped_column(
+        Enum(AiScene, name="ai_scene", values_callable=_enum_values),
+        nullable=False,
+    )
+    run_type: Mapped[AiRunType] = mapped_column(
+        Enum(AiRunType, name="ai_run_type", values_callable=_enum_values),
+        nullable=False,
+    )
+    parent_run_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("ai_runs.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    status: Mapped[AiRunStatus] = mapped_column(
+        Enum(AiRunStatus, name="ai_run_status", values_callable=_enum_values),
+        nullable=False,
+        default=AiRunStatus.RUNNING,
+        server_default=text("'running'"),
+    )
+    usage_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    elapsed_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    finish_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AiConfirmation(TenantBase):
+    """ADR 0008 一次性写入确认凭证（决定仅可从 pending 写一次，状态单向前进）。"""
+
+    __tablename__ = "ai_confirmations"
+    __table_args__ = (
+        UniqueConstraint("paused_run_id", "tool_call_id", name="uq_ai_confirmations_run_tool_call"),
+        CheckConstraint("btrim(tool_call_id) <> ''", name="tool_call_id_not_blank"),
+        CheckConstraint("btrim(tool_name) <> ''", name="tool_name_not_blank"),
+        CheckConstraint("session_version >= 1", name="session_version_positive"),
+        CheckConstraint("args_hash ~ '^[0-9a-f]{64}$'", name="args_hash_sha256"),
+        Index("ix_ai_confirmations_conversation_state", "conversation_id", "state"),
+        Index("ix_ai_confirmations_paused_run", "paused_run_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    paused_run_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("ai_runs.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    conversation_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("ai_conversations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    tool_call_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    tool_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    account_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    employee_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    session_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    session_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    normalized_args: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    args_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    target_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    target_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    card_payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    decision: Mapped[AiConfirmationDecision] = mapped_column(
+        Enum(AiConfirmationDecision, name="ai_confirmation_decision", values_callable=_enum_values),
+        nullable=False,
+        default=AiConfirmationDecision.PENDING,
+        server_default=text("'pending'"),
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    void_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    state: Mapped[AiConfirmationState] = mapped_column(
+        Enum(AiConfirmationState, name="ai_confirmation_state", values_callable=_enum_values),
+        nullable=False,
+        default=AiConfirmationState.OPEN,
+        server_default=text("'open'"),
+    )
+    outcome: Mapped[AiConfirmationOutcome | None] = mapped_column(
+        Enum(AiConfirmationOutcome, name="ai_confirmation_outcome", values_callable=_enum_values),
+        nullable=True,
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AiModelCall(TenantBase):
+    """AI 模型调用计量流水（ADR 0014 §5.3 审计元数据，按数据访问审计留存期清理）。"""
+
+    __tablename__ = "ai_model_calls"
+    __table_args__ = (
+        CheckConstraint("input_tokens >= 0", name="input_tokens_non_negative"),
+        CheckConstraint("output_tokens >= 0", name="output_tokens_non_negative"),
+        CheckConstraint("cost_cny >= 0", name="cost_non_negative"),
+        CheckConstraint("latency_ms >= 0", name="latency_non_negative"),
+        Index("ix_ai_model_calls_created_at", "created_at"),
+        Index("ix_ai_model_calls_run_id", "run_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    run_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    conversation_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    account_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    employee_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    scene: Mapped[AiScene] = mapped_column(
+        Enum(AiScene, name="ai_scene", values_callable=_enum_values),
+        nullable=False,
+    )
+    provider_code: Mapped[AiProviderCode] = mapped_column(
+        Enum(AiProviderCode, name="ai_provider_code", values_callable=_enum_values),
+        nullable=False,
+    )
+    model_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    attempt: Mapped[AiModelCallAttempt] = mapped_column(
+        Enum(AiModelCallAttempt, name="ai_model_call_attempt", values_callable=_enum_values),
+        nullable=False,
+    )
+    key_source: Mapped[AiKeySource] = mapped_column(
+        Enum(AiKeySource, name="ai_key_source", values_callable=_enum_values),
+        nullable=False,
+    )
+    input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default=text("0"))
+    output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default=text("0"))
+    cost_cny: Mapped[Decimal] = mapped_column(
+        Numeric(14, 6),
+        nullable=False,
+        default=Decimal("0"),
+        server_default=text("0"),
+    )
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    outcome: Mapped[AiModelCallOutcome] = mapped_column(
+        Enum(AiModelCallOutcome, name="ai_model_call_outcome", values_callable=_enum_values),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+__all__ = [
+    "AiConfirmation",
+    "AiConversation",
+    "AiMessage",
+    "AiModelCall",
+    "AiRun",
+    "AiTenantKey",
+    "AiTenantSceneRoute",
+]

@@ -220,6 +220,36 @@ _TABLE_LITERAL_RULES: tuple[_TableLiteralRule, ...] = (
         allowed_modules=frozenset({"app.db.tenant.announcements", "app.db.platform.announcements"}),
         scope_label="app.modules.announcements、app.auth.announcement_gate、公告模型定义与迁移目录",
     ),
+    _TableLiteralRule(
+        tokens=("ai_providers", "ai_models", "ai_platform_scene_routes"),
+        allowed_prefixes=("app.modules.ai", "migrations"),
+        allowed_modules=frozenset({"app.ai.gateway", "app.ai.providers", "app.auth.permissions", "app.db.platform.ai"}),
+        scope_label="app.modules.ai、app.ai.gateway、平台 AI 模型定义与迁移目录",
+    ),
+    _TableLiteralRule(
+        tokens=("ai_quota_months", "ai_quota_reservations", "ai_rate_events", "ai_usage_daily"),
+        allowed_prefixes=("app.modules.ai", "migrations"),
+        allowed_modules=frozenset({"app.ai.quota", "app.ai.metering", "app.db.platform.ai"}),
+        scope_label="app.ai.quota、app.ai.metering、app.modules.ai、平台 AI 额度计量模型定义与迁移目录",
+    ),
+    _TableLiteralRule(
+        tokens=("ai_confirmations", "ai_runs", "ai_messages", "ai_conversations"),
+        allowed_prefixes=("app.modules.ai", "migrations"),
+        allowed_modules=frozenset({"app.db.tenant.ai"}),
+        scope_label="app.modules.ai、租户 AI 会话/运行/确认模型定义与迁移目录",
+    ),
+    _TableLiteralRule(
+        tokens=("ai_tenant_keys", "ai_tenant_scene_routes"),
+        allowed_prefixes=("app.modules.ai", "migrations"),
+        allowed_modules=frozenset({"app.ai.gateway", "app.db.tenant.ai"}),
+        scope_label="app.modules.ai、app.ai.gateway、租户 AI 配置模型定义与迁移目录",
+    ),
+    _TableLiteralRule(
+        tokens=("ai_model_calls",),
+        allowed_prefixes=("app.modules.ai", "migrations"),
+        allowed_modules=frozenset({"app.ai.metering", "app.modules.audit.retention", "app.db.tenant.ai"}),
+        scope_label="app.ai.metering、app.modules.ai、留存清理、租户 AI 计量模型定义与迁移目录",
+    ),
 )
 
 

@@ -146,6 +146,7 @@ def test_platform_session_exposes_plans_menu_and_all_eight_platform_permissions(
         {"key": "platform.approvals", "title": "高危审批", "path": "/platform/approvals"},
         {"key": "platform.support", "title": "我的排障授权", "path": "/platform/support-access"},
         {"key": "platform.settings", "title": "系统参数", "path": "/platform/settings"},
+        {"key": "platform.ai_providers", "title": "AI 供应商", "path": "/platform/ai-providers"},
         {"key": "platform.announcements", "title": "平台公告", "path": "/platform/announcements"},
         {"key": "platform.audit", "title": "审计日志", "path": "/platform/audit"},
     ]
@@ -153,6 +154,8 @@ def test_platform_session_exposes_plans_menu_and_all_eight_platform_permissions(
         [
             "platform:account:ban",
             "platform:account:read",
+            "platform:ai:edit",
+            "platform:ai:read",
             "platform:announcement:edit",
             "platform:announcement:export",
             "platform:announcement:publish",
@@ -517,6 +520,16 @@ def test_list_get_and_permission_options_with_real_tenant_count_and_pagination(
     resp_opts_default = https_client.get("/api/v1/platform/plans/permission-options", headers=_auth_headers(token))
     assert resp_opts_default.status_code == 200
     assert resp_opts_default.json() == [
+        {
+            "module": "ai",
+            "module_title": "AI 助手",
+            "permissions": [
+                {"code": "ai:assistant:use", "title": "使用 AI 助手与页面 AI"},
+                {"code": "ai:setting:edit", "title": "管理租户 AI 密钥与路由"},
+                {"code": "ai:setting:read", "title": "查看租户 AI 配置"},
+                {"code": "ai:usage:read", "title": "查看租户 AI 用量与额度"},
+            ],
+        },
         {
             "module": "announcements",
             "module_title": "公告管理",
@@ -1243,6 +1256,7 @@ def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
     ]["application/json"]["example"]
     assert perm_opts_example == [group.model_dump(mode="json") for group in service_list_plan_permission_options()]
     assert [group["module"] for group in perm_opts_example] == [
+        "ai",
         "announcements",
         "approvals",
         "audit",
@@ -1257,7 +1271,7 @@ def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
         "tasks",
         "users",
     ]
-    assert sum(len(group["permissions"]) for group in perm_opts_example) == 50
+    assert sum(len(group["permissions"]) for group in perm_opts_example) == 54
 
     create_example = openapi["paths"]["/api/v1/platform/plans"]["post"]["responses"]["201"]["content"][
         "application/json"

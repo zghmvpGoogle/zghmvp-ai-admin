@@ -8,6 +8,8 @@ dependencies = [
     "argon2-cffi==25.1.0",
     "cryptography==51.0.1",
     "fastapi==0.165.1",
+    "httpx2==2.17.0",
+    "markdown-it-py==4.3.0",
     "openpyxl==3.1.5",
     "polars==2.2.0",
     "procrastinate==3.12.0",
@@ -24,7 +26,6 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "httpx2==2.17.0",
     "pre-commit==4.7.0",
     "pytest==9.2.0",
     "ruff==0.17.6",
