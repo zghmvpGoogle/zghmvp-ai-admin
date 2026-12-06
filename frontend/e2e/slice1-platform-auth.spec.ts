@@ -166,7 +166,27 @@ test.describe.serial('业务第一切片（Slice 1）全栈端到端验收（真
       const page = await context.newPage()
       const pageErrors = trackPageErrors(page)
 
+      let activeAccessToken = ''
+      page.on('response', async (resp) => {
+        if (
+          (resp.url().endsWith('/api/v1/session/login') ||
+            resp.url().endsWith('/api/v1/session/platform') ||
+            resp.url().endsWith('/api/v1/session/refresh')) &&
+          resp.status() === 200
+        ) {
+          try {
+            const payload = (await resp.json()) as { access_token?: string }
+            if (typeof payload.access_token === 'string') {
+              activeAccessToken = payload.access_token
+            }
+          } catch {
+            // ignore non-json
+          }
+        }
+      })
+
       await loginIntoPlatformWorkspace(page, PRIMARY_ADMIN.username, FIRST_NEW_PASSWORD)
+      expect(activeAccessToken.length).toBeGreaterThan(0)
 
       // 在浏览器已登录状态下执行真实服务器命令重置密码
       const resetResult = await fullstack.resetPlatformAdminPassword({
@@ -177,20 +197,22 @@ test.describe.serial('业务第一切片（Slice 1）全栈端到端验收（真
       expect(resetResult.username).toBe(PRIMARY_ADMIN.username)
       expect(resetResult.revokedSessionCount).toBeGreaterThanOrEqual(1)
 
-      // 旧会话发出的下一次真实 API 请求被拒绝（401 AUTH_SESSION_REVOKED）并自动带回登录页
-      const revokedResponsePromise = page.waitForResponse(
-        (res) => res.url().includes('/api/v1/platform/admins') && res.request().method() === 'GET',
-      )
-      await page.getByRole('button', { name: '刷新' }).click()
-      const revokedResponse = await revokedResponsePromise
-      expect(revokedResponse.status()).toBe(401)
-      expect((await readErrorCode(revokedResponse)).code).toBe('AUTH_SESSION_REVOKED')
-
-      await expect(page).toHaveURL(/\/login$/)
+      // SSE 会话通道即时收到 session_closed(revoked) 并自动带回登录页提示原因（无需用户额外点击）
+      await expect(page).toHaveURL(/\/login$/, { timeout: 15_000 })
       await expect(page.getByRole('heading', { name: '账号登录' })).toBeVisible()
       const revokedAlert = page.getByRole('alert')
       await expect(revokedAlert).toContainText('会话状态提醒')
       await expect(revokedAlert).toContainText('当前会话已失效，请重新登录')
+
+      // 同时确认旧访问令牌发往真实后端的 API 请求被严格拒绝（401 AUTH_SESSION_REVOKED）
+      const revokedApiResp = await page.request.get(`${fullstack.baseURL}/api/v1/platform/admins`, {
+        headers: {
+          Authorization: `Bearer ${activeAccessToken}`,
+          'X-Requested-With': 'fetch',
+        },
+      })
+      expect(revokedApiResp.status()).toBe(401)
+      expect(((await revokedApiResp.json()) as { code?: string }).code).toBe('AUTH_SESSION_REVOKED')
 
       // 使用 CLI 输出的新临时密码再次登录，被强制进入修改密码页
       const reloginResponse = await submitLoginForm(page, PRIMARY_ADMIN.username, resetResult.temporaryPassword)

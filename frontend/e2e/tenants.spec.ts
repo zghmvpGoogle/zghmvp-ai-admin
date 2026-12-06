@@ -276,6 +276,46 @@ async function mockTenantsApi(page: Page) {
       body: JSON.stringify(SAMPLE_PLANS),
     })
   })
+
+  await page.route('**/api/v1/me/tasks**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 20,
+      }),
+    })
+  })
+
+  await page.route('**/api/v1/events/stream', async (route) => {
+    const readyPayload = JSON.stringify({
+      type: 'ready',
+      tenant_id: null,
+      session_version: 2,
+      emitted_at: '2026-12-04T05:00:00Z',
+      data: {
+        connection_id: 'pw-mock-sse-conn',
+        heartbeat_seconds: 25,
+        access_token_expires_at: '2026-12-04T05:15:00Z',
+        policy_version: null,
+        config_versions: {
+          platform: 1,
+          tenant: null,
+        },
+      },
+    })
+    await route.fulfill({
+      status: 200,
+      headers: {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache',
+      },
+      body: `event: ready\ndata: ${readyPayload}\n\n`,
+    })
+  })
 }
 
 async function assertNoHorizontalOverflow(page: Page) {
