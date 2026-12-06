@@ -103,6 +103,9 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.DICTIONARY_ITEM_REORDERED: "调整字典项排序",
         TenantAuditAction.AUDIT_EXPORTED: "导出租户审计日志",
         TenantAuditAction.RETENTION_SWEPT: "执行租户留存清理",
+        TenantAuditAction.GRANT_DENIED: "授权操作被拦截",
+        TenantAuditAction.DELEGATION_USED: "使用委托权限访问",
+        TenantAuditAction.SUPPORT_ACCESS_REQUEST: "平台排障访问请求",
     }
 )
 
@@ -305,6 +308,13 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "view": "查看场景",
         "was_forced_change": "是否首次强制改密",
         "actor_type_filter": "执行者类型筛选",
+        "delegation_ids": "所用委托编号列表",
+        "delegator_employee_ids": "委托人员工编号列表",
+        "support_grant_id": "排障授权编号",
+        "support_platform_account_id": "排障平台管理员账号编号",
+        "operation_id": "接口操作标识",
+        "http_status": "HTTP 状态码",
+        "rule_id": "规则编号",
     }
 )
 

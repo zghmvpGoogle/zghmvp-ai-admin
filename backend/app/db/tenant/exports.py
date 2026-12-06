@@ -28,6 +28,7 @@ class ExportScope(StrEnum):
 
     CURRENT_PAGE = "current_page"
     ALL_FILTERED = "all_filtered"
+    TENANT_ARCHIVE = "tenant_archive"
 
 
 class ExportJobStatus(StrEnum):
@@ -47,10 +48,29 @@ class ExportJob(TenantBase):
     __table_args__ = (
         UniqueConstraint("business_op_id"),
         CheckConstraint("btrim(source_key) <> ''", name="source_key_not_blank"),
-        CheckConstraint("scope IN ('current_page', 'all_filtered')", name="scope"),
+        CheckConstraint("scope IN ('current_page', 'all_filtered', 'tenant_archive')", name="scope"),
         CheckConstraint("status IN ('queued', 'running', 'ready', 'empty', 'failed')", name="status"),
         CheckConstraint("row_count IS NULL OR row_count >= 0", name="row_count_non_negative"),
         CheckConstraint("status <> 'ready' OR file_id IS NOT NULL", name="ready_requires_file_id"),
+        CheckConstraint("download_count >= 0", name="download_count_non_negative"),
+        CheckConstraint("max_downloads IS NULL OR max_downloads >= 1", name="max_downloads_positive"),
+        CheckConstraint("max_downloads IS NULL OR download_count <= max_downloads", name="download_count_within_limit"),
+        CheckConstraint(
+            "(scope = 'tenant_archive' AND approval_id IS NOT NULL AND max_downloads = 1) "
+            "OR (scope <> 'tenant_archive' AND approval_id IS NULL)",
+            name="tenant_archive_consistency",
+        ),
+        CheckConstraint(
+            "(download_count = 0 AND first_downloaded_at IS NULL) "
+            "OR (download_count > 0 AND first_downloaded_at IS NOT NULL)",
+            name="first_downloaded_consistency",
+        ),
+        Index(
+            "uq_export_jobs_approval_id",
+            "approval_id",
+            unique=True,
+            postgresql_where=text("approval_id IS NOT NULL"),
+        ),
         Index("ix_export_jobs_initiator_created_at", "initiator_account_id", "created_at"),
     )
 
@@ -80,6 +100,15 @@ class ExportJob(TenantBase):
     watermark_text: Mapped[str | None] = mapped_column(String(512), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     business_op_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    approval_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    max_downloads: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    download_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    first_downloaded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
