@@ -24,6 +24,7 @@ import { Route as TenantWorkspaceRouteImport } from './routes/_tenant/workspace'
 import { Route as PlatformPlatformIndexRouteImport } from './routes/_platform/platform/index'
 import { Route as PlatformPlatformAccountsRouteImport } from './routes/_platform/platform/accounts'
 import { Route as PlatformPlatformAdminsRouteImport } from './routes/_platform/platform/admins'
+import { Route as PlatformPlatformAiProvidersRouteImport } from './routes/_platform/platform/ai-providers'
 import { Route as PlatformPlatformApprovalsRouteImport } from './routes/_platform/platform/approvals'
 import { Route as PlatformPlatformAuditRouteImport } from './routes/_platform/platform/audit'
 import { Route as PlatformPlatformMessagesRouteImport } from './routes/_platform/platform/messages'
@@ -34,6 +35,7 @@ import { Route as PlatformPlatformSupportAccessRouteImport } from './routes/_pla
 import { Route as PlatformPlatformTasksRouteImport } from './routes/_platform/platform/tasks'
 import { Route as PlatformPlatformTenantsRouteImport } from './routes/_platform/platform/tenants'
 import { Route as TenantMeDelegationsRouteImport } from './routes/_tenant/me/delegations'
+import { Route as TenantSystemAiSettingsRouteImport } from './routes/_tenant/system/ai-settings'
 import { Route as TenantSystemApprovalsRouteImport } from './routes/_tenant/system/approvals'
 import { Route as TenantSystemAuditRouteImport } from './routes/_tenant/system/audit'
 import { Route as TenantSystemDepartmentsRouteImport } from './routes/_tenant/system/departments'
@@ -131,6 +133,12 @@ const PlatformPlatformAdminsRoute = PlatformPlatformAdminsRouteImport.update({
   path: '/platform/admins',
   getParentRoute: () => PlatformRouteRoute,
 } as any)
+const PlatformPlatformAiProvidersRoute =
+  PlatformPlatformAiProvidersRouteImport.update({
+    id: '/platform/ai-providers',
+    path: '/platform/ai-providers',
+    getParentRoute: () => PlatformRouteRoute,
+  } as any)
 const PlatformPlatformApprovalsRoute =
   PlatformPlatformApprovalsRouteImport.update({
     id: '/platform/approvals',
@@ -183,6 +191,11 @@ const PlatformPlatformTenantsRoute = PlatformPlatformTenantsRouteImport.update({
 const TenantMeDelegationsRoute = TenantMeDelegationsRouteImport.update({
   id: '/me/delegations',
   path: '/me/delegations',
+  getParentRoute: () => TenantRouteRoute,
+} as any)
+const TenantSystemAiSettingsRoute = TenantSystemAiSettingsRouteImport.update({
+  id: '/system/ai-settings',
+  path: '/system/ai-settings',
   getParentRoute: () => TenantRouteRoute,
 } as any)
 const TenantSystemApprovalsRoute = TenantSystemApprovalsRouteImport.update({
@@ -327,6 +340,7 @@ export interface FileRoutesByFullPath {
   '/workspace': typeof TenantWorkspaceRoute
   '/platform/accounts': typeof PlatformPlatformAccountsRoute
   '/platform/admins': typeof PlatformPlatformAdminsRoute
+  '/platform/ai-providers': typeof PlatformPlatformAiProvidersRoute
   '/platform/approvals': typeof PlatformPlatformApprovalsRoute
   '/platform/audit': typeof PlatformPlatformAuditRoute
   '/platform/messages': typeof PlatformPlatformMessagesRoute
@@ -337,6 +351,7 @@ export interface FileRoutesByFullPath {
   '/platform/tasks': typeof PlatformPlatformTasksRoute
   '/platform/tenants': typeof PlatformPlatformTenantsRoute
   '/me/delegations': typeof TenantMeDelegationsRoute
+  '/system/ai-settings': typeof TenantSystemAiSettingsRoute
   '/system/approvals': typeof TenantSystemApprovalsRoute
   '/system/audit': typeof TenantSystemAuditRoute
   '/system/departments': typeof TenantSystemDepartmentsRoute
@@ -374,6 +389,7 @@ export interface FileRoutesByTo {
   '/workspace': typeof TenantWorkspaceRoute
   '/platform/accounts': typeof PlatformPlatformAccountsRoute
   '/platform/admins': typeof PlatformPlatformAdminsRoute
+  '/platform/ai-providers': typeof PlatformPlatformAiProvidersRoute
   '/platform/approvals': typeof PlatformPlatformApprovalsRoute
   '/platform/audit': typeof PlatformPlatformAuditRoute
   '/platform/messages': typeof PlatformPlatformMessagesRoute
@@ -384,6 +400,7 @@ export interface FileRoutesByTo {
   '/platform/tasks': typeof PlatformPlatformTasksRoute
   '/platform/tenants': typeof PlatformPlatformTenantsRoute
   '/me/delegations': typeof TenantMeDelegationsRoute
+  '/system/ai-settings': typeof TenantSystemAiSettingsRoute
   '/system/approvals': typeof TenantSystemApprovalsRoute
   '/system/audit': typeof TenantSystemAuditRoute
   '/system/departments': typeof TenantSystemDepartmentsRoute
@@ -425,6 +442,7 @@ export interface FileRoutesById {
   '/_public/': typeof PublicIndexRoute
   '/_platform/platform/accounts': typeof PlatformPlatformAccountsRoute
   '/_platform/platform/admins': typeof PlatformPlatformAdminsRoute
+  '/_platform/platform/ai-providers': typeof PlatformPlatformAiProvidersRoute
   '/_platform/platform/approvals': typeof PlatformPlatformApprovalsRoute
   '/_platform/platform/audit': typeof PlatformPlatformAuditRoute
   '/_platform/platform/messages': typeof PlatformPlatformMessagesRoute
@@ -435,6 +453,7 @@ export interface FileRoutesById {
   '/_platform/platform/tasks': typeof PlatformPlatformTasksRoute
   '/_platform/platform/tenants': typeof PlatformPlatformTenantsRoute
   '/_tenant/me/delegations': typeof TenantMeDelegationsRoute
+  '/_tenant/system/ai-settings': typeof TenantSystemAiSettingsRoute
   '/_tenant/system/approvals': typeof TenantSystemApprovalsRoute
   '/_tenant/system/audit': typeof TenantSystemAuditRoute
   '/_tenant/system/departments': typeof TenantSystemDepartmentsRoute
@@ -474,6 +493,7 @@ export interface FileRouteTypes {
     | '/workspace'
     | '/platform/accounts'
     | '/platform/admins'
+    | '/platform/ai-providers'
     | '/platform/approvals'
     | '/platform/audit'
     | '/platform/messages'
@@ -484,6 +504,7 @@ export interface FileRouteTypes {
     | '/platform/tasks'
     | '/platform/tenants'
     | '/me/delegations'
+    | '/system/ai-settings'
     | '/system/approvals'
     | '/system/audit'
     | '/system/departments'
@@ -521,6 +542,7 @@ export interface FileRouteTypes {
     | '/workspace'
     | '/platform/accounts'
     | '/platform/admins'
+    | '/platform/ai-providers'
     | '/platform/approvals'
     | '/platform/audit'
     | '/platform/messages'
@@ -531,6 +553,7 @@ export interface FileRouteTypes {
     | '/platform/tasks'
     | '/platform/tenants'
     | '/me/delegations'
+    | '/system/ai-settings'
     | '/system/approvals'
     | '/system/audit'
     | '/system/departments'
@@ -571,6 +594,7 @@ export interface FileRouteTypes {
     | '/_public/'
     | '/_platform/platform/accounts'
     | '/_platform/platform/admins'
+    | '/_platform/platform/ai-providers'
     | '/_platform/platform/approvals'
     | '/_platform/platform/audit'
     | '/_platform/platform/messages'
@@ -581,6 +605,7 @@ export interface FileRouteTypes {
     | '/_platform/platform/tasks'
     | '/_platform/platform/tenants'
     | '/_tenant/me/delegations'
+    | '/_tenant/system/ai-settings'
     | '/_tenant/system/approvals'
     | '/_tenant/system/audit'
     | '/_tenant/system/departments'
@@ -720,6 +745,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlatformPlatformAdminsRouteImport
       parentRoute: typeof PlatformRouteRoute
     }
+    '/_platform/platform/ai-providers': {
+      id: '/_platform/platform/ai-providers'
+      path: '/platform/ai-providers'
+      fullPath: '/platform/ai-providers'
+      preLoaderRoute: typeof PlatformPlatformAiProvidersRouteImport
+      parentRoute: typeof PlatformRouteRoute
+    }
     '/_platform/platform/approvals': {
       id: '/_platform/platform/approvals'
       path: '/platform/approvals'
@@ -788,6 +820,13 @@ declare module '@tanstack/react-router' {
       path: '/me/delegations'
       fullPath: '/me/delegations'
       preLoaderRoute: typeof TenantMeDelegationsRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
+    '/_tenant/system/ai-settings': {
+      id: '/_tenant/system/ai-settings'
+      path: '/system/ai-settings'
+      fullPath: '/system/ai-settings'
+      preLoaderRoute: typeof TenantSystemAiSettingsRouteImport
       parentRoute: typeof TenantRouteRoute
     }
     '/_tenant/system/approvals': {
@@ -957,6 +996,7 @@ declare module '@tanstack/react-router' {
 interface PlatformRouteRouteChildren {
   PlatformPlatformAccountsRoute: typeof PlatformPlatformAccountsRoute
   PlatformPlatformAdminsRoute: typeof PlatformPlatformAdminsRoute
+  PlatformPlatformAiProvidersRoute: typeof PlatformPlatformAiProvidersRoute
   PlatformPlatformApprovalsRoute: typeof PlatformPlatformApprovalsRoute
   PlatformPlatformAuditRoute: typeof PlatformPlatformAuditRoute
   PlatformPlatformMessagesRoute: typeof PlatformPlatformMessagesRoute
@@ -976,6 +1016,7 @@ interface PlatformRouteRouteChildren {
 const PlatformRouteRouteChildren: PlatformRouteRouteChildren = {
   PlatformPlatformAccountsRoute: PlatformPlatformAccountsRoute,
   PlatformPlatformAdminsRoute: PlatformPlatformAdminsRoute,
+  PlatformPlatformAiProvidersRoute: PlatformPlatformAiProvidersRoute,
   PlatformPlatformApprovalsRoute: PlatformPlatformApprovalsRoute,
   PlatformPlatformAuditRoute: PlatformPlatformAuditRoute,
   PlatformPlatformMessagesRoute: PlatformPlatformMessagesRoute,
@@ -1025,6 +1066,7 @@ interface TenantRouteRouteChildren {
   TenantTasksRoute: typeof TenantTasksRoute
   TenantWorkspaceRoute: typeof TenantWorkspaceRoute
   TenantMeDelegationsRoute: typeof TenantMeDelegationsRoute
+  TenantSystemAiSettingsRoute: typeof TenantSystemAiSettingsRoute
   TenantSystemApprovalsRoute: typeof TenantSystemApprovalsRoute
   TenantSystemAuditRoute: typeof TenantSystemAuditRoute
   TenantSystemDepartmentsRoute: typeof TenantSystemDepartmentsRoute
@@ -1052,6 +1094,7 @@ const TenantRouteRouteChildren: TenantRouteRouteChildren = {
   TenantTasksRoute: TenantTasksRoute,
   TenantWorkspaceRoute: TenantWorkspaceRoute,
   TenantMeDelegationsRoute: TenantMeDelegationsRoute,
+  TenantSystemAiSettingsRoute: TenantSystemAiSettingsRoute,
   TenantSystemApprovalsRoute: TenantSystemApprovalsRoute,
   TenantSystemAuditRoute: TenantSystemAuditRoute,
   TenantSystemDepartmentsRoute: TenantSystemDepartmentsRoute,

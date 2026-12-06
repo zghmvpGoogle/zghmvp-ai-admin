@@ -20,6 +20,7 @@ import {
   SearchCheck,
   ShieldAlert,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Users,
   UsersRound,
@@ -28,6 +29,7 @@ import { type MouseEvent, type ReactNode, useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { SessionMenuItem } from '@/api/generated/model'
+import { AiAssistantSidebar, AiAssistantToggleButton } from '@/features/ai'
 import { NotificationBell, ReminderHost } from '@/features/notifications'
 import { HeaderAccountMenu } from '@/features/session/components/HeaderAccountMenu'
 import { WorkspaceSwitcher } from '@/features/session/components/WorkspaceSwitcher'
@@ -121,6 +123,9 @@ function renderTenantMenuIcon(menuKey: string) {
   if (menuKey.includes('dict')) {
     return <BookOpen className="size-4 shrink-0" aria-hidden="true" />
   }
+  if (menuKey === 'tenant.ai_settings' || menuKey.includes('ai_setting')) {
+    return <Sparkles className="size-4 shrink-0" aria-hidden="true" />
+  }
   if (menuKey.includes('setting')) {
     return <SlidersHorizontal className="size-4 shrink-0" aria-hidden="true" />
   }
@@ -146,6 +151,9 @@ export function isTenantPathAuthorized(
   const normalized = normalizePath(pathname)
   if (options?.isSupportSession && (normalized === '/me/delegations' || normalized.startsWith('/me/delegations/'))) {
     return false
+  }
+  if (normalized === '/system/ai-settings' || normalized.startsWith('/system/ai-settings/')) {
+    return permissions.includes('ai:setting:read') || permissions.includes('ai:usage:read')
   }
   for (const rule of TENANT_ROUTE_PERMISSION_RULES) {
     if (normalized === rule.prefix || normalized.startsWith(`${rule.prefix}/`)) {
@@ -265,6 +273,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          <AiAssistantToggleButton sessionManager={sessionManager} />
           <NotificationBell workspace="tenant" sessionManager={sessionManager} />
           <TaskIndicator workspace="tenant" sessionManager={sessionManager} />
 
@@ -424,6 +433,8 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
             children
           )}
         </main>
+
+        <AiAssistantSidebar sessionManager={sessionManager} />
       </div>
     </div>
   )

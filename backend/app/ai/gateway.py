@@ -165,6 +165,8 @@ def _build_real_provider_model(
             api_key=target.api_key,
             http_client=http_client,
         )
+    # 禁用 OpenAI SDK 隐藏重试，由 GatewayModel 统一管控 429/5xx/超时主备 1 次切换与备切计量
+    provider.client.max_retries = 0
     model = OpenAIChatModel(target.model_name, provider=provider)
     return model, http_client
 

@@ -2089,6 +2089,110 @@ def inspect_xlsx_watermark(file_path: str) -> dict[str, object]:
         wb.close()
 
 
+def inspect_s6_ai_conversation_state(
+    admin_url: URL,
+    *,
+    platform_db: str,
+    expected_run_id: str,
+    tenant_code: str,
+    conversation_id: str,
+) -> dict[str, object]:
+    """只读核验指定租户库中某 AI 会话删除后的正文清除、计量与确认审计保留状态。"""
+    from app.db.tenant.ai import AiConfirmation, AiConversation, AiMessage, AiModelCall
+
+    _platform_url, tenant_db, _tenant_id = _verify_and_lookup_tenant_db(
+        admin_url,
+        platform_db=platform_db,
+        expected_run_id=expected_run_id,
+        tenant_code=tenant_code,
+    )
+    conv_uuid = str(UUID(conversation_id))
+    tenant_url = admin_url.set(database=tenant_db)
+    with psycopg.connect(to_psycopg_dsn(tenant_url), autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            sql.SQL("SELECT deleted_at FROM {} WHERE id = %s").format(sql.Identifier(AiConversation.__tablename__)),
+            (conv_uuid,),
+        )
+        row = cur.fetchone()
+        conv_exists = row is not None
+        deleted_at = row[0].isoformat() if row is not None and row[0] is not None else None
+
+        cur.execute(
+            sql.SQL("SELECT COUNT(*) FROM {} WHERE conversation_id = %s").format(
+                sql.Identifier(AiMessage.__tablename__)
+            ),
+            (conv_uuid,),
+        )
+        msg_row = cur.fetchone()
+        message_count = int(msg_row[0]) if msg_row is not None else 0
+
+        cur.execute(
+            sql.SQL("SELECT COUNT(*) FROM {} WHERE conversation_id = %s").format(
+                sql.Identifier(AiModelCall.__tablename__)
+            ),
+            (conv_uuid,),
+        )
+        call_row = cur.fetchone()
+        model_call_count = int(call_row[0]) if call_row is not None else 0
+
+        cur.execute(
+            sql.SQL("SELECT COUNT(*) FROM {} WHERE conversation_id = %s").format(
+                sql.Identifier(AiConfirmation.__tablename__)
+            ),
+            (conv_uuid,),
+        )
+        conf_row = cur.fetchone()
+        confirmation_count = int(conf_row[0]) if conf_row is not None else 0
+
+    return {
+        "conversation_exists": conv_exists,
+        "deleted_at": deleted_at,
+        "message_count": message_count,
+        "model_call_count": model_call_count,
+        "confirmation_count": confirmation_count,
+    }
+
+
+def inspect_s6_ai_audit_event(
+    admin_url: URL,
+    *,
+    platform_db: str,
+    expected_run_id: str,
+    tenant_code: str,
+    target_id: str,
+) -> dict[str, object]:
+    """只读核验指定租户库中对目标对象的 AI 写入审计（含 via_ai 与 confirmation_id）。"""
+    from app.db.audit_partitioning import TENANT_AUDIT_ROOT
+
+    _platform_url, tenant_db, _tenant_id = _verify_and_lookup_tenant_db(
+        admin_url,
+        platform_db=platform_db,
+        expected_run_id=expected_run_id,
+        tenant_code=tenant_code,
+    )
+    tenant_url = admin_url.set(database=tenant_db)
+    with psycopg.connect(to_psycopg_dsn(tenant_url), autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            sql.SQL(
+                "SELECT action, detail FROM {} "
+                "WHERE target_id = %s AND (detail->>'via_ai') = 'true' "
+                "ORDER BY occurred_at DESC LIMIT 1"
+            ).format(sql.Identifier(TENANT_AUDIT_ROOT)),
+            (target_id.strip(),),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return {"found": False, "action": None, "via_ai": False, "confirmation_id": None}
+    action_str = str(row[0])
+    detail = row[1] if isinstance(row[1], dict) else {}
+    return {
+        "found": True,
+        "action": action_str,
+        "via_ai": bool(detail.get("via_ai")),
+        "confirmation_id": str(detail["confirmation_id"]) if detail.get("confirmation_id") else None,
+    }
+
+
 def _list_lingering_conflict_databases(
     admin_url: URL,
     *,
@@ -2441,6 +2545,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     insp_xlsx_parser.add_argument("--file-path", required=True, help="待解析的 .xlsx 文件路径")
 
+    insp_ai_conv_parser = subparsers.add_parser(
+        "inspect-s6-ai-conv-state",
+        help="只读核验指定 AI 会话删除后的消息清除、计量与确认审计保留状态，输出 JSON",
+    )
+    insp_ai_conv_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
+    insp_ai_conv_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
+    insp_ai_conv_parser.add_argument("--tenant-code", required=True, help="目标 E2E 租户编码")
+    insp_ai_conv_parser.add_argument("--conversation-id", required=True, help="待核验的 AI 会话 UUID")
+
+    insp_ai_audit_parser = subparsers.add_parser(
+        "inspect-s6-ai-audit",
+        help="只读核验指定目标对象的 AI 写入审计（via_ai 与 confirmation_id），输出 JSON",
+    )
+    insp_ai_audit_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
+    insp_ai_audit_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
+    insp_ai_audit_parser.add_argument("--tenant-code", required=True, help="目标 E2E 租户编码")
+    insp_ai_audit_parser.add_argument("--target-id", required=True, help="目标对象 UUID")
+
     return parser
 
 
@@ -2666,6 +2788,26 @@ def main(
         if args.command == "inspect-xlsx-watermark":
             xlsx_info = inspect_xlsx_watermark(args.file_path)
             out.write(json.dumps(xlsx_info, ensure_ascii=False) + "\n")
+            return 0
+        if args.command == "inspect-s6-ai-conv-state":
+            ai_conv_info = inspect_s6_ai_conversation_state(
+                admin_url,
+                platform_db=args.database,
+                expected_run_id=args.run_id,
+                tenant_code=args.tenant_code,
+                conversation_id=args.conversation_id,
+            )
+            out.write(json.dumps(ai_conv_info, ensure_ascii=False) + "\n")
+            return 0
+        if args.command == "inspect-s6-ai-audit":
+            ai_audit_info = inspect_s6_ai_audit_event(
+                admin_url,
+                platform_db=args.database,
+                expected_run_id=args.run_id,
+                tenant_code=args.tenant_code,
+                target_id=args.target_id,
+            )
+            out.write(json.dumps(ai_audit_info, ensure_ascii=False) + "\n")
             return 0
         raise E2EDbError(f"不支持的子命令：{args.command}")
     except TerminationSignalError as exc:
