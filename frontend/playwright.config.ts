@@ -19,7 +19,7 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: /\/(?:slice(?:1|2|3a)|s3b|s4|s5a|s5b|s6)-[^/]+\.spec\.ts$/,
+      testIgnore: [/\/(?:slice(?:1|2|3a)|s3b|s4|s5a|s5b|s6)-[^/]+\.spec\.ts$/, /\/prod-stack\//],
       use: {
         ...devices['Desktop Chrome'],
         baseURL: brandThemeBaseURL,

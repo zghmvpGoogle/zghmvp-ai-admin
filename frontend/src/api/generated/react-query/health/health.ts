@@ -21,7 +21,8 @@ import type {
 
 import type {
   ErrorResponse,
-  HealthRead
+  HealthRead,
+  HealthUnavailableRead
 } from '../../model';
 
 import { apiFetch } from '../../../../lib/api-client';
@@ -79,7 +80,7 @@ export const getGetHealthUrl = () => {
 }
 
 /**
- * @summary 健康检查
+ * @summary 存活检查
  */
 export const getHealth = async ( options?: RequestInit): Promise<getHealthResponse> => {
 
@@ -125,7 +126,7 @@ export type GetHealthQueryResult = NonNullable<Awaited<ReturnType<typeof getHeal
 export type GetHealthQueryError = ErrorResponse
 
 
-/** @summary 健康检查 */
+/** @summary 存活检查 */
 export function useGetHealth<TData = Awaited<ReturnType<typeof getHealth>>, TError = ErrorResponse>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getHealth>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -136,7 +137,7 @@ export function useGetHealth<TData = Awaited<ReturnType<typeof getHealth>>, TErr
       >, }
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary 健康检查 */
+/** @summary 存活检查 */
 export function useGetHealth<TData = Awaited<ReturnType<typeof getHealth>>, TError = ErrorResponse>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getHealth>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -147,18 +148,142 @@ export function useGetHealth<TData = Awaited<ReturnType<typeof getHealth>>, TErr
       >, }
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary 健康检查 */
+/** @summary 存活检查 */
 export function useGetHealth<TData = Awaited<ReturnType<typeof getHealth>>, TError = ErrorResponse>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getHealth>>, TError, TData>>, }
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary 健康检查 */
+/** @summary 存活检查 */
 export function useGetHealth<TData = Awaited<ReturnType<typeof getHealth>>, TError = ErrorResponse>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getHealth>>, TError, TData>>, }
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetHealthQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type getHealthReadyResponse200 = {
+  data: HealthRead
+  status: 200
+}
+
+export type getHealthReadyResponse503 = {
+  data: HealthUnavailableRead
+  status: 503
+}
+
+export type getHealthReadyResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 503>
+}
+
+export type getHealthReadyResponseSuccess = (getHealthReadyResponse200) & {
+  headers: Headers;
+};
+export type getHealthReadyResponseError = (getHealthReadyResponse503 | getHealthReadyResponseDefault) & {
+  headers: Headers;
+};
+
+export type getHealthReadyResponse = (getHealthReadyResponseSuccess | getHealthReadyResponseError)
+
+export const getGetHealthReadyUrl = () => {
+
+
+
+
+  return `/api/v1/health/ready`
+}
+
+/**
+ * @summary 就绪探针
+ */
+export const getHealthReady = async ( options?: RequestInit): Promise<getHealthReadyResponse> => {
+
+  return apiFetch<getHealthReadyResponse>(getGetHealthReadyUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetHealthReadyQueryKey = () => {
+    return [
+    `/api/v1/health/ready`
+    ] as const;
+    }
+
+
+export const getGetHealthReadyQueryOptions = <TData = Awaited<ReturnType<typeof getHealthReady>>, TError = HealthUnavailableRead | ErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getHealthReady>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetHealthReadyQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getHealthReady>>> = ({ signal }) => getHealthReady({ signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getHealthReady>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetHealthReadyQueryResult = NonNullable<Awaited<ReturnType<typeof getHealthReady>>>
+export type GetHealthReadyQueryError = HealthUnavailableRead | ErrorResponse
+
+
+/** @summary 就绪探针 */
+export function useGetHealthReady<TData = Awaited<ReturnType<typeof getHealthReady>>, TError = HealthUnavailableRead | ErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getHealthReady>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getHealthReady>>,
+          TError,
+          Awaited<ReturnType<typeof getHealthReady>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 就绪探针 */
+export function useGetHealthReady<TData = Awaited<ReturnType<typeof getHealthReady>>, TError = HealthUnavailableRead | ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getHealthReady>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getHealthReady>>,
+          TError,
+          Awaited<ReturnType<typeof getHealthReady>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 就绪探针 */
+export function useGetHealthReady<TData = Awaited<ReturnType<typeof getHealthReady>>, TError = HealthUnavailableRead | ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getHealthReady>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 就绪探针 */
+export function useGetHealthReady<TData = Awaited<ReturnType<typeof getHealthReady>>, TError = HealthUnavailableRead | ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getHealthReady>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetHealthReadyQueryOptions(options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

@@ -2593,6 +2593,7 @@ def main(
                         "database": db_name,
                         "run_id": resolved_run_id,
                         "platform_database_url": db_url,
+                        "migration_database_url": db_url,
                     },
                     ensure_ascii=False,
                 )

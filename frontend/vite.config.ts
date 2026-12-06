@@ -15,6 +15,9 @@ const apiProxy = {
 }
 
 export default defineConfig({
+  build: {
+    sourcemap: 'hidden',
+  },
   resolve: {
     tsconfigPaths: true,
   },

@@ -9,12 +9,18 @@
 | Node.js | 26.14.0（LTS） | `frontend/.nvmrc`、`frontend/package.json` 的 `engines` |
 | pnpm | 12.26.0 | `frontend/package.json` 的 `packageManager`（pnpm 会自动切换到该版本） |
 | Python | 3.15.2 | `backend/.python-version`、`backend/pyproject.toml` 的 `requires-python` |
-| PostgreSQL | 18 | `.github/workflows/ci.yml`（`postgres:18`）与后端架构方案技术栈总览 |
-| uv | 本机安装（核对时 0.13.9） | — |
+| PostgreSQL | 18.6（`postgres:18.6-bookworm@sha256:f1ea2a1a4fb7b68d4836be1fdcb8a6466a89b072158bf9d97663600538c294c5`） | `deploy/compose.yaml`、`.github/workflows/ci.yml` 与后端架构方案 |
+| uv | 0.13.9（`ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d`） | `backend/Dockerfile`、`.github/workflows/ci.yml` |
+| 生产容器基础镜像 | `python:3.15.2-slim-bookworm@sha256:498829c717b1e59fc42f0e7865eafe4e04ca0f70a3769d4ae70ba218df54507c`、`node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c`、`nginx:1.28.3-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236`、`glitchtip/glitchtip:7.0.0@sha256:c245745b4179667da3aebd73fb8d4f1fd918f7d68ba07d1fd73ea688933b6e01`、`valkey/valkey:8.1.11-alpine@sha256:2602ace2be6569bc2bbb06f873776516ab9089821525be34f4305c67eb9db02a` | `backend/Dockerfile`、`deploy/nginx/Dockerfile`、`deploy/compose.yaml` |
 | 前端依赖 | 全部精确版本（含 Tiptap 富文本 `@tiptap/react 3.35.1`、`@tiptap/starter-kit 3.35.1`、`@tiptap/pm 3.35.1`、`@tiptap/extensions 3.35.1`（仅使用 `Placeholder` 与 `CharacterCount`，不引入 `@tiptap/extension-image` 与 HTML 清洗库）） | `frontend/pnpm-lock.yaml` |
-| 后端依赖 | 全部精确版本（含运行底座 `psycopg 3.3.9`、`sqlalchemy[asyncio] 2.1.9`、`uvicorn 0.55.0`、`python-multipart 0.0.34`、`argon2-cffi 25.1.0`、`pyjwt 2.15.1`、`cryptography 51.0.1`、`procrastinate 3.12.0`、`openpyxl 3.1.5`、`pydantic-ai-slim 2.78.0`、`httpx2 2.17.0`（运行期 AI 出网守卫与测试客户端共用）、`markdown-it-py 4.3.0`） | `backend/pyproject.toml`、`backend/uv.lock` |
+| 后端依赖 | 全部精确版本（含运行底座 `psycopg 3.3.9`、`sqlalchemy[asyncio] 2.1.9`、`uvicorn 0.55.0`、`python-multipart 0.0.34`、`argon2-cffi 25.1.0`、`pyjwt 2.15.1`、`cryptography 51.0.1`、`procrastinate 3.12.0`、`openpyxl 3.1.5`、`pydantic-ai-slim 2.78.0`、`httpx2 2.17.0`（运行期 AI 出网守卫与测试客户端共用）、`markdown-it-py 4.3.0`、`sentry-sdk 3.0.2`） | `backend/pyproject.toml`、`backend/uv.lock` |
 
-后端 pytest 夹具依赖真实 PostgreSQL 18（通过环境变量 `TEST_POSTGRES_ADMIN_URL` 指定管理库连接串，如 `postgresql+psycopg://postgres:postgres@localhost:5432/postgres`；缺失时直接报错，不静默跳过）。
+后端配置环境变量与双账号/文件注入约定（S7A / ADR 0012）：
+
+- **双数据库账号**：`PLATFORM_DATABASE_URL` 供运行进程（`web` 与 `worker` 业务访问）使用低权限账号 `zghmvp_app`；`MIGRATION_DATABASE_URL` 专供 DDL、租户开通建库/迁移、每日备份、维护窗口升级与单租户恢复使用高权限迁移账号 `zghmvp_migrator`（与 `PLATFORM_DATABASE_URL` 必须同主机、同端口、同平台库名；缺失时 DDL 入口直接抛出 `SettingsError`，绝不静默回退；`web` 容器严禁注入该变量）。
+- **`<NAME>_FILE` 密钥文件约定**：全部敏感环境变量（`PLATFORM_DATABASE_URL`、`MIGRATION_DATABASE_URL`、`TOKEN_SIGNING_KEY`、`CONFIG_ENCRYPTION_KEY`）均支持通过 `<NAME>_FILE` 指向 Docker secrets 只读文件（如 `/run/secrets/platform_database_url`）；同时设置 `<NAME>` 与 `<NAME>_FILE`、文件缺失或值为占位符 `CHANGE_ME` 时启动立即报错中止。
+- **运维路径与发布标识**：`BACKUP_ROOT` 指定备份卷根目录（含 `base/`、`wal/`、`dumps/`、`maintenance/`，仅挂载到 `worker` 与 `ops` 容器）；`APP_RELEASE` 标识当前发布版本（写入后端 Sentry `release` 与构建期 `VITE_APP_RELEASE`）。
+- 后端 pytest 夹具依赖真实 PostgreSQL 18（通过环境变量 `TEST_POSTGRES_ADMIN_URL` 指定管理库连接串，如 `postgresql+psycopg://postgres:postgres@localhost:5432/postgres`；缺失时直接报错，不静默跳过；B1–B4 备份/恢复演练依赖本机安装 PostgreSQL 18 客户端工具 `pg_dump`、`pg_restore`、`pg_basebackup`、`pg_verifybackup`、`pg_archivecleanup`）。
 
 平台任务队列 worker（在 `backend/` 目录下运行，读取 `.env` 或环境变量中的 `PLATFORM_DATABASE_URL`、`TOKEN_SIGNING_KEY`、`CONFIG_ENCRYPTION_KEY`、`APP_ENV`、`FILE_STORAGE_ROOT`、`FILE_DELIVERY_MODE`；其中 `CONFIG_ENCRYPTION_KEY` 为 32 字节 URL 安全 Base64 主密钥，本地运行 `scripts/dev_env.py` 会与 `TOKEN_SIGNING_KEY` 一并自动生成并设置 `FILE_DELIVERY_MODE=direct` 写入未入库的本地 `.env`，绝不读取或打印 `.env.local`；生产部署经 Nginx 内部路径交付时设为 `FILE_DELIVERY_MODE=x_accel`）：
 

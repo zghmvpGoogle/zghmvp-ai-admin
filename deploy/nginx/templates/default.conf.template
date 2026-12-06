@@ -1,0 +1,222 @@
+# 生产站点 Nginx 模板（由 nginx 官方 entrypoint envsubst 渲染到 /tmp/nginx/conf.d/default.conf）
+# 环境变量：PUBLIC_HOSTNAME、GLITCHTIP_FRONTEND_PROJECT_ID
+
+upstream zghmvp_web {
+    server web:8000;
+    keepalive 32;
+}
+
+upstream zghmvp_glitchtip {
+    server glitchtip:8000;
+    keepalive 8;
+}
+
+# HTTP 80 仅做 301 强制跳转 HTTPS
+server {
+    listen 80;
+    server_name ${PUBLIC_HOSTNAME};
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${PUBLIC_HOSTNAME};
+
+    ssl_certificate     /etc/nginx/certs/tls.crt;
+    ssl_certificate_key /etc/nginx/certs/tls.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         HIGH:!aNULL:!MD5;
+    ssl_prefer_server_ciphers on;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 10m;
+
+    root /usr/share/nginx/html;
+    index index.html;
+    autoindex off;
+
+    # 覆盖 20 MB 单文件上传上限 + multipart 表单开销
+    client_max_body_size 25m;
+
+    include /etc/nginx/security_headers.conf;
+
+    # 统一错误页映射
+    error_page 429 = @rate_limited;
+    error_page 502 = @upstream_502;
+    error_page 504 = @upstream_504;
+    error_page 503 @maintenance_page;
+
+    # 禁止访问任何 .map 源码映射文件
+    location ~* \.map$ {
+        include /etc/nginx/security_headers.conf;
+        return 404;
+    }
+
+    # 内部文件下载转发位置（生产 FILE_DELIVERY_MODE=x_accel，外部直接访问一律 404）
+    location ^~ /_protected_files/ {
+        internal;
+        alias /var/lib/zghmvp/files/;
+        include /etc/nginx/security_headers.conf;
+        add_header Cache-Control "no-store" always;
+    }
+
+    # 存活与就绪探针豁免维护开关与限流（供容器健康检查与升级脚本探测）
+    location = /api/v1/health {
+        include /etc/nginx/security_headers.conf;
+        proxy_pass http://zghmvp_web;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Request-ID $req_id;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location = /api/v1/health/ready {
+        include /etc/nginx/security_headers.conf;
+        proxy_pass http://zghmvp_web;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Request-ID $req_id;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # SSE 实时事件流：彻底关闭缓冲与缓存，保持 3600 秒长连接
+    location = /api/v1/events/stream {
+        if (-f /etc/nginx/runtime/maintenance.on) {
+            return 503;
+        }
+        error_page 503 = @maintenance_api;
+        limit_req zone=api_zone burst=40 nodelay;
+        include /etc/nginx/security_headers.conf;
+        add_header X-Accel-Buffering "no" always;
+        add_header Cache-Control "no-cache, no-transform" always;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Request-ID $req_id;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_pass http://zghmvp_web;
+    }
+
+    # 认证与会话敏感入口：独立 auth 限流区（10r/m burst=10 nodelay）
+    location ~ ^/api/v1/session/(login|refresh|password|platform)$ {
+        if (-f /etc/nginx/runtime/maintenance.on) {
+            return 503;
+        }
+        error_page 503 = @maintenance_api;
+        limit_req zone=auth_zone burst=10 nodelay;
+        include /etc/nginx/security_headers.conf;
+        proxy_read_timeout 120s;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Request-ID $req_id;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_pass http://zghmvp_web;
+    }
+
+    # 其余后端接口：api 限流区（20r/s burst=40 nodelay）
+    location /api/ {
+        if (-f /etc/nginx/runtime/maintenance.on) {
+            return 503;
+        }
+        error_page 503 = @maintenance_api;
+        limit_req zone=api_zone burst=40 nodelay;
+        include /etc/nginx/security_headers.conf;
+        proxy_read_timeout 120s;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Request-ID $req_id;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_pass http://zghmvp_web;
+    }
+
+    # 前端 Sentry / GlitchTip 同源监控隧道（仅允许 POST，其余 405）
+    location = /_monitoring/envelope {
+        if ($request_method != POST) {
+            return 405;
+        }
+        limit_req zone=monitoring_zone burst=10;
+        client_max_body_size 1m;
+        include /etc/nginx/security_headers.conf;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host glitchtip:8000;
+        proxy_set_header X-Request-ID $req_id;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_pass http://zghmvp_glitchtip/api/${GLITCHTIP_FRONTEND_PROJECT_ID}/envelope/;
+    }
+
+    # 带哈希构建产物长效不可变缓存
+    location ^~ /assets/ {
+        include /etc/nginx/security_headers.conf;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        try_files $uri =404;
+    }
+
+    # SPA 入口与静态文件：index.html 禁用缓存，维护开关开启时返回 maintenance.html
+    location / {
+        if (-f /etc/nginx/runtime/maintenance.on) {
+            return 503;
+        }
+        include /etc/nginx/security_headers.conf;
+        add_header Cache-Control "no-store" always;
+        try_files $uri /index.html;
+    }
+
+    location @maintenance_api {
+        internal;
+        include /etc/nginx/security_headers.conf;
+        add_header Retry-After "300" always;
+        add_header Cache-Control "no-store" always;
+        default_type application/json;
+        return 503 '{"code":"SYSTEM_MAINTENANCE","message":"系统正在计划维护，请稍后重试","detail":null}';
+    }
+
+    location @maintenance_page {
+        internal;
+        include /etc/nginx/security_headers.conf;
+        add_header Retry-After "300" always;
+        add_header Cache-Control "no-store" always;
+        default_type text/html;
+        root /etc/nginx/maintenance;
+        rewrite ^ /maintenance.html break;
+    }
+
+    location @rate_limited {
+        internal;
+        include /etc/nginx/security_headers.conf;
+        add_header Retry-After "60" always;
+        add_header Cache-Control "no-store" always;
+        default_type application/json;
+        return 429 '{"code":"RATE_LIMITED","message":"请求过于频繁，请稍后重试","detail":{"retry_after_seconds":60}}';
+    }
+
+    location @upstream_502 {
+        internal;
+        include /etc/nginx/security_headers.conf;
+        add_header Cache-Control "no-store" always;
+        default_type application/json;
+        return 502 '{"code":"INTERNAL_ERROR","message":"服务暂时不可用，请稍后重试","detail":null}';
+    }
+
+    location @upstream_504 {
+        internal;
+        include /etc/nginx/security_headers.conf;
+        add_header Cache-Control "no-store" always;
+        default_type application/json;
+        return 504 '{"code":"INTERNAL_ERROR","message":"服务暂时不可用，请稍后重试","detail":null}';
+    }
+}

@@ -65,6 +65,7 @@ from app.auth.permissions import (
     PLATFORM_APPROVAL_READ,
     PLATFORM_AUDIT_EXPORT,
     PLATFORM_AUDIT_READ,
+    PLATFORM_OPS_READ,
     PLATFORM_PERMISSION_CODES,
     PLATFORM_PLAN_CREATE,
     PLATFORM_PLAN_READ,
@@ -211,6 +212,8 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         "platform:ai:read",
         "platform:ai:edit",
     }
+    ops_platform_codes = {PLATFORM_OPS_READ}
+    assert ops_platform_codes == {"platform:ops:read"}
     expected_codes = (
         admin_codes
         | plan_codes
@@ -221,6 +224,7 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         | approval_codes
         | announcement_codes
         | ai_platform_codes
+        | ops_platform_codes
     )
     assert expected_codes == PLATFORM_PERMISSION_CODES
     assert list_permission_codes(scope=PermissionScope.PLATFORM) == tuple(sorted(PLATFORM_PERMISSION_CODES))

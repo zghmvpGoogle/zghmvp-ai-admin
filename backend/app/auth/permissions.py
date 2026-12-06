@@ -10,6 +10,9 @@ from types import MappingProxyType
 from typing import Final
 from uuid import UUID
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.errors import AppError, ErrorCode
 from app.db.platform.accounts import (
     PlatformAccount,
@@ -105,6 +108,9 @@ PLATFORM_TASK_READ: Final[str] = "platform:task:read"
 # 平台审计日志模块权限码（#100 / #103）
 PLATFORM_AUDIT_READ: Final[str] = "platform:audit:read"
 PLATFORM_AUDIT_EXPORT: Final[str] = "platform:audit:export"
+
+# 平台运维监控模块权限码（#129 / #130）
+PLATFORM_OPS_READ: Final[str] = "platform:ops:read"
 
 # 租户部门管理模块权限码（#46 / #50）
 ORG_DEPARTMENT_READ: Final[str] = "org:department:read"
@@ -863,6 +869,14 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         description="配置核准 AI 供应商密钥、维护模型与单价、配置场景默认路由及测试连接",
     ),
     PermissionDescriptor(
+        code=PLATFORM_OPS_READ,
+        scope=PermissionScope.PLATFORM,
+        module="ops",
+        module_title="运维监控",
+        name="查看平台运行状态",
+        description="查看平台各组件健康检查状态与当前未恢复告警清单",
+    ),
+    PermissionDescriptor(
         code=AI_SETTING_READ,
         scope=PermissionScope.TENANT,
         module="ai",
@@ -1209,6 +1223,26 @@ def is_available_platform_admin(
     )
 
 
+async def list_available_platform_admin_account_ids(platform_session: AsyncSession) -> tuple[UUID, ...]:
+    """查询全部处于可用状态的平台管理员账号编号（集中唯一 SQL 口径，供运维告警与平台通知使用）。"""
+    rows = (
+        (
+            await platform_session.execute(
+                select(PlatformAccount.id)
+                .join(PlatformAdmin, PlatformAdmin.account_id == PlatformAccount.id)
+                .where(
+                    PlatformAccount.status == PlatformAccountStatus.ACTIVE,
+                    PlatformAdmin.status == PlatformAdminStatus.ENABLED,
+                )
+                .order_by(PlatformAccount.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return tuple(rows)
+
+
 def list_grouped_permission_options(
     *,
     scope: PermissionScope = PermissionScope.TENANT,
@@ -1345,6 +1379,7 @@ __all__ = [
     "PLATFORM_ANNOUNCEMENT_READ",
     "PLATFORM_ANNOUNCEMENT_REVOKE",
     "PLATFORM_APPROVAL_READ",
+    "PLATFORM_OPS_READ",
     "PLATFORM_PERMISSION_CODES",
     "PLATFORM_PLAN_CREATE",
     "PLATFORM_PLAN_READ",
@@ -1386,6 +1421,7 @@ __all__ = [
     "get_permission_descriptor",
     "has_platform_permission",
     "is_available_platform_admin",
+    "list_available_platform_admin_account_ids",
     "list_grouped_permission_options",
     "list_permission_codes",
     "resolve_platform_subject",

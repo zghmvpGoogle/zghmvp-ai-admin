@@ -271,6 +271,7 @@ def _make_settings(
     return Settings(
         app_env=AppEnv.DEVELOPMENT,
         platform_database_url=SecretStr(platform_db_url),
+        migration_database_url=SecretStr(platform_db_url),
         token_signing_key=SecretStr(signing_key),
         config_encryption_key=SecretStr(encryption_key),
         file_storage_root=str(storage_root),

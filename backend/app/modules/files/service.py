@@ -785,6 +785,95 @@ async def find_orphan_disk_files(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class TenantFilesRestoreReport:
+    """单租户恢复第 10 步（reconcile_files）文件卷对账结果摘要。"""
+
+    pending_cleanup_count: int
+    pending_cleanup_relpaths: tuple[str, ...]
+    purged_missing_disk_count: int
+    purged_file_ids: tuple[str, ...]
+    previous_used_bytes: int
+    actual_used_bytes: int
+    actual_file_count: int
+
+
+# 不注册为 AI 工具：单租户恢复文件卷对账仅供运维恢复 CLI 服务调用。
+async def reconcile_tenant_files_after_restore(
+    tenant_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    storage_root: Path,
+    restore_run_id: UUID,
+    now: datetime | None = None,
+) -> TenantFilesRestoreReport:
+    """单租户恢复文件卷三方对账：磁盘多出文件移入待清理目录，库有磁盘无置 purged，并重算存储用量。"""
+    import shutil
+
+    effective_now = utc_now() if now is None else now
+    root_resolved = storage_root.resolve()
+    pending_root = root_resolved / "pending_cleanup" / "tenants" / str(tenant_id) / str(restore_run_id)
+
+    # 1. 复用 S5A 孤立文件识别（min_age_seconds=-60.0 确保刚产生的新增磁盘文件亦被识别）
+    orphan_paths = await find_orphan_disk_files(
+        tenant_session,
+        tenant_id=tenant_id,
+        storage_root=root_resolved,
+        min_age_seconds=-60.0,
+        now=effective_now,
+    )
+    moved_relpaths: list[str] = []
+    for orphan in orphan_paths:
+        rel = orphan.relative_to(root_resolved)
+        dest = pending_root / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(orphan), str(dest))
+        moved_relpaths.append(rel.as_posix())
+
+    # 2. 数据库中非 purged 记录若磁盘实体缺失，标记为 purged 并列入报告
+    active_rows = list(
+        (
+            await tenant_session.execute(
+                select(StoredFile)
+                .where(StoredFile.status != FileStatus.PURGED.value)
+                .order_by(StoredFile.id.asc())
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    purged_ids: list[str] = []
+    tenant_ns = StorageNamespace.tenant(tenant_id)
+    for row in active_rows:
+        try:
+            disk_path = resolve_storage_path(root_resolved, tenant_ns, row.storage_key, file_id=row.id)
+        except ValueError:
+            disk_path = None
+        if disk_path is None or not disk_path.is_file():
+            row.status = FileStatus.PURGED.value
+            row.bound_object_type = None
+            row.bound_object_id = None
+            if row.deleted_at is None:
+                row.deleted_at = effective_now
+            row.purged_at = effective_now
+            purged_ids.append(str(row.id))
+
+    await tenant_session.flush()
+
+    # 3. 复用 S5A 用量校准重算存储用量
+    calibration = await recalculate_usage(tenant_session, tenant_id=tenant_id, now=effective_now)
+    return TenantFilesRestoreReport(
+        pending_cleanup_count=len(moved_relpaths),
+        pending_cleanup_relpaths=tuple(moved_relpaths),
+        purged_missing_disk_count=len(purged_ids),
+        purged_file_ids=tuple(purged_ids),
+        previous_used_bytes=calibration.previous_used_bytes,
+        actual_used_bytes=calibration.actual_used_bytes,
+        actual_file_count=calibration.actual_file_count,
+    )
+
+
 # 不注册为 AI 工具：查询到期/超期文件列表仅供留存清理服务调用。
 async def list_files_for_retention(
     tenant_session: AsyncSession,

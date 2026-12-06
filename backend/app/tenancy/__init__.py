@@ -13,6 +13,11 @@ from app.tenancy.database import (
     drop_tenant_database,
     tenant_database_lock_key,
 )
+from app.tenancy.migration_engine import (
+    bind_migration_database_url,
+    get_bound_migration_database_url,
+    resolve_migration_database_url,
+)
 from app.tenancy.migrator import (
     MigrateAllTenantsResult,
     SkippedTenantMigration,
@@ -95,6 +100,7 @@ __all__ = [
     "TenantMigrationRevisionError",
     "TenantNotFoundError",
     "TenantUnavailableReason",
+    "bind_migration_database_url",
     "build_tenant_database_url",
     "create_tenant_database",
     "create_tenant_engine",
@@ -103,6 +109,7 @@ __all__ = [
     "dispose_tenant_engine",
     "drop_tenant_database",
     "evaluate_tenant_access",
+    "get_bound_migration_database_url",
     "get_default_tenant_engine_pool",
     "get_migration_head",
     "get_platform_schema_head",
@@ -113,6 +120,7 @@ __all__ = [
     "open_tenant_session",
     "parse_platform_database_url",
     "read_tenant_database_identity",
+    "resolve_migration_database_url",
     "resolve_tenant_display_status",
     "tenant_database_lock_key",
     "tenant_database_name",

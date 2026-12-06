@@ -1235,7 +1235,8 @@ def test_setup_converges_interrupted_provisioning_seed_tenants_to_ready_preservi
     with _managed_temp_db_name(explicit_admin) as (_db_name, db_url):
         env = _base_dev_env(explicit_admin, db_url)
 
-        async def _abort_before_worker(_url: str) -> None:
+        async def _abort_before_worker(_url: str, *, migration_database_url: str | None = None) -> None:
+            _ = migration_database_url
             raise dev_env.DevEnvError("模拟 worker 消费前中断")
 
         with monkeypatch.context() as mp:

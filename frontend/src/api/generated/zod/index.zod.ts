@@ -8,6 +8,7 @@ export * from './grants/grants.zod';
 export * from './groups/groups.zod';
 export * from './health/health.zod';
 export * from './notifications/notifications.zod';
+export * from './ops/ops.zod';
 export * from './org/org.zod';
 export * from './plans/plans.zod';
 export * from './platform/platform.zod';

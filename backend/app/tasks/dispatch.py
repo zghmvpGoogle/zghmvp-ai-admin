@@ -24,6 +24,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError, ErrorCode
 from app.db.platform.task_dispatches import TaskStatus, TaskVisibility
 from app.tasks.app import suppress_procrastinate_logging
+from app.tasks.ops_queries import (
+    PreRestorePostFinishedTask,
+    QueueHealthMetrics,
+    TenantQueueRestoreReport,
+    count_active_tenant_doing_jobs,
+    query_queue_health_metrics,
+    reconcile_tenant_queue_after_restore,
+)
 from app.tasks.registry import (
     DEFAULT_QUEUE,
     DEFAULT_TASK_REGISTRY,
@@ -67,7 +75,9 @@ __all__ = [
     "DispatchStatus",
     "OutboxEnqueueResult",
     "PlatformTaskJobState",
+    "PreRestorePostFinishedTask",
     "PreparedTenantRetry",
+    "QueueHealthMetrics",
     "TaskCenterMeta",
     "TaskKindDescriptor",
     "TaskPayload",
@@ -76,7 +86,9 @@ __all__ = [
     "TaskStatus",
     "TaskVisibility",
     "TaskWorkspace",
+    "TenantQueueRestoreReport",
     "TenantTaskPayload",
+    "count_active_tenant_doing_jobs",
     "defer_platform_task",
     "delete_tenant_task_dispatches",
     "enqueue_tenant_task",
@@ -92,6 +104,8 @@ __all__ = [
     "mark_running",
     "mark_succeeded",
     "prepare_tenant_task_retry",
+    "query_queue_health_metrics",
+    "reconcile_tenant_queue_after_restore",
     "register_task_kind",
     "report_progress",
 ]

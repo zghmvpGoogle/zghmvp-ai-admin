@@ -21,6 +21,7 @@ from tests.architecture.route_rules import route_violations
 PUBLIC_OR_LIMITED_OPERATIONS = frozenset(
     {
         "getHealth",
+        "getHealthReady",
         "login",
         "refreshSession",
         "getCurrentSession",

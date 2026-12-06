@@ -78,6 +78,11 @@ class TaskDispatch(PlatformBase):
             "created_at",
             postgresql_where=text("status IN ('queued', 'running')"),
         ),
+        Index(
+            "ix_task_dispatches_voided_by_restore",
+            "voided_by_restore_run_id",
+            postgresql_where=text("voided_by_restore_run_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -112,6 +117,11 @@ class TaskDispatch(PlatformBase):
     progress_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
     stage_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
     error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    voided_by_restore_run_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("tenant_restore_runs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     retryable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     state_version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default=text("1"))

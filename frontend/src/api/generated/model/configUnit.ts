@@ -21,4 +21,5 @@ export const ConfigUnit = {
   chars: 'chars',
   entries: 'entries',
   mb: 'mb',
+  percent: 'percent',
 } as const;

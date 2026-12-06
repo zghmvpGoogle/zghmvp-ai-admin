@@ -26,6 +26,7 @@ from app.core.config_store import ConfigStore, set_default_config_store
 from app.core.secret_box import SecretBox, generate_encryption_key
 from app.core.settings import AppEnv, FileDeliveryMode, Settings
 from app.main import create_app
+from app.tenancy import bind_migration_database_url
 from scripts._git_env import sanitized_git_env
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -235,8 +236,11 @@ def _temporary_database(
 @contextmanager
 def temporary_platform_database(raw_admin_url: str) -> Generator[tuple[str, str]]:
     """在真实 PostgreSQL 18 上创建临时平台库、执行 platform 迁移到 head，退出时强制删除。"""
-    with _temporary_database(raw_admin_url, section="platform") as result:
-        yield result
+    with (
+        _temporary_database(raw_admin_url, section="platform") as (db_name, db_url),
+        bind_migration_database_url(db_url),
+    ):
+        yield db_name, db_url
 
 
 @contextmanager
@@ -261,6 +265,7 @@ def platform_db_url(platform_admin_url: str) -> Iterator[str]:
 def test_settings(platform_db_url: str) -> Settings:
     return Settings(
         platform_database_url=SecretStr(platform_db_url),
+        migration_database_url=SecretStr(platform_db_url),
         token_signing_key=SecretStr(secrets.token_hex(32)),
         config_encryption_key=SecretStr(TEST_CONFIG_ENCRYPTION_KEY),
         app_env=AppEnv.TEST,

@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { createRootRouteWithContext, Outlet } from '@tanstack/react-router'
 
-import { SessionNotificationHost } from '@/components/common'
+import { SessionNotificationHost, SystemMaintenanceOverlay } from '@/components/common'
 import { RootErrorFallback, RootNotFoundFallback, useSessionAutoRefresh } from '@/features/session'
 import type { SessionManager } from '@/lib/session-manager'
 
@@ -17,6 +17,7 @@ function RootLayout() {
     <>
       <Outlet />
       <SessionNotificationHost store={sessionManager.store} />
+      <SystemMaintenanceOverlay />
     </>
   )
 }

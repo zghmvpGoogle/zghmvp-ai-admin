@@ -16,7 +16,7 @@ from uuid import UUID
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import select, text
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
@@ -49,6 +49,7 @@ from app.tenancy.database import (
     format_safe_database_error,
     is_platform_unavailable_error,
 )
+from app.tenancy.migration_engine import create_migration_sync_engine, resolve_migration_database_url
 from app.tenancy.naming import build_tenant_database_url, parse_platform_database_url, tenant_identity_marker
 from app.tenancy.routing import TenantEnginePool, dispose_tenant_engine, open_tenant_provisioning_session
 from app.tenancy.schema_version import DEFAULT_ALEMBIC_INI, TENANT_ALEMBIC_SECTION
@@ -428,7 +429,7 @@ def _run_alembic_upgrade_sync(
         if cancel_flag.is_set():
             raise _MigrationCancelledBeforeDdlError
 
-        sync_engine = create_engine(tenant_url, poolclass=NullPool, hide_parameters=True)
+        sync_engine = create_migration_sync_engine(tenant_url)
         try:
             with sync_engine.connect() as sync_conn:
                 # 在实际执行 DDL 的同一物理连接上核对当前库名与库身份标记，防止预检后同名换库
@@ -482,6 +483,7 @@ async def migrate_tenant(
     tenant_id: UUID,
     *,
     platform_engine: AsyncEngine,
+    migration_database_url: str | URL | None = None,
     alembic_config: Config | None = None,
     engine_pool: TenantEnginePool | None = None,
     actor_type: AuditActorType = AuditActorType.SYSTEM,
@@ -490,7 +492,7 @@ async def migrate_tenant(
     hostname: str | None = None,
     allow_provisioning: bool = False,
 ) -> TenantMigrationResult:
-    """对单个租户执行逐库迁移：取平台库咨询锁、核对库身份、升级到 head、记录版本/状态与审计。
+    """对单个租户执行逐库迁移：取平台库咨询锁、核对库身份、经迁移账号升级到 head、记录版本/状态与审计。
 
     并发与锁约定：
     - 跨进程并发：在平台库独立连接上采用非阻塞 pg_try_advisory_lock（按 tenant_id 隔离），同一租户
@@ -503,6 +505,7 @@ async def migrate_tenant(
     return await _migrate_tenant_impl(
         tenant_id,
         platform_engine=platform_engine,
+        migration_database_url=migration_database_url,
         alembic_config=alembic_config,
         engine_pool=engine_pool,
         actor_type=actor_type,
@@ -518,6 +521,7 @@ async def _migrate_tenant_impl(
     tenant_id: UUID,
     *,
     platform_engine: AsyncEngine,
+    migration_database_url: str | URL | None,
     alembic_config: Config | None,
     engine_pool: TenantEnginePool | None,
     actor_type: AuditActorType,
@@ -533,6 +537,7 @@ async def _migrate_tenant_impl(
 
     isolated_cfg, expected_head = _clone_and_validate_alembic_config(alembic_config)
     platform_url = parse_platform_database_url(platform_engine.url)
+    migration_url = resolve_migration_database_url(migration_database_url, platform_url=platform_url)
     lock_key = tenant_migration_lock_key(tenant_id)
     session_factory = create_platform_session_factory(platform_engine)
 
@@ -771,7 +776,7 @@ async def _migrate_tenant_impl(
                         failure_prefix="租户库迁移失败",
                     ) from exc
 
-                tenant_url = build_tenant_database_url(platform_url, database_name)
+                tenant_url = build_tenant_database_url(migration_url, database_name)
                 loop = asyncio.get_running_loop()
                 ddl_future = loop.run_in_executor(
                     None,
@@ -1108,6 +1113,7 @@ async def _migrate_tenant_impl(
 async def migrate_all_tenants(
     *,
     platform_engine: AsyncEngine,
+    migration_database_url: str | URL | None = None,
     alembic_config: Config | None = None,
     engine_pool: TenantEnginePool | None = None,
     actor_type: AuditActorType = AuditActorType.SYSTEM,
@@ -1117,8 +1123,12 @@ async def migrate_all_tenants(
 ) -> MigrateAllTenantsResult:
     """按租户编码升序逐个迁移全部租户库：跳过开通中/开通失败，单租户局部故障不中断其余租户。"""
     _validate_actor_params(actor_type=actor_type, os_user=os_user)
-    # 提前校验 Alembic 配置单 head，避免进入逐库循环后才发现配置损坏
+    # 提前校验 Alembic 配置单 head 与迁移账号连接串，避免进入逐库循环后才发现配置损坏
     _clone_and_validate_alembic_config(alembic_config)
+    resolved_migration_url = resolve_migration_database_url(
+        migration_database_url,
+        platform_url=platform_engine.url,
+    )
 
     session_factory = create_platform_session_factory(platform_engine)
     async with session_factory() as p_sess:
@@ -1162,6 +1172,7 @@ async def migrate_all_tenants(
             result = await _migrate_tenant_impl(
                 row_tenant_id,
                 platform_engine=platform_engine,
+                migration_database_url=resolved_migration_url,
                 alembic_config=alembic_config,
                 engine_pool=engine_pool,
                 actor_type=actor_type,

@@ -67,6 +67,10 @@ AI_AGENT_MODEL_TIMEOUT_CHAT_SECONDS_KEY: Final[str] = "ai.agent.model_timeout_ch
 AI_AGENT_MODEL_TIMEOUT_FILTER_SECONDS_KEY: Final[str] = "ai.agent.model_timeout_filter_seconds"
 AI_AGENT_MODEL_TIMEOUT_LONG_SECONDS_KEY: Final[str] = "ai.agent.model_timeout_long_seconds"
 RETENTION_AI_MESSAGE_DAYS_KEY: Final[str] = "retention.ai_message_days"
+RETENTION_BACKUP_DAYS_KEY: Final[str] = "retention.backup_days"
+OPS_DISK_WARN_PERCENT_KEY: Final[str] = "ops.disk_warn_percent"
+OPS_DISK_CRITICAL_PERCENT_KEY: Final[str] = "ops.disk_critical_percent"
+OPS_FAILED_TASKS_ALERT_COUNT_KEY: Final[str] = "ops.failed_tasks_alert_count"
 
 DEFAULT_AI_CONFIRMATION_TTL_SECONDS: Final[int] = 300
 MIN_AI_CONFIRMATION_TTL_SECONDS: Final[int] = 60
@@ -94,6 +98,18 @@ MAX_AI_MODEL_TIMEOUT_SECONDS: Final[int] = 60
 DEFAULT_RETENTION_AI_MESSAGE_DAYS: Final[int] = 90
 MIN_RETENTION_AI_MESSAGE_DAYS: Final[int] = 7
 MAX_RETENTION_AI_MESSAGE_DAYS: Final[int] = 365
+DEFAULT_RETENTION_BACKUP_DAYS: Final[int] = 30
+MIN_RETENTION_BACKUP_DAYS: Final[int] = 14
+MAX_RETENTION_BACKUP_DAYS: Final[int] = 90
+DEFAULT_OPS_DISK_WARN_PERCENT: Final[int] = 80
+MIN_OPS_DISK_WARN_PERCENT: Final[int] = 50
+MAX_OPS_DISK_WARN_PERCENT: Final[int] = 95
+DEFAULT_OPS_DISK_CRITICAL_PERCENT: Final[int] = 90
+MIN_OPS_DISK_CRITICAL_PERCENT: Final[int] = 60
+MAX_OPS_DISK_CRITICAL_PERCENT: Final[int] = 98
+DEFAULT_OPS_FAILED_TASKS_ALERT_COUNT: Final[int] = 5
+MIN_OPS_FAILED_TASKS_ALERT_COUNT: Final[int] = 1
+MAX_OPS_FAILED_TASKS_ALERT_COUNT: Final[int] = 100
 
 DEFAULT_ANNOUNCEMENT_MAX_MIN_READ_SECONDS: Final[int] = 60
 MIN_ANNOUNCEMENT_MAX_MIN_READ_SECONDS: Final[int] = 0
@@ -262,6 +278,7 @@ class ConfigUnit(StrEnum):
     CHARS = "chars"
     ENTRIES = "entries"
     MB = "mb"
+    PERCENT = "percent"
 
 
 UNIT_LABELS_ZH: Final[dict[ConfigUnit, str]] = {
@@ -274,6 +291,7 @@ UNIT_LABELS_ZH: Final[dict[ConfigUnit, str]] = {
     ConfigUnit.CHARS: "字符",
     ConfigUnit.ENTRIES: "条",
     ConfigUnit.MB: "MB",
+    ConfigUnit.PERCENT: "%",
 }
 
 
@@ -1338,6 +1356,62 @@ for _default_declaration in (
         minimum=MIN_RETENTION_AI_MESSAGE_DAYS,
         maximum=MAX_RETENTION_AI_MESSAGE_DAYS,
     ),
+    ConfigDeclaration(
+        name=RETENTION_BACKUP_DAYS_KEY,
+        title="备份与归档留存天数",
+        description="每日物理基础备份、逐库导出、维护冷备及对应 WAL 归档的最短保留天数（仅平台级配置，ADR 0014 §5.1）",
+        category=ConfigCategory.RETENTION,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_RETENTION_BACKUP_DAYS,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.DAYS,
+        minimum=MIN_RETENTION_BACKUP_DAYS,
+        maximum=MAX_RETENTION_BACKUP_DAYS,
+    ),
+    ConfigDeclaration(
+        name=OPS_DISK_WARN_PERCENT_KEY,
+        title="磁盘告警使用率阈值",
+        description="文件存储卷或备份卷已用空间比例达到该值时触发运维 warning 告警（须小于临界阈值，仅平台级配置）",
+        category=ConfigCategory.MONITORING,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_OPS_DISK_WARN_PERCENT,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.PERCENT,
+        minimum=MIN_OPS_DISK_WARN_PERCENT,
+        maximum=MAX_OPS_DISK_WARN_PERCENT,
+    ),
+    ConfigDeclaration(
+        name=OPS_DISK_CRITICAL_PERCENT_KEY,
+        title="磁盘临界使用率阈值",
+        description="文件存储卷或备份卷已用空间比例达到该值时触发运维 critical 告警（仅平台级配置）",
+        category=ConfigCategory.MONITORING,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_OPS_DISK_CRITICAL_PERCENT,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.PERCENT,
+        minimum=MIN_OPS_DISK_CRITICAL_PERCENT,
+        maximum=MAX_OPS_DISK_CRITICAL_PERCENT,
+    ),
+    ConfigDeclaration(
+        name=OPS_FAILED_TASKS_ALERT_COUNT_KEY,
+        title="任务批量失败告警阈值",
+        description="近 60 分钟内用户与租户异步任务进入失败状态的条数达到该值时触发运维告警（仅平台级配置）",
+        category=ConfigCategory.MONITORING,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_OPS_FAILED_TASKS_ALERT_COUNT,
+        allow_tenant_override=False,
+        stricter_direction=StricterDirection.NONE,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.ENTRIES,
+        minimum=MIN_OPS_FAILED_TASKS_ALERT_COUNT,
+        maximum=MAX_OPS_FAILED_TASKS_ALERT_COUNT,
+    ),
 ):
     CONFIG_REGISTRY.register(_default_declaration)
 
@@ -1395,6 +1469,12 @@ for _cross_rule in (
         right_key=AI_AGENT_RUN_TIMEOUT_SECONDS_KEY,
         operator="<",
         message="AI 摘要草稿模型超时必须小于单轮运行总时长",
+    ),
+    ConfigCrossRule(
+        left_key=OPS_DISK_WARN_PERCENT_KEY,
+        right_key=OPS_DISK_CRITICAL_PERCENT_KEY,
+        operator="<",
+        message="磁盘告警使用率阈值必须小于磁盘临界使用率阈值",
     ),
 ):
     CONFIG_REGISTRY.register_cross_rule(_cross_rule)

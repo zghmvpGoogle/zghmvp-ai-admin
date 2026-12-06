@@ -15,13 +15,12 @@ from sqlalchemy import text
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import OperationalError as SAOperationalError
 from sqlalchemy.exc import StatementError
-from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
-from sqlalchemy.pool import NullPool
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.errors import AppError, ErrorCode
+from app.tenancy.migration_engine import create_migration_async_engine, resolve_migration_database_url
 from app.tenancy.naming import (
     build_tenant_database_url,
-    parse_platform_database_url,
     tenant_database_name,
     tenant_identity_marker,
     validate_tenant_database_name,
@@ -280,10 +279,10 @@ async def _fetch_database_status(
     return True, str(marker) if marker is not None else None
 
 
-async def _database_has_user_tables(platform_url: URL, database_name: str) -> bool:
+async def _database_has_user_tables(migration_url: URL, database_name: str) -> bool:
     """检查目标库非系统命名空间中是否存在任何普通表、分区表或外部表（relkind IN ('r', 'p', 'f')）。"""
-    target_url = build_tenant_database_url(platform_url, database_name)
-    inspect_engine = create_async_engine(target_url, poolclass=NullPool, hide_parameters=True)
+    target_url = build_tenant_database_url(migration_url, database_name)
+    inspect_engine = create_migration_async_engine(target_url)
     try:
         async with inspect_engine.connect() as conn:
             result = await conn.execute(
@@ -332,13 +331,14 @@ async def _write_database_identity_comment(
 
 
 async def create_tenant_database(
-    platform_database_url: str | URL,
+    migration_database_url: str | URL | None = None,
     *,
     tenant_id: UUID,
     tenant_code: str,
     database_name: str | None = None,
+    platform_url: str | URL | None = None,
 ) -> CreateTenantDatabaseResult:
-    """建库原语（按开通第 1 步可重复执行规则，按目标库名持有平台库跨进程咨询锁互斥）。
+    """建库原语（经迁移账号引擎执行，按目标库名持有平台库跨进程咨询锁互斥）。
 
     - 不存在：创建数据库并立即写入库身份标记 zghmvp-tenant:<tenant_id>；
     - 已存在且身份标记等于本租户：幂等成功；
@@ -346,20 +346,18 @@ async def create_tenant_database(
     - 其余情形（身份标记属他人，或无标记但已有用户表/外部表）：抛出 TenantDatabaseConflictError。
     """
     expected_marker = tenant_identity_marker(tenant_id)
-    platform_url = parse_platform_database_url(platform_database_url)
+    resolved_migration_url = resolve_migration_database_url(
+        migration_database_url,
+        platform_url=platform_url,
+    )
     target_db = _resolve_safe_tenant_database_name(
         tenant_code,
-        platform_url=platform_url,
+        platform_url=resolved_migration_url,
         database_name=database_name,
     )
     db_lock_key = tenant_database_lock_key(target_db)
 
-    admin_engine = create_async_engine(
-        platform_url,
-        isolation_level="AUTOCOMMIT",
-        poolclass=NullPool,
-        hide_parameters=True,
-    )
+    admin_engine = create_migration_async_engine(resolved_migration_url, isolation_level="AUTOCOMMIT")
     try:
         async with admin_engine.connect() as sa_conn:
             driver_conn = await _get_psycopg_async_connection(sa_conn)
@@ -402,7 +400,7 @@ async def create_tenant_database(
 
                 # 已存在情形 2：无标记且无任何用户普通表/分区表/外部表 -> 补写标记后成功
                 if actual_marker is None:
-                    has_tables = await _database_has_user_tables(platform_url, target_db)
+                    has_tables = await _database_has_user_tables(resolved_migration_url, target_db)
                     if not has_tables:
                         await _write_database_identity_comment(driver_conn, target_db, expected_marker)
                         logger.info(
@@ -453,19 +451,23 @@ async def create_tenant_database(
 
 
 async def drop_tenant_database(
-    platform_database_url: str | URL,
+    migration_database_url: str | URL | None = None,
     *,
     tenant_id: UUID,
     tenant_code: str,
     database_name: str | None = None,
     engine_pool: TenantEnginePool | None = None,
+    platform_url: str | URL | None = None,
 ) -> DropTenantDatabaseResult:
-    """删库原语：按目标库名持有平台库跨进程咨询锁；先释放引擎，仅当身份标记严格等于 tenant_id 时删库。"""
+    """删库原语（经迁移账号执行）：按库名持有平台咨询锁；先释放引擎，仅身份标记等于 tenant_id 时删库。"""
     expected_marker = tenant_identity_marker(tenant_id)
-    platform_url = parse_platform_database_url(platform_database_url)
+    resolved_migration_url = resolve_migration_database_url(
+        migration_database_url,
+        platform_url=platform_url,
+    )
     target_db = _resolve_safe_tenant_database_name(
         tenant_code,
-        platform_url=platform_url,
+        platform_url=resolved_migration_url,
         database_name=database_name,
     )
     db_lock_key = tenant_database_lock_key(target_db)
@@ -473,12 +475,7 @@ async def drop_tenant_database(
     # 删库前先排空并释放该租户缓存连接池
     disposed_before = await dispose_tenant_engine(tenant_id, engine_pool=engine_pool)
 
-    admin_engine = create_async_engine(
-        platform_url,
-        isolation_level="AUTOCOMMIT",
-        poolclass=NullPool,
-        hide_parameters=True,
-    )
+    admin_engine = create_migration_async_engine(resolved_migration_url, isolation_level="AUTOCOMMIT")
     try:
         async with admin_engine.connect() as sa_conn:
             driver_conn = await _get_psycopg_async_connection(sa_conn)

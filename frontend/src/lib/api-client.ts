@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { ErrorCode, type ErrorResponse, type SessionTokenResponse, type SessionType } from '@/api/generated/model'
 import { operationContracts, type OperationContract } from '@/api/generated/response-schemas'
 import { compareOpenApiPaths } from '@/lib/contract-codegen'
+import { recordLastFailedRequestId } from '@/lib/monitoring'
+import { enterSystemMaintenance } from '@/lib/system-maintenance'
 
 export const CSRF_HEADER_NAME = 'X-Requested-With'
 export const CSRF_HEADER_VALUE = 'XMLHttpRequest'
@@ -156,6 +158,7 @@ export interface ApiClientRuntime {
   onTenantSelectionRequired: (error: ApiError, originEpoch: number | null) => Promise<void> | void
   onTenantUnavailable?: (error: ApiError, originEpoch: number | null) => Promise<void> | void
   onTenantMaintenance?: (error: ApiError, originEpoch: number | null) => Promise<void> | void
+  onSystemMaintenance?: (error: ApiError, originEpoch: number | null) => Promise<void> | void
   onPermissionDenied: (error: ApiError, originEpoch: number | null) => Promise<void> | void
   onAnnouncementAckRequired?: (error: ApiError, originEpoch: number | null) => Promise<void> | void
 }
@@ -395,6 +398,8 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
         return { data: checked.data, status: response.status, headers: response.headers } as T
       }
 
+      recordLastFailedRequestId(response.headers.get('X-Request-ID'))
+
       let parsed: unknown
       try {
         parsed = JSON.parse(rawText)
@@ -408,6 +413,9 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
       }
 
       const apiError = new ApiError(response.status, checkedError.data as ErrorResponse)
+      if (apiError.code === ErrorCode.SYSTEM_MAINTENANCE) {
+        enterSystemMaintenance(apiError.message)
+      }
       if (!runtime || skipErrorHandling) {
         throw apiError
       }
@@ -476,6 +484,9 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
           throw apiError
         case ErrorCode.TENANT_MAINTENANCE:
           await runtime.onTenantMaintenance?.(apiError, requestSessionVersion)
+          throw apiError
+        case ErrorCode.SYSTEM_MAINTENANCE:
+          await runtime.onSystemMaintenance?.(apiError, requestSessionVersion)
           throw apiError
         case ErrorCode.PERMISSION_DENIED:
           await runtime.onPermissionDenied(apiError, requestSessionVersion)
@@ -620,6 +631,8 @@ export function createApiStreamFetch(options?: CreateApiFetchOptions): typeof fe
         throw createStaleError()
       }
 
+      recordLastFailedRequestId(response.headers.get('X-Request-ID'))
+
       let parsed: unknown
       try {
         parsed = JSON.parse(rawText)
@@ -633,6 +646,9 @@ export function createApiStreamFetch(options?: CreateApiFetchOptions): typeof fe
       }
 
       const apiError = new ApiError(response.status, checkedError.data as ErrorResponse)
+      if (apiError.code === ErrorCode.SYSTEM_MAINTENANCE) {
+        enterSystemMaintenance(apiError.message)
+      }
       if (!runtime) {
         throw apiError
       }
@@ -698,6 +714,9 @@ export function createApiStreamFetch(options?: CreateApiFetchOptions): typeof fe
           throw apiError
         case ErrorCode.TENANT_MAINTENANCE:
           await runtime.onTenantMaintenance?.(apiError, requestSessionVersion)
+          throw apiError
+        case ErrorCode.SYSTEM_MAINTENANCE:
+          await runtime.onSystemMaintenance?.(apiError, requestSessionVersion)
           throw apiError
         case ErrorCode.PERMISSION_DENIED:
           await runtime.onPermissionDenied(apiError, requestSessionVersion)

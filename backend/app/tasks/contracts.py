@@ -20,6 +20,11 @@ from app.modules.audit.schemas import (
     TenantRetentionSweepPayload,
 )
 from app.modules.exports.schemas import EXPORT_GENERATE_TASK_NAME, ExportGeneratePayload
+from app.modules.ops.schemas import (
+    OPS_DAILY_BACKUP_TASK_NAME,
+    OPS_HEALTH_SWEEP_TASK_NAME,
+    PeriodicOpsPayload,
+)
 from app.modules.tenants.schemas import TENANT_PROVISION_TASK_NAME, TenantProvisionPayload
 from app.tasks.registry import DEFAULT_QUEUE, DEFAULT_TASK_REGISTRY, TaskContract
 
@@ -79,6 +84,20 @@ AI_RELEASE_STALE_RESERVATIONS_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGIS
     queue=DEFAULT_QUEUE,
 )
 
+# 平台运维健康巡检与告警对账周期任务契约（S7A-P1 / #130）
+OPS_HEALTH_SWEEP_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
+    name=OPS_HEALTH_SWEEP_TASK_NAME,
+    payload_models={1: PeriodicOpsPayload},
+    queue=DEFAULT_QUEUE,
+)
+
+# 每日全实例物理基础备份、逐库导出与留存清理周期任务契约（S7A-P2 / #131）
+OPS_DAILY_BACKUP_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
+    name=OPS_DAILY_BACKUP_TASK_NAME,
+    payload_models={1: PeriodicOpsPayload},
+    queue=DEFAULT_QUEUE,
+)
+
 __all__ = [
     "AI_RELEASE_STALE_RESERVATIONS_CONTRACT",
     "AI_RELEASE_STALE_RESERVATIONS_TASK_NAME",
@@ -88,6 +107,10 @@ __all__ = [
     "AUDIT_PLATFORM_RETENTION_TASK_NAME",
     "EXPORT_GENERATE_CONTRACT",
     "EXPORT_GENERATE_TASK_NAME",
+    "OPS_DAILY_BACKUP_CONTRACT",
+    "OPS_DAILY_BACKUP_TASK_NAME",
+    "OPS_HEALTH_SWEEP_CONTRACT",
+    "OPS_HEALTH_SWEEP_TASK_NAME",
     "PLATFORM_ANNOUNCEMENT_PUBLISH_CONTRACT",
     "PLATFORM_ANNOUNCEMENT_PUBLISH_TASK_NAME",
     "RETENTION_TENANT_FANOUT_CONTRACT",
@@ -99,6 +122,7 @@ __all__ = [
     "AiReleaseStaleReservationsPayload",
     "AnnouncementPublishPayload",
     "ExportGeneratePayload",
+    "PeriodicOpsPayload",
     "PeriodicRetentionPayload",
     "PlatformAnnouncementPublishPayload",
     "TenantProvisionPayload",

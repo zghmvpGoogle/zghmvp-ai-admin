@@ -152,6 +152,20 @@ for _builtin_kind in (
         default_visibility=TaskVisibility.LISTED,
         progress_total_known=False,
     ),
+    TaskKindDescriptor(
+        kind="ops.health_sweep",
+        kind_label="运维健康巡检",
+        workspace=TaskWorkspace.PLATFORM,
+        default_visibility=TaskVisibility.SYSTEM,
+        progress_total_known=False,
+    ),
+    TaskKindDescriptor(
+        kind="ops.daily_backup",
+        kind_label="每日自动备份",
+        workspace=TaskWorkspace.PLATFORM,
+        default_visibility=TaskVisibility.SYSTEM,
+        progress_total_known=False,
+    ),
 ):
     register_task_kind(_builtin_kind)
 

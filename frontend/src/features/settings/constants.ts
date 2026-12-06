@@ -18,6 +18,7 @@ export const CONFIG_UNIT_LABELS: Readonly<Record<ConfigUnit, string>> = {
   [ConfigUnit.chars]: '字符',
   [ConfigUnit.entries]: '条',
   [ConfigUnit.mb]: 'MB',
+  [ConfigUnit.percent]: '%',
 }
 
 export const CONFIG_EFFECT_META: Readonly<

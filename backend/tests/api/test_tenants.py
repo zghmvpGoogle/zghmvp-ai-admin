@@ -243,6 +243,7 @@ def test_platform_session_exposes_tenants_menu_and_all_thirteen_permissions(
             "platform:announcement:read",
             "platform:announcement:revoke",
             "platform:approval:read",
+            "platform:ops:read",
             "platform:tenant:delete",
             PLATFORM_ADMIN_READ,
             PLATFORM_ADMIN_RESET_PASSWORD,

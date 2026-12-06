@@ -1,9 +1,10 @@
-"""结构化 JSON 日志：自动携带当前请求编号，接管 Uvicorn 日志并禁止输出原始异常明文/堆栈。"""
+"""结构化 JSON 日志：自动携带当前请求编号、全链路统一脱敏、接管 Uvicorn/SQLAlchemy 日志并禁止输出异常堆栈。"""
 
 import json
 import logging
 from datetime import UTC, datetime
 
+from app.core.redaction import redact_text, redact_value
 from app.core.request_id import get_request_id
 
 _SAFE_EXTRA_FIELDS: tuple[str, ...] = (
@@ -32,6 +33,12 @@ _SAFE_EXTRA_FIELDS: tuple[str, ...] = (
     "channel",
     "instance_id",
     "error_type",
+    "alert_key",
+    "component",
+    "severity",
+    "run_id",
+    "step",
+    "release",
 )
 
 
@@ -43,20 +50,20 @@ class RequestIdLogFilter(logging.Filter):
 
 
 class JsonLogFormatter(logging.Formatter):
-    """输出结构化 JSON，仅包含安全诊断字段，绝不展开可能含敏感参数的原始异常文本/堆栈。"""
+    """输出结构化 JSON，正文与安全扩展字段一律经统一脱敏器处理，绝不展开异常明文/堆栈。"""
 
     def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, object] = {
             "timestamp": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
-            "message": record.getMessage(),
+            "message": redact_text(record.getMessage()),
             "request_id": getattr(record, "request_id", None) or get_request_id(),
         }
         for field in _SAFE_EXTRA_FIELDS:
             value = getattr(record, field, None)
             if value is not None:
-                payload[field] = value
+                payload[field] = redact_value(value)
         if record.exc_info and "exception_type" not in payload:
             exc_type = record.exc_info[0]
             if exc_type is not None:
@@ -65,7 +72,7 @@ class JsonLogFormatter(logging.Formatter):
 
 
 def configure_logging(level: int = logging.INFO) -> None:
-    """初始化结构化 JSON 日志处理器并接管 Uvicorn logger（幂等）。"""
+    """初始化结构化 JSON 日志处理器并接管 Uvicorn / SQLAlchemy 等框架日志（幂等）。"""
     root = logging.getLogger()
     root.setLevel(level)
     if not any(isinstance(existing.formatter, JsonLogFormatter) for existing in root.handlers):
@@ -74,10 +81,14 @@ def configure_logging(level: int = logging.INFO) -> None:
         handler.addFilter(RequestIdLogFilter())
         root.addHandler(handler)
 
-    for logger_name in ("uvicorn", "uvicorn.error"):
-        uv_logger = logging.getLogger(logger_name)
-        uv_logger.handlers.clear()
-        uv_logger.propagate = True
+    for logger_name in ("uvicorn", "uvicorn.error", "sqlalchemy", "sqlalchemy.engine", "sqlalchemy.pool"):
+        fw_logger = logging.getLogger(logger_name)
+        fw_logger.handlers.clear()
+        fw_logger.propagate = True
+
+    # SQLAlchemy 仅输出 WARNING 及以上，避免意外输出 SQL 参数
+    logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
+    logging.getLogger("sqlalchemy.pool").setLevel(logging.WARNING)
 
     # 禁用 Uvicorn 缺 request_id 的纯文本访问日志，统一由 RequestIdMiddleware 输出结构化访问日志
     uv_access = logging.getLogger("uvicorn.access")

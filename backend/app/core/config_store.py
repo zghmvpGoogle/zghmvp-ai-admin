@@ -1464,6 +1464,44 @@ async def ensure_tenant_config_loaded(
     )
 
 
+async def read_tenant_config_version(tenant_session: AsyncSession) -> int:
+    """只读读取租户库当前 tenant_config_state.version（供单租户恢复步骤 4 捕获恢复前计数）。"""
+    version = (
+        await tenant_session.execute(select(TenantConfigState.version).where(TenantConfigState.id == 1))
+    ).scalar_one_or_none()
+    if version is None:
+        raise RuntimeError("租户库配置版本状态行缺失")
+    return int(version)
+
+
+async def advance_tenant_config_version_at_least(
+    tenant_session: AsyncSession,
+    *,
+    platform_session: AsyncSession,
+    tenant_id: UUID,
+    min_previous_version: int,
+) -> int:
+    """将租户库 tenant_config_state.version 单调前推为 max(当前值, min_previous_version) + 1 并广播 NOTIFY。"""
+    state = (
+        await tenant_session.execute(select(TenantConfigState).where(TenantConfigState.id == 1).with_for_update())
+    ).scalar_one_or_none()
+    if state is None:
+        raise RuntimeError("租户库配置版本状态行缺失")
+    next_version = max(int(state.version), int(min_previous_version)) + 1
+    state.version = next_version
+    state.updated_at = datetime.now(UTC)
+    await tenant_session.flush()
+    notify_payload = json.dumps(
+        {"scope": "tenant", "tenant_id": str(tenant_id), "version": next_version},
+        separators=(",", ":"),
+    )
+    await platform_session.execute(
+        text("SELECT pg_notify(:channel, :payload)"),
+        {"channel": CONFIG_CHANGED_CHANNEL, "payload": notify_payload},
+    )
+    return next_version
+
+
 __all__ = [
     "CONFIG_CHANGED_CHANNEL",
     "ConfigChangeAction",
@@ -1477,6 +1515,7 @@ __all__ = [
     "StoredSecretEntry",
     "TenantConfigSnapshot",
     "TenantSaveResult",
+    "advance_tenant_config_version_at_least",
     "bind_config_store",
     "compute_allowed_range",
     "compute_effective_value",
@@ -1487,5 +1526,6 @@ __all__ = [
     "get_tenant_config_value",
     "is_locked_for_tenant",
     "is_stricter_or_equal",
+    "read_tenant_config_version",
     "set_default_config_store",
 ]

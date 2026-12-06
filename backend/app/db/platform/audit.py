@@ -105,6 +105,15 @@ class AuditAction(StrEnum):
     PLATFORM_AI_MODEL_UPDATED = "platform_ai.model_updated"
     PLATFORM_AI_SCENE_ROUTE_UPDATED = "platform_ai.scene_route_updated"
     PLATFORM_AI_CONNECTION_TESTED = "platform_ai.connection_tested"
+    OPS_ALERT_OPENED = "ops.alert_opened"
+    OPS_ALERT_RESOLVED = "ops.alert_resolved"
+    OPS_BACKUP_COMPLETED = "ops.backup_completed"
+    MAINTENANCE_UPGRADE_COMPLETED = "maintenance.upgrade_completed"
+    MAINTENANCE_PLATFORM_ROLLED_BACK = "maintenance.platform_rolled_back"
+    TENANT_RESTORE_STARTED = "tenant.restore_started"
+    TENANT_RESTORE_COMPLETED = "tenant.restore_completed"
+    TENANT_RESTORE_FAILED = "tenant.restore_failed"
+    TENANT_RESTORE_CLEANUP = "tenant.restore_cleanup"
 
 
 @dataclass(frozen=True)
@@ -338,6 +347,48 @@ _ACTION_POLICIES: Final[Mapping[AuditAction, _AuditActionPolicy]] = MappingProxy
         ),
         AuditAction.PLATFORM_AI_CONNECTION_TESTED: _AuditActionPolicy(
             allowed_actor_types=frozenset({AuditActorType.ACCOUNT}),
+        ),
+        AuditAction.OPS_ALERT_OPENED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.SYSTEM, AuditActorType.CLI}),
+            allow_empty_account_id=True,
+        ),
+        AuditAction.OPS_ALERT_RESOLVED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.SYSTEM, AuditActorType.CLI}),
+            allow_empty_account_id=True,
+        ),
+        AuditAction.OPS_BACKUP_COMPLETED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.SYSTEM, AuditActorType.CLI}),
+            allow_empty_account_id=True,
+        ),
+        AuditAction.MAINTENANCE_UPGRADE_COMPLETED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.CLI}),
+            allow_empty_account_id=True,
+            cli_required_detail_keys=frozenset({"os_user"}),
+        ),
+        AuditAction.MAINTENANCE_PLATFORM_ROLLED_BACK: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.CLI}),
+            allow_empty_account_id=True,
+            cli_required_detail_keys=frozenset({"os_user"}),
+        ),
+        AuditAction.TENANT_RESTORE_STARTED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.CLI}),
+            allow_empty_account_id=True,
+            cli_required_detail_keys=frozenset({"os_user"}),
+        ),
+        AuditAction.TENANT_RESTORE_COMPLETED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.CLI}),
+            allow_empty_account_id=True,
+            cli_required_detail_keys=frozenset({"os_user"}),
+        ),
+        AuditAction.TENANT_RESTORE_FAILED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.CLI}),
+            allow_empty_account_id=True,
+            cli_required_detail_keys=frozenset({"os_user"}),
+        ),
+        AuditAction.TENANT_RESTORE_CLEANUP: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.CLI}),
+            allow_empty_account_id=True,
+            cli_required_detail_keys=frozenset({"os_user"}),
         ),
     }
 )
@@ -653,6 +704,99 @@ AUDIT_DETAIL_WHITELIST: Final[Mapping[AuditAction, frozenset[str]]] = MappingPro
         ),
         AuditAction.PLATFORM_AI_CONNECTION_TESTED: frozenset(
             {"provider_code", "model_id", "model_name", "result_kind", "latency_ms"}
+        ),
+        AuditAction.OPS_ALERT_OPENED: frozenset({"alert_key", "category", "severity", "title", "notified_admin_count"}),
+        AuditAction.OPS_ALERT_RESOLVED: frozenset(
+            {"alert_key", "category", "severity", "title", "notified_admin_count", "duration_seconds"}
+        ),
+        AuditAction.OPS_BACKUP_COMPLETED: frozenset(
+            {
+                "backup_date",
+                "base_backup_verified",
+                "dump_count",
+                "pruned_backup_count",
+                "wal_cleaned",
+                "duration_seconds",
+                "retention_days",
+                "os_user",
+                "hostname",
+            }
+        ),
+        AuditAction.MAINTENANCE_UPGRADE_COMPLETED: frozenset(
+            {
+                "maintenance_run_id",
+                "release_tag",
+                "platform_revision",
+                "migrated_tenant_count",
+                "failed_tenant_count",
+                "failed_tenant_codes",
+                "duration_seconds",
+                "exceeded_window_budget",
+                "os_user",
+                "hostname",
+            }
+        ),
+        AuditAction.MAINTENANCE_PLATFORM_ROLLED_BACK: frozenset(
+            {
+                "maintenance_run_id",
+                "database_name",
+                "preserved_database_name",
+                "restored_revision",
+                "dump_sha256",
+                "duration_seconds",
+                "os_user",
+                "hostname",
+            }
+        ),
+        AuditAction.TENANT_RESTORE_STARTED: frozenset(
+            {
+                "restore_run_id",
+                "tenant_id",
+                "tenant_code",
+                "restore_point_at",
+                "dump_sha256",
+                "revoked_session_count",
+                "os_user",
+                "hostname",
+            }
+        ),
+        AuditAction.TENANT_RESTORE_COMPLETED: frozenset(
+            {
+                "restore_run_id",
+                "tenant_id",
+                "tenant_code",
+                "restore_point_at",
+                "preserved_database_name",
+                "deactivated_member_count",
+                "voided_task_count",
+                "relayed_outbox_count",
+                "pending_cleanup_file_count",
+                "purged_file_count",
+                "duration_seconds",
+                "os_user",
+                "hostname",
+            }
+        ),
+        AuditAction.TENANT_RESTORE_FAILED: frozenset(
+            {
+                "restore_run_id",
+                "tenant_id",
+                "tenant_code",
+                "current_step",
+                "failure_reason",
+                "os_user",
+                "hostname",
+            }
+        ),
+        AuditAction.TENANT_RESTORE_CLEANUP: frozenset(
+            {
+                "restore_run_id",
+                "tenant_id",
+                "tenant_code",
+                "preserved_database_name",
+                "os_user",
+                "hostname",
+            }
         ),
     }
 )

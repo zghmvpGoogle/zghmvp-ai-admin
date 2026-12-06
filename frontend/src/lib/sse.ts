@@ -236,6 +236,7 @@ const TERMINAL_CONNECT_ERROR_CODES = new Set<ErrorCode>([
   ErrorCode.TENANT_SELECTION_REQUIRED,
   ErrorCode.TENANT_UNAVAILABLE,
   ErrorCode.TENANT_MAINTENANCE,
+  ErrorCode.SYSTEM_MAINTENANCE,
 ])
 
 export interface ParsedSseFrame {

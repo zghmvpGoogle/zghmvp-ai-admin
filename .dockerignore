@@ -1,0 +1,17 @@
+.git
+.env
+.env.local
+backend/.venv
+backend/.pytest_cache
+backend/.ruff_cache
+backend/__pycache__
+frontend/node_modules
+frontend/dist
+frontend/playwright-report*
+frontend/test-results
+frontend/e2e-diagnostics
+frontend/prod-stack-diagnostics
+deploy/secrets/*
+!deploy/secrets/.gitkeep
+deploy/.env.production
+deploy/runtime/maintenance.on

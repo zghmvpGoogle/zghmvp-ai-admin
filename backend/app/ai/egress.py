@@ -4,7 +4,6 @@
 """
 
 import json
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from types import MappingProxyType
@@ -23,43 +22,8 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 
+from app.core.redaction import passes_luhn, redact_text
 from app.db.ai_enums import AiScene
-
-# UUID 保护占位，避免 12 位尾段十六进制恰好命中手机号模式
-_UUID_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
-)
-
-# 凭据模式：Bearer 令牌、sk-/pk-/ghp-/xox* 等常见密钥前缀与键值样式
-_BEARER_CRED_RE: Final[re.Pattern[str]] = re.compile(r"\bBearer\s+[A-Za-z0-9._\-+/=]{8,}", re.IGNORECASE)
-_PREFIXED_SECRET_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9_-])(?:sk|pk|rk|ak|ghp|gho|ghu|ghs|glpat|xox[baprs])-[A-Za-z0-9._-]{8,}(?![A-Za-z0-9_-])"
-)
-_KV_SECRET_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret)\s*[:=]\s*['\"]?[A-Za-z0-9._\-+/=]{12,}['\"]?",
-    re.IGNORECASE,
-)
-
-# 邮箱
-_EMAIL_RE: Final[re.Pattern[str]] = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-
-# 中国大陆 18 位与 15 位身份证号
-_ID_CARD_18_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<!\d)[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)"
-)
-_ID_CARD_15_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<!\d)[1-9]\d{5}\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}(?!\d)"
-)
-
-# 银行卡候选（13–19 位连续数字或空格/短横分组，经 Luhn 校验后才替换）
-_BANK_CARD_CANDIDATE_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<!\d)(?:\d{4}[\s-]){2,4}\d{1,4}(?!\d)|(?<!\d)\d{13,19}(?!\d)"
-)
-_TIMESTAMP_LIKE_RE: Final[re.Pattern[str]] = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[\sT]\d{2}:\d{2}(?::\d{2})?)?$")
-
-# 中国大陆手机号（明文与 1xx****xxxx 掩码形态均替换为 [手机号]）
-_PHONE_PLAIN_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
-_PHONE_MASKED_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)1\d{2}[*＊]{4}\d{4}(?!\d)")
 
 # 任何场景都严禁外发的硬红线字段名（无论嵌套层级）
 FORBIDDEN_EGRESS_KEYS: Final[frozenset[str]] = frozenset(
@@ -240,59 +204,9 @@ EGRESS_WHITELIST: Final[Mapping[AiScene, frozenset[str]]] = MappingProxyType(
 )
 
 
-def passes_luhn(digits: str) -> bool:
-    """标准 Luhn 校验算法（用于甄别银行卡号，降低普通长数字误杀率）。"""
-    if not digits.isdigit() or not (13 <= len(digits) <= 19):
-        return False
-    total = 0
-    reverse_digits = digits[::-1]
-    for idx, ch in enumerate(reverse_digits):
-        n = ord(ch) - 48
-        if idx % 2 == 1:
-            n *= 2
-            if n > 9:
-                n -= 9
-        total += n
-    return total % 10 == 0
-
-
-def _replace_bank_card(match: re.Match[str]) -> str:
-    raw = match.group(0)
-    if _TIMESTAMP_LIKE_RE.fullmatch(raw):
-        return raw
-    digits = re.sub(r"[\s-]", "", raw)
-    if passes_luhn(digits):
-        return "[银行卡号]"
-    return raw
-
-
 def scrub_pii_text(text: str) -> str:
-    """自由文本 PII 正则脱敏纯函数：凭据、邮箱、15/18 位身份证、Luhn 银行卡、明文及掩码手机号。"""
-    if not text:
-        return text
-
-    # 保护标准 UUID 不受数字模式误匹配
-    protected_uuids: list[str] = []
-
-    def _stash_uuid(match: re.Match[str]) -> str:
-        idx = len(protected_uuids)
-        protected_uuids.append(match.group(0))
-        return f"\x00UUID{idx}\x00"
-
-    result = _UUID_RE.sub(_stash_uuid, text)
-    result = _BEARER_CRED_RE.sub("[凭据]", result)
-    result = _KV_SECRET_RE.sub("[凭据]", result)
-    result = _PREFIXED_SECRET_RE.sub("[凭据]", result)
-    result = _EMAIL_RE.sub("[邮箱]", result)
-    result = _ID_CARD_18_RE.sub("[身份证号]", result)
-    result = _ID_CARD_15_RE.sub("[身份证号]", result)
-    result = _BANK_CARD_CANDIDATE_RE.sub(_replace_bank_card, result)
-    result = _PHONE_MASKED_RE.sub("[手机号]", result)
-    result = _PHONE_PLAIN_RE.sub("[手机号]", result)
-
-    for idx, original_uuid in enumerate(protected_uuids):
-        result = result.replace(f"\x00UUID{idx}\x00", original_uuid)
-    return result
+    """委托 app.core.redaction.redact_text 执行统一 PII 与凭据脱敏（全仓唯一正则来源）。"""
+    return redact_text(text)
 
 
 def _project_value(

@@ -1,0 +1,55 @@
+# CI 与本地生产形态演练覆盖层（与 deploy/compose.yaml 叠加使用）
+# 仅覆盖：官方构建源、CI 内存预算与本地端口映射；保持全部生产安全红线（TLS、双账号、x_accel、internal 网络、read_only）不变。
+
+services:
+  nginx:
+    build:
+      args:
+        NPM_REGISTRY: https://registry.npmjs.org
+        VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
+        VITE_APP_RELEASE: ${APP_RELEASE:-ci-test}
+    ports: !override
+      - "${CI_HTTP_PORT:-18080}:80"
+      - "${CI_HTTPS_PORT:-18443}:443"
+
+  web:
+    build:
+      args:
+        APT_MIRROR: http://deb.debian.org/debian
+        APT_SECURITY_MIRROR: http://deb.debian.org/debian-security
+        PGDG_MIRROR: https://apt.postgresql.org/pub/repos/apt
+        PYPI_INDEX_URL: https://pypi.org/simple
+    command:
+      - uvicorn
+      - app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --workers
+      - "${WEB_WORKERS:-2}"
+      - --proxy-headers
+      - --forwarded-allow-ips=172.30.0.0/24
+    mem_limit: ${WEB_MEM_LIMIT:-1g}
+
+  worker:
+    mem_limit: ${WORKER_MEM_LIMIT:-1g}
+
+  postgres:
+    mem_limit: ${POSTGRES_MEM_LIMIT:-1g}
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /backups/wal /backups/base /backups/dumps /backups/maintenance /backups/restore &&
+        chown -R 999:999 /backups &&
+        chmod -R 2770 /backups &&
+        exec docker-entrypoint.sh postgres
+        -c config_file=/etc/postgresql/postgresql.conf
+        -c hba_file=/etc/postgresql/pg_hba.conf
+        -c shared_buffers=256MB
+        -c effective_cache_size=512MB
+        -c max_connections=150
+
+  glitchtip:
+    mem_limit: ${GLITCHTIP_MEM_LIMIT:-1g}
