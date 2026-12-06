@@ -511,21 +511,8 @@ def downgrade() -> None:
 
 
 @contextlib.contextmanager
-def _b3_pg18_admin_url(shared_admin_url: str, *, tmp_path: Path, wal_dir: Path) -> Generator[str]:
-    """宿主共享 PG 18 集群 > 512 MB 时，拉起独立 PG 18 实例执行真实 pg_basebackup + WAL 归档演练。"""
-    eng = create_engine(shared_admin_url, poolclass=NullPool)
-    try:
-        with eng.connect() as conn:
-            total_bytes = int(
-                conn.execute(text("SELECT COALESCE(SUM(pg_database_size(datname)), 0) FROM pg_database")).scalar_one()
-            )
-    finally:
-        eng.dispose()
-
-    if total_bytes <= 512 * 1024 * 1024:
-        yield shared_admin_url
-        return
-
+def _b3_pg18_admin_url(*, tmp_path: Path, wal_dir: Path) -> Generator[str]:
+    """为 B3 演练拉起独立临时 PG 18 实例（启用真实 WAL 归档与 replication 访问），与宿主库大小和 CI pg_hba 解耦。"""
     initdb_bin = find_pg_tool("initdb", expected_major=18)
     pg_ctl_bin = find_pg_tool("pg_ctl", expected_major=18)
     pgdata = tmp_path / "ephemeral_pg18_data"
@@ -581,7 +568,6 @@ def _b3_pg18_admin_url(shared_admin_url: str, *, tmp_path: Path, wal_dir: Path) 
 
 
 def test_b3_daily_backup_verify_retention_pruning_and_stale_backup_alert(
-    platform_admin_url: str,
     tmp_path: Path,
 ) -> None:
     """B3：每日备份 pg_verifybackup、逐库导出清单、retention.backup_days 留存清理与超 26 小时告警。"""
@@ -593,7 +579,7 @@ def test_b3_daily_backup_verify_retention_pruning_and_stale_backup_alert(
     wal_dir = backup_root / "wal"
 
     with (
-        _b3_pg18_admin_url(platform_admin_url, tmp_path=tmp_path, wal_dir=wal_dir) as b3_admin_url,
+        _b3_pg18_admin_url(tmp_path=tmp_path, wal_dir=wal_dir) as b3_admin_url,
         temporary_platform_database(b3_admin_url) as (_plat_db, platform_url),
     ):
         try:

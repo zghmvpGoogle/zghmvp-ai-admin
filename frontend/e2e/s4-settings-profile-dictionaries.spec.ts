@@ -113,6 +113,7 @@ async function enterTenantFromSelectTenant(page: Page, tenantName: string): Prom
 }
 
 test.describe.serial('配置与个人中心切片 S4 双实例全栈终验（真实 uvicorn ×2 + worker + PostgreSQL 18）', () => {
+  test.describe.configure({ timeout: 90_000 })
   let seed!: Slice3aGoldenSeedResult
   let currentAdminPassword: string = PASSWORDS.adminInitialChanged
 

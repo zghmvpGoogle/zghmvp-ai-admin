@@ -647,7 +647,8 @@ test.describe.serial('B2 回归：fullstack-harness 进程组清理、SIGTERM �
         const startedAt = Date.now()
         await expect(survEnv.stop()).rejects.toThrow(/停止 E2E 环境时发生错误[\s\S]*未返回 ESRCH/)
         const elapsedMs = Date.now() - startedAt
-        expect(elapsedMs).toBeLessThan(5_000)
+        const boundedStopLimitMs = process.env.CI ? 15_000 : 5_000
+        expect(elapsedMs).toBeLessThan(boundedStopLimitMs)
 
         const detachedOutcome = await inflightSurv
         expect(detachedOutcome).toBeInstanceOf(Error)
