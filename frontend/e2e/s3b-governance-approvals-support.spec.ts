@@ -269,6 +269,19 @@ async function enterTenantFromSelectPage(page: Page, tenantCode: string): Promis
   await expect(page).toHaveURL(/\/system\//)
 }
 
+/** S5B 接入审批重要通知弹窗后，审批人进入审批中心时需先确认弹窗再操作表格。 */
+async function dismissImportantReminder(page: Page): Promise<void> {
+  const dialog = page.getByTestId('important-reminder-dialog')
+  await expect(dialog).toBeVisible({ timeout: 10_000 })
+  for (let i = 0; i < 5; i += 1) {
+    if (!(await dialog.isVisible())) {
+      break
+    }
+    await dialog.getByRole('button', { name: '我知道了' }).click()
+    await expect(dialog).toBeHidden({ timeout: 10_000 })
+  }
+}
+
 interface DirectApiSession {
   accessToken: string
   cookies: string
@@ -796,6 +809,7 @@ test.describe.serial('权限进阶切片 S3B 全栈端到端验收（双实例 u
 
       // 3. 平台管理员 B 在平台审批中心看到跨层级补位单并批准执行
       await adminBPage.goto('/platform/approvals?tab=to_review')
+      await dismissImportantReminder(adminBPage)
       const crossRow = adminBPage
         .getByRole('row')
         .filter({ hasText: /跨层级平台复核/ })
@@ -832,6 +846,7 @@ test.describe.serial('权限进阶切片 S3B 全栈端到端验收（双实例 u
 
       // 陈静在租户审批中心批准
       await cjPage.goto('/system/approvals?tab=to_review')
+      await dismissImportantReminder(cjPage)
       const fullExpRow = cjPage
         .getByRole('row')
         .filter({ hasText: /租户全量归档导出/ })
@@ -994,6 +1009,7 @@ test.describe.serial('权限进阶切片 S3B 全栈端到端验收（双实例 u
 
       // 4. B 24h 改密窗口拦截：UI 显示原因且无批准按钮
       await adminBPage.goto('/platform/approvals?tab=all')
+      await dismissImportantReminder(adminBPage)
       const bBanRow = adminBPage.getByRole('row').filter({ hasText: 'golden_r3' })
       await expect(bBanRow).toBeVisible()
       await bBanRow.getByRole('button', { name: '查看详情' }).click()
@@ -1003,6 +1019,7 @@ test.describe.serial('权限进阶切片 S3B 全栈端到端验收（双实例 u
 
       // 5. 无此历史的 C 批准成功 -> golden_r3 登录被封禁拦截
       await adminCPage.goto('/platform/approvals?tab=to_review')
+      await dismissImportantReminder(adminCPage)
       const cBanRow = adminCPage.getByRole('row').filter({ hasText: 'golden_r3' })
       await expect(cBanRow).toBeVisible()
       await cBanRow.getByRole('button', { name: '去审批' }).click()

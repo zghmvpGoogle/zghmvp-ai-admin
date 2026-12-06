@@ -15,6 +15,7 @@ import {
   useListPlatformTasks,
   useListTenantTasks,
 } from '@/api/generated/react-query/tasks/tasks'
+import { getListPendingAnnouncementsQueryKey } from '@/api/generated/react-query/announcements/announcements'
 import { retryTenantProvisioning } from '@/api/generated/react-query/tenants/tenants'
 import { downloadEmployeeExport, retryEmployeeExport } from '@/api/generated/react-query/users/users'
 import { hasPermission } from '@/components/common'
@@ -88,6 +89,12 @@ export function useTaskCenterSseSync(sessionManager: SessionManager = defaultSes
   const queryClient = useQueryClient()
 
   const invalidateTasks = () => {
+    if (
+      sessionManager.store.getState().announcementAckBlocked ||
+      queryClient.isFetching({ queryKey: getListPendingAnnouncementsQueryKey() }) > 0
+    ) {
+      return
+    }
     void queryClient.invalidateQueries({ queryKey: getListMyTasksQueryKey() })
     void queryClient.invalidateQueries({ queryKey: getListTenantTasksQueryKey() })
     void queryClient.invalidateQueries({ queryKey: getListPlatformTasksQueryKey() })

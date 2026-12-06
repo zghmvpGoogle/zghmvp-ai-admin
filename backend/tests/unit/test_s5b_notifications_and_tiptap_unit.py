@@ -55,6 +55,42 @@ def test_notification_templates_channels_and_links() -> None:
     with pytest.raises(ValidationError):
         render_template(TemplateCode.TASK_SUCCEEDED, {"task_title": "导出", "extra_field": "bad"})
 
+    # S3B 审批通知模板：approval.pending（important）与 approval.decided（normal），均绑定 approvals.detail
+    decl_ap, title_ap, body_ap = render_template(
+        TemplateCode.APPROVAL_PENDING,
+        {
+            "action_label": "封禁平台账号",
+            "target_summary": "账号 demo_user（测试账号）",
+            "initiator_name": "平台管理员",
+        },
+    )
+    assert decl_ap.level.value == "important"
+    assert decl_ap.link_target is LinkTarget.APPROVALS_DETAIL
+    assert "封禁平台账号" in title_ap
+    assert "平台管理员" in body_ap
+    assert "demo_user" in body_ap
+
+    decl_ad, title_ad, body_ad = render_template(
+        TemplateCode.APPROVAL_DECIDED,
+        {
+            "action_label": "授予租户管理员",
+            "target_summary": "员工 张明",
+            "outcome_label": "批准并执行成功",
+        },
+    )
+    assert decl_ad.level.value == "normal"
+    assert decl_ad.link_target is LinkTarget.APPROVALS_DETAIL
+    assert "批准并执行成功" in title_ad
+    assert "张明" in body_ad
+
+    with pytest.raises(ValidationError):
+        render_template(TemplateCode.APPROVAL_PENDING, {"action_label": "封禁平台账号"})
+    with pytest.raises(ValidationError):
+        render_template(
+            TemplateCode.APPROVAL_DECIDED,
+            {"action_label": "封禁平台账号", "target_summary": "x", "outcome_label": "拒绝", "extra": 1},
+        )
+
     # 渠道注册表仅含 in_app，其余均为保留码
     assert set(CHANNEL_REGISTRY.keys()) == {ChannelCode.IN_APP}
     assert frozenset({"dingtalk", "email", "sms"}) == RESERVED_CHANNEL_CODES

@@ -52,6 +52,10 @@ from app.auth.catalog_sync import TENANT_ADMIN_ROLE_CODE
 from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
 from app.auth.guard import build_cli_tenant_context
 from app.auth.permissions import (
+    ANNOUNCEMENT_DRAFT_EDIT,
+    ANNOUNCEMENT_ITEM_PUBLISH,
+    ANNOUNCEMENT_ITEM_PUBLISH_URGENT,
+    ANNOUNCEMENT_ITEM_READ,
     AUDIT_LOG_EXPORT,
     AUDIT_LOG_READ,
     ROLE_ROLE_UPDATE,
@@ -99,6 +103,14 @@ from app.db.tenant.rbac import (
     TenantDataScopeType,
     TenantDenyRuleType,
 )
+from app.modules.announcements.schemas import (
+    AnnouncementStatus,
+    AnnouncementTargets,
+    CreateAnnouncementDraftRequest,
+    NotificationLevel,
+)
+from app.modules.announcements.service import create_draft as create_announcement_draft
+from app.modules.announcements.service import list_announcements as list_tenant_announcements
 from app.modules.dictionaries.schemas import (
     CreateDictionaryItemRequest,
     CreateDictionaryTypeRequest,
@@ -404,6 +416,18 @@ class SeedS3bSampleResult:
             + self.created_group_assignments
             + self.created_templates
         ) > 0
+
+
+@dataclass(frozen=True)
+class SeedS5bSampleResult:
+    """S5B 公告发布员示例角色与未发布示例草稿公告开发种子执行汇总。"""
+
+    created_roles: int
+    created_drafts: int
+
+    @property
+    def any_created(self) -> bool:
+        return (self.created_roles + self.created_drafts) > 0
 
 
 @dataclass(frozen=True)
@@ -3237,6 +3261,149 @@ async def seed_s3b_sample_data(
     )
 
 
+S5B_PUBLISHER_ROLE_CODE: Final[str] = "announcement_publisher"
+S5B_PUBLISHER_ROLE_NAME: Final[str] = "公告发布员"
+S5B_SAMPLE_DRAFT_TITLE: Final[str] = "季度系统巡检安排（示例草稿）"
+
+
+async def seed_s5b_sample_data(
+    platform_db_url: str,
+    *,
+    target_db: str,
+    marker: WorktreeOwnerMarker,
+    actor_account_id: UUID,
+    tenant_results: Sequence[SeedTenantResult],
+    storage_root: Path,
+) -> SeedS5bSampleResult:
+    """经服务层幂等扩充 S5B 公告发布员示例角色与 1 条未发布示例草稿公告。"""
+    tenant_by_code = {item.code: item for item in tenant_results}
+    alpha_item = tenant_by_code.get("alpha")
+    if alpha_item is None or alpha_item.status != TenantLifecycleStatus.READY.value:
+        return SeedS5bSampleResult(created_roles=0, created_drafts=0)
+
+    engine = create_platform_engine(platform_db_url)
+    session_factory = create_platform_session_factory(engine)
+    local_pool = TenantEnginePool()
+    publisher = PolicyChangePublisher(platform_engine=engine, cache=None)
+
+    created_roles = 0
+    created_drafts = 0
+
+    try:
+        async with session_factory() as verify_session:
+            await _verify_async_target_connection_ownership(
+                verify_session,
+                expected_db=target_db,
+                expected_marker=marker,
+                action_label="创建 S5B 公告发布员与示例草稿开发种子",
+            )
+
+        async with (
+            session_factory() as p_sess,
+            open_tenant_session(
+                alpha_item.tenant_id,
+                platform_session=p_sess,
+                engine_pool=local_pool,
+            ) as t_sess,
+        ):
+            ctx = await build_cli_tenant_context(
+                p_sess,
+                t_sess,
+                tenant_id=alpha_item.tenant_id,
+                actor_account_id=actor_account_id,
+            )
+
+            role_exists = (
+                await t_sess.execute(select(Role.id).where(Role.code == S5B_PUBLISHER_ROLE_CODE))
+            ).scalar_one_or_none() is not None
+            await _reset_sessions(p_sess, t_sess)
+            if not role_exists:
+                await create_role(
+                    ctx,
+                    t_sess,
+                    p_sess,
+                    publisher=publisher,
+                    payload=CreateRoleRequest(
+                        code=S5B_PUBLISHER_ROLE_CODE,
+                        name=S5B_PUBLISHER_ROLE_NAME,
+                        permission_codes=[
+                            ANNOUNCEMENT_ITEM_READ,
+                            ANNOUNCEMENT_DRAFT_EDIT,
+                            ANNOUNCEMENT_ITEM_PUBLISH,
+                            ANNOUNCEMENT_ITEM_PUBLISH_URGENT,
+                        ],
+                        data_scope=RoleDataScopeConfig(type=TenantDataScopeType.ALL),
+                        field_policies=[
+                            RoleFieldPolicyItem(
+                                field_key=FIELD_EMPLOYEE_PHONE,
+                                level=FieldPolicyLevel.MASK,
+                            )
+                        ],
+                    ),
+                )
+                await _reset_sessions(p_sess, t_sess)
+                created_roles += 1
+
+            existing_drafts = await list_tenant_announcements(
+                ctx,
+                t_sess,
+                status=AnnouncementStatus.DRAFT,
+                keyword=S5B_SAMPLE_DRAFT_TITLE,
+                page=1,
+                page_size=20,
+            )
+            await _reset_sessions(p_sess, t_sess)
+            has_sample_draft = any(item.title == S5B_SAMPLE_DRAFT_TITLE for item in existing_drafts.items)
+            if not has_sample_draft:
+                await create_announcement_draft(
+                    ctx,
+                    t_sess,
+                    p_sess,
+                    payload=CreateAnnouncementDraftRequest(
+                        title=S5B_SAMPLE_DRAFT_TITLE,
+                        summary="本公告为 S5B 开发种子预置示例草稿，尚未发布，可在公告管理中继续编辑或发布。",
+                        content={
+                            "type": "doc",
+                            "content": [
+                                {
+                                    "type": "heading",
+                                    "attrs": {"level": 2},
+                                    "content": [{"type": "text", "text": "季度系统巡检安排说明"}],
+                                },
+                                {
+                                    "type": "paragraph",
+                                    "content": [
+                                        {
+                                            "type": "text",
+                                            "text": (
+                                                "本条为未发布的示例草稿公告，用于联调富文本编辑、预览与发布确认流程。"
+                                            ),
+                                        }
+                                    ],
+                                },
+                            ],
+                        },
+                        level=NotificationLevel.NORMAL,
+                        enforced=False,
+                        min_read_seconds=0,
+                        targets=AnnouncementTargets(all=True),
+                        pinned=False,
+                    ),
+                    storage_root=storage_root,
+                )
+                await _reset_sessions(p_sess, t_sess)
+                created_drafts += 1
+    finally:
+        await local_pool.dispose_all()
+        await dispose_all_tenant_engines()
+        await engine.dispose()
+
+    return SeedS5bSampleResult(
+        created_roles=created_roles,
+        created_drafts=created_drafts,
+    )
+
+
 def ensure_worktree_storage_dir(
     worktree_root: Path,
     *,
@@ -3513,6 +3680,25 @@ def _run_setup_pipeline(
             )
     else:
         stdout.write("S3B 权限治理开发数据已存在，已跳过（保留现有账号与已改密码）。\n")
+
+    s5b_result = asyncio.run(
+        seed_s5b_sample_data(
+            config.platform_database_url.get_secret_value(),
+            target_db=config.target_database,
+            marker=marker,
+            actor_account_id=seed_result.account_id,
+            tenant_results=tenant_results,
+            storage_root=storage_dir,
+        )
+    )
+    if s5b_result.any_created:
+        stdout.write(
+            "已初始化 S5B 通知与公告开发数据："
+            f"新增角色 {s5b_result.created_roles} 个（公告发布员）、"
+            f"示例草稿公告 {s5b_result.created_drafts} 条（未发布）。\n"
+        )
+    else:
+        stdout.write("S5B 通知与公告开发数据已存在，已跳过。\n")
 
 
 def main(

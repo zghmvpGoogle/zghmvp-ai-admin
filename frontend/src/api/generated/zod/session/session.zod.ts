@@ -108,6 +108,10 @@ export const RefreshSessionDefaultResponse = zod.object({
  */
 export const getCurrentSession200ResponseSessionVersionMin = 1;
 
+export const getCurrentSession200ResponseDisplayOneAnnouncementMaxMinReadSecondsDefault = 60;
+export const getCurrentSession200ResponseDisplayOneAnnouncementMaxMinReadSecondsMin = 0;
+export const getCurrentSession200ResponseDisplayOneAnnouncementMaxMinReadSecondsMax = 300;
+
 
 
 export const GetCurrentSession200Response = zod.object({
@@ -151,7 +155,8 @@ export const GetCurrentSession200Response = zod.object({
   "watermark": zod.object({
   "enabled": zod.boolean().describe('当前工作区是否开启页面水印'),
   "text": zod.string().describe('服务端按水印模板与当前用户资料渲染后的文本（前端追加当前时间）')
-}).describe('当前工作区页面水印展示配置')
+}).describe('当前工作区页面水印展示配置'),
+  "announcement_max_min_read_seconds": zod.int().min(getCurrentSession200ResponseDisplayOneAnnouncementMaxMinReadSecondsMin).max(getCurrentSession200ResponseDisplayOneAnnouncementMaxMinReadSecondsMax).default(getCurrentSession200ResponseDisplayOneAnnouncementMaxMinReadSecondsDefault).describe('当前工作区生效的公告最短阅读秒数上限')
 }),zod.null()]).optional().describe('当前工作区页面显示配置（含页面水印；待选租户会话为 null）')
 })
 

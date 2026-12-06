@@ -4750,27 +4750,7 @@ export const responseExamples = {
   "listPendingAnnouncements": {
     "200": {
       "server_now": "2026-12-06T08:00:00Z",
-      "urgent_pending": [
-        {
-          "source": "tenant",
-          "announcement_id": "00000000-0000-4000-8000-000000000801",
-          "version_id": "00000000-0000-4000-8000-000000000802",
-          "version_no": 1,
-          "title": "紧急安全公告",
-          "summary": "请务必在 5 秒阅读后点击确认",
-          "level": "urgent",
-          "enforced": true,
-          "min_read_seconds": 5,
-          "pinned": true,
-          "status": "active",
-          "activated_at": "2026-12-06T08:00:00Z",
-          "expires_at": null,
-          "first_viewed_at": null,
-          "acknowledged_at": null,
-          "dismissed_at": null,
-          "ack_available_at": null
-        }
-      ],
+      "urgent_pending": [],
       "important_unread": [],
       "active_banners": []
     },

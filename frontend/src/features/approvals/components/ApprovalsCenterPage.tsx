@@ -60,6 +60,7 @@ export function ApprovalsCenterPage({
   const [detailApprovalId, setDetailApprovalId] = useState<string | null>(null)
   const [createTarget, setCreateTarget] = useState<CreateApprovalTarget | null>(null)
   const [feedback, setFeedback] = useState<{ status: 'success' | 'danger'; message: string } | null>(null)
+  const activeDetailApprovalId = detailApprovalId ?? search.approval_id ?? null
 
   const mine = tabToMineFilter(search.tab)
 
@@ -393,22 +394,28 @@ export function ApprovalsCenterPage({
       />
 
       <ApprovalDetailDrawer
-        key={detailApprovalId ?? 'approval-detail-closed'}
+        key={activeDetailApprovalId ?? 'approval-detail-closed'}
         surface={surface}
-        approvalId={detailApprovalId}
+        approvalId={activeDetailApprovalId}
         sessionManager={sessionManager}
         onClose={() => {
           setDetailApprovalId(null)
+          if (search.approval_id) {
+            onSearchChange({
+              ...search,
+              approval_id: undefined,
+            })
+          }
         }}
         onChanged={(message, updated) => {
           setFeedback({ status: 'success', message })
-          void refreshApprovals(updated?.approval_id ?? detailApprovalId ?? undefined)
+          void refreshApprovals(updated?.approval_id ?? activeDetailApprovalId ?? undefined)
         }}
         onRefreshNeeded={(message) => {
           if (message) {
             setFeedback({ status: 'danger', message })
           }
-          void refreshApprovals(detailApprovalId ?? undefined)
+          void refreshApprovals(activeDetailApprovalId ?? undefined)
         }}
       />
 

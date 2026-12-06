@@ -21,6 +21,8 @@ from app.auth.guard import (
 )
 from app.auth.permissions import PLATFORM_SETTING_UPDATE, SETTING_CONFIG_UPDATE
 from app.core.config_registry import (
+    ANNOUNCEMENT_MAX_MIN_READ_SECONDS_KEY,
+    DEFAULT_ANNOUNCEMENT_MAX_MIN_READ_SECONDS,
     WATERMARK_ENABLED_KEY,
     WATERMARK_TEMPLATE_KEY,
     ConfigValueType,
@@ -446,12 +448,19 @@ def resolve_watermark(
             raise ValueError("租户工作会话渲染水印必须提供 tenant_id")
         enabled_raw = get_tenant_config_value(WATERMARK_ENABLED_KEY, tenant_id)
         template_raw = get_tenant_config_value(WATERMARK_TEMPLATE_KEY, tenant_id)
+        max_read_raw = get_tenant_config_value(ANNOUNCEMENT_MAX_MIN_READ_SECONDS_KEY, tenant_id)
     else:
         enabled_raw = get_config_value(WATERMARK_ENABLED_KEY)
         template_raw = get_config_value(WATERMARK_TEMPLATE_KEY)
+        max_read_raw = get_config_value(ANNOUNCEMENT_MAX_MIN_READ_SECONDS_KEY)
 
     enabled = bool(enabled_raw)
     template = template_raw if isinstance(template_raw, str) else "{display_name} {username}"
+    max_min_read_seconds = (
+        max_read_raw
+        if isinstance(max_read_raw, int) and not isinstance(max_read_raw, bool) and 0 <= max_read_raw <= 300
+        else DEFAULT_ANNOUNCEMENT_MAX_MIN_READ_SECONDS
+    )
     replacements = {
         "{display_name}": display_name,
         "{username}": username,
@@ -462,7 +471,10 @@ def resolve_watermark(
     for placeholder, replacement in replacements.items():
         rendered = rendered.replace(placeholder, replacement)
     rendered = _WHITESPACE_COLLAPSE_RE.sub(" ", rendered).strip()
-    return SessionDisplayInfo(watermark=WatermarkDisplayInfo(enabled=enabled, text=rendered))
+    return SessionDisplayInfo(
+        watermark=WatermarkDisplayInfo(enabled=enabled, text=rendered),
+        announcement_max_min_read_seconds=max_min_read_seconds,
+    )
 
 
 __all__ = [

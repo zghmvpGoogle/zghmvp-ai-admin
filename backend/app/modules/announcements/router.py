@@ -1468,7 +1468,7 @@ async def remind_platform_announcement_unviewed(
     responses=contract_examples(
         PendingAnnouncementsResponse(
             server_now=_SAMPLE_TIME,
-            urgent_pending=[_MY_ITEM_EXAMPLE],
+            urgent_pending=[],
             important_unread=[],
             active_banners=[],
         ),

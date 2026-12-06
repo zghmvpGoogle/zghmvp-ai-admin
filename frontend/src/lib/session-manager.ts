@@ -152,6 +152,7 @@ export interface SessionManager {
   setGetCurrentPathname: (getter: (() => string) | null) => void
   pauseAutoRefresh: () => () => void
   isAutoRefreshPaused: () => boolean
+  subscribeAnnouncementAckRequired: (handler: (error: ApiError) => void) => () => void
   dispose: () => void
 }
 
@@ -264,6 +265,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
   let lastRefreshSwitchLocalVersion: number | null = null
   let lastReadyLocalVersion: number | null = null
   let autoRefreshPauseCount = 0
+  const announcementAckListeners = new Set<(error: ApiError) => void>()
 
   function rotateAbortController(): void {
     sessionAbortController.abort()
@@ -967,6 +969,15 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
         }
       }
     },
+    onAnnouncementAckRequired: (error, originEpoch) => {
+      if (originEpoch !== null && store.getState().sessionVersion !== originEpoch) {
+        return
+      }
+      store.getState().triggerAnnouncementAckRequired()
+      for (const listener of [...announcementAckListeners]) {
+        listener(error)
+      }
+    },
   }
 
   runtimeRef = apiRuntime
@@ -1350,6 +1361,12 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     },
     isAutoRefreshPaused() {
       return autoRefreshPauseCount > 0
+    },
+    subscribeAnnouncementAckRequired(handler) {
+      announcementAckListeners.add(handler)
+      return () => {
+        announcementAckListeners.delete(handler)
+      }
     },
     dispose() {
       sseClient.stop()

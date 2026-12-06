@@ -154,7 +154,7 @@ jobs:
       - name: 安装 Playwright Chromium
         working-directory: frontend
         run: pnpm exec playwright install --with-deps chromium
-      - name: 复跑 S5A 数据库只追加安全网（D1）与全路由/权限矩阵复核
+      - name: 复跑 S5A/S5B 安全网（审计只追加、门禁全路由矩阵与权限矩阵）
         working-directory: backend
         env:
           TEST_POSTGRES_ADMIN_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
@@ -163,7 +163,7 @@ jobs:
           CONFIG_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
         run: |
           mkdir -p /tmp/zghmvp-ci-e2e-storage
-          uv run pytest tests/db/test_s5a_migrations_and_audit_partitions.py tests/architecture/test_routes.py tests/architecture/test_permission_matrix.py
+          uv run pytest tests/db/test_s5a_migrations_and_audit_partitions.py tests/api/test_s5b_announcement_gate_api.py tests/architecture/test_routes.py tests/architecture/test_permission_matrix.py
       - name: 执行端到端验收测试（真实 uvicorn + Procrastinate worker + PostgreSQL 18）
         working-directory: frontend
         env:

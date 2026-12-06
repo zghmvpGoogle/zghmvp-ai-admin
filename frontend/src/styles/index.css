@@ -32,3 +32,119 @@
     }
   }
 }
+
+@layer components {
+  .rich-text-content {
+    color: var(--foreground);
+    font-size: 0.875rem;
+    line-height: 1.65;
+    word-break: break-word;
+  }
+
+  .rich-text-content:focus {
+    outline: none;
+  }
+
+  .rich-text-content p {
+    margin: 0.5rem 0;
+  }
+
+  .rich-text-content p:first-child {
+    margin-top: 0;
+  }
+
+  .rich-text-content p:last-child {
+    margin-bottom: 0;
+  }
+
+  .rich-text-content h1 {
+    margin: 1rem 0 0.5rem;
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--foreground);
+  }
+
+  .rich-text-content h2 {
+    margin: 0.875rem 0 0.5rem;
+    font-size: 1.0625rem;
+    font-weight: 600;
+    line-height: 1.45;
+    color: var(--foreground);
+  }
+
+  .rich-text-content h3 {
+    margin: 0.75rem 0 0.375rem;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 1.5;
+    color: var(--foreground);
+  }
+
+  .rich-text-content ul {
+    margin: 0.5rem 0;
+    padding-left: 1.5rem;
+    list-style-type: disc;
+  }
+
+  .rich-text-content ol {
+    margin: 0.5rem 0;
+    padding-left: 1.5rem;
+    list-style-type: decimal;
+  }
+
+  .rich-text-content li {
+    margin: 0.25rem 0;
+  }
+
+  .rich-text-content blockquote {
+    margin: 0.75rem 0;
+    padding: 0.25rem 0 0.25rem 0.875rem;
+    border-left: 3px solid var(--border);
+    color: var(--muted);
+  }
+
+  .rich-text-content code {
+    padding: 0.125rem 0.375rem;
+    border-radius: 0.25rem;
+    background-color: var(--surface-secondary);
+    border: 1px solid var(--separator);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.8125rem;
+  }
+
+  .rich-text-content pre {
+    margin: 0.75rem 0;
+    padding: 0.75rem 1rem;
+    border-radius: 0.375rem;
+    background-color: var(--surface-secondary);
+    border: 1px solid var(--separator);
+    overflow-x: auto;
+  }
+
+  .rich-text-content pre code {
+    padding: 0;
+    border: 0;
+    background-color: transparent;
+  }
+
+  .rich-text-content hr {
+    margin: 1rem 0;
+    border: 0;
+    border-top: 1px solid var(--separator);
+  }
+
+  .rich-text-content a {
+    color: var(--link);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .rich-text-content p.is-editor-empty:first-child::before {
+    content: attr(data-placeholder);
+    float: left;
+    height: 0;
+    color: var(--muted);
+    pointer-events: none;
+  }
+}

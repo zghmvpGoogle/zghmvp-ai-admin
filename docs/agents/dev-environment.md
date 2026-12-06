@@ -11,7 +11,7 @@
 | Python | 3.15.2 | `backend/.python-version`、`backend/pyproject.toml` 的 `requires-python` |
 | PostgreSQL | 18 | `.github/workflows/ci.yml`（`postgres:18`）与后端架构方案技术栈总览 |
 | uv | 本机安装（核对时 0.13.9） | — |
-| 前端依赖 | 全部精确版本 | `frontend/pnpm-lock.yaml` |
+| 前端依赖 | 全部精确版本（含 Tiptap 富文本 `@tiptap/react 3.35.1`、`@tiptap/starter-kit 3.35.1`、`@tiptap/pm 3.35.1`、`@tiptap/extensions 3.35.1`（仅使用 `Placeholder` 与 `CharacterCount`，不引入 `@tiptap/extension-image` 与 HTML 清洗库）） | `frontend/pnpm-lock.yaml` |
 | 后端依赖 | 全部精确版本（含运行底座 `psycopg 3.3.9`、`sqlalchemy[asyncio] 2.1.9`、`uvicorn 0.55.0`、`python-multipart 0.0.34`、`argon2-cffi 25.1.0`、`pyjwt 2.15.1`、`cryptography 51.0.1`、`procrastinate 3.12.0`、`openpyxl 3.1.5` 及测试客户端 `httpx2 2.17.0` dev） | `backend/pyproject.toml`、`backend/uv.lock` |
 
 后端 pytest 夹具依赖真实 PostgreSQL 18（通过环境变量 `TEST_POSTGRES_ADMIN_URL` 指定管理库连接串，如 `postgresql+psycopg://postgres:postgres@localhost:5432/postgres`；缺失时直接报错，不静默跳过）。
@@ -71,6 +71,7 @@ uv run python -m app.cli platform approve-high-risk <approval_id> --operator "<�
 >     - 平台保持 1 名可用平台管理员（`admin`），默认处于单首管 CLI 第二层复核场景；需测试平台网页双人审批 / 自审拦截时，由 `uv run python -m app.cli platform create-platform-admin` 补充第二名平台管理员；
 >     - `alpha` 保持 2 名可用租户管理员：初始管理员 `admin` + 第二名租户管理员 `zhou_min`（周敏，工号 `S3B_TADMIN2`，仅用于租户内双人审批与全量归档导出验证）；`beta` 保持 1 名可用租户管理员（仅 `admin`），用于单租户管理员跨层级补位（`tenant_cross_platform`）与 `#41` 全量导出前置阻断场景；
 >     - `alpha` 追加 1 条职责分离示例规则（`角色管理与审计导出职责分离`：`audit:log:export` × `role:role:update`）、1 个示例用户组（`sales_ops_group`「销售运营示例组」，成员张明，授予销售二部 `staff` 角色，不改变既有黄金样表有效权限）与 1 套岗位权限模板（`sales_staff_onboarding`「销售新员工标准模板」，含主部门 `staff` 角色与 `sales_ops_group` 用户组）；
+>   - S5B 通知与公告样例（全部经服务层幂等写入，不含任何 `.env.local` 密钥）：`basic` 套餐自动包含 S5B 全部 8 个租户公告权限码；`alpha` 新增“公告发布员”示例角色（`announcement_publisher`，持有 `announcement:item:read`、`announcement:draft:edit`、`announcement:item:publish`、`announcement:item:publish_urgent`，不含强制发布与撤回权限）及 1 条未发布示例草稿公告（「季度系统巡检安排（示例草稿）」）；
 >   - 所有新建种子平台账号均由服务层随机生成一次性初始密码，仅在首次创建时于终端打印一次（首次登录必须修改密码）；重复执行 `setup` 自动跳过已存在的部门、角色、员工、角色分配、拒绝规则、自定义字典、参数覆盖、职责分离规则、用户组与权限模板，绝不覆盖已改密码。
 
 ### 常用命令（在 `backend/` 目录下执行）

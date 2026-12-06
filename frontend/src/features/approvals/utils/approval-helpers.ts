@@ -19,6 +19,7 @@ export interface ApprovalsSearchParams {
   tab: ApprovalsTabKey
   status?: ApprovalStatus
   scope?: ApprovalScope
+  approval_id?: string
   page: number
   page_size: number
 }
@@ -35,17 +36,24 @@ function toPositiveInt(raw: unknown, fallback: number, max = 200): number {
   return Math.min(Math.floor(num), max)
 }
 
+const UUID_PARAM_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 export function validateApprovalsSearchParams(raw: Record<string, unknown>): ApprovalsSearchParams {
   const rawTab = typeof raw.tab === 'string' && VALID_TABS.has(raw.tab) ? (raw.tab as ApprovalsTabKey) : 'to_review'
   const rawStatus =
     typeof raw.status === 'string' && VALID_STATUSES.has(raw.status) ? (raw.status as ApprovalStatus) : undefined
   const rawScope =
     typeof raw.scope === 'string' && VALID_SCOPES.has(raw.scope) ? (raw.scope as ApprovalScope) : undefined
+  const rawApprovalId =
+    typeof raw.approval_id === 'string' && UUID_PARAM_RE.test(raw.approval_id.trim())
+      ? raw.approval_id.trim()
+      : undefined
 
   return {
     tab: rawTab,
     ...(rawStatus ? { status: rawStatus } : {}),
     ...(rawScope ? { scope: rawScope } : {}),
+    ...(rawApprovalId ? { approval_id: rawApprovalId } : {}),
     page: toPositiveInt(raw.page, APPROVALS_DEFAULT_PAGE, 10_000),
     page_size: toPositiveInt(raw.page_size, APPROVALS_DEFAULT_PAGE_SIZE, 200),
   }

@@ -6,6 +6,7 @@ import {
   LayoutGrid,
   Lock,
   LogOut,
+  Megaphone,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -21,6 +22,7 @@ import { useStore } from 'zustand'
 
 import type { SessionMenuItem } from '@/api/generated/model'
 import { ProChip } from '@/components/common'
+import { NotificationBell, ReminderHost } from '@/features/notifications'
 import { BRAND_THEMES, type BrandTheme } from '@/features/platform/constants'
 import { HeaderAccountMenu, WorkspaceSwitcher } from '@/features/session'
 import { PageWatermark } from '@/features/settings'
@@ -34,6 +36,7 @@ const PLATFORM_ROUTE_PERMISSION_RULES: ReadonlyArray<{ prefix: string; permissio
   { prefix: '/platform/plans', permission: 'platform:plan:read' },
   { prefix: '/platform/tenants', permission: 'platform:tenant:read' },
   { prefix: '/platform/approvals', permission: 'platform:approval:read' },
+  { prefix: '/platform/announcements', permission: 'platform:announcement:read' },
   { prefix: '/platform/settings', permission: 'platform:setting:read' },
   { prefix: '/platform/audit', permission: 'platform:audit:read' },
 ]
@@ -84,6 +87,9 @@ function renderMenuIcon(menuKey: string) {
   }
   if (menuKey === 'platform.approvals' || menuKey.includes('approval')) {
     return <ShieldAlert className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey === 'platform.announcements' || menuKey.includes('announcement')) {
+    return <Megaphone className="size-4 shrink-0" aria-hidden="true" />
   }
   if (menuKey === 'platform.support' || menuKey.includes('support')) {
     return <Headphones className="size-4 shrink-0" aria-hidden="true" />
@@ -202,6 +208,7 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          <NotificationBell workspace="platform" sessionManager={sessionManager} />
           <TaskIndicator workspace="platform" sessionManager={sessionManager} />
 
           <Button
@@ -250,6 +257,8 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
           </Button>
         </div>
       </header>
+
+      <ReminderHost workspace="platform" sessionManager={sessionManager} />
 
       <div className="flex min-h-0 flex-1">
         <aside

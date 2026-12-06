@@ -157,6 +157,7 @@ export interface ApiClientRuntime {
   onTenantUnavailable?: (error: ApiError, originEpoch: number | null) => Promise<void> | void
   onTenantMaintenance?: (error: ApiError, originEpoch: number | null) => Promise<void> | void
   onPermissionDenied: (error: ApiError, originEpoch: number | null) => Promise<void> | void
+  onAnnouncementAckRequired?: (error: ApiError, originEpoch: number | null) => Promise<void> | void
 }
 
 let defaultApiRuntime: ApiClientRuntime | null = null
@@ -478,6 +479,9 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
           throw apiError
         case ErrorCode.PERMISSION_DENIED:
           await runtime.onPermissionDenied(apiError, requestSessionVersion)
+          throw apiError
+        case ErrorCode.ANNOUNCEMENT_ACK_REQUIRED:
+          await runtime.onAnnouncementAckRequired?.(apiError, requestSessionVersion)
           throw apiError
         default:
           // 业务类稳定错误码（VALIDATION_FAILED、RATE_LIMITED、LAST_PLATFORM_ADMIN、NOT_FOUND 等）原样透传

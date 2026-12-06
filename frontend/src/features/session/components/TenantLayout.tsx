@@ -12,6 +12,7 @@ import {
   LayoutGrid,
   Lock,
   LogOut,
+  Megaphone,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -27,6 +28,7 @@ import { type MouseEvent, type ReactNode, useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { SessionMenuItem } from '@/api/generated/model'
+import { NotificationBell, ReminderHost } from '@/features/notifications'
 import { HeaderAccountMenu } from '@/features/session/components/HeaderAccountMenu'
 import { WorkspaceSwitcher } from '@/features/session/components/WorkspaceSwitcher'
 import { PageWatermark } from '@/features/settings'
@@ -49,6 +51,7 @@ const TENANT_ROUTE_PERMISSION_RULES: ReadonlyArray<{ prefix: string; permission:
   { prefix: '/system/permission-templates', permission: 'grant:template:read' },
   { prefix: '/system/permission-holders', permission: 'grant:effective:read' },
   { prefix: '/system/approvals', permission: 'approval:request:read' },
+  { prefix: '/system/announcements', permission: 'announcement:item:read' },
   { prefix: '/system/support-access', permission: 'support:access:read' },
   { prefix: '/system/dictionaries', permission: 'dictionary:type:read' },
   { prefix: '/system/settings', permission: 'setting:config:read' },
@@ -102,6 +105,9 @@ function renderTenantMenuIcon(menuKey: string) {
   }
   if (menuKey.includes('approval')) {
     return <ShieldAlert className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey.includes('announcement')) {
+    return <Megaphone className="size-4 shrink-0" aria-hidden="true" />
   }
   if (menuKey.includes('support')) {
     return <Headphones className="size-4 shrink-0" aria-hidden="true" />
@@ -259,6 +265,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          <NotificationBell workspace="tenant" sessionManager={sessionManager} />
           <TaskIndicator workspace="tenant" sessionManager={sessionManager} />
 
           <Button
@@ -316,6 +323,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
       </header>
 
       <SupportSessionBanner sessionManager={sessionManager} />
+      <ReminderHost workspace="tenant" sessionManager={sessionManager} />
 
       <div className="flex min-h-0 flex-1">
         <aside

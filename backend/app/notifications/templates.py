@@ -23,6 +23,8 @@ class TemplateCode(StrEnum):
 
     TASK_SUCCEEDED = "task.succeeded"
     TASK_FAILED = "task.failed"
+    APPROVAL_PENDING = "approval.pending"
+    APPROVAL_DECIDED = "approval.decided"
 
 
 class TaskSucceededVariables(BaseModel):
@@ -40,6 +42,26 @@ class TaskFailedVariables(BaseModel):
 
     task_title: str = Field(min_length=1, max_length=200)
     error_message: str = Field(min_length=1, max_length=500)
+
+
+class ApprovalPendingVariables(BaseModel):
+    """approval.pending 模板变量模型。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    action_label: str = Field(min_length=1, max_length=100)
+    target_summary: str = Field(min_length=1, max_length=300)
+    initiator_name: str = Field(min_length=1, max_length=100)
+
+
+class ApprovalDecidedVariables(BaseModel):
+    """approval.decided 模板变量模型。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    action_label: str = Field(min_length=1, max_length=100)
+    target_summary: str = Field(min_length=1, max_length=300)
+    outcome_label: str = Field(min_length=1, max_length=100)
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +92,22 @@ _REGISTERED_TEMPLATES: Final[tuple[TemplateDeclaration, ...]] = (
         body="您发起的任务「{task_title}」执行失败：{error_message}",
         variables_model=TaskFailedVariables,
         link_target=LinkTarget.TASKS_DETAIL,
+    ),
+    TemplateDeclaration(
+        code=TemplateCode.APPROVAL_PENDING,
+        level=NotificationLevel.IMPORTANT,
+        title="待复核高危审批：{action_label}",
+        body="{initiator_name} 发起高危操作「{action_label}」（目标：{target_summary}），请及时前往审批中心复核。",
+        variables_model=ApprovalPendingVariables,
+        link_target=LinkTarget.APPROVALS_DETAIL,
+    ),
+    TemplateDeclaration(
+        code=TemplateCode.APPROVAL_DECIDED,
+        level=NotificationLevel.NORMAL,
+        title="高危审批已{outcome_label}：{action_label}",
+        body="您发起的高危操作「{action_label}」（目标：{target_summary}）审批结果：{outcome_label}。",
+        variables_model=ApprovalDecidedVariables,
+        link_target=LinkTarget.APPROVALS_DETAIL,
     ),
 )
 
@@ -120,6 +158,8 @@ __all__ = [
     "MAX_NOTIFICATION_BODY_LEN",
     "MAX_NOTIFICATION_TITLE_LEN",
     "TEMPLATE_REGISTRY",
+    "ApprovalDecidedVariables",
+    "ApprovalPendingVariables",
     "TaskFailedVariables",
     "TaskSucceededVariables",
     "TemplateCode",

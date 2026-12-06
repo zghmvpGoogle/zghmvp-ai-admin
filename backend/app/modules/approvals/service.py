@@ -97,10 +97,48 @@ from app.modules.approvals.schemas import (
     ListTenantApprovalsQuery,
 )
 from app.modules.audit import service as audit_service
+from app.notifications import (
+    AccountRecipient,
+    EmployeeRecipient,
+    LinkTarget,
+    NotificationLink,
+    TemplateCode,
+    notify,
+    notify_platform,
+)
 from app.tenancy import TenantEnginePool, open_tenant_session
 
 _APPROVAL_NOT_FOUND_MSG = "高危审批单不存在"
 _SUPPORTED_FULL_EXPORT_SOURCES = frozenset({"users.employees"})
+
+_APPROVAL_ACTION_LABELS: dict[str, str] = {
+    ApprovalAction.BAN_PLATFORM_ACCOUNT.value: "封禁平台账号",
+    ApprovalAction.DELETE_TENANT.value: "删除已停用租户",
+    ApprovalAction.GRANT_TENANT_ADMIN.value: "授予租户管理员",
+    ApprovalAction.TENANT_FULL_EXPORT.value: "租户全量归档导出",
+}
+
+_APPROVAL_OUTCOME_LABELS: dict[str, str] = {
+    ApprovalStatus.EXECUTED.value: "批准并执行成功",
+    ApprovalStatus.FAILED.value: "批准但执行失败",
+    ApprovalStatus.REJECTED.value: "拒绝",
+}
+
+
+def _approval_action_label(action: str) -> str:
+    return _APPROVAL_ACTION_LABELS.get(action, action)
+
+
+def _approval_outcome_label(status: str) -> str:
+    return _APPROVAL_OUTCOME_LABELS.get(status, status)
+
+
+def _approval_detail_link(approval_id: UUID) -> NotificationLink:
+    return NotificationLink(target=LinkTarget.APPROVALS_DETAIL, params={"approval_id": str(approval_id)})
+
+
+def _approval_dedupe_key(approval_id: UUID, status: str) -> str:
+    return f"approval:{approval_id}:{status}"
 
 
 def _raise_field_validation_error(*, loc: tuple[str | int, ...], code: str, message: str) -> NoReturn:
@@ -595,6 +633,24 @@ async def create_platform_approval(
                 include_detail=True,
             )
         )[0]
+        eligible_approvers = [
+            AccountRecipient(account_id=aid) for aid in available_admin_ids if aid != auth_session.account_id
+        ]
+        if eligible_approvers:
+            initiator_name = detail.initiator.display_name or auth_session.display_name or auth_session.username
+            await notify_platform(
+                platform_session,
+                recipients=eligible_approvers,
+                template=TemplateCode.APPROVAL_PENDING,
+                variables={
+                    "action_label": _approval_action_label(approval.action),
+                    "target_summary": _target_summary_text(approval),
+                    "initiator_name": initiator_name,
+                },
+                dedupe_key=_approval_dedupe_key(approval.id, approval.status),
+                link=_approval_detail_link(approval.id),
+                now=now,
+            )
         await platform_session.commit()
         return detail
     except BaseException:
@@ -777,7 +833,46 @@ async def _execute_and_finalize_approval(
                     "failure_reason": approval.failure_reason,
                 },
             )
+            if (
+                approval.scope == ApprovalScope.TENANT.value
+                and approval.tenant_id is not None
+                and approval.initiator_employee_id is not None
+            ):
+                await notify(
+                    tenant_session,
+                    recipients=[
+                        EmployeeRecipient(
+                            employee_id=approval.initiator_employee_id,
+                            account_id=approval.initiator_account_id,
+                        )
+                    ],
+                    template=TemplateCode.APPROVAL_DECIDED,
+                    variables={
+                        "action_label": _approval_action_label(approval.action),
+                        "target_summary": _target_summary_text(approval),
+                        "outcome_label": _approval_outcome_label(ApprovalStatus.FAILED.value),
+                    },
+                    dedupe_key=_approval_dedupe_key(approval.id, ApprovalStatus.FAILED.value),
+                    link=_approval_detail_link(approval.id),
+                    tenant_id=approval.tenant_id,
+                    platform_session=platform_session,
+                    now=now,
+                )
             await tenant_session.commit()
+        elif approval.scope == ApprovalScope.PLATFORM.value:
+            await notify_platform(
+                platform_session,
+                recipients=[AccountRecipient(account_id=approval.initiator_account_id)],
+                template=TemplateCode.APPROVAL_DECIDED,
+                variables={
+                    "action_label": _approval_action_label(approval.action),
+                    "target_summary": _target_summary_text(approval),
+                    "outcome_label": _approval_outcome_label(ApprovalStatus.FAILED.value),
+                },
+                dedupe_key=_approval_dedupe_key(approval.id, ApprovalStatus.FAILED.value),
+                link=_approval_detail_link(approval.id),
+                now=now,
+            )
         return
 
     res_summary = json.dumps(exec_res, ensure_ascii=False)[:200]
@@ -798,6 +893,31 @@ async def _execute_and_finalize_approval(
                 "result_summary": res_summary,
             },
         )
+        if (
+            approval.scope == ApprovalScope.TENANT.value
+            and approval.tenant_id is not None
+            and approval.initiator_employee_id is not None
+        ):
+            await notify(
+                tenant_session,
+                recipients=[
+                    EmployeeRecipient(
+                        employee_id=approval.initiator_employee_id,
+                        account_id=approval.initiator_account_id,
+                    )
+                ],
+                template=TemplateCode.APPROVAL_DECIDED,
+                variables={
+                    "action_label": _approval_action_label(approval.action),
+                    "target_summary": _target_summary_text(approval),
+                    "outcome_label": _approval_outcome_label(ApprovalStatus.EXECUTED.value),
+                },
+                dedupe_key=_approval_dedupe_key(approval.id, ApprovalStatus.EXECUTED.value),
+                link=_approval_detail_link(approval.id),
+                tenant_id=approval.tenant_id,
+                platform_session=platform_session,
+                now=now,
+            )
         # 跨库一致性顺序：先提交租户库，再提交平台库审批单最终状态
         await tenant_session.commit()
 
@@ -823,6 +943,20 @@ async def _execute_and_finalize_approval(
             "result_summary": res_summary,
         },
     )
+    if approval.scope == ApprovalScope.PLATFORM.value:
+        await notify_platform(
+            platform_session,
+            recipients=[AccountRecipient(account_id=approval.initiator_account_id)],
+            template=TemplateCode.APPROVAL_DECIDED,
+            variables={
+                "action_label": _approval_action_label(approval.action),
+                "target_summary": _target_summary_text(approval),
+                "outcome_label": _approval_outcome_label(ApprovalStatus.EXECUTED.value),
+            },
+            dedupe_key=_approval_dedupe_key(approval.id, ApprovalStatus.EXECUTED.value),
+            link=_approval_detail_link(approval.id),
+            now=now,
+        )
 
 
 async def approve_platform_approval(
@@ -1155,6 +1289,55 @@ async def reject_platform_approval(
                 include_detail=True,
             )
         )[0]
+        if approval.scope == ApprovalScope.PLATFORM.value:
+            await notify_platform(
+                platform_session,
+                recipients=[AccountRecipient(account_id=approval.initiator_account_id)],
+                template=TemplateCode.APPROVAL_DECIDED,
+                variables={
+                    "action_label": _approval_action_label(approval.action),
+                    "target_summary": _target_summary_text(approval),
+                    "outcome_label": _approval_outcome_label(ApprovalStatus.REJECTED.value),
+                },
+                dedupe_key=_approval_dedupe_key(approval.id, ApprovalStatus.REJECTED.value),
+                link=_approval_detail_link(approval.id),
+                now=now,
+            )
+        elif (
+            approval.mode == ApprovalMode.TENANT_CROSS_PLATFORM.value
+            and approval.tenant_id is not None
+            and approval.initiator_employee_id is not None
+        ):
+            tenant = (
+                await platform_session.execute(select(Tenant).where(Tenant.id == approval.tenant_id))
+            ).scalar_one_or_none()
+            if tenant is not None and tenant.lifecycle_status is TenantLifecycleStatus.READY:
+                async with open_tenant_session(
+                    tenant.id,
+                    platform_session=platform_session,
+                    now=now,
+                ) as t_sess:
+                    await notify(
+                        t_sess,
+                        recipients=[
+                            EmployeeRecipient(
+                                employee_id=approval.initiator_employee_id,
+                                account_id=approval.initiator_account_id,
+                            )
+                        ],
+                        template=TemplateCode.APPROVAL_DECIDED,
+                        variables={
+                            "action_label": _approval_action_label(approval.action),
+                            "target_summary": _target_summary_text(approval),
+                            "outcome_label": _approval_outcome_label(ApprovalStatus.REJECTED.value),
+                        },
+                        dedupe_key=_approval_dedupe_key(approval.id, ApprovalStatus.REJECTED.value),
+                        link=_approval_detail_link(approval.id),
+                        tenant_id=tenant.id,
+                        platform_session=platform_session,
+                        now=now,
+                    )
+                    await t_sess.commit()
         await platform_session.commit()
         return detail_out
     except BaseException:
@@ -1630,6 +1813,45 @@ async def create_tenant_approval(
                 include_detail=True,
             )
         )[0]
+        initiator_name = detail_out.initiator.display_name or detail_out.initiator.username or "租户管理员"
+        pending_variables = {
+            "action_label": _approval_action_label(approval.action),
+            "target_summary": summary,
+            "initiator_name": initiator_name,
+        }
+        if mode is ApprovalMode.TENANT_DUAL:
+            eligible_tenant_approvers = [
+                EmployeeRecipient(employee_id=emp_id, account_id=acc_id)
+                for _assign_id, emp_id, acc_id in available_admins.assignment_rows
+                if acc_id != fresh_ctx.account_id
+            ]
+            if eligible_tenant_approvers:
+                await notify(
+                    tenant_session,
+                    recipients=eligible_tenant_approvers,
+                    template=TemplateCode.APPROVAL_PENDING,
+                    variables=pending_variables,
+                    dedupe_key=_approval_dedupe_key(approval.id, approval.status),
+                    link=_approval_detail_link(approval.id),
+                    tenant_id=fresh_ctx.tenant_id,
+                    platform_session=platform_session,
+                    now=now,
+                )
+        elif mode is ApprovalMode.TENANT_CROSS_PLATFORM:
+            platform_admin_ids = await _list_available_platform_admin_ids(platform_session)
+            eligible_platform_approvers = [
+                AccountRecipient(account_id=aid) for aid in platform_admin_ids if aid != fresh_ctx.account_id
+            ]
+            if eligible_platform_approvers:
+                await notify_platform(
+                    platform_session,
+                    recipients=eligible_platform_approvers,
+                    template=TemplateCode.APPROVAL_PENDING,
+                    variables=pending_variables,
+                    dedupe_key=_approval_dedupe_key(approval.id, approval.status),
+                    link=_approval_detail_link(approval.id),
+                    now=now,
+                )
         # 按 T -> P 顺序提交释放 K_tenant
         await tenant_session.commit()
         await platform_session.commit()
@@ -2114,6 +2336,27 @@ async def reject_tenant_approval(
                 include_detail=True,
             )
         )[0]
+        if approval.initiator_employee_id is not None:
+            await notify(
+                tenant_session,
+                recipients=[
+                    EmployeeRecipient(
+                        employee_id=approval.initiator_employee_id,
+                        account_id=approval.initiator_account_id,
+                    )
+                ],
+                template=TemplateCode.APPROVAL_DECIDED,
+                variables={
+                    "action_label": _approval_action_label(approval.action),
+                    "target_summary": _target_summary_text(approval),
+                    "outcome_label": _approval_outcome_label(ApprovalStatus.REJECTED.value),
+                },
+                dedupe_key=_approval_dedupe_key(approval.id, ApprovalStatus.REJECTED.value),
+                link=_approval_detail_link(approval.id),
+                tenant_id=fresh_ctx.tenant_id,
+                platform_session=platform_session,
+                now=now,
+            )
         await tenant_session.commit()
         await platform_session.commit()
         return detail_out
