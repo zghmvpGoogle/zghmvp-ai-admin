@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 
 import { ProChip } from '@/components/common'
+import { isStaleSessionResponseError } from '@/lib/api-client'
 import { formatDateTime, formatRemainingDuration } from '@/lib/format'
 import { SESSION_ROUTES, sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
@@ -14,8 +15,10 @@ export interface SupportSessionBannerProps {
 
 export function SupportSessionBanner({ sessionManager = defaultSessionManager }: SupportSessionBannerProps) {
   const router = useRouter()
-  const support = useStore(sessionManager.store, (state) => state.session?.support ?? null)
+  const session = useStore(sessionManager.store, (state) => state.session)
+  const support = session?.support ?? null
   const [nowMs, setNowMs] = useState<number>(() => Date.now())
+  const [isExiting, setIsExiting] = useState(false)
 
   useEffect(() => {
     if (support === null) {
@@ -60,9 +63,29 @@ export function SupportSessionBanner({ sessionManager = defaultSessionManager }:
         type="button"
         size="sm"
         variant="outline"
+        isPending={isExiting}
         data-testid="exit-support-session-btn"
         onPress={() => {
-          void router.navigate({ href: SESSION_ROUTES.selectTenant })
+          if (isExiting) {
+            return
+          }
+          void (async () => {
+            setIsExiting(true)
+            try {
+              if (session?.can_enter_platform) {
+                await sessionManager.enterPlatformWorkspace()
+                return
+              }
+              await router.navigate({ href: SESSION_ROUTES.selectTenant })
+            } catch (error) {
+              if (isStaleSessionResponseError(error)) {
+                return
+              }
+              await router.navigate({ href: SESSION_ROUTES.selectTenant })
+            } finally {
+              setIsExiting(false)
+            }
+          })()
         }}
       >
         <LogOut className="size-3.5" aria-hidden="true" />

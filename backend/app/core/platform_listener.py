@@ -135,6 +135,15 @@ class PlatformNotifyListener:
             raise ValueError("监听频道名称不能为空")
         self._observers.setdefault(clean_channel, []).append(callback)
 
+    def remove_channel_observer(self, channel: str, callback: Callable[[str], Awaitable[None] | None]) -> None:
+        """移除已追加的频道只读观察者（若不存在则幂等跳过）。"""
+        clean_channel = channel.strip()
+        observers = self._observers.get(clean_channel)
+        if not observers:
+            return
+        with contextlib.suppress(ValueError):
+            observers.remove(callback)
+
     def list_channels(self) -> tuple[str, ...]:
         return tuple(self._handlers.keys())
 
@@ -187,7 +196,7 @@ class PlatformNotifyListener:
             return True
         result = handler.on_notify(payload)
         ok = bool(await result) if inspect.isawaitable(result) else bool(result)
-        for observer in self._observers.get(channel, ()):
+        for observer in tuple(self._observers.get(channel, ())):
             try:
                 obs_result = observer(payload)
                 if inspect.isawaitable(obs_result):

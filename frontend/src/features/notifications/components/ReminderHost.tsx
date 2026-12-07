@@ -115,7 +115,7 @@ export function ReminderHost({ workspace, sessionManager = defaultSessionManager
       wasBlockedRef.current = false
       return
     }
-    if (pendingAnnouncementsQuery.isFetched) {
+    if (pendingAnnouncementsQuery.isSuccess && pendingAnnouncementsQuery.data.status === 200) {
       const prevBlocked = wasBlockedRef.current
       wasBlockedRef.current = hasEnforcedUrgent
       if (sessionManager.store.getState().announcementAckBlocked !== hasEnforcedUrgent) {
@@ -128,7 +128,14 @@ export function ReminderHost({ workspace, sessionManager = defaultSessionManager
         void queryClient.invalidateQueries({ queryKey: getListMyTasksQueryKey() })
       }
     }
-  }, [hasEnforcedUrgent, isTenant, pendingAnnouncementsQuery.isFetched, queryClient, sessionManager])
+  }, [
+    hasEnforcedUrgent,
+    isTenant,
+    pendingAnnouncementsQuery.data?.status,
+    pendingAnnouncementsQuery.isSuccess,
+    queryClient,
+    sessionManager,
+  ])
 
   const pendingServerNow = pendingData?.server_now ?? null
   const serverClockOffsetMs = useMemo(() => {
@@ -139,9 +146,13 @@ export function ReminderHost({ workspace, sessionManager = defaultSessionManager
     return Number.isFinite(parsed) ? parsed - pendingAnnouncementsQuery.dataUpdatedAt : 0
   }, [pendingAnnouncementsQuery.dataUpdatedAt, pendingServerNow])
 
-  // 租户工作区等待 pendingAnnouncements 确认无强制公告后再拉取通知摘要，避免首屏误发非白名单请求
+  // 租户工作区等待 pendingAnnouncements 成功确认无强制公告后再拉取通知摘要，避免首屏或拉取失败时误发非白名单请求
   const isSummaryAllowed =
-    !isTenant || (pendingAnnouncementsQuery.isFetched && !hasEnforcedUrgent && !announcementAckBlocked)
+    !isTenant ||
+    (pendingAnnouncementsQuery.isSuccess &&
+      pendingAnnouncementsQuery.data.status === 200 &&
+      !hasEnforcedUrgent &&
+      !announcementAckBlocked)
 
   const summaryQuery = useNotificationSummaryQuery(sessionManager, { enabled: isSummaryAllowed })
   const summaryData = summaryQuery.data?.status === 200 ? summaryQuery.data.data : null
@@ -158,19 +169,31 @@ export function ReminderHost({ workspace, sessionManager = defaultSessionManager
 
   const syncTenantAnnouncementsAndGate = useCallback(
     async (alsoSyncNotifications = false) => {
-      // 切换工作区期间路由异步加载未卸载旧布局时，按实时会话态守卫，严禁拿新平台/排障令牌强刷租户待读公告接口
-      const liveSession = sessionManager.store.getState().session
+      // 切换工作区期间路由异步加载未卸载旧布局时，按实时会话态与版本守卫，严禁旧回调或失败重拉误清强制门禁
+      const originState = sessionManager.store.getState()
+      const liveSession = originState.session
+      const originEpoch = originState.sessionVersion
+      const originTenantId = liveSession?.tenant?.tenant_id ?? null
       if (
         !isTenant ||
         liveSession?.session_type !== SessionType.tenant ||
-        liveSession.tenant?.tenant_id == null ||
+        originTenantId === null ||
         liveSession.support != null
       ) {
         return
       }
       const result = await pendingAnnouncementsQuery.refetch()
-      const fresh = result.data?.status === 200 ? result.data.data : null
-      const stillEnforced = fresh ? fresh.urgent_pending.some((item) => item.enforced) : false
+      const afterState = sessionManager.store.getState()
+      if (
+        afterState.sessionVersion !== originEpoch ||
+        afterState.session?.session_type !== SessionType.tenant ||
+        afterState.session.tenant?.tenant_id !== originTenantId ||
+        afterState.session.support != null ||
+        result.data?.status !== 200
+      ) {
+        return
+      }
+      const stillEnforced = result.data.data.urgent_pending.some((item) => item.enforced)
       sessionManager.store.getState().setAnnouncementAckBlocked(stillEnforced)
       if (!stillEnforced) {
         void queryClient.invalidateQueries({ queryKey: getListMyAnnouncementsQueryKey() })

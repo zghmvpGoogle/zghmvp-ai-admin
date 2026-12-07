@@ -19,6 +19,7 @@ from pydantic_ai.messages import (
     RetryFeedbackPart,
     TextPart,
     ToolReturnPart,
+    UserContent,
     UserPromptPart,
 )
 
@@ -284,7 +285,7 @@ def _scrub_tool_return_content(scene: AiScene, content: object) -> object:
     return content
 
 
-def _scrub_user_content(scene: AiScene, content: object) -> object:
+def _scrub_user_content(scene: AiScene, content: str | Sequence[UserContent]) -> str | Sequence[UserContent]:
     if isinstance(content, str):
         if scene is not AiScene.ASSISTANT_CHAT:
             stripped = content.strip()
@@ -297,8 +298,13 @@ def _scrub_user_content(scene: AiScene, content: object) -> object:
                     return json.dumps(project_for_egress(scene, parsed), ensure_ascii=False)
         return scrub_pii_text(content)
     if isinstance(content, Sequence) and not isinstance(content, (bytes, bytearray)):
-        return [scrub_pii_text(item) if isinstance(item, str) else item for item in content]
-    return content
+        scrubbed_items: list[str] = []
+        for item in content:
+            if not isinstance(item, str):
+                raise ValueError(f"AI 外发网关拒绝非纯文本用户消息部件：{type(item).__qualname__}")
+            scrubbed_items.append(scrub_pii_text(item))
+        return scrubbed_items
+    raise ValueError(f"AI 外发网关拒绝非纯文本用户消息载荷：{type(content).__qualname__}")
 
 
 def _scrub_request_part(scene: AiScene, part: ModelRequestPart) -> ModelRequestPart:

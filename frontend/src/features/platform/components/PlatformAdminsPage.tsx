@@ -1,17 +1,18 @@
 import { Alert, Button, CloseButton } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Users } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useStore } from 'zustand'
 
-import { PlatformAdminStatus, type PlatformAdminListItem } from '@/api/generated/model'
+import { ErrorCode, PlatformAdminStatus, type PlatformAdminListItem } from '@/api/generated/model'
 import {
   getListPlatformAdminsQueryKey,
+  getResetPlatformAdminPasswordUrl,
   useForcePlatformAdminLogout,
   useListPlatformAdmins,
-  useResetPlatformAdminPassword,
   useUpdatePlatformAdminStatus,
+  type resetPlatformAdminPasswordResponse,
 } from '@/api/generated/react-query/platform/platform'
 import {
   hasPermission,
@@ -25,15 +26,20 @@ import {
   PlatformAdminConfirmDialog,
   TemporaryPasswordModal,
   type PlatformAdminConfirmAction,
-  type TemporaryPasswordResult,
+  type TemporaryPasswordPayload,
 } from '@/features/platform/components/PlatformAdminDialogs'
 import { PLATFORM_ADMIN_PERMISSIONS, PLATFORM_ADMINS_PAGE_SIZE_OPTIONS } from '@/features/platform/constants'
 import {
   resolvePlatformAdminActionError,
   resolvePlatformAdminListError,
 } from '@/features/platform/utils/platform-admin-errors'
+import { ApiError } from '@/lib/api-client'
 import { formatDateTime, formatNumber } from '@/lib/format'
-import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
+import {
+  sessionManager as defaultSessionManager,
+  type SelfCredentialHoldHandle,
+  type SessionManager,
+} from '@/lib/session-manager'
 
 export interface PlatformAdminsPageProps {
   page: number
@@ -58,14 +64,30 @@ export function PlatformAdminsPage({
   const permissions = useStore(sessionManager.store, (state) => state.session?.permissions)
 
   const [pendingAction, setPendingAction] = useState<PlatformAdminConfirmAction | null>(null)
-  const [tempPasswordResult, setTempPasswordResult] = useState<TemporaryPasswordResult | null>(null)
+  const [tempPasswordPayload, setTempPasswordPayload] = useState<TemporaryPasswordPayload | null>(null)
   const [isSelfResetGuarded, setIsSelfResetGuarded] = useState(false)
-  const [isPreparingSelfReset, setIsPreparingSelfReset] = useState(false)
+  const [isResettingPassword, setIsResettingPassword] = useState(false)
   const [isSessionEnding, setIsSessionEnding] = useState(false)
   const [feedback, setFeedback] = useState<PageFeedback | null>(null)
 
-  const isHoldingSelfTempPassword = tempPasswordResult?.isSelfTarget === true
+  // 明文一次性临时密码仅保存在可变 ref 中，严禁写入 React state、JSX 或 TanStack MutationCache
+  const temporaryPasswordRef = useRef<string | null>(null)
+  const selfCredentialHoldRef = useRef<SelfCredentialHoldHandle | null>(null)
+  const readTemporaryPassword = useCallback(() => temporaryPasswordRef.current, [])
+
+  const isHoldingSelfTempPassword = tempPasswordPayload?.isSelfTarget === true
   const isQueryPaused = isSelfResetGuarded || isHoldingSelfTempPassword || isSessionEnding
+
+  useEffect(() => {
+    return () => {
+      temporaryPasswordRef.current = null
+      const pendingHold = selfCredentialHoldRef.current
+      selfCredentialHoldRef.current = null
+      if (pendingHold !== null) {
+        void pendingHold.finalizeAndClearSession('您的密码已重置，请使用临时密码重新登录并修改密码')
+      }
+    }
+  }, [])
 
   useEffect(() => {
     if (!isQueryPaused) {
@@ -84,15 +106,10 @@ export function PlatformAdminsPage({
       },
     },
   )
-  const resetPasswordMutation = useResetPlatformAdminPassword()
   const forceLogoutMutation = useForcePlatformAdminLogout()
   const updateStatusMutation = useUpdatePlatformAdminStatus()
 
-  const isMutating =
-    isPreparingSelfReset ||
-    resetPasswordMutation.isPending ||
-    forceLogoutMutation.isPending ||
-    updateStatusMutation.isPending
+  const isMutating = isResettingPassword || forceLogoutMutation.isPending || updateStatusMutation.isPending
 
   const listData = listQuery.data?.status === 200 ? listQuery.data.data : undefined
   const items: PlatformAdminListItem[] = listData?.items ?? []
@@ -133,49 +150,67 @@ export function PlatformAdminsPage({
 
     try {
       if (currentAction.type === 'reset_password') {
-        if (isSelfTarget) {
-          // 在 POST 发出前即同步冻结列表查询（禁用聚焦/重连自动刷新）并中止所有在途列表 GET，防止迟到 401 提前踢出临时密码弹窗
-          flushSync(() => {
+        const resetUrl = getResetPlatformAdminPasswordUrl(currentAction.admin.account_id)
+        const resetPathname = new URL(resetUrl, window.location.origin).pathname
+        let selfHold: SelfCredentialHoldHandle | null = null
+
+        flushSync(() => {
+          setIsResettingPassword(true)
+          if (isSelfTarget) {
             setIsSelfResetGuarded(true)
-            setIsPreparingSelfReset(true)
-          })
-          try {
-            await queryClient.cancelQueries({ queryKey: getListPlatformAdminsQueryKey() })
-          } finally {
-            setIsPreparingSelfReset(false)
           }
+        })
+
+        if (isSelfTarget) {
+          // 在 POST 发出前同步进入有界自凭据挂起：停止 SSE、延后 session_closed(revoked) 跳页、拦截其他业务请求
+          selfHold = sessionManager.beginSelfCredentialHold({ allowedPathname: resetPathname })
+          selfCredentialHoldRef.current = selfHold
+          await queryClient.cancelQueries({ queryKey: getListPlatformAdminsQueryKey() })
         }
 
-        let response: Awaited<ReturnType<typeof resetPasswordMutation.mutateAsync>>
+        let response: resetPlatformAdminPasswordResponse
         try {
-          response = await resetPasswordMutation.mutateAsync({
-            accountId: currentAction.admin.account_id,
+          response = await sessionManager.apiFetch<resetPlatformAdminPasswordResponse>(resetUrl, {
+            method: 'POST',
           })
         } catch (error) {
-          if (isSelfTarget) {
+          setIsResettingPassword(false)
+          if (selfHold !== null) {
+            selfCredentialHoldRef.current = null
             setIsSelfResetGuarded(false)
+            if (
+              error instanceof ApiError &&
+              (error.code === ErrorCode.AUTH_SESSION_REVOKED || error.code === ErrorCode.AUTH_REQUIRED)
+            ) {
+              await selfHold.finalizeAndClearSession(error.response.message || null)
+              return
+            }
+            await selfHold.cancelIfNotRevoked()
           }
           throw error
         }
+        setIsResettingPassword(false)
 
         setPendingAction(null)
         if (response.status === 200) {
-          setTempPasswordResult({
+          selfHold?.markCredentialDisplayed()
+          temporaryPasswordRef.current = response.data.temporary_password
+          setTempPasswordPayload({
             username: currentAction.admin.username,
             displayName: currentAction.admin.display_name,
-            temporaryPassword: response.data.temporary_password,
             isSelfTarget,
           })
           setFeedback({
             status: 'success',
             message: `已重置管理员 ${adminLabel} 的登录密码`,
           })
-          // 重置本人密码时后端已撤销当前会话，绝不在临时密码弹窗关闭前触发鉴权请求导致弹窗被踢出销毁
           if (!isSelfTarget) {
             await refreshAdminsList()
           }
-        } else if (isSelfTarget) {
+        } else if (selfHold !== null) {
+          selfCredentialHoldRef.current = null
           setIsSelfResetGuarded(false)
+          await selfHold.cancelIfNotRevoked()
         }
         return
       }
@@ -228,17 +263,24 @@ export function PlatformAdminsPage({
   }
 
   const handleCloseTempPasswordModal = () => {
-    const shouldClearSession = tempPasswordResult?.isSelfTarget === true
+    const shouldClearSession = tempPasswordPayload?.isSelfTarget === true
+    temporaryPasswordRef.current = null
     if (shouldClearSession) {
       setIsSessionEnding(true)
     }
-    setTempPasswordResult(null)
+    setTempPasswordPayload(null)
     if (shouldClearSession) {
-      void sessionManager.clearAndResetSession({
-        revokedReasonMessage: '您的密码已重置，请使用临时密码重新登录并修改密码',
-        redirectToLogin: true,
-        broadcast: true,
-      })
+      const hold = selfCredentialHoldRef.current
+      selfCredentialHoldRef.current = null
+      if (hold !== null) {
+        void hold.finalizeAndClearSession('您的密码已重置，请使用临时密码重新登录并修改密码')
+      } else {
+        void sessionManager.clearAndResetSession({
+          revokedReasonMessage: '您的密码已重置，请使用临时密码重新登录并修改密码',
+          redirectToLogin: true,
+          broadcast: true,
+        })
+      }
     }
   }
 
@@ -415,7 +457,11 @@ export function PlatformAdminsPage({
         }}
       />
 
-      <TemporaryPasswordModal result={tempPasswordResult} onClose={handleCloseTempPasswordModal} />
+      <TemporaryPasswordModal
+        payload={tempPasswordPayload}
+        readPassword={readTemporaryPassword}
+        onClose={handleCloseTempPasswordModal}
+      />
     </div>
   )
 }

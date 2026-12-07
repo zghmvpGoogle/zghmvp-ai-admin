@@ -264,7 +264,7 @@ function UrgentAnnouncementBody({
         </div>
       </Modal.Header>
 
-      <Modal.Body className="flex max-h-[60vh] flex-col gap-3 overflow-y-auto py-4">
+      <Modal.Body className="flex max-h-[60vh] flex-col gap-3 overflow-y-auto overscroll-contain py-4">
         {viewError !== null ? (
           <Alert status="danger" role="alert">
             <Alert.Indicator />

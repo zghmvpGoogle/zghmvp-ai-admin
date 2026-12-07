@@ -757,7 +757,7 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
         onClose={() => {
           setFormTarget(null)
         }}
-        onCreated={(created) => {
+        onCreated={(created, oneTimeInitialPassword) => {
           setFormTarget(null)
           setFeedback({
             status: 'success',
@@ -765,8 +765,8 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
           })
           void refreshEmployees(created.employee_id)
 
-          if (created.initial_password) {
-            initialPasswordBoxRef.current.password = created.initial_password
+          if (oneTimeInitialPassword) {
+            initialPasswordBoxRef.current.password = oneTimeInitialPassword
             setInitialPasswordInfo({
               username: created.username,
               displayName: created.display_name,

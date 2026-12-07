@@ -1,6 +1,6 @@
 import { Alert, AlertDialog, Button, Modal } from '@heroui/react'
 import { Check, Copy, KeyRound } from 'lucide-react'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import { PlatformAdminStatus, type PlatformAdminListItem } from '@/api/generated/model'
 
@@ -19,10 +19,9 @@ export type PlatformAdminConfirmAction =
       nextStatus: PlatformAdminStatus
     }
 
-export interface TemporaryPasswordResult {
+export interface TemporaryPasswordPayload {
   username: string
   displayName: string
-  temporaryPassword: string
   isSelfTarget: boolean
 }
 
@@ -128,27 +127,54 @@ export function PlatformAdminConfirmDialog({
 }
 
 export interface TemporaryPasswordModalProps {
-  result: TemporaryPasswordResult | null
+  payload: TemporaryPasswordPayload | null
+  readPassword: () => string | null
   onClose: () => void
 }
 
-export function TemporaryPasswordModal({ result, onClose }: TemporaryPasswordModalProps) {
+interface TemporaryPasswordModalContentProps {
+  payload: TemporaryPasswordPayload
+  readPassword: () => string | null
+  onClose: () => void
+}
+
+function TemporaryPasswordModalContent({ payload, readPassword, onClose }: TemporaryPasswordModalContentProps) {
+  const passwordCodeRef = useRef<HTMLElement | null>(null)
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState(false)
 
+  // 通过命令式 DOM 写入展示一次性明文临时密码，杜绝明文进入 React props/state 或 Fiber 树
+  useLayoutEffect(() => {
+    const node = passwordCodeRef.current
+    if (node !== null) {
+      node.textContent = readPassword() ?? ''
+    }
+    return () => {
+      if (node !== null) {
+        node.textContent = ''
+      }
+    }
+  }, [readPassword])
+
   const handleClose = () => {
+    if (passwordCodeRef.current !== null) {
+      passwordCodeRef.current.textContent = ''
+    }
     setCopied(false)
     setCopyError(false)
     onClose()
   }
 
   const handleCopy = async () => {
-    if (result === null) {
+    const secret = readPassword()
+    if (!secret) {
+      setCopied(false)
+      setCopyError(true)
       return
     }
     setCopyError(false)
     try {
-      await navigator.clipboard.writeText(result.temporaryPassword)
+      await navigator.clipboard.writeText(secret)
       setCopied(true)
     } catch {
       setCopied(false)
@@ -157,85 +183,90 @@ export function TemporaryPasswordModal({ result, onClose }: TemporaryPasswordMod
   }
 
   return (
+    <>
+      <Modal.CloseTrigger aria-label="关闭临时密码弹窗" />
+      <Modal.Header>
+        <Modal.Icon className="bg-warning-soft text-warning-soft-foreground">
+          <KeyRound className="size-5" aria-hidden="true" />
+        </Modal.Icon>
+        <Modal.Heading>临时密码已生成</Modal.Heading>
+      </Modal.Header>
+      <Modal.Body className="flex flex-col gap-3">
+        <p className="text-sm leading-6 text-foreground">
+          已为平台管理员 <span className="font-medium">{payload.displayName}</span>（{payload.username}
+          ）重置登录密码。
+        </p>
+
+        <Alert status="warning">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title>临时密码仅显示这一次，关闭后无法再次查看</Alert.Title>
+            <Alert.Description>
+              {payload.isSelfTarget
+                ? '请立即复制并妥善保存。您的当前会话已撤销，关闭此窗口后将返回登录页，请使用该临时密码重新登录并修改密码。'
+                : '请立即复制并通过安全渠道告知该管理员；对方下次登录时必须修改密码。'}
+            </Alert.Description>
+          </Alert.Content>
+        </Alert>
+
+        <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface-secondary px-3 py-2">
+          <code
+            ref={passwordCodeRef}
+            data-testid="temporary-password-value"
+            className="min-w-0 flex-1 font-mono text-sm font-semibold break-all text-foreground select-all"
+          />
+          <Button
+            size="sm"
+            variant="primary"
+            onPress={() => {
+              void handleCopy()
+            }}
+          >
+            {copied ? (
+              <>
+                <Check className="size-3.5" aria-hidden="true" />
+                已复制
+              </>
+            ) : (
+              <>
+                <Copy className="size-3.5" aria-hidden="true" />
+                复制密码
+              </>
+            )}
+          </Button>
+        </div>
+
+        {copyError ? (
+          <p role="alert" className="text-xs text-danger">
+            自动复制失败，请手动选中上方临时密码进行复制。
+          </p>
+        ) : null}
+      </Modal.Body>
+      <Modal.Footer>
+        <Button variant="outline" onPress={handleClose}>
+          我已保存，关闭
+        </Button>
+      </Modal.Footer>
+    </>
+  )
+}
+
+export function TemporaryPasswordModal({ payload, readPassword, onClose }: TemporaryPasswordModalProps) {
+  return (
     <Modal.Backdrop
-      isOpen={result !== null}
+      isOpen={payload !== null}
       isDismissable={false}
       isKeyboardDismissDisabled={false}
       onOpenChange={(open) => {
         if (!open) {
-          handleClose()
+          onClose()
         }
       }}
     >
       <Modal.Container>
         <Modal.Dialog className="sm:max-w-[460px]">
-          {result !== null ? (
-            <>
-              <Modal.CloseTrigger aria-label="关闭临时密码弹窗" />
-              <Modal.Header>
-                <Modal.Icon className="bg-warning-soft text-warning-soft-foreground">
-                  <KeyRound className="size-5" aria-hidden="true" />
-                </Modal.Icon>
-                <Modal.Heading>临时密码已生成</Modal.Heading>
-              </Modal.Header>
-              <Modal.Body className="flex flex-col gap-3">
-                <p className="text-sm leading-6 text-foreground">
-                  已为平台管理员 <span className="font-medium">{result.displayName}</span>（{result.username}
-                  ）重置登录密码。
-                </p>
-
-                <Alert status="warning">
-                  <Alert.Indicator />
-                  <Alert.Content>
-                    <Alert.Title>临时密码仅显示这一次，关闭后无法再次查看</Alert.Title>
-                    <Alert.Description>
-                      {result.isSelfTarget
-                        ? '请立即复制并妥善保存。您的当前会话已撤销，关闭此窗口后将返回登录页，请使用该临时密码重新登录并修改密码。'
-                        : '请立即复制并通过安全渠道告知该管理员；对方下次登录时必须修改密码。'}
-                    </Alert.Description>
-                  </Alert.Content>
-                </Alert>
-
-                <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface-secondary px-3 py-2">
-                  <code
-                    data-testid="temporary-password-value"
-                    className="min-w-0 flex-1 font-mono text-sm font-semibold break-all text-foreground select-all"
-                  >
-                    {result.temporaryPassword}
-                  </code>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onPress={() => {
-                      void handleCopy()
-                    }}
-                  >
-                    {copied ? (
-                      <>
-                        <Check className="size-3.5" aria-hidden="true" />
-                        已复制
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="size-3.5" aria-hidden="true" />
-                        复制密码
-                      </>
-                    )}
-                  </Button>
-                </div>
-
-                {copyError ? (
-                  <p role="alert" className="text-xs text-danger">
-                    自动复制失败，请手动选中上方临时密码进行复制。
-                  </p>
-                ) : null}
-              </Modal.Body>
-              <Modal.Footer>
-                <Button variant="outline" onPress={handleClose}>
-                  我已保存，关闭
-                </Button>
-              </Modal.Footer>
-            </>
+          {payload !== null ? (
+            <TemporaryPasswordModalContent payload={payload} readPassword={readPassword} onClose={onClose} />
           ) : null}
         </Modal.Dialog>
       </Modal.Container>

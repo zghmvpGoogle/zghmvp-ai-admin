@@ -91,6 +91,7 @@ from app.modules.announcements.publish_service import (
     remind_platform_announcement_unviewed,
     revoke_announcement,
     revoke_platform_announcement,
+    validate_newly_bound_tenant_targets,
 )
 from app.modules.announcements.recipient_service import (
     acknowledge_my_announcement,
@@ -106,6 +107,7 @@ from app.modules.announcements.schemas import (
     AnnouncementDetailResponse,
     AnnouncementListItem,
     AnnouncementListResponse,
+    AnnouncementTargets,
     AnnouncementVersionDetail,
     AnnouncementVersionSummary,
     CollaboratorGrantView,
@@ -219,7 +221,7 @@ async def download_announcement_staged_asset(
     record = await files_service.get_stored_file_by_id(tenant_session, file_id)
     if record is None or record.status != FileStatus.STAGED.value or record.owner_employee_id != ctx.employee_id:
         raise AppError(ErrorCode.NOT_FOUND, _ASSET_NOT_FOUND)
-    return files_service.deliver(
+    return await files_service.deliver(
         record,
         tenant_id=ctx.tenant_id,
         storage_root=storage_root,
@@ -289,7 +291,7 @@ async def download_platform_announcement_staged_asset(
     record = await files_service.get_platform_stored_file_by_id(platform_session, file_id)
     if record is None or record.status != FileStatus.STAGED.value or record.owner_account_id != auth_session.account_id:
         raise AppError(ErrorCode.NOT_FOUND, _ASSET_NOT_FOUND)
-    return files_service.deliver_platform(
+    return await files_service.deliver_platform(
         record,
         storage_root=storage_root,
         delivery_mode=delivery_mode,
@@ -495,6 +497,13 @@ async def create_draft(
             min_read_seconds=payload.min_read_seconds,
             scheduled_at=payload.scheduled_at,
             expires_at=payload.expires_at,
+        )
+        await validate_newly_bound_tenant_targets(
+            fresh_ctx,
+            tenant_session,
+            platform_session,
+            new_targets=payload.targets,
+            previous_targets=None,
         )
         raw_content = payload.content if payload.content is not None else default_empty_tiptap_doc()
         doc = validate_tiptap_doc(raw_content)
@@ -759,6 +768,44 @@ async def get_announcement_version(
     )
 
 
+# 不注册为 AI 工具：供 announcement_update_draft 预检与持锁保存前复核草稿内嵌图片或附件引用。
+async def draft_has_embedded_assets(
+    tenant_session: AsyncSession,
+    *,
+    announcement_id: UUID,
+    content: object | None,
+) -> bool:
+    """检查目标公告草稿当前是否包含内嵌图片、附件节点或草稿独占绑定素材（含 current_version_no == 0 的草稿）。"""
+    if isinstance(content, dict):
+        try:
+            doc = validate_tiptap_doc(content)
+        except AppError:
+            doc = None
+        if doc is not None:
+            img_refs, att_refs = extract_tiptap_file_refs(doc)
+            if img_refs or att_refs:
+                return True
+    currently_bound = await files_service.list_bound_file_ids(
+        tenant_session,
+        object_type=ANNOUNCEMENT_OBJECT_TYPE,
+        object_id=str(announcement_id),
+    )
+    if not currently_bound:
+        return False
+    version_referenced = set(
+        (
+            await tenant_session.execute(
+                select(AnnouncementVersionFile.file_id)
+                .join(AnnouncementVersion, AnnouncementVersion.id == AnnouncementVersionFile.version_id)
+                .where(AnnouncementVersion.announcement_id == announcement_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return bool(currently_bound - version_referenced)
+
+
 async def save_draft(
     ctx: TenantContext,
     tenant_session: AsyncSession,
@@ -768,6 +815,7 @@ async def save_draft(
     expected_version: int,
     patch: DraftPatch,
     storage_root: Path,
+    forbid_dropping_bound_assets: bool = False,
     clock: UtcClock = utc_now,
 ) -> AnnouncementDetailResponse:
     """保存租户公告草稿（全字段可选增量补丁 + 乐观锁 version + 1 + 白名单与素材绑定释放 + 审计）。
@@ -838,11 +886,18 @@ async def save_draft(
         next_scheduled = patch.scheduled_at if "scheduled_at" in fields_set else ann.scheduled_at
         next_expires = patch.expires_at if "expires_at" in fields_set else ann.expires_at
         next_pinned = patch.pinned if ("pinned" in fields_set and patch.pinned is not None) else bool(ann.pinned)
-        next_targets = (
-            patch.targets.model_dump(mode="json")
-            if ("targets" in fields_set and patch.targets is not None)
-            else dict(ann.targets or {})
-        )
+        if "targets" in fields_set and patch.targets is not None:
+            existing_targets = AnnouncementTargets.model_validate(ann.targets or {})
+            await validate_newly_bound_tenant_targets(
+                fresh_ctx,
+                tenant_session,
+                platform_session,
+                new_targets=patch.targets,
+                previous_targets=existing_targets,
+            )
+            next_targets = patch.targets.model_dump(mode="json")
+        else:
+            next_targets = dict(ann.targets or {})
 
         clean_title, clean_summary, norm_scheduled, norm_expires = validate_draft_fields(
             title=next_title,
@@ -875,6 +930,19 @@ async def save_draft(
             changed_fields.append("pinned")
 
         if "content" in fields_set and patch.content is not None:
+            if forbid_dropping_bound_assets and await draft_has_embedded_assets(
+                tenant_session,
+                announcement_id=ann.id,
+                content=ann.content,
+            ):
+                raise_state_conflict(
+                    status=ann.status,
+                    reason="draft_has_embedded_assets",
+                    message=(
+                        "该草稿包含已上传的内嵌图片或附件，AI 整篇覆盖正文会导致原有素材被移除，"
+                        "请在富文本编辑器中使用写作辅助局部修改"
+                    ),
+                )
             changed_fields.append("content")
             doc = validate_tiptap_doc(patch.content)
             sanitized_content = serialize_tiptap_doc(doc)
@@ -1080,7 +1148,7 @@ async def download_announcement_asset(
         or record.bound_object_id != str(ann.id)
     ):
         raise AppError(ErrorCode.NOT_FOUND, _ASSET_NOT_FOUND)
-    return files_service.deliver(
+    return await files_service.deliver(
         record,
         tenant_id=ctx.tenant_id,
         storage_root=storage_root,
@@ -1819,7 +1887,7 @@ async def download_platform_announcement_asset(
         or record.bound_object_id != str(ann.id)
     ):
         raise AppError(ErrorCode.NOT_FOUND, _ASSET_NOT_FOUND)
-    return files_service.deliver_platform(
+    return await files_service.deliver_platform(
         record,
         storage_root=storage_root,
         delivery_mode=delivery_mode,
@@ -1943,6 +2011,7 @@ __all__ = [
     "download_my_announcement_asset",
     "download_platform_announcement_asset",
     "download_platform_announcement_staged_asset",
+    "draft_has_embedded_assets",
     "estimate_announcement_recipients",
     "estimate_platform_announcement_recipients",
     "execute_platform_publish_task",

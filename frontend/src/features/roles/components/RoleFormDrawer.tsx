@@ -1,4 +1,4 @@
-import { Alert, Button, Checkbox, Description, Drawer, Input, Label, Radio, RadioGroup, Spinner } from '@heroui/react'
+import { Alert, Button, Checkbox, Drawer, Input, Spinner } from '@heroui/react'
 import { KeyRound } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
@@ -12,7 +12,14 @@ import {
   type RoleFieldDenyItem,
   type RoleFieldPolicyItem,
 } from '@/api/generated/model'
-import { applyServerValidationErrors, FormField, hasPermission, ProChip, ProSelect } from '@/components/common'
+import {
+  applyServerValidationErrors,
+  FormField,
+  hasPermission,
+  ProChip,
+  ProRadioGroup,
+  ProSelect,
+} from '@/components/common'
 import { flattenDepartmentTree } from '@/features/org'
 import { DATA_SCOPE_OPTIONS, FIELD_POLICY_LEVEL_LABELS, ROLE_PERMISSIONS } from '@/features/roles/constants'
 import {
@@ -535,32 +542,20 @@ export function RoleFormDrawer({
                 </div>
 
                 <div className="flex flex-col gap-2">
-                  <RadioGroup
+                  <ProRadioGroup
+                    label="数据范围"
                     value={watchedScopeType}
-                    isDisabled={isReadOnly || isPending}
+                    disabled={isReadOnly || isPending}
+                    className="rounded-md border border-border bg-surface p-2.5"
+                    options={DATA_SCOPE_OPTIONS.map((scopeOpt) => ({
+                      value: scopeOpt.value,
+                      label: scopeOpt.label,
+                      description: scopeOpt.description,
+                    }))}
                     onChange={(nextValue) => {
                       form.setValue('data_scope_type', nextValue as TenantDataScopeType, { shouldDirty: true })
                     }}
-                  >
-                    <Label className="text-xs font-semibold text-foreground">数据范围</Label>
-                    <div className="flex flex-col gap-1.5 rounded-md border border-separator bg-surface p-2.5">
-                      {DATA_SCOPE_OPTIONS.map((scopeOpt) => (
-                        <Radio
-                          key={scopeOpt.value}
-                          value={scopeOpt.value}
-                          className="rounded-md px-2 py-1.5 data-[selected=true]:bg-accent-soft"
-                        >
-                          <Radio.Control>
-                            <Radio.Indicator />
-                          </Radio.Control>
-                          <Radio.Content>
-                            <Label className="text-xs font-medium text-foreground">{scopeOpt.label}</Label>
-                            <Description className="text-[11px] text-muted">{scopeOpt.description}</Description>
-                          </Radio.Content>
-                        </Radio>
-                      ))}
-                    </div>
-                  </RadioGroup>
+                  />
 
                   {watchedScopeType === TenantDataScopeType.custom_departments ? (
                     <FormField
@@ -618,10 +613,15 @@ export function RoleFormDrawer({
                         key={fieldItem.field_key}
                         className="rounded-md border border-separator bg-surface-secondary p-3"
                       >
-                        <RadioGroup
+                        <ProRadioGroup
+                          label={fieldItem.title}
                           orientation="horizontal"
                           value={currentLevel}
-                          isDisabled={isReadOnly || isPending}
+                          disabled={isReadOnly || isPending}
+                          options={fieldItem.levels.map((lvl) => ({
+                            value: lvl,
+                            label: FIELD_POLICY_LEVEL_LABELS[lvl],
+                          }))}
                           onChange={(nextLevel) => {
                             form.setValue(
                               'field_levels',
@@ -632,21 +632,7 @@ export function RoleFormDrawer({
                               { shouldDirty: true },
                             )
                           }}
-                        >
-                          <Label className="text-xs font-medium text-foreground">{fieldItem.title}</Label>
-                          <div className="mt-1.5 flex flex-wrap gap-4">
-                            {fieldItem.levels.map((lvl) => (
-                              <Radio key={lvl} value={lvl}>
-                                <Radio.Control>
-                                  <Radio.Indicator />
-                                </Radio.Control>
-                                <Radio.Content>
-                                  <Label className="text-xs text-foreground">{FIELD_POLICY_LEVEL_LABELS[lvl]}</Label>
-                                </Radio.Content>
-                              </Radio>
-                            ))}
-                          </div>
-                        </RadioGroup>
+                        />
                       </div>
                     )
                   })}

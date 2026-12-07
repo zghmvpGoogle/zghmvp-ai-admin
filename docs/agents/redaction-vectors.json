@@ -73,6 +73,22 @@
       "input": "任务 550e8400-e29b-41d4-a716-446655440000 于 2026-12-06 14:30:00 完成，共导出 300 条记录",
       "expected": "任务 550e8400-e29b-41d4-a716-446655440000 于 2026-12-06 14:30:00 完成，共导出 300 条记录",
       "forbidden": []
+    },
+    {
+      "id": "uuid_bearer_and_prefixed_secrets_redacted_while_request_id_preserved",
+      "input": "request_id=00000000-0000-4000-8000-013800138001 Authorization: Bearer 550e8400-e29b-41d4-a716-446655440000 key=sk-11111111-2222-4333-8444-555555555555",
+      "expected": "request_id=00000000-0000-4000-8000-013800138001 Authorization: [凭据] key=[凭据]",
+      "forbidden": ["550e8400-e29b-41d4-a716-446655440000", "11111111-2222-4333-8444-555555555555"]
+    },
+    {
+      "id": "uuid_kv_api_key_password_and_url_userinfo_redacted",
+      "input": "api_key=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee password: ffffffff-1111-4222-8333-444444444444 https://svc:99999999-8888-4777-8666-555555555555@db.internal:5432/app",
+      "expected": "[凭据] [凭据] https://[凭据]@db.internal:5432/app",
+      "forbidden": [
+        "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+        "ffffffff-1111-4222-8333-444444444444",
+        "99999999-8888-4777-8666-555555555555"
+      ]
     }
   ],
   "url_cases": [

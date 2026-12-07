@@ -3,6 +3,7 @@
 v1 尚无业务表引用字典项，首个引用字典项的业务切片须同 PR 为删除字典项加上引用检查。
 """
 
+import contextlib
 import json
 import re
 from dataclasses import dataclass
@@ -15,7 +16,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import TenantContext
-from app.auth.guard import UtcClock, read_clock, utc_now
+from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
+from app.auth.permissions import (
+    DICTIONARY_ITEM_UPDATE,
+    DICTIONARY_TYPE_CREATE,
+    DICTIONARY_TYPE_DELETE,
+    DICTIONARY_TYPE_UPDATE,
+)
 from app.auth.tenant_audit import (
     TenantAuditAction,
     TenantAuditActorType,
@@ -187,6 +194,15 @@ def _escape_like_pattern(keyword: str) -> str:
     return keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+async def _rollback_write_sessions(tenant_session: AsyncSession, platform_session: AsyncSession) -> None:
+    if tenant_session.in_transaction():
+        with contextlib.suppress(Exception):
+            await tenant_session.rollback()
+    if platform_session.in_transaction():
+        with contextlib.suppress(Exception):
+            await platform_session.rollback()
+
+
 # 随 S6 作为 form_fill 场景字典枚举项来源（只读、非工具）。
 async def get_enabled_items(
     tenant_session: AsyncSession,
@@ -332,6 +348,7 @@ async def get_dictionary_type(
 async def create_dictionary_type(
     ctx: TenantContext,
     tenant_session: AsyncSession,
+    platform_session: AsyncSession,
     payload: CreateDictionaryTypeRequest,
     *,
     clock: UtcClock = utc_now,
@@ -355,82 +372,97 @@ async def create_dictionary_type(
     clean_name = _normalize_required_name(payload.name, field_name="name", label="字典类型名称")
     clean_desc = _normalize_optional_text(payload.description, field_name="description")
 
-    conflict_rows = (
-        await tenant_session.execute(
-            select(DictionaryType.code, DictionaryType.name).where(
-                or_(DictionaryType.code == clean_code, DictionaryType.name == clean_name)
-            )
-        )
-    ).all()
-    conflict_fields: list[dict[str, JsonValue]] = []
-    if any(r[0] == clean_code for r in conflict_rows):
-        conflict_fields.append(_field_err(["body", "code"], "code_taken", f"字典类型编码「{clean_code}」已存在"))
-    if any(r[1] == clean_name for r in conflict_rows):
-        conflict_fields.append(_field_err(["body", "name"], "name_taken", f"字典类型名称「{clean_name}」已存在"))
-    if conflict_fields:
-        _raise_validation("字典类型编码或名称已存在", conflict_fields)
-
-    if payload.sort_order is None:
-        max_order = (
-            await tenant_session.execute(select(func.coalesce(func.max(DictionaryType.sort_order), 0)))
-        ).scalar_one()
-        sort_order = int(max_order) + 1
-    else:
-        sort_order = payload.sort_order
-
-    now = read_clock(clock)
-    dtype = DictionaryType(
-        code=clean_code,
-        name=clean_name,
-        description=clean_desc,
-        status=DictionaryStatus.ENABLED.value,
-        is_builtin=False,
-        sort_order=sort_order,
-        version=1,
-        created_by_employee_id=ctx.employee_id,
-        updated_by_employee_id=ctx.employee_id,
-        created_at=now,
-        updated_at=now,
-    )
-    tenant_session.add(dtype)
     try:
-        await tenant_session.flush()
-    except IntegrityError as exc:
-        await tenant_session.rollback()
-        err_msg = str(exc.orig or exc).lower()
-        if "code" in err_msg:
-            _raise_validation(
-                "字典类型编码已存在",
-                [_field_err(["body", "code"], "code_taken", f"字典类型编码「{clean_code}」已存在")],
-            )
-        _raise_validation(
-            "字典类型名称已存在",
-            [_field_err(["body", "name"], "name_taken", f"字典类型名称「{clean_name}」已存在")],
+        guard = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=DICTIONARY_TYPE_CREATE,
+            clock=clock,
         )
+        fresh_ctx = guard.ctx
 
-    await write_tenant_audit(
-        tenant_session,
-        action=TenantAuditAction.DICTIONARY_TYPE_CREATED,
-        actor_type=TenantAuditActorType.ACCOUNT,
-        outcome=TenantAuditOutcome.ALLOWED,
-        target_type="dictionary_type",
-        target_id=dtype.id,
-        actor_account_id=ctx.account_id,
-        actor_employee_id=ctx.employee_id,
-        detail={
-            "code": dtype.code,
-            "name": dtype.name,
-            "sort_order": int(dtype.sort_order),
-        },
-    )
-    await tenant_session.commit()
-    return await _load_type_detail(tenant_session, dtype)
+        conflict_rows = (
+            await tenant_session.execute(
+                select(DictionaryType.code, DictionaryType.name).where(
+                    or_(DictionaryType.code == clean_code, DictionaryType.name == clean_name)
+                )
+            )
+        ).all()
+        conflict_fields: list[dict[str, JsonValue]] = []
+        if any(r[0] == clean_code for r in conflict_rows):
+            conflict_fields.append(_field_err(["body", "code"], "code_taken", f"字典类型编码「{clean_code}」已存在"))
+        if any(r[1] == clean_name for r in conflict_rows):
+            conflict_fields.append(_field_err(["body", "name"], "name_taken", f"字典类型名称「{clean_name}」已存在"))
+        if conflict_fields:
+            _raise_validation("字典类型编码或名称已存在", conflict_fields)
+
+        if payload.sort_order is None:
+            max_order = (
+                await tenant_session.execute(select(func.coalesce(func.max(DictionaryType.sort_order), 0)))
+            ).scalar_one()
+            sort_order = int(max_order) + 1
+        else:
+            sort_order = payload.sort_order
+
+        now = read_clock(clock)
+        dtype = DictionaryType(
+            code=clean_code,
+            name=clean_name,
+            description=clean_desc,
+            status=DictionaryStatus.ENABLED.value,
+            is_builtin=False,
+            sort_order=sort_order,
+            version=1,
+            created_by_employee_id=fresh_ctx.employee_id,
+            updated_by_employee_id=fresh_ctx.employee_id,
+            created_at=now,
+            updated_at=now,
+        )
+        tenant_session.add(dtype)
+        try:
+            await tenant_session.flush()
+        except IntegrityError as exc:
+            await _rollback_write_sessions(tenant_session, platform_session)
+            err_msg = str(exc.orig or exc).lower()
+            if "code" in err_msg:
+                _raise_validation(
+                    "字典类型编码已存在",
+                    [_field_err(["body", "code"], "code_taken", f"字典类型编码「{clean_code}」已存在")],
+                )
+            _raise_validation(
+                "字典类型名称已存在",
+                [_field_err(["body", "name"], "name_taken", f"字典类型名称「{clean_name}」已存在")],
+            )
+
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.DICTIONARY_TYPE_CREATED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="dictionary_type",
+            target_id=dtype.id,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            detail={
+                "code": dtype.code,
+                "name": dtype.name,
+                "sort_order": int(dtype.sort_order),
+            },
+        )
+        await tenant_session.commit()
+        await platform_session.rollback()
+        return await _load_type_detail(tenant_session, dtype)
+    except BaseException:
+        await _rollback_write_sessions(tenant_session, platform_session)
+        raise
 
 
 # 签定为禁止 AI 调用：数据字典写入操作严禁向 AI 智能体开放。
 async def update_dictionary_type(
     ctx: TenantContext,
     tenant_session: AsyncSession,
+    platform_session: AsyncSession,
     *,
     type_id: UUID,
     payload: UpdateDictionaryTypeRequest,
@@ -440,187 +472,233 @@ async def update_dictionary_type(
     clean_name = _normalize_required_name(payload.name, field_name="name", label="字典类型名称")
     clean_desc = _normalize_optional_text(payload.description, field_name="description")
 
-    dtype = (
-        await tenant_session.execute(
-            select(DictionaryType)
-            .where(DictionaryType.id == type_id)
-            .with_for_update(key_share=True)
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
-    if dtype is None:
-        raise AppError(ErrorCode.NOT_FOUND, "指定的字典类型不存在")
-
-    _assert_not_builtin(dtype.is_builtin, entity_label="字典类型")
-    _assert_version_matches(int(dtype.version), payload.version, entity_label="字典类型")
-
-    name_conflict = (
-        await tenant_session.execute(
-            select(DictionaryType.id).where(DictionaryType.name == clean_name, DictionaryType.id != dtype.id)
-        )
-    ).scalar_one_or_none()
-    if name_conflict is not None:
-        _raise_validation(
-            "字典类型名称已存在",
-            [_field_err(["body", "name"], "name_taken", f"字典类型名称「{clean_name}」已存在")],
-        )
-
-    old_name = dtype.name
-    old_desc = dtype.description
-    old_sort = int(dtype.sort_order)
-    now = read_clock(clock)
-
-    dtype.name = clean_name
-    dtype.description = clean_desc
-    dtype.sort_order = payload.sort_order
-    dtype.version = int(dtype.version) + 1
-    dtype.updated_by_employee_id = ctx.employee_id
-    dtype.updated_at = now
     try:
-        await tenant_session.flush()
-    except IntegrityError as exc:
-        await tenant_session.rollback()
-        _raise_validation(
-            "字典类型名称已存在",
-            [_field_err(["body", "name"], "name_taken", f"字典类型名称「{clean_name}」已存在")],
+        guard = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=DICTIONARY_TYPE_UPDATE,
+            clock=clock,
         )
-        raise exc
+        fresh_ctx = guard.ctx
 
-    await write_tenant_audit(
-        tenant_session,
-        action=TenantAuditAction.DICTIONARY_TYPE_UPDATED,
-        actor_type=TenantAuditActorType.ACCOUNT,
-        outcome=TenantAuditOutcome.ALLOWED,
-        target_type="dictionary_type",
-        target_id=dtype.id,
-        actor_account_id=ctx.account_id,
-        actor_employee_id=ctx.employee_id,
-        detail={
-            "code": dtype.code,
-            "name_from": old_name,
-            "name_to": dtype.name,
-            "description_from": old_desc,
-            "description_to": dtype.description,
-            "sort_order_from": old_sort,
-            "sort_order_to": int(dtype.sort_order),
-        },
-    )
-    await tenant_session.commit()
-    return await _load_type_detail(tenant_session, dtype)
+        dtype = (
+            await tenant_session.execute(
+                select(DictionaryType)
+                .where(DictionaryType.id == type_id)
+                .with_for_update(key_share=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if dtype is None:
+            raise AppError(ErrorCode.NOT_FOUND, "指定的字典类型不存在")
+
+        _assert_not_builtin(dtype.is_builtin, entity_label="字典类型")
+        _assert_version_matches(int(dtype.version), payload.version, entity_label="字典类型")
+
+        name_conflict = (
+            await tenant_session.execute(
+                select(DictionaryType.id).where(DictionaryType.name == clean_name, DictionaryType.id != dtype.id)
+            )
+        ).scalar_one_or_none()
+        if name_conflict is not None:
+            _raise_validation(
+                "字典类型名称已存在",
+                [_field_err(["body", "name"], "name_taken", f"字典类型名称「{clean_name}」已存在")],
+            )
+
+        old_name = dtype.name
+        old_desc = dtype.description
+        old_sort = int(dtype.sort_order)
+        now = read_clock(clock)
+
+        dtype.name = clean_name
+        dtype.description = clean_desc
+        dtype.sort_order = payload.sort_order
+        dtype.version = int(dtype.version) + 1
+        dtype.updated_by_employee_id = fresh_ctx.employee_id
+        dtype.updated_at = now
+        try:
+            await tenant_session.flush()
+        except IntegrityError as exc:
+            await _rollback_write_sessions(tenant_session, platform_session)
+            _raise_validation(
+                "字典类型名称已存在",
+                [_field_err(["body", "name"], "name_taken", f"字典类型名称「{clean_name}」已存在")],
+            )
+            raise exc
+
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.DICTIONARY_TYPE_UPDATED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="dictionary_type",
+            target_id=dtype.id,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            detail={
+                "code": dtype.code,
+                "name_from": old_name,
+                "name_to": dtype.name,
+                "description_from": old_desc,
+                "description_to": dtype.description,
+                "sort_order_from": old_sort,
+                "sort_order_to": int(dtype.sort_order),
+            },
+        )
+        await tenant_session.commit()
+        await platform_session.rollback()
+        return await _load_type_detail(tenant_session, dtype)
+    except BaseException:
+        await _rollback_write_sessions(tenant_session, platform_session)
+        raise
 
 
 # 签定为禁止 AI 调用：数据字典状态变更严禁向 AI 智能体开放。
 async def update_dictionary_type_status(
     ctx: TenantContext,
     tenant_session: AsyncSession,
+    platform_session: AsyncSession,
     *,
     type_id: UUID,
     payload: UpdateDictionaryTypeStatusRequest,
     clock: UtcClock = utc_now,
 ) -> DictionaryTypeDetailResponse:
     """启用或停用自定义字典类型（内置只读，版本防并发覆盖）。"""
-    dtype = (
-        await tenant_session.execute(
-            select(DictionaryType)
-            .where(DictionaryType.id == type_id)
-            .with_for_update(key_share=True)
-            .execution_options(populate_existing=True)
+    try:
+        guard = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=DICTIONARY_TYPE_UPDATE,
+            clock=clock,
         )
-    ).scalar_one_or_none()
-    if dtype is None:
-        raise AppError(ErrorCode.NOT_FOUND, "指定的字典类型不存在")
+        fresh_ctx = guard.ctx
 
-    _assert_not_builtin(dtype.is_builtin, entity_label="字典类型")
-    _assert_version_matches(int(dtype.version), payload.version, entity_label="字典类型")
+        dtype = (
+            await tenant_session.execute(
+                select(DictionaryType)
+                .where(DictionaryType.id == type_id)
+                .with_for_update(key_share=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if dtype is None:
+            raise AppError(ErrorCode.NOT_FOUND, "指定的字典类型不存在")
 
-    old_status = dtype.status
-    now = read_clock(clock)
-    dtype.status = payload.status.value
-    dtype.version = int(dtype.version) + 1
-    dtype.updated_by_employee_id = ctx.employee_id
-    dtype.updated_at = now
-    await tenant_session.flush()
+        _assert_not_builtin(dtype.is_builtin, entity_label="字典类型")
+        _assert_version_matches(int(dtype.version), payload.version, entity_label="字典类型")
 
-    await write_tenant_audit(
-        tenant_session,
-        action=TenantAuditAction.DICTIONARY_TYPE_STATUS_CHANGED,
-        actor_type=TenantAuditActorType.ACCOUNT,
-        outcome=TenantAuditOutcome.ALLOWED,
-        target_type="dictionary_type",
-        target_id=dtype.id,
-        actor_account_id=ctx.account_id,
-        actor_employee_id=ctx.employee_id,
-        detail={
-            "code": dtype.code,
-            "from_status": old_status,
-            "to_status": dtype.status,
-        },
-    )
-    await tenant_session.commit()
-    return await _load_type_detail(tenant_session, dtype)
+        old_status = dtype.status
+        now = read_clock(clock)
+        dtype.status = payload.status.value
+        dtype.version = int(dtype.version) + 1
+        dtype.updated_by_employee_id = fresh_ctx.employee_id
+        dtype.updated_at = now
+        await tenant_session.flush()
+
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.DICTIONARY_TYPE_STATUS_CHANGED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="dictionary_type",
+            target_id=dtype.id,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            detail={
+                "code": dtype.code,
+                "from_status": old_status,
+                "to_status": dtype.status,
+            },
+        )
+        await tenant_session.commit()
+        await platform_session.rollback()
+        return await _load_type_detail(tenant_session, dtype)
+    except BaseException:
+        await _rollback_write_sessions(tenant_session, platform_session)
+        raise
 
 
 # 签定为禁止 AI 调用：数据字典删除严禁向 AI 智能体开放。
 async def delete_dictionary_type(
     ctx: TenantContext,
     tenant_session: AsyncSession,
+    platform_session: AsyncSession,
     *,
     type_id: UUID,
+    clock: UtcClock = utc_now,
 ) -> None:
     """删除自定义空字典类型；内置只读，存在任意字典项时返回 OBJECT_IN_USE。"""
-    dtype = (
-        await tenant_session.execute(
-            select(DictionaryType)
-            .where(DictionaryType.id == type_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
+    try:
+        guard = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=DICTIONARY_TYPE_DELETE,
+            clock=clock,
         )
-    ).scalar_one_or_none()
-    if dtype is None:
-        raise AppError(ErrorCode.NOT_FOUND, "指定的字典类型不存在")
+        fresh_ctx = guard.ctx
 
-    _assert_not_builtin(dtype.is_builtin, entity_label="字典类型")
-
-    item_count = int(
-        (
+        dtype = (
             await tenant_session.execute(
-                select(func.count()).select_from(DictionaryItem).where(DictionaryItem.type_id == dtype.id)
+                select(DictionaryType)
+                .where(DictionaryType.id == type_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
-        ).scalar_one()
-    )
-    if item_count > 0:
-        raise AppError(
-            ErrorCode.OBJECT_IN_USE,
-            f"该字典类型下仍有 {item_count} 个字典项，请先清空后再删除",
-            detail={"references": {"items": item_count}},
+        ).scalar_one_or_none()
+        if dtype is None:
+            raise AppError(ErrorCode.NOT_FOUND, "指定的字典类型不存在")
+
+        _assert_not_builtin(dtype.is_builtin, entity_label="字典类型")
+
+        item_count = int(
+            (
+                await tenant_session.execute(
+                    select(func.count()).select_from(DictionaryItem).where(DictionaryItem.type_id == dtype.id)
+                )
+            ).scalar_one()
         )
+        if item_count > 0:
+            raise AppError(
+                ErrorCode.OBJECT_IN_USE,
+                f"该字典类型下仍有 {item_count} 个字典项，请先清空后再删除",
+                detail={"references": {"items": item_count}},
+            )
 
-    code_val = dtype.code
-    name_val = dtype.name
-    await tenant_session.execute(delete(DictionaryType).where(DictionaryType.id == dtype.id))
-    await tenant_session.flush()
+        code_val = dtype.code
+        name_val = dtype.name
+        await tenant_session.execute(delete(DictionaryType).where(DictionaryType.id == dtype.id))
+        await tenant_session.flush()
 
-    await write_tenant_audit(
-        tenant_session,
-        action=TenantAuditAction.DICTIONARY_TYPE_DELETED,
-        actor_type=TenantAuditActorType.ACCOUNT,
-        outcome=TenantAuditOutcome.ALLOWED,
-        target_type="dictionary_type",
-        target_id=type_id,
-        actor_account_id=ctx.account_id,
-        actor_employee_id=ctx.employee_id,
-        detail={
-            "code": code_val,
-            "name": name_val,
-        },
-    )
-    await tenant_session.commit()
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.DICTIONARY_TYPE_DELETED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="dictionary_type",
+            target_id=type_id,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            detail={
+                "code": code_val,
+                "name": name_val,
+            },
+        )
+        await tenant_session.commit()
+        await platform_session.rollback()
+    except BaseException:
+        await _rollback_write_sessions(tenant_session, platform_session)
+        raise
 
 
 # 签定为禁止 AI 调用：数据字典项写入严禁向 AI 智能体开放。
 async def create_dictionary_item(
     ctx: TenantContext,
     tenant_session: AsyncSession,
+    platform_session: AsyncSession,
     *,
     type_id: UUID,
     payload: CreateDictionaryItemRequest,
@@ -647,111 +725,128 @@ async def create_dictionary_item(
     clean_label = _normalize_required_name(payload.label, field_name="label", label="字典项显示名称")
     clean_remark = _normalize_optional_text(payload.remark, field_name="remark")
 
-    dtype = (
-        await tenant_session.execute(
-            select(DictionaryType)
-            .where(DictionaryType.id == type_id)
-            .with_for_update(key_share=True)
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
-    if dtype is None:
-        raise AppError(ErrorCode.NOT_FOUND, "指定的字典类型不存在")
-
-    _assert_not_builtin(dtype.is_builtin, entity_label="字典类型")
-    _assert_version_matches(int(dtype.version), payload.type_version, entity_label="字典类型")
-
-    existing_items = list(
-        (
-            await tenant_session.execute(
-                select(DictionaryItem.value, DictionaryItem.label, DictionaryItem.sort_order).where(
-                    DictionaryItem.type_id == dtype.id
-                )
-            )
-        ).all()
-    )
-    if len(existing_items) >= MAX_DICTIONARY_ITEMS_PER_TYPE:
-        _raise_validation(
-            f"单个字典类型最多只能包含 {MAX_DICTIONARY_ITEMS_PER_TYPE} 个字典项",
-            [
-                _field_err(
-                    ["body"],
-                    "item_limit_exceeded",
-                    f"单个字典类型最多只能包含 {MAX_DICTIONARY_ITEMS_PER_TYPE} 个字典项",
-                )
-            ],
-        )
-
-    conflict_fields: list[dict[str, JsonValue]] = []
-    if any(row[0] == clean_value for row in existing_items):
-        conflict_fields.append(_field_err(["body", "value"], "value_taken", f"字典项值「{clean_value}」已存在"))
-    if any(row[1] == clean_label for row in existing_items):
-        conflict_fields.append(_field_err(["body", "label"], "label_taken", f"字典项显示名称「{clean_label}」已存在"))
-    if conflict_fields:
-        _raise_validation("字典项值或显示名称已存在", conflict_fields)
-
-    next_sort = max((int(row[2]) for row in existing_items), default=0) + 1
-    now = read_clock(clock)
-    item = DictionaryItem(
-        type_id=dtype.id,
-        value=clean_value,
-        label=clean_label,
-        color=payload.color.value,
-        status=payload.status.value,
-        remark=clean_remark,
-        is_builtin=False,
-        sort_order=next_sort,
-        version=1,
-        created_by_employee_id=ctx.employee_id,
-        updated_by_employee_id=ctx.employee_id,
-        created_at=now,
-        updated_at=now,
-    )
-    tenant_session.add(item)
-    dtype.version = int(dtype.version) + 1
-    dtype.updated_by_employee_id = ctx.employee_id
-    dtype.updated_at = now
-
     try:
-        await tenant_session.flush()
-    except IntegrityError as exc:
-        await tenant_session.rollback()
-        err_msg = str(exc.orig or exc).lower()
-        if "value" in err_msg:
-            _raise_validation(
-                "字典项值已存在",
-                [_field_err(["body", "value"], "value_taken", f"字典项值「{clean_value}」已存在")],
-            )
-        _raise_validation(
-            "字典项显示名称已存在",
-            [_field_err(["body", "label"], "label_taken", f"字典项显示名称「{clean_label}」已存在")],
+        guard = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=DICTIONARY_ITEM_UPDATE,
+            clock=clock,
         )
+        fresh_ctx = guard.ctx
 
-    await write_tenant_audit(
-        tenant_session,
-        action=TenantAuditAction.DICTIONARY_ITEM_CREATED,
-        actor_type=TenantAuditActorType.ACCOUNT,
-        outcome=TenantAuditOutcome.ALLOWED,
-        target_type="dictionary_item",
-        target_id=item.id,
-        actor_account_id=ctx.account_id,
-        actor_employee_id=ctx.employee_id,
-        detail={
-            "type_code": dtype.code,
-            "value": item.value,
-            "label": item.label,
-            "color": item.color,
-            "status": item.status,
-        },
-    )
-    await tenant_session.commit()
-    return _to_item_response(item)
+        dtype = (
+            await tenant_session.execute(
+                select(DictionaryType)
+                .where(DictionaryType.id == type_id)
+                .with_for_update(key_share=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if dtype is None:
+            raise AppError(ErrorCode.NOT_FOUND, "指定的字典类型不存在")
+
+        _assert_not_builtin(dtype.is_builtin, entity_label="字典类型")
+        _assert_version_matches(int(dtype.version), payload.type_version, entity_label="字典类型")
+
+        existing_items = list(
+            (
+                await tenant_session.execute(
+                    select(DictionaryItem.value, DictionaryItem.label, DictionaryItem.sort_order).where(
+                        DictionaryItem.type_id == dtype.id
+                    )
+                )
+            ).all()
+        )
+        if len(existing_items) >= MAX_DICTIONARY_ITEMS_PER_TYPE:
+            _raise_validation(
+                f"单个字典类型最多只能包含 {MAX_DICTIONARY_ITEMS_PER_TYPE} 个字典项",
+                [
+                    _field_err(
+                        ["body"],
+                        "item_limit_exceeded",
+                        f"单个字典类型最多只能包含 {MAX_DICTIONARY_ITEMS_PER_TYPE} 个字典项",
+                    )
+                ],
+            )
+
+        conflict_fields: list[dict[str, JsonValue]] = []
+        if any(row[0] == clean_value for row in existing_items):
+            conflict_fields.append(_field_err(["body", "value"], "value_taken", f"字典项值「{clean_value}」已存在"))
+        if any(row[1] == clean_label for row in existing_items):
+            conflict_fields.append(
+                _field_err(["body", "label"], "label_taken", f"字典项显示名称「{clean_label}」已存在")
+            )
+        if conflict_fields:
+            _raise_validation("字典项值或显示名称已存在", conflict_fields)
+
+        next_sort = max((int(row[2]) for row in existing_items), default=0) + 1
+        now = read_clock(clock)
+        item = DictionaryItem(
+            type_id=dtype.id,
+            value=clean_value,
+            label=clean_label,
+            color=payload.color.value,
+            status=payload.status.value,
+            remark=clean_remark,
+            is_builtin=False,
+            sort_order=next_sort,
+            version=1,
+            created_by_employee_id=fresh_ctx.employee_id,
+            updated_by_employee_id=fresh_ctx.employee_id,
+            created_at=now,
+            updated_at=now,
+        )
+        tenant_session.add(item)
+        dtype.version = int(dtype.version) + 1
+        dtype.updated_by_employee_id = fresh_ctx.employee_id
+        dtype.updated_at = now
+
+        try:
+            await tenant_session.flush()
+        except IntegrityError as exc:
+            await _rollback_write_sessions(tenant_session, platform_session)
+            err_msg = str(exc.orig or exc).lower()
+            if "value" in err_msg:
+                _raise_validation(
+                    "字典项值已存在",
+                    [_field_err(["body", "value"], "value_taken", f"字典项值「{clean_value}」已存在")],
+                )
+            _raise_validation(
+                "字典项显示名称已存在",
+                [_field_err(["body", "label"], "label_taken", f"字典项显示名称「{clean_label}」已存在")],
+            )
+
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.DICTIONARY_ITEM_CREATED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="dictionary_item",
+            target_id=item.id,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            detail={
+                "type_code": dtype.code,
+                "value": item.value,
+                "label": item.label,
+                "color": item.color,
+                "status": item.status,
+            },
+        )
+        await tenant_session.commit()
+        await platform_session.rollback()
+        return _to_item_response(item)
+    except BaseException:
+        await _rollback_write_sessions(tenant_session, platform_session)
+        raise
 
 
 # 签定为禁止 AI 调用：数据字典项编辑严禁向 AI 智能体开放。
 async def update_dictionary_item(
     ctx: TenantContext,
     tenant_session: AsyncSession,
+    platform_session: AsyncSession,
     *,
     item_id: UUID,
     payload: UpdateDictionaryItemRequest,
@@ -761,94 +856,108 @@ async def update_dictionary_item(
     clean_label = _normalize_required_name(payload.label, field_name="label", label="字典项显示名称")
     clean_remark = _normalize_optional_text(payload.remark, field_name="remark")
 
-    # 按固定锁序：先查所属类型 ID，再锁 DictionaryType (FOR NO KEY UPDATE) -> DictionaryItem (FOR UPDATE)
-    type_id = (
-        await tenant_session.execute(select(DictionaryItem.type_id).where(DictionaryItem.id == item_id))
-    ).scalar_one_or_none()
-    if type_id is None:
-        raise AppError(ErrorCode.NOT_FOUND, "指定的字典项不存在")
-
-    dtype = (
-        await tenant_session.execute(
-            select(DictionaryType)
-            .where(DictionaryType.id == type_id)
-            .with_for_update(key_share=True)
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
-    item = (
-        await tenant_session.execute(
-            select(DictionaryItem)
-            .where(DictionaryItem.id == item_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
-    if dtype is None or item is None:
-        raise AppError(ErrorCode.NOT_FOUND, "指定的字典项不存在")
-
-    _assert_not_builtin(dtype.is_builtin or item.is_builtin, entity_label="字典项")
-    _assert_version_matches(int(item.version), payload.version, entity_label="字典项")
-
-    label_conflict = (
-        await tenant_session.execute(
-            select(DictionaryItem.id).where(
-                DictionaryItem.type_id == dtype.id,
-                DictionaryItem.label == clean_label,
-                DictionaryItem.id != item.id,
-            )
-        )
-    ).scalar_one_or_none()
-    if label_conflict is not None:
-        _raise_validation(
-            "字典项显示名称已存在",
-            [_field_err(["body", "label"], "label_taken", f"字典项显示名称「{clean_label}」已存在")],
-        )
-
-    old_label = item.label
-    old_color = item.color
-    old_status = item.status
-    now = read_clock(clock)
-
-    item.label = clean_label
-    item.color = payload.color.value
-    item.remark = clean_remark
-    item.status = payload.status.value
-    item.version = int(item.version) + 1
-    item.updated_by_employee_id = ctx.employee_id
-    item.updated_at = now
     try:
-        await tenant_session.flush()
-    except IntegrityError as exc:
-        await tenant_session.rollback()
-        _raise_validation(
-            "字典项显示名称已存在",
-            [_field_err(["body", "label"], "label_taken", f"字典项显示名称「{clean_label}」已存在")],
+        guard = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=DICTIONARY_ITEM_UPDATE,
+            clock=clock,
         )
-        raise exc
+        fresh_ctx = guard.ctx
 
-    await write_tenant_audit(
-        tenant_session,
-        action=TenantAuditAction.DICTIONARY_ITEM_UPDATED,
-        actor_type=TenantAuditActorType.ACCOUNT,
-        outcome=TenantAuditOutcome.ALLOWED,
-        target_type="dictionary_item",
-        target_id=item.id,
-        actor_account_id=ctx.account_id,
-        actor_employee_id=ctx.employee_id,
-        detail={
-            "type_code": dtype.code,
-            "value": item.value,
-            "label_from": old_label,
-            "label_to": item.label,
-            "color_from": old_color,
-            "color_to": item.color,
-            "status_from": old_status,
-            "status_to": item.status,
-        },
-    )
-    await tenant_session.commit()
-    return _to_item_response(item)
+        # 按固定锁序：先查所属类型 ID，再锁 DictionaryType (FOR KEY SHARE) -> DictionaryItem (FOR UPDATE)
+        type_id = (
+            await tenant_session.execute(select(DictionaryItem.type_id).where(DictionaryItem.id == item_id))
+        ).scalar_one_or_none()
+        if type_id is None:
+            raise AppError(ErrorCode.NOT_FOUND, "指定的字典项不存在")
+
+        dtype = (
+            await tenant_session.execute(
+                select(DictionaryType)
+                .where(DictionaryType.id == type_id)
+                .with_for_update(key_share=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        item = (
+            await tenant_session.execute(
+                select(DictionaryItem)
+                .where(DictionaryItem.id == item_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if dtype is None or item is None:
+            raise AppError(ErrorCode.NOT_FOUND, "指定的字典项不存在")
+
+        _assert_not_builtin(dtype.is_builtin or item.is_builtin, entity_label="字典项")
+        _assert_version_matches(int(item.version), payload.version, entity_label="字典项")
+
+        label_conflict = (
+            await tenant_session.execute(
+                select(DictionaryItem.id).where(
+                    DictionaryItem.type_id == dtype.id,
+                    DictionaryItem.label == clean_label,
+                    DictionaryItem.id != item.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if label_conflict is not None:
+            _raise_validation(
+                "字典项显示名称已存在",
+                [_field_err(["body", "label"], "label_taken", f"字典项显示名称「{clean_label}」已存在")],
+            )
+
+        old_label = item.label
+        old_color = item.color
+        old_status = item.status
+        now = read_clock(clock)
+
+        item.label = clean_label
+        item.color = payload.color.value
+        item.remark = clean_remark
+        item.status = payload.status.value
+        item.version = int(item.version) + 1
+        item.updated_by_employee_id = fresh_ctx.employee_id
+        item.updated_at = now
+        try:
+            await tenant_session.flush()
+        except IntegrityError as exc:
+            await _rollback_write_sessions(tenant_session, platform_session)
+            _raise_validation(
+                "字典项显示名称已存在",
+                [_field_err(["body", "label"], "label_taken", f"字典项显示名称「{clean_label}」已存在")],
+            )
+            raise exc
+
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.DICTIONARY_ITEM_UPDATED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="dictionary_item",
+            target_id=item.id,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            detail={
+                "type_code": dtype.code,
+                "value": item.value,
+                "label_from": old_label,
+                "label_to": item.label,
+                "color_from": old_color,
+                "color_to": item.color,
+                "status_from": old_status,
+                "status_to": item.status,
+            },
+        )
+        await tenant_session.commit()
+        await platform_session.rollback()
+        return _to_item_response(item)
+    except BaseException:
+        await _rollback_write_sessions(tenant_session, platform_session)
+        raise
 
 
 # 签定为禁止 AI 调用：数据字典项删除严禁向 AI 智能体开放。
@@ -856,150 +965,180 @@ async def update_dictionary_item(
 async def delete_dictionary_item(
     ctx: TenantContext,
     tenant_session: AsyncSession,
+    platform_session: AsyncSession,
     *,
     item_id: UUID,
     clock: UtcClock = utc_now,
 ) -> None:
     """删除自定义字典项并递增所属字典类型版本号（内置只读）。"""
-    type_id = (
-        await tenant_session.execute(select(DictionaryItem.type_id).where(DictionaryItem.id == item_id))
-    ).scalar_one_or_none()
-    if type_id is None:
-        raise AppError(ErrorCode.NOT_FOUND, "指定的字典项不存在")
-
-    dtype = (
-        await tenant_session.execute(
-            select(DictionaryType)
-            .where(DictionaryType.id == type_id)
-            .with_for_update(key_share=True)
-            .execution_options(populate_existing=True)
+    try:
+        guard = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=DICTIONARY_ITEM_UPDATE,
+            clock=clock,
         )
-    ).scalar_one_or_none()
-    item = (
-        await tenant_session.execute(
-            select(DictionaryItem)
-            .where(DictionaryItem.id == item_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
+        fresh_ctx = guard.ctx
+
+        type_id = (
+            await tenant_session.execute(select(DictionaryItem.type_id).where(DictionaryItem.id == item_id))
+        ).scalar_one_or_none()
+        if type_id is None:
+            raise AppError(ErrorCode.NOT_FOUND, "指定的字典项不存在")
+
+        dtype = (
+            await tenant_session.execute(
+                select(DictionaryType)
+                .where(DictionaryType.id == type_id)
+                .with_for_update(key_share=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        item = (
+            await tenant_session.execute(
+                select(DictionaryItem)
+                .where(DictionaryItem.id == item_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if dtype is None or item is None:
+            raise AppError(ErrorCode.NOT_FOUND, "指定的字典项不存在")
+
+        _assert_not_builtin(dtype.is_builtin or item.is_builtin, entity_label="字典项")
+
+        value_val = item.value
+        label_val = item.label
+        now = read_clock(clock)
+        await tenant_session.execute(delete(DictionaryItem).where(DictionaryItem.id == item.id))
+        dtype.version = int(dtype.version) + 1
+        dtype.updated_by_employee_id = fresh_ctx.employee_id
+        dtype.updated_at = now
+        await tenant_session.flush()
+
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.DICTIONARY_ITEM_DELETED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="dictionary_item",
+            target_id=item_id,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            detail={
+                "type_code": dtype.code,
+                "value": value_val,
+                "label": label_val,
+            },
         )
-    ).scalar_one_or_none()
-    if dtype is None or item is None:
-        raise AppError(ErrorCode.NOT_FOUND, "指定的字典项不存在")
-
-    _assert_not_builtin(dtype.is_builtin or item.is_builtin, entity_label="字典项")
-
-    value_val = item.value
-    label_val = item.label
-    now = read_clock(clock)
-    await tenant_session.execute(delete(DictionaryItem).where(DictionaryItem.id == item.id))
-    dtype.version = int(dtype.version) + 1
-    dtype.updated_by_employee_id = ctx.employee_id
-    dtype.updated_at = now
-    await tenant_session.flush()
-
-    await write_tenant_audit(
-        tenant_session,
-        action=TenantAuditAction.DICTIONARY_ITEM_DELETED,
-        actor_type=TenantAuditActorType.ACCOUNT,
-        outcome=TenantAuditOutcome.ALLOWED,
-        target_type="dictionary_item",
-        target_id=item_id,
-        actor_account_id=ctx.account_id,
-        actor_employee_id=ctx.employee_id,
-        detail={
-            "type_code": dtype.code,
-            "value": value_val,
-            "label": label_val,
-        },
-    )
-    await tenant_session.commit()
+        await tenant_session.commit()
+        await platform_session.rollback()
+    except BaseException:
+        await _rollback_write_sessions(tenant_session, platform_session)
+        raise
 
 
 # 签定为禁止 AI 调用：数据字典项拖拽排序严禁向 AI 智能体开放。
 async def reorder_dictionary_items(
     ctx: TenantContext,
     tenant_session: AsyncSession,
+    platform_session: AsyncSession,
     *,
     type_id: UUID,
     payload: ReorderDictionaryItemsRequest,
     clock: UtcClock = utc_now,
 ) -> DictionaryTypeDetailResponse:
     """整体重排指定字典类型下全部字典项的顺序（校验 type_version 与精确集合匹配，递增类型版本）。"""
-    dtype = (
-        await tenant_session.execute(
-            select(DictionaryType)
-            .where(DictionaryType.id == type_id)
-            .with_for_update(key_share=True)
-            .execution_options(populate_existing=True)
+    try:
+        guard = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=DICTIONARY_ITEM_UPDATE,
+            clock=clock,
         )
-    ).scalar_one_or_none()
-    if dtype is None:
-        raise AppError(ErrorCode.NOT_FOUND, "指定的字典类型不存在")
+        fresh_ctx = guard.ctx
 
-    _assert_not_builtin(dtype.is_builtin, entity_label="字典类型")
-    _assert_version_matches(int(dtype.version), payload.type_version, entity_label="字典类型")
-
-    existing_items = list(
-        (
+        dtype = (
             await tenant_session.execute(
-                select(DictionaryItem)
-                .where(DictionaryItem.type_id == dtype.id)
-                .order_by(DictionaryItem.sort_order.asc(), DictionaryItem.id.asc())
-                .with_for_update()
+                select(DictionaryType)
+                .where(DictionaryType.id == type_id)
+                .with_for_update(key_share=True)
                 .execution_options(populate_existing=True)
             )
-        )
-        .scalars()
-        .all()
-    )
-    before_ids = [item.id for item in existing_items]
-    requested_ids = list(payload.item_ids)
-    if (
-        len(requested_ids) != len(before_ids)
-        or len(set(requested_ids)) != len(requested_ids)
-        or set(requested_ids) != set(before_ids)
-    ):
-        _raise_validation(
-            "排序字典项列表必须与该类型当前全部字典项完全一致",
-            [
-                _field_err(
-                    ["body", "item_ids"],
-                    "item_set_mismatch",
-                    "排序字典项列表必须与该类型当前全部字典项完全一致（不得遗漏、重复或包含其他类型项）",
+        ).scalar_one_or_none()
+        if dtype is None:
+            raise AppError(ErrorCode.NOT_FOUND, "指定的字典类型不存在")
+
+        _assert_not_builtin(dtype.is_builtin, entity_label="字典类型")
+        _assert_version_matches(int(dtype.version), payload.type_version, entity_label="字典类型")
+
+        existing_items = list(
+            (
+                await tenant_session.execute(
+                    select(DictionaryItem)
+                    .where(DictionaryItem.type_id == dtype.id)
+                    .order_by(DictionaryItem.sort_order.asc(), DictionaryItem.id.asc())
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
                 )
-            ],
+            )
+            .scalars()
+            .all()
         )
+        before_ids = [item.id for item in existing_items]
+        requested_ids = list(payload.item_ids)
+        if (
+            len(requested_ids) != len(before_ids)
+            or len(set(requested_ids)) != len(requested_ids)
+            or set(requested_ids) != set(before_ids)
+        ):
+            _raise_validation(
+                "排序字典项列表必须与该类型当前全部字典项完全一致",
+                [
+                    _field_err(
+                        ["body", "item_ids"],
+                        "item_set_mismatch",
+                        "排序字典项列表必须与该类型当前全部字典项完全一致（不得遗漏、重复或包含其他类型项）",
+                    )
+                ],
+            )
 
-    item_by_id = {item.id: item for item in existing_items}
-    now = read_clock(clock)
-    for new_order, item_id in enumerate(requested_ids, start=1):
-        row = item_by_id[item_id]
-        row.sort_order = new_order
-        row.updated_by_employee_id = ctx.employee_id
-        row.updated_at = now
+        item_by_id = {item.id: item for item in existing_items}
+        now = read_clock(clock)
+        for new_order, item_id in enumerate(requested_ids, start=1):
+            row = item_by_id[item_id]
+            row.sort_order = new_order
+            row.updated_by_employee_id = fresh_ctx.employee_id
+            row.updated_at = now
 
-    dtype.version = int(dtype.version) + 1
-    dtype.updated_by_employee_id = ctx.employee_id
-    dtype.updated_at = now
-    await tenant_session.flush()
+        dtype.version = int(dtype.version) + 1
+        dtype.updated_by_employee_id = fresh_ctx.employee_id
+        dtype.updated_at = now
+        await tenant_session.flush()
 
-    await write_tenant_audit(
-        tenant_session,
-        action=TenantAuditAction.DICTIONARY_ITEM_REORDERED,
-        actor_type=TenantAuditActorType.ACCOUNT,
-        outcome=TenantAuditOutcome.ALLOWED,
-        target_type="dictionary_type",
-        target_id=dtype.id,
-        actor_account_id=ctx.account_id,
-        actor_employee_id=ctx.employee_id,
-        detail={
-            "type_code": dtype.code,
-            "before_ids": json.dumps([str(i) for i in before_ids], separators=(",", ":")),
-            "after_ids": json.dumps([str(i) for i in requested_ids], separators=(",", ":")),
-        },
-    )
-    await tenant_session.commit()
-    return await _load_type_detail(tenant_session, dtype)
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.DICTIONARY_ITEM_REORDERED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="dictionary_type",
+            target_id=dtype.id,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            detail={
+                "type_code": dtype.code,
+                "before_ids": json.dumps([str(i) for i in before_ids], separators=(",", ":")),
+                "after_ids": json.dumps([str(i) for i in requested_ids], separators=(",", ":")),
+            },
+        )
+        await tenant_session.commit()
+        await platform_session.rollback()
+        return await _load_type_detail(tenant_session, dtype)
+    except BaseException:
+        await _rollback_write_sessions(tenant_session, platform_session)
+        raise
 
 
 __all__ = [

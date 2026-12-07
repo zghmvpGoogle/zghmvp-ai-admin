@@ -7,9 +7,9 @@
 import type { SaveAiConfirmationDecisionRequestDecision } from './saveAiConfirmationDecisionRequestDecision';
 
 /**
- * 逐卡保存一次性确认凭证决定请求（仅保存决定，不消费、不执行）。
+ * 逐卡保存一次性确认凭证决定请求（仅保存决定，不消费、不执行；cancel_batch 用于主动结束中断批次）。
  */
 export interface SaveAiConfirmationDecisionRequest {
-  /** 用户决定：approve（批准）或 reject（拒绝） */
+  /** 用户决定：approve（批准）、reject（拒绝）或 cancel_batch（主动放弃并关闭当前暂停确认批次） */
   decision: SaveAiConfirmationDecisionRequestDecision;
 }

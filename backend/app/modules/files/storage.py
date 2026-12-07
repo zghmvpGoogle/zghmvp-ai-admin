@@ -85,10 +85,10 @@ def build_storage_key(
 def validate_storage_key(namespace: StorageNamespace, storage_key: str) -> str:
     """强校验存储键格式与所属命名空间前缀一致，拒绝任何穿越或跨命名空间键。"""
     if not isinstance(storage_key, str) or "\x00" in storage_key:
-        raise AppError(ErrorCode.INTERNAL_ERROR, "文件标识异常")
+        raise AppError(ErrorCode.INTERNAL_ERROR, "文件标识异常", detail={"reason": "invalid_storage_key"})
     pattern = _PLATFORM_KEY_RE if namespace.is_platform else _TENANT_KEY_RE
     if pattern.fullmatch(storage_key) is None or not storage_key.startswith(f"{namespace.prefix}/"):
-        raise AppError(ErrorCode.INTERNAL_ERROR, "文件标识异常")
+        raise AppError(ErrorCode.INTERNAL_ERROR, "文件标识异常", detail={"reason": "namespace_mismatch"})
     return storage_key
 
 
@@ -103,13 +103,13 @@ def _reject_symlinks_along_path(root: Path, rel_parts: tuple[str, ...], *, file_
                     "拒绝访问包含符号链接的存储路径",
                     extra={"file_id": str(file_id) if file_id is not None else None},
                 )
-                raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常")
+                raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "symlink_detected"})
         except OSError:
             logger.error(
                 "检查存储路径属性失败",
                 extra={"file_id": str(file_id) if file_id is not None else None},
             )
-            raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常") from None
+            raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "path_stat_error"}) from None
 
 
 def resolve_storage_path(
@@ -127,7 +127,7 @@ def resolve_storage_path(
 
     ns_root = (root_resolved / namespace.prefix).resolve()
     if not ns_root.is_relative_to(root_resolved):
-        raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常")
+        raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "namespace_escape"})
 
     candidate = (root_resolved / storage_key).resolve()
     if not candidate.is_relative_to(ns_root):
@@ -135,7 +135,7 @@ def resolve_storage_path(
             "文件路径越出所属命名空间根目录",
             extra={"file_id": str(file_id) if file_id is not None else None},
         )
-        raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常")
+        raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "path_escape"})
     return candidate
 
 

@@ -4,16 +4,17 @@
 """
 
 import contextlib
-from collections.abc import Callable, Collection
-from dataclasses import dataclass, replace
+from collections.abc import Awaitable, Callable, Collection, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from types import MappingProxyType
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, Request
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.announcement_gate import enforce_announcement_ack_gate
@@ -247,11 +248,13 @@ async def lock_and_verify_platform_actor(
 
 @dataclass(frozen=True, slots=True)
 class TenantWriteGuardResult:
-    """租户写入口守卫输出：持锁实时复核后的租户上下文、可选套餐用户上限与可用管理员计数快照。"""
+    """租户写入口守卫输出：持锁实时复核后的租户上下文、可选套餐用户上限、可用管理员计数快照与预锁平台对象。"""
 
     ctx: TenantContext
     quota_max_users: int | None = None
     available_admins: AvailableTenantAdmins | None = None
+    prelocked_accounts: Mapping[UUID, PlatformAccount] = field(default_factory=lambda: MappingProxyType({}))
+    prelocked_platform_admins: Mapping[UUID, PlatformAdmin] = field(default_factory=lambda: MappingProxyType({}))
 
 
 async def enter_tenant_write_guard(
@@ -259,11 +262,15 @@ async def enter_tenant_write_guard(
     platform_session: AsyncSession,
     tenant_session: AsyncSession,
     *,
-    required_permission: str,
+    required_permission: str | None,
     clock: UtcClock = utc_now,
     acquire_membership_guard: bool = False,
     lock_plan_for_quota: bool = False,
     count_admins: bool = False,
+    extra_account_ids: Collection[UUID] = (),
+    extra_account_logins: Collection[str] = (),
+    extra_platform_admin_ids: Collection[UUID] = (),
+    before_tenant_db_lock: Callable[[AsyncSession], Awaitable[None]] | None = None,
 ) -> TenantWriteGuardResult:
     """统一租户写入口守卫：强制 P -> T 连接池与锁序，并在锁内复核实时会话、成员、租户、员工与授权。"""
     if ctx.is_support_session:
@@ -284,6 +291,47 @@ async def enter_tenant_write_guard(
                 raise RuntimeError("租户写守卫要求平台库事务为可写 READ COMMITTED")
             await platform_session.execute(text(f"SET LOCAL lock_timeout = '{TENANT_ADMIN_GUARD_LOCK_TIMEOUT}'"))
 
+        prelocked_accounts: dict[UUID, PlatformAccount] = {}
+        lowered_logins = sorted({login.strip().lower() for login in extra_account_logins if login.strip()})
+        merged_account_ids = sorted({ctx.account_id, *extra_account_ids, *extra_platform_admin_ids})
+        if extra_account_ids or lowered_logins or extra_platform_admin_ids:
+            account_clauses = [PlatformAccount.id.in_(merged_account_ids)]
+            if lowered_logins:
+                account_clauses.append(func.lower(PlatformAccount.username).in_(lowered_logins))
+                account_clauses.append(func.lower(PlatformAccount.email).in_(lowered_logins))
+            locked_acc_rows = (
+                (
+                    await platform_session.execute(
+                        select(PlatformAccount)
+                        .where(or_(*account_clauses))
+                        .order_by(PlatformAccount.id.asc())
+                        .with_for_update(read=True)
+                        .execution_options(populate_existing=True)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            prelocked_accounts = {acc.id: acc for acc in locked_acc_rows}
+
+        prelocked_admins: dict[UUID, PlatformAdmin] = {}
+        if extra_platform_admin_ids:
+            sorted_admin_ids = sorted(set(extra_platform_admin_ids))
+            locked_admin_rows = (
+                (
+                    await platform_session.execute(
+                        select(PlatformAdmin)
+                        .where(PlatformAdmin.account_id.in_(sorted_admin_ids))
+                        .order_by(PlatformAdmin.account_id.asc())
+                        .with_for_update(read=True)
+                        .execution_options(populate_existing=True)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            prelocked_admins = {adm.account_id: adm for adm in locked_admin_rows}
+
         locked_tenant = (
             await platform_session.execute(
                 select(Tenant)
@@ -299,6 +347,9 @@ async def enter_tenant_write_guard(
             if lock_plan_for_quota:
                 plan_stmt = plan_stmt.with_for_update(read=True)
             plan = (await platform_session.execute(plan_stmt)).scalar_one_or_none()
+
+        if before_tenant_db_lock is not None:
+            await before_tenant_db_lock(platform_session)
 
         t_state = (
             await tenant_session.execute(
@@ -397,7 +448,7 @@ async def enter_tenant_write_guard(
         if plan is None:
             raise RuntimeError(f"租户 {locked_tenant.id} 绑定的功能套餐不存在")
         live_plan_permissions = frozenset(plan.permission_codes)
-        if required_permission not in live_plan_permissions:
+        if required_permission is not None and required_permission not in live_plan_permissions:
             raise AppError(
                 ErrorCode.PLAN_LIMIT_EXCEEDED,
                 "当前租户功能套餐未包含此功能权限",
@@ -430,11 +481,11 @@ async def enter_tenant_write_guard(
             now=now,
             platform_session=platform_session,
         )
-        if not fresh_grants.has_permission_anywhere(required_permission):
+        if required_permission is not None and not fresh_grants.has_permission_anywhere(required_permission):
             raise AppError(ErrorCode.PERMISSION_DENIED, "无权执行此操作")
 
         fresh_ctx = replace(ctx, plan_permissions=live_plan_permissions, grants=fresh_grants)
-        if fresh_grants.raw.delegation_layers:
+        if required_permission is not None and fresh_grants.raw.delegation_layers:
             fresh_ctx.delegation_tracker.record(
                 fresh_grants.raw.delegations_used_for_permission_anywhere(required_permission)
             )
@@ -451,6 +502,8 @@ async def enter_tenant_write_guard(
             ctx=fresh_ctx,
             quota_max_users=int(plan.max_users) if lock_plan_for_quota else None,
             available_admins=available_admins,
+            prelocked_accounts=MappingProxyType(prelocked_accounts),
+            prelocked_platform_admins=MappingProxyType(prelocked_admins),
         )
     except BaseException:
         if tenant_session.in_transaction():

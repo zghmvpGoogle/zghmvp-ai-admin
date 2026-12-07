@@ -95,19 +95,20 @@ export function redactText(text: string): string {
     return text
   }
 
-  const protectedUuids: string[] = []
-  let result = text.replace(UUID_RE, (match) => {
-    const idx = protectedUuids.length
-    protectedUuids.push(match)
-    return `\u0000UUID${String(idx)}\u0000`
-  })
-
-  result = result.replace(URL_USERINFO_RE, '$1[凭据]@')
+  let result = text.replace(URL_USERINFO_RE, '$1[凭据]@')
   result = result.replace(BEARER_CRED_RE, '[凭据]')
   result = result.replace(COOKIE_HEADER_RE, '[凭据]')
   result = result.replace(JWT_RE, '[凭据]')
   result = result.replace(KV_SECRET_RE, '[凭据]')
   result = result.replace(PREFIXED_SECRET_RE, '[凭据]')
+
+  const protectedUuids: string[] = []
+  result = result.replace(UUID_RE, (match) => {
+    const idx = protectedUuids.length
+    protectedUuids.push(match)
+    return `\u0000UUID${String(idx)}\u0000`
+  })
+
   result = result.replace(EMAIL_RE, '[邮箱]')
   result = result.replace(ID_CARD_18_RE, '[身份证号]')
   result = result.replace(ID_CARD_15_RE, '[身份证号]')

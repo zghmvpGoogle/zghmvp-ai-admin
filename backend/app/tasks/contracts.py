@@ -25,13 +25,25 @@ from app.modules.ops.schemas import (
     OPS_HEALTH_SWEEP_TASK_NAME,
     PeriodicOpsPayload,
 )
-from app.modules.tenants.schemas import TENANT_PROVISION_TASK_NAME, TenantProvisionPayload
+from app.modules.tenants.schemas import (
+    TENANT_DROP_DATABASE_TASK_NAME,
+    TENANT_PROVISION_TASK_NAME,
+    TenantDropDatabasePayload,
+    TenantProvisionPayload,
+)
 from app.tasks.registry import DEFAULT_QUEUE, DEFAULT_TASK_REGISTRY, TaskContract
 
 # 租户 6 步开通任务契约（S2-T8 登记名与 v1 参数模型，S2-T9 挂载 6 步执行体）
 TENANT_PROVISION_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
     name=TENANT_PROVISION_TASK_NAME,
     payload_models={1: TenantProvisionPayload},
+    queue=DEFAULT_QUEUE,
+)
+
+# 已删租户物理数据库清理系统任务契约（由具备迁移账号凭据的 worker 执行 DDL）
+TENANT_DROP_DATABASE_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
+    name=TENANT_DROP_DATABASE_TASK_NAME,
+    payload_models={1: TenantDropDatabasePayload},
     queue=DEFAULT_QUEUE,
 )
 
@@ -117,6 +129,8 @@ __all__ = [
     "RETENTION_TENANT_FANOUT_TASK_NAME",
     "RETENTION_TENANT_SWEEP_CONTRACT",
     "RETENTION_TENANT_SWEEP_TASK_NAME",
+    "TENANT_DROP_DATABASE_CONTRACT",
+    "TENANT_DROP_DATABASE_TASK_NAME",
     "TENANT_PROVISION_CONTRACT",
     "TENANT_PROVISION_TASK_NAME",
     "AiReleaseStaleReservationsPayload",
@@ -125,6 +139,7 @@ __all__ = [
     "PeriodicOpsPayload",
     "PeriodicRetentionPayload",
     "PlatformAnnouncementPublishPayload",
+    "TenantDropDatabasePayload",
     "TenantProvisionPayload",
     "TenantRetentionSweepPayload",
 ]

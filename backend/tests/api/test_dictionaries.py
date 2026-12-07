@@ -707,7 +707,7 @@ def test_dictionaries_f3_concurrent_reorder_and_plan_limit(platform_admin_url: s
                             tenant_name="字典租户甲",
                             account_id=acc_id,
                             employee_id=emp.id,
-                            session_id=uuid4(),
+                            session_id=None,
                             session_version=1,
                             plan_permissions=frozenset(list_permission_codes(scope=PermissionScope.TENANT)),
                             request_id=None,
@@ -716,10 +716,12 @@ def test_dictionaries_f3_concurrent_reorder_and_plan_limit(platform_admin_url: s
 
                     async def _reorder(order_ids: list[UUID]) -> int | AppError:
                         async with sf() as ps, open_tenant_session(ta_id, platform_session=ps) as ts:
+                            await ps.rollback()
                             try:
                                 res = await dictionaries_service.reorder_dictionary_items(
                                     ctx,
                                     ts,
+                                    ps,
                                     type_id=t_id,
                                     payload=ReorderDictionaryItemsRequest(item_ids=order_ids, type_version=3),
                                 )

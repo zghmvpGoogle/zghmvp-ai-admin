@@ -6,7 +6,7 @@
  */
 
 /**
- * 用户决定：approve（批准）或 reject（拒绝）
+ * 用户决定：approve（批准）、reject（拒绝）或 cancel_batch（主动放弃并关闭当前暂停确认批次）
  */
 export type SaveAiConfirmationDecisionRequestDecision = typeof SaveAiConfirmationDecisionRequestDecision[keyof typeof SaveAiConfirmationDecisionRequestDecision];
 
@@ -14,4 +14,5 @@ export type SaveAiConfirmationDecisionRequestDecision = typeof SaveAiConfirmatio
 export const SaveAiConfirmationDecisionRequestDecision = {
   approve: 'approve',
   reject: 'reject',
+  cancel_batch: 'cancel_batch',
 } as const;

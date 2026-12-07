@@ -25,6 +25,7 @@ from app.tasks.registry import (
 )
 from app.tasks.task_center import (
     SAFE_TECHNICAL_FAILURE_MESSAGE,
+    find_task_kind_descriptor,
     mark_failed_by_job_id,
     mark_running_by_job_id,
     mark_succeeded_by_job_id,
@@ -235,10 +236,12 @@ def _bind_single_task(procrastinate_app: procrastinate.App, registered: Register
                     else "任务执行失败（重试已用尽或禁止重试）",
                     extra=failed_extra,
                 )
+                kind_descriptor = find_task_kind_descriptor(registered.name)
+                can_manual_retry = kind_descriptor is not None and kind_descriptor.retry_operation is not None
                 await _sync_task_center_failed(
                     job.id,
                     error_message=failure_reason or SAFE_TECHNICAL_FAILURE_MESSAGE,
-                    retryable=True,
+                    retryable=can_manual_retry,
                 )
             raise
 

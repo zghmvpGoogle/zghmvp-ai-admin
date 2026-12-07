@@ -64,6 +64,7 @@ from app.auth.permissions import (
     USER_EMPLOYEE_READ,
     USER_EMPLOYEE_UPDATE_STATUS,
 )
+from app.auth.sessions import revoke_grantor_support_sessions
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.config_registry import (
     PAGE_SIZE_MAX_KEY,
@@ -73,7 +74,7 @@ from app.core.config_store import get_config_value, get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
 from app.core.security import generate_temporary_password, hash_password_async
 from app.core.settings import FileDeliveryMode
-from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
+from app.db.platform.accounts import PlatformAccountStatus
 from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, record_platform_audit
 from app.db.platform.session import create_platform_session_factory
 from app.db.platform.tenants import Tenant, TenantMembershipStatus
@@ -1360,7 +1361,7 @@ async def create_employee(
     s4_attempted = False
 
     try:
-        # S1–S2：按 P -> T 全局锁序获取 K_tenant -> Tenant FOR SHARE -> Plan FOR SHARE -> policy_version 并实时复核
+        # S1–S2：按 P -> T 全局锁序预锁目标平台账号（id ASC, FOR SHARE）-> Tenant -> Plan -> policy_version 并实时复核
         guard_res = await enter_tenant_write_guard(
             ctx,
             platform_session,
@@ -1369,6 +1370,11 @@ async def create_employee(
             clock=clock,
             acquire_membership_guard=True,
             lock_plan_for_quota=True,
+            extra_account_logins=(
+                (prepared.clean_login,)
+                if prepared.account_mode == "existing" and prepared.clean_login is not None
+                else ()
+            ),
         )
         fresh_ctx = guard_res.ctx
         assert guard_res.quota_max_users is not None
@@ -1399,27 +1405,17 @@ async def create_employee(
             known_department_names=dept_names,
         )
 
-        # S3：平台库解析或创建账号 -> 租户库先核对账号未绑定再核对工号未占用 -> 平台库成员锁与配额校验及平台审计
+        # S3：平台库解析（已在守卫内预锁 FOR SHARE）或创建账号 -> 核对账号与工号未占用 -> 成员锁与配额校验及平台审计
         if prepared.account_mode == "existing":
             assert prepared.clean_login is not None
             lowered_login = prepared.clean_login.lower()
-            matched_accounts = (
+            matched_accounts = sorted(
                 (
-                    await platform_session.execute(
-                        select(PlatformAccount)
-                        .where(
-                            or_(
-                                func.lower(PlatformAccount.username) == lowered_login,
-                                func.lower(PlatformAccount.email) == lowered_login,
-                            )
-                        )
-                        .order_by(PlatformAccount.id.asc())
-                        .with_for_update(read=True)
-                        .execution_options(populate_existing=True)
-                    )
-                )
-                .scalars()
-                .all()
+                    acc
+                    for acc in guard_res.prelocked_accounts.values()
+                    if acc.username.lower() == lowered_login or acc.email.lower() == lowered_login
+                ),
+                key=lambda acc: acc.id,
             )
             if len(matched_accounts) != 1 or matched_accounts[0].status is not PlatformAccountStatus.ACTIVE:
                 _raise_validation_error(
@@ -2195,6 +2191,17 @@ async def disable_employee(
         raise RuntimeError("停用员工成员关系必须在租户库事务起点调用")
 
     try:
+        # 预读目标员工不可变 account_id 并立即回滚，确保进入守卫时严格按 PlatformAccount -> Tenant 顺序加锁
+        pre_account_id = (
+            await tenant_session.execute(
+                select(Employee.account_id).where(
+                    Employee.id == employee_id,
+                    Employee.employee_type == EmployeeType.MEMBER.value,
+                )
+            )
+        ).scalar_one_or_none()
+        await tenant_session.rollback()
+
         guard_res = await enter_tenant_write_guard(
             ctx,
             platform_session,
@@ -2202,6 +2209,7 @@ async def disable_employee(
             required_permission=USER_EMPLOYEE_UPDATE_STATUS,
             clock=clock,
             count_admins=True,
+            extra_account_ids=(pre_account_id,) if pre_account_id is not None else (),
         )
         fresh_ctx = guard_res.ctx
         assert guard_res.available_admins is not None
@@ -2222,15 +2230,8 @@ async def disable_employee(
                 "不能停用本人在本租户的成员关系",
             )
 
-        # 对目标平台账号加 FOR SHARE，与并发 enterTenant 的 PlatformAccount FOR NO KEY UPDATE 严格串行化（INV-21）
-        locked_account = (
-            await platform_session.execute(
-                select(PlatformAccount)
-                .where(PlatformAccount.id == emp_row.account_id)
-                .with_for_update(read=True)
-                .execution_options(populate_existing=True)
-            )
-        ).scalar_one_or_none()
+        # 目标平台账号已在守卫内早于 Tenant FOR SHARE 按 id ASC 预加 FOR SHARE，与并发 enterTenant 严格串行化（INV-21）
+        locked_account = guard_res.prelocked_accounts.get(emp_row.account_id)
         if locked_account is None:
             raise RuntimeError(
                 f"租户 {fresh_ctx.tenant_id} 员工 {emp_row.id} 关联的平台账号 {emp_row.account_id} 不存在"
@@ -2281,7 +2282,14 @@ async def disable_employee(
             platform_session,
             tenant_id=fresh_ctx.tenant_id,
             account_id=emp_row.account_id,
+            include_support_sessions=False,
             reason=_MEMBERSHIP_DISABLED_REASON,
+            revoked_at=now,
+        )
+        await revoke_grantor_support_sessions(
+            platform_session,
+            tenant_id=fresh_ctx.tenant_id,
+            grantor_account_id=emp_row.account_id,
             revoked_at=now,
         )
         await record_platform_audit(
@@ -2841,6 +2849,7 @@ async def retry_employee_export(
     platform_session: AsyncSession,
     *,
     export_id: UUID,
+    clock: UtcClock = utc_now,
 ) -> ExportJobResponse:
     """手动重试失败且可重试的员工异步导出任务（仅本人 + 本租户，否则 NOT_FOUND）。"""
     return await exports_service.retry_export_job(
@@ -2849,6 +2858,7 @@ async def retry_employee_export(
         platform_session,
         source_key=EMPLOYEE_EXPORT_SOURCE_KEY,
         export_id=export_id,
+        clock=clock,
     )
 
 
@@ -2911,8 +2921,10 @@ async def get_my_employee_profile(
     tenant_session: AsyncSession,
     *,
     account_id: UUID,
+    now: datetime | None = None,
 ) -> MyEmployeeProfileSnapshot | None:
-    """读取当前登录账号在当前租户中的本人员工只读资料（本人手机号原文，不写 sensitive_viewed 审计）。"""
+    """读取当前登录账号在当前租户中的本人员工只读资料（本人手机号原文，不写审计，过滤已过期角色分配）。"""
+    effective_now = utc_now() if now is None else now
     emp_row = (
         await tenant_session.execute(
             select(Employee, Department)
@@ -2946,7 +2958,13 @@ async def get_my_employee_profile(
             )
             .join(EmployeeRoleAssignment, EmployeeRoleAssignment.role_id == Role.id)
             .join(Department, Department.id == EmployeeRoleAssignment.department_id)
-            .where(EmployeeRoleAssignment.employee_id == employee.id)
+            .where(
+                EmployeeRoleAssignment.employee_id == employee.id,
+                or_(
+                    EmployeeRoleAssignment.expires_at.is_(None),
+                    EmployeeRoleAssignment.expires_at > effective_now,
+                ),
+            )
             .order_by(Role.name.asc(), Department.name.asc(), Role.id.asc(), Department.id.asc())
         )
     ).all()

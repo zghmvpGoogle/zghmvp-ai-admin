@@ -1,6 +1,6 @@
 import { Alert, Button, Checkbox, Modal, Spinner } from '@heroui/react'
 import { ArrowRightLeft, Check, Copy, KeyRound, ShieldAlert } from 'lucide-react'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import {
   TenantMembershipStatus,
@@ -31,95 +31,158 @@ export interface EmployeeInitialPasswordModalProps {
   onClose: () => void
 }
 
-export function EmployeeInitialPasswordModal({ info, readPassword, onClose }: EmployeeInitialPasswordModalProps) {
+interface EmployeeInitialPasswordModalContentProps {
+  info: OneTimeEmployeePasswordInfo
+  readPassword: () => string | null
+  onClose: () => void
+}
+
+function EmployeeInitialPasswordModalContent({
+  info,
+  readPassword,
+  onClose,
+}: EmployeeInitialPasswordModalContentProps) {
+  const passwordCodeRef = useRef<HTMLElement | null>(null)
   const [copied, setCopied] = useState(false)
-  const password = info ? readPassword() : null
+  const [copyError, setCopyError] = useState(false)
+
+  // 通过命令式 DOM 写入展示一次性明文密码，避免明文进入 React props/state 或 current/alternate Fiber
+  useLayoutEffect(() => {
+    const node = passwordCodeRef.current
+    if (node !== null) {
+      node.textContent = readPassword() ?? ''
+    }
+    return () => {
+      if (node !== null) {
+        node.textContent = ''
+      }
+    }
+  }, [readPassword])
 
   const handleCopy = async () => {
-    if (!password) {
+    const secret = readPassword()
+    if (!secret) {
+      setCopied(false)
+      setCopyError(true)
       return
     }
+    setCopyError(false)
     try {
-      await navigator.clipboard.writeText(password)
+      await navigator.clipboard.writeText(secret)
       setCopied(true)
     } catch {
       setCopied(false)
+      setCopyError(true)
     }
   }
 
+  const handleClose = () => {
+    if (passwordCodeRef.current !== null) {
+      passwordCodeRef.current.textContent = ''
+    }
+    onClose()
+  }
+
   return (
-    <Modal.Backdrop isOpen={info !== null} isDismissable={false}>
+    <>
+      <Modal.Header>
+        <Modal.Icon className="bg-warning-soft text-warning">
+          <KeyRound className="size-5" aria-hidden="true" />
+        </Modal.Icon>
+        <Modal.Heading>新建账号初始密码（仅展示一次）</Modal.Heading>
+      </Modal.Header>
+
+      <Modal.Body className="flex flex-col gap-3">
+        <Alert status="warning">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>
+              请立即复制并妥善转交员工。关闭本弹窗后系统不再保存或再次显示明文初始密码，员工首次登录须强制修改密码。
+            </Alert.Description>
+          </Alert.Content>
+        </Alert>
+
+        <div className="flex flex-col gap-2 rounded-md border border-separator bg-surface-secondary p-3 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-muted">员工姓名 / 工号</span>
+            <span className="font-medium text-foreground">
+              {info.displayName}（<span className="font-mono">{info.employeeNo}</span>）
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-muted">登录账号</span>
+            <span className="font-mono font-medium text-foreground">{info.username}</span>
+          </div>
+          <div className="flex items-center justify-between gap-2 border-t border-separator pt-2">
+            <span className="text-muted">初始密码</span>
+            <div className="flex items-center gap-2">
+              <code
+                ref={passwordCodeRef}
+                data-testid="employee-initial-password-value"
+                className="rounded-sm border border-separator bg-surface px-2 py-1 font-mono text-sm font-semibold text-foreground select-all"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onPress={() => {
+                  void handleCopy()
+                }}
+              >
+                {copied ? (
+                  <>
+                    <Check className="size-3.5 text-success" aria-hidden="true" />
+                    已复制
+                  </>
+                ) : (
+                  <>
+                    <Copy className="size-3.5" aria-hidden="true" />
+                    复制密码
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        {copyError ? (
+          <p role="alert" className="text-xs text-danger">
+            自动复制失败，请手动选中上方初始密码进行复制。
+          </p>
+        ) : null}
+      </Modal.Body>
+
+      <Modal.Footer>
+        <Button type="button" size="sm" variant="primary" onPress={handleClose}>
+          我已保存，关闭
+        </Button>
+      </Modal.Footer>
+    </>
+  )
+}
+
+export function EmployeeInitialPasswordModal({ info, readPassword, onClose }: EmployeeInitialPasswordModalProps) {
+  return (
+    <Modal.Backdrop
+      isOpen={info !== null}
+      isDismissable={false}
+      isKeyboardDismissDisabled={true}
+      onOpenChange={(open) => {
+        if (!open) {
+          onClose()
+        }
+      }}
+    >
       <Modal.Container placement="center">
         <Modal.Dialog className="sm:max-w-[460px]">
-          <Modal.Header>
-            <Modal.Icon className="bg-warning-soft text-warning">
-              <KeyRound className="size-5" aria-hidden="true" />
-            </Modal.Icon>
-            <Modal.Heading>新建账号初始密码（仅展示一次）</Modal.Heading>
-          </Modal.Header>
-
-          <Modal.Body className="flex flex-col gap-3">
-            <Alert status="warning">
-              <Alert.Indicator />
-              <Alert.Content>
-                <Alert.Description>
-                  请立即复制并妥善转交员工。关闭本弹窗后系统不再保存或再次显示明文初始密码，员工首次登录须强制修改密码。
-                </Alert.Description>
-              </Alert.Content>
-            </Alert>
-
-            {info ? (
-              <div className="flex flex-col gap-2 rounded-md border border-separator bg-surface-secondary p-3 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-muted">员工姓名 / 工号</span>
-                  <span className="font-medium text-foreground">
-                    {info.displayName}（<span className="font-mono">{info.employeeNo}</span>）
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-muted">登录账号</span>
-                  <span className="font-mono font-medium text-foreground">{info.username}</span>
-                </div>
-                <div className="flex items-center justify-between gap-2 border-t border-separator pt-2">
-                  <span className="text-muted">初始密码</span>
-                  <div className="flex items-center gap-2">
-                    <code
-                      data-testid="employee-initial-password-value"
-                      className="rounded-sm border border-separator bg-surface px-2 py-1 font-mono text-sm font-semibold text-foreground select-all"
-                    >
-                      {password ?? ''}
-                    </code>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onPress={() => {
-                        void handleCopy()
-                      }}
-                    >
-                      {copied ? (
-                        <>
-                          <Check className="size-3.5 text-success" aria-hidden="true" />
-                          已复制
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="size-3.5" aria-hidden="true" />
-                          复制密码
-                        </>
-                      )}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            ) : null}
-          </Modal.Body>
-
-          <Modal.Footer>
-            <Button type="button" size="sm" variant="primary" onPress={onClose}>
-              我已保存，关闭
-            </Button>
-          </Modal.Footer>
+          {info !== null ? (
+            <EmployeeInitialPasswordModalContent
+              key={info.username}
+              info={info}
+              readPassword={readPassword}
+              onClose={onClose}
+            />
+          ) : null}
         </Modal.Dialog>
       </Modal.Container>
     </Modal.Backdrop>

@@ -1,3 +1,7 @@
+export {
+  EnforcedAnnouncementGateHost,
+  type EnforcedAnnouncementGateHostProps,
+} from '@/features/notifications/components/EnforcedAnnouncementGateHost'
 export { ImportantDialog, type ImportantDialogProps } from '@/features/notifications/components/ImportantDialog'
 export {
   MessagesPage,

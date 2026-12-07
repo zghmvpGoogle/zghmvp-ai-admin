@@ -2080,10 +2080,11 @@ async def revoke_tenant_sessions(
     tenant_id: UUID,
     account_id: UUID | None = None,
     exclude_session_id: UUID | None = None,
+    include_support_sessions: bool = True,
     reason: str,
     revoked_at: datetime | None = None,
 ) -> int:
-    """在调用方事务内撤销指定租户（可选限定账号/排除单条会话）的全部活跃租户工作会话，不影响平台及其他租户会话。"""
+    """在调用方事务内撤销指定租户（可选限定账号/排除单条会话/过滤排障会话）的全部活跃租户工作会话，不影响平台及其他租户会话。"""
     clean_reason = reason.strip()
     if not clean_reason:
         raise ValueError("撤销会话原因不能为空")
@@ -2110,6 +2111,8 @@ async def revoke_tenant_sessions(
         stmt = stmt.where(ServerSession.account_id == account_id)
     if exclude_session_id is not None:
         stmt = stmt.where(ServerSession.id != exclude_session_id)
+    if not include_support_sessions:
+        stmt = stmt.where(ServerSession.support_grant_id.is_(None))
 
     # 锁后二次复核，确保期间已切离目标租户（如 enterPlatform / enterTenant(B)）的会话绝不被误撤
     target_sessions = [
@@ -2118,6 +2121,7 @@ async def revoke_tenant_sessions(
         if item.status is SessionStatus.ACTIVE
         and item.session_type is SessionType.TENANT
         and item.current_tenant_id == tenant_id
+        and (include_support_sessions or item.support_grant_id is None)
     ]
     revoked_count = len(target_sessions)
     if revoked_count > 0:

@@ -146,6 +146,7 @@ export interface ApiClientRuntime {
   getSessionVersion: () => number
   getServerWorkspace?: () => ServerWorkspaceSnapshot | null
   getSessionAbortSignal: () => AbortSignal
+  isRequestBlockedByHold?: (method: string, pathname: string) => boolean
   refreshAccessToken: (options?: { failedToken?: string | null; originEpoch?: number }) => Promise<SessionTokenResponse>
   onSessionRevoked: (error: ApiError, originEpoch: number | null) => Promise<void> | void
   onAuthRequired: (error?: ApiError, originEpoch?: number | null) => Promise<void> | void
@@ -286,6 +287,9 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
           requestTenantId: requestWorkspace?.tenantId ?? null,
           currentTenantId: currentWorkspace?.tenantId ?? null,
         })
+      }
+      if (!skipAuth && !isPublicNoAuth && runtime?.isRequestBlockedByHold?.(method, requestUrl.pathname)) {
+        throw createStaleError()
       }
       const headers = new Headers(baseInit.headers)
 
@@ -557,6 +561,9 @@ export function createApiStreamFetch(options?: CreateApiFetchOptions): typeof fe
           requestTenantId: requestWorkspace?.tenantId ?? null,
           currentTenantId: currentWorkspace?.tenantId ?? null,
         })
+      }
+      if (!isPublicNoAuth && runtime?.isRequestBlockedByHold?.(method, requestUrl.pathname)) {
+        throw createStaleError()
       }
 
       const headers = new Headers(input instanceof Request ? input.headers : undefined)

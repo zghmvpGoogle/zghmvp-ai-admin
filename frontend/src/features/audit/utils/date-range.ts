@@ -53,6 +53,6 @@ export function toAuditApiDateRange(
 } {
   return {
     occurred_from: `${fromDate.trim()}T00:00:00+08:00`,
-    occurred_to: `${toDate.trim()}T23:59:59+08:00`,
+    occurred_to: `${toDate.trim()}T23:59:59.999999+08:00`,
   }
 }

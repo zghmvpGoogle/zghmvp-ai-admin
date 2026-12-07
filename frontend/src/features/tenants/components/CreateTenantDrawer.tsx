@@ -1,18 +1,4 @@
-import {
-  Alert,
-  Button,
-  Description,
-  Drawer,
-  FieldError,
-  Input,
-  Label,
-  ListBox,
-  Radio,
-  RadioGroup,
-  Select,
-  Spinner,
-  TextField,
-} from '@heroui/react'
+import { Alert, Button, Description, Drawer, FieldError, Input, Label, Spinner, TextField } from '@heroui/react'
 import { Check, Search, UserCheck, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
@@ -25,7 +11,7 @@ import {
   type TenantProvisioningResponse,
 } from '@/api/generated/model'
 import { createTenant, listTenantAdminCandidates } from '@/api/generated/react-query/tenants/tenants'
-import { ProDateTimePicker } from '@/components/common'
+import { ProDateTimePicker, ProRadioGroup, ProSelect } from '@/components/common'
 import {
   ADMIN_CANDIDATE_KEYWORD_MAX_LENGTH,
   ADMIN_CANDIDATE_KEYWORD_MIN_LENGTH,
@@ -608,45 +594,27 @@ function CreateTenantFormInner({ onClose, onSuccess, onSubmittingChange }: Creat
                     </Alert.Content>
                   </Alert>
                 ) : (
-                  <Select
+                  <ProSelect
                     fullWidth
                     name={field.name}
+                    label="绑定套餐"
                     placeholder="请选择启用中的功能套餐"
-                    value={field.value || null}
-                    isDisabled={isBusy}
-                    isRequired
+                    value={field.value}
+                    disabled={isBusy}
+                    required
                     isInvalid={Boolean(fieldState.error)}
-                    validationBehavior="aria"
-                    onChange={(value) => {
-                      const nextValue = typeof value === 'string' ? value : ''
+                    errorMessage={fieldState.error?.message}
+                    description="仅列出处于启用状态的功能套餐"
+                    options={enabledPlans.map((plan) => ({
+                      value: plan.plan_id,
+                      label: plan.name,
+                      meta: plan.code,
+                    }))}
+                    onChange={(nextValue) => {
                       field.onChange(nextValue)
                       setFormError(null)
                     }}
-                  >
-                    <Label className="text-sm font-medium text-foreground">绑定套餐</Label>
-                    <Select.Trigger>
-                      <Select.Value />
-                      <Select.Indicator />
-                    </Select.Trigger>
-                    <Select.Popover>
-                      <ListBox>
-                        {enabledPlans.map((plan) => (
-                          <ListBox.Item key={plan.plan_id} id={plan.plan_id} textValue={`${plan.name}（${plan.code}）`}>
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="truncate text-sm text-foreground">{plan.name}</span>
-                              <span className="shrink-0 font-mono text-xs text-muted">{plan.code}</span>
-                            </div>
-                            <ListBox.ItemIndicator />
-                          </ListBox.Item>
-                        ))}
-                      </ListBox>
-                    </Select.Popover>
-                    {fieldState.error?.message ? (
-                      <FieldError>{fieldState.error.message}</FieldError>
-                    ) : (
-                      <Description>仅列出处于启用状态的功能套餐</Description>
-                    )}
-                  </Select>
+                  />
                 )
               }
             />
@@ -715,35 +683,22 @@ function CreateTenantFormInner({ onClose, onSuccess, onSubmittingChange }: Creat
               <p className="text-xs text-muted">选择已有平台账号或直接新建账号作为该租户的初始管理员</p>
             </div>
 
-            <RadioGroup
+            <ProRadioGroup
               aria-label="初始租户管理员模式"
               name="initial_admin_mode"
               orientation="horizontal"
               value={adminMode}
-              isDisabled={isBusy}
+              disabled={isBusy}
+              options={[
+                { value: 'existing', label: '选择已有账号' },
+                { value: 'new', label: '新建账号' },
+              ]}
               onChange={(value) => {
                 if (value === 'existing' || value === 'new') {
                   handleModeChange(value)
                 }
               }}
-            >
-              <Radio value="existing">
-                <Radio.Content>
-                  <Radio.Control>
-                    <Radio.Indicator />
-                  </Radio.Control>
-                  选择已有账号
-                </Radio.Content>
-              </Radio>
-              <Radio value="new">
-                <Radio.Content>
-                  <Radio.Control>
-                    <Radio.Indicator />
-                  </Radio.Control>
-                  新建账号
-                </Radio.Content>
-              </Radio>
-            </RadioGroup>
+            />
 
             {adminMode === 'existing' ? (
               <Controller

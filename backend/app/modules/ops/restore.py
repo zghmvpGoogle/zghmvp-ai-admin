@@ -50,12 +50,19 @@ from app.tenancy.backup import (
     drop_preserved_database_checked,
     is_revision_ancestor_or_equal,
     load_and_verify_dump_manifest,
+    reconcile_restored_database_security,
     restore_dump_into_new_database,
     run_tenant_alembic_upgrade,
     terminate_and_swap_databases,
     verify_pg_major_version_match,
 )
-from app.tenancy.naming import tenant_identity_marker
+from app.tenancy.naming import (
+    tenant_identity_marker,
+    tenant_restore_preserved_database_name,
+    tenant_restore_preserved_marker,
+    tenant_restore_staging_database_name,
+    tenant_restore_staging_marker,
+)
 from app.tenancy.routing import dispose_tenant_engine, open_tenant_provisioning_session
 
 logger = logging.getLogger(__name__)
@@ -595,13 +602,15 @@ async def _step_restore_database(
         if _step_done(run, "swap"):
             return
 
-    staged_db = f"{tenant_db_name}__restoring"
+    staged_db = tenant_restore_staging_database_name(run_id)
+    staging_comment = tenant_restore_staging_marker(tenant_id, run_id)
     await asyncio.to_thread(
         restore_dump_into_new_database,
         migration_database_url,
         target_database_name=staged_db,
         dump_path=dump_path,
-        identity_comment=tenant_identity_marker(tenant_id),
+        identity_comment=staging_comment,
+        expected_existing_comment=staging_comment,
         recreate_if_exists=True,
     )
 
@@ -614,15 +623,17 @@ async def _step_swap(
     tenant_id: UUID,
     tenant_db_name: str,
 ) -> None:
-    staged_db = f"{tenant_db_name}__restoring"
+    staged_db = tenant_restore_staging_database_name(run_id)
+    staging_comment = tenant_restore_staging_marker(tenant_id, run_id)
+    active_comment = tenant_identity_marker(tenant_id)
+    preserved_comment = tenant_restore_preserved_marker(tenant_id, run_id)
     async with session_factory() as p_sess, p_sess.begin():
         run = await p_sess.get(TenantRestoreRun, run_id, with_for_update=True)
         assert run is not None
         if run.preserved_old_db_name:
             preserved_db = run.preserved_old_db_name
         else:
-            suffix = datetime.now(UTC).astimezone(_SHANGHAI_TZ).strftime("%Y%m%d%H%M")
-            preserved_db = f"{tenant_db_name}__prerestore_{suffix}"
+            preserved_db = tenant_restore_preserved_database_name(run_id)
             run.preserved_old_db_name = preserved_db
             run.updated_at = datetime.now(UTC)
 
@@ -632,6 +643,10 @@ async def _step_swap(
         active_database_name=tenant_db_name,
         staged_database_name=staged_db,
         preserved_database_name=preserved_db,
+        expected_active_comment=active_comment,
+        expected_staged_comment=staging_comment,
+        final_active_comment=active_comment,
+        final_preserved_comment=preserved_comment,
     )
     await dispose_tenant_engine(tenant_id)
 
@@ -650,6 +665,11 @@ async def _step_migrate(
         database_name=tenant_db_name,
         tenant_id=tenant_id,
         alembic_ini=alembic_ini,
+    )
+    await asyncio.to_thread(
+        reconcile_restored_database_security,
+        migration_database_url,
+        database_name=tenant_db_name,
     )
     async with session_factory() as p_sess, p_sess.begin():
         tenant = await p_sess.get(Tenant, tenant_id, with_for_update=True)
@@ -802,6 +822,8 @@ async def _step_reconcile_files(
                 "pending_cleanup_relpaths": list(files_report.pending_cleanup_relpaths),
                 "purged_missing_disk_count": files_report.purged_missing_disk_count,
                 "purged_file_ids": list(files_report.purged_file_ids),
+                "quarantined_anomaly_count": files_report.quarantined_anomaly_count,
+                "quarantined_anomalies": list(files_report.quarantined_anomalies),
                 "previous_used_bytes": files_report.previous_used_bytes,
                 "actual_used_bytes": files_report.actual_used_bytes,
                 "actual_file_count": files_report.actual_file_count,
@@ -939,7 +961,7 @@ async def run_tenant_restore_cleanup(
                 drop_preserved_database_checked,
                 migration_database_url,
                 database_name=preserved_db,
-                expected_comment=tenant_identity_marker(tenant_id),
+                expected_comment=tenant_restore_preserved_marker(tenant_id, run_id),
             )
             async with session_factory() as p_sess, p_sess.begin():
                 await record_platform_audit(

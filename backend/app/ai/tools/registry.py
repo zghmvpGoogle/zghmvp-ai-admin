@@ -19,6 +19,7 @@ from pydantic import BaseModel, ValidationError
 from pydantic_ai import ModelRetry, RunContext
 from pydantic_ai.tools import Tool
 from pydantic_ai.toolsets import FunctionToolset
+from sqlalchemy import select
 
 from app.ai.agent import AiRunDeps
 from app.ai.protocol import AiConfirmationCardField, AnnouncementGateInterruptedError
@@ -27,7 +28,7 @@ from app.auth.announcement_gate import (
     count_pending_enforced_tenant_announcements,
 )
 from app.auth.authorization import TenantContext, has_permission_anywhere
-from app.auth.permissions import PERMISSION_CATALOG, PermissionScope
+from app.auth.permissions import PERMISSION_CATALOG, PermissionScope, is_available_platform_admin
 from app.auth.tenant_audit import (
     TenantAuditAction,
     TenantAuditAiContext,
@@ -36,6 +37,10 @@ from app.auth.tenant_audit import (
 )
 from app.core.errors import AppError, ErrorCode
 from app.db.ai_enums import AiConfirmationOutcome, AiScene
+from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin
+from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
+from app.db.platform.support_access import SupportAccessGrant
+from app.db.platform.tenants import TenantMembership, TenantMembershipStatus
 from app.db.tenant.audit import TenantAuditActorType, TenantAuditOutcome
 from app.tenancy import open_tenant_session
 
@@ -455,33 +460,127 @@ def list_registered_page_ai_keys() -> dict[str, frozenset[str]]:
 # ---------------------------------------------------------------------------
 
 
-async def _check_runtime_announcement_gate(deps: AiRunDeps) -> None:
-    """运行内任何工具调用前实时复查强制公告门禁（与 HTTP 门禁共用同一判定查询）。"""
-    if deps.is_support_session:
-        return
+async def verify_live_ai_session_state(deps: AiRunDeps, *, check_announcement_gate: bool = True) -> None:
+    """运行中实时复核当前服务端会话、版本、账号、成员关系（或排障限时授权）与可选强制公告门禁。"""
     now = deps.now()
-    async with (
-        deps.platform_session_factory() as p_sess,
-        open_tenant_session(
+    async with deps.platform_session_factory() as p_sess:
+        sess_row = (
+            await p_sess.execute(
+                select(ServerSession, PlatformAccount)
+                .outerjoin(PlatformAccount, PlatformAccount.id == ServerSession.account_id)
+                .where(ServerSession.id == deps.session_id)
+            )
+        ).one_or_none()
+        if sess_row is None:
+            raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
+        server_session, account = sess_row
+        if server_session.account_id != deps.account_id:
+            raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
+        if now >= server_session.idle_expires_at or now >= server_session.absolute_expires_at:
+            raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
+        if server_session.status is not SessionStatus.ACTIVE:
+            raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，请重新登录")
+        if server_session.session_version != deps.session_version:
+            raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，请刷新会话")
+        if server_session.session_type is not SessionType.TENANT or server_session.current_tenant_id != deps.tenant_id:
+            raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "当前工作区已切换，请重新发起请求")
+        if account is None or account.status is not PlatformAccountStatus.ACTIVE:
+            raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
+        if account.password_change_required:
+            raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
+
+        if deps.is_support_session:
+            if server_session.support_grant_id is None:
+                raise AppError(
+                    ErrorCode.TENANT_UNAVAILABLE,
+                    "排障授权已结束，当前会话已退出",
+                    detail={"reason": "support_access_ended"},
+                )
+            admin_row = (
+                await p_sess.execute(select(PlatformAdmin).where(PlatformAdmin.account_id == deps.account_id))
+            ).scalar_one_or_none()
+            grant_row = (
+                await p_sess.execute(
+                    select(SupportAccessGrant, PlatformAccount, TenantMembership)
+                    .outerjoin(PlatformAccount, PlatformAccount.id == SupportAccessGrant.grantor_account_id)
+                    .outerjoin(
+                        TenantMembership,
+                        (TenantMembership.tenant_id == SupportAccessGrant.tenant_id)
+                        & (TenantMembership.account_id == SupportAccessGrant.grantor_account_id),
+                    )
+                    .where(
+                        SupportAccessGrant.id == server_session.support_grant_id,
+                        SupportAccessGrant.tenant_id == deps.tenant_id,
+                        SupportAccessGrant.platform_admin_account_id == deps.account_id,
+                    )
+                )
+            ).one_or_none()
+            if grant_row is None or not is_available_platform_admin(account, admin_row):
+                raise AppError(
+                    ErrorCode.TENANT_UNAVAILABLE,
+                    "排障授权已结束，当前会话已退出",
+                    detail={"reason": "support_access_ended"},
+                )
+            grant_obj, grantor_acc, grantor_mem = grant_row
+            if (
+                grant_obj.revoked_at is not None
+                or now >= grant_obj.expires_at
+                or grantor_acc is None
+                or grantor_acc.status is not PlatformAccountStatus.ACTIVE
+                or grantor_mem is None
+                or grantor_mem.status is not TenantMembershipStatus.ACTIVE
+            ):
+                raise AppError(
+                    ErrorCode.TENANT_UNAVAILABLE,
+                    "排障授权已结束，当前会话已退出",
+                    detail={"reason": "support_access_ended"},
+                )
+            return
+
+        if server_session.support_grant_id is not None:
+            raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话模式已变更，请刷新会话")
+        membership = (
+            await p_sess.execute(
+                select(TenantMembership).where(
+                    TenantMembership.tenant_id == deps.tenant_id,
+                    TenantMembership.account_id == deps.account_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if membership is None or membership.status is not TenantMembershipStatus.ACTIVE:
+            raise AppError(
+                ErrorCode.TENANT_UNAVAILABLE,
+                "您在该租户的成员资格已停用",
+                detail={"reason": "membership_disabled"},
+            )
+
+        if not check_announcement_gate:
+            return
+
+        async with open_tenant_session(
             deps.tenant_id,
             platform_session=p_sess,
             engine_pool=deps.engine_pool,
             now=now,
-        ) as t_sess,
-    ):
-        platform_pending = await count_pending_enforced_platform_announcements(
-            p_sess,
-            account_id=deps.account_id,
-            now=now,
-        )
-        tenant_pending = await count_pending_enforced_tenant_announcements(
-            t_sess,
-            account_id=deps.account_id,
-            now=now,
-        )
+        ) as t_sess:
+            platform_pending = await count_pending_enforced_platform_announcements(
+                p_sess,
+                account_id=deps.account_id,
+                now=now,
+            )
+            tenant_pending = await count_pending_enforced_tenant_announcements(
+                t_sess,
+                account_id=deps.account_id,
+                now=now,
+            )
     pending_count = platform_pending + tenant_pending
     if pending_count > 0:
         raise AnnouncementGateInterruptedError(pending_count)
+
+
+async def _check_runtime_announcement_gate(deps: AiRunDeps) -> None:
+    """运行内任何工具调用前实时复查服务端会话活性、成员关系与强制公告门禁。"""
+    await verify_live_ai_session_state(deps, check_announcement_gate=True)
 
 
 async def _record_tool_audit(

@@ -203,12 +203,16 @@ def test_nginx_templates_enforce_security_headers_csp_ratelimit_and_internal_fil
     for api_location_header in (
         "location = /api/v1/events/stream {",
         "location ~ ^/api/v1/session/(login|refresh|password|platform)$ {",
+        "location ~ ^/api/v1/tenant/ai/conversations/[^/]+/chat$ {",
         "location /api/ {",
     ):
         assert api_location_header in site_tpl, f"缺少 API location：{api_location_header}"
         start_idx = site_tpl.index(api_location_header)
         end_idx = site_tpl.index("\n    }", start_idx)
         loc_block = site_tpl[start_idx:end_idx]
+        assert "include /etc/nginx/security_headers.conf;" in loc_block, (
+            f"{api_location_header} 必须包含 security_headers.conf"
+        )
         for err_directive in (
             "error_page 429 = @rate_limited;",
             "error_page 502 = @upstream_502;",

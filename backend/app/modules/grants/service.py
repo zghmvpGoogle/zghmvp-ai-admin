@@ -66,7 +66,7 @@ from app.auth.policy_loader import (
     load_employees_raw_inputs,
     load_reachable_role_definitions,
 )
-from app.auth.policy_version import PolicyChangePublisher, bump_policy_version, lock_policy_version
+from app.auth.policy_version import PolicyChangePublisher, bump_policy_version
 from app.auth.tenant_admins import ensure_tenant_admin_remains
 from app.auth.tenant_audit import (
     TenantAuditAction,
@@ -1709,39 +1709,70 @@ async def create_my_delegation(
     async with open_tenant_session(tenant_id, platform_session=platform_session, now=now) as tenant_session:
         committed_denial_audit = False
         try:
-            await lock_policy_version(tenant_session)
-            delegator = (
+            delegator_id = (
                 await tenant_session.execute(
-                    select(Employee)
-                    .where(
+                    select(Employee.id).where(
                         Employee.account_id == account_id,
                         Employee.employee_type == EmployeeType.MEMBER,
                     )
-                    .order_by(Employee.id.asc())
-                    .with_for_update(read=True)
                 )
             ).scalar_one_or_none()
-            if delegator is None:
+            if delegator_id is None:
                 raise AppError(ErrorCode.PERMISSION_DENIED, "当前会话未绑定有效租户员工")
 
-            if payload.delegatee_employee_id == delegator.id:
+            await tenant_session.rollback()
+            await platform_session.rollback()
+
+            pre_ctx = TenantContext(
+                tenant_id=tenant_id,
+                tenant_code=tenant_code,
+                tenant_name=tenant_name,
+                account_id=auth_session.account_id,
+                employee_id=delegator_id,
+                session_id=auth_session.session_id,
+                session_version=auth_session.session_version,
+                plan_permissions=plan_perms,
+                request_id=None,
+                grants=TenantGrants.empty(employee_id=delegator_id, plan_permissions=plan_perms),
+            )
+            guard_res = await enter_tenant_write_guard(
+                pre_ctx,
+                platform_session,
+                tenant_session,
+                required_permission=None,
+                clock=clock,
+            )
+            actor_ctx = guard_res.ctx
+            now = read_clock(clock)
+
+            if payload.delegatee_employee_id == delegator_id:
                 _raise_field_validation_error(
                     loc=("body", "delegatee_employee_id"),
                     code="cannot_delegate_to_self",
                     message="不能将权限委托给自己",
                 )
 
-            delegatee = (
-                await tenant_session.execute(
-                    select(Employee)
-                    .where(
-                        Employee.id == payload.delegatee_employee_id,
-                        Employee.employee_type == EmployeeType.MEMBER,
+            locked_employees = {
+                row.id: row
+                for row in (
+                    await tenant_session.execute(
+                        select(Employee)
+                        .where(
+                            Employee.id.in_(sorted({delegator_id, payload.delegatee_employee_id})),
+                            Employee.employee_type == EmployeeType.MEMBER,
+                        )
+                        .order_by(Employee.id.asc())
+                        .with_for_update(read=True)
                     )
-                    .order_by(Employee.id.asc())
-                    .with_for_update(read=True)
                 )
-            ).scalar_one_or_none()
+                .scalars()
+                .all()
+            }
+            delegator = locked_employees.get(delegator_id)
+            if delegator is None:
+                raise AppError(ErrorCode.PERMISSION_DENIED, "当前会话未绑定有效租户员工")
+
+            delegatee = locked_employees.get(payload.delegatee_employee_id)
             if delegatee is None or delegatee.account_id is None:
                 _raise_field_validation_error(
                     loc=("body", "delegatee_employee_id"),
@@ -1770,9 +1801,10 @@ async def create_my_delegation(
                 )
 
             # 校验权限码在目录且在套餐内
+            live_plan_perms = actor_ctx.plan_permissions
             for idx, code in enumerate(cleaned_codes):
                 await _ensure_active_plan_permission(
-                    tenant_session, plan_perms, code, loc=("body", "permission_codes", idx)
+                    tenant_session, live_plan_perms, code, loc=("body", "permission_codes", idx)
                 )
 
             # 校验部门存在
@@ -1797,29 +1829,7 @@ async def create_my_delegation(
                         message="指定的部分部门域不存在",
                     )
 
-            # 构造当前员工的 TenantContext 并实时加载授权，做越权拦截与 SoD
-            delegator_grants = await load_tenant_grants(
-                tenant_session,
-                tenant_id=tenant_id,
-                employee_id=delegator.id,
-                plan_permissions=plan_perms,
-                fresh=True,
-                now=now,
-                platform_session=platform_session,
-            )
-            actor_ctx = TenantContext(
-                tenant_id=tenant_id,
-                tenant_code=tenant_code,
-                tenant_name=tenant_name,
-                account_id=auth_session.account_id,
-                employee_id=delegator.id,
-                session_id=auth_session.session_id,
-                session_version=auth_session.session_version,
-                plan_permissions=plan_perms,
-                request_id=None,
-                grants=delegator_grants,
-            )
-            own = delegator_grants.raw.without_delegations()
+            own = actor_ctx.grants.raw.without_delegations()
 
             if dept_ids:
                 covered_depts = frozenset(dept_ids)
@@ -1982,28 +1992,56 @@ async def revoke_my_delegation(
 ) -> DelegationItem:
     """限用途接口：由委托人或被委托人撤销尚未结束的委托。"""
     now = read_clock(clock)
-    tenant_id, _t_code, _t_name, _plan_perms, account_id = await _resolve_my_delegation_actor(
+    tenant_id, tenant_code, tenant_name, plan_perms, account_id = await _resolve_my_delegation_actor(
         auth_session, platform_session, now=now
     )
 
     async with open_tenant_session(tenant_id, platform_session=platform_session, now=now) as tenant_session:
         try:
-            await lock_policy_version(tenant_session)
-            emp = (
+            emp_id = (
                 await tenant_session.execute(
-                    select(Employee).where(
+                    select(Employee.id).where(
                         Employee.account_id == account_id,
                         Employee.employee_type == EmployeeType.MEMBER,
                     )
                 )
             ).scalar_one_or_none()
-            if emp is None:
+            if emp_id is None:
                 raise AppError(ErrorCode.PERMISSION_DENIED, "当前会话未绑定有效租户员工")
+
+            await tenant_session.rollback()
+            await platform_session.rollback()
+
+            pre_ctx = TenantContext(
+                tenant_id=tenant_id,
+                tenant_code=tenant_code,
+                tenant_name=tenant_name,
+                account_id=auth_session.account_id,
+                employee_id=emp_id,
+                session_id=auth_session.session_id,
+                session_version=auth_session.session_version,
+                plan_permissions=plan_perms,
+                request_id=None,
+                grants=TenantGrants.empty(employee_id=emp_id, plan_permissions=plan_perms),
+            )
+            guard_res = await enter_tenant_write_guard(
+                pre_ctx,
+                platform_session,
+                tenant_session,
+                required_permission=None,
+                clock=clock,
+            )
+            now = read_clock(clock)
+            actor_emp_id = guard_res.ctx.employee_id
+            assert actor_emp_id is not None
 
             delegation = (
                 await tenant_session.execute(select(Delegation).where(Delegation.id == delegation_id).with_for_update())
             ).scalar_one_or_none()
-            if delegation is None or emp.id not in {delegation.delegator_employee_id, delegation.delegatee_employee_id}:
+            if delegation is None or actor_emp_id not in {
+                delegation.delegator_employee_id,
+                delegation.delegatee_employee_id,
+            }:
                 raise AppError(ErrorCode.NOT_FOUND, _DELEGATION_NOT_FOUND_MESSAGE)
 
             if delegation.version != payload.version:
@@ -2023,7 +2061,7 @@ async def revoke_my_delegation(
             revoke_reason = payload.reason.strip() if payload.reason and payload.reason.strip() else None
             delegation.status = DelegationStatus.REVOKED.value
             delegation.revoked_at = now
-            delegation.revoked_by_employee_id = emp.id
+            delegation.revoked_by_employee_id = actor_emp_id
             delegation.revoked_reason = revoke_reason
             delegation.version += 1
             await tenant_session.flush()
@@ -2034,7 +2072,7 @@ async def revoke_my_delegation(
                 action=TenantAuditAction.DELEGATION_REVOKED,
                 actor_type=TenantAuditActorType.ACCOUNT,
                 actor_account_id=account_id,
-                actor_employee_id=emp.id,
+                actor_employee_id=actor_emp_id,
                 outcome=TenantAuditOutcome.ALLOWED,
                 target_type="delegation",
                 target_id=delegation.id,

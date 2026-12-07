@@ -1,4 +1,4 @@
-import { Alert, Button, CloseButton, Modal, Spinner } from '@heroui/react'
+import { Alert, Button, CloseButton, Modal, Spinner, TextArea } from '@heroui/react'
 import { Check, Sparkles, Wand2 } from 'lucide-react'
 import { type KeyboardEvent, useRef, useState } from 'react'
 import { useStore } from 'zustand'
@@ -217,7 +217,8 @@ export function AiFill({
               </p>
 
               <div className="flex flex-col gap-2">
-                <textarea
+                <TextArea
+                  fullWidth
                   rows={3}
                   aria-label="自然语言填表描述"
                   data-testid="ai-fill-input"
@@ -234,7 +235,7 @@ export function AiFill({
                   }}
                   onKeyDown={handleKeyDown}
                   placeholder="例如：发一条重要公告给全员，标题为「季度系统维护通知」，摘要说明本周六凌晨升级并置顶"
-                  className="w-full resize-none rounded-lg border border-border bg-surface p-2.5 text-xs leading-relaxed text-foreground focus-visible:outline-2 focus-visible:outline-accent"
+                  className="resize-none text-xs leading-relaxed"
                 />
                 <div className="flex justify-end">
                   <Button

@@ -34,6 +34,7 @@ from app.auth.grant_guard import (
     PendingAuthChange,
     ProposedGrant,
     collect_role_holder_employee_ids,
+    ensure_role_update_within_operator,
     ensure_separation_of_duties,
     ensure_within_operator,
 )
@@ -44,7 +45,6 @@ from app.auth.permission_engine import (
     RoleAssignment,
     RoleDefinition,
     RoleDenyRuleInput,
-    field_level_rank,
     role_coverage_for_department,
 )
 from app.auth.permissions import (
@@ -1044,7 +1044,42 @@ async def update_role(
             field_denies=payload.field_denies,
         )
 
-        # 越权拦截：对比新增的权限码（含新上级继承）与提升的字段级别，须在全域持有
+        old_deny_inputs = tuple(
+            RoleDenyRuleInput(rule_type=DenyRuleType.PERMISSION, permission_code=c) for c in old_deny_perms
+        ) + tuple(
+            RoleDenyRuleInput(rule_type=DenyRuleType.FIELD, field_key=fk, denied_level=FieldPolicyLevel(dl))
+            for fk, dl in old_field_denies.items()
+        )
+        old_role_def = RoleDefinition(
+            role_id=role.id,
+            code=role.code,
+            name=role.name,
+            permission_codes=frozenset(old_perms),
+            parent_role_id=role.parent_role_id,
+            data_scope_type=DataScopeType(role.data_scope_type),
+            scope_department_ids=frozenset(old_depts),
+            field_policies={fk: FieldPolicyLevel(lv) for fk, lv in old_policies.items()},
+            deny_rules=old_deny_inputs,
+        )
+
+        new_deny_inputs = tuple(
+            RoleDenyRuleInput(rule_type=DenyRuleType.PERMISSION, permission_code=c) for c in norm_deny_perms
+        ) + tuple(
+            RoleDenyRuleInput(rule_type=DenyRuleType.FIELD, field_key=fk, denied_level=dl)
+            for fk, dl in norm_field_denies
+        )
+        updated_role_def = RoleDefinition(
+            role_id=role.id,
+            code=role.code,
+            name=payload.name,
+            permission_codes=frozenset(norm_perms),
+            parent_role_id=payload.parent_role_id,
+            data_scope_type=DataScopeType(payload.data_scope.type.value),
+            scope_department_ids=frozenset(norm_depts),
+            field_policies=dict(norm_policies),
+            deny_rules=new_deny_inputs,
+        )
+
         old_full_perms = set(old_perms)
         if role.parent_role_id is not None:
             old_p_defs = await load_reachable_role_definitions(tenant_session, assigned_role_ids={role.parent_role_id})
@@ -1059,54 +1094,33 @@ async def update_role(
             new_p_map = {r.role_id: r for r in new_p_defs if isinstance(r.role_id, UUID)}
             new_full_perms.update(_resolve_role_full_perms(payload.parent_role_id, new_p_map))
 
-        added_perms = new_full_perms - old_full_perms
-        raised_fields: dict[str, FieldPolicyLevel] = {}
-        for fkey, new_lvl in norm_policies:
-            prev_raw = old_policies.get(fkey)
-            prev_lvl = FieldPolicyLevel(prev_raw) if prev_raw is not None else FieldPolicyLevel.HIDE
-            if field_level_rank(new_lvl) > field_level_rank(prev_lvl):
-                raised_fields[fkey] = new_lvl
-
-        if added_perms or raised_fields:
-            depts = await load_department_closure(tenant_session)
-            try:
-                await ensure_within_operator(
-                    fresh_ctx,
-                    tenant_session,
-                    ProposedGrant(
-                        permission_codes=frozenset(added_perms),
-                        field_levels=raised_fields,
-                        covered_department_ids=frozenset(d for d in depts.department_ids if isinstance(d, UUID)),
-                    ),
-                    platform_session=platform_session,
-                    target_type="role",
-                    target_id=role.id,
-                    now=now,
-                )
-            except AppError:
+        holder_ids = await collect_role_holder_employee_ids(tenant_session, role_id=role.id)
+        try:
+            await ensure_role_update_within_operator(
+                fresh_ctx,
+                tenant_session,
+                platform_session=platform_session,
+                role_id=role.id,
+                old_role_def=old_role_def,
+                updated_role_def=updated_role_def,
+                old_full_perms=frozenset(old_full_perms),
+                new_full_perms=frozenset(new_full_perms),
+                old_policies=old_policies,
+                norm_policies=norm_policies,
+                old_deny_perms=old_deny_perms,
+                norm_deny_perms=norm_deny_perms,
+                old_field_denies=old_field_denies,
+                norm_field_denies=norm_field_denies,
+                holder_ids=holder_ids,
+                now=now,
+            )
+        except AppError as exc:
+            if exc.code is ErrorCode.GRANT_EXCEEDS_OPERATOR:
                 committed_denial = True
-                raise
+            raise
 
         # 职责分离校验：对直接/通过组持有该角色（含下级继承角色）的全部员工预演变更
-        holder_ids = await collect_role_holder_employee_ids(tenant_session, role_id=role.id)
         if holder_ids:
-            new_deny_inputs = tuple(
-                RoleDenyRuleInput(rule_type=DenyRuleType.PERMISSION, permission_code=c) for c in norm_deny_perms
-            ) + tuple(
-                RoleDenyRuleInput(rule_type=DenyRuleType.FIELD, field_key=fk, denied_level=dl)
-                for fk, dl in norm_field_denies
-            )
-            updated_role_def = RoleDefinition(
-                role_id=role.id,
-                code=role.code,
-                name=payload.name,
-                permission_codes=frozenset(norm_perms),
-                parent_role_id=payload.parent_role_id,
-                data_scope_type=DataScopeType(payload.data_scope.type.value),
-                scope_department_ids=frozenset(norm_depts),
-                field_policies=dict(norm_policies),
-                deny_rules=new_deny_inputs,
-            )
             try:
                 await ensure_separation_of_duties(
                     tenant_session,
@@ -1849,11 +1863,24 @@ async def resolve_direct_role_holder_employee_ids(
     return set(rows)
 
 
+# 不注册为 AI 工具：供公告等跨模块校验角色编号集合是否存在。
+async def filter_existing_role_ids(
+    tenant_session: AsyncSession,
+    role_ids: Sequence[UUID],
+) -> set[UUID]:
+    unique_ids = tuple(dict.fromkeys(role_ids))
+    if not unique_ids:
+        return set()
+    rows = (await tenant_session.execute(select(Role.id).where(Role.id.in_(unique_ids)))).scalars().all()
+    return set(rows)
+
+
 __all__ = [
     "create_role",
     "create_role_assignment",
     "delete_role",
     "delete_role_assignment",
+    "filter_existing_role_ids",
     "get_role",
     "grant_tenant_admin_execute",
     "list_field_catalog",

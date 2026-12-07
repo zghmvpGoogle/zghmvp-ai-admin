@@ -12,7 +12,9 @@ from pydantic import JsonValue
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
+from app.auth.guard import UtcClock, read_clock, utc_now
 from app.auth.permissions import (
     PermissionScope,
     find_permission_descriptor,
@@ -256,6 +258,7 @@ async def create_plan(
     *,
     payload: CreatePlanRequest,
     actor_account_id: UUID,
+    clock: UtcClock = utc_now,
 ) -> PlanDetailResponse:
     """新建功能套餐：校验租户类权限码与编码唯一性，写 plan.created 审计并返回版本号为 1 的套餐详情。"""
     normalized_permissions = _validate_and_normalize_tenant_permission_codes(payload.permission_codes)
@@ -264,7 +267,7 @@ async def create_plan(
     if existing_id is not None:
         raise _duplicate_plan_code_error(payload.code)
 
-    now = datetime.now(UTC)
+    now = read_clock(clock)
     plan = Plan(
         code=payload.code,
         name=payload.name,
@@ -310,8 +313,9 @@ async def create_plan(
             "ai_requests_per_user_per_minute": plan.ai_requests_per_user_per_minute,
         },
     )
+    result = _to_plan_detail(plan, tenant_count=0)
     await session.commit()
-    return _to_plan_detail(plan, tenant_count=0)
+    return result
 
 
 # 不注册为 AI 工具：编辑功能套餐属于平台高敏基础设施写操作，按签定表禁止开放给 AI。
@@ -321,6 +325,7 @@ async def update_plan(
     plan_id: UUID,
     payload: UpdatePlanRequest,
     actor_account_id: UUID,
+    clock: UtcClock = utc_now,
 ) -> PlanDetailResponse:
     """编辑功能套餐（乐观锁）：锁行核对版本号，不匹配报 OBJECT_VERSION_CONFLICT；成功版本号加 1 并写审计。"""
     normalized_permissions = _validate_and_normalize_tenant_permission_codes(payload.permission_codes)
@@ -352,7 +357,8 @@ async def update_plan(
     plan.ai_monthly_token_quota = payload.quotas.ai_monthly_token_quota
     plan.ai_requests_per_user_per_minute = payload.quotas.ai_requests_per_user_per_minute
     plan.version = previous_version + 1
-    plan.updated_at = datetime.now(UTC)
+    plan.updated_at = read_clock(clock)
+    flag_modified(plan, "updated_at")
     await session.flush()
 
     tenant_count = int(
@@ -379,8 +385,9 @@ async def update_plan(
             "ai_requests_per_user_per_minute": plan.ai_requests_per_user_per_minute,
         },
     )
+    result = _to_plan_detail(plan, tenant_count=tenant_count)
     await session.commit()
-    return _to_plan_detail(plan, tenant_count=tenant_count)
+    return result
 
 
 # 不注册为 AI 工具：停用/启用功能套餐属于平台高敏基础设施写操作，按签定表禁止开放给 AI。
@@ -390,6 +397,7 @@ async def update_plan_status(
     plan_id: UUID,
     status: PlanStatus,
     actor_account_id: UUID,
+    clock: UtcClock = utc_now,
 ) -> PlanListItem:
     """停用或启用功能套餐（不影响已绑定租户）；若已是目标状态则不做任何变更、不写审计并直接返回当前行。"""
     plan = (
@@ -411,7 +419,8 @@ async def update_plan_status(
 
     previous_status = plan.status
     plan.status = status
-    plan.updated_at = datetime.now(UTC)
+    plan.updated_at = read_clock(clock)
+    flag_modified(plan, "updated_at")
     await session.flush()
 
     await record_platform_audit(
@@ -428,8 +437,9 @@ async def update_plan_status(
             "to_status": status.value,
         },
     )
+    result = _to_plan_list_item(plan, tenant_count=tenant_count)
     await session.commit()
-    return _to_plan_list_item(plan, tenant_count=tenant_count)
+    return result
 
 
 # 不注册为 AI 工具：供下游租户管理模块在开通与改套餐事务内校验目标套餐存在且启用，非 AI 能力。

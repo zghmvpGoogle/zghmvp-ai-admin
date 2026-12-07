@@ -68,6 +68,7 @@ from app.modules.files import service as files_service
 from app.modules.files.schemas import FileCategory
 from app.tasks.dispatch import (
     SAFE_TECHNICAL_FAILURE_MESSAGE,
+    PreparedTenantRetry,
     TaskCenterMeta,
     enqueue_tenant_task,
     mark_failed,
@@ -731,9 +732,64 @@ async def retry_export_job(
     *,
     source_key: str,
     export_id: UUID,
+    clock: UtcClock = utc_now,
 ) -> ExportJobResponse:
-    """手动重试失败且可重试的异步导出任务：本人 + 本租户归属校验 -> TASK_NOT_RETRYABLE 核对 -> 写发件箱 run_no+1。"""
+    """手动重试失败且可重试的异步导出任务：严格按 P -> T 锁序复核权限与平台任务行锁，再更新租户任务与发件箱。"""
+    if tenant_session.in_transaction():
+        raise RuntimeError("重试导出任务必须在租户库事务起点调用：禁止先持租户库锁再取平台库锁")
+    source = get_export_data_source(source_key)
     try:
+        # 预读业务操作标识并立即回滚释放租户库事务，确保后续严格按 P -> T 顺序加锁
+        pre_row = (
+            await tenant_session.execute(
+                select(
+                    ExportJob.initiator_account_id,
+                    ExportJob.status,
+                    ExportJob.business_op_id,
+                ).where(
+                    ExportJob.id == export_id,
+                    ExportJob.source_key == source_key,
+                )
+            )
+        ).one_or_none()
+        await tenant_session.rollback()
+
+        candidate_op_id: UUID | None = None
+        if (
+            pre_row is not None
+            and pre_row[0] == ctx.account_id
+            and pre_row[1] == ExportJobStatus.FAILED.value
+            and pre_row[2] is not None
+        ):
+            candidate_op_id = pre_row[2]
+
+        prepared_holder: list[PreparedTenantRetry] = []
+        platform_retry_error: list[AppError] = []
+
+        async def _lock_platform_dispatch(p_sess: AsyncSession) -> None:
+            if candidate_op_id is None:
+                return
+            try:
+                prepared_holder.append(
+                    await prepare_tenant_task_retry(
+                        p_sess,
+                        tenant_id=ctx.tenant_id,
+                        business_op_id=candidate_op_id,
+                    )
+                )
+            except AppError as exc:
+                platform_retry_error.append(exc)
+
+        guard_res = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=source.export_permission,
+            clock=clock,
+            before_tenant_db_lock=_lock_platform_dispatch,
+        )
+        fresh_ctx = guard_res.ctx
+
         job = (
             await tenant_session.execute(
                 select(ExportJob)
@@ -745,7 +801,7 @@ async def retry_export_job(
                 .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
-        if job is None or job.initiator_account_id != ctx.account_id:
+        if job is None or job.initiator_account_id != fresh_ctx.account_id:
             raise AppError(ErrorCode.NOT_FOUND, _EXPORT_NOT_FOUND_MESSAGE)
 
         if job.status != ExportJobStatus.FAILED.value:
@@ -761,12 +817,15 @@ async def retry_export_job(
                 detail={"status": job.status, "reason": "non_retryable"},
             )
 
-        prepared = await prepare_tenant_task_retry(
-            platform_session,
-            tenant_id=ctx.tenant_id,
-            business_op_id=job.business_op_id,
-        )
-        await platform_session.rollback()
+        if platform_retry_error:
+            raise platform_retry_error[0]
+        if not prepared_holder or prepared_holder[0].business_op_id != job.business_op_id:
+            raise AppError(
+                ErrorCode.TASK_NOT_RETRYABLE,
+                "导出任务状态刚刚发生变化，请刷新后重试",
+                detail={"status": job.status, "reason": "state_changed"},
+            )
+        prepared = prepared_holder[0]
 
         job.status = ExportJobStatus.QUEUED.value
         job.error_message = None
@@ -778,7 +837,7 @@ async def retry_export_job(
             task=EXPORT_GENERATE_TASK_NAME,
             payload=ExportGeneratePayload(
                 payload_version=1,
-                tenant_id=ctx.tenant_id,
+                tenant_id=fresh_ctx.tenant_id,
                 export_id=job.id,
             ),
             business_op_id=job.business_op_id,
@@ -789,8 +848,8 @@ async def retry_export_job(
             tenant_session,
             action=TenantAuditAction.EXPORT_RETRIED,
             actor_type=TenantAuditActorType.ACCOUNT,
-            actor_account_id=ctx.account_id,
-            actor_employee_id=ctx.employee_id,
+            actor_account_id=fresh_ctx.account_id,
+            actor_employee_id=fresh_ctx.employee_id,
             outcome=TenantAuditOutcome.ALLOWED,
             target_type="export_job",
             target_id=job.id,
@@ -803,6 +862,7 @@ async def retry_export_job(
         )
         resp = _to_export_job_response(job)
         await tenant_session.commit()
+        await platform_session.rollback()
         return resp
     except BaseException:
         await _rollback_sessions(tenant_session, platform_session)
@@ -1000,7 +1060,7 @@ async def download_export_file[Q](
             raise AppError(ErrorCode.INTERNAL_ERROR, "导出文件读取失败，请重新发起导出")
 
         display_file_name = job.file_name or f"{source.default_file_stem}.xlsx"
-        response = files_service.deliver(
+        response = await files_service.deliver(
             stored_file,
             tenant_id=ctx.tenant_id,
             storage_root=storage_root,

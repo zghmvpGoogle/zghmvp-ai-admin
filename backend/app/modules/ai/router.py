@@ -28,7 +28,7 @@ from app.core.deps import (
     TenantWriteSession,
     get_settings,
 )
-from app.core.errors import ErrorCode, ErrorResponse
+from app.core.errors import AppError, ErrorCode, ErrorResponse
 from app.core.openapi import contract_examples
 from app.core.secret_box import SecretBox
 from app.modules.ai import service
@@ -583,11 +583,13 @@ async def update_tenant_ai_key(
     provider_code: Annotated[str, Path(description="核准正式供应商代码：deepseek 或 dashscope_cn")],
     payload: UpdateTenantAiKeyRequest,
     tenant_ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
     tenant_session: TenantWriteSession,
     clock: ClockDep,
 ) -> TenantAiKeyItem:
     settings = get_settings(request)
     result = await service.update_tenant_ai_key(
+        platform_session,
         tenant_session,
         ctx=tenant_ctx,
         raw_provider_code=provider_code,
@@ -597,6 +599,7 @@ async def update_tenant_ai_key(
         now=clock(),
     )
     await tenant_session.commit()
+    await platform_session.rollback()
     return result
 
 
@@ -623,6 +626,7 @@ async def delete_tenant_ai_key(
     tenant_ctx: TenantContextDep,
     platform_session: PlatformSessionDep,
     tenant_session: TenantWriteSession,
+    clock: ClockDep,
 ) -> Response:
     settings = get_settings(request)
     await service.delete_tenant_ai_key(
@@ -631,8 +635,10 @@ async def delete_tenant_ai_key(
         ctx=tenant_ctx,
         raw_provider_code=provider_code,
         app_env=settings.app_env,
+        clock=clock,
     )
     await tenant_session.commit()
+    await platform_session.rollback()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -666,6 +672,7 @@ async def update_tenant_ai_scene_route(
         now=clock(),
     )
     await tenant_session.commit()
+    await platform_session.rollback()
     return result
 
 
@@ -679,10 +686,19 @@ async def update_tenant_ai_scene_route(
 async def reset_tenant_ai_scene_route(
     scene: AiScene,
     tenant_ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
     tenant_session: TenantWriteSession,
+    clock: ClockDep,
 ) -> Response:
-    await service.reset_tenant_ai_scene_route(tenant_session, ctx=tenant_ctx, scene=scene)
+    await service.reset_tenant_ai_scene_route(
+        platform_session,
+        tenant_session,
+        ctx=tenant_ctx,
+        scene=scene,
+        clock=clock,
+    )
     await tenant_session.commit()
+    await platform_session.rollback()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -762,11 +778,18 @@ async def get_tenant_ai_usage(
 )
 async def create_ai_conversation(
     tenant_ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
     tenant_session: TenantWriteSession,
     clock: ClockDep,
 ) -> CreateAiConversationResponse:
-    result = await service.create_ai_conversation(tenant_session, ctx=tenant_ctx, now=clock())
+    result = await service.create_ai_conversation(
+        platform_session,
+        tenant_session,
+        ctx=tenant_ctx,
+        now=clock(),
+    )
     await tenant_session.commit()
+    await platform_session.rollback()
     return result
 
 
@@ -795,10 +818,17 @@ async def create_ai_conversation(
 async def list_ai_conversations(
     tenant_ctx: TenantContextDep,
     tenant_session: TenantReadSession,
+    clock: ClockDep,
     page: Annotated[int, Query(ge=1, description="页码")] = 1,
     page_size: Annotated[int, Query(ge=1, le=100, description="每页条数")] = 20,
 ) -> AiConversationListResponse:
-    return await service.list_ai_conversations(tenant_session, ctx=tenant_ctx, page=page, page_size=page_size)
+    return await service.list_ai_conversations(
+        tenant_session,
+        ctx=tenant_ctx,
+        page=page,
+        page_size=page_size,
+        now=clock(),
+    )
 
 
 @router.get(
@@ -820,11 +850,22 @@ async def list_ai_conversations(
     ),
 )
 async def get_ai_conversation(
+    request: Request,
     conversation_id: UUID,
+    auth_session: CurrentSessionDep,
     tenant_ctx: TenantContextDep,
     tenant_session: TenantReadSession,
+    clock: ClockDep,
 ) -> AiConversationDetailResponse:
-    return await service.get_ai_conversation(tenant_session, ctx=tenant_ctx, conversation_id=conversation_id)
+    return await service.get_ai_conversation(
+        tenant_session,
+        ctx=tenant_ctx,
+        conversation_id=conversation_id,
+        session_id=auth_session.session_id,
+        session_version=auth_session.session_version,
+        platform_session_factory=_get_platform_session_factory(request),
+        now=clock(),
+    )
 
 
 @router.delete(
@@ -847,16 +888,19 @@ async def get_ai_conversation(
 async def delete_ai_conversation(
     conversation_id: UUID,
     tenant_ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
     tenant_session: TenantWriteSession,
     clock: ClockDep,
 ) -> Response:
     await service.delete_ai_conversation(
+        platform_session,
         tenant_session,
         ctx=tenant_ctx,
         conversation_id=conversation_id,
         now=clock(),
     )
     await tenant_session.commit()
+    await platform_session.rollback()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -924,6 +968,7 @@ async def stream_ai_chat(
         clock=clock,
         inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
         extra_tools=getattr(request.app.state, "ai_extra_tools", ()),
+        platform_listener=getattr(request.app.state, "platform_listener", None),
     )
 
 
@@ -947,19 +992,28 @@ async def save_ai_confirmation_decision(
     payload: SaveAiConfirmationDecisionRequest,
     auth_session: CurrentSessionDep,
     tenant_ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
     tenant_session: TenantWriteSession,
     clock: ClockDep,
 ) -> SaveAiConfirmationDecisionResponse:
-    result = await service.save_ai_confirmation_decision(
-        tenant_session,
-        ctx=tenant_ctx,
-        session_id=auth_session.session_id,
-        session_version=auth_session.session_version,
-        confirmation_id=confirmation_id,
-        payload=payload,
-        now=clock(),
-    )
+    try:
+        result = await service.save_ai_confirmation_decision(
+            platform_session,
+            tenant_session,
+            ctx=tenant_ctx,
+            session_id=auth_session.session_id,
+            session_version=auth_session.session_version,
+            confirmation_id=confirmation_id,
+            payload=payload,
+            now=clock(),
+        )
+    except AppError as exc:
+        if isinstance(exc.detail, dict) and exc.detail.get("reason") == "session_changed":
+            await tenant_session.commit()
+            await platform_session.rollback()
+        raise
     await tenant_session.commit()
+    await platform_session.rollback()
     return result
 
 

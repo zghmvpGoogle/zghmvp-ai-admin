@@ -1085,12 +1085,25 @@ async def resolve_group_role_holder_employee_ids(
     return set(rows)
 
 
+# 不注册为 AI 工具：供公告等跨模块校验用户组编号集合是否存在。
+async def filter_existing_group_ids(
+    tenant_session: AsyncSession,
+    group_ids: Sequence[UUID],
+) -> set[UUID]:
+    unique_ids = tuple(dict.fromkeys(group_ids))
+    if not unique_ids:
+        return set()
+    rows = (await tenant_session.execute(select(UserGroup.id).where(UserGroup.id.in_(unique_ids)))).scalars().all()
+    return set(rows)
+
+
 __all__ = [
     "add_user_group_members",
     "create_group_role_assignment",
     "create_user_group",
     "delete_group_role_assignment",
     "delete_user_group",
+    "filter_existing_group_ids",
     "get_user_group",
     "list_group_target_options",
     "list_user_groups",

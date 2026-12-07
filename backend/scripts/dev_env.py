@@ -2655,6 +2655,7 @@ async def seed_s4_sample_data(
                         created_type = await create_dictionary_type(
                             ctx_a,
                             t_sess,
+                            p_sess,
                             CreateDictionaryTypeRequest(code=code, name=name, description=description),
                         )
                         await _reset_sessions(p_sess, t_sess)
@@ -2665,6 +2666,7 @@ async def seed_s4_sample_data(
                             await create_dictionary_item(
                                 ctx_a,
                                 t_sess,
+                                p_sess,
                                 type_id=type_id,
                                 payload=CreateDictionaryItemRequest(
                                     value=val,

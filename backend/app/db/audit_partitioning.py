@@ -256,6 +256,10 @@ def install_audit_maintenance_functions(
                     END IF;
 
                     EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC', v_part_name);
+                    EXECUTE format(
+                        'REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.%I FROM {APP_RUNTIME_ROLE}',
+                        v_part_name
+                    );
                     EXECUTE format('GRANT SELECT, INSERT ON TABLE public.%I TO {APP_RUNTIME_ROLE}', v_part_name);
 
                     IF NOT EXISTS (
@@ -382,6 +386,282 @@ def install_audit_maintenance_functions(
     )
 
 
+_AUDIT_PROTECTED_FUNCTIONS: Final[tuple[tuple[str, str, bool], ...]] = (
+    ("audit_ensure_partitions", "public.audit_ensure_partitions(text, integer)", True),
+    ("audit_drop_partitions_before", "public.audit_drop_partitions_before(text, timestamptz)", True),
+    ("prevent_platform_audit_logs_mutation", "public.prevent_platform_audit_logs_mutation()", False),
+    ("prevent_tenant_audit_events_mutation", "public.prevent_tenant_audit_events_mutation()", False),
+)
+
+
+def restore_and_verify_audit_ownership_and_acls(conn: Connection) -> None:
+    """在 pg_restore --no-owner 及恢复后迁移收尾时，幂等修复并强校验审计表/分区/函数属主与最小权限 ACL。"""
+    with audit_owner_context(conn):
+        # 1. 恢复数据库级 CONNECT、public 模式最小权限与非审计业务对象的运行组权限基线
+        conn.execute(
+            text(
+                f"""
+                DO $$
+                DECLARE
+                    v_tbl record;
+                    v_seq record;
+                    v_fn record;
+                BEGIN
+                    EXECUTE format('GRANT CONNECT ON DATABASE %I TO {APP_RUNTIME_ROLE}', current_database());
+                    GRANT USAGE ON SCHEMA public TO {APP_RUNTIME_ROLE};
+                    REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+                    REVOKE CREATE ON SCHEMA public FROM {APP_RUNTIME_ROLE};
+
+                    IF to_regclass('public.alembic_version') IS NOT NULL THEN
+                        REVOKE ALL ON TABLE public.alembic_version FROM PUBLIC;
+                        REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.alembic_version FROM {APP_RUNTIME_ROLE};
+                        GRANT SELECT ON TABLE public.alembic_version TO {APP_RUNTIME_ROLE};
+                    END IF;
+
+                    FOR v_tbl IN
+                        WITH RECURSIVE audit_tree AS (
+                            SELECT c.oid
+                            FROM pg_catalog.pg_class c
+                            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                            WHERE n.nspname = 'public'
+                              AND c.relname IN (
+                                  '{PLATFORM_AUDIT_PARENT}',
+                                  '{TENANT_AUDIT_ROOT}',
+                                  '{TENANT_AUDIT_OPS_PARENT}',
+                                  '{TENANT_AUDIT_ACCESS_PARENT}'
+                              )
+                            UNION
+                            SELECT i.inhrelid
+                            FROM pg_catalog.pg_inherits i
+                            JOIN audit_tree at ON at.oid = i.inhparent
+                        )
+                        SELECT c.relname
+                        FROM pg_catalog.pg_class c
+                        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname = 'public'
+                          AND c.relkind IN ('r', 'p')
+                          AND c.relname <> 'alembic_version'
+                          AND c.oid NOT IN (SELECT oid FROM audit_tree)
+                          AND NOT starts_with(c.relname, '{PLATFORM_AUDIT_PARENT}_p')
+                          AND NOT starts_with(c.relname, '{TENANT_AUDIT_OPS_PARENT}_p')
+                          AND NOT starts_with(c.relname, '{TENANT_AUDIT_ACCESS_PARENT}_p')
+                    LOOP
+                        EXECUTE format(
+                            'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.%I TO {APP_RUNTIME_ROLE}',
+                            v_tbl.relname
+                        );
+                    END LOOP;
+
+                    FOR v_seq IN
+                        SELECT c.relname
+                        FROM pg_catalog.pg_class c
+                        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname = 'public'
+                          AND c.relkind = 'S'
+                    LOOP
+                        EXECUTE format(
+                            'GRANT USAGE, SELECT ON SEQUENCE public.%I TO {APP_RUNTIME_ROLE}',
+                            v_seq.relname
+                        );
+                    END LOOP;
+
+                    FOR v_fn IN
+                        SELECT p.oid::regprocedure AS sig, p.proname
+                        FROM pg_catalog.pg_proc p
+                        JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                        WHERE n.nspname = 'public'
+                          AND p.prokind = 'f'
+                          AND p.proname NOT IN (
+                              'prevent_platform_audit_logs_mutation',
+                              'prevent_tenant_audit_events_mutation'
+                          )
+                    LOOP
+                        EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO {APP_RUNTIME_ROLE}', v_fn.sig);
+                    END LOOP;
+                END
+                $$;
+                """
+            )
+        )
+
+        # 2. 将审计根表、留存类子父表与全部历史子分区属主统一归还 zghmvp_audit_owner，并收紧只追加 ACL
+        conn.execute(
+            text(
+                f"""
+                DO $$
+                DECLARE
+                    v_audit record;
+                BEGIN
+                    FOR v_audit IN
+                        WITH RECURSIVE audit_tree AS (
+                            SELECT c.oid
+                            FROM pg_catalog.pg_class c
+                            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                            WHERE n.nspname = 'public'
+                              AND c.relname IN (
+                                  '{PLATFORM_AUDIT_PARENT}',
+                                  '{TENANT_AUDIT_ROOT}',
+                                  '{TENANT_AUDIT_OPS_PARENT}',
+                                  '{TENANT_AUDIT_ACCESS_PARENT}'
+                              )
+                            UNION
+                            SELECT i.inhrelid
+                            FROM pg_catalog.pg_inherits i
+                            JOIN audit_tree at ON at.oid = i.inhparent
+                        )
+                        SELECT c.relname
+                        FROM pg_catalog.pg_class c
+                        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname = 'public'
+                          AND c.relkind IN ('r', 'p')
+                          AND (
+                              c.oid IN (SELECT oid FROM audit_tree)
+                              OR starts_with(c.relname, '{PLATFORM_AUDIT_PARENT}_p')
+                              OR starts_with(c.relname, '{TENANT_AUDIT_OPS_PARENT}_p')
+                              OR starts_with(c.relname, '{TENANT_AUDIT_ACCESS_PARENT}_p')
+                          )
+                        ORDER BY c.relname ASC
+                    LOOP
+                        EXECUTE format('ALTER TABLE public.%I OWNER TO {AUDIT_OWNER_ROLE}', v_audit.relname);
+                    END LOOP;
+
+                    SET LOCAL ROLE {AUDIT_OWNER_ROLE};
+                    FOR v_audit IN
+                        WITH RECURSIVE audit_tree AS (
+                            SELECT c.oid
+                            FROM pg_catalog.pg_class c
+                            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                            WHERE n.nspname = 'public'
+                              AND c.relname IN (
+                                  '{PLATFORM_AUDIT_PARENT}',
+                                  '{TENANT_AUDIT_ROOT}',
+                                  '{TENANT_AUDIT_OPS_PARENT}',
+                                  '{TENANT_AUDIT_ACCESS_PARENT}'
+                              )
+                            UNION
+                            SELECT i.inhrelid
+                            FROM pg_catalog.pg_inherits i
+                            JOIN audit_tree at ON at.oid = i.inhparent
+                        )
+                        SELECT c.relname
+                        FROM pg_catalog.pg_class c
+                        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname = 'public'
+                          AND c.relkind IN ('r', 'p')
+                          AND (
+                              c.oid IN (SELECT oid FROM audit_tree)
+                              OR starts_with(c.relname, '{PLATFORM_AUDIT_PARENT}_p')
+                              OR starts_with(c.relname, '{TENANT_AUDIT_OPS_PARENT}_p')
+                              OR starts_with(c.relname, '{TENANT_AUDIT_ACCESS_PARENT}_p')
+                          )
+                        ORDER BY c.relname ASC
+                    LOOP
+                        EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC', v_audit.relname);
+                        EXECUTE format(
+                            'REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.%I FROM {APP_RUNTIME_ROLE}',
+                            v_audit.relname
+                        );
+                        EXECUTE format(
+                            'GRANT SELECT, INSERT ON TABLE public.%I TO {APP_RUNTIME_ROLE}',
+                            v_audit.relname
+                        );
+                    END LOOP;
+                    RESET ROLE;
+                END
+                $$;
+                """
+            )
+        )
+
+        # 3. 将审计分区维护 SECURITY DEFINER 函数与防篡改触发器函数属主归还 zghmvp_audit_owner
+        for _fn_name, fn_sig, grant_runtime_exec in _AUDIT_PROTECTED_FUNCTIONS:
+            exists = conn.execute(
+                text("SELECT to_regprocedure(:sig) IS NOT NULL"),
+                {"sig": fn_sig},
+            ).scalar_one()
+            if not exists:
+                continue
+            conn.execute(text(f"REVOKE ALL ON FUNCTION {fn_sig} FROM PUBLIC"))
+            if grant_runtime_exec:
+                conn.execute(text(f"GRANT EXECUTE ON FUNCTION {fn_sig} TO {APP_RUNTIME_ROLE}"))
+            else:
+                conn.execute(text(f"REVOKE EXECUTE ON FUNCTION {fn_sig} FROM {APP_RUNTIME_ROLE}"))
+            conn.execute(text(f"ALTER FUNCTION {fn_sig} OWNER TO {AUDIT_OWNER_ROLE}"))
+
+    # 4. 退出临时授权上下文后强校验全部审计表/分区与审计函数的属主及只追加 ACL，任一违例立即阻断切流
+    audit_table_rows = conn.execute(
+        text(
+            f"""
+            WITH RECURSIVE audit_tree AS (
+                SELECT c.oid
+                FROM pg_catalog.pg_class c
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'public'
+                  AND c.relname IN (
+                      '{PLATFORM_AUDIT_PARENT}',
+                      '{TENANT_AUDIT_ROOT}',
+                      '{TENANT_AUDIT_OPS_PARENT}',
+                      '{TENANT_AUDIT_ACCESS_PARENT}'
+                  )
+                UNION
+                SELECT i.inhrelid
+                FROM pg_catalog.pg_inherits i
+                JOIN audit_tree at ON at.oid = i.inhparent
+            )
+            SELECT
+                c.relname AS relname,
+                pg_catalog.pg_get_userbyid(c.relowner) AS owner_name,
+                has_table_privilege('{APP_RUNTIME_ROLE}', c.oid, 'SELECT') AS rt_select,
+                has_table_privilege('{APP_RUNTIME_ROLE}', c.oid, 'INSERT') AS rt_insert,
+                has_table_privilege('{APP_RUNTIME_ROLE}', c.oid, 'UPDATE') AS rt_update,
+                has_table_privilege('{APP_RUNTIME_ROLE}', c.oid, 'DELETE') AS rt_delete,
+                has_table_privilege('{APP_RUNTIME_ROLE}', c.oid, 'TRUNCATE') AS rt_truncate,
+                EXISTS (
+                    SELECT 1
+                    FROM aclexplode(COALESCE(c.relacl, acldefault('r', c.relowner))) a
+                    WHERE a.grantee = 0
+                      AND a.privilege_type IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
+                ) AS public_mutable
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public'
+              AND c.relkind IN ('r', 'p')
+              AND (
+                  c.oid IN (SELECT oid FROM audit_tree)
+                  OR starts_with(c.relname, '{PLATFORM_AUDIT_PARENT}_p')
+                  OR starts_with(c.relname, '{TENANT_AUDIT_OPS_PARENT}_p')
+                  OR starts_with(c.relname, '{TENANT_AUDIT_ACCESS_PARENT}_p')
+              )
+            ORDER BY c.relname ASC
+            """
+        )
+    ).all()
+
+    for row in audit_table_rows:
+        if row.owner_name != AUDIT_OWNER_ROLE:
+            raise RuntimeError(
+                f"恢复后审计表 {row.relname} 属主校验失败：实际为 {row.owner_name}，期望为 {AUDIT_OWNER_ROLE}"
+            )
+        if not row.rt_select or not row.rt_insert:
+            raise RuntimeError(f"恢复后审计表 {row.relname} 缺少 {APP_RUNTIME_ROLE} 的 SELECT/INSERT 权限")
+        if row.rt_update or row.rt_delete or row.rt_truncate or row.public_mutable:
+            raise RuntimeError(f"恢复后审计表 {row.relname} 仍残留可篡改权限（UPDATE/DELETE/TRUNCATE）")
+
+    for _fn_name, fn_sig, _grant_exec in _AUDIT_PROTECTED_FUNCTIONS:
+        fn_owner = conn.execute(
+            text(
+                """
+                SELECT pg_catalog.pg_get_userbyid(p.proowner)
+                FROM pg_catalog.pg_proc p
+                WHERE p.oid = to_regprocedure(:sig)
+                """
+            ),
+            {"sig": fn_sig},
+        ).scalar_one_or_none()
+        if fn_owner is not None and fn_owner != AUDIT_OWNER_ROLE:
+            raise RuntimeError(f"恢复后审计函数 {fn_sig} 属主校验失败：实际为 {fn_owner}，期望为 {AUDIT_OWNER_ROLE}")
+
+
 __all__ = [
     "APP_RUNTIME_ROLE",
     "AUDIT_OWNER_ROLE",
@@ -398,5 +678,6 @@ __all__ = [
     "install_audit_maintenance_functions",
     "is_audit_partition_table_name",
     "iter_months",
+    "restore_and_verify_audit_ownership_and_acls",
     "shanghai_month_start",
 ]

@@ -41,7 +41,9 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
   }
 
   const isPlatformActive = session.session_type === SessionType.platform
-  const currentTenantId = session.session_type === SessionType.tenant ? (session.tenant?.tenant_id ?? null) : null
+  const isSupportActive = Boolean(session.support)
+  const currentTenantId =
+    session.session_type === SessionType.tenant && !isSupportActive ? (session.tenant?.tenant_id ?? null) : null
   const currentLabel = isPlatformActive ? '平台管理' : (session.tenant?.name ?? '选择工作区')
 
   const handleSelectPlatform = async () => {

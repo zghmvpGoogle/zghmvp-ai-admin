@@ -10,11 +10,11 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi.responses import Response
-from sqlalchemy import ColumnElement, case, delete, func, or_, select, update
+from sqlalchemy import ColumnElement, Uuid, case, delete, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.auth.authorization import TenantContext, has_permission_anywhere
+from app.auth.authorization import TenantContext, has_permission_anywhere, scope_filter
 from app.auth.guard import (
     AuthenticatedSession,
     UtcClock,
@@ -29,8 +29,12 @@ from app.auth.permissions import (
     ANNOUNCEMENT_ITEM_PUBLISH_FORCED,
     ANNOUNCEMENT_ITEM_PUBLISH_URGENT,
     ANNOUNCEMENT_ITEM_REVOKE,
+    GROUP_GROUP_READ,
+    ORG_DEPARTMENT_READ,
     PLATFORM_ANNOUNCEMENT_PUBLISH_FORCED,
     PLATFORM_ANNOUNCEMENT_PUBLISH_URGENT,
+    ROLE_ROLE_READ,
+    USER_EMPLOYEE_READ,
     authorize_platform_permission,
     resolve_platform_subject,
 )
@@ -339,29 +343,66 @@ async def _resolve_platform_target_tenants_and_accounts(
 
 
 async def list_announcement_target_options(
+    ctx: TenantContext,
     tenant_session: AsyncSession,
+    platform_session: AsyncSession,
     *,
     target_type: AnnouncementTargetOptionType,
     keyword: str | None = None,
     limit: int = 50,
 ) -> AnnouncementTargetOptionsResponse:
-    """检索租户公告目标可选项（仅返回编号、名称与非敏感副标识，不含手机号等 PII）。"""
+    """按当前主体授权范围检索租户公告目标可选项（仅返回编号、名称与非敏感副标识，不含手机号等 PII）。"""
     eff_limit = min(max(1, limit), 100)
     if target_type is AnnouncementTargetOptionType.DEPARTMENT:
-        rows = await org_service.list_department_target_options(tenant_session, keyword=keyword, limit=eff_limit)
+        rows = await org_service.list_department_target_options(
+            ctx,
+            tenant_session,
+            keyword=keyword,
+            limit=eff_limit,
+        )
         return AnnouncementTargetOptionsResponse(items=[TargetOptionItem(id=rid, name=name) for rid, name in rows])
     if target_type is AnnouncementTargetOptionType.ROLE:
+        if not has_permission_anywhere(ctx, ROLE_ROLE_READ):
+            return AnnouncementTargetOptionsResponse(items=[])
         rows = await roles_service.list_role_target_options(tenant_session, keyword=keyword, limit=eff_limit)
         return AnnouncementTargetOptionsResponse(
             items=[TargetOptionItem(id=rid, name=name, subtitle=code) for rid, name, code in rows]
         )
     if target_type is AnnouncementTargetOptionType.GROUP:
+        if not has_permission_anywhere(ctx, GROUP_GROUP_READ):
+            return AnnouncementTargetOptionsResponse(items=[])
         rows = await groups_service.list_group_target_options(tenant_session, keyword=keyword, limit=eff_limit)
         return AnnouncementTargetOptionsResponse(
             items=[TargetOptionItem(id=rid, name=name, subtitle=code) for rid, name, code in rows]
         )
+
+    active_account_ids = tuple(
+        (
+            await platform_session.execute(
+                select(TenantMembership.account_id)
+                .join(PlatformAccount, PlatformAccount.id == TenantMembership.account_id)
+                .where(
+                    TenantMembership.tenant_id == ctx.tenant_id,
+                    TenantMembership.status == TenantMembershipStatus.ACTIVE,
+                    PlatformAccount.status == PlatformAccountStatus.ACTIVE,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not active_account_ids:
+        return AnnouncementTargetOptionsResponse(items=[])
+
     stmt = select(Employee.id, Employee.display_name, Employee.employee_no).where(
-        Employee.employee_type == EmployeeType.MEMBER.value
+        Employee.employee_type == EmployeeType.MEMBER.value,
+        Employee.account_id.in_(active_account_ids),
+        scope_filter(
+            ctx,
+            USER_EMPLOYEE_READ,
+            domain_column=Employee.primary_department_id,
+            owner_column=Employee.id,
+        ),
     )
     if keyword is not None and keyword.strip():
         pattern = f"%{escape_like(keyword.strip())}%"
@@ -377,6 +418,131 @@ async def list_announcement_target_options(
     return AnnouncementTargetOptionsResponse(
         items=[TargetOptionItem(id=r[0], name=r[1], subtitle=r[2]) for r in emp_rows]
     )
+
+
+async def validate_newly_bound_tenant_targets(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    new_targets: AnnouncementTargets,
+    previous_targets: AnnouncementTargets | None = None,
+) -> None:
+    """对称校验新增绑定的部门/角色/用户组/人员标识均在操作人可见且有效范围内（全租户投递 targets.all 原样保留）。"""
+    prev_dept_ids = (
+        {item.department_id for item in previous_targets.departments} if previous_targets is not None else set()
+    )
+    prev_role_ids = set(previous_targets.roles) if previous_targets is not None else set()
+    prev_group_ids = set(previous_targets.groups) if previous_targets is not None else set()
+    prev_emp_ids = set(previous_targets.employees) if previous_targets is not None else set()
+
+    added_dept_ids = {item.department_id for item in new_targets.departments if item.department_id not in prev_dept_ids}
+    if added_dept_ids:
+        visible_dept_ids = set(
+            (
+                await tenant_session.execute(
+                    select(Department.id).where(
+                        Department.id.in_(tuple(added_dept_ids)),
+                        scope_filter(
+                            ctx,
+                            ORG_DEPARTMENT_READ,
+                            domain_column=Department.id,
+                            owner_column=literal(None, type_=Uuid()),
+                        ),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for idx, item in enumerate(new_targets.departments):
+            if item.department_id in added_dept_ids and item.department_id not in visible_dept_ids:
+                raise_field_error(
+                    ("body", "targets", "departments", idx, "department_id"),
+                    "announcement_target_not_visible",
+                    "所选目标部门不存在或超出当前可见范围",
+                )
+
+    added_role_ids = {rid for rid in new_targets.roles if rid not in prev_role_ids}
+    if added_role_ids:
+        if not has_permission_anywhere(ctx, ROLE_ROLE_READ):
+            raise_field_error(
+                ("body", "targets", "roles"),
+                "announcement_target_not_visible",
+                "当前账号无权按角色指定发送目标",
+            )
+        existing_role_ids = await roles_service.filter_existing_role_ids(tenant_session, tuple(added_role_ids))
+        for idx, rid in enumerate(new_targets.roles):
+            if rid in added_role_ids and rid not in existing_role_ids:
+                raise_field_error(
+                    ("body", "targets", "roles", idx),
+                    "announcement_target_not_visible",
+                    "所选目标角色不存在或超出当前可见范围",
+                )
+
+    added_group_ids = {gid for gid in new_targets.groups if gid not in prev_group_ids}
+    if added_group_ids:
+        if not has_permission_anywhere(ctx, GROUP_GROUP_READ):
+            raise_field_error(
+                ("body", "targets", "groups"),
+                "announcement_target_not_visible",
+                "当前账号无权按用户组指定发送目标",
+            )
+        existing_group_ids = await groups_service.filter_existing_group_ids(tenant_session, tuple(added_group_ids))
+        for idx, gid in enumerate(new_targets.groups):
+            if gid in added_group_ids and gid not in existing_group_ids:
+                raise_field_error(
+                    ("body", "targets", "groups", idx),
+                    "announcement_target_not_visible",
+                    "所选目标用户组不存在或超出当前可见范围",
+                )
+
+    added_emp_ids = {eid for eid in new_targets.employees if eid not in prev_emp_ids}
+    if added_emp_ids:
+        emp_rows = list(
+            (
+                await tenant_session.execute(
+                    select(Employee.id, Employee.account_id).where(
+                        Employee.id.in_(tuple(added_emp_ids)),
+                        Employee.employee_type == EmployeeType.MEMBER.value,
+                        Employee.account_id.is_not(None),
+                        scope_filter(
+                            ctx,
+                            USER_EMPLOYEE_READ,
+                            domain_column=Employee.primary_department_id,
+                            owner_column=Employee.id,
+                        ),
+                    )
+                )
+            ).all()
+        )
+        acc_ids = tuple({row[1] for row in emp_rows if row[1] is not None})
+        active_accounts: set[UUID] = set()
+        if acc_ids:
+            active_accounts = set(
+                (
+                    await platform_session.execute(
+                        select(TenantMembership.account_id)
+                        .join(PlatformAccount, PlatformAccount.id == TenantMembership.account_id)
+                        .where(
+                            TenantMembership.tenant_id == ctx.tenant_id,
+                            TenantMembership.account_id.in_(acc_ids),
+                            TenantMembership.status == TenantMembershipStatus.ACTIVE,
+                            PlatformAccount.status == PlatformAccountStatus.ACTIVE,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        visible_active_emp_ids = {row[0] for row in emp_rows if row[1] in active_accounts}
+        for idx, eid in enumerate(new_targets.employees):
+            if eid in added_emp_ids and eid not in visible_active_emp_ids:
+                raise_field_error(
+                    ("body", "targets", "employees", idx),
+                    "announcement_target_not_visible",
+                    "所选目标人员不存在、已停用或超出当前可见范围",
+                )
 
 
 async def list_platform_announcement_target_options(
@@ -416,11 +582,18 @@ async def estimate_announcement_recipients(
         await tenant_session.get(Announcement, announcement_id),
         require_edit=False,
     )
-    targets = (
-        payload.targets
-        if payload is not None and payload.targets is not None
-        else AnnouncementTargets.model_validate(ann.targets or {})
-    )
+    existing_targets = AnnouncementTargets.model_validate(ann.targets or {})
+    if payload is not None and payload.targets is not None:
+        await validate_newly_bound_tenant_targets(
+            ctx,
+            tenant_session,
+            platform_session,
+            new_targets=payload.targets,
+            previous_targets=existing_targets,
+        )
+        targets = payload.targets
+    else:
+        targets = existing_targets
     pairs = await _resolve_tenant_recipient_pairs(
         tenant_session,
         platform_session,

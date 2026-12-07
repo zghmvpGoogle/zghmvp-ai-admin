@@ -4,6 +4,8 @@
 """
 
 import contextlib
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -60,6 +62,40 @@ from app.tenancy import TenantEnginePool, open_tenant_session
 
 _NOT_FOUND_MSG = "公告不存在或您不在收件范围内"
 _ASSET_NOT_FOUND_MSG = "公告附件不存在或无权访问"
+_DEFERRED_TENANT_ACCESS_CODES = frozenset({ErrorCode.TENANT_MAINTENANCE, ErrorCode.TENANT_UNAVAILABLE})
+
+
+@asynccontextmanager
+async def _resolve_tenant_employee_if_any(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    account_id: UUID,
+    now: datetime,
+    engine_pool: TenantEnginePool | None = None,
+    allow_unavailable: bool = False,
+) -> AsyncGenerator[tuple[AsyncSession, UUID] | None]:
+    """核对当前租户工作区并解析员工编号；当 allow_unavailable=True 且租户维护/不可用时优雅跳过返回 None。"""
+    try:
+        await verify_tenant_workspace_access(
+            platform_session,
+            tenant_id=tenant_id,
+            account_id=account_id,
+            now=now,
+        )
+        async with open_tenant_session(
+            tenant_id,
+            platform_session=platform_session,
+            engine_pool=engine_pool,
+            now=now,
+        ) as tenant_session:
+            employee_id = await _load_actor_employee_id(tenant_session, account_id)
+            yield (tenant_session, employee_id)
+    except AppError as exc:
+        if allow_unavailable and exc.code in _DEFERRED_TENANT_ACCESS_CODES:
+            yield None
+            return
+        raise
 
 
 def _require_tenant_working_session(auth_session: AuthenticatedSession) -> UUID:
@@ -134,12 +170,6 @@ async def list_my_announcements(
     """分页查询本人收到的租户与平台公告（含历史版本只读留痕，置顶优先、按生效时间倒序）。"""
     tenant_id = _require_tenant_working_session(auth_session)
     now = read_clock(clock)
-    await verify_tenant_workspace_access(
-        platform_session,
-        tenant_id=tenant_id,
-        account_id=auth_session.account_id,
-        now=now,
-    )
     eff_page = max(1, page)
     eff_size = clamp_page_size(page_size)
 
@@ -171,32 +201,36 @@ async def list_my_announcements(
         _to_my_item(source="platform", version=ver, receipt=rec) for ver, rec in plat_rows
     ]
 
-    async with open_tenant_session(
-        tenant_id,
-        platform_session=platform_session,
+    async with _resolve_tenant_employee_if_any(
+        platform_session,
+        tenant_id=tenant_id,
+        account_id=auth_session.account_id,
+        now=now,
         engine_pool=engine_pool,
-    ) as tenant_session:
-        employee_id = await _load_actor_employee_id(tenant_session, auth_session.account_id)
-        ten_stmt = (
-            select(AnnouncementVersion, AnnouncementReceipt)
-            .join(AnnouncementReceipt, AnnouncementReceipt.version_id == AnnouncementVersion.id)
-            .where(
-                AnnouncementReceipt.recipient_employee_id == employee_id,
-                AnnouncementVersion.status.in_(
-                    (
-                        AnnouncementVersionStatus.ACTIVE.value,
-                        AnnouncementVersionStatus.SUPERSEDED.value,
-                        AnnouncementVersionStatus.REVOKED.value,
-                    )
-                ),
+        allow_unavailable=True,
+    ) as resolved:
+        if resolved is not None:
+            tenant_session, employee_id = resolved
+            ten_stmt = (
+                select(AnnouncementVersion, AnnouncementReceipt)
+                .join(AnnouncementReceipt, AnnouncementReceipt.version_id == AnnouncementVersion.id)
+                .where(
+                    AnnouncementReceipt.recipient_employee_id == employee_id,
+                    AnnouncementVersion.status.in_(
+                        (
+                            AnnouncementVersionStatus.ACTIVE.value,
+                            AnnouncementVersionStatus.SUPERSEDED.value,
+                            AnnouncementVersionStatus.REVOKED.value,
+                        )
+                    ),
+                )
             )
-        )
-        if unviewed_only:
-            ten_stmt = ten_stmt.where(AnnouncementReceipt.first_viewed_at.is_(None))
-        if level is not None:
-            ten_stmt = ten_stmt.where(AnnouncementVersion.level == level.value)
-        ten_rows = (await tenant_session.execute(ten_stmt)).all()
-        items.extend(_to_my_item(source="tenant", version=ver, receipt=rec) for ver, rec in ten_rows)
+            if unviewed_only:
+                ten_stmt = ten_stmt.where(AnnouncementReceipt.first_viewed_at.is_(None))
+            if level is not None:
+                ten_stmt = ten_stmt.where(AnnouncementVersion.level == level.value)
+            ten_rows = (await tenant_session.execute(ten_stmt)).all()
+            items.extend(_to_my_item(source="tenant", version=ver, receipt=rec) for ver, rec in ten_rows)
 
     def _sort_key(item: MyAnnouncementItem) -> tuple[int, int, float, str]:
         is_active = 1 if (item.status is AnnouncementVersionStatus.ACTIVE) else 0
@@ -225,12 +259,6 @@ async def list_pending_announcements(
     """查询本人在当前租户工作会话下待处理的生效中公告（未确认紧急、未查看重要、未收起横幅）。"""
     tenant_id = _require_tenant_working_session(auth_session)
     now = read_clock(clock)
-    await verify_tenant_workspace_access(
-        platform_session,
-        tenant_id=tenant_id,
-        account_id=auth_session.account_id,
-        now=now,
-    )
 
     urgent_pending: list[MyAnnouncementItem] = []
     important_unread: list[MyAnnouncementItem] = []
@@ -279,36 +307,40 @@ async def list_pending_announcements(
     )
     _classify("platform", [(v, r) for v, r in plat_rows])
 
-    async with open_tenant_session(
-        tenant_id,
-        platform_session=platform_session,
+    async with _resolve_tenant_employee_if_any(
+        platform_session,
+        tenant_id=tenant_id,
+        account_id=auth_session.account_id,
+        now=now,
         engine_pool=engine_pool,
-    ) as tenant_session:
-        employee_id = await _load_actor_employee_id(tenant_session, auth_session.account_id)
-        ten_rows = list(
-            (
-                await tenant_session.execute(
-                    select(AnnouncementVersion, AnnouncementReceipt)
-                    .join(AnnouncementReceipt, AnnouncementReceipt.version_id == AnnouncementVersion.id)
-                    .where(
-                        AnnouncementReceipt.recipient_employee_id == employee_id,
-                        AnnouncementVersion.status == AnnouncementVersionStatus.ACTIVE.value,
-                        or_(
-                            AnnouncementVersion.expires_at.is_(None),
-                            AnnouncementVersion.expires_at > now,
-                        ),
-                        AnnouncementVersion.level.in_(
-                            (
-                                NotificationLevel.URGENT.value,
-                                NotificationLevel.IMPORTANT.value,
-                                NotificationLevel.BANNER.value,
-                            )
-                        ),
+        allow_unavailable=True,
+    ) as resolved:
+        if resolved is not None:
+            tenant_session, employee_id = resolved
+            ten_rows = list(
+                (
+                    await tenant_session.execute(
+                        select(AnnouncementVersion, AnnouncementReceipt)
+                        .join(AnnouncementReceipt, AnnouncementReceipt.version_id == AnnouncementVersion.id)
+                        .where(
+                            AnnouncementReceipt.recipient_employee_id == employee_id,
+                            AnnouncementVersion.status == AnnouncementVersionStatus.ACTIVE.value,
+                            or_(
+                                AnnouncementVersion.expires_at.is_(None),
+                                AnnouncementVersion.expires_at > now,
+                            ),
+                            AnnouncementVersion.level.in_(
+                                (
+                                    NotificationLevel.URGENT.value,
+                                    NotificationLevel.IMPORTANT.value,
+                                    NotificationLevel.BANNER.value,
+                                )
+                            ),
+                        )
                     )
-                )
-            ).all()
-        )
-        _classify("tenant", [(v, r) for v, r in ten_rows])
+                ).all()
+            )
+            _classify("tenant", [(v, r) for v, r in ten_rows])
 
     # 强制公告优先于普通紧急公告，其次按生效时间升序（早发先处理）
     urgent_pending.sort(
@@ -341,12 +373,13 @@ async def get_my_announcement(
     """获取单条收件公告完整详情（必须有本人收件记录且已生效/历史可见，读时再过白名单）。"""
     tenant_id = _require_tenant_working_session(auth_session)
     now = read_clock(clock)
-    await verify_tenant_workspace_access(
-        platform_session,
-        tenant_id=tenant_id,
-        account_id=auth_session.account_id,
-        now=now,
-    )
+    if source != "platform":
+        await verify_tenant_workspace_access(
+            platform_session,
+            tenant_id=tenant_id,
+            account_id=auth_session.account_id,
+            now=now,
+        )
 
     visible_statuses = (
         AnnouncementVersionStatus.ACTIVE.value,
@@ -417,12 +450,13 @@ async def download_my_announcement_asset(
     """下载收件公告版本引用的图片或附件（必须有本人收件记录且文件属于该版本引用）。"""
     tenant_id = _require_tenant_working_session(auth_session)
     now = read_clock(clock)
-    await verify_tenant_workspace_access(
-        platform_session,
-        tenant_id=tenant_id,
-        account_id=auth_session.account_id,
-        now=now,
-    )
+    if source != "platform":
+        await verify_tenant_workspace_access(
+            platform_session,
+            tenant_id=tenant_id,
+            account_id=auth_session.account_id,
+            now=now,
+        )
     visible_statuses = (
         AnnouncementVersionStatus.ACTIVE.value,
         AnnouncementVersionStatus.SUPERSEDED.value,
@@ -455,7 +489,7 @@ async def download_my_announcement_asset(
         record = await files_service.get_platform_stored_file_by_id(platform_session, file_id)
         if record is None:
             raise AppError(ErrorCode.NOT_FOUND, _ASSET_NOT_FOUND_MSG)
-        return files_service.deliver_platform(
+        return await files_service.deliver_platform(
             record,
             storage_root=storage_root,
             delivery_mode=delivery_mode,
@@ -493,7 +527,7 @@ async def download_my_announcement_asset(
         record = await files_service.get_stored_file_by_id(tenant_session, file_id)
         if record is None:
             raise AppError(ErrorCode.NOT_FOUND, _ASSET_NOT_FOUND_MSG)
-        return files_service.deliver(
+        return await files_service.deliver(
             record,
             tenant_id=tenant_id,
             storage_root=storage_root,
@@ -513,12 +547,13 @@ async def record_my_announcement_view(
     """记录本人首次查看公告（服务端时钟写入、幂等且受写一次触发器保护）。"""
     tenant_id = _require_tenant_working_session(auth_session)
     now = read_clock(clock)
-    await verify_tenant_workspace_access(
-        platform_session,
-        tenant_id=tenant_id,
-        account_id=auth_session.account_id,
-        now=now,
-    )
+    if source != "platform":
+        await verify_tenant_workspace_access(
+            platform_session,
+            tenant_id=tenant_id,
+            account_id=auth_session.account_id,
+            now=now,
+        )
     visible_statuses = (
         AnnouncementVersionStatus.ACTIVE.value,
         AnnouncementVersionStatus.SUPERSEDED.value,
@@ -624,12 +659,13 @@ async def acknowledge_my_announcement(
     """确认紧急公告（服务端时间校验 min_read_seconds，首次确认写审计并跨端广播 announcement.acknowledged）。"""
     tenant_id = _require_tenant_working_session(auth_session)
     now = read_clock(clock)
-    await verify_tenant_workspace_access(
-        platform_session,
-        tenant_id=tenant_id,
-        account_id=auth_session.account_id,
-        now=now,
-    )
+    if source != "platform":
+        await verify_tenant_workspace_access(
+            platform_session,
+            tenant_id=tenant_id,
+            account_id=auth_session.account_id,
+            now=now,
+        )
 
     def _validate_ack_preconditions(
         ver: AnnouncementVersion | PlatformAnnouncementVersion,
@@ -825,12 +861,13 @@ async def dismiss_my_announcement_banner(
     """收起顶部横幅公告（仅 banner 级别，幂等）。"""
     tenant_id = _require_tenant_working_session(auth_session)
     now = read_clock(clock)
-    await verify_tenant_workspace_access(
-        platform_session,
-        tenant_id=tenant_id,
-        account_id=auth_session.account_id,
-        now=now,
-    )
+    if source != "platform":
+        await verify_tenant_workspace_access(
+            platform_session,
+            tenant_id=tenant_id,
+            account_id=auth_session.account_id,
+            now=now,
+        )
 
     if source == "platform":
         try:

@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query
 from pydantic import WithJsonSchema
 
-from app.auth.guard import CurrentSessionDep
+from app.auth.guard import ClockDep, CurrentSessionDep
 from app.auth.permissions import (
     PLATFORM_PLAN_CREATE,
     PLATFORM_PLAN_READ,
@@ -241,11 +241,13 @@ async def create_plan(
     payload: CreatePlanRequest,
     auth_session: CurrentSessionDep,
     db_session: PlatformSessionDep,
+    clock: ClockDep,
 ) -> PlanDetailResponse:
     return await service.create_plan(
         db_session,
         payload=payload,
         actor_account_id=auth_session.account_id,
+        clock=clock,
     )
 
 
@@ -270,12 +272,14 @@ async def update_plan(
     payload: UpdatePlanRequest,
     auth_session: CurrentSessionDep,
     db_session: PlatformSessionDep,
+    clock: ClockDep,
 ) -> PlanDetailResponse:
     return await service.update_plan(
         db_session,
         plan_id=plan_id,
         payload=payload,
         actor_account_id=auth_session.account_id,
+        clock=clock,
     )
 
 
@@ -298,10 +302,12 @@ async def update_plan_status(
     payload: UpdatePlanStatusRequest,
     auth_session: CurrentSessionDep,
     db_session: PlatformSessionDep,
+    clock: ClockDep,
 ) -> PlanListItem:
     return await service.update_plan_status(
         db_session,
         plan_id=plan_id,
         status=payload.status,
         actor_account_id=auth_session.account_id,
+        clock=clock,
     )

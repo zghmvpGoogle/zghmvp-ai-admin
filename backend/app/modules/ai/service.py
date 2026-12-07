@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import logging
 import time
@@ -57,12 +59,17 @@ from app.ai.tools.registry import (
     get_record_summary_spec,
     get_registered_tool,
     get_writing_assist_spec,
+    verify_live_ai_session_state,
 )
 from app.auth.authorization import TenantContext, has_permission_anywhere, refresh_tenant_grants
+from app.auth.guard import enter_tenant_write_guard
+from app.auth.permissions import AI_ASSISTANT_USE
+from app.auth.sessions import SESSION_CHANGED_CHANNEL
 from app.auth.tenant_audit import TenantAuditAction, write_tenant_audit
 from app.core.config_registry import DEFAULT_RETENTION_AI_MESSAGE_DAYS, RETENTION_AI_MESSAGE_DAYS_KEY
 from app.core.config_store import get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
+from app.core.platform_listener import PlatformNotifyListener
 from app.core.secret_box import SecretBox
 from app.core.settings import AppEnv
 from app.db.ai_enums import (
@@ -101,6 +108,7 @@ from app.modules.ai.confirmations import (
     build_card_payload_from_row,
     claim_paused_run_for_resume,
     consume_and_verify_resume_batch,
+    converge_stale_paused_runs_in_tx,
     create_confirmations_on_pause,
     finalize_confirmation_outcomes,
     save_confirmation_decision,
@@ -154,16 +162,26 @@ def _page_key_unknown(loc: list[str], key: str) -> AppError:
 
 
 async def create_ai_conversation(
+    platform_session: AsyncSession,
     tenant_session: AsyncSession,
     *,
     ctx: TenantContext,
     now: datetime | None = None,
 ) -> CreateAiConversationResponse:
     """新建属于当前员工的 AI 会话（编号由服务端生成）。"""
-    employee_id = _require_employee_id(ctx)
+    _require_employee_id(ctx)
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
+    guard = await enter_tenant_write_guard(
+        ctx,
+        platform_session,
+        tenant_session,
+        required_permission=AI_ASSISTANT_USE,
+        clock=lambda: effective_now,
+    )
+    fresh_ctx = guard.ctx
+    employee_id = _require_employee_id(fresh_ctx)
     row = AiConversation(
-        account_id=ctx.account_id,
+        account_id=fresh_ctx.account_id,
         employee_id=employee_id,
         title=None,
         created_at=effective_now,
@@ -180,9 +198,11 @@ async def list_ai_conversations(
     ctx: TenantContext,
     page: int = 1,
     page_size: int = 20,
+    now: datetime | None = None,
 ) -> AiConversationListResponse:
     """分页列出当前账号本人未删除的 AI 会话。"""
     _require_employee_id(ctx)
+    effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
     clamped_page = max(1, page)
     clamped_size = max(1, min(page_size, _MAX_PAGE_SIZE))
 
@@ -193,10 +213,14 @@ async def list_ai_conversations(
     total = int((await tenant_session.scalar(select(func.count(AiConversation.id)).where(*base_filter))) or 0)
 
     has_pending_expr = exists(
-        select(AiConfirmation.id).where(
+        select(AiConfirmation.id)
+        .join(AiRun, AiRun.id == AiConfirmation.paused_run_id)
+        .where(
             AiConfirmation.conversation_id == AiConversation.id,
+            AiRun.status == AiRunStatus.PAUSED,
             AiConfirmation.state == AiConfirmationState.OPEN,
             AiConfirmation.decision == AiConfirmationDecision.PENDING,
+            AiConfirmation.expires_at > effective_now,
         )
     )
     sort_ts = func.coalesce(AiConversation.last_message_at, AiConversation.created_at)
@@ -228,9 +252,15 @@ async def get_ai_conversation(
     *,
     ctx: TenantContext,
     conversation_id: UUID,
+    session_id: UUID | None = None,
+    session_version: int | None = None,
+    platform_session_factory: async_sessionmaker[AsyncSession] | None = None,
+    engine_pool: TenantEnginePool | None = None,
+    now: datetime | None = None,
 ) -> AiConversationDetailResponse:
-    """获取本人单条 AI 会话详情（含 UI 消息列表与当前暂停批次的待确认卡片）。"""
+    """获取本人单条 AI 会话详情（自动收敛跨会话/已过期/丢失续跑租约的悬挂批次，返回最新 UI 消息与待确认卡片）。"""
     _require_employee_id(ctx)
+    effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
     conv = await tenant_session.get(AiConversation, conversation_id)
     if conv is None or conv.account_id != ctx.account_id or conv.deleted_at is not None:
         raise AppError(ErrorCode.NOT_FOUND, "AI 会话不存在")
@@ -272,7 +302,64 @@ async def get_ai_conversation(
             .scalars()
             .all()
         )
-        pending_cards = [build_card_payload_from_row(row) for row in conf_rows]
+        lease_active = (
+            conv.active_run_id is not None
+            and conv.active_run_lease_until is not None
+            and conv.active_run_lease_until >= effective_now
+        )
+        needs_convergence = (
+            not conf_rows
+            or (
+                session_id is not None
+                and session_version is not None
+                and any(c.session_id != session_id or c.session_version != session_version for c in conf_rows)
+            )
+            or any(c.state is AiConfirmationState.OPEN and c.expires_at <= effective_now for c in conf_rows)
+            or (paused_run.status is AiRunStatus.RESUMING and not lease_active)
+        )
+        if needs_convergence and platform_session_factory is not None:
+            async with (
+                platform_session_factory() as p_s,
+                open_tenant_session(
+                    ctx.tenant_id,
+                    platform_session=p_s,
+                    engine_pool=engine_pool,
+                    now=effective_now,
+                ) as write_t_sess,
+            ):
+                async with write_t_sess.begin():
+                    await converge_stale_paused_runs_in_tx(
+                        write_t_sess,
+                        conversation_id=conversation_id,
+                        current_session_id=session_id,
+                        current_session_version=session_version,
+                        now=effective_now,
+                    )
+                still_paused = (
+                    await write_t_sess.execute(
+                        select(AiRun).where(
+                            AiRun.conversation_id == conversation_id,
+                            AiRun.status.in_((AiRunStatus.PAUSED, AiRunStatus.RESUMING)),
+                        )
+                    )
+                ).scalar_one_or_none()
+                if still_paused is not None:
+                    fresh_confs = list(
+                        (
+                            await write_t_sess.execute(
+                                select(AiConfirmation)
+                                .where(AiConfirmation.paused_run_id == still_paused.id)
+                                .order_by(AiConfirmation.created_at.asc(), AiConfirmation.id.asc())
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    pending_cards = [build_card_payload_from_row(row) for row in fresh_confs]
+                else:
+                    pending_cards = []
+        else:
+            pending_cards = [build_card_payload_from_row(row) for row in conf_rows]
 
     has_pending = any(
         c.state is AiConfirmationState.OPEN and c.decision is AiConfirmationDecision.PENDING for c in pending_cards
@@ -342,6 +429,7 @@ async def _purge_conversation_body_in_tx(
 
 
 async def delete_ai_conversation(
+    platform_session: AsyncSession,
     tenant_session: AsyncSession,
     *,
     ctx: TenantContext,
@@ -351,13 +439,21 @@ async def delete_ai_conversation(
     """删除本人 AI 会话：运行中拒绝（AI_CONVERSATION_BUSY），否则物理删正文并保留审计与计量元数据。"""
     _require_employee_id(ctx)
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
+    guard = await enter_tenant_write_guard(
+        ctx,
+        platform_session,
+        tenant_session,
+        required_permission=AI_ASSISTANT_USE,
+        clock=lambda: effective_now,
+    )
+    fresh_ctx = guard.ctx
 
     conv = (
         await tenant_session.execute(
             select(AiConversation).where(AiConversation.id == conversation_id).with_for_update()
         )
     ).scalar_one_or_none()
-    if conv is None or conv.account_id != ctx.account_id or conv.deleted_at is not None:
+    if conv is None or conv.account_id != fresh_ctx.account_id or conv.deleted_at is not None:
         raise AppError(ErrorCode.NOT_FOUND, "AI 会话不存在")
 
     if (
@@ -377,8 +473,8 @@ async def delete_ai_conversation(
         tenant_session,
         action=TenantAuditAction.AI_CONVERSATION_DELETED,
         actor_type=TenantAuditActorType.ACCOUNT,
-        actor_account_id=ctx.account_id,
-        actor_employee_id=ctx.employee_id,
+        actor_account_id=fresh_ctx.account_id,
+        actor_employee_id=fresh_ctx.employee_id,
         outcome=TenantAuditOutcome.ALLOWED,
         target_type="ai_conversation",
         target_id=conv.id,
@@ -414,33 +510,48 @@ async def purge_expired_ai_data(
     expired_convs = list(
         (
             await tenant_session.execute(
-                select(AiConversation).where(
+                select(AiConversation)
+                .where(
                     AiConversation.body_purged_at.is_(None),
                     activity_ts < message_cutoff,
                     or_(
                         AiConversation.active_run_id.is_(None),
                         AiConversation.active_run_lease_until.is_(None),
-                        AiConversation.active_run_lease_until < effective_now,
+                        AiConversation.active_run_lease_until <= effective_now,
                     ),
                 )
+                .order_by(AiConversation.id.asc())
+                .with_for_update(skip_locked=True)
+                .execution_options(populate_existing=True)
             )
         )
         .scalars()
         .all()
     )
+    purged_conv_count = 0
     for conv in expired_convs:
+        effective_activity_ts = conv.last_message_at if conv.last_message_at is not None else conv.created_at
+        if conv.body_purged_at is not None or effective_activity_ts >= message_cutoff:
+            continue
+        if (
+            conv.active_run_id is not None
+            and conv.active_run_lease_until is not None
+            and conv.active_run_lease_until > effective_now
+        ):
+            continue
         await _purge_conversation_body_in_tx(
             tenant_session,
             conv=conv,
             reason=AiConversationPurgeReason.RETENTION,
             now=effective_now,
         )
+        purged_conv_count += 1
 
     deleted_calls = await tenant_session.execute(
         delete(AiModelCall).where(AiModelCall.created_at < effective_audit_cutoff)
     )
     await tenant_session.flush()
-    return len(expired_convs), int(getattr(deleted_calls, "rowcount", 0) or 0)
+    return purged_conv_count, int(getattr(deleted_calls, "rowcount", 0) or 0)
 
 
 # ---------------------------------------------------------------------------
@@ -449,6 +560,7 @@ async def purge_expired_ai_data(
 
 
 async def save_ai_confirmation_decision(
+    platform_session: AsyncSession,
     tenant_session: AsyncSession,
     *,
     ctx: TenantContext,
@@ -460,14 +572,22 @@ async def save_ai_confirmation_decision(
 ) -> SaveAiConfirmationDecisionResponse:
     """逐卡保存一次性确认凭证决定（不消费、不执行）。"""
     _require_employee_id(ctx)
+    effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
+    guard = await enter_tenant_write_guard(
+        ctx,
+        platform_session,
+        tenant_session,
+        required_permission=AI_ASSISTANT_USE,
+        clock=lambda: effective_now,
+    )
     return await save_confirmation_decision(
         tenant_session,
-        ctx=ctx,
+        ctx=guard.ctx,
         session_id=session_id,
         session_version=session_version,
         confirmation_id=confirmation_id,
         payload=payload,
-        now=now,
+        now=effective_now,
     )
 
 
@@ -476,22 +596,164 @@ async def save_ai_confirmation_decision(
 # ---------------------------------------------------------------------------
 
 
-def _extract_latest_user_text(messages: Sequence[Mapping[str, Any]]) -> str:
+def _extract_and_validate_latest_user_message(
+    messages: Sequence[Mapping[str, Any]],
+) -> tuple[str, dict[str, Any]]:
+    """严格校验最新一条用户消息仅含纯文本部件（拒绝 FileUIPart/DataUIPart/providerMetadata），并重建干净 TextUIPart。"""
     if not messages:
-        return ""
-    last = messages[-1]
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "消息内容不能为空",
+            detail={"fields": [{"loc": ["body", "messages"], "code": "empty_message", "message": "消息内容不能为空"}]},
+        )
+    msg_idx = len(messages) - 1
+    last = messages[msg_idx]
     if last.get("role") != "user":
-        return ""
-    parts = last.get("parts")
-    if isinstance(parts, list):
-        texts = [str(p.get("text") or "") for p in parts if isinstance(p, Mapping) and p.get("type") == "text"]
-        joined = "".join(texts).strip()
-        if joined:
-            return joined
-    content = last.get("content")
-    if isinstance(content, str):
-        return content.strip()
-    return ""
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "消息内容不能为空",
+            detail={
+                "fields": [
+                    {
+                        "loc": ["body", "messages", msg_idx, "role"],
+                        "code": "empty_message",
+                        "message": "最新消息必须为用户纯文本提问",
+                    }
+                ]
+            },
+        )
+
+    for meta_key in ("providerMetadata", "provider_metadata"):
+        if last.get(meta_key) is not None:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "不允许提交外部供应商元数据",
+                detail={
+                    "fields": [
+                        {
+                            "loc": ["body", "messages", msg_idx, meta_key],
+                            "code": "unsupported_message_metadata",
+                            "message": "不允许提交外部供应商元数据",
+                        }
+                    ]
+                },
+            )
+
+    for attach_key in ("experimental_attachments", "attachments", "files"):
+        if last.get(attach_key):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "仅支持纯文本对话消息，不允许携带文件或多模态内容",
+                detail={
+                    "fields": [
+                        {
+                            "loc": ["body", "messages", msg_idx, attach_key],
+                            "code": "unsupported_message_part",
+                            "message": "仅支持纯文本对话消息，不允许携带文件或多模态内容",
+                        }
+                    ]
+                },
+            )
+
+    raw_joined = ""
+    if "parts" in last and last.get("parts") is not None:
+        parts = last.get("parts")
+        if not isinstance(parts, list):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "消息部件列表格式无效",
+                detail={
+                    "fields": [
+                        {
+                            "loc": ["body", "messages", msg_idx, "parts"],
+                            "code": "invalid_message_parts",
+                            "message": "消息部件列表格式无效",
+                        }
+                    ]
+                },
+            )
+        texts: list[str] = []
+        for part_idx, part in enumerate(parts):
+            if not isinstance(part, Mapping) or part.get("type") != "text":
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "仅支持纯文本对话消息，不允许携带文件或多模态内容",
+                    detail={
+                        "fields": [
+                            {
+                                "loc": ["body", "messages", msg_idx, "parts", part_idx, "type"],
+                                "code": "unsupported_message_part",
+                                "message": "仅支持纯文本对话消息，不允许携带文件或多模态内容",
+                            }
+                        ]
+                    },
+                )
+            for p_meta_key in ("providerMetadata", "provider_metadata"):
+                if part.get(p_meta_key) is not None:
+                    raise AppError(
+                        ErrorCode.VALIDATION_FAILED,
+                        "不允许提交外部供应商元数据",
+                        detail={
+                            "fields": [
+                                {
+                                    "loc": ["body", "messages", msg_idx, "parts", part_idx, p_meta_key],
+                                    "code": "unsupported_message_metadata",
+                                    "message": "不允许提交外部供应商元数据",
+                                }
+                            ]
+                        },
+                    )
+            part_text = part.get("text")
+            if not isinstance(part_text, str):
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "文本消息部件内容必须为字符串",
+                    detail={
+                        "fields": [
+                            {
+                                "loc": ["body", "messages", msg_idx, "parts", part_idx, "text"],
+                                "code": "invalid_message_text",
+                                "message": "文本消息部件内容必须为字符串",
+                            }
+                        ]
+                    },
+                )
+            texts.append(part_text)
+        raw_joined = "".join(texts)
+    elif "content" in last and last.get("content") is not None:
+        content = last.get("content")
+        if not isinstance(content, str):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "仅支持纯文本对话消息，不允许携带文件或多模态内容",
+                detail={
+                    "fields": [
+                        {
+                            "loc": ["body", "messages", msg_idx, "content"],
+                            "code": "unsupported_message_part",
+                            "message": "仅支持纯文本对话消息，不允许携带文件或多模态内容",
+                        }
+                    ]
+                },
+            )
+        raw_joined = content
+
+    trimmed = raw_joined.strip()
+    if not trimmed:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "消息内容不能为空",
+            detail={"fields": [{"loc": ["body", "messages"], "code": "empty_message", "message": "消息内容不能为空"}]},
+        )
+
+    raw_id = last.get("id")
+    clean_id = raw_id.strip() if isinstance(raw_id, str) and raw_id.strip() else str(uuid4())
+    clean_message: dict[str, Any] = {
+        "id": clean_id,
+        "role": "user",
+        "parts": [{"type": "text", "text": raw_joined}],
+    }
+    return trimmed, clean_message
 
 
 def _build_context_instruction_suffix(
@@ -587,6 +849,8 @@ async def _append_messages_in_tx(
     conv = await tenant_session.get(AiConversation, conversation_id)
     if conv is not None:
         conv.last_message_at = now
+        conv.body_purged_at = None
+        conv.purge_reason = None
         if conv.title is None and user_title_candidate:
             conv.title = user_title_candidate[:_CONVERSATION_TITLE_MAX_CHARS]
     await tenant_session.flush()
@@ -607,6 +871,7 @@ async def stream_ai_chat(
     clock: Callable[[], datetime] | None = None,
     inner_model_builder: InnerModelBuilder | None = None,
     extra_tools: Sequence[RegisteredAiTool] = (),
+    platform_listener: PlatformNotifyListener | None = None,
 ) -> StreamingResponse:
     """流式对话与审批续跑主入口（所有流前校验均以标准 JSON ErrorResponse 返回）。"""
     employee_id = _require_employee_id(ctx)
@@ -622,14 +887,10 @@ async def stream_ai_chat(
         or len(payload.messages) == 0
         or str(payload.messages[-1].get("role") or "") == "assistant"
     )
-    user_title_candidate = None if is_resume else _extract_latest_user_text(payload.messages)
-
-    if not is_resume and not user_title_candidate:
-        raise AppError(
-            ErrorCode.VALIDATION_FAILED,
-            "消息内容不能为空",
-            detail={"fields": [{"loc": ["body", "messages"], "code": "empty_message", "message": "消息内容不能为空"}]},
-        )
+    user_title_candidate: str | None = None
+    clean_user_message: dict[str, Any] | None = None
+    if not is_resume:
+        user_title_candidate, clean_user_message = _extract_and_validate_latest_user_message(payload.messages)
 
     # 3) 流前校验会话归属、暂停态、路由、限流并原子占用会话租约
     run_id = uuid4()
@@ -643,9 +904,19 @@ async def stream_ai_chat(
         conv = await t_sess.get(AiConversation, conversation_id)
         if conv is None or conv.account_id != ctx.account_id or conv.deleted_at is not None:
             raise AppError(ErrorCode.NOT_FOUND, "AI 会话不存在")
+        await t_sess.rollback()
 
+        # 先在独立提交事务中原子收敛跨会话、已过期或续跑租约已丢失的悬挂 PAUSED/RESUMING 运行，彻底杜绝 409 死锁
         if not is_resume:
-            # 批次未决时禁止发送新用户消息
+            async with t_sess.begin():
+                await converge_stale_paused_runs_in_tx(
+                    t_sess,
+                    conversation_id=conversation_id,
+                    current_session_id=session_id,
+                    current_session_version=session_version,
+                    now=now,
+                )
+            # 仍有同会话未过期的有效未决确认批次时，禁止发送新用户消息
             paused_exists = (
                 await t_sess.execute(
                     select(AiRun.id).where(
@@ -654,11 +925,22 @@ async def stream_ai_chat(
                     )
                 )
             ).first()
+            await t_sess.rollback()
             if paused_exists is not None:
                 raise AppError(
                     ErrorCode.AI_CONFIRMATION_INVALID,
                     "请先处理当前会话中的待确认操作后再发送新消息",
                     detail={"reason": "batch_pending"},
+                )
+        else:
+            # 审批续跑前同样先恢复租约已丢失但尚未消费凭证的中断 RESUMING 运行（或终结已消费过的中断运行）
+            async with t_sess.begin():
+                await converge_stale_paused_runs_in_tx(
+                    t_sess,
+                    conversation_id=conversation_id,
+                    current_session_id=None,
+                    current_session_version=None,
+                    now=now,
                 )
 
         # 解析路由并执行单用户 60s 滑窗限流（先读路由再扣限流，确保路由未配置直接 503）
@@ -682,24 +964,32 @@ async def stream_ai_chat(
                 now=now,
             )
 
-        # 原子条件更新占用会话租约（不持长锁）
-        async with t_sess.begin():
-            claimed_conv = (
-                await t_sess.execute(
-                    update(AiConversation)
-                    .where(
-                        AiConversation.id == conversation_id,
-                        AiConversation.deleted_at.is_(None),
-                        or_(
-                            AiConversation.active_run_id.is_(None),
-                            AiConversation.active_run_lease_until.is_(None),
-                            AiConversation.active_run_lease_until < now,
-                        ),
-                    )
-                    .values(active_run_id=run_id, active_run_lease_until=lease_until)
-                    .returning(AiConversation.id)
+        # 原子条件更新占用会话租约（短写事务走统一租户写守卫 P -> T，提交后立即释放锁，绝不跨外部模型调用长持锁）
+        await enter_tenant_write_guard(
+            ctx,
+            p_sess,
+            t_sess,
+            required_permission=AI_ASSISTANT_USE,
+            clock=lambda: now,
+        )
+        claimed_conv = (
+            await t_sess.execute(
+                update(AiConversation)
+                .where(
+                    AiConversation.id == conversation_id,
+                    AiConversation.deleted_at.is_(None),
+                    or_(
+                        AiConversation.active_run_id.is_(None),
+                        AiConversation.active_run_lease_until.is_(None),
+                        AiConversation.active_run_lease_until < now,
+                    ),
                 )
-            ).scalar_one_or_none()
+                .values(active_run_id=run_id, active_run_lease_until=lease_until)
+                .returning(AiConversation.id)
+            )
+        ).scalar_one_or_none()
+        await t_sess.commit()
+        await p_sess.rollback()
         if claimed_conv is None:
             raise AppError(ErrorCode.AI_CONVERSATION_BUSY, "该会话已有回复正在进行中，请稍候")
 
@@ -871,9 +1161,10 @@ async def stream_ai_chat(
                 initial_usage = RunUsage()
                 effective_run_timeout = float(runtime_params.run_timeout_seconds)
                 elapsed_pre_pause_base_ms = 0
+                assert clean_user_message is not None
                 adapter_request_data = build_adapter_request_data(
                     conversation_id=conversation_id,
-                    messages=[payload.messages[-1]],
+                    messages=[clean_user_message],
                     trigger=payload.trigger,
                 )
     except Exception:
@@ -971,8 +1262,15 @@ async def stream_ai_chat(
         async with (
             platform_session_factory() as p_s,
             open_tenant_session(ctx.tenant_id, platform_session=p_s, engine_pool=engine_pool, now=end_now) as t_s,
-            t_s.begin(),
         ):
+            await p_s.rollback()
+            await enter_tenant_write_guard(
+                ctx,
+                p_s,
+                t_s,
+                required_permission=AI_ASSISTANT_USE,
+                clock=lambda: end_now,
+            )
             # 1) 持久化本轮新增模型消息（含经适配器入参的本轮用户消息与助手回复）与 UI 消息
             all_msgs = result.all_messages()
             turn_new_messages = (
@@ -1023,6 +1321,8 @@ async def stream_ai_chat(
                 run_row.elapsed_ms = total_elapsed
                 run_row.finish_reason = "stop"
                 run_row.finished_at = end_now
+            await t_s.commit()
+            await p_s.rollback()
 
         for card in emitted_cards:
             yield DataChunk(
@@ -1057,10 +1357,121 @@ async def stream_ai_chat(
     )
 
     async def _guarded_event_stream() -> AsyncIterator[BaseChunk]:
+        session_invalidated = asyncio.Event()
+        invalidation_errors: list[AppError] = []
+        stream_done = asyncio.Event()
+
+        def _trigger_session_invalidation(err: AppError) -> None:
+            if not invalidation_errors:
+                invalidation_errors.append(err)
+            session_invalidated.set()
+
+        def _on_session_changed_notify(raw_payload: str) -> None:
+            try:
+                parsed = json.loads(raw_payload)
+            except Exception:
+                return
+            if not isinstance(parsed, dict) or parsed.get("session_id") != str(session_id):
+                return
+            reason = str(parsed.get("reason") or "revoked")
+            if reason == "stale":
+                _trigger_session_invalidation(
+                    AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，已中止当前对话生成")
+                )
+            elif reason == "tenant_unavailable":
+                _trigger_session_invalidation(
+                    AppError(ErrorCode.TENANT_UNAVAILABLE, "当前工作区已不可用，已中止当前对话生成")
+                )
+            else:
+                _trigger_session_invalidation(
+                    AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，已中止当前对话生成")
+                )
+
+        # 以 session_changed LISTEN 通知为主通道，低频周期看门狗（5 秒）仅作断线兜底校准，避免高频占用平台连接池
+        watchdog_poll_seconds = 5.0
+
+        async def _periodic_session_watchdog() -> None:
+            while not stream_done.is_set() and not session_invalidated.is_set():
+                try:
+                    await verify_live_ai_session_state(deps, check_announcement_gate=False)
+                except AppError as exc:
+                    _trigger_session_invalidation(exc)
+                    return
+                except Exception:
+                    pass
+                try:
+                    await asyncio.wait_for(stream_done.wait(), timeout=watchdog_poll_seconds)
+                    return
+                except TimeoutError:
+                    continue
+
+        if platform_listener is not None:
+            platform_listener.add_channel_observer(SESSION_CHANGED_CHANNEL, _on_session_changed_notify)
+
+        chunk_queue: asyncio.Queue[BaseChunk | BaseException | None] = asyncio.Queue(maxsize=32)
+
+        async def _pump_chunks() -> None:
+            try:
+                async for chunk in event_stream:
+                    await chunk_queue.put(chunk)
+            except BaseException as exc:
+                await chunk_queue.put(exc)
+            else:
+                await chunk_queue.put(None)
+
+        watchdog_task = asyncio.create_task(
+            _periodic_session_watchdog(),
+            name=f"ai-chat-session-watchdog-{run_id}",
+        )
+        producer_task = asyncio.create_task(
+            _pump_chunks(),
+            name=f"ai-chat-stream-producer-{run_id}",
+        )
+        invalid_wait_task = asyncio.create_task(
+            session_invalidated.wait(),
+            name=f"ai-chat-session-invalidated-{run_id}",
+        )
+        emitted_any = False
         try:
-            async for event in event_stream:
-                yield event
+            while True:
+                get_task = asyncio.create_task(chunk_queue.get())
+                done, _ = await asyncio.wait(
+                    {get_task, invalid_wait_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if invalid_wait_task in done:
+                    if not get_task.done():
+                        get_task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await get_task
+                    producer_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await producer_task
+                    await _mark_run_terminated(AiRunStatus.STOPPED, "session_invalidated")
+                    if emitted_any and invalidation_errors:
+                        err = invalidation_errors[0]
+                        err_payload = AiErrorPayload(code=err.code, message=err.message, detail=err.detail)
+                        yield DataChunk(
+                            type="data-ai-error",
+                            data=err_payload.model_dump(mode="json"),
+                        )
+                    break
+
+                item = get_task.result()
+                if item is None:
+                    break
+                if isinstance(item, BaseException):
+                    raise item
+                emitted_any = True
+                yield item
         finally:
+            stream_done.set()
+            if platform_listener is not None:
+                platform_listener.remove_channel_observer(SESSION_CHANGED_CHANNEL, _on_session_changed_notify)
+            for bg_task in (invalid_wait_task, watchdog_task, producer_task):
+                if not bg_task.done():
+                    bg_task.cancel()
+            await asyncio.gather(invalid_wait_task, watchdog_task, producer_task, return_exceptions=True)
             await _release_lease()
 
     return adapter.streaming_response(_guarded_event_stream())
@@ -1077,7 +1488,7 @@ class _RecordSummaryModelOutput(BaseModel):
     summary_markdown: str = Field(min_length=1, max_length=4000, description="中文 Markdown 格式的受限摘要正文")
 
 
-async def _run_page_ai_core(
+async def _run_page_ai_core[T](
     *,
     platform_session_factory: async_sessionmaker[AsyncSession],
     ctx: TenantContext,
@@ -1089,13 +1500,14 @@ async def _run_page_ai_core(
     output_model: type[BaseModel],
     egress_payload: Mapping[str, Any],
     record_count: int,
+    post_validate: Callable[[Any], T],
     app_env: AppEnv,
     secret_box: SecretBox,
     engine_pool: TenantEnginePool | None = None,
     clock: Callable[[], datetime] | None = None,
     inner_model_builder: InnerModelBuilder | None = None,
-) -> tuple[BaseModel, UUID]:
-    """页面 AI 四接口统一底座：实时权限校验 → 路由解析与限流 → 单次结构化智能体（无工具、重试 2 次）→ 审计。"""
+) -> tuple[T, UUID]:
+    """页面 AI 四接口统一底座：实时权限校验 → 路由解析与限流 → 单次结构化智能体 → 二级业务校验 → 完成态与审计。"""
     employee_id = _require_employee_id(ctx)
     effective_clock = clock if clock is not None else (lambda: datetime.now(UTC))
     now = effective_clock().astimezone(UTC)
@@ -1128,19 +1540,32 @@ async def _run_page_ai_core(
                 limit_per_minute=route.requests_per_user_per_minute,
                 now=now,
             )
-        async with t_sess.begin():
-            t_sess.add(
-                AiRun(
-                    id=run_id,
-                    conversation_id=None,
-                    scene=scene,
-                    run_type=AiRunType.PAGE,
-                    parent_run_id=None,
-                    status=AiRunStatus.RUNNING,
-                    elapsed_ms=0,
-                    started_at=now,
-                )
+        guard = await enter_tenant_write_guard(
+            ctx,
+            p_sess,
+            t_sess,
+            required_permission=AI_ASSISTANT_USE,
+            clock=lambda: now,
+        )
+        fresh_ctx = guard.ctx
+        if not has_permission_anywhere(fresh_ctx, required_permission):
+            await t_sess.rollback()
+            await p_sess.rollback()
+            raise AppError(ErrorCode.PERMISSION_DENIED, "您没有当前业务页面的访问或操作权限")
+        t_sess.add(
+            AiRun(
+                id=run_id,
+                conversation_id=None,
+                scene=scene,
+                run_type=AiRunType.PAGE,
+                parent_run_id=None,
+                status=AiRunStatus.RUNNING,
+                elapsed_ms=0,
+                started_at=now,
             )
+        )
+        await t_sess.commit()
+        await p_sess.rollback()
 
     prompt_ver = get_prompt_version(scene, route.prompt_version)
     gateway_model = GatewayModel(
@@ -1233,13 +1658,40 @@ async def _run_page_ai_core(
         )
         raise
 
+    # 在落库 COMPLETED 与审计前执行二级业务提议规范化与安全校验（保留 GatewayModel 已写入的实际 Token 计量）
+    try:
+        validated_output = post_validate(run_result.output)
+    except ValidationError, ValueError, AppError:
+        await _finish_page_run(
+            platform_session_factory,
+            tenant_id=ctx.tenant_id,
+            run_id=run_id,
+            status=AiRunStatus.FAILED,
+            finish_reason="invalid_model_output",
+            elapsed_ms=int((time.monotonic() - start_mono) * 1000),
+            engine_pool=engine_pool,
+            now=effective_clock().astimezone(UTC),
+        )
+        raise AppError(
+            ErrorCode.AI_UNAVAILABLE,
+            "AI 返回的结构化结果不符合规范，请调整描述后重试",
+            detail={"reason": "invalid_model_output"},
+        ) from None
+
     end_now = effective_clock().astimezone(UTC)
     elapsed_ms = int((time.monotonic() - start_mono) * 1000)
     async with (
         platform_session_factory() as p_s,
         open_tenant_session(ctx.tenant_id, platform_session=p_s, engine_pool=engine_pool, now=end_now) as t_s,
-        t_s.begin(),
     ):
+        await p_s.rollback()
+        await enter_tenant_write_guard(
+            ctx,
+            p_s,
+            t_s,
+            required_permission=AI_ASSISTANT_USE,
+            clock=lambda: end_now,
+        )
         run_row = await t_s.get(AiRun, run_id)
         if run_row is not None:
             run_row.status = AiRunStatus.COMPLETED
@@ -1262,7 +1714,9 @@ async def _run_page_ai_core(
                 "run_id": str(run_id),
             },
         )
-    return run_result.output, run_id
+        await t_s.commit()
+        await p_s.rollback()
+    return validated_output, run_id
 
 
 async def _finish_page_run(
@@ -1358,7 +1812,7 @@ async def run_ai_list_filter(
         clock=effective_clock,
     )
     bundle = await spec.prepare(prep_deps, payload.query, payload.current_filter)
-    raw_output, _ = await _run_page_ai_core(
+    (normalized_filter, explanation, unresolved), _ = await _run_page_ai_core(
         platform_session_factory=platform_session_factory,
         ctx=prep_deps.tenant_context,
         session_id=session_id,
@@ -1369,13 +1823,13 @@ async def run_ai_list_filter(
         output_model=bundle.output_model,
         egress_payload=bundle.egress_payload,
         record_count=0,
+        post_validate=bundle.validate_proposal,
         app_env=app_env,
         secret_box=secret_box,
         engine_pool=engine_pool,
         clock=effective_clock,
         inner_model_builder=inner_model_builder,
     )
-    normalized_filter, explanation, unresolved = bundle.validate_proposal(raw_output)
     return AiListFilterResponse(
         filter=normalized_filter,
         explanation=explanation,
@@ -1412,7 +1866,11 @@ async def run_ai_record_summary(
         clock=effective_clock,
     )
     bundle = await spec.prepare(prep_deps, payload.target.list_query, payload.target.record_id)
-    raw_output, _ = await _run_page_ai_core(
+
+    def _validate_summary_output(raw: _RecordSummaryModelOutput) -> str:
+        return scrub_pii_text(raw.summary_markdown)
+
+    summary_markdown, _ = await _run_page_ai_core(
         platform_session_factory=platform_session_factory,
         ctx=prep_deps.tenant_context,
         session_id=session_id,
@@ -1423,15 +1881,15 @@ async def run_ai_record_summary(
         output_model=_RecordSummaryModelOutput,
         egress_payload=bundle.egress_payload,
         record_count=bundle.record_count,
+        post_validate=_validate_summary_output,
         app_env=app_env,
         secret_box=secret_box,
         engine_pool=engine_pool,
         clock=effective_clock,
         inner_model_builder=inner_model_builder,
     )
-    assert isinstance(raw_output, _RecordSummaryModelOutput)
     return AiRecordSummaryResponse(
-        summary_markdown=scrub_pii_text(raw_output.summary_markdown),
+        summary_markdown=summary_markdown,
         record_count=bundle.record_count,
     )
 
@@ -1465,7 +1923,7 @@ async def run_ai_form_fill(
         clock=effective_clock,
     )
     bundle = await spec.prepare(prep_deps, payload.input, payload.current_values)
-    raw_output, _ = await _run_page_ai_core(
+    (values, unresolved), _ = await _run_page_ai_core(
         platform_session_factory=platform_session_factory,
         ctx=prep_deps.tenant_context,
         session_id=session_id,
@@ -1476,13 +1934,13 @@ async def run_ai_form_fill(
         output_model=bundle.output_model,
         egress_payload=bundle.egress_payload,
         record_count=0,
+        post_validate=bundle.validate_proposal,
         app_env=app_env,
         secret_box=secret_box,
         engine_pool=engine_pool,
         clock=effective_clock,
         inner_model_builder=inner_model_builder,
     )
-    values, unresolved = bundle.validate_proposal(raw_output)
     return AiFormFillResponse(values=values, unresolved=unresolved)
 
 
@@ -1520,7 +1978,7 @@ async def run_ai_writing_assist(
         payload.instruction,
         payload.current.model_dump(mode="python"),
     )
-    raw_output, _ = await _run_page_ai_core(
+    (tiptap_content, content_md, title_sugg, summary_sugg), _ = await _run_page_ai_core(
         platform_session_factory=platform_session_factory,
         ctx=prep_deps.tenant_context,
         session_id=session_id,
@@ -1531,20 +1989,13 @@ async def run_ai_writing_assist(
         output_model=bundle.output_model,
         egress_payload=bundle.egress_payload,
         record_count=0,
+        post_validate=bundle.finalize_output,
         app_env=app_env,
         secret_box=secret_box,
         engine_pool=engine_pool,
         clock=effective_clock,
         inner_model_builder=inner_model_builder,
     )
-    try:
-        tiptap_content, content_md, title_sugg, summary_sugg = bundle.finalize_output(raw_output)
-    except AppError, ValidationError, ValueError:
-        raise AppError(
-            ErrorCode.AI_UNAVAILABLE,
-            "AI 生成的正文未能通过富文本安全校验，请调整指令后重试",
-            detail={"reason": "invalid_model_output"},
-        ) from None
     return AiWritingAssistResponse(
         content=tiptap_content,
         content_markdown=content_md,

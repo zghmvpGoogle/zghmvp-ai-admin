@@ -268,6 +268,11 @@ async def _resolve_announcement_draft_target(
                 void_reason="permission_denied",
                 detail_message=exc.message,
             )
+        has_embedded_assets = await announcements_service.draft_has_embedded_assets(
+            t_sess,
+            announcement_id=detail.id,
+            content=detail.content,
+        )
 
     if not detail.can_edit:
         return TargetPrecheckResult(
@@ -298,6 +303,19 @@ async def _resolve_announcement_draft_target(
             target_display_name=detail.title or "未命名草稿",
             void_reason="version_conflict",
             detail_message=f"该草稿当前版本为 v{detail.version}，与提交版本 v{params.expected_version} 不一致",
+        )
+    if has_embedded_assets:
+        return TargetPrecheckResult(
+            ok=False,
+            target_type="announcement",
+            target_id=str(detail.id),
+            target_version=detail.version,
+            target_display_name=detail.title or "未命名草稿",
+            void_reason="state_invalid",
+            detail_message=(
+                "该草稿包含已上传的内嵌图片或附件，AI 整篇覆盖正文会导致原有素材被移除，"
+                "请在富文本编辑器中使用写作辅助局部修改"
+            ),
         )
 
     return TargetPrecheckResult(
@@ -368,10 +386,20 @@ async def announcement_update_draft_tool(
             now=now,
         ) as t_sess,
     ):
-        # 复核公告仍为 draft 状态（防发布并发窗口）
+        # 复核公告仍为 draft 状态且未绑定内嵌图片或附件（防发布/加素材并发窗口）
         current = await announcements_service.get_announcement(deps.tenant_context, t_sess, params.announcement_id)
         if current.status is not AnnouncementStatus.DRAFT:
             raise AppError(ErrorCode.ANNOUNCEMENT_STATE_CONFLICT, "该公告已不再是草稿状态，无法更新")
+        if await announcements_service.draft_has_embedded_assets(
+            t_sess,
+            announcement_id=current.id,
+            content=current.content,
+        ):
+            raise AppError(
+                ErrorCode.ANNOUNCEMENT_STATE_CONFLICT,
+                "该草稿包含已上传的内嵌图片或附件，AI 整篇覆盖正文会导致原有素材被移除，"
+                "请在富文本编辑器中使用写作辅助局部修改",
+            )
         # 结束前面的只读隐式事务，确保 save_draft 的写守卫在干净事务中执行
         if t_sess.in_transaction():
             await t_sess.rollback()
@@ -390,6 +418,7 @@ async def announcement_update_draft_tool(
                 content=tiptap_doc,
             ),
             storage_root=storage_root,
+            forbid_dropping_bound_assets=True,
             clock=deps.clock,
         )
     return AnnouncementUpdateDraftOutput(
@@ -451,13 +480,25 @@ async def prepare_announcement_form_fill(
         ) as t_sess,
     ):
         dept_opts = await announcements_service.list_announcement_target_options(
-            t_sess, target_type=AnnouncementTargetOptionType.DEPARTMENT, limit=100
+            deps.tenant_context,
+            t_sess,
+            p_sess,
+            target_type=AnnouncementTargetOptionType.DEPARTMENT,
+            limit=100,
         )
         role_opts = await announcements_service.list_announcement_target_options(
-            t_sess, target_type=AnnouncementTargetOptionType.ROLE, limit=100
+            deps.tenant_context,
+            t_sess,
+            p_sess,
+            target_type=AnnouncementTargetOptionType.ROLE,
+            limit=100,
         )
         group_opts = await announcements_service.list_announcement_target_options(
-            t_sess, target_type=AnnouncementTargetOptionType.GROUP, limit=100
+            deps.tenant_context,
+            t_sess,
+            p_sess,
+            target_type=AnnouncementTargetOptionType.GROUP,
+            limit=100,
         )
 
     dept_by_name = {item.name: str(item.id) for item in dept_opts.items}

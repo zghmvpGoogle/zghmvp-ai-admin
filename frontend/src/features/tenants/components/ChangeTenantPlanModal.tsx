@@ -1,8 +1,9 @@
-import { Alert, Button, Description, FieldError, Label, ListBox, Modal, Select, Spinner } from '@heroui/react'
+import { Alert, Button, Modal, Spinner } from '@heroui/react'
 import { Layers } from 'lucide-react'
 import { useState } from 'react'
 
 import type { PlanListItem, TenantListItem } from '@/api/generated/model'
+import { ProSelect } from '@/components/common'
 import { useAllEnabledPlans } from '@/features/tenants/utils/enabled-plans'
 import {
   extractTenantValidationErrors,
@@ -140,49 +141,31 @@ function ChangeTenantPlanForm({ tenant, isSubmitting, onClose, onSubmit, onFatal
             </Alert.Content>
           </Alert>
         ) : (
-          <Select
+          <ProSelect
             fullWidth
             name="plan_id"
+            label="目标功能套餐"
             placeholder="请选择启用中的功能套餐"
-            value={effectiveSelectedPlanId}
-            isDisabled={isSubmitting}
+            value={effectiveSelectedPlanId ?? ''}
+            disabled={isSubmitting}
             isInvalid={Boolean(planFieldError)}
-            validationBehavior="aria"
-            onChange={(value) => {
-              const nextValue = typeof value === 'string' ? value : ''
+            errorMessage={planFieldError}
+            description={
+              isCurrentPlanEnabled
+                ? '仅展示处于启用状态的功能套餐，修改后立即生效。'
+                : '当前绑定套餐已停用，仅可切换至启用状态的功能套餐。'
+            }
+            options={enabledPlans.map((plan) => ({
+              value: plan.plan_id,
+              label: plan.name,
+              meta: plan.code,
+            }))}
+            onChange={(nextValue) => {
               setSelectedPlanId(nextValue)
               setPlanFieldError(null)
               setModalError(null)
             }}
-          >
-            <Label className="text-sm font-medium text-foreground">目标功能套餐</Label>
-            <Select.Trigger>
-              <Select.Value />
-              <Select.Indicator />
-            </Select.Trigger>
-            <Select.Popover>
-              <ListBox>
-                {enabledPlans.map((plan) => (
-                  <ListBox.Item key={plan.plan_id} id={plan.plan_id} textValue={`${plan.name}（${plan.code}）`}>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-sm text-foreground">{plan.name}</span>
-                      <span className="shrink-0 font-mono text-xs text-muted">{plan.code}</span>
-                    </div>
-                    <ListBox.ItemIndicator />
-                  </ListBox.Item>
-                ))}
-              </ListBox>
-            </Select.Popover>
-            {planFieldError !== null ? (
-              <FieldError>{planFieldError}</FieldError>
-            ) : (
-              <Description>
-                {isCurrentPlanEnabled
-                  ? '仅展示处于启用状态的功能套餐，修改后立即生效。'
-                  : '当前绑定套餐已停用，仅可切换至启用状态的功能套餐。'}
-              </Description>
-            )}
-          </Select>
+          />
         )}
       </Modal.Body>
 

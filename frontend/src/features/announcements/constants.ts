@@ -113,30 +113,6 @@ export function getAnnouncementStatsHref(
   return base
 }
 
-export function formatIsoToDateTimeLocal(iso: string | null | undefined): string {
-  if (!iso) {
-    return ''
-  }
-  const parsed = new Date(iso)
-  if (Number.isNaN(parsed.getTime())) {
-    return ''
-  }
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${String(parsed.getFullYear())}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}T${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`
-}
-
-export function parseDateTimeLocalToIso(localValue: string): string | null {
-  const trimmed = localValue.trim()
-  if (!trimmed) {
-    return null
-  }
-  const parsed = new Date(trimmed)
-  if (Number.isNaN(parsed.getTime())) {
-    return null
-  }
-  return parsed.toISOString()
-}
-
 export function parseContentDispositionFileName(headerValue: string | null): string | null {
   if (!headerValue) {
     return null

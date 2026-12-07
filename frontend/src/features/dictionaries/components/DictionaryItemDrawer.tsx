@@ -1,4 +1,4 @@
-import { Alert, Button, Drawer, Input, ListBox, Select, TextArea } from '@heroui/react'
+import { Alert, Button, Drawer, Input, TextArea } from '@heroui/react'
 import { useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 
@@ -9,7 +9,7 @@ import {
   type DictionaryItemResponse,
   type DictionaryTypeDetailResponse,
 } from '@/api/generated/model'
-import { applyServerValidationErrors, FormField, ProChip } from '@/components/common'
+import { applyServerValidationErrors, FormField, ProChip, ProSelect } from '@/components/common'
 import { DICTIONARY_COLOR_OPTIONS, DICTIONARY_STATUS_LABELS } from '@/features/dictionaries/constants'
 import { useCreateDictionaryItemMutation, useUpdateDictionaryItemMutation } from '@/features/dictionaries/hooks'
 import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
@@ -256,33 +256,23 @@ export function DictionaryItemDrawer({
                 render={({ field }) => (
                   <FormField label="标签颜色" required>
                     <div className="flex items-center gap-3">
-                      <Select
+                      <ProSelect
                         aria-label="标签颜色"
                         value={field.value}
-                        isDisabled={isBusy}
+                        disabled={isBusy}
+                        searchable={false}
                         className="flex-1"
+                        options={DICTIONARY_COLOR_OPTIONS.map((opt) => ({
+                          value: opt.value,
+                          label: opt.label,
+                        }))}
                         onChange={(selected) => {
                           const matched = DICTIONARY_COLOR_OPTIONS.find((opt) => opt.value === selected)
                           if (matched !== undefined) {
                             field.onChange(matched.value)
                           }
                         }}
-                      >
-                        <Select.Trigger>
-                          <Select.Value />
-                          <Select.Indicator />
-                        </Select.Trigger>
-                        <Select.Popover>
-                          <ListBox>
-                            {DICTIONARY_COLOR_OPTIONS.map((opt) => (
-                              <ListBox.Item key={opt.value} id={opt.value} textValue={opt.label}>
-                                {opt.label}
-                                <ListBox.ItemIndicator />
-                              </ListBox.Item>
-                            ))}
-                          </ListBox>
-                        </Select.Popover>
-                      </Select>
+                      />
 
                       <ProChip tone={watchedColor}>{watchedLabel.trim() || '预览标签'}</ProChip>
                     </div>
@@ -295,39 +285,27 @@ export function DictionaryItemDrawer({
                 name="status"
                 render={({ field }) => (
                   <FormField label="状态" required>
-                    <Select
+                    <ProSelect
                       aria-label="字典项状态"
                       value={field.value}
-                      isDisabled={isBusy}
+                      disabled={isBusy}
+                      searchable={false}
+                      options={[
+                        {
+                          value: DictionaryStatus.enabled,
+                          label: DICTIONARY_STATUS_LABELS[DictionaryStatus.enabled],
+                        },
+                        {
+                          value: DictionaryStatus.disabled,
+                          label: DICTIONARY_STATUS_LABELS[DictionaryStatus.disabled],
+                        },
+                      ]}
                       onChange={(selected) => {
                         if (selected === DictionaryStatus.enabled || selected === DictionaryStatus.disabled) {
                           field.onChange(selected)
                         }
                       }}
-                    >
-                      <Select.Trigger>
-                        <Select.Value />
-                        <Select.Indicator />
-                      </Select.Trigger>
-                      <Select.Popover>
-                        <ListBox>
-                          <ListBox.Item
-                            id={DictionaryStatus.enabled}
-                            textValue={DICTIONARY_STATUS_LABELS[DictionaryStatus.enabled]}
-                          >
-                            {DICTIONARY_STATUS_LABELS[DictionaryStatus.enabled]}
-                            <ListBox.ItemIndicator />
-                          </ListBox.Item>
-                          <ListBox.Item
-                            id={DictionaryStatus.disabled}
-                            textValue={DICTIONARY_STATUS_LABELS[DictionaryStatus.disabled]}
-                          >
-                            {DICTIONARY_STATUS_LABELS[DictionaryStatus.disabled]}
-                            <ListBox.ItemIndicator />
-                          </ListBox.Item>
-                        </ListBox>
-                      </Select.Popover>
-                    </Select>
+                    />
                   </FormField>
                 )}
               />

@@ -18,7 +18,7 @@ from app.auth.permissions import (
     DICTIONARY_TYPE_UPDATE,
 )
 from app.auth.routes import RouteCategory, route_policy
-from app.core.deps import TenantReadSession, TenantWriteSession
+from app.core.deps import PlatformSessionDep, TenantReadSession, TenantWriteSession
 from app.core.errors import ErrorCode, ErrorResponse
 from app.core.openapi import contract_examples
 from app.modules.dictionaries import service
@@ -205,10 +205,11 @@ async def get_dictionary_type_endpoint(
 async def create_dictionary_type_endpoint(
     payload: CreateDictionaryTypeRequest,
     ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
     tenant_session: TenantWriteSession,
     clock: ClockDep,
 ) -> DictionaryTypeDetailResponse:
-    return await service.create_dictionary_type(ctx, tenant_session, payload, clock=clock)
+    return await service.create_dictionary_type(ctx, tenant_session, platform_session, payload, clock=clock)
 
 
 @router.put(
@@ -231,10 +232,13 @@ async def update_dictionary_type_endpoint(
     type_id: Annotated[UUID, Path(description="字典类型编号")],
     payload: UpdateDictionaryTypeRequest,
     ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
     tenant_session: TenantWriteSession,
     clock: ClockDep,
 ) -> DictionaryTypeDetailResponse:
-    return await service.update_dictionary_type(ctx, tenant_session, type_id=type_id, payload=payload, clock=clock)
+    return await service.update_dictionary_type(
+        ctx, tenant_session, platform_session, type_id=type_id, payload=payload, clock=clock
+    )
 
 
 @router.post(
@@ -257,12 +261,14 @@ async def update_dictionary_type_status_endpoint(
     type_id: Annotated[UUID, Path(description="字典类型编号")],
     payload: UpdateDictionaryTypeStatusRequest,
     ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
     tenant_session: TenantWriteSession,
     clock: ClockDep,
 ) -> DictionaryTypeDetailResponse:
     return await service.update_dictionary_type_status(
         ctx,
         tenant_session,
+        platform_session,
         type_id=type_id,
         payload=payload,
         clock=clock,
@@ -298,9 +304,11 @@ async def update_dictionary_type_status_endpoint(
 async def delete_dictionary_type_endpoint(
     type_id: Annotated[UUID, Path(description="字典类型编号")],
     ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
     tenant_session: TenantWriteSession,
+    clock: ClockDep,
 ) -> Response:
-    await service.delete_dictionary_type(ctx, tenant_session, type_id=type_id)
+    await service.delete_dictionary_type(ctx, tenant_session, platform_session, type_id=type_id, clock=clock)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -326,10 +334,13 @@ async def create_dictionary_item_endpoint(
     type_id: Annotated[UUID, Path(description="所属字典类型编号")],
     payload: CreateDictionaryItemRequest,
     ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
     tenant_session: TenantWriteSession,
     clock: ClockDep,
 ) -> DictionaryItemResponse:
-    return await service.create_dictionary_item(ctx, tenant_session, type_id=type_id, payload=payload, clock=clock)
+    return await service.create_dictionary_item(
+        ctx, tenant_session, platform_session, type_id=type_id, payload=payload, clock=clock
+    )
 
 
 @router.put(
@@ -352,10 +363,13 @@ async def update_dictionary_item_endpoint(
     item_id: Annotated[UUID, Path(description="字典项编号")],
     payload: UpdateDictionaryItemRequest,
     ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
     tenant_session: TenantWriteSession,
     clock: ClockDep,
 ) -> DictionaryItemResponse:
-    return await service.update_dictionary_item(ctx, tenant_session, item_id=item_id, payload=payload, clock=clock)
+    return await service.update_dictionary_item(
+        ctx, tenant_session, platform_session, item_id=item_id, payload=payload, clock=clock
+    )
 
 
 @router.delete(
@@ -383,9 +397,11 @@ async def update_dictionary_item_endpoint(
 async def delete_dictionary_item_endpoint(
     item_id: Annotated[UUID, Path(description="字典项编号")],
     ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
     tenant_session: TenantWriteSession,
+    clock: ClockDep,
 ) -> Response:
-    await service.delete_dictionary_item(ctx, tenant_session, item_id=item_id)
+    await service.delete_dictionary_item(ctx, tenant_session, platform_session, item_id=item_id, clock=clock)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -421,7 +437,10 @@ async def reorder_dictionary_items_endpoint(
     type_id: Annotated[UUID, Path(description="所属字典类型编号")],
     payload: ReorderDictionaryItemsRequest,
     ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
     tenant_session: TenantWriteSession,
     clock: ClockDep,
 ) -> DictionaryTypeDetailResponse:
-    return await service.reorder_dictionary_items(ctx, tenant_session, type_id=type_id, payload=payload, clock=clock)
+    return await service.reorder_dictionary_items(
+        ctx, tenant_session, platform_session, type_id=type_id, payload=payload, clock=clock
+    )

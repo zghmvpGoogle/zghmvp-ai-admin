@@ -246,8 +246,25 @@ describe('S3B-P4 平台排障限时授权与排障模式横幅', () => {
     const user = userEvent.setup()
     const supportSession = makeTenantAdminSession(['user:employee:read'], true)
 
+    let exitedToPlatform = false
+    const platformToken = responseExamples.enterPlatform['200']
+    const platformSession: CurrentSessionResponse = {
+      ...supportSession,
+      session_type: SessionType.platform,
+      session_version: platformToken.session_version,
+      tenant: null,
+      employee: null,
+      support: null,
+      menus: [],
+      permissions: ['platform:tenant:read'],
+    }
+
     server.use(
-      http.get('/api/v1/session/me', () => HttpResponse.json(supportSession)),
+      http.post('*/api/v1/session/platform', () => {
+        exitedToPlatform = true
+        return HttpResponse.json(platformToken)
+      }),
+      http.get('*/api/v1/session/me', () => HttpResponse.json(exitedToPlatform ? platformSession : supportSession)),
       http.get('/api/v1/session/my-tenants', () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 100 })),
       http.get('/api/v1/platform/support-access', () => HttpResponse.json({ items: [] })),
       http.get('/api/v1/tenant/users/employees', () =>
@@ -272,13 +289,14 @@ describe('S3B-P4 平台排障限时授权与排障模式横幅', () => {
     // 验证 support_access_ended 映射文案与触发跳转
     expect(resolveTenantUnavailableMessage({ reason: 'support_access_ended' })).toBe('排障授权已结束，请重新选择工作区')
 
-    // 点击退出排障回工作区选择页
+    // 点击退出排障后具备平台管理员资格的账号直接调用 enterPlatformWorkspace 真正退出排障并进入平台工作区
     await user.click(screen.getByTestId('exit-support-session-btn'))
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: '选择工作区' })).toBeInTheDocument()
+      expect(screen.queryByTestId('support-session-banner')).not.toBeInTheDocument()
+      expect(screen.getAllByText('平台管理').length).toBeGreaterThan(0)
     })
 
-    // 触发 TENANT_UNAVAILABLE(support_access_ended) 在选择页显示提示
+    // 触发 TENANT_UNAVAILABLE(support_access_ended) 跳回选择工作区页并显示提示
     await manager.apiRuntime.onTenantUnavailable?.(
       {
         code: ErrorCode.TENANT_UNAVAILABLE,
@@ -291,6 +309,7 @@ describe('S3B-P4 平台排障限时授权与排障模式横幅', () => {
       } as never,
       null,
     )
+    expect(await screen.findByRole('heading', { name: '选择工作区' })).toBeInTheDocument()
     expect(await screen.findByText('排障授权已结束，请重新选择工作区')).toBeInTheDocument()
   })
 })

@@ -24,6 +24,11 @@ export interface ProRadioGroupProps {
   'data-testid'?: string
 }
 
+/**
+ * Antd 风格通用单选组组件。
+ * 当组内包含带辅助说明（description）的纵向卡片式选项时，整组统一启用卡片行高亮态（data-[selected=true]:bg-accent-soft）；
+ * 纯标签紧凑单选组则仅通过单选圆点指示器表达选中态，保持表单行内视觉克制一致。
+ */
 export function ProRadioGroup({
   id,
   name,
@@ -39,6 +44,10 @@ export function ProRadioGroup({
   'aria-labelledby': ariaLabelledBy,
   'data-testid': testId,
 }: ProRadioGroupProps) {
+  const useCardRowStyle =
+    orientation === 'vertical' &&
+    options.some((opt) => opt.description !== undefined && opt.description !== null && opt.description !== '')
+
   return (
     <RadioGroup
       id={id}
@@ -56,19 +65,29 @@ export function ProRadioGroup({
       {label !== undefined && label !== null && label !== '' ? (
         <Label className="text-xs font-medium text-foreground">{label}</Label>
       ) : null}
-      {options.map((opt) => (
-        <Radio key={opt.value} value={opt.value} isDisabled={opt.disabled}>
-          <Radio.Content className="inline-flex items-center gap-2 text-xs text-foreground sm:text-sm">
+      {options.map((opt) => {
+        const hasDesc = opt.description !== undefined && opt.description !== null && opt.description !== ''
+        return (
+          <Radio
+            key={opt.value}
+            value={opt.value}
+            isDisabled={opt.disabled}
+            className={
+              useCardRowStyle
+                ? 'items-start gap-2 rounded-sm px-2 py-1.5 data-[selected=true]:bg-accent-soft'
+                : undefined
+            }
+          >
             <Radio.Control>
               <Radio.Indicator />
             </Radio.Control>
-            <span>{opt.label}</span>
-          </Radio.Content>
-          {opt.description !== undefined && opt.description !== null && opt.description !== '' ? (
-            <Description className="text-xs text-muted">{opt.description}</Description>
-          ) : null}
-        </Radio>
-      ))}
+            <Radio.Content className="flex flex-col gap-0.5 text-xs text-foreground sm:text-sm">
+              <Label className="text-xs font-normal text-current sm:text-sm">{opt.label}</Label>
+              {hasDesc ? <Description className="text-xs text-muted">{opt.description}</Description> : null}
+            </Radio.Content>
+          </Radio>
+        )
+      })}
     </RadioGroup>
   )
 }

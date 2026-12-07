@@ -110,6 +110,20 @@ export interface ClearAndResetSessionOptions {
   broadcast?: boolean
 }
 
+export interface SelfCredentialHoldOptions {
+  allowedPathname: string
+  maxHoldMs?: number
+}
+
+export interface SelfCredentialHoldHandle {
+  /** 标记自重置请求已完成并返回一次性凭据：此后连同原重置路径在内的全部鉴权请求均一律拦截 */
+  markCredentialDisplayed: () => void
+  /** 自重置请求失败时释放挂起：若挂起期间未收到服务端撤销则恢复 SSE，否则立即执行延后的撤销清理 */
+  cancelIfNotRevoked: () => Promise<void>
+  /** 一次性凭据弹窗关闭时终结会话：立即清空凭据、广播其他标签页并跳转登录页 */
+  finalizeAndClearSession: (revokedReasonMessage?: string | null) => Promise<void>
+}
+
 export interface CreateSessionManagerOptions {
   store?: SessionStore
   queryClient?: QueryClient
@@ -154,6 +168,7 @@ export interface SessionManager {
   setGetCurrentPathname: (getter: (() => string) | null) => void
   pauseAutoRefresh: () => () => void
   isAutoRefreshPaused: () => boolean
+  beginSelfCredentialHold: (options: SelfCredentialHoldOptions) => SelfCredentialHoldHandle
   subscribeAnnouncementAckRequired: (handler: (error: ApiError) => void) => () => void
   subscribeSessionReset: (handler: (reason: 'switch' | 'clear') => void) => () => void
   dispose: () => void
@@ -268,8 +283,49 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
   let lastRefreshSwitchLocalVersion: number | null = null
   let lastReadyLocalVersion: number | null = null
   let autoRefreshPauseCount = 0
+  let activeSelfCredentialHold: {
+    epoch: number
+    allowedPathname: string
+    credentialDisplayed: boolean
+    deferredRevokeMessage: string | null
+    hasDeferredRevoke: boolean
+    timeoutId: ReturnType<typeof globalThis.setTimeout> | null
+    releasePause: () => void
+  } | null = null
   const announcementAckListeners = new Set<(error: ApiError) => void>()
   const sessionResetListeners = new Set<(reason: 'switch' | 'clear') => void>()
+
+  function clearActiveSelfCredentialHold(): typeof activeSelfCredentialHold {
+    const current = activeSelfCredentialHold
+    if (current === null) {
+      return null
+    }
+    activeSelfCredentialHold = null
+    if (current.timeoutId !== null) {
+      globalThis.clearTimeout(current.timeoutId)
+    }
+    current.releasePause()
+    return current
+  }
+
+  function deferRevocationIfHoldingSelfCredential(reasonMessage: string | null, epoch?: number | null): boolean {
+    if (activeSelfCredentialHold === null) {
+      return false
+    }
+    const liveEpoch = store.getState().sessionVersion
+    if (activeSelfCredentialHold.epoch !== liveEpoch) {
+      clearActiveSelfCredentialHold()
+      return false
+    }
+    if (epoch !== undefined && epoch !== null && epoch !== liveEpoch) {
+      return false
+    }
+    activeSelfCredentialHold.hasDeferredRevoke = true
+    if (reasonMessage !== null && reasonMessage.length > 0) {
+      activeSelfCredentialHold.deferredRevokeMessage = reasonMessage
+    }
+    return true
+  }
 
   function notifySessionReset(reason: 'switch' | 'clear'): void {
     for (const listener of [...sessionResetListeners]) {
@@ -345,6 +401,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
   async function clearAndResetSessionInternal(
     clearOptions?: ClearAndResetSessionOptions & { fromRemote?: boolean },
   ): Promise<void> {
+    clearActiveSelfCredentialHold()
     const revokedReasonMessage = clearOptions?.revokedReasonMessage ?? null
     const shouldBroadcast = Boolean(clearOptions?.broadcast)
     const shouldRedirect = clearOptions?.redirectToLogin ?? true
@@ -737,6 +794,9 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       }
     },
     onRemoteSessionLoggedOut: async (message) => {
+      if (deferRevocationIfHoldingSelfCredential(message.reasonMessage ?? null)) {
+        return
+      }
       await clearAndResetSessionInternal({
         revokedReasonMessage: message.reasonMessage,
         redirectToLogin: true,
@@ -908,9 +968,29 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     getSessionVersion: () => store.getState().sessionVersion,
     getServerWorkspace: () => getKnownServerWorkspace(store.getState()),
     getSessionAbortSignal: () => sessionAbortController.signal,
+    isRequestBlockedByHold: (method, pathname) => {
+      if (activeSelfCredentialHold === null) {
+        return false
+      }
+      if (activeSelfCredentialHold.epoch !== store.getState().sessionVersion) {
+        clearActiveSelfCredentialHold()
+        return false
+      }
+      if (
+        !activeSelfCredentialHold.credentialDisplayed &&
+        method.toUpperCase() === 'POST' &&
+        pathname === activeSelfCredentialHold.allowedPathname
+      ) {
+        return false
+      }
+      return true
+    },
     refreshAccessToken: (refreshOptions) => refreshAccessToken(refreshOptions),
     onSessionRevoked: async (error, originEpoch) => {
       if (originEpoch !== null && store.getState().sessionVersion !== originEpoch) {
+        return
+      }
+      if (deferRevocationIfHoldingSelfCredential(error.response.message || DEFAULT_REVOKED_MESSAGE, originEpoch)) {
         return
       }
       await clearAndResetSessionInternal({
@@ -921,6 +1001,9 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     },
     onAuthRequired: async (_error, originEpoch) => {
       if (originEpoch !== null && store.getState().sessionVersion !== originEpoch) {
+        return
+      }
+      if (deferRevocationIfHoldingSelfCredential(null, originEpoch)) {
         return
       }
       await clearAndResetSessionInternal({
@@ -1384,6 +1467,78 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     isAutoRefreshPaused() {
       return autoRefreshPauseCount > 0
     },
+    beginSelfCredentialHold(holdOptions) {
+      clearActiveSelfCredentialHold()
+      const holdEpoch = store.getState().sessionVersion
+      autoRefreshPauseCount += 1
+      let pauseReleased = false
+      const releasePause = () => {
+        if (!pauseReleased) {
+          pauseReleased = true
+          autoRefreshPauseCount = Math.max(0, autoRefreshPauseCount - 1)
+        }
+      }
+      sseClient.stop()
+      const maxHoldMs = holdOptions.maxHoldMs ?? 15 * 60 * 1000
+      const entry = {
+        epoch: holdEpoch,
+        allowedPathname: holdOptions.allowedPathname,
+        credentialDisplayed: false,
+        deferredRevokeMessage: null as string | null,
+        hasDeferredRevoke: false,
+        timeoutId: null as ReturnType<typeof globalThis.setTimeout> | null,
+        releasePause,
+      }
+      entry.timeoutId = globalThis.setTimeout(() => {
+        if (activeSelfCredentialHold === entry) {
+          const message = entry.deferredRevokeMessage ?? '您的密码已重置，请使用临时密码重新登录并修改密码'
+          void clearAndResetSessionInternal({
+            revokedReasonMessage: message,
+            redirectToLogin: true,
+            broadcast: true,
+          })
+        }
+      }, maxHoldMs)
+      activeSelfCredentialHold = entry
+
+      return {
+        markCredentialDisplayed() {
+          if (activeSelfCredentialHold === entry) {
+            entry.credentialDisplayed = true
+          }
+        },
+        async cancelIfNotRevoked() {
+          if (activeSelfCredentialHold !== entry) {
+            return
+          }
+          const released = clearActiveSelfCredentialHold()
+          if (released?.hasDeferredRevoke) {
+            await clearAndResetSessionInternal({
+              revokedReasonMessage: released.deferredRevokeMessage ?? DEFAULT_REVOKED_MESSAGE,
+              redirectToLogin: true,
+              broadcast: true,
+            })
+            return
+          }
+          const currentSession = store.getState().session
+          if (store.getState().accessToken !== null && isSseEligibleSession(currentSession)) {
+            sseClient.start()
+          }
+        },
+        async finalizeAndClearSession(revokedReasonMessage) {
+          const released = activeSelfCredentialHold === entry ? clearActiveSelfCredentialHold() : null
+          const finalMessage =
+            revokedReasonMessage ??
+            released?.deferredRevokeMessage ??
+            '您的密码已重置，请使用临时密码重新登录并修改密码'
+          await clearAndResetSessionInternal({
+            revokedReasonMessage: finalMessage,
+            redirectToLogin: true,
+            broadcast: true,
+          })
+        },
+      }
+    },
     subscribeAnnouncementAckRequired(handler) {
       announcementAckListeners.add(handler)
       return () => {
@@ -1397,6 +1552,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       }
     },
     dispose() {
+      clearActiveSelfCredentialHold()
       sseClient.stop()
       sessionAbortController.abort()
       coordinator.dispose()
