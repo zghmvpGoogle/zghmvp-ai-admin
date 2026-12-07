@@ -1058,9 +1058,20 @@ def test_m35_support_proxy_audit_records_500_on_unhandled_route_exception(
                 )
                 raise RuntimeError("模拟排障路由未捕获 500 异常")
 
+            @app.get("/api/v1/_test_m35_support_cancelled")
+            async def _cancelled_route(request: Request) -> dict[str, str]:
+                request.state.support_audit_meta = SupportRequestAuditMeta(
+                    tenant_id=tenant_a.tenant_id,
+                    support_grant_id=grant_id,
+                    platform_admin_account_id=admin_id,
+                    operation_id="testSupportClientDisconnected",
+                )
+                raise asyncio.CancelledError
+
             with TestClient(app, raise_server_exceptions=False) as client:
                 r = client.get("/api/v1/_test_m35_support_crash")
                 assert r.status_code == 500
+                client.get("/api/v1/_test_m35_support_cancelled")
 
             async def _check_tenant_audit() -> None:
                 eng = create_platform_engine(db_url)

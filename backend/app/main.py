@@ -178,7 +178,7 @@ class _TenantProxyAuditMiddleware:
         with bind_tenant_audit_proxy(None):
             try:
                 await self._app(scope, receive, _send)
-            except BaseException:
+            except Exception:
                 if not audit_flushed:
                     audit_flushed = True
                     try:

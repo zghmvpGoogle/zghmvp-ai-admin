@@ -424,7 +424,7 @@ async def converge_stale_paused_runs_in_tx(
                 await tenant_session.execute(
                     select(AiConfirmation)
                     .where(AiConfirmation.paused_run_id == run_row.id)
-                    .order_by(AiConfirmation.created_at.asc(), AiConfirmation.id.asc())
+                    .order_by(AiConfirmation.id.asc())
                     .with_for_update()
                 )
             )
@@ -519,29 +519,38 @@ async def save_confirmation_decision(
     """逐卡保存确认凭证决定（只记录决定，不消费、不执行；过期记 rejected+expired 返回 200 防批次卡死）。"""
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
 
-    conf = (
+    # 先无锁读取目标凭证的归属与 paused_run_id，再严格按 AiRun -> AiConfirmation(id ASC) 顺序加锁，
+    # 与 converge_stale_paused_runs_in_tx 保持一致锁序，消除并发确认与状态收敛之间的死锁环路。
+    conf_meta = (
         await tenant_session.execute(
-            select(AiConfirmation).where(AiConfirmation.id == confirmation_id).with_for_update()
+            select(AiConfirmation.account_id, AiConfirmation.paused_run_id).where(AiConfirmation.id == confirmation_id)
         )
-    ).scalar_one_or_none()
-    if conf is None or conf.account_id != ctx.account_id:
+    ).one_or_none()
+    if conf_meta is None or conf_meta.account_id != ctx.account_id:
         raise AppError(ErrorCode.NOT_FOUND, "确认凭证不存在")
+    paused_run_id = conf_meta.paused_run_id
 
     run_row = (
-        await tenant_session.execute(select(AiRun).where(AiRun.id == conf.paused_run_id).with_for_update())
+        await tenant_session.execute(
+            select(AiRun).where(AiRun.id == paused_run_id).with_for_update().execution_options(populate_existing=True)
+        )
     ).scalar_one_or_none()
     batch_confs = list(
         (
             await tenant_session.execute(
                 select(AiConfirmation)
-                .where(AiConfirmation.paused_run_id == conf.paused_run_id)
-                .order_by(AiConfirmation.created_at.asc(), AiConfirmation.id.asc())
+                .where(AiConfirmation.paused_run_id == paused_run_id)
+                .order_by(AiConfirmation.id.asc())
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         .scalars()
         .all()
     )
+    conf = next((item for item in batch_confs if item.id == confirmation_id), None)
+    if conf is None or conf.account_id != ctx.account_id:
+        raise AppError(ErrorCode.NOT_FOUND, "确认凭证不存在")
 
     if conf.session_id != session_id or conf.session_version != session_version:
         await _terminate_paused_batch_in_tx(

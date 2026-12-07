@@ -467,6 +467,26 @@ def test_m16_postgresql_conf_wal_archive_command_atomic_and_idempotent(tmp_path:
     assert r3.returncode != 0
     assert "冲突" in r3.stderr
 
+    # 4) 源文件不存在（cp 失败）-> 必须返回非 0，绝不静默返回 0 导致 PG 误删未归档 WAL，且无 .tmp 残留
+    missing_seg_name = "000000010000000000000002"
+    r4 = _run_archive(src_dir / missing_seg_name, missing_seg_name)
+    assert r4.returncode != 0
+    assert not (wal_dir / missing_seg_name).exists()
+    assert list(wal_dir.glob(".tmp.*")) == []
+
+    # 5) 归档目录只读不可写（模拟 /backups 卷写满或只读挂载导致复制失败）-> 必须返回非 0 且无目标或 .tmp 残留
+    ro_seg_name = "000000010000000000000003"
+    ro_src_seg = src_dir / ro_seg_name
+    ro_src_seg.write_bytes(b"WAL-READONLY-TEST-" * 64)
+    wal_dir.chmod(0o555)
+    try:
+        r5 = _run_archive(ro_src_seg, ro_seg_name)
+        assert r5.returncode != 0
+        assert not (wal_dir / ro_seg_name).exists()
+        assert list(wal_dir.glob(".tmp.*")) == []
+    finally:
+        wal_dir.chmod(0o755)
+
 
 def test_m17_ai_stream_no_buffering_headers_and_nginx_dedicated_chat_location() -> None:
     """M-17：AdminVercelAIEventStream 输出反缓冲响应头，且生产 Nginx 为 AI chat 流配置独立无缓冲 240s 超时 location。"""

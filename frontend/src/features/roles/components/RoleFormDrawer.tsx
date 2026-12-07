@@ -546,6 +546,7 @@ export function RoleFormDrawer({
                     label="数据范围"
                     value={watchedScopeType}
                     disabled={isReadOnly || isPending}
+                    className="rounded-md border border-border bg-surface p-2.5"
                     options={DATA_SCOPE_OPTIONS.map((scopeOpt) => ({
                       value: scopeOpt.value,
                       label: scopeOpt.label,

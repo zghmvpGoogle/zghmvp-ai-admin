@@ -1387,6 +1387,9 @@ async def stream_ai_chat(
                     AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，已中止当前对话生成")
                 )
 
+        # 以 session_changed LISTEN 通知为主通道，低频周期看门狗（5 秒）仅作断线兜底校准，避免高频占用平台连接池
+        watchdog_poll_seconds = 5.0
+
         async def _periodic_session_watchdog() -> None:
             while not stream_done.is_set() and not session_invalidated.is_set():
                 try:
@@ -1397,7 +1400,7 @@ async def stream_ai_chat(
                 except Exception:
                     pass
                 try:
-                    await asyncio.wait_for(stream_done.wait(), timeout=0.5)
+                    await asyncio.wait_for(stream_done.wait(), timeout=watchdog_poll_seconds)
                     return
                 except TimeoutError:
                     continue
