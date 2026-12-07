@@ -31,6 +31,7 @@ import {
   confirmationCardsReducer,
   executeConfirmationDecisionFlow,
   hasBlockingPendingConfirmations,
+  hasStalledDecidedBatch,
   type ManagedConfirmationCard,
 } from '@/features/ai/confirmation-state'
 import {
@@ -240,6 +241,7 @@ export function AiAssistantSidebar({
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null)
   const [chatError, setChatError] = useState<string | null>(null)
   const [isCreatingConv, setIsCreatingConv] = useState(false)
+  const [isCancellingBatch, setIsCancellingBatch] = useState(false)
   const [cardsState, dispatchCards] = useReducer(confirmationCardsReducer, {})
   const cardsStateRef = useRef(cardsState)
 
@@ -461,6 +463,7 @@ export function AiAssistantSidebar({
 
   const isStreaming = status === 'streaming' || status === 'submitted'
   const hasPendingConfirmations = useMemo(() => hasBlockingPendingConfirmations(cardsState), [cardsState])
+  const hasStalledBatch = useMemo(() => hasStalledDecidedBatch(cardsState), [cardsState])
 
   const handleCreateNewConversation = async (): Promise<string | null> => {
     if (isStreaming) {
@@ -550,7 +553,7 @@ export function AiAssistantSidebar({
 
   const handleSend = async () => {
     const trimmed = inputText.trim()
-    if (!trimmed || isStreaming || hasPendingConfirmations) {
+    if (!trimmed || isStreaming || hasPendingConfirmations || hasStalledBatch) {
       return
     }
     setChatError(null)
@@ -596,6 +599,57 @@ export function AiAssistantSidebar({
 
   const handleLocalExpire = (confirmationId: string) => {
     dispatchCards({ type: 'MARK_LOCAL_EXPIRED', confirmationId })
+  }
+
+  const handleResumeStalledBatch = async () => {
+    if (isStreaming || isCancellingBatch || !hasStalledBatch) {
+      return
+    }
+    setChatError(null)
+    lastStreamErrorFromDataRef.current = null
+    try {
+      await sendMessage()
+    } catch (err) {
+      if (!isStaleSessionResponseError(err)) {
+        setChatError(formatAiErrorMessage(err, '继续执行确认批次失败，请稍后重试'))
+      }
+    }
+  }
+
+  const handleCancelStalledBatch = async () => {
+    if (isStreaming || isCancellingBatch) {
+      return
+    }
+    const targetOpenCard = Object.values(cardsState).find(
+      (card) => card.payload.state === AiConfirmationState.open && card.payload.outcome == null,
+    )
+    if (!targetOpenCard) {
+      return
+    }
+    setChatError(null)
+    setIsCancellingBatch(true)
+    try {
+      const resp = await saveAiConfirmationDecision(targetOpenCard.payload.confirmation_id, {
+        decision: 'cancel_batch',
+      })
+      if (resp.status === 200) {
+        dispatchCards({ type: 'INVALIDATE_ALL_WITH_REASON', voidReason: 'user_cancelled_batch' })
+        refreshConversationList()
+      }
+    } catch (err) {
+      if (isStaleSessionResponseError(err)) {
+        return
+      }
+      if (err instanceof ApiError && err.code === ErrorCode.AI_CONFIRMATION_INVALID) {
+        const reason = typeof err.detail?.reason === 'string' ? err.detail.reason : 'state_invalid'
+        dispatchCards({ type: 'INVALIDATE_ALL_WITH_REASON', voidReason: reason })
+        refreshConversationList()
+        return
+      }
+      setChatError(formatAiErrorMessage(err, '放弃待确认批次失败，请稍后重试'))
+    } finally {
+      setIsCancellingBatch(false)
+    }
   }
 
   // 构建按 tool_call_id 索引的确认卡片，便于与助手消息部件一一对应并避免重复渲染
@@ -927,6 +981,46 @@ export function AiAssistantSidebar({
               />
             ))}
 
+          {!isStreaming && hasStalledBatch ? (
+            <div
+              data-testid="ai-stalled-batch-recovery"
+              role="region"
+              aria-label="中断确认批次恢复操作"
+              className="flex flex-col gap-2 rounded-lg border border-warning-border bg-warning-soft px-3 py-2.5 text-xs text-warning-soft-foreground"
+            >
+              <p className="leading-5">
+                检测到上一次确认批次的选择已保存，但恢复流中断尚未完成。您可以继续完成该批次，或主动放弃本批次后继续提问。
+              </p>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-testid="ai-cancel-stalled-batch-btn"
+                  isDisabled={isCancellingBatch}
+                  isPending={isCancellingBatch}
+                  onPress={() => {
+                    void handleCancelStalledBatch()
+                  }}
+                >
+                  放弃本批次
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  data-testid="ai-resume-stalled-batch-btn"
+                  isDisabled={isCancellingBatch}
+                  onPress={() => {
+                    void handleResumeStalledBatch()
+                  }}
+                >
+                  继续完成
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
           {isStreaming ? (
             <div className="flex items-center gap-2 text-xs text-muted">
               <Spinner size="sm" />
@@ -946,7 +1040,9 @@ export function AiAssistantSidebar({
             void stop()
           }}
           isStreaming={isStreaming}
-          disabledReason={hasPendingConfirmations ? '请先处理待确认操作' : null}
+          disabledReason={
+            hasPendingConfirmations ? '请先处理待确认操作' : hasStalledBatch ? '请先继续或放弃已保存的确认批次' : null
+          }
         />
       </aside>
 

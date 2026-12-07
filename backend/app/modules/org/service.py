@@ -28,12 +28,14 @@ from app.auth import (
     TenantContext,
     authorize_record,
     bump_policy_version,
+    scope_filter,
     write_tenant_audit,
 )
 from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
 from app.auth.permissions import (
     ORG_DEPARTMENT_CREATE,
     ORG_DEPARTMENT_DELETE,
+    ORG_DEPARTMENT_READ,
     ORG_DEPARTMENT_UPDATE,
 )
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
@@ -1021,14 +1023,22 @@ async def department_exists(
     return found is not None
 
 
-# 不注册为 AI 工具：供公告等跨模块按关键词检索部门目标可选项（仅返回编号与名称）。
+# 不注册为 AI 工具：供公告等跨模块按当前主体可见部门范围与关键词检索部门目标可选项（仅返回编号与名称）。
 async def list_department_target_options(
+    ctx: TenantContext,
     tenant_session: AsyncSession,
     *,
     keyword: str | None = None,
     limit: int = 50,
 ) -> list[tuple[UUID, str]]:
-    stmt = select(Department.id, Department.name)
+    stmt = select(Department.id, Department.name).where(
+        scope_filter(
+            ctx,
+            ORG_DEPARTMENT_READ,
+            domain_column=Department.id,
+            owner_column=sa.literal(None, type_=sa.Uuid()),
+        )
+    )
     if keyword is not None and keyword.strip():
         escaped = keyword.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         stmt = stmt.where(Department.name.ilike(f"%{escaped}%", escape="\\"))

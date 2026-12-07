@@ -1,4 +1,4 @@
-import { Alert, Button, Checkbox, CloseButton, Modal, Spinner } from '@heroui/react'
+import { Alert, Button, Checkbox, CloseButton, Modal, Spinner, TextArea } from '@heroui/react'
 import { FilePlus2, Replace, Sparkles } from 'lucide-react'
 import { type KeyboardEvent, useRef, useState } from 'react'
 import { useStore } from 'zustand'
@@ -184,7 +184,8 @@ export function AiWritingAssist({
                 ))}
               </div>
 
-              <textarea
+              <TextArea
+                fullWidth
                 rows={3}
                 aria-label="补充写作指令"
                 data-testid="ai-writing-instruction"
@@ -201,7 +202,7 @@ export function AiWritingAssist({
                 }}
                 onKeyDown={handleKeyDown}
                 placeholder={AI_WRITING_MODE_META[mode].placeholder}
-                className="w-full resize-none rounded-lg border border-border bg-surface p-2.5 text-xs leading-relaxed text-foreground focus-visible:outline-2 focus-visible:outline-accent"
+                className="resize-none text-xs leading-relaxed"
               />
 
               <div className="flex items-center justify-between gap-2">

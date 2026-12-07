@@ -9,6 +9,11 @@ from sqlalchemy.exc import ArgumentError
 TENANT_CODE_PATTERN = re.compile(r"\A[a-z][a-z0-9_]{1,29}\Z")
 _TENANT_DATABASE_PREFIX = "tenant_"
 TENANT_IDENTITY_COMMENT_PREFIX = "zghmvp-tenant:"
+RESTORE_STAGING_DATABASE_PREFIX = "zghmvp_restore_stage_"
+RESTORE_PRESERVED_DATABASE_PREFIX = "zghmvp_restore_prev_"
+RESTORE_STAGING_COMMENT_PREFIX = "zghmvp-restore-stage:"
+RESTORE_PRESERVED_COMMENT_PREFIX = "zghmvp-restore-prev:"
+_PG_MAX_IDENTIFIER_BYTES = 63
 _FORBIDDEN_QUERY_PARAMS = frozenset({"dbname", "database", "service", "password", "sslpassword"})
 
 
@@ -39,6 +44,40 @@ def tenant_identity_marker(tenant_id: UUID) -> str:
     if not isinstance(tenant_id, UUID):
         raise TypeError("租户编号必须为 UUID")
     return f"{TENANT_IDENTITY_COMMENT_PREFIX}{tenant_id}"
+
+
+def tenant_restore_staging_database_name(run_id: UUID) -> str:
+    """生成与 tenant_* 命名空间词法完全互斥的单租户恢复暂存库名（≤ 63 字节）。"""
+    if not isinstance(run_id, UUID):
+        raise TypeError("恢复运行编号必须为 UUID")
+    name = f"{RESTORE_STAGING_DATABASE_PREFIX}{run_id.hex}"
+    if name.startswith(_TENANT_DATABASE_PREFIX) or len(name.encode("utf-8")) > _PG_MAX_IDENTIFIER_BYTES:
+        raise ValueError(f"恢复暂存库名不满足隔离与长度约束：{name}")
+    return name
+
+
+def tenant_restore_preserved_database_name(run_id: UUID) -> str:
+    """生成与 tenant_* 命名空间词法完全互斥的单租户恢复前旧库保留名（≤ 63 字节）。"""
+    if not isinstance(run_id, UUID):
+        raise TypeError("恢复运行编号必须为 UUID")
+    name = f"{RESTORE_PRESERVED_DATABASE_PREFIX}{run_id.hex}"
+    if name.startswith(_TENANT_DATABASE_PREFIX) or len(name.encode("utf-8")) > _PG_MAX_IDENTIFIER_BYTES:
+        raise ValueError(f"恢复保留库名不满足隔离与长度约束：{name}")
+    return name
+
+
+def tenant_restore_staging_marker(tenant_id: UUID, run_id: UUID) -> str:
+    """生成单租户恢复暂存库权威 COMMENT 身份标记（绑定租户编号与恢复运行编号）。"""
+    if not isinstance(tenant_id, UUID) or not isinstance(run_id, UUID):
+        raise TypeError("租户编号与恢复运行编号必须为 UUID")
+    return f"{RESTORE_STAGING_COMMENT_PREFIX}{tenant_id}:{run_id}"
+
+
+def tenant_restore_preserved_marker(tenant_id: UUID, run_id: UUID) -> str:
+    """生成单租户恢复保留旧库权威 COMMENT 身份标记（绑定租户编号与恢复运行编号）。"""
+    if not isinstance(tenant_id, UUID) or not isinstance(run_id, UUID):
+        raise TypeError("租户编号与恢复运行编号必须为 UUID")
+    return f"{RESTORE_PRESERVED_COMMENT_PREFIX}{tenant_id}:{run_id}"
 
 
 def parse_platform_database_url(platform_database_url: str | URL) -> URL:

@@ -30,7 +30,7 @@ from app.auth.permissions import (
     PLATFORM_ADMIN_UPDATE_STATUS,
     is_available_platform_admin,
 )
-from app.auth.sessions import CLI_PASSWORD_RESET_REASON, revoke_account_sessions
+from app.auth.sessions import CLI_PASSWORD_RESET_REASON, revoke_account_sessions, revoke_platform_admin_sessions
 from app.core.config_registry import PAGE_SIZE_MAX_KEY
 from app.core.config_store import get_config_value
 from app.core.errors import AppError, ErrorCode
@@ -987,12 +987,11 @@ async def update_platform_admin_status(
 
         target_admin.status = PlatformAdminStatus.DISABLED
         target_admin.status_changed_at = now
-        revoked_platform_count = await revoke_account_sessions(
+        revoked_platform_count = await revoke_platform_admin_sessions(
             session,
             target_account.id,
             reason=PLATFORM_ADMIN_DISABLED_REASON,
             revoked_at=now,
-            session_type=SessionType.PLATFORM,
         )
         remaining_active_count = len(available_admin_ids - {target_account.id})
         await session.flush()

@@ -51,14 +51,15 @@ from app.auth.permissions import (
     resolve_platform_subject,
 )
 from app.auth.policy_version import PolicyChangePublisher
-from app.auth.sessions import TENANT_DISABLED_REVOKED_REASON
+from app.auth.sessions import TENANT_DISABLED_REVOKED_REASON, revoke_loaded_sessions
 from app.core.config_registry import PAGE_SIZE_MAX_KEY
 from app.core.config_store import get_config_value
 from app.core.errors import AppError, ErrorCode
 from app.core.security import generate_temporary_password, hash_password_async
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin
 from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, record_platform_audit
-from app.db.platform.auth_sessions import ServerSession, SessionStatus
+from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
+from app.db.platform.ops import TenantRestoreRun, TenantRestoreStatus
 from app.db.platform.plans import Plan
 from app.db.platform.support_access import SupportAccessGrant
 from app.db.platform.tenants import (
@@ -86,6 +87,7 @@ from app.modules.tenants.schemas import (
     PROVISIONING_STEP_TITLES,
     PROVISIONING_STEPS,
     PROVISIONING_TOTAL_STEPS,
+    TENANT_DROP_DATABASE_TASK_NAME,
     TENANT_PROVISION_TASK_NAME,
     CreateTenantRequest,
     CreateTenantResponse,
@@ -96,6 +98,7 @@ from app.modules.tenants.schemas import (
     TenantAdminCandidateListResponse,
     TenantDetailResponse,
     TenantDisplayStatus,
+    TenantDropDatabasePayload,
     TenantInitialAdminSummary,
     TenantListItem,
     TenantListResponse,
@@ -106,6 +109,7 @@ from app.modules.tenants.schemas import (
     TenantProvisionPayload,
     UpdateTenantExpiryRequest,
     UpdateTenantPlanRequest,
+    tenant_drop_database_lock,
     tenant_provision_lock,
 )
 from app.tasks.dispatch import (
@@ -121,16 +125,19 @@ from app.tasks.dispatch import (
     report_progress,
 )
 from app.tenancy import (
+    DropTenantDatabaseOutcome,
     TenantEnginePool,
     TenantMigrationOutcome,
     create_tenant_database,
     dispose_tenant_engine,
     drop_tenant_database,
+    get_bound_migration_database_url,
     get_tenant_schema_head,
     migrate_tenant,
     open_tenant_provisioning_session,
     resolve_tenant_display_status,
     tenant_database_name,
+    tenant_identity_marker,
     validate_tenant_code,
 )
 from app.tenancy.builtin_dictionaries import sync_builtin_dictionaries
@@ -3105,87 +3112,249 @@ async def delete_tenant_execute(
     now: datetime,
     engine_pool: TenantEnginePool | None = None,
     actor_description: str | None = None,
+    migration_database_url: str | URL | None = None,
 ) -> dict[str, object]:
-    """删除已开通且停用租户的高危执行器（核对前置条件、物理删库、清理平台关联、保留平台账号与审批历史）。"""
-    tenant = await _lock_tenant_for_update_or_none(platform_session, tenant_id)
-    if tenant is None:
-        raise AppError(ErrorCode.NOT_FOUND, "目标租户不存在或已被删除")
+    """删除已开通且停用租户的高危执行器（预检全部约束与库身份、解绑会话、物理删库或派发具权 Worker、记录审计）。"""
+    async with platform_session.begin_nested():
+        tenant = await _lock_tenant_for_update_or_none(platform_session, tenant_id)
+        if tenant is None:
+            raise AppError(ErrorCode.NOT_FOUND, "目标租户不存在或已被删除")
 
-    if tenant.lifecycle_status is not TenantLifecycleStatus.DISABLED or tenant.ready_at is None:
-        raise AppError(
-            ErrorCode.TENANT_STATE_CONFLICT,
-            "仅已完成开通且处于停用状态的租户允许执行删除",
-            detail={"lifecycle_status": tenant.lifecycle_status.value},
-        )
-
-    tenant_code = tenant.code
-    database_name = tenant.database_name
-    platform_url = _resolve_platform_url_from_session(platform_session)
-
-    # 1. 撤销并解绑全部引用该租户的会话（释放 tenants.id 外键约束）
-    sess_rows = list(
-        (
-            await platform_session.execute(
-                select(ServerSession).where(ServerSession.current_tenant_id == tenant_id).with_for_update()
+        if tenant.lifecycle_status is not TenantLifecycleStatus.DISABLED or tenant.ready_at is None:
+            raise AppError(
+                ErrorCode.TENANT_STATE_CONFLICT,
+                "仅已完成开通且处于停用状态的租户允许执行删除",
+                detail={"lifecycle_status": tenant.lifecycle_status.value},
             )
-        )
-        .scalars()
-        .all()
-    )
-    revoked_session_count = 0
-    for sess in sess_rows:
-        if sess.status is SessionStatus.ACTIVE:
-            sess.status = SessionStatus.REVOKED
-            sess.revoked_at = now
-            sess.revoked_reason = "tenant_deleted"
-            revoked_session_count += 1
-        sess.current_tenant_id = None
-        sess.support_grant_id = None
-    await platform_session.flush()
 
-    # 2. 复用 S2 库身份核对物理删库原语（经迁移账号引擎执行）
-    await drop_tenant_database(
-        None,
-        tenant_id=tenant_id,
-        tenant_code=tenant_code,
-        database_name=database_name,
+        tenant_code = tenant.code
+        database_name = tenant.database_name
+        platform_url = _resolve_platform_url_from_session(platform_session)
+
+        # 1. 预检单租户恢复运行台账（tenants.id -> tenant_restore_runs ON DELETE RESTRICT）：
+        #    进行中恢复或仍留有未清理保留旧库时拒绝删除；已完结历史台账提取摘要归入删除审计后随租户一并清理。
+        restore_runs = list(
+            (
+                await platform_session.execute(
+                    select(TenantRestoreRun)
+                    .where(TenantRestoreRun.tenant_id == tenant_id)
+                    .order_by(TenantRestoreRun.id.asc())
+                    .with_for_update()
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for run in restore_runs:
+            if run.status == TenantRestoreStatus.RUNNING.value:
+                raise AppError(
+                    ErrorCode.TENANT_STATE_CONFLICT,
+                    "目标租户存在正在执行的单租户恢复任务，请待恢复完结后再执行删除",
+                    detail={"restore_run_id": str(run.id), "restore_status": run.status},
+                )
+            if run.preserved_old_db_name:
+                preserved_exists = (
+                    await platform_session.execute(
+                        text("SELECT 1 FROM pg_catalog.pg_database WHERE datname = :db_name"),
+                        {"db_name": run.preserved_old_db_name},
+                    )
+                ).scalar_one_or_none()
+                if preserved_exists is not None:
+                    raise AppError(
+                        ErrorCode.TENANT_STATE_CONFLICT,
+                        "目标租户存在尚未清理的恢复前保留数据库，请先执行保留库清理命令后再删除租户",
+                        detail={
+                            "restore_run_id": str(run.id),
+                            "preserved_old_db_name": run.preserved_old_db_name,
+                        },
+                    )
+
+        # 2. 在触碰任何平台登记或投递异步 DDL 前，经 pg_catalog 预检目标物理数据库身份标记（防身份失配残留孤儿库）
+        expected_marker = tenant_identity_marker(tenant_id)
+        db_catalog_row = (
+            await platform_session.execute(
+                text(
+                    "SELECT pg_catalog.shobj_description(d.oid, 'pg_database') "
+                    "FROM pg_catalog.pg_database d WHERE d.datname = :db_name"
+                ),
+                {"db_name": database_name},
+            )
+        ).one_or_none()
+        if db_catalog_row is not None and db_catalog_row[0] != expected_marker:
+            raise AppError(
+                ErrorCode.TENANT_STATE_CONFLICT,
+                "目标租户数据库身份标记与平台登记不匹配，已拒绝删除租户",
+                detail={"database_name": database_name, "outcome": DropTenantDatabaseOutcome.IDENTITY_MISMATCH.value},
+            )
+
+        # 3. 按 ServerSession.id ASC 锁定、撤销并解绑全部引用该租户的会话（含历史已撤销会话）：
+        #    同步重置 session_type = PENDING_TENANT、current_tenant_id = None、support_grant_id = None，
+        #    严格满足 server_sessions 表关于会话类型、当前租户与排障授权的两项检查约束。
+        sess_rows = list(
+            (
+                await platform_session.execute(
+                    select(ServerSession)
+                    .where(ServerSession.current_tenant_id == tenant_id)
+                    .order_by(ServerSession.id.asc())
+                    .with_for_update()
+                )
+            )
+            .scalars()
+            .all()
+        )
+        active_sessions = [sess for sess in sess_rows if sess.status is SessionStatus.ACTIVE]
+        if active_sessions:
+            await revoke_loaded_sessions(
+                platform_session,
+                active_sessions,
+                reason="tenant_deleted",
+                revoked_at=now,
+                notify_reason="tenant_unavailable",
+            )
+        revoked_session_count = len(active_sessions)
+        for sess in sess_rows:
+            sess.session_type = SessionType.PENDING_TENANT
+            sess.current_tenant_id = None
+            sess.support_grant_id = None
+        await platform_session.flush()
+
+        # 4. 在物理 DROP DATABASE 之前先行执行并 flush 全部平台登记删除，确保所有 RESTRICT / CHECK 约束 100% 通过预检
+        archived_restore_run_ids = [str(run.id) for run in restore_runs]
+        if restore_runs:
+            await platform_session.execute(delete(TenantRestoreRun).where(TenantRestoreRun.tenant_id == tenant_id))
+        mem_res = await platform_session.execute(
+            delete(TenantMembership).where(TenantMembership.tenant_id == tenant_id)
+        )
+        deleted_membership_count = int(getattr(mem_res, "rowcount", 0) or 0)
+        await platform_session.execute(
+            delete(TenantProvisioningStep).where(TenantProvisioningStep.tenant_id == tenant_id)
+        )
+        await platform_session.execute(delete(SupportAccessGrant).where(SupportAccessGrant.tenant_id == tenant_id))
+        await delete_tenant_task_dispatches(platform_session, tenant_id=tenant_id)
+        await platform_session.delete(tenant)
+        await platform_session.flush()
+
+        # 5. 执行物理删库：若当前进程持有迁移账号连接串（CLI / Worker / 测试内嵌模式），立即同步核验身份并物理删库；
+        #    若当前为无迁移凭据的生产 Web 容器，则在同一平台库事务内派发系统任务交由具权 Worker 核验库身份并执行 DDL。
+        has_migration_creds = migration_database_url is not None or get_bound_migration_database_url() is not None
+        database_dropped = False
+        database_drop_mode = "immediate"
+        if has_migration_creds:
+            try:
+                drop_res = await drop_tenant_database(
+                    migration_database_url,
+                    tenant_id=tenant_id,
+                    tenant_code=tenant_code,
+                    database_name=database_name,
+                    engine_pool=engine_pool,
+                    platform_url=platform_url,
+                )
+            except SafeTenancyError as exc:
+                raise AppError(ErrorCode.INTERNAL_ERROR, str(exc)) from None
+            if drop_res.outcome is DropTenantDatabaseOutcome.IDENTITY_MISMATCH:
+                raise AppError(
+                    ErrorCode.TENANT_STATE_CONFLICT,
+                    "目标租户数据库身份标记与平台登记不匹配，已拒绝物理删库并回滚删除操作",
+                    detail={"database_name": database_name, "outcome": drop_res.outcome.value},
+                )
+            database_dropped = drop_res.deleted
+        else:
+            database_drop_mode = "deferred_worker"
+            await dispose_tenant_engine(tenant_id, engine_pool=engine_pool)
+            await defer_platform_task(
+                platform_session,
+                TENANT_DROP_DATABASE_TASK_NAME,
+                TenantDropDatabasePayload(
+                    payload_version=1,
+                    target_tenant_id=tenant_id,
+                    tenant_code=tenant_code,
+                    database_name=database_name,
+                    approval_id=approval_id,
+                ),
+                tenant_id=None,
+                business_op_id=approval_id,
+                lock=tenant_drop_database_lock(database_name),
+                meta=TaskCenterMeta(
+                    kind=TENANT_DROP_DATABASE_TASK_NAME,
+                    title=f"删除租户数据库 {tenant_code}",
+                    initiator_account_id=actor_account_id,
+                    subject_type="tenant",
+                    subject_id=str(tenant_id),
+                    stage_label="等待后台核验库身份并清理物理数据库",
+                ),
+            )
+
+        await record_platform_audit(
+            platform_session,
+            actor_type=actor_type,
+            actor_account_id=actor_account_id,
+            actor_description=actor_description,
+            action=AuditAction.TENANT_DELETED,
+            target_type="tenant",
+            target_id=tenant_id,
+            outcome=AuditOutcome.ALLOWED,
+            detail={
+                "tenant_id": str(tenant_id),
+                "tenant_code": tenant_code,
+                "database_name": database_name,
+                "approval_id": str(approval_id),
+                "revoked_session_count": revoked_session_count,
+                "deleted_membership_count": deleted_membership_count,
+                "archived_restore_run_count": len(archived_restore_run_ids),
+                "archived_restore_run_ids": ",".join(archived_restore_run_ids) if archived_restore_run_ids else None,
+                "database_drop_mode": database_drop_mode,
+                "database_dropped": database_dropped,
+            },
+        )
+        return {
+            "tenant_id": str(tenant_id),
+            "tenant_code": tenant_code,
+            "revoked_session_count": revoked_session_count,
+            "deleted_membership_count": deleted_membership_count,
+            "archived_restore_run_count": len(archived_restore_run_ids),
+            "database_drop_mode": database_drop_mode,
+        }
+
+
+# 不注册为 AI 工具：供平台队列 Worker 执行已删租户物理数据库清理的系统编排函数，严禁开放给 AI。
+async def execute_tenant_database_drop(
+    *,
+    payload: TenantDropDatabasePayload,
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    engine_pool: TenantEnginePool | None = None,
+    migration_database_url: str | URL | None = None,
+) -> DropTenantDatabaseOutcome:
+    """由具备迁移账号凭据的 Worker 核验库身份注释并删除已下线租户的物理数据库。"""
+    async with platform_session_factory() as p_sess:
+        platform_url = _resolve_platform_url_from_session(p_sess)
+
+    drop_res = await drop_tenant_database(
+        migration_database_url,
+        tenant_id=payload.target_tenant_id,
+        tenant_code=payload.tenant_code,
+        database_name=payload.database_name,
         engine_pool=engine_pool,
         platform_url=platform_url,
     )
+    if drop_res.outcome is DropTenantDatabaseOutcome.IDENTITY_MISMATCH:
+        async with platform_session_factory() as tc_sess, tc_sess.begin():
+            await mark_failed(
+                tc_sess,
+                tenant_id=None,
+                business_op_id=payload.approval_id,
+                error_message="目标数据库身份标记与已删租户编号不匹配，已拒绝物理删库",
+                retryable=False,
+            )
+        return drop_res.outcome
 
-    # 3. 清理平台登记：成员关系、开通步骤、排障授权、任务派发登记、租户行（平台账号与审批历史保留）
-    mem_res = await platform_session.execute(delete(TenantMembership).where(TenantMembership.tenant_id == tenant_id))
-    deleted_membership_count = int(getattr(mem_res, "rowcount", 0) or 0)
-    await platform_session.execute(delete(TenantProvisioningStep).where(TenantProvisioningStep.tenant_id == tenant_id))
-    await platform_session.execute(delete(SupportAccessGrant).where(SupportAccessGrant.tenant_id == tenant_id))
-    await delete_tenant_task_dispatches(platform_session, tenant_id=tenant_id)
-    await platform_session.delete(tenant)
-    await platform_session.flush()
-
-    await record_platform_audit(
-        platform_session,
-        actor_type=actor_type,
-        actor_account_id=actor_account_id,
-        actor_description=actor_description,
-        action=AuditAction.TENANT_DELETED,
-        target_type="tenant",
-        target_id=tenant_id,
-        outcome=AuditOutcome.ALLOWED,
-        detail={
-            "tenant_id": str(tenant_id),
-            "tenant_code": tenant_code,
-            "database_name": database_name,
-            "approval_id": str(approval_id),
-            "revoked_session_count": revoked_session_count,
-            "deleted_membership_count": deleted_membership_count,
-        },
-    )
-    return {
-        "tenant_id": str(tenant_id),
-        "tenant_code": tenant_code,
-        "revoked_session_count": revoked_session_count,
-        "deleted_membership_count": deleted_membership_count,
-    }
+    async with platform_session_factory() as tc_sess, tc_sess.begin():
+        await mark_succeeded(
+            tc_sess,
+            tenant_id=None,
+            business_op_id=payload.approval_id,
+            stage_label="已核验身份并清理物理租户数据库",
+        )
+    return drop_res.outcome
 
 
 __all__ = [
@@ -3199,6 +3368,7 @@ __all__ = [
     "delete_tenant_execute",
     "disable_tenant",
     "enable_tenant",
+    "execute_tenant_database_drop",
     "execute_tenant_provisioning",
     "get_tenant",
     "get_tenant_provisioning",

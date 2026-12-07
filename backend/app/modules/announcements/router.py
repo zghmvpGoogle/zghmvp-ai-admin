@@ -371,14 +371,17 @@ async def download_announcement_staged_asset(
     ),
 )
 async def list_announcement_target_options(
-    _ctx: TenantContextDep,
-    tenant_session: TenantReadSession,
+    ctx: TenantContextDep,
+    sessions: TenantCrossDbReadSessions,
     target_type: Annotated[AnnouncementTargetOptionType, Query(alias="type", description="目标类型")],
     keyword: Annotated[str | None, Query(max_length=100, description="名称或编码关键词")] = None,
     limit: Annotated[int, Query(ge=1, le=100, description="最大返回条数")] = 50,
 ) -> AnnouncementTargetOptionsResponse:
+    platform_session, tenant_session = sessions
     return await service.list_announcement_target_options(
+        ctx,
         tenant_session,
+        platform_session,
         target_type=target_type,
         keyword=keyword,
         limit=limit,

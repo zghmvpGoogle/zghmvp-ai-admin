@@ -1,8 +1,9 @@
-import { Alert, Button, Description, Label, Modal, ProgressBar, Radio, RadioGroup, Spinner } from '@heroui/react'
+import { Alert, Button, Label, Modal, ProgressBar, Spinner } from '@heroui/react'
 import { CheckCircle2, Download, FileSpreadsheet } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { ErrorCode, ExportJobStatus, ExportScope, TaskStatus, type ExportJobResponse } from '@/api/generated/model'
+import { ProRadioGroup } from '@/components/common/ProRadioGroup'
 import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 import { useSseEvent, useSseResync, type SseClient } from '@/lib/sse'
@@ -386,9 +387,22 @@ export function ExportDialog({
               正式导出文件由服务端统一按您当前的部门域权限与敏感字段策略生成，并自动嵌入导出水印。
             </p>
 
-            <RadioGroup
+            <ProRadioGroup
+              label="导出范围"
               value={scope}
-              isDisabled={isBusy}
+              disabled={isBusy}
+              options={[
+                {
+                  value: ExportScope.current_page,
+                  label: '当前页',
+                  description: '仅导出当前分页中同时具备查看与导出权限的记录',
+                },
+                {
+                  value: ExportScope.all_filtered,
+                  label: '当前筛选全部',
+                  description: '导出当前筛选条件下全部同时具备查看与导出权限的记录',
+                },
+              ]}
               onChange={(val) => {
                 if (val === ExportScope.current_page || val === ExportScope.all_filtered) {
                   setScope(val)
@@ -397,27 +411,7 @@ export function ExportDialog({
                   }
                 }
               }}
-            >
-              <Label className="text-xs font-medium text-foreground">导出范围</Label>
-              <Radio value={ExportScope.current_page}>
-                <Radio.Content>
-                  <Radio.Control>
-                    <Radio.Indicator />
-                  </Radio.Control>
-                  当前页
-                </Radio.Content>
-                <Description>仅导出当前分页中同时具备查看与导出权限的记录</Description>
-              </Radio>
-              <Radio value={ExportScope.all_filtered}>
-                <Radio.Content>
-                  <Radio.Control>
-                    <Radio.Indicator />
-                  </Radio.Control>
-                  当前筛选全部
-                </Radio.Content>
-                <Description>导出当前筛选条件下全部同时具备查看与导出权限的记录</Description>
-              </Radio>
-            </RadioGroup>
+            />
 
             {uiState.phase === 'waiting' || uiState.phase === 'downloading' ? (
               <div

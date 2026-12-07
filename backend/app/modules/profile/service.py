@@ -58,6 +58,7 @@ async def _build_profile_response(
                 emp_snap = await users_service.get_my_employee_profile(
                     tenant_session,
                     account_id=account_snapshot.account_id,
+                    now=now,
                 )
         except AppError as exc:
             if exc.code in {ErrorCode.TENANT_MAINTENANCE, ErrorCode.TENANT_UNAVAILABLE}:

@@ -29,6 +29,7 @@ from app.auth.permissions import (
     is_available_platform_admin,
 )
 from app.auth.policy_loader import load_department_closure
+from app.auth.sessions import revoke_loaded_sessions
 from app.auth.tenant_audit import (
     TenantAuditAction,
     TenantAuditActorType,
@@ -333,6 +334,8 @@ async def create_support_access_grant(
             tenant_session,
             required_permission=SUPPORT_ACCESS_MANAGE,
             clock=clock,
+            extra_account_ids=(payload.platform_admin_account_id,),
+            extra_platform_admin_ids=(payload.platform_admin_account_id,),
         )
         fresh_ctx = guard_res.ctx
         now = read_clock(clock)
@@ -374,16 +377,10 @@ async def create_support_access_grant(
                     message=f"排障授权仅允许授出非授权管理类的只读权限码（:read）：{code}",
                 )
 
-        # 核验目标平台管理员存在且处于可用状态
-        target_row = (
-            await platform_session.execute(
-                select(PlatformAccount, PlatformAdmin)
-                .join(PlatformAdmin, PlatformAdmin.account_id == PlatformAccount.id)
-                .where(PlatformAccount.id == payload.platform_admin_account_id)
-                .with_for_update(read=True)
-            )
-        ).one_or_none()
-        if target_row is None or not is_available_platform_admin(target_row[0], target_row[1]):
+        # 核验目标平台管理员存在且处于可用状态（已在守卫内早于 Tenant FOR SHARE 按全局锁序预锁）
+        target_acc = guard_res.prelocked_accounts.get(payload.platform_admin_account_id)
+        target_adm = guard_res.prelocked_platform_admins.get(payload.platform_admin_account_id)
+        if target_acc is None or target_adm is None or not is_available_platform_admin(target_acc, target_adm):
             _raise_field_validation_error(
                 loc=("body", "platform_admin_account_id"),
                 code="platform_admin_unavailable",
@@ -532,17 +529,19 @@ async def revoke_support_access_grant(
                         ServerSession.support_grant_id == grant.id,
                         ServerSession.status == SessionStatus.ACTIVE,
                     )
+                    .order_by(ServerSession.id.asc())
                     .with_for_update()
                 )
             )
             .scalars()
             .all()
         )
-        for sess in active_sessions:
-            sess.status = SessionStatus.REVOKED
-            sess.revoked_at = now
-            sess.revoked_reason = "support_access_revoked"
-        await platform_session.flush()
+        await revoke_loaded_sessions(
+            platform_session,
+            active_sessions,
+            reason="support_access_revoked",
+            revoked_at=now,
+        )
 
         await write_tenant_audit(
             tenant_session,

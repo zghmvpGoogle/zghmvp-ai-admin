@@ -1,4 +1,4 @@
-import { Alert, AlertDialog, Button, Card, CloseButton, Input, ListBox, Select, Spinner } from '@heroui/react'
+import { Alert, AlertDialog, Button, Card, CloseButton, Input, Spinner } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { BookOpen, Lock, Pencil, Plus, Power, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -14,6 +14,7 @@ import {
   Can,
   hasPermission,
   ProChip,
+  ProSelect,
   ProStatusDot,
   ProTable,
   QueryFilter,
@@ -340,36 +341,19 @@ export function DictionariesPage({
         key: 'status',
         label: '状态',
         content: (
-          <Select
+          <ProSelect
             aria-label="按状态筛选字典类型"
             value={filterStatus}
+            searchable={false}
+            options={[
+              { value: ALL_STATUS_KEY, label: '全部状态' },
+              { value: DictionaryStatus.enabled, label: '启用' },
+              { value: DictionaryStatus.disabled, label: '停用' },
+            ]}
             onChange={(selected) => {
-              if (typeof selected === 'string') {
-                setFilterStatus(selected)
-              }
+              setFilterStatus(selected)
             }}
-          >
-            <Select.Trigger>
-              <Select.Value />
-              <Select.Indicator />
-            </Select.Trigger>
-            <Select.Popover>
-              <ListBox>
-                <ListBox.Item id={ALL_STATUS_KEY} textValue="全部状态">
-                  全部状态
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-                <ListBox.Item id={DictionaryStatus.enabled} textValue="启用">
-                  启用
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-                <ListBox.Item id={DictionaryStatus.disabled} textValue="停用">
-                  停用
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-              </ListBox>
-            </Select.Popover>
-          </Select>
+          />
         ),
       },
     ],

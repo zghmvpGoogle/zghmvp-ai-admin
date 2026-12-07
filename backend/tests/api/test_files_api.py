@@ -219,7 +219,7 @@ def test_a2_a3_a5_a6_upload_validation_size_limit_delivery_and_files_api(
                         stored = (await ts.execute(select(StoredFile).where(StoredFile.id == uploaded_id))).scalar_one()
                         validate_storage_key(StorageNamespace.tenant(tenant_a.tenant_id), stored.storage_key)
 
-                        resp_direct = files_service.deliver(
+                        resp_direct = await files_service.deliver(
                             stored,
                             tenant_id=tenant_a.tenant_id,
                             storage_root=storage_root,
@@ -230,7 +230,7 @@ def test_a2_a3_a5_a6_upload_validation_size_limit_delivery_and_files_api(
                         assert "Content-Disposition" in resp_direct.headers
                         assert str(storage_root) not in str(resp_direct.headers)
 
-                        resp_xaccel = files_service.deliver(
+                        resp_xaccel = await files_service.deliver(
                             stored,
                             tenant_id=tenant_a.tenant_id,
                             storage_root=storage_root,

@@ -87,6 +87,7 @@ export type ConfirmationCardsAction =
   | { type: 'MARK_APPROVAL_RESPONDED'; confirmationId: string }
   | { type: 'MARK_LOCAL_EXPIRED'; confirmationId: string }
   | { type: 'MARK_INVALID'; confirmationId: string; voidReason: string }
+  | { type: 'INVALIDATE_ALL_WITH_REASON'; voidReason: string }
   | { type: 'INVALIDATE_ALL_FOR_SESSION_CHANGE' }
   | { type: 'CLEAR_ALL' }
 
@@ -254,6 +255,33 @@ export function confirmationCardsReducer(
       }
     }
 
+    case 'INVALIDATE_ALL_WITH_REASON': {
+      const entries = Object.entries(state)
+      if (entries.length === 0) {
+        return state
+      }
+      const next: Record<string, ManagedConfirmationCard> = {}
+      for (const [id, card] of entries) {
+        if (card.uiStatus === 'executed') {
+          next[id] = card
+        } else {
+          next[id] = {
+            ...card,
+            payload: {
+              ...card.payload,
+              state: AiConfirmationState.void,
+              void_reason: action.voidReason,
+            },
+            uiStatus: 'invalid',
+            voidReason: action.voidReason,
+            submitError: null,
+            approvalResponded: true,
+          }
+        }
+      }
+      return next
+    }
+
     case 'INVALIDATE_ALL_FOR_SESSION_CHANGE': {
       const entries = Object.entries(state)
       if (entries.length === 0) {
@@ -289,6 +317,19 @@ export function confirmationCardsReducer(
 export function hasBlockingPendingConfirmations(cards: ConfirmationCardsState): boolean {
   return Object.values(cards).some(
     (card) => card.uiStatus === 'pending' || card.uiStatus === 'submitting' || card.uiStatus === 'expired',
+  )
+}
+
+export function hasStalledDecidedBatch(cards: ConfirmationCardsState): boolean {
+  const list = Object.values(cards)
+  if (list.length === 0 || hasBlockingPendingConfirmations(cards)) {
+    return false
+  }
+  return list.some(
+    (card) =>
+      card.payload.state === AiConfirmationState.open &&
+      card.payload.outcome == null &&
+      (card.uiStatus === 'approved_saved' || card.uiStatus === 'cancelled'),
   )
 }
 

@@ -70,7 +70,7 @@ export function toListTenantFilesApiParams(search: FilesSearchParams): ListTenan
     ...(search.status ? { status: search.status } : {}),
     ...(search.keyword ? { keyword: search.keyword } : {}),
     ...(search.created_from ? { created_from: `${search.created_from}T00:00:00+08:00` } : {}),
-    ...(search.created_to ? { created_to: `${search.created_to}T23:59:59+08:00` } : {}),
+    ...(search.created_to ? { created_to: `${search.created_to}T23:59:59.999999+08:00` } : {}),
   }
 }
 

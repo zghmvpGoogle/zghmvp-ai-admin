@@ -19,9 +19,12 @@ from sqlalchemy.sql.elements import ColumnElement, SQLColumnExpression
 
 from app.auth.field_policy import FieldPolicyLevel
 from app.auth.permission_engine import (
+    AuthorizationInput,
+    DepartmentClosure,
     EffectiveGrants,
     EntityId,
     build_support_subject_grants,
+    evaluate_effective_grants,
 )
 from app.auth.policy_cache import GrantsCache
 from app.auth.policy_loader import inspect_tenant_tx_mode, load_raw_grants
@@ -100,6 +103,24 @@ class TenantGrants:
     raw: EffectiveGrants
     plan_permissions: frozenset[str]
     policy_version: int
+
+    @classmethod
+    def empty(cls, *, employee_id: EntityId, plan_permissions: frozenset[str]) -> TenantGrants:
+        """构造进入租户写守卫前的零权限初始占位快照（由写守卫在持锁后实时重算替换）。"""
+        return cls(
+            raw=evaluate_effective_grants(
+                AuthorizationInput(
+                    employee_id=employee_id,
+                    departments=DepartmentClosure.from_pairs((), ()),
+                    roles=(),
+                    assignments=(),
+                    deny_rules=(),
+                    plan_permissions=plan_permissions,
+                )
+            ),
+            plan_permissions=plan_permissions,
+            policy_version=0,
+        )
 
     @property
     def valid_until(self) -> datetime | None:

@@ -7,10 +7,8 @@ import {
   Dropdown,
   Header,
   Label,
-  ListBox,
   Pagination,
   Popover,
-  Select,
   Spinner,
 } from '@heroui/react'
 import {
@@ -29,6 +27,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowDown, ArrowUp, ArrowUpDown, Columns3, RefreshCw, Rows3 } from 'lucide-react'
 import { type ReactNode, useId, useMemo, useRef, useState } from 'react'
 
+import { ProSelect } from '@/components/common/ProSelect'
 import { EMPTY_DISPLAY, formatNumber } from '@/lib/format'
 
 export type ProTableDensity = 'comfortable' | 'default' | 'compact'
@@ -752,35 +751,23 @@ export function ProTable<TRow extends RowData>({
                   {formatNumber(totalPages)} 页
                 </span>
 
-                <Select
+                <ProSelect
                   aria-label="每页条数"
                   className="w-[116px]"
+                  fullWidth={false}
+                  searchable={false}
                   value={String(pagination.pageSize)}
+                  options={pageSizeOptions.map((option) => ({
+                    value: String(option),
+                    label: `${String(option)} 条/页`,
+                  }))}
                   onChange={(value) => {
-                    if (value === null) {
-                      return
-                    }
-                    const nextSize = Number.parseInt(String(value), 10)
+                    const nextSize = Number.parseInt(value, 10)
                     if (Number.isSafeInteger(nextSize) && nextSize >= 1 && nextSize !== pagination.pageSize) {
                       pagination.onChange({ page: 1, page_size: nextSize })
                     }
                   }}
-                >
-                  <Select.Trigger>
-                    <Select.Value />
-                    <Select.Indicator />
-                  </Select.Trigger>
-                  <Select.Popover>
-                    <ListBox>
-                      {pageSizeOptions.map((option) => (
-                        <ListBox.Item key={option} id={String(option)} textValue={`${String(option)} 条/页`}>
-                          {option} 条/页
-                          <ListBox.ItemIndicator />
-                        </ListBox.Item>
-                      ))}
-                    </ListBox>
-                  </Select.Popover>
-                </Select>
+                />
               </div>
 
               <Pagination size="sm" className="w-auto">

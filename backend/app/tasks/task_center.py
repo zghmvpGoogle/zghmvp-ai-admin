@@ -109,6 +109,13 @@ for _builtin_kind in (
         result_action_type="open_tenant_progress",
     ),
     TaskKindDescriptor(
+        kind="tenants.drop_database",
+        kind_label="删除租户数据库",
+        workspace=TaskWorkspace.PLATFORM,
+        default_visibility=TaskVisibility.SYSTEM,
+        progress_total_known=False,
+    ),
+    TaskKindDescriptor(
         kind="exports.generate",
         kind_label="数据导出",
         workspace=TaskWorkspace.TENANT,
@@ -674,7 +681,9 @@ async def mark_failed(
         dispatch.started_at = now
     dispatch.finished_at = now
     dispatch.error_message = clean_message
-    dispatch.retryable = bool(retryable)
+    descriptor = find_task_kind_descriptor(dispatch.kind)
+    supports_manual_retry = descriptor is not None and descriptor.retry_operation is not None
+    dispatch.retryable = bool(retryable) and supports_manual_retry
     if stage_label is not None:
         dispatch.stage_label = stage_label[:64]
     dispatch.state_version += 1
@@ -713,7 +722,9 @@ async def mark_failed_by_job_id(
         dispatch.started_at = now
     dispatch.finished_at = now
     dispatch.error_message = clean_message
-    dispatch.retryable = bool(retryable)
+    descriptor = find_task_kind_descriptor(dispatch.kind)
+    supports_manual_retry = descriptor is not None and descriptor.retry_operation is not None
+    dispatch.retryable = bool(retryable) and supports_manual_retry
     dispatch.state_version += 1
     dispatch.updated_at = now
     await platform_session.flush()

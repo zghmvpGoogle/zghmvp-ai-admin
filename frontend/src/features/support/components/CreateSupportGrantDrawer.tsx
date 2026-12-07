@@ -1,9 +1,9 @@
-import { Alert, Button, Checkbox, Drawer, Label, Radio, RadioGroup, Spinner, TextArea } from '@heroui/react'
+import { Alert, Button, Checkbox, Drawer, Spinner, TextArea } from '@heroui/react'
 import { ShieldCheck } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import { ErrorCode, SupportMaxFieldLevel, type SupportAccessGrantItem } from '@/api/generated/model'
-import { FormField, parseValidationDetail, ProDateTimePicker, ProSelect } from '@/components/common'
+import { FormField, parseValidationDetail, ProDateTimePicker, ProRadioGroup, ProSelect } from '@/components/common'
 import { flattenDepartmentTree } from '@/features/org'
 import { SUPPORT_DEFAULT_MAX_HOURS, SUPPORT_MAX_FIELD_LEVEL_LABELS } from '@/features/support/constants'
 import {
@@ -359,39 +359,26 @@ export function CreateSupportGrantDrawer({
             </FormField>
 
             <div className="rounded-md border border-separator bg-surface-secondary p-3">
-              <RadioGroup
+              <ProRadioGroup
+                label="敏感字段可见上限"
                 value={maxFieldLevel}
-                isDisabled={isPending}
+                disabled={isPending}
+                options={[
+                  {
+                    value: SupportMaxFieldLevel.mask,
+                    label: SUPPORT_MAX_FIELD_LEVEL_LABELS[SupportMaxFieldLevel.mask],
+                  },
+                  {
+                    value: SupportMaxFieldLevel.hide,
+                    label: SUPPORT_MAX_FIELD_LEVEL_LABELS[SupportMaxFieldLevel.hide],
+                  },
+                ]}
                 onChange={(val) => {
                   if (val === SupportMaxFieldLevel.mask || val === SupportMaxFieldLevel.hide) {
                     setMaxFieldLevel(val)
                   }
                 }}
-              >
-                <Label className="text-xs font-semibold text-foreground">敏感字段可见上限</Label>
-                <div className="mt-1.5 flex flex-col gap-2">
-                  <Radio value={SupportMaxFieldLevel.mask}>
-                    <Radio.Control>
-                      <Radio.Indicator />
-                    </Radio.Control>
-                    <Radio.Content>
-                      <Label className="text-xs text-foreground">
-                        {SUPPORT_MAX_FIELD_LEVEL_LABELS[SupportMaxFieldLevel.mask]}
-                      </Label>
-                    </Radio.Content>
-                  </Radio>
-                  <Radio value={SupportMaxFieldLevel.hide}>
-                    <Radio.Control>
-                      <Radio.Indicator />
-                    </Radio.Control>
-                    <Radio.Content>
-                      <Label className="text-xs text-foreground">
-                        {SUPPORT_MAX_FIELD_LEVEL_LABELS[SupportMaxFieldLevel.hide]}
-                      </Label>
-                    </Radio.Content>
-                  </Radio>
-                </div>
-              </RadioGroup>
+              />
             </div>
 
             <FormField

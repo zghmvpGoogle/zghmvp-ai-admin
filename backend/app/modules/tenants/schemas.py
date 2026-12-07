@@ -16,6 +16,7 @@ from app.tenancy import TenantDisplayStatus, validate_tenant_code
 
 TENANT_CODE_PATTERN_STR: Final[str] = r"^[a-z][a-z0-9_]{1,29}$"
 TENANT_PROVISION_TASK_NAME: Final[str] = "tenants.provision"
+TENANT_DROP_DATABASE_TASK_NAME: Final[str] = "tenants.drop_database"
 PROVISIONING_TOTAL_STEPS: Final[int] = 6
 _ISO8601_AWARE_DATETIME_RE: Final[re.Pattern[str]] = re.compile(
     r"\A\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:\d{2})\Z"
@@ -38,6 +39,11 @@ PROVISIONING_STEP_TITLES: Final[Mapping[ProvisioningStepKey, str]] = MappingProx
 def tenant_provision_lock(tenant_id: UUID) -> str:
     """生成租户开通任务的同租户串行队列锁标识。"""
     return f"tenants:provision:{tenant_id}"
+
+
+def tenant_drop_database_lock(database_name: str) -> str:
+    """生成租户物理数据库删除任务的同库名串行队列锁标识。"""
+    return f"tenants:drop_database:{database_name}"
 
 
 def _validate_tenant_name(value: str) -> str:
@@ -79,6 +85,16 @@ class TenantProvisionPayload(TaskPayload):
     tenant_id: UUID = Field(description="待开通租户编号")
     attempt_id: UUID = Field(description="当前开通批次编号（同时作为去重业务操作编号）")
     initiated_by_account_id: UUID = Field(description="发起开通的平台管理员账号编号")
+
+
+class TenantDropDatabasePayload(TaskPayload):
+    """已删租户物理数据库清理任务 v1 参数结构（纯平台系统任务，交由具迁移凭据的 worker 执行 DDL）。"""
+
+    payload_version: Literal[1] = 1
+    target_tenant_id: UUID = Field(description="已删除的目标租户编号（用于校验库身份注释）")
+    tenant_code: str = Field(min_length=2, max_length=30, description="目标租户编码")
+    database_name: str = Field(min_length=1, max_length=63, description="目标租户物理数据库名")
+    approval_id: UUID = Field(description="关联的高危删除审批单编号")
 
 
 class ExistingInitialAdminInput(BaseModel):

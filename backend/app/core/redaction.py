@@ -159,9 +159,16 @@ def _replace_bank_card(match: re.Match[str]) -> str:
 
 
 def redact_text(text: str) -> str:
-    """自由文本统一脱敏纯函数：URL 凭据、Bearer/Cookie/JWT/密钥、邮箱、身份证、Luhn 银行卡、手机号。"""
+    """自由文本统一脱敏纯函数：先脱敏全部凭据模式，再做 UUID 占位保护与邮箱/身份证/银行卡/手机号 PII 脱敏。"""
     if not text:
         return text
+
+    result = _URL_USERINFO_RE.sub(r"\g<scheme>[凭据]@", text)
+    result = _BEARER_CRED_RE.sub("[凭据]", result)
+    result = _COOKIE_HEADER_RE.sub("[凭据]", result)
+    result = _JWT_RE.sub("[凭据]", result)
+    result = _KV_SECRET_RE.sub("[凭据]", result)
+    result = _PREFIXED_SECRET_RE.sub("[凭据]", result)
 
     protected_uuids: list[str] = []
 
@@ -170,13 +177,7 @@ def redact_text(text: str) -> str:
         protected_uuids.append(match.group(0))
         return f"\x00UUID{idx}\x00"
 
-    result = _UUID_RE.sub(_stash_uuid, text)
-    result = _URL_USERINFO_RE.sub(r"\g<scheme>[凭据]@", result)
-    result = _BEARER_CRED_RE.sub("[凭据]", result)
-    result = _COOKIE_HEADER_RE.sub("[凭据]", result)
-    result = _JWT_RE.sub("[凭据]", result)
-    result = _KV_SECRET_RE.sub("[凭据]", result)
-    result = _PREFIXED_SECRET_RE.sub("[凭据]", result)
+    result = _UUID_RE.sub(_stash_uuid, result)
     result = _EMAIL_RE.sub("[邮箱]", result)
     result = _ID_CARD_18_RE.sub("[身份证号]", result)
     result = _ID_CARD_15_RE.sub("[身份证号]", result)

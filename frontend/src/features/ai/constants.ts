@@ -214,6 +214,8 @@ export const AI_VOID_REASON_LABELS: Readonly<Record<string, string>> = {
   decision_locked: '决定已锁定',
   conversation_deleted: '会话已删除',
   user_rejected: '已取消',
+  user_cancelled_batch: '已放弃该确认批次',
+  resume_interrupted: '续跑连接中断',
   batch_incomplete: '仍有未处理的待确认操作',
   already_resumed: '该批次确认已完成恢复',
 }

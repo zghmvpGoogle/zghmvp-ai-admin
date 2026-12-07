@@ -3,6 +3,7 @@
 不注册为 AI 工具：文件上传、下载与存储用量查询涉及批量字节流与文件权限边界，不向 AI 智能体开放。
 """
 
+import asyncio
 import contextlib
 import hashlib
 import hmac
@@ -13,6 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import BinaryIO, Final, Literal
 from uuid import UUID, uuid4
+from weakref import WeakKeyDictionary
 
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import func, select
@@ -796,6 +798,8 @@ class TenantFilesRestoreReport:
     previous_used_bytes: int
     actual_used_bytes: int
     actual_file_count: int
+    quarantined_anomaly_count: int = 0
+    quarantined_anomalies: tuple[dict[str, str], ...] = ()
 
 
 # 不注册为 AI 工具：单租户恢复文件卷对账仅供运维恢复 CLI 服务调用。
@@ -807,7 +811,7 @@ async def reconcile_tenant_files_after_restore(
     restore_run_id: UUID,
     now: datetime | None = None,
 ) -> TenantFilesRestoreReport:
-    """单租户恢复文件卷三方对账：磁盘多出文件移入待清理目录，库有磁盘无置 purged，并重算存储用量。"""
+    """单租户恢复文件卷三方对账：磁盘多出文件移入待清理目录，库有磁盘无置 purged，隔离非法路径异常并重算用量。"""
     import shutil
 
     effective_now = utc_now() if now is None else now
@@ -824,13 +828,17 @@ async def reconcile_tenant_files_after_restore(
     )
     moved_relpaths: list[str] = []
     for orphan in orphan_paths:
+        if not orphan.exists() and not orphan.is_symlink():
+            continue
         rel = orphan.relative_to(root_resolved)
         dest = pending_root / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(orphan), str(dest))
         moved_relpaths.append(rel.as_posix())
 
-    # 2. 数据库中非 purged 记录若磁盘实体缺失，标记为 purged 并列入报告
+    # 2. 数据库中非 purged 记录逐条解析物理路径：
+    #    - 磁盘实体确实不存在 -> 记为缺失物理文件置 purged；
+    #    - 命名空间不符、非法存储键或命中符号链接/越界 -> 单独记入安全隔离异常清单并置 purged 解绑，避免阻断恢复续跑。
     active_rows = list(
         (
             await tenant_session.execute(
@@ -844,12 +852,43 @@ async def reconcile_tenant_files_after_restore(
         .all()
     )
     purged_ids: list[str] = []
+    quarantined_anomalies: list[dict[str, str]] = []
     tenant_ns = StorageNamespace.tenant(tenant_id)
     for row in active_rows:
+        anomaly_reason: str | None = None
+        disk_path: Path | None = None
         try:
             disk_path = resolve_storage_path(root_resolved, tenant_ns, row.storage_key, file_id=row.id)
+        except AppError as exc:
+            raw_reason = exc.detail.get("reason") if isinstance(exc.detail, dict) else None
+            anomaly_reason = str(raw_reason) if isinstance(raw_reason, str) and raw_reason else "storage_path_rejected"
         except ValueError:
-            disk_path = None
+            anomaly_reason = "invalid_storage_key"
+
+        if anomaly_reason is not None:
+            logger.warning(
+                "恢复对账隔离异常文件存储记录",
+                extra={
+                    "tenant_id": str(tenant_id),
+                    "restore_run_id": str(restore_run_id),
+                    "file_id": str(row.id),
+                    "reason": anomaly_reason,
+                },
+            )
+            row.status = FileStatus.PURGED.value
+            row.bound_object_type = None
+            row.bound_object_id = None
+            if row.deleted_at is None:
+                row.deleted_at = effective_now
+            row.purged_at = effective_now
+            quarantined_anomalies.append(
+                {
+                    "file_id": str(row.id),
+                    "reason": anomaly_reason,
+                }
+            )
+            continue
+
         if disk_path is None or not disk_path.is_file():
             row.status = FileStatus.PURGED.value
             row.bound_object_type = None
@@ -871,6 +910,8 @@ async def reconcile_tenant_files_after_restore(
         previous_used_bytes=calibration.previous_used_bytes,
         actual_used_bytes=calibration.actual_used_bytes,
         actual_file_count=calibration.actual_file_count,
+        quarantined_anomaly_count=len(quarantined_anomalies),
+        quarantined_anomalies=tuple(quarantined_anomalies),
     )
 
 
@@ -1465,7 +1506,33 @@ def _iter_file_chunks(fp: BinaryIO) -> Iterator[bytes]:
         fp.close()
 
 
-def _deliver_in_namespace(
+_MAX_CONCURRENT_FILE_HASH_CHECKS: Final[int] = 8
+_LOOP_FILE_HASH_SEMAPHORES: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
+
+
+def _get_file_hash_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _LOOP_FILE_HASH_SEMAPHORES.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(_MAX_CONCURRENT_FILE_HASH_CHECKS)
+        _LOOP_FILE_HASH_SEMAPHORES[loop] = sem
+    return sem
+
+
+def _verify_file_sha256_sync(fp: BinaryIO, expected_sha256: str) -> bool:
+    hasher = hashlib.sha256()
+    while True:
+        chunk = fp.read(STREAM_CHUNK_SIZE)
+        if not chunk:
+            break
+        hasher.update(chunk)
+    matched = hmac.compare_digest(hasher.hexdigest(), expected_sha256)
+    if matched:
+        fp.seek(0)
+    return matched
+
+
+async def _deliver_in_namespace(
     stored_file: StoredFile | PlatformStoredFile,
     *,
     namespace: StorageNamespace,
@@ -1482,20 +1549,14 @@ def _deliver_in_namespace(
     fp = open_file_nofollow(storage_root, namespace, stored_file.storage_key, file_id=stored_file.id)
     try:
         if verify_integrity:
-            hasher = hashlib.sha256()
-            while True:
-                chunk = fp.read(STREAM_CHUNK_SIZE)
-                if not chunk:
-                    break
-                hasher.update(chunk)
-            actual_sha256 = hasher.hexdigest()
-            if not hmac.compare_digest(actual_sha256, stored_file.sha256):
+            async with _get_file_hash_semaphore():
+                matched = await asyncio.to_thread(_verify_file_sha256_sync, fp, stored_file.sha256)
+            if not matched:
                 logger.error(
                     "文件 SHA-256 完整性校验不匹配",
                     extra={"file_id": str(stored_file.id), "namespace": namespace.prefix},
                 )
                 raise AppError(ErrorCode.INTERNAL_ERROR, "文件完整性校验失败，请重新生成或上传")
-            fp.seek(0)
 
         effective_name = download_name or stored_file.original_name
         headers: dict[str, str] = {
@@ -1530,7 +1591,7 @@ def _deliver_in_namespace(
 
 
 # 不注册为 AI 工具：统一下载出口仅供已通过业务鉴权的路由服务调用。
-def deliver(
+async def deliver(
     stored_file: StoredFile,
     *,
     tenant_id: UUID,
@@ -1541,7 +1602,7 @@ def deliver(
     verify_integrity: bool = True,
 ) -> Response:
     """租户命名空间统一下载出口：核对状态、符号链接与 SHA-256，按 FILE_DELIVERY_MODE 输出 X-Accel-Redirect 或直出流。"""
-    return _deliver_in_namespace(
+    return await _deliver_in_namespace(
         stored_file,
         namespace=StorageNamespace.tenant(tenant_id),
         storage_root=storage_root,
@@ -1553,7 +1614,7 @@ def deliver(
 
 
 # 不注册为 AI 工具：平台命名空间统一下载出口仅供已通过业务鉴权的平台/收件人下载路由调用。
-def deliver_platform(
+async def deliver_platform(
     stored_file: PlatformStoredFile,
     *,
     storage_root: Path,
@@ -1563,7 +1624,7 @@ def deliver_platform(
     verify_integrity: bool = True,
 ) -> Response:
     """平台命名空间统一下载出口：与租户下载共用同一完整性校验与交付实现。"""
-    return _deliver_in_namespace(
+    return await _deliver_in_namespace(
         stored_file,
         namespace=StorageNamespace.platform(),
         storage_root=storage_root,

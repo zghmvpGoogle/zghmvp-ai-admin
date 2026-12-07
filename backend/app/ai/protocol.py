@@ -267,6 +267,13 @@ class AdminVercelAIEventStream(VercelAIEventStream[Any, Any]):
     on_stream_error: StreamErrorCallback | None = None
     _stream_error_emitted: bool = field(default=False, init=False)
 
+    @property
+    def response_headers(self) -> Mapping[str, str]:
+        headers = dict(super().response_headers or {})
+        headers["X-Accel-Buffering"] = "no"
+        headers["Cache-Control"] = "no-cache, no-transform"
+        return headers
+
     async def before_stream(self) -> AsyncIterator[BaseChunk]:
         async for chunk in super().before_stream():
             yield chunk

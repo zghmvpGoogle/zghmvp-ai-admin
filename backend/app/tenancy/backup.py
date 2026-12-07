@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from alembic import command
 from alembic.config import Config
@@ -26,6 +26,7 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import Connection, text
 from sqlalchemy.engine import URL, make_url
 
+from app.db.audit_partitioning import restore_and_verify_audit_ownership_and_acls
 from app.tenancy.migration_engine import create_migration_async_engine, create_migration_sync_engine
 from app.tenancy.migrator import _ALEMBIC_GLOBAL_EXECUTION_LOCK
 from app.tenancy.naming import build_tenant_database_url, parse_platform_database_url, tenant_identity_marker
@@ -384,35 +385,64 @@ def dump_database(
     return manifest
 
 
+def _atomic_publish_directory(staging_dir: Path, target_dir: Path) -> None:
+    """将已校验通过的同父目录暂存目录原子替换为正式目标目录，失败时自动恢复原正式目录。"""
+    target_dir.parent.mkdir(parents=True, exist_ok=True)
+    prev_dir: Path | None = None
+    if target_dir.exists():
+        prev_dir = target_dir.parent / f".prev_{target_dir.name}_{uuid4().hex[:8]}"
+        if prev_dir.exists():
+            shutil.rmtree(prev_dir)
+        target_dir.rename(prev_dir)
+    try:
+        staging_dir.rename(target_dir)
+    except BaseException:
+        if prev_dir is not None and prev_dir.exists() and not target_dir.exists():
+            with contextlib.suppress(OSError):
+                prev_dir.rename(target_dir)
+        raise
+    else:
+        if prev_dir is not None and prev_dir.exists():
+            shutil.rmtree(prev_dir, ignore_errors=True)
+
+
 def run_pg_basebackup(migration_database_url: str, *, target_dir: Path) -> Path:
-    """执行 pg_basebackup -Ft -z -X none --manifest-checksums=SHA256 并经 pg_verifybackup -F t -n 校验。"""
+    """在同级暂存目录执行 pg_basebackup + pg_verifybackup 校验，全部通过后再原子发布到 target_dir。"""
     server_major, _ = verify_pg_major_version_match(migration_database_url)
     pg_basebackup = find_pg_tool("pg_basebackup", expected_major=server_major)
     pg_verifybackup = find_pg_tool("pg_verifybackup", expected_major=server_major)
     env, conn_args, _ = _build_pg_env_and_conn_args(migration_database_url)
 
-    if target_dir.exists():
-        shutil.rmtree(target_dir)
-    target_dir.mkdir(parents=True, exist_ok=True)
+    target_dir.parent.mkdir(parents=True, exist_ok=True)
+    staging_dir = target_dir.parent / f".staging_{target_dir.name}_{uuid4().hex[:8]}"
+    if staging_dir.exists():
+        shutil.rmtree(staging_dir)
+    staging_dir.mkdir(parents=True, exist_ok=True)
 
-    cmd = [
-        pg_basebackup,
-        *conn_args,
-        "-D",
-        str(target_dir),
-        "-Ft",
-        "-z",
-        "-X",
-        "none",
-        "--checkpoint=fast",
-        "--manifest-checksums=SHA256",
-    ]
-    _run_subprocess_checked(cmd, env=env, action_label="执行全实例物理基础备份 pg_basebackup", timeout=3600)
+    try:
+        cmd = [
+            pg_basebackup,
+            *conn_args,
+            "-D",
+            str(staging_dir),
+            "-Ft",
+            "-z",
+            "-X",
+            "none",
+            "--checkpoint=fast",
+            "--manifest-checksums=SHA256",
+        ]
+        _run_subprocess_checked(cmd, env=env, action_label="执行全实例物理基础备份 pg_basebackup", timeout=3600)
 
-    verify_cmd = [pg_verifybackup, "-F", "t", "-n", str(target_dir)]
-    _run_subprocess_checked(
-        verify_cmd, env=dict(os.environ), action_label="校验物理基础备份 pg_verifybackup", timeout=1800
-    )
+        verify_cmd = [pg_verifybackup, "-F", "t", "-n", str(staging_dir)]
+        _run_subprocess_checked(
+            verify_cmd, env=dict(os.environ), action_label="校验物理基础备份 pg_verifybackup", timeout=1800
+        )
+        _atomic_publish_directory(staging_dir, target_dir)
+    except BaseException:
+        if staging_dir.exists():
+            shutil.rmtree(staging_dir, ignore_errors=True)
+        raise
     return target_dir
 
 
@@ -495,15 +525,57 @@ def _terminate_database_backends(conn: Connection, database_name: str) -> None:
     )
 
 
+def _lookup_database_oid_and_comment(conn: Connection, database_name: str) -> tuple[int | None, str | None]:
+    row = conn.execute(
+        text(
+            """
+            SELECT oid::bigint, shobj_description(oid, 'pg_database')
+            FROM pg_database
+            WHERE datname = :db_name
+            """
+        ),
+        {"db_name": database_name},
+    ).one_or_none()
+    if row is None:
+        return None, None
+    oid_val = int(row[0]) if row[0] is not None else None
+    comment_val = str(row[1]) if isinstance(row[1], str) else None
+    return oid_val, comment_val
+
+
+def _verify_database_identity_and_oid(
+    conn: Connection,
+    *,
+    database_name: str,
+    expected_comment: str,
+    expected_oid: int | None = None,
+    action_label: str,
+) -> int:
+    actual_oid, actual_comment = _lookup_database_oid_and_comment(conn, database_name)
+    if actual_oid is None:
+        raise BackupToolError(f"拒绝{action_label}数据库 {database_name}：数据库不存在")
+    if actual_comment != expected_comment:
+        raise BackupToolError(
+            f"拒绝{action_label}数据库 {database_name}：库身份标记不匹配"
+            f"（期望 {expected_comment!r}，实际 {actual_comment!r}）"
+        )
+    if expected_oid is not None and actual_oid != expected_oid:
+        raise BackupToolError(
+            f"拒绝{action_label}数据库 {database_name}：数据库 OID 发生变更（期望 {expected_oid}，实际 {actual_oid}）"
+        )
+    return actual_oid
+
+
 def restore_dump_into_new_database(
     migration_database_url: str,
     *,
     target_database_name: str,
     dump_path: Path,
     identity_comment: str | None = None,
+    expected_existing_comment: str | None = None,
     recreate_if_exists: bool = True,
 ) -> None:
-    """在迁移账号下新建目标库并执行 pg_restore --no-owner --role=<迁移账号> 恢复数据，可选写入库身份标记。"""
+    """在迁移账号下新建目标库、立即写入并核验库身份标记，随后执行 pg_restore 恢复数据。"""
     server_major, _ = verify_pg_major_version_match(migration_database_url)
     pg_restore = find_pg_tool("pg_restore", expected_major=server_major)
     parsed = make_url(migration_database_url)
@@ -515,11 +587,35 @@ def restore_dump_into_new_database(
             if _database_exists(conn, target_database_name):
                 if not recreate_if_exists:
                     raise BackupToolError(f"目标恢复库 {target_database_name} 已存在")
+                required_comment = (
+                    expected_existing_comment if expected_existing_comment is not None else identity_comment
+                )
+                if not required_comment:
+                    raise BackupToolError(f"拒绝重建已存在的数据库 {target_database_name}：缺少权威库身份标记校验参数")
+                existing_oid = _verify_database_identity_and_oid(
+                    conn,
+                    database_name=target_database_name,
+                    expected_comment=required_comment,
+                    action_label="删除重建",
+                )
                 _terminate_database_backends(conn, target_database_name)
-                conn.execute(text(f"DROP DATABASE IF EXISTS {quoted_target}"))
+                _verify_database_identity_and_oid(
+                    conn,
+                    database_name=target_database_name,
+                    expected_comment=required_comment,
+                    expected_oid=existing_oid,
+                    action_label="删除重建",
+                )
+                conn.execute(text(f"DROP DATABASE {quoted_target}"))
             conn.execute(text(f"CREATE DATABASE {quoted_target} ENCODING 'UTF8'"))
             if identity_comment is not None:
                 conn.execute(text(f"COMMENT ON DATABASE {quoted_target} IS {_quote_pg_literal(identity_comment)}"))
+                _verify_database_identity_and_oid(
+                    conn,
+                    database_name=target_database_name,
+                    expected_comment=identity_comment,
+                    action_label="创建核验",
+                )
     finally:
         admin_engine.dispose()
 
@@ -532,6 +628,22 @@ def restore_dump_into_new_database(
         cmd.extend(["--role", parsed.username])
     cmd.append(str(dump_path))
     _run_subprocess_checked(cmd, env=env, action_label=f"恢复转储到数据库 {target_db}", timeout=3600)
+    reconcile_restored_database_security(migration_database_url, database_name=target_database_name)
+
+
+def reconcile_restored_database_security(migration_database_url: str, *, database_name: str) -> None:
+    """在恢复库上线前幂等归还审计表/分区/函数属主（zghmvp_audit_owner）并强校验最小权限 ACL。"""
+    target_url = make_url(migration_database_url).set(database=database_name).render_as_string(hide_password=False)
+    db_engine = create_migration_sync_engine(target_url)
+    try:
+        with db_engine.begin() as conn:
+            restore_and_verify_audit_ownership_and_acls(conn)
+    except BackupToolError:
+        raise
+    except Exception as exc:
+        raise BackupToolError(f"恢复数据库 {database_name} 审计属主与最小权限校验失败：{exc}") from None
+    finally:
+        db_engine.dispose()
 
 
 def terminate_and_swap_databases(
@@ -540,8 +652,12 @@ def terminate_and_swap_databases(
     active_database_name: str,
     staged_database_name: str,
     preserved_database_name: str,
+    expected_active_comment: str | None = None,
+    expected_staged_comment: str | None = None,
+    final_active_comment: str | None = None,
+    final_preserved_comment: str | None = None,
 ) -> bool:
-    """幂等改名交换数据库：active -> preserved，staged -> active；若已完成交换则直接返回 False。"""
+    """核验库身份标记与 OID 后幂等改名交换数据库：active -> preserved，staged -> active；已完成交换返回 False。"""
     admin_engine = create_migration_sync_engine(_admin_url_from_migration_url(migration_database_url))
     q_active = _quote_pg_identifier(active_database_name)
     q_staged = _quote_pg_identifier(staged_database_name)
@@ -554,19 +670,82 @@ def terminate_and_swap_databases(
             preserved_exists = _database_exists(conn, preserved_database_name)
 
             if preserved_exists and active_exists and not staged_exists:
+                if final_active_comment is not None:
+                    _, cur_active_comment = _lookup_database_oid_and_comment(conn, active_database_name)
+                    if cur_active_comment == expected_staged_comment:
+                        conn.execute(
+                            text(f"COMMENT ON DATABASE {q_active} IS {_quote_pg_literal(final_active_comment)}")
+                        )
+                    _verify_database_identity_and_oid(
+                        conn,
+                        database_name=active_database_name,
+                        expected_comment=final_active_comment,
+                        action_label="幂等复核已上线库",
+                    )
+                if final_preserved_comment is not None:
+                    _, cur_pres_comment = _lookup_database_oid_and_comment(conn, preserved_database_name)
+                    if expected_active_comment is not None and cur_pres_comment == expected_active_comment:
+                        conn.execute(
+                            text(f"COMMENT ON DATABASE {q_preserved} IS {_quote_pg_literal(final_preserved_comment)}")
+                        )
+                    _verify_database_identity_and_oid(
+                        conn,
+                        database_name=preserved_database_name,
+                        expected_comment=final_preserved_comment,
+                        action_label="幂等复核保留库",
+                    )
                 return False
 
             if not staged_exists:
                 raise BackupToolError(f"待切换恢复库 {staged_database_name} 不存在，无法执行库交换")
 
+            staged_oid: int | None = None
+            if expected_staged_comment is not None:
+                staged_oid = _verify_database_identity_and_oid(
+                    conn,
+                    database_name=staged_database_name,
+                    expected_comment=expected_staged_comment,
+                    action_label="交换暂存库",
+                )
+
             if active_exists:
                 if preserved_exists:
                     raise BackupToolError(f"保留旧库名 {preserved_database_name} 已被占用")
+                active_oid: int | None = None
+                if expected_active_comment is not None:
+                    active_oid = _verify_database_identity_and_oid(
+                        conn,
+                        database_name=active_database_name,
+                        expected_comment=expected_active_comment,
+                        action_label="交换原业务库",
+                    )
                 _terminate_database_backends(conn, active_database_name)
+                if expected_active_comment is not None:
+                    _verify_database_identity_and_oid(
+                        conn,
+                        database_name=active_database_name,
+                        expected_comment=expected_active_comment,
+                        expected_oid=active_oid,
+                        action_label="改名归档原业务库",
+                    )
                 conn.execute(text(f"ALTER DATABASE {q_active} RENAME TO {q_preserved}"))
+                if final_preserved_comment is not None:
+                    conn.execute(
+                        text(f"COMMENT ON DATABASE {q_preserved} IS {_quote_pg_literal(final_preserved_comment)}")
+                    )
 
             _terminate_database_backends(conn, staged_database_name)
+            if expected_staged_comment is not None:
+                _verify_database_identity_and_oid(
+                    conn,
+                    database_name=staged_database_name,
+                    expected_comment=expected_staged_comment,
+                    expected_oid=staged_oid,
+                    action_label="改名上线暂存库",
+                )
             conn.execute(text(f"ALTER DATABASE {q_staged} RENAME TO {q_active}"))
+            if final_active_comment is not None:
+                conn.execute(text(f"COMMENT ON DATABASE {q_active} IS {_quote_pg_literal(final_active_comment)}"))
             return True
     finally:
         admin_engine.dispose()
@@ -578,29 +757,27 @@ def drop_preserved_database_checked(
     database_name: str,
     expected_comment: str,
 ) -> bool:
-    """核对数据库身份标记 COMMENT 一致后删除恢复保留旧库；若库已不存在返回 False，不匹配直接拒删。"""
+    """核对数据库身份标记 COMMENT 与 OID 一致后删除恢复保留旧库；若库已不存在返回 False，不匹配直接拒删。"""
     admin_engine = create_migration_sync_engine(_admin_url_from_migration_url(migration_database_url))
     quoted_db = _quote_pg_identifier(database_name)
     try:
         with admin_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
             if not _database_exists(conn, database_name):
                 return False
-            actual_comment = conn.execute(
-                text(
-                    """
-                    SELECT shobj_description(oid, 'pg_database')
-                    FROM pg_database
-                    WHERE datname = :db_name
-                    """
-                ),
-                {"db_name": database_name},
-            ).scalar_one_or_none()
-            if actual_comment != expected_comment:
-                raise BackupToolError(
-                    f"拒绝删除数据库 {database_name}：库身份标记不匹配"
-                    f"（期望 {expected_comment!r}，实际 {actual_comment!r}）"
-                )
+            preserved_oid = _verify_database_identity_and_oid(
+                conn,
+                database_name=database_name,
+                expected_comment=expected_comment,
+                action_label="清理删除",
+            )
             _terminate_database_backends(conn, database_name)
+            _verify_database_identity_and_oid(
+                conn,
+                database_name=database_name,
+                expected_comment=expected_comment,
+                expected_oid=preserved_oid,
+                action_label="清理删除",
+            )
             conn.execute(text(f"DROP DATABASE {quoted_db}"))
             return True
     finally:
@@ -797,6 +974,7 @@ __all__ = [
     "measure_databases_total_bytes",
     "parse_pg_major_version",
     "read_database_alembic_revision",
+    "reconcile_restored_database_security",
     "restore_dump_into_new_database",
     "run_pg_archivecleanup",
     "run_pg_basebackup",

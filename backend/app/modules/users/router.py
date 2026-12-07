@@ -791,12 +791,14 @@ async def retry_employee_export(
     ctx: TenantContextDep,
     platform_session: PlatformSessionDep,
     tenant_session: TenantWriteSession,
+    clock: ClockDep,
 ) -> ExportJobResponse:
     return await service.retry_employee_export(
         ctx,
         tenant_session,
         platform_session,
         export_id=export_id,
+        clock=clock,
     )
 
 

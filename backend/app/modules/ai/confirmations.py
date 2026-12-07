@@ -39,7 +39,7 @@ from app.db.ai_enums import (
     AiConfirmationState,
     AiRunStatus,
 )
-from app.db.tenant.ai import AiConfirmation, AiRun
+from app.db.tenant.ai import AiConfirmation, AiConversation, AiRun
 from app.db.tenant.audit import TenantAuditActorType, TenantAuditOutcome
 from app.modules.ai.schemas import SaveAiConfirmationDecisionRequest, SaveAiConfirmationDecisionResponse
 
@@ -329,6 +329,183 @@ async def _is_batch_complete(tenant_session: AsyncSession, paused_run_id: UUID) 
     return int(pending_count or 0) == 0
 
 
+async def _terminate_paused_batch_in_tx(
+    tenant_session: AsyncSession,
+    *,
+    run_row: AiRun | None,
+    confirmations: Sequence[AiConfirmation],
+    void_reason: str,
+    run_status: AiRunStatus,
+    finish_reason: str,
+    now: datetime,
+) -> None:
+    """在同一写事务内将未消费确认凭证置为 VOID 并将父 PAUSED/RESUMING 运行收敛到终态。"""
+    for conf in confirmations:
+        if conf.state is AiConfirmationState.OPEN:
+            if conf.decision is AiConfirmationDecision.PENDING:
+                conf.decision = AiConfirmationDecision.REJECTED
+                conf.decided_at = now
+            conf.state = AiConfirmationState.VOID
+            conf.void_reason = void_reason
+            conf.outcome = AiConfirmationOutcome.INVALID
+            _sync_card_payload_dict(conf)
+        elif conf.state is AiConfirmationState.CONSUMED and conf.outcome is None:
+            conf.outcome = AiConfirmationOutcome.FAILED
+            if conf.void_reason is None:
+                conf.void_reason = void_reason
+            _sync_card_payload_dict(conf)
+    if run_row is not None and run_row.status in (AiRunStatus.PAUSED, AiRunStatus.RESUMING):
+        run_row.status = run_status
+        run_row.finish_reason = finish_reason
+        run_row.finished_at = now
+        await tenant_session.execute(
+            update(AiRun)
+            .where(
+                AiRun.parent_run_id == run_row.id,
+                AiRun.status == AiRunStatus.RUNNING,
+            )
+            .values(
+                status=run_status,
+                finish_reason=finish_reason,
+                finished_at=now,
+            )
+        )
+    await tenant_session.flush()
+
+
+async def converge_stale_paused_runs_in_tx(
+    tenant_session: AsyncSession,
+    *,
+    conversation_id: UUID,
+    current_session_id: UUID | None,
+    current_session_version: int | None,
+    now: datetime,
+) -> bool:
+    """原子收敛当前会话中因工作区切换、TTL 超期或续跑租约丢失而悬挂的 PAUSED / RESUMING 运行。
+
+    返回 True 表示发生了状态收敛更新（调用方需提交事务）。
+    """
+    conv = (
+        await tenant_session.execute(
+            select(AiConversation).where(AiConversation.id == conversation_id).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if conv is None or conv.deleted_at is not None:
+        return False
+
+    active_runs = list(
+        (
+            await tenant_session.execute(
+                select(AiRun)
+                .where(
+                    AiRun.conversation_id == conversation_id,
+                    AiRun.status.in_((AiRunStatus.PAUSED, AiRunStatus.RESUMING)),
+                )
+                .order_by(AiRun.started_at.asc(), AiRun.id.asc())
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not active_runs:
+        return False
+
+    lease_active = (
+        conv.active_run_id is not None
+        and conv.active_run_lease_until is not None
+        and conv.active_run_lease_until >= now
+    )
+
+    mutated = False
+    for run_row in active_runs:
+        confirmations = list(
+            (
+                await tenant_session.execute(
+                    select(AiConfirmation)
+                    .where(AiConfirmation.paused_run_id == run_row.id)
+                    .order_by(AiConfirmation.created_at.asc(), AiConfirmation.id.asc())
+                    .with_for_update()
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+        if not confirmations:
+            run_row.status = AiRunStatus.STOPPED
+            run_row.finish_reason = "orphaned_empty_batch"
+            run_row.finished_at = now
+            mutated = True
+            continue
+
+        # 1) 会话或工作区版本失配：作废全部未消费卡片并终止父运行
+        if (
+            current_session_id is not None
+            and current_session_version is not None
+            and any(
+                c.session_id != current_session_id or c.session_version != current_session_version
+                for c in confirmations
+            )
+        ):
+            await _terminate_paused_batch_in_tx(
+                tenant_session,
+                run_row=run_row,
+                confirmations=confirmations,
+                void_reason="session_changed",
+                run_status=AiRunStatus.STOPPED,
+                finish_reason="session_changed",
+                now=now,
+            )
+            mutated = True
+            continue
+
+        # 2) 将已过 TTL 的 OPEN 凭证收敛为 VOID(expired)
+        for conf in confirmations:
+            if conf.state is AiConfirmationState.OPEN and conf.expires_at <= now:
+                if conf.decision is AiConfirmationDecision.PENDING:
+                    conf.decision = AiConfirmationDecision.REJECTED
+                    conf.decided_at = now
+                conf.state = AiConfirmationState.VOID
+                conf.void_reason = "expired"
+                conf.outcome = AiConfirmationOutcome.INVALID
+                _sync_card_payload_dict(conf)
+                mutated = True
+
+        # 3) 若父运行处于 PAUSED 且全部凭证均已作废（无任何 OPEN 凭证），立即结束父运行以解除 batch_pending
+        if run_row.status is AiRunStatus.PAUSED and all(c.state is AiConfirmationState.VOID for c in confirmations):
+            run_row.status = AiRunStatus.STOPPED
+            run_row.finish_reason = "confirmation_expired"
+            run_row.finished_at = now
+            mutated = True
+            continue
+
+        # 4) 若父运行处于 RESUMING 但会话租约已释放或已超期：
+        #    - 若尚未消费任何一次性凭证且仍有有效 OPEN 凭证，安全退回 PAUSED 供同会话用户显式点击继续或放弃；
+        #    - 若已消费过凭证（严禁重放写入）或全部凭证均已作废，直接收敛为 FAILED(resume_interrupted)。
+        if run_row.status is AiRunStatus.RESUMING and not lease_active:
+            any_consumed = any(c.state is AiConfirmationState.CONSUMED for c in confirmations)
+            any_open = any(c.state is AiConfirmationState.OPEN for c in confirmations)
+            if not any_consumed and any_open:
+                run_row.status = AiRunStatus.PAUSED
+                mutated = True
+            else:
+                await _terminate_paused_batch_in_tx(
+                    tenant_session,
+                    run_row=run_row,
+                    confirmations=confirmations,
+                    void_reason="resume_interrupted",
+                    run_status=AiRunStatus.FAILED,
+                    finish_reason="resume_interrupted",
+                    now=now,
+                )
+                mutated = True
+
+    if mutated:
+        await tenant_session.flush()
+    return mutated
+
+
 async def save_confirmation_decision(
     tenant_session: AsyncSession,
     *,
@@ -350,8 +527,68 @@ async def save_confirmation_decision(
     if conf is None or conf.account_id != ctx.account_id:
         raise AppError(ErrorCode.NOT_FOUND, "确认凭证不存在")
 
+    run_row = (
+        await tenant_session.execute(select(AiRun).where(AiRun.id == conf.paused_run_id).with_for_update())
+    ).scalar_one_or_none()
+    batch_confs = list(
+        (
+            await tenant_session.execute(
+                select(AiConfirmation)
+                .where(AiConfirmation.paused_run_id == conf.paused_run_id)
+                .order_by(AiConfirmation.created_at.asc(), AiConfirmation.id.asc())
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+
     if conf.session_id != session_id or conf.session_version != session_version:
+        await _terminate_paused_batch_in_tx(
+            tenant_session,
+            run_row=run_row,
+            confirmations=batch_confs,
+            void_reason="session_changed",
+            run_status=AiRunStatus.STOPPED,
+            finish_reason="session_changed",
+            now=effective_now,
+        )
         raise _confirmation_invalid("session_changed", "当前会话已变更，原确认凭证已失效，请重新发起")
+
+    if payload.decision == "cancel_batch":
+        if any(item.state is AiConfirmationState.CONSUMED for item in batch_confs):
+            raise _confirmation_invalid("consumed", "该确认批次已进入执行阶段，无法取消")
+        await _terminate_paused_batch_in_tx(
+            tenant_session,
+            run_row=run_row,
+            confirmations=batch_confs,
+            void_reason="user_cancelled_batch",
+            run_status=AiRunStatus.STOPPED,
+            finish_reason="user_cancelled_batch",
+            now=effective_now,
+        )
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.AI_CONFIRMATION_DECIDED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=ctx.account_id,
+            actor_employee_id=ctx.employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="ai_confirmation",
+            target_id=conf.id,
+            detail={
+                "confirmation_id": str(conf.id),
+                "tool_name": conf.tool_name,
+                "decision": AiConfirmationDecision.REJECTED.value,
+                "void_reason": "user_cancelled_batch",
+            },
+        )
+        return SaveAiConfirmationDecisionResponse(
+            confirmation_id=conf.id,
+            decision=AiConfirmationDecision.REJECTED,
+            void_reason="user_cancelled_batch",
+            batch_complete=True,
+        )
 
     if conf.state is AiConfirmationState.CONSUMED:
         raise _confirmation_invalid("consumed", "该确认凭证已被消费，不能重复提交决定")
@@ -379,6 +616,23 @@ async def save_confirmation_decision(
         conf.void_reason = "expired"
         conf.outcome = AiConfirmationOutcome.INVALID
         _sync_card_payload_dict(conf)
+        for peer in batch_confs:
+            if peer.id != conf.id and peer.state is AiConfirmationState.OPEN and peer.expires_at <= effective_now:
+                if peer.decision is AiConfirmationDecision.PENDING:
+                    peer.decision = AiConfirmationDecision.REJECTED
+                    peer.decided_at = effective_now
+                peer.state = AiConfirmationState.VOID
+                peer.void_reason = "expired"
+                peer.outcome = AiConfirmationOutcome.INVALID
+                _sync_card_payload_dict(peer)
+        if (
+            run_row is not None
+            and run_row.status is AiRunStatus.PAUSED
+            and all(item.state is AiConfirmationState.VOID for item in batch_confs)
+        ):
+            run_row.status = AiRunStatus.STOPPED
+            run_row.finish_reason = "confirmation_expired"
+            run_row.finished_at = effective_now
         await tenant_session.flush()
         await write_tenant_audit(
             tenant_session,
@@ -469,6 +723,24 @@ async def claim_paused_run_for_resume(
     ).scalar_one_or_none()
 
     if run_row is None or run_row.status is not AiRunStatus.PAUSED:
+        if run_row is None:
+            latest_run = (
+                await tenant_session.execute(
+                    select(AiRun)
+                    .where(AiRun.conversation_id == conversation_id)
+                    .order_by(AiRun.started_at.desc(), AiRun.id.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if (
+                latest_run is not None
+                and latest_run.status is AiRunStatus.STOPPED
+                and latest_run.finish_reason == "session_changed"
+            ):
+                raise _confirmation_invalid(
+                    "session_changed",
+                    "会话已变更（如已切换租户），原确认凭证已全部失效，请重新发起",
+                )
         raise _confirmation_invalid("already_resumed", "该批次确认已恢复或不存在待确认运行")
 
     confirmations = list(
@@ -846,6 +1118,10 @@ def _deny_message_for_void_reason(void_reason: str | None) -> str:
         "version_conflict": "目标对象已被他人更新（OBJECT_VERSION_CONFLICT），未执行覆盖，请读取最新版本后重新提出。",
         "not_found": "目标对象不存在或无权访问（AI_CONFIRMATION_INVALID: not_found），未执行修改。",
         "state_invalid": "目标对象状态或内容不符合要求（AI_CONFIRMATION_INVALID: state_invalid），未执行修改。",
+        "user_cancelled_batch": (
+            "用户已主动放弃该待确认批次（AI_CONFIRMATION_INVALID: user_cancelled_batch），未执行修改。"
+        ),
+        "resume_interrupted": "前次审批续跑连接异常中断（AI_CONFIRMATION_INVALID: resume_interrupted），未重复执行。",
     }
     return mapping.get(void_reason or "", "该操作未通过确认校验（AI_CONFIRMATION_INVALID），未执行修改。")
 
@@ -855,6 +1131,7 @@ __all__ = [
     "build_card_payload_from_row",
     "claim_paused_run_for_resume",
     "consume_and_verify_resume_batch",
+    "converge_stale_paused_runs_in_tx",
     "create_confirmations_on_pause",
     "finalize_confirmation_outcomes",
     "save_confirmation_decision",

@@ -13,6 +13,7 @@ import {
   type MyTenantItem,
 } from '@/api/generated/model'
 import { ProChip, type ProChipColor } from '@/components/common'
+import { EnforcedAnnouncementGateHost } from '@/features/notifications'
 import { useListMyTenantsQuery, useLogoutMutation } from '@/features/session/hooks'
 import { SUPPORT_MAX_FIELD_LEVEL_SHORT_LABELS, useMySupportAccessGrantsQuery } from '@/features/support'
 import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
@@ -39,15 +40,24 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
   const router = useRouter()
   const liveSession = useStore(sessionManager.store, (state) => state.session) ?? initialSession
   const unavailableNotice = useStore(sessionManager.store, (state) => state.workspaceUnavailableMessage)
+  const announcementAckBlocked = useStore(sessionManager.store, (state) => state.announcementAckBlocked)
 
   const [switchingTarget, setSwitchingTarget] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
-  const tenantsQuery = useListMyTenantsQuery(sessionManager, { page: 1, page_size: 100 })
+  const tenantsQuery = useListMyTenantsQuery(
+    sessionManager,
+    { page: 1, page_size: 100 },
+    { enabled: !announcementAckBlocked },
+  )
   const supportGrantsQuery = useMySupportAccessGrantsQuery(sessionManager, {
-    enabled: liveSession.can_enter_platform,
+    enabled: liveSession.can_enter_platform && !announcementAckBlocked,
   })
   const logoutMutation = useLogoutMutation(sessionManager)
+
+  const isBlockedByAnnouncementGate =
+    announcementAckBlocked ||
+    (tenantsQuery.error instanceof ApiError && tenantsQuery.error.code === ErrorCode.ANNOUNCEMENT_ACK_REQUIRED)
 
   const items: readonly MyTenantItem[] = tenantsQuery.data?.data.items ?? []
   const supportGrants: readonly MySupportAccessGrantItem[] =
@@ -60,7 +70,11 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
       return
     }
 
-    if (liveSession.session_type === SessionType.tenant && liveSession.tenant?.tenant_id === item.tenant_id) {
+    if (
+      liveSession.session_type === SessionType.tenant &&
+      !liveSession.support &&
+      liveSession.tenant?.tenant_id === item.tenant_id
+    ) {
       await router.navigate({ href: resolveDefaultRouteForSession(liveSession) })
       return
     }
@@ -78,6 +92,7 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
           error.code === ErrorCode.AUTH_REQUIRED ||
           error.code === ErrorCode.AUTH_SESSION_REVOKED ||
           error.code === ErrorCode.PASSWORD_CHANGE_REQUIRED ||
+          error.code === ErrorCode.ANNOUNCEMENT_ACK_REQUIRED ||
           error.code === ErrorCode.TENANT_MAINTENANCE ||
           error.code === ErrorCode.TENANT_UNAVAILABLE ||
           error.code === ErrorCode.TENANT_SELECTION_REQUIRED
@@ -115,7 +130,8 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
         if (
           error.code === ErrorCode.AUTH_REQUIRED ||
           error.code === ErrorCode.AUTH_SESSION_REVOKED ||
-          error.code === ErrorCode.PASSWORD_CHANGE_REQUIRED
+          error.code === ErrorCode.PASSWORD_CHANGE_REQUIRED ||
+          error.code === ErrorCode.ANNOUNCEMENT_ACK_REQUIRED
         ) {
           return
         }
@@ -234,7 +250,16 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
           </Alert>
         ) : null}
 
-        {tenantsQuery.isLoading ? (
+        {isBlockedByAnnouncementGate ? (
+          <Card className="rounded-lg border border-separator bg-surface p-8 shadow-none">
+            <div role="status" aria-live="polite" className="flex flex-col items-center gap-3 text-center">
+              <Spinner color="accent" size="md" />
+              <p className="text-sm font-medium text-foreground">
+                请先阅读并确认必读紧急公告，确认完成后将自动加载工作区列表...
+              </p>
+            </div>
+          </Card>
+        ) : tenantsQuery.isLoading ? (
           <Card className="rounded-lg border border-separator bg-surface p-8 shadow-none">
             <div role="status" aria-live="polite" className="flex flex-col items-center gap-3 text-center">
               <Spinner color="accent" size="md" />
@@ -412,6 +437,7 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
                     const isEnterable = item.can_enter && item.status === MyTenantStatus.ready
                     const isCurrentTenant =
                       liveSession.session_type === SessionType.tenant &&
+                      !liveSession.support &&
                       liveSession.tenant?.tenant_id === item.tenant_id
                     const isEnteringThis = switchingTarget === `tenant:${item.tenant_id}`
 
@@ -493,6 +519,17 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
           </div>
         )}
       </div>
+      <EnforcedAnnouncementGateHost
+        session={liveSession}
+        sessionManager={sessionManager}
+        onGateCleared={() => {
+          setActionError(null)
+          void tenantsQuery.refetch()
+          if (liveSession.can_enter_platform) {
+            void supportGrantsQuery.refetch()
+          }
+        }}
+      />
     </main>
   )
 }

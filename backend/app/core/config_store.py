@@ -1012,6 +1012,16 @@ class ConfigStore:
             await platform_session.rollback()
             _raise_validation_errors(cross_errors)
 
+        if changed_indices:
+            tenant_cross_errors = await self._check_tenant_overrides_against_candidate_platform(
+                platform_session,
+                candidate_plain=candidate_plain,
+                changed_indices=changed_indices,
+            )
+            if tenant_cross_errors:
+                await platform_session.rollback()
+                _raise_validation_errors(tenant_cross_errors)
+
         audit_changes: list[dict[str, object]] = []
         changed_keys: set[str] = set()
 
@@ -1127,6 +1137,102 @@ class ConfigStore:
         # 提交后立即刷新本进程快照并通知订阅者
         await self.load_platform_snapshot(session=platform_session)
         return PlatformSaveResult(version=new_version, changed_keys=frozenset(changed_keys))
+
+    async def _check_tenant_overrides_against_candidate_platform(
+        self,
+        platform_session: AsyncSession,
+        *,
+        candidate_plain: Mapping[str, ConfigValue],
+        changed_indices: Mapping[str, int],
+    ) -> list[dict[str, JsonValue]]:
+        """核验候选平台参数与所有存量租户已配置覆盖值合并后的跨项约束（防止放宽/收紧平台值后破坏租户有效快照）。"""
+        cross_rule_keys = {rule.left_key for rule in list_config_cross_rules()} | {
+            rule.right_key for rule in list_config_cross_rules()
+        }
+        if not cross_rule_keys.intersection(changed_indices.keys()):
+            return []
+
+        from app.db.platform.tenants import Tenant, TenantLifecycleStatus
+        from app.tenancy.naming import tenant_identity_marker
+        from app.tenancy.routing import open_tenant_provisioning_session, read_tenant_database_identity
+
+        tenants = list(
+            (
+                await platform_session.execute(
+                    select(Tenant)
+                    .where(
+                        Tenant.ready_at.is_not(None),
+                        Tenant.lifecycle_status.in_(
+                            (
+                                TenantLifecycleStatus.READY,
+                                TenantLifecycleStatus.MAINTENANCE,
+                                TenantLifecycleStatus.DISABLED,
+                            )
+                        ),
+                    )
+                    .order_by(Tenant.code.asc(), Tenant.id.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        declarations = list_config_declarations()
+        conflict_errors: list[dict[str, JsonValue]] = []
+        for tenant in tenants:
+            override_map: dict[str, ConfigValue] = {}
+            actual_marker = await read_tenant_database_identity(platform_session, tenant.database_name)
+            if actual_marker == tenant_identity_marker(tenant.id):
+                async with open_tenant_provisioning_session(
+                    tenant.id,
+                    platform_session=platform_session,
+                    engine_pool=self._engine_pool,
+                ) as t_sess:
+                    override_rows = list((await t_sess.execute(select(TenantConfigOverride))).scalars().all())
+                for o_row in override_rows:
+                    o_decl = find_config_declaration(o_row.key)
+                    if (
+                        o_decl is not None
+                        and o_decl.allow_tenant_override
+                        and o_decl.value_type is not ConfigValueType.SECRET
+                        and isinstance(o_row.value_json, (int, bool, str))
+                    ):
+                        override_map[o_row.key] = o_row.value_json
+            else:
+                with self._lock:
+                    cached_snap = self._tenant_snapshots.get(tenant.id)
+                if cached_snap is not None:
+                    override_map = {k: entry.value for k, entry in cached_snap.plain_overrides.items()}
+
+            if not override_map:
+                continue
+
+            merged_effective: dict[str, ConfigValue] = {}
+            for decl in declarations:
+                if decl.value_type is ConfigValueType.SECRET:
+                    continue
+                plat_val = candidate_plain[decl.name]
+                if decl.allow_tenant_override and decl.name in override_map:
+                    eff_val, _ = compute_effective_value(
+                        decl,
+                        platform_value=plat_val,
+                        override_value=override_map[decl.name],
+                    )
+                    merged_effective[decl.name] = eff_val
+                else:
+                    merged_effective[decl.name] = plat_val
+
+            t_errors = _check_cross_rules(merged_effective, changed_indices=changed_indices)
+            for err in t_errors:
+                raw_msg = str(err.get("message", "跨项约束不满足"))
+                conflict_errors.append(
+                    {
+                        **err,
+                        "code": "tenant_override_cross_rule_conflict",
+                        "tenant_code": tenant.code,
+                        "message": f"与租户「{tenant.name}（{tenant.code}）」现有参数覆盖值冲突：{raw_msg}",
+                    }
+                )
+        return conflict_errors
 
     async def save_tenant_configs(
         self,

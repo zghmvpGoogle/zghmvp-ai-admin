@@ -6,6 +6,7 @@
 import contextlib
 import getpass
 import json
+import logging
 import socket
 from collections.abc import Sequence
 from datetime import datetime, timedelta
@@ -1312,32 +1313,44 @@ async def reject_platform_approval(
                 await platform_session.execute(select(Tenant).where(Tenant.id == approval.tenant_id))
             ).scalar_one_or_none()
             if tenant is not None and tenant.lifecycle_status is TenantLifecycleStatus.READY:
-                async with open_tenant_session(
-                    tenant.id,
-                    platform_session=platform_session,
-                    now=now,
-                ) as t_sess:
-                    await notify(
-                        t_sess,
-                        recipients=[
-                            EmployeeRecipient(
-                                employee_id=approval.initiator_employee_id,
-                                account_id=approval.initiator_account_id,
-                            )
-                        ],
-                        template=TemplateCode.APPROVAL_DECIDED,
-                        variables={
-                            "action_label": _approval_action_label(approval.action),
-                            "target_summary": _target_summary_text(approval),
-                            "outcome_label": _approval_outcome_label(ApprovalStatus.REJECTED.value),
-                        },
-                        dedupe_key=_approval_dedupe_key(approval.id, ApprovalStatus.REJECTED.value),
-                        link=_approval_detail_link(approval.id),
-                        tenant_id=tenant.id,
+                try:
+                    async with open_tenant_session(
+                        tenant.id,
                         platform_session=platform_session,
                         now=now,
+                    ) as t_sess:
+                        await notify(
+                            t_sess,
+                            recipients=[
+                                EmployeeRecipient(
+                                    employee_id=approval.initiator_employee_id,
+                                    account_id=approval.initiator_account_id,
+                                )
+                            ],
+                            template=TemplateCode.APPROVAL_DECIDED,
+                            variables={
+                                "action_label": _approval_action_label(approval.action),
+                                "target_summary": _target_summary_text(approval),
+                                "outcome_label": _approval_outcome_label(ApprovalStatus.REJECTED.value),
+                            },
+                            dedupe_key=_approval_dedupe_key(approval.id, ApprovalStatus.REJECTED.value),
+                            link=_approval_detail_link(approval.id),
+                            tenant_id=tenant.id,
+                            platform_session=platform_session,
+                            now=now,
+                        )
+                        await t_sess.commit()
+                except AppError as exc:
+                    if exc.code not in {ErrorCode.TENANT_UNAVAILABLE, ErrorCode.TENANT_MAINTENANCE}:
+                        raise
+                    logging.getLogger(__name__).warning(
+                        "跨层级高危审批单已驳回，但目标租户当前不可用或处于维护态，跳过租户侧站内通知投递",
+                        extra={
+                            "approval_id": str(approval.id),
+                            "tenant_id": str(tenant.id),
+                            "error_code": exc.code.value,
+                        },
                     )
-                    await t_sess.commit()
         await platform_session.commit()
         return detail_out
     except BaseException:

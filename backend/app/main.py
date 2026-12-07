@@ -1,5 +1,6 @@
 """FastAPI 入口。"""
 
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -175,7 +176,16 @@ class _TenantProxyAuditMiddleware:
             await send(message)
 
         with bind_tenant_audit_proxy(None):
-            await self._app(scope, receive, _send)
+            try:
+                await self._app(scope, receive, _send)
+            except BaseException:
+                if not audit_flushed:
+                    audit_flushed = True
+                    try:
+                        await self._flush_proxy_audit(scope, status_code=500)
+                    except Exception:
+                        logging.getLogger(__name__).exception("记录未捕获异常的排障访问审计失败")
+                raise
 
 
 class _ConfigStoreContextMiddleware:

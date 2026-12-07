@@ -4,6 +4,7 @@ import { ArrowLeft, LogOut, Wrench } from 'lucide-react'
 import { useState } from 'react'
 
 import type { CurrentSessionResponse } from '@/api/generated/model'
+import { EnforcedAnnouncementGateHost } from '@/features/notifications'
 import { AuthPageShell } from '@/features/session/components/AuthPageShell'
 import { useLogoutMutation } from '@/features/session/hooks'
 import { isStaleSessionResponseError } from '@/lib/api-client'
@@ -95,6 +96,7 @@ export function MaintenancePage({ session, sessionManager }: MaintenancePageProp
           )}
         </Button>
       </div>
+      <EnforcedAnnouncementGateHost session={session} sessionManager={sessionManager} />
     </AuthPageShell>
   )
 }

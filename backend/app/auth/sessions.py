@@ -12,10 +12,11 @@ from datetime import UTC, datetime
 from typing import Final, Literal
 from uuid import UUID
 
-from sqlalchemy import select, text, update
+from sqlalchemy import or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
+from app.db.platform.support_access import SupportAccessGrant
 
 SESSION_CHANGED_CHANNEL: Final[str] = "session_changed"
 type SessionCloseReason = Literal["revoked", "stale", "tenant_unavailable"]
@@ -225,3 +226,88 @@ async def revoke_session_by_id(
         reason=close_reason,
     )
     return True
+
+
+# 不注册为 AI 工具：鉴权与会话安全操作（禁用平台管理员时撤销其平台与排障会话）严禁开放给 AI 智能体调用。
+async def revoke_platform_admin_sessions(
+    session: AsyncSession,
+    account_id: UUID,
+    *,
+    reason: str,
+    revoked_at: datetime | None = None,
+    notify_reason: SessionCloseReason | None = None,
+) -> int:
+    """按 ServerSession.id ASC 一次性加锁并撤销目标账号的全部活跃平台会话与排障会话（保留其正常租户成员会话）。"""
+    clean_reason, effective_revoked_at = _validate_revocation_args(reason, revoked_at)
+    select_stmt = (
+        select(ServerSession)
+        .where(
+            ServerSession.account_id == account_id,
+            ServerSession.status == SessionStatus.ACTIVE,
+            or_(
+                ServerSession.session_type == SessionType.PLATFORM,
+                ServerSession.support_grant_id.is_not(None),
+            ),
+        )
+        .order_by(ServerSession.id.asc())
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    target_sessions = [
+        item
+        for item in (await session.execute(select_stmt)).scalars().all()
+        if item.status is SessionStatus.ACTIVE
+        and (item.session_type is SessionType.PLATFORM or item.support_grant_id is not None)
+    ]
+    await revoke_loaded_sessions(
+        session,
+        target_sessions,
+        reason=clean_reason,
+        revoked_at=effective_revoked_at,
+        notify_reason=notify_reason,
+    )
+    return len(target_sessions)
+
+
+# 不注册为 AI 工具：鉴权与会话安全操作（授权人成员关系停用时撤销其签发的活跃排障会话）严禁开放给 AI 智能体调用。
+async def revoke_grantor_support_sessions(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    grantor_account_id: UUID,
+    reason: str = "support_grantor_disabled",
+    revoked_at: datetime | None = None,
+    notify_reason: SessionCloseReason | None = None,
+) -> int:
+    """按 ServerSession.id ASC 加锁并撤销由指定租户授权人签发的全部活跃排障会话。"""
+    clean_reason, effective_revoked_at = _validate_revocation_args(reason, revoked_at)
+    grant_ids_subq = select(SupportAccessGrant.id).where(
+        SupportAccessGrant.tenant_id == tenant_id,
+        SupportAccessGrant.grantor_account_id == grantor_account_id,
+    )
+    select_stmt = (
+        select(ServerSession)
+        .where(
+            ServerSession.current_tenant_id == tenant_id,
+            ServerSession.status == SessionStatus.ACTIVE,
+            ServerSession.support_grant_id.in_(grant_ids_subq),
+        )
+        .order_by(ServerSession.id.asc())
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    target_sessions = [
+        item
+        for item in (await session.execute(select_stmt)).scalars().all()
+        if item.status is SessionStatus.ACTIVE
+        and item.current_tenant_id == tenant_id
+        and item.support_grant_id is not None
+    ]
+    await revoke_loaded_sessions(
+        session,
+        target_sessions,
+        reason=clean_reason,
+        revoked_at=effective_revoked_at,
+        notify_reason=notify_reason,
+    )
+    return len(target_sessions)

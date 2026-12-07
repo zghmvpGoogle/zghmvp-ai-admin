@@ -1,4 +1,4 @@
-import { Description, Label, Radio, RadioGroup } from '@heroui/react'
+import { Label, Radio, RadioGroup } from '@heroui/react'
 import type { ReactNode } from 'react'
 
 export interface ProRadioOption {
@@ -56,19 +56,27 @@ export function ProRadioGroup({
       {label !== undefined && label !== null && label !== '' ? (
         <Label className="text-xs font-medium text-foreground">{label}</Label>
       ) : null}
-      {options.map((opt) => (
-        <Radio key={opt.value} value={opt.value} isDisabled={opt.disabled}>
-          <Radio.Content className="inline-flex items-center gap-2 text-xs text-foreground sm:text-sm">
+      {options.map((opt) => {
+        const hasDesc = opt.description !== undefined && opt.description !== null && opt.description !== ''
+        return (
+          <Radio
+            key={opt.value}
+            value={opt.value}
+            isDisabled={opt.disabled}
+            className={
+              hasDesc ? 'items-start gap-2 rounded-md px-2 py-1.5 data-[selected=true]:bg-accent-soft' : undefined
+            }
+          >
             <Radio.Control>
               <Radio.Indicator />
             </Radio.Control>
-            <span>{opt.label}</span>
-          </Radio.Content>
-          {opt.description !== undefined && opt.description !== null && opt.description !== '' ? (
-            <Description className="text-xs text-muted">{opt.description}</Description>
-          ) : null}
-        </Radio>
-      ))}
+            <Radio.Content className="flex flex-col gap-0.5 text-xs text-foreground sm:text-sm">
+              <span>{opt.label}</span>
+              {hasDesc ? <span className="text-xs text-muted">{opt.description}</span> : null}
+            </Radio.Content>
+          </Radio>
+        )
+      })}
     </RadioGroup>
   )
 }

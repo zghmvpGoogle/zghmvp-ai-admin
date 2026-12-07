@@ -353,6 +353,81 @@ def build_sse_notify_payload(
     return encoded
 
 
+def build_sse_notify_payloads(
+    *,
+    target_scope: SseTargetScope,
+    tenant_id: UUID | None,
+    event_type: SseBroadcastEventType,
+    data: Mapping[str, Any] | BaseModel,
+    account_ids: Collection[UUID] | None = None,
+    required_capability: str | None = None,
+) -> tuple[str, ...]:
+    """按 UTF-8 序列化字节上限（<= 2048 字节）将去重排序后的 account_ids 自动分片为一条或多条 NOTIFY 载荷。"""
+    if not account_ids:
+        return (
+            build_sse_notify_payload(
+                target_scope=target_scope,
+                tenant_id=tenant_id,
+                event_type=event_type,
+                data=data,
+                account_ids=account_ids,
+                required_capability=required_capability,
+            ),
+        )
+
+    unique_ids = sorted(set(account_ids), key=str)
+    first_frame = build_sse_notify_payload(
+        target_scope=target_scope,
+        tenant_id=tenant_id,
+        event_type=event_type,
+        data=data,
+        account_ids=(unique_ids[0],),
+        required_capability=required_capability,
+    )
+    if len(unique_ids) == 1:
+        return (first_frame,)
+
+    base_single_bytes = len(first_frame.encode("utf-8"))
+    single_id_json_bytes = len(json.dumps(str(unique_ids[0]), ensure_ascii=False).encode("utf-8"))
+    overhead_without_ids = base_single_bytes - single_id_json_bytes
+
+    payloads: list[str] = []
+    current_chunk: list[UUID] = []
+    current_ids_bytes = 0
+    for aid in unique_ids:
+        aid_bytes = len(json.dumps(str(aid), ensure_ascii=False).encode("utf-8"))
+        sep_bytes = 1 if current_chunk else 0
+        if current_chunk and (overhead_without_ids + current_ids_bytes + sep_bytes + aid_bytes > SSE_MAX_PAYLOAD_BYTES):
+            payloads.append(
+                build_sse_notify_payload(
+                    target_scope=target_scope,
+                    tenant_id=tenant_id,
+                    event_type=event_type,
+                    data=data,
+                    account_ids=current_chunk,
+                    required_capability=required_capability,
+                )
+            )
+            current_chunk = [aid]
+            current_ids_bytes = aid_bytes
+        else:
+            current_chunk.append(aid)
+            current_ids_bytes += sep_bytes + aid_bytes
+
+    if current_chunk:
+        payloads.append(
+            build_sse_notify_payload(
+                target_scope=target_scope,
+                tenant_id=tenant_id,
+                event_type=event_type,
+                data=data,
+                account_ids=current_chunk,
+                required_capability=required_capability,
+            )
+        )
+    return tuple(payloads)
+
+
 async def emit_sse_event_in_session(
     platform_session: AsyncSession,
     *,
@@ -363,8 +438,8 @@ async def emit_sse_event_in_session(
     account_ids: Collection[UUID] | None = None,
     required_capability: str | None = None,
 ) -> None:
-    """在当前平台库事务内发送 sse_event NOTIFY（PostgreSQL 原生保证仅在事务提交后投递）。"""
-    payload = build_sse_notify_payload(
+    """在当前平台库事务内发送一条或多条分片 sse_event NOTIFY（PostgreSQL 原生保证仅在事务提交后投递）。"""
+    payloads = build_sse_notify_payloads(
         target_scope=target_scope,
         tenant_id=tenant_id,
         event_type=event_type,
@@ -372,10 +447,11 @@ async def emit_sse_event_in_session(
         account_ids=account_ids,
         required_capability=required_capability,
     )
-    await platform_session.execute(
-        text("SELECT pg_notify(:channel, :payload)"),
-        {"channel": SSE_EVENT_CHANNEL, "payload": payload},
-    )
+    for payload in payloads:
+        await platform_session.execute(
+            text("SELECT pg_notify(:channel, :payload)"),
+            {"channel": SSE_EVENT_CHANNEL, "payload": payload},
+        )
 
 
 async def publish_sse_event_via_engine(
@@ -388,8 +464,8 @@ async def publish_sse_event_via_engine(
     account_ids: Collection[UUID] | None = None,
     required_capability: str | None = None,
 ) -> None:
-    """在业务事务已提交后，经平台库独立短连接发送 sse_event NOTIFY（多实例全量接收）。"""
-    payload = build_sse_notify_payload(
+    """在业务事务已提交后，经平台库独立短连接分片发送 sse_event NOTIFY（多实例全量接收）。"""
+    payloads = build_sse_notify_payloads(
         target_scope=target_scope,
         tenant_id=tenant_id,
         event_type=event_type,
@@ -398,10 +474,11 @@ async def publish_sse_event_via_engine(
         required_capability=required_capability,
     )
     async with platform_engine.begin() as conn:
-        await conn.execute(
-            text("SELECT pg_notify(:channel, :payload)"),
-            {"channel": SSE_EVENT_CHANNEL, "payload": payload},
-        )
+        for payload in payloads:
+            await conn.execute(
+                text("SELECT pg_notify(:channel, :payload)"),
+                {"channel": SSE_EVENT_CHANNEL, "payload": payload},
+            )
 
 
 async def publish_event(
@@ -738,17 +815,46 @@ class SseHub:
         )
         self.enqueue_event(conn, event, close_after=True)
 
+    def _find_pending_terminal_item(self, conn: SseConnection) -> _QueuedItem | None:
+        """排空队列并检查是否已存在终结控制事件（如 session_closed）。"""
+        terminal: _QueuedItem | None = None
+        while True:
+            try:
+                queued = conn.queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if queued is not None and (queued.close_after or isinstance(queued.event, SseSessionClosedEvent)):
+                terminal = queued
+        return terminal
+
     async def stream_connection(self, conn: SseConnection, request: Request) -> AsyncIterator[bytes]:
         """SSE 响应流生成器：按序输出事件帧、心跳注释行，并在访问令牌到期时刻发送 reauth_required 后关闭。"""
         try:
             while True:
-                # 先优先排空队列中已就绪的事件（如首帧 ready 或刚到达的 session_closed）
+                # 先优先取出队列中已就绪的事件（如首帧 ready 或刚到达的 session_closed）
                 try:
                     immediate = conn.queue.get_nowait()
                 except asyncio.QueueEmpty:
                     immediate = None
 
                 if immediate is not None:
+                    if not immediate.close_after and not isinstance(
+                        immediate.event, (SseReadyEvent, SseSessionClosedEvent)
+                    ):
+                        now_check = self._clock()
+                        if (conn.access_token_expires_at - now_check).total_seconds() <= 0.0:
+                            terminal_item = self._find_pending_terminal_item(conn)
+                            if terminal_item is not None:
+                                yield encode_sse_frame(terminal_item.event)
+                                return
+                            reauth_event = SseReauthRequiredEvent(
+                                tenant_id=conn.tenant_id,
+                                session_version=conn.session_version,
+                                emitted_at=now_check,
+                                data=SseReauthRequiredData(reason="token_expired"),
+                            )
+                            yield encode_sse_frame(reauth_event)
+                            return
                     yield encode_sse_frame(immediate.event)
                     if immediate.close_after:
                         return
@@ -795,6 +901,21 @@ class SseHub:
 
                 if item is None:
                     return
+                if not item.close_after and not isinstance(item.event, (SseReadyEvent, SseSessionClosedEvent)):
+                    now_item = self._clock()
+                    if (conn.access_token_expires_at - now_item).total_seconds() <= 0.0:
+                        terminal_item = self._find_pending_terminal_item(conn)
+                        if terminal_item is not None:
+                            yield encode_sse_frame(terminal_item.event)
+                            return
+                        reauth_event = SseReauthRequiredEvent(
+                            tenant_id=conn.tenant_id,
+                            session_version=conn.session_version,
+                            emitted_at=now_item,
+                            data=SseReauthRequiredData(reason="token_expired"),
+                        )
+                        yield encode_sse_frame(reauth_event)
+                        return
                 yield encode_sse_frame(item.event)
                 if item.close_after:
                     return

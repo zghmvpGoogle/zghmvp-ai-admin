@@ -646,6 +646,10 @@ AUDIT_DETAIL_WHITELIST: Final[Mapping[AuditAction, frozenset[str]]] = MappingPro
                 "approval_id",
                 "revoked_session_count",
                 "deleted_membership_count",
+                "archived_restore_run_count",
+                "archived_restore_run_ids",
+                "database_drop_mode",
+                "database_dropped",
             }
         ),
         AuditAction.HIGH_RISK_APPROVAL_CREATED: frozenset(

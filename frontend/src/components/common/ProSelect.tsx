@@ -1,4 +1,14 @@
-import { Autocomplete, Description, Label, ListBox, SearchField, Select, useFilter, type Key } from '@heroui/react'
+import {
+  Autocomplete,
+  Description,
+  FieldError,
+  Label,
+  ListBox,
+  SearchField,
+  Select,
+  useFilter,
+  type Key,
+} from '@heroui/react'
 import { type ReactNode, useMemo } from 'react'
 
 const EMPTY_OPTION_SENTINEL = '__pro_select_empty__'
@@ -6,6 +16,7 @@ const EMPTY_OPTION_SENTINEL = '__pro_select_empty__'
 export interface ProSelectOption {
   value: string
   label: string
+  meta?: string
   description?: string
   disabled?: boolean
 }
@@ -14,6 +25,8 @@ export interface ProSelectProps {
   id?: string
   name?: string
   label?: ReactNode
+  description?: ReactNode
+  errorMessage?: ReactNode
   value: string
   onChange: (value: string) => void
   options: readonly ProSelectOption[]
@@ -50,6 +63,8 @@ export function ProSelect({
   id,
   name,
   label,
+  description,
+  errorMessage,
   value,
   onChange,
   options,
@@ -121,10 +136,17 @@ export function ProSelect({
         <ListBox.Item
           key={opt.key}
           id={opt.key}
-          textValue={opt.label}
+          textValue={
+            opt.meta ? `${opt.label} ${opt.meta}` : opt.description ? `${opt.label} ${opt.description}` : opt.label
+          }
           className="min-h-8 rounded-md px-2.5 py-1.5 text-xs sm:text-sm"
         >
-          {opt.description ? (
+          {opt.meta ? (
+            <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+              <span className="truncate">{opt.label}</span>
+              <span className="shrink-0 font-mono text-xs text-muted">{opt.meta}</span>
+            </div>
+          ) : opt.description ? (
             <div className="flex min-w-0 flex-col">
               <Label className="truncate font-normal text-current">{opt.label}</Label>
               <Description className="truncate text-xs text-muted">{opt.description}</Description>
@@ -145,6 +167,7 @@ export function ProSelect({
       isDisabled={disabled}
       isInvalid={isInvalid}
       isRequired={required}
+      validationBehavior="aria"
       disabledKeys={disabledKeys}
       placeholder={placeholder}
       value={selectedKey}
@@ -192,6 +215,12 @@ export function ProSelect({
           listBoxNode
         )}
       </Select.Popover>
+
+      {errorMessage !== undefined && errorMessage !== null && errorMessage !== '' ? (
+        <FieldError>{errorMessage}</FieldError>
+      ) : description !== undefined && description !== null && description !== '' ? (
+        <Description>{description}</Description>
+      ) : null}
     </Select>
   )
 }

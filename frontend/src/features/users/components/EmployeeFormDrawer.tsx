@@ -1,17 +1,13 @@
-import { Alert, Button, Checkbox, Drawer, Input, Label, Radio, RadioGroup, Spinner } from '@heroui/react'
+import { Alert, Button, Checkbox, Drawer, Input, Spinner } from '@heroui/react'
 import { UserPlus } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 
 import { ErrorCode, FieldPolicyLevel, type EmployeeCreatedResponse, type EmployeeDetail } from '@/api/generated/model'
-import { applyServerValidationErrors, FormField, ProSelect } from '@/components/common'
+import { createEmployee } from '@/api/generated/react-query/users/users'
+import { applyServerValidationErrors, FormField, ProRadioGroup, ProSelect } from '@/components/common'
 import { flattenDepartmentTree } from '@/features/org'
-import {
-  useCreateEmployee,
-  useEmployeeDetailQuery,
-  useUpdateEmployee,
-  useUsersDepartmentTreeQuery,
-} from '@/features/users/hooks'
+import { useEmployeeDetailQuery, useUpdateEmployee, useUsersDepartmentTreeQuery } from '@/features/users/hooks'
 import { resolveEmployeeActionError, type FlatFilterDepartmentOption } from '@/features/users/utils/user-helpers'
 import { ApiError } from '@/lib/api-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
@@ -34,12 +30,14 @@ interface EmployeeFormValues {
   position: string
 }
 
+export type SafeEmployeeCreatedSummary = Omit<EmployeeCreatedResponse, 'initial_password'>
+
 export interface EmployeeFormDrawerProps {
   target: EmployeeFormTarget | null
   fallbackDepartments: readonly FlatFilterDepartmentOption[]
   sessionManager?: SessionManager
   onClose: () => void
-  onCreated: (created: EmployeeCreatedResponse) => void
+  onCreated: (created: SafeEmployeeCreatedSummary, oneTimeInitialPassword: string | null) => void
   onUpdated: (updated: EmployeeDetail) => void
   onConflictRefresh: (message: string) => void
 }
@@ -61,7 +59,7 @@ export function EmployeeFormDrawer({
   })
   const deptTreeQuery = useUsersDepartmentTreeQuery(sessionManager, { enabled: isOpen })
 
-  const createMutation = useCreateEmployee()
+  const [isCreating, setIsCreating] = useState(false)
   const updateMutation = useUpdateEmployee()
 
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -148,7 +146,7 @@ export function EmployeeFormDrawer({
   const isPhoneDisabledOnEdit =
     target?.mode === 'edit' && employeeDetail !== null && employeeDetail.phone_level !== FieldPolicyLevel.plain
 
-  const isPending = createMutation.isPending || updateMutation.isPending
+  const isPending = isCreating || updateMutation.isPending
 
   const togglePartTimeDept = (deptId: string, checked: boolean) => {
     if (deptId === watchedPrimaryDeptId) {
@@ -221,8 +219,10 @@ export function EmployeeFormDrawer({
                 email: values.account.email.trim(),
               }
 
-        const res = await createMutation.mutateAsync({
-          data: {
+        setIsCreating(true)
+        let res: Awaited<ReturnType<typeof createEmployee>>
+        try {
+          res = await createEmployee({
             account: accountPayload,
             employee_no: trimmedNo,
             display_name: trimmedName,
@@ -230,10 +230,16 @@ export function EmployeeFormDrawer({
             primary_department_id: values.primary_department_id,
             part_time_department_ids: sanitizedPartTimeIds,
             position: trimmedPosition.length > 0 ? trimmedPosition : null,
-          },
-        })
+          })
+        } finally {
+          setIsCreating(false)
+        }
         if (res.status === 201) {
-          onCreated(res.data)
+          const oneTimePassword = res.data.initial_password ?? null
+          const safeSummary: EmployeeCreatedResponse = { ...res.data }
+          delete safeSummary.initial_password
+          ;(res.data as { initial_password?: string | null }).initial_password = null
+          onCreated(safeSummary, oneTimePassword)
         }
         return
       }
@@ -333,35 +339,20 @@ export function EmployeeFormDrawer({
 
                 {target?.mode === 'create' ? (
                   <div className="flex flex-col gap-3 rounded-md border border-separator bg-surface-secondary p-3.5">
-                    <RadioGroup
+                    <ProRadioGroup
+                      label="平台账号方式"
                       orientation="horizontal"
                       value={watchedAccountMode}
-                      isDisabled={isPending}
+                      disabled={isPending}
+                      options={[
+                        { value: 'new', label: '新建平台账号' },
+                        { value: 'existing', label: '关联已有账号' },
+                      ]}
                       onChange={(nextMode) => {
                         form.setValue('accountMode', nextMode as 'existing' | 'new')
                         form.clearErrors('account')
                       }}
-                    >
-                      <Label className="text-xs font-semibold text-foreground">平台账号方式</Label>
-                      <div className="mt-1.5 flex flex-wrap gap-4">
-                        <Radio value="new">
-                          <Radio.Control>
-                            <Radio.Indicator />
-                          </Radio.Control>
-                          <Radio.Content>
-                            <Label className="text-xs text-foreground">新建平台账号</Label>
-                          </Radio.Content>
-                        </Radio>
-                        <Radio value="existing">
-                          <Radio.Control>
-                            <Radio.Indicator />
-                          </Radio.Control>
-                          <Radio.Content>
-                            <Label className="text-xs text-foreground">关联已有账号</Label>
-                          </Radio.Content>
-                        </Radio>
-                      </div>
-                    </RadioGroup>
+                    />
 
                     {watchedAccountMode === 'existing' ? (
                       <FormField

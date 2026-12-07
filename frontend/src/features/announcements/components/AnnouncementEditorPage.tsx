@@ -48,11 +48,9 @@ import {
   ANNOUNCEMENT_VERSION_STATUS_META,
   DEFAULT_URGENT_MIN_READ_SECONDS,
   FALLBACK_MAX_MIN_READ_SECONDS,
-  formatIsoToDateTimeLocal,
   getAnnouncementEditHref,
   getAnnouncementsBasePath,
   getAnnouncementStatsHref,
-  parseDateTimeLocalToIso,
   type AnnouncementsWorkspace,
 } from '@/features/announcements/constants'
 import {
@@ -67,7 +65,12 @@ import {
 } from '@/features/announcements/hooks'
 import { NOTIFICATION_LEVEL_META } from '@/features/notifications'
 import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
-import { formatDateTime, formatNumber } from '@/lib/format'
+import {
+  formatDateTime,
+  formatNumber,
+  parseShanghaiDateTimeLocalToIso,
+  toShanghaiDateTimeLocalValue,
+} from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
 const EMPTY_PERMISSIONS: readonly string[] = []
@@ -170,10 +173,10 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
     initialDetail ? parsePlatformTargets(initialDetail.targets) : { all_tenants: true, tenant_ids: [] },
   )
   const [scheduledAtLocal, setScheduledAtLocal] = useState<string>(() =>
-    formatIsoToDateTimeLocal(initialDetail?.scheduled_at),
+    toShanghaiDateTimeLocalValue(initialDetail?.scheduled_at),
   )
   const [expiresAtLocal, setExpiresAtLocal] = useState<string>(() =>
-    formatIsoToDateTimeLocal(initialDetail?.expires_at),
+    toShanghaiDateTimeLocalValue(initialDetail?.expires_at),
   )
   const [pinned, setPinned] = useState<boolean>(initialDetail?.pinned ?? false)
   const [isDirty, setIsDirty] = useState<boolean>(false)
@@ -215,8 +218,8 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
       summary,
       level,
       pinned,
-      scheduled_at: scheduledAtLocal ? parseDateTimeLocalToIso(scheduledAtLocal) : null,
-      expires_at: expiresAtLocal ? parseDateTimeLocalToIso(expiresAtLocal) : null,
+      scheduled_at: scheduledAtLocal ? parseShanghaiDateTimeLocalToIso(scheduledAtLocal) : null,
+      expires_at: expiresAtLocal ? parseShanghaiDateTimeLocalToIso(expiresAtLocal) : null,
       targets: {
         all: Boolean(tenantTargets.all),
         departments: tenantTargets.departments ?? [],
@@ -244,10 +247,10 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
       setPinned(values.pinned)
     }
     if (typeof values.scheduled_at === 'string') {
-      setScheduledAtLocal(formatIsoToDateTimeLocal(values.scheduled_at))
+      setScheduledAtLocal(toShanghaiDateTimeLocalValue(values.scheduled_at))
     }
     if (typeof values.expires_at === 'string') {
-      setExpiresAtLocal(formatIsoToDateTimeLocal(values.expires_at))
+      setExpiresAtLocal(toShanghaiDateTimeLocalValue(values.expires_at))
     }
     if (typeof values.targets === 'object' && values.targets !== null) {
       const nextRaw = values.targets as Record<string, unknown>
@@ -375,8 +378,8 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
       level,
       enforced: effectiveEnforced,
       min_read_seconds: effectiveMinRead,
-      scheduled_at: parseDateTimeLocalToIso(scheduledAtLocal),
-      expires_at: parseDateTimeLocalToIso(expiresAtLocal),
+      scheduled_at: parseShanghaiDateTimeLocalToIso(scheduledAtLocal),
+      expires_at: parseShanghaiDateTimeLocalToIso(expiresAtLocal),
       pinned,
       targets: workspace === 'platform' ? platformTargets : tenantTargets,
     }

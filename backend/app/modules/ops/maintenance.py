@@ -2,14 +2,16 @@
 
 退出码约定（ADR 0006）：
 - 0：全部成功；
-- 1：预检不通过、冷备失败或前置条件不满足（升级未触碰数据库）；
+- 1：预检不通过、冷备失败或前置条件不满足（升级未触碰任何数据库 DDL）；
 - 2：平台库升级失败（单事务自动回滚，未触碰任何租户库）；
-- 3：平台库升级成功，但至少一个租户库迁移失败（失败租户已标记维护中，其余租户正常）。
+- 3：平台库升级成功，但至少一个租户库迁移失败（失败租户已标记维护中，其余租户正常）；
+- 4：平台库或租户库迁移已提交后在收尾写状态、版本核验或审计落盘阶段发生异常（严禁自动回退旧版镜像）。
 
 不注册为 AI 工具：运维升级、冷备与回滚仅由主机/ops 容器 CLI 与系统定时任务调用。
 """
 
 import asyncio
+import contextlib
 import getpass
 import json
 import logging
@@ -73,6 +75,7 @@ EXIT_OK: Final[int] = 0
 EXIT_PREFLIGHT_OR_BACKUP_FAILED: Final[int] = 1
 EXIT_PLATFORM_MIGRATE_FAILED: Final[int] = 2
 EXIT_TENANT_MIGRATE_FAILED: Final[int] = 3
+EXIT_POST_MIGRATE_ERROR: Final[int] = 4
 
 MAINTENANCE_WINDOW_BUDGET_SECONDS: Final[int] = 30 * 60
 DEFAULT_BACKUP_SPACE_OVERHEAD_BYTES: Final[int] = 1024**3  # 1 GiB
@@ -291,10 +294,17 @@ async def run_maintenance_preflight(
 
 def _write_run_json(run_dir: Path, payload: dict[str, object]) -> None:
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "run.json").write_text(
+    tmp_path = run_dir / f".run.json.tmp.{uuid4().hex[:8]}"
+    tmp_path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
+    tmp_path.replace(run_dir / "run.json")
+
+
+def _try_write_run_json(run_dir: Path, payload: dict[str, object]) -> None:
+    with contextlib.suppress(OSError):
+        _write_run_json(run_dir, payload)
 
 
 async def run_maintenance_upgrade(
@@ -337,9 +347,15 @@ async def run_maintenance_upgrade(
     }
     _write_run_json(run_dir, run_state)
 
+    ddl_touched = False
+    platform_ddl_committed = False
+    resolved_platform_rev: str | None = None
+    migrated_count = 0
+    failed_codes: tuple[str, ...] = ()
+
     try:
         async with acquire_platform_ops_lock(migration_database_url):
-            # Step 1: cold_backup
+            # Step 1: cold_backup（尚未触碰任何 DDL，失败返回退出码 1）
             step1_start = time.monotonic()
             manifests: list[dict[str, str | int | None]] = []
             try:
@@ -384,7 +400,7 @@ async def run_maintenance_upgrade(
                 run_state["exit_code"] = EXIT_PREFLIGHT_OR_BACKUP_FAILED
                 run_state["error"] = str(exc)
                 run_state["finished_at"] = datetime.now(UTC).isoformat()
-                _write_run_json(run_dir, run_state)
+                _try_write_run_json(run_dir, run_state)
                 return MaintenanceUpgradeResult(
                     exit_code=EXIT_PREFLIGHT_OR_BACKUP_FAILED,
                     run_id=resolved_run_id,
@@ -398,7 +414,8 @@ async def run_maintenance_upgrade(
                     error_message=str(exc),
                 )
 
-            # Step 2: migrate_platform (单事务、lock_timeout=5s，失败整体回滚退出码 2)
+            # Step 2: migrate_platform（单事务、lock_timeout=5s，迁移失败回滚退出码 2；提交后异常归入退出码 4）
+            ddl_touched = True
             step2_start = time.monotonic()
             try:
                 platform_revision = await asyncio.to_thread(
@@ -407,14 +424,6 @@ async def run_maintenance_upgrade(
                     lock_timeout_seconds=lock_timeout_seconds,
                     alembic_ini=alembic_ini,
                 )
-                steps_dict = run_state["steps"]
-                assert isinstance(steps_dict, dict)
-                steps_dict["migrate_platform"] = {
-                    "status": "succeeded",
-                    "duration_seconds": round(time.monotonic() - step2_start, 3),
-                    "revision": platform_revision,
-                }
-                _write_run_json(run_dir, run_state)
             except Exception as exc:
                 duration = round(time.monotonic() - started_monotonic, 3)
                 safe_err = f"平台库迁移失败并已回滚（{type(exc).__name__}）：{exc}"
@@ -428,7 +437,7 @@ async def run_maintenance_upgrade(
                 run_state["exit_code"] = EXIT_PLATFORM_MIGRATE_FAILED
                 run_state["error"] = safe_err[:300]
                 run_state["finished_at"] = datetime.now(UTC).isoformat()
-                _write_run_json(run_dir, run_state)
+                _try_write_run_json(run_dir, run_state)
                 return MaintenanceUpgradeResult(
                     exit_code=EXIT_PLATFORM_MIGRATE_FAILED,
                     run_id=resolved_run_id,
@@ -441,6 +450,17 @@ async def run_maintenance_upgrade(
                     exceeded_window_budget=duration > MAINTENANCE_WINDOW_BUDGET_SECONDS,
                     error_message=safe_err[:300],
                 )
+
+            platform_ddl_committed = True
+            resolved_platform_rev = platform_revision
+            steps_dict = run_state["steps"]
+            assert isinstance(steps_dict, dict)
+            steps_dict["migrate_platform"] = {
+                "status": "succeeded",
+                "duration_seconds": round(time.monotonic() - step2_start, 3),
+                "revision": platform_revision,
+            }
+            _write_run_json(run_dir, run_state)
 
             # Step 3: migrate_tenants (复用逐库迁移执行器，单租户失败置维护中且不阻断其余)
             step3_start = time.monotonic()
@@ -510,6 +530,7 @@ async def run_maintenance_upgrade(
                 raise BackupToolError(
                     f"升级后平台库版本核对不一致（实际 {verified_rev}，期望 {expected_platform_head}）"
                 )
+            resolved_platform_rev = verified_rev
 
             total_duration = round(time.monotonic() - started_monotonic, 3)
             exceeded_budget = total_duration > MAINTENANCE_WINDOW_BUDGET_SECONDS
@@ -570,23 +591,30 @@ async def run_maintenance_upgrade(
                 duration_seconds=total_duration,
                 exceeded_window_budget=exceeded_budget,
             )
-    except BackupToolError as exc:
+    except Exception as exc:
         duration = round(time.monotonic() - started_monotonic, 3)
-        run_state["exit_code"] = EXIT_PREFLIGHT_OR_BACKUP_FAILED
-        run_state["error"] = str(exc)
+        if not ddl_touched:
+            err_exit_code = EXIT_PREFLIGHT_OR_BACKUP_FAILED
+        elif not platform_ddl_committed:
+            err_exit_code = EXIT_PLATFORM_MIGRATE_FAILED
+        else:
+            err_exit_code = EXIT_POST_MIGRATE_ERROR
+        safe_msg = f"{type(exc).__name__}: {exc}"[:300]
+        run_state["exit_code"] = err_exit_code
+        run_state["error"] = safe_msg
         run_state["finished_at"] = datetime.now(UTC).isoformat()
-        _write_run_json(run_dir, run_state)
+        _try_write_run_json(run_dir, run_state)
         return MaintenanceUpgradeResult(
-            exit_code=EXIT_PREFLIGHT_OR_BACKUP_FAILED,
+            exit_code=err_exit_code,
             run_id=resolved_run_id,
             run_dir=run_dir,
             release_tag=release_tag,
-            platform_revision=None,
-            migrated_tenant_count=0,
-            failed_tenant_codes=(),
+            platform_revision=resolved_platform_rev,
+            migrated_tenant_count=migrated_count,
+            failed_tenant_codes=failed_codes,
             duration_seconds=duration,
             exceeded_window_budget=duration > MAINTENANCE_WINDOW_BUDGET_SECONDS,
-            error_message=str(exc),
+            error_message=safe_msg,
         )
 
 
@@ -619,8 +647,10 @@ async def run_rollback_platform(
         )
 
     suffix = current.astimezone(_SHANGHAI_TZ).strftime("%Y%m%d%H%M")
-    staged_db = f"{platform_db_name}__rollback_restoring_{uuid4().hex[:6]}"
-    preserved_db = f"{platform_db_name}__rollback_{suffix}"
+    staged_db = f"zghmvp_platform_rb_stage_{uuid4().hex[:12]}"
+    preserved_db = f"zghmvp_platform_rb_prev_{suffix}_{uuid4().hex[:6]}"
+    rollback_stage_comment = f"zghmvp-platform-rollback-stage:{run_id}"
+    rollback_prev_comment = f"zghmvp-platform-rollback-prev:{run_id}"
 
     async with acquire_platform_ops_lock(migration_database_url):
         await asyncio.to_thread(
@@ -628,6 +658,8 @@ async def run_rollback_platform(
             migration_database_url,
             target_database_name=staged_db,
             dump_path=dump_path,
+            identity_comment=rollback_stage_comment,
+            expected_existing_comment=rollback_stage_comment,
             recreate_if_exists=True,
         )
         await asyncio.to_thread(
@@ -636,6 +668,8 @@ async def run_rollback_platform(
             active_database_name=platform_db_name,
             staged_database_name=staged_db,
             preserved_database_name=preserved_db,
+            expected_staged_comment=rollback_stage_comment,
+            final_preserved_comment=rollback_prev_comment,
         )
         restored_rev = await asyncio.to_thread(
             read_database_alembic_revision,
@@ -752,6 +786,27 @@ def _prune_expired_backup_dirs(backup_root: Path, *, retention_days: int, now: d
     return pruned, oldest_kept_base
 
 
+def _atomic_replace_dir(staged_dir: Path, final_dir: Path, *, run_token: str) -> None:
+    """将已完整校验的暂存备份目录原子替换为当日正式目录，替换失败自动恢复旧正式目录。"""
+    final_dir.parent.mkdir(parents=True, exist_ok=True)
+    prev_dir: Path | None = None
+    if final_dir.exists():
+        prev_dir = final_dir.parent / f".prev_{final_dir.name}_{run_token}"
+        if prev_dir.exists():
+            shutil.rmtree(prev_dir)
+        final_dir.rename(prev_dir)
+    try:
+        staged_dir.rename(final_dir)
+    except BaseException:
+        if prev_dir is not None and prev_dir.exists() and not final_dir.exists():
+            with contextlib.suppress(OSError):
+                prev_dir.rename(final_dir)
+        raise
+    else:
+        if prev_dir is not None and prev_dir.exists():
+            shutil.rmtree(prev_dir, ignore_errors=True)
+
+
 async def run_daily_backup(
     *,
     platform_database_url: str,
@@ -762,7 +817,7 @@ async def run_daily_backup(
     hostname: str | None = None,
     now: datetime | None = None,
 ) -> DailyBackupResult:
-    """执行每日物理基础备份（pg_basebackup + pg_verifybackup）、逐库导出带清单及留存清理 + WAL 清理。"""
+    """在平台运维互斥锁下执行每日物理基础备份（pg_basebackup + pg_verifybackup）、逐库导出及留存/WAL 清理。"""
     started_monotonic = time.monotonic()
     current = datetime.now(UTC) if now is None else now
     backup_date = current.astimezone(_SHANGHAI_TZ).strftime("%Y%m%d")
@@ -777,67 +832,80 @@ async def run_daily_backup(
     base_dir = backup_root / "base" / backup_date
     dumps_dir = backup_root / "dumps" / backup_date
     wal_dir = backup_root / "wal"
+    run_token = uuid4().hex[:10]
+    staged_base_dir = backup_root / "base" / f".staging_{backup_date}_{run_token}"
+    staged_dumps_dir = backup_root / "dumps" / f".staging_{backup_date}_{run_token}"
 
-    # 1. 全实例物理基础备份 + pg_verifybackup
-    await asyncio.to_thread(run_pg_basebackup, migration_database_url, target_dir=base_dir)
+    async with acquire_platform_ops_lock(migration_database_url):
+        try:
+            # 1. 全实例物理基础备份 + pg_verifybackup（先写入同级暂存目录，保护当日既有已校验备份）
+            await asyncio.to_thread(run_pg_basebackup, migration_database_url, target_dir=staged_base_dir)
 
-    # 2. 逐库 pg_dump -Fc + pg_restore --list + manifest.json
-    parsed_db = parse_platform_database_url(migration_database_url).database
-    assert parsed_db is not None
-    platform_db_name = parsed_db
-    tenants = await _list_manageable_tenants(platform_database_url)
-    dumps_dir.mkdir(parents=True, exist_ok=True)
-    dump_count = 0
+            # 2. 逐库 pg_dump -Fc + pg_restore --list + manifest.json（同样先写入同级暂存目录）
+            parsed_db = parse_platform_database_url(migration_database_url).database
+            assert parsed_db is not None
+            platform_db_name = parsed_db
+            tenants = await _list_manageable_tenants(platform_database_url)
+            staged_dumps_dir.mkdir(parents=True, exist_ok=True)
+            dump_count = 0
 
-    await asyncio.to_thread(
-        dump_database,
-        migration_database_url,
-        database_name=platform_db_name,
-        output_path=dumps_dir / "platform.dump",
-        snapshot_at=current,
-    )
-    dump_count += 1
-
-    for tenant in tenants:
-        await asyncio.to_thread(
-            dump_database,
-            migration_database_url,
-            database_name=tenant.database_name,
-            output_path=dumps_dir / tenant_dump_filename(tenant.code),
-            tenant_id=tenant.id,
-            tenant_code=tenant.code,
-            snapshot_at=current,
-        )
-        dump_count += 1
-
-    # 3. 写入校验通过标记供 backup_age 健康检查读取
-    completed_at = datetime.now(UTC) if now is None else now
-    marker_payload = {
-        "verified": True,
-        "backup_date": backup_date,
-        "completed_at": completed_at.astimezone(UTC).isoformat(),
-        "dump_count": dump_count,
-    }
-    (base_dir / VERIFIED_BACKUP_MARKER_FILENAME).write_text(
-        json.dumps(marker_payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-
-    # 4. 按 retention.backup_days 清理过期备份目录并调用 pg_archivecleanup 清理过期 WAL
-    pruned_count, oldest_kept_base = _prune_expired_backup_dirs(
-        backup_root,
-        retention_days=retention_days,
-        now=current,
-    )
-    wal_cleaned = False
-    if oldest_kept_base is not None and wal_dir.is_dir():
-        oldest_wal_segment = compute_wal_segment_from_backup_manifest(oldest_kept_base)
-        if oldest_wal_segment is not None:
-            wal_cleaned = await asyncio.to_thread(
-                run_pg_archivecleanup,
-                wal_dir,
-                oldest_kept_wal_segment=oldest_wal_segment,
+            await asyncio.to_thread(
+                dump_database,
+                migration_database_url,
+                database_name=platform_db_name,
+                output_path=staged_dumps_dir / "platform.dump",
+                snapshot_at=current,
             )
+            dump_count += 1
+
+            for tenant in tenants:
+                await asyncio.to_thread(
+                    dump_database,
+                    migration_database_url,
+                    database_name=tenant.database_name,
+                    output_path=staged_dumps_dir / tenant_dump_filename(tenant.code),
+                    tenant_id=tenant.id,
+                    tenant_code=tenant.code,
+                    snapshot_at=current,
+                )
+                dump_count += 1
+
+            # 3. 写入校验通过标记后，再将暂存基础备份与暂存逻辑转储目录原子发布为当日正式目录
+            completed_at = datetime.now(UTC) if now is None else now
+            marker_payload = {
+                "verified": True,
+                "backup_date": backup_date,
+                "completed_at": completed_at.astimezone(UTC).isoformat(),
+                "dump_count": dump_count,
+            }
+            (staged_base_dir / VERIFIED_BACKUP_MARKER_FILENAME).write_text(
+                json.dumps(marker_payload, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            _atomic_replace_dir(staged_dumps_dir, dumps_dir, run_token=run_token)
+            _atomic_replace_dir(staged_base_dir, base_dir, run_token=run_token)
+        except BaseException:
+            if staged_base_dir.exists():
+                shutil.rmtree(staged_base_dir, ignore_errors=True)
+            if staged_dumps_dir.exists():
+                shutil.rmtree(staged_dumps_dir, ignore_errors=True)
+            raise
+
+        # 4. 按 retention.backup_days 清理过期备份目录并调用 pg_archivecleanup 清理过期 WAL
+        pruned_count, oldest_kept_base = _prune_expired_backup_dirs(
+            backup_root,
+            retention_days=retention_days,
+            now=current,
+        )
+        wal_cleaned = False
+        if oldest_kept_base is not None and wal_dir.is_dir():
+            oldest_wal_segment = compute_wal_segment_from_backup_manifest(oldest_kept_base)
+            if oldest_wal_segment is not None:
+                wal_cleaned = await asyncio.to_thread(
+                    run_pg_archivecleanup,
+                    wal_dir,
+                    oldest_kept_wal_segment=oldest_wal_segment,
+                )
 
     duration = round(time.monotonic() - started_monotonic, 3)
 

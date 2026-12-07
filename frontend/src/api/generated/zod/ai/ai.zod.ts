@@ -1104,8 +1104,8 @@ export const SaveAiConfirmationDecisionParams = zod.object({
 })
 
 export const SaveAiConfirmationDecisionBody = zod.object({
-  "decision": zod.enum(['approve', 'reject']).describe('用户决定：approve（批准）或 reject（拒绝）')
-}).describe('逐卡保存一次性确认凭证决定请求（仅保存决定，不消费、不执行）。')
+  "decision": zod.enum(['approve', 'reject', 'cancel_batch']).describe('用户决定：approve（批准）、reject（拒绝）或 cancel_batch（主动放弃并关闭当前暂停确认批次）')
+}).describe('逐卡保存一次性确认凭证决定请求（仅保存决定，不消费、不执行；cancel_batch 用于主动结束中断批次）。')
 
 export const SaveAiConfirmationDecision200Response = zod.object({
   "confirmation_id": zod.uuid().describe('确认凭证编号'),

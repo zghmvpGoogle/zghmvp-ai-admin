@@ -36,6 +36,8 @@ from app.ai.quota import (
     parse_usage_month,
 )
 from app.auth.authorization import TenantContext
+from app.auth.guard import UtcClock, enter_tenant_write_guard, utc_now
+from app.auth.permissions import AI_SETTING_EDIT
 from app.auth.tenant_audit import TenantAuditAction, write_tenant_audit
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox, SecretBoxDecryptError
@@ -1181,6 +1183,7 @@ async def get_tenant_ai_settings(
 
 
 async def update_tenant_ai_key(
+    platform_session: AsyncSession,
     tenant_session: AsyncSession,
     *,
     ctx: TenantContext,
@@ -1193,14 +1196,23 @@ async def update_tenant_ai_key(
     """配置或更新本租户自有供应商密钥（加密存储，AAD 绑定租户编号，禁止 dev_local）。"""
     code = _parse_provider_code(raw_provider_code, app_env=app_env, allow_dev_local=False)
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
-
     raw_secret = _validate_api_key_value(payload.api_key.get_secret_value(), loc=["body", "api_key"])
+
+    guard = await enter_tenant_write_guard(
+        ctx,
+        platform_session,
+        tenant_session,
+        required_permission=AI_SETTING_EDIT,
+        clock=lambda: effective_now,
+    )
+    fresh_ctx = guard.ctx
+
     existing = await tenant_session.get(AiTenantKey, code)
     current_version = existing.version if existing is not None else 0
     if payload.expected_version != current_version:
         raise _version_conflict(current_version)
 
-    aad = build_provider_key_aad(code, tenant_id=ctx.tenant_id)
+    aad = build_provider_key_aad(code, tenant_id=fresh_ctx.tenant_id)
     ciphertext = secret_box.encrypt(raw_secret, aad=aad)
     last4 = raw_secret[-4:]
 
@@ -1210,7 +1222,7 @@ async def update_tenant_ai_key(
             api_key_ciphertext=ciphertext,
             key_last4=last4,
             version=1,
-            updated_by_employee_id=ctx.employee_id,
+            updated_by_employee_id=fresh_ctx.employee_id,
             updated_at=effective_now,
         )
         tenant_session.add(row)
@@ -1219,7 +1231,7 @@ async def update_tenant_ai_key(
         row.api_key_ciphertext = ciphertext
         row.key_last4 = last4
         row.version += 1
-        row.updated_by_employee_id = ctx.employee_id
+        row.updated_by_employee_id = fresh_ctx.employee_id
         row.updated_at = effective_now
 
     await tenant_session.flush()
@@ -1227,8 +1239,8 @@ async def update_tenant_ai_key(
         tenant_session,
         action=TenantAuditAction.AI_KEY_UPDATED,
         actor_type=TenantAuditActorType.ACCOUNT,
-        actor_account_id=ctx.account_id,
-        actor_employee_id=ctx.employee_id,
+        actor_account_id=fresh_ctx.account_id,
+        actor_employee_id=fresh_ctx.employee_id,
         outcome=TenantAuditOutcome.ALLOWED,
         target_type="ai_tenant_key",
         target_id=None,
@@ -1256,9 +1268,18 @@ async def delete_tenant_ai_key(
     ctx: TenantContext,
     raw_provider_code: str,
     app_env: AppEnv,
+    clock: UtcClock = utc_now,
 ) -> None:
     """删除本租户自有供应商密钥（被使用租户密钥的场景路由引用时拒绝）。"""
     code = _parse_provider_code(raw_provider_code, app_env=app_env, allow_dev_local=False)
+    guard = await enter_tenant_write_guard(
+        ctx,
+        platform_session,
+        tenant_session,
+        required_permission=AI_SETTING_EDIT,
+        clock=clock,
+    )
+    fresh_ctx = guard.ctx
     existing = await tenant_session.get(AiTenantKey, code)
     if existing is None:
         raise AppError(ErrorCode.NOT_FOUND, "本租户尚未配置该供应商的自有密钥")
@@ -1296,8 +1317,8 @@ async def delete_tenant_ai_key(
         tenant_session,
         action=TenantAuditAction.AI_KEY_CLEARED,
         actor_type=TenantAuditActorType.ACCOUNT,
-        actor_account_id=ctx.account_id,
-        actor_employee_id=ctx.employee_id,
+        actor_account_id=fresh_ctx.account_id,
+        actor_employee_id=fresh_ctx.employee_id,
         outcome=TenantAuditOutcome.ALLOWED,
         target_type="ai_tenant_key",
         target_id=None,
@@ -1323,6 +1344,15 @@ async def update_tenant_ai_scene_route(
 
     if payload.backup_model_id is not None and payload.backup_model_id == payload.primary_model_id:
         raise _field_error(["body", "backup_model_id"], "ai_route_same_model", "备用模型不能与主用模型相同")
+
+    guard = await enter_tenant_write_guard(
+        ctx,
+        platform_session,
+        tenant_session,
+        required_permission=AI_SETTING_EDIT,
+        clock=lambda: effective_now,
+    )
+    fresh_ctx = guard.ctx
 
     require_non_dev = payload.key_source is AiKeySource.TENANT
     primary = await _validate_route_model_choice(
@@ -1376,7 +1406,7 @@ async def update_tenant_ai_scene_route(
             backup_model_id=backup.id if backup is not None else None,
             prompt_version=pv.version,
             version=1,
-            updated_by_employee_id=ctx.employee_id,
+            updated_by_employee_id=fresh_ctx.employee_id,
             updated_at=effective_now,
         )
         tenant_session.add(row)
@@ -1387,7 +1417,7 @@ async def update_tenant_ai_scene_route(
         row.backup_model_id = backup.id if backup is not None else None
         row.prompt_version = pv.version
         row.version += 1
-        row.updated_by_employee_id = ctx.employee_id
+        row.updated_by_employee_id = fresh_ctx.employee_id
         row.updated_at = effective_now
 
     await tenant_session.flush()
@@ -1395,8 +1425,8 @@ async def update_tenant_ai_scene_route(
         tenant_session,
         action=TenantAuditAction.AI_SCENE_ROUTE_UPDATED,
         actor_type=TenantAuditActorType.ACCOUNT,
-        actor_account_id=ctx.account_id,
-        actor_employee_id=ctx.employee_id,
+        actor_account_id=fresh_ctx.account_id,
+        actor_employee_id=fresh_ctx.employee_id,
         outcome=TenantAuditOutcome.ALLOWED,
         target_type="ai_tenant_scene_route",
         target_id=None,
@@ -1428,20 +1458,30 @@ async def update_tenant_ai_scene_route(
 
 
 async def reset_tenant_ai_scene_route(
+    platform_session: AsyncSession,
     tenant_session: AsyncSession,
     *,
     ctx: TenantContext,
     scene: AiScene,
+    clock: UtcClock = utc_now,
 ) -> None:
     """删除本租户指定场景的覆盖路由，恢复跟随平台默认。"""
+    guard = await enter_tenant_write_guard(
+        ctx,
+        platform_session,
+        tenant_session,
+        required_permission=AI_SETTING_EDIT,
+        clock=clock,
+    )
+    fresh_ctx = guard.ctx
     await tenant_session.execute(delete(AiTenantSceneRoute).where(AiTenantSceneRoute.scene == scene))
     await tenant_session.flush()
     await write_tenant_audit(
         tenant_session,
         action=TenantAuditAction.AI_SCENE_ROUTE_RESET,
         actor_type=TenantAuditActorType.ACCOUNT,
-        actor_account_id=ctx.account_id,
-        actor_employee_id=ctx.employee_id,
+        actor_account_id=fresh_ctx.account_id,
+        actor_employee_id=fresh_ctx.employee_id,
         outcome=TenantAuditOutcome.ALLOWED,
         target_type="ai_tenant_scene_route",
         target_id=None,
