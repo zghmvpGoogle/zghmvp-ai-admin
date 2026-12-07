@@ -141,8 +141,9 @@ async function enterTenantByCode(page: Page, tenantCode: string): Promise<void> 
 }
 
 async function waitForSseStreamReady(page: Page): Promise<void> {
+  // 从实例首次访问包含冷 Vite 编译 + 登录跳转 + SSE 建连，2-vCPU CI 需 45s 预算
   await page.waitForResponse((res) => res.url().includes('/api/v1/events/stream') && res.status() === 200, {
-    timeout: 15_000,
+    timeout: 45_000,
   })
 }
 
