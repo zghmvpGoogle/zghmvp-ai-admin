@@ -192,7 +192,7 @@ export function ChangePasswordForm({
             {({ isPending }) => (
               <>
                 {isPending ? <Spinner color="current" size="sm" /> : null}
-                {isPending ? '提交中...' : submitLabel}
+                {isPending ? '提交中…' : submitLabel}
               </>
             )}
           </Button>

@@ -311,7 +311,7 @@ export function AnnouncementStatsPage({
             return <span className="text-muted">无需确认</span>
           }
           return row.acknowledged_at ? (
-            <span className="text-success tabular-nums">{formatDateTime(row.acknowledged_at)}</span>
+            <span className="text-success-soft-foreground tabular-nums">{formatDateTime(row.acknowledged_at)}</span>
           ) : (
             <ProChip tone="danger">未确认</ProChip>
           )
@@ -517,7 +517,7 @@ export function AnnouncementStatsPage({
             <Card className="rounded-lg border border-separator bg-surface p-4">
               <div className="flex items-center justify-between text-xs text-muted">
                 <span>未查看人数</span>
-                <EyeOff className="size-4 text-warning" aria-hidden="true" />
+                <EyeOff className="size-4 text-warning-soft-foreground" aria-hidden="true" />
               </div>
               <p className="mt-2 text-2xl font-semibold text-foreground tabular-nums">
                 {stats ? formatNumber(stats.unviewed_count) : EMPTY_DISPLAY}
@@ -530,7 +530,7 @@ export function AnnouncementStatsPage({
             <Card className="rounded-lg border border-separator bg-surface p-4">
               <div className="flex items-center justify-between text-xs text-muted">
                 <span>{stats?.level === NotificationLevel.urgent ? '已确认人数' : '已确认 / 收起'}</span>
-                <CheckCircle2 className="size-4 text-success" aria-hidden="true" />
+                <CheckCircle2 className="size-4 text-success-soft-foreground" aria-hidden="true" />
               </div>
               <p className="mt-2 text-2xl font-semibold text-foreground tabular-nums">
                 {stats

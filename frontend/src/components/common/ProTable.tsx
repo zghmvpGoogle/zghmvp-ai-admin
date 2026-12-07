@@ -462,12 +462,12 @@ export function ProTable<TRow extends RowData>({
                       onClick={() => {
                         setColumnVisibility({})
                       }}
-                      className="rounded-sm px-1.5 py-0.5 text-xs text-link hover:bg-surface-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                      className="rounded-sm px-1.5 py-0.5 text-xs text-link transition-colors hover:bg-surface-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none"
                     >
                       重置列
                     </button>
                   </div>
-                  <div className="flex max-h-64 flex-col gap-2 overflow-y-auto">
+                  <div className="flex max-h-64 flex-col gap-2 overflow-y-auto overscroll-contain">
                     {hideableColumns.map((column) => {
                       const meta = column.columnDef.meta as ProTableCellMeta<TRow> | undefined
                       const labelText =
@@ -602,7 +602,7 @@ export function ProTable<TRow extends RowData>({
                                   onClick={() => {
                                     handleToggleSort(spec)
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-sm text-left font-semibold text-foreground hover:text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                                  className="inline-flex items-center gap-1 rounded-sm text-left font-semibold text-foreground transition-colors hover:text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none"
                                 >
                                   <span>{header.isPlaceholder ? null : <table.FlexRender header={header} />}</span>
                                   {isAsc ? (

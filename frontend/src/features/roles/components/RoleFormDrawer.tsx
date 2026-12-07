@@ -546,7 +546,7 @@ export function RoleFormDrawer({
                     label="数据范围"
                     value={watchedScopeType}
                     disabled={isReadOnly || isPending}
-                    className="rounded-md border border-border bg-surface p-2.5"
+                    className="rounded-md border border-separator bg-surface p-2.5"
                     options={DATA_SCOPE_OPTIONS.map((scopeOpt) => ({
                       value: scopeOpt.value,
                       label: scopeOpt.label,
@@ -572,7 +572,7 @@ export function RoleFormDrawer({
                         <div
                           role="group"
                           aria-label="指定部门多选树"
-                          className="flex max-h-52 flex-col gap-1.5 overflow-y-auto rounded-md border border-separator bg-surface-secondary p-2.5"
+                          className="flex max-h-52 flex-col gap-1.5 overflow-y-auto overscroll-contain rounded-md border border-separator bg-surface-secondary p-2.5"
                         >
                           {flatDepartments.map((entry) => {
                             const checked = watchedCustomDepts.includes(entry.node.department_id)

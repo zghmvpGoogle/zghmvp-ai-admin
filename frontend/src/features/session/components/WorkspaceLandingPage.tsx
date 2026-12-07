@@ -182,7 +182,7 @@ export function WorkspaceLandingPage({ session, sessionManager }: WorkspaceLandi
                 ) : (
                   <RefreshCw className="size-4" aria-hidden="true" />
                 )}
-                {isPending ? '正在重试...' : '重试'}
+                {isPending ? '正在重试…' : '重试'}
               </>
             )}
           </Button>
@@ -200,7 +200,7 @@ export function WorkspaceLandingPage({ session, sessionManager }: WorkspaceLandi
             {({ isPending }) => (
               <>
                 {isPending ? <Spinner color="current" size="sm" /> : <LogOut className="size-4" aria-hidden="true" />}
-                {isPending ? '正在退出...' : '退出登录'}
+                {isPending ? '正在退出…' : '退出登录'}
               </>
             )}
           </Button>
@@ -217,7 +217,7 @@ export function WorkspaceLandingPage({ session, sessionManager }: WorkspaceLandi
         className="flex flex-col items-center gap-3 rounded-md border border-separator bg-surface-secondary px-4 py-8 text-center"
       >
         <Spinner color="accent" size="md" />
-        <p className="text-sm font-medium text-foreground">正在加载工作区...</p>
+        <p className="text-sm font-medium text-foreground">正在加载工作区…</p>
         <p className="text-xs text-muted">
           当前账号：{session.account.display_name}（{session.account.username}）
         </p>

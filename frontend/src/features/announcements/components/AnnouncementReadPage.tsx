@@ -193,7 +193,7 @@ function AnnouncementReadArticle({ detail, onAcknowledged }: AnnouncementReadArt
         </Card.Content>
 
         {detail.acknowledged_at ? (
-          <Card.Footer className="flex items-center gap-2 border-t border-separator bg-success/5 px-6 py-3 text-xs text-success">
+          <Card.Footer className="flex items-center gap-2 border-t border-separator bg-success-soft px-6 py-3 text-xs text-success-soft-foreground">
             <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
             <span className="tabular-nums">您已于 {formatDateTime(detail.acknowledged_at)} 确认阅读本公告</span>
           </Card.Footer>
@@ -212,7 +212,7 @@ function AnnouncementReadArticle({ detail, onAcknowledged }: AnnouncementReadArt
               <div className="flex items-center gap-2 text-xs text-muted" aria-live="polite" aria-atomic="true">
                 {remainingSeconds > 0 ? (
                   <>
-                    <Clock className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+                    <Clock className="size-3.5 shrink-0 text-warning-soft-foreground" aria-hidden="true" />
                     <span className="tabular-nums">
                       请认真阅读本公告，还需阅读 {formatNumber(remainingSeconds)} 秒后可确认
                     </span>
@@ -228,6 +228,7 @@ function AnnouncementReadArticle({ detail, onAcknowledged }: AnnouncementReadArt
               <Button
                 size="sm"
                 variant="primary"
+                className="tabular-nums"
                 isDisabled={remainingSeconds > 0 || ackMutation.isPending}
                 isPending={ackMutation.isPending}
                 onPress={() => {

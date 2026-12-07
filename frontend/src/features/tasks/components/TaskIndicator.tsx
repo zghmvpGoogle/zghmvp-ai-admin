@@ -101,7 +101,7 @@ export function TaskIndicator({ workspace, sessionManager = defaultSessionManage
             </button>
           </div>
 
-          <div className="flex max-h-80 flex-col divide-y divide-separator overflow-y-auto">
+          <div className="flex max-h-80 flex-col divide-y divide-separator overflow-y-auto overscroll-contain">
             {recentItems.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-1 px-4 py-8 text-center">
                 <p className="text-xs font-medium text-foreground">暂无近期任务</p>

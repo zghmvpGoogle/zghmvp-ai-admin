@@ -529,7 +529,7 @@ export function EmployeeFormDrawer({
                   <div
                     role="group"
                     aria-label="兼职部门选择"
-                    className="flex max-h-44 flex-col gap-1.5 overflow-y-auto rounded-md border border-separator bg-surface-secondary p-2.5"
+                    className="flex max-h-44 flex-col gap-1.5 overflow-y-auto overscroll-contain rounded-md border border-separator bg-surface-secondary p-2.5"
                   >
                     {departmentChoices.map((dept) => {
                       const isPrimary = dept.department_id === watchedPrimaryDeptId

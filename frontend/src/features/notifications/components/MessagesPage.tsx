@@ -288,7 +288,7 @@ export function MessagesPage({
                   onClick={() => {
                     void router.navigate({ href: getAnnouncementReadHref(row.source, row.version_id) })
                   }}
-                  className={`text-left text-sm hover:text-accent hover:underline ${
+                  className={`rounded-sm text-left text-sm hover:text-link hover:underline focus-visible:outline-2 focus-visible:outline-accent ${
                     isUnviewed ? 'font-semibold text-foreground' : 'font-medium text-foreground'
                   }`}
                 >
@@ -366,7 +366,7 @@ export function MessagesPage({
                   setNotifStatus(NotificationListStatus.all)
                   setNotifPage(1)
                 }}
-                className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors ${
+                className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none ${
                   notifStatus === NotificationListStatus.all
                     ? 'bg-surface text-foreground shadow-xs'
                     : 'text-muted hover:text-foreground'
@@ -381,7 +381,7 @@ export function MessagesPage({
                   setNotifStatus(NotificationListStatus.unread)
                   setNotifPage(1)
                 }}
-                className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors ${
+                className={`rounded-sm px-2.5 py-1 text-xs font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none ${
                   notifStatus === NotificationListStatus.unread
                     ? 'bg-surface text-foreground shadow-xs'
                     : 'text-muted hover:text-foreground'
@@ -488,7 +488,7 @@ export function MessagesPage({
                   setUnviewedOnly(false)
                   setAnnPage(1)
                 }}
-                className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors ${
+                className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none ${
                   !unviewedOnly ? 'bg-surface text-foreground shadow-xs' : 'text-muted hover:text-foreground'
                 }`}
               >
@@ -501,7 +501,7 @@ export function MessagesPage({
                   setUnviewedOnly(true)
                   setAnnPage(1)
                 }}
-                className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors ${
+                className={`rounded-sm px-2.5 py-1 text-xs font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none ${
                   unviewedOnly ? 'bg-surface text-foreground shadow-xs' : 'text-muted hover:text-foreground'
                 }`}
               >
@@ -628,7 +628,7 @@ export function MessagesPage({
                   <Bell className="size-3.5" aria-hidden="true" />
                   <span>通知</span>
                   {unreadNotifCount > 0 ? (
-                    <span className="rounded-sm bg-danger/15 px-1.5 py-0.5 text-[11px] font-semibold text-danger tabular-nums">
+                    <span className="rounded-sm border border-danger-border bg-danger-soft px-1.5 py-0.5 text-[11px] font-semibold text-danger-soft-foreground tabular-nums">
                       {formatNumber(unreadNotifCount)}
                     </span>
                   ) : null}
@@ -640,7 +640,7 @@ export function MessagesPage({
                   <Megaphone className="size-3.5" aria-hidden="true" />
                   <span>公告</span>
                   {unviewedAnnCount > 0 ? (
-                    <span className="rounded-sm bg-warning/15 px-1.5 py-0.5 text-[11px] font-semibold text-warning tabular-nums">
+                    <span className="rounded-sm border border-warning-border bg-warning-soft px-1.5 py-0.5 text-[11px] font-semibold text-warning-soft-foreground tabular-nums">
                       {formatNumber(unviewedAnnCount)}
                     </span>
                   ) : null}

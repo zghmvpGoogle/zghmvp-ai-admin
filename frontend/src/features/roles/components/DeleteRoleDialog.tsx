@@ -58,7 +58,7 @@ export function DeleteRoleDialog({ role, onClose, onDeleted, onConflictRefresh }
         <Modal.Dialog role="alertdialog" className="sm:max-w-[440px]">
           <Modal.CloseTrigger />
           <Modal.Header>
-            <Modal.Icon className="bg-danger-soft text-danger">
+            <Modal.Icon className="bg-danger-soft text-danger-soft-foreground">
               <Trash2 className="size-5" aria-hidden="true" />
             </Modal.Icon>
             <Modal.Heading>确认删除角色</Modal.Heading>

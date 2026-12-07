@@ -74,7 +74,7 @@ export function ProRadioGroup({
             isDisabled={opt.disabled}
             className={
               useCardRowStyle
-                ? 'items-start gap-2 rounded-sm px-2 py-1.5 data-[selected=true]:bg-accent-soft'
+                ? 'items-start gap-2 rounded-md px-2 py-1.5 transition-colors data-[selected=true]:bg-accent-soft motion-reduce:transition-none'
                 : undefined
             }
           >

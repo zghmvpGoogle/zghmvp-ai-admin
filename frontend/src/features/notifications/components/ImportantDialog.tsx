@@ -74,7 +74,7 @@ export function ImportantDialog({
       <Modal.Container placement="center">
         <Modal.Dialog
           data-testid="important-reminder-dialog"
-          className="w-full max-w-lg rounded-lg border border-separator bg-surface shadow-overlay"
+          className="w-full max-w-lg rounded-lg border border-separator bg-overlay shadow-overlay"
         >
           <Modal.CloseTrigger />
           <Modal.Header className="flex flex-col gap-1.5">

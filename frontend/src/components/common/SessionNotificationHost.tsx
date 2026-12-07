@@ -21,7 +21,7 @@ export function SessionNotificationHost({ store = sessionStore }: SessionNotific
   }
 
   return (
-    <div className="pointer-events-none fixed top-4 right-4 z-50 max-w-md">
+    <div className="pointer-events-none fixed top-4 right-4 left-4 z-50 ms-auto max-w-md sm:left-auto">
       <div
         role="alert"
         aria-live="assertive"
@@ -33,7 +33,7 @@ export function SessionNotificationHost({ store = sessionStore }: SessionNotific
           onClick={() => {
             dismissNotification(notification.id)
           }}
-          className="shrink-0 rounded-sm px-1.5 py-0.5 text-xs font-medium opacity-80 transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2"
+          className="shrink-0 rounded-sm px-1.5 py-0.5 text-xs font-medium opacity-80 transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none"
         >
           关闭
         </button>

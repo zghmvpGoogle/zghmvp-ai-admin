@@ -932,7 +932,7 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
                   <Can permission={perms.publishForced} sessionManager={sessionManager}>
                     <div
                       data-testid="announcement-enforced-toggle-wrapper"
-                      className="rounded-md border border-danger/30 bg-danger/5 p-3"
+                      className="rounded-md border border-danger-border bg-danger-soft p-3"
                     >
                       <Switch
                         size="sm"

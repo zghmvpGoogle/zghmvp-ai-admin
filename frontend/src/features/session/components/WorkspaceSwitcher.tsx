@@ -174,7 +174,7 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
           variant="outline"
           aria-label="切换工作区"
           data-testid="workspace-switcher-trigger"
-          className="max-w-56 gap-1.5 rounded-md border-separator bg-surface px-2.5 text-xs font-medium text-foreground"
+          className="max-w-56 gap-1.5 rounded-md bg-surface px-2.5 text-xs font-medium text-foreground"
         >
           {isPlatformActive ? (
             <ShieldCheck className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
@@ -186,8 +186,11 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
         </Button>
       </Popover.Trigger>
 
-      <Popover.Content placement="bottom start" className="w-80 rounded-lg border border-separator bg-surface p-0">
-        <Popover.Dialog aria-label="切换工作区列表" className="flex flex-col gap-2 p-2.5 outline-none">
+      <Popover.Content placement="bottom start" className="w-80 rounded-lg border border-separator bg-overlay p-0">
+        <Popover.Dialog
+          aria-label="切换工作区列表"
+          className="flex flex-col gap-2 p-2.5 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
+        >
           <div className="px-1.5 pt-0.5 text-xs font-semibold text-muted">切换工作区</div>
 
           {switchError !== null ? (
@@ -207,7 +210,7 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
                 onClick={() => {
                   void handleSelectPlatform()
                 }}
-                className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60 ${
+                className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60 motion-reduce:transition-none ${
                   isPlatformActive
                     ? 'bg-accent-soft font-semibold text-accent-soft-foreground'
                     : 'text-foreground hover:bg-surface-secondary'
@@ -228,11 +231,11 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
 
           {session.can_enter_platform ? <div className="h-px bg-separator" role="separator" /> : null}
 
-          <div className="flex max-h-72 flex-col gap-1 overflow-y-auto">
+          <div className="flex max-h-72 flex-col gap-1 overflow-y-auto overscroll-contain">
             {tenantsQuery.isLoading ? (
               <div className="flex items-center justify-center gap-2 py-4 text-xs text-muted">
                 <Spinner color="accent" size="sm" />
-                <span>正在加载我的租户...</span>
+                <span>正在加载我的租户…</span>
               </div>
             ) : tenantsQuery.isError ? (
               <div className="flex items-center justify-between gap-2 px-2 py-2 text-xs text-danger">
@@ -261,7 +264,7 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
                     <div
                       key={item.tenant_id}
                       aria-disabled="true"
-                      className="flex flex-col gap-1 rounded-md bg-surface-secondary px-2.5 py-2 opacity-65 select-none"
+                      className="flex flex-col gap-1 rounded-md bg-surface-secondary px-2.5 py-2 opacity-65"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate text-xs font-medium text-foreground">{item.name}</span>
@@ -280,7 +283,7 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
                     onClick={() => {
                       void handleSelectTenant(item)
                     }}
-                    className={`flex w-full flex-col gap-1 rounded-md px-2.5 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60 ${
+                    className={`flex w-full flex-col gap-1 rounded-md px-2.5 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60 motion-reduce:transition-none ${
                       isActive
                         ? 'bg-accent-soft text-accent-soft-foreground'
                         : 'text-foreground hover:bg-surface-secondary'
@@ -316,7 +319,7 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
             <>
               <div className="h-px bg-separator" role="separator" />
               <div className="px-1.5 text-[11px] font-semibold text-muted">排障入口</div>
-              <div className="flex max-h-40 flex-col gap-1 overflow-y-auto">
+              <div className="flex max-h-40 flex-col gap-1 overflow-y-auto overscroll-contain">
                 {supportGrants.map((grant) => {
                   const isActiveSupport = session.support?.grant_id === grant.grant_id
                   const isSwitchingThis = switchingKey === `support:${grant.grant_id}`
@@ -328,7 +331,7 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
                       onClick={() => {
                         void handleSelectSupport(grant)
                       }}
-                      className={`flex w-full flex-col gap-0.5 rounded-md px-2.5 py-2 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60 ${
+                      className={`flex w-full flex-col gap-0.5 rounded-md px-2.5 py-2 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60 motion-reduce:transition-none ${
                         isActiveSupport
                           ? 'bg-warning-soft text-warning-soft-foreground'
                           : 'text-foreground hover:bg-surface-secondary'

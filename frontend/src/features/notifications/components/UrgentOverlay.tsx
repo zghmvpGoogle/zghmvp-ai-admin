@@ -358,6 +358,7 @@ function UrgentAnnouncementBody({
         <Button
           size="sm"
           variant="primary"
+          className="tabular-nums"
           data-testid="urgent-overlay-confirm-btn"
           isDisabled={!canConfirm}
           isPending={ackMutation.isPending}
@@ -435,7 +436,7 @@ function UrgentNotificationBody({
         <p className="text-xs text-muted tabular-nums">通知时间：{formatDateTime(item.created_at)}</p>
       </Modal.Header>
 
-      <Modal.Body className="flex max-h-[55vh] flex-col gap-3 overflow-y-auto py-4">
+      <Modal.Body className="flex max-h-[55vh] flex-col gap-3 overflow-y-auto overscroll-contain py-4">
         {errorMessage !== null ? (
           <Alert status="danger" role="alert" data-testid="urgent-overlay-error">
             <Alert.Indicator />

@@ -98,7 +98,19 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
   const handleToggleTheme = () => {
     const nextTheme: BrandTheme = theme === BRAND_THEMES.dark ? BRAND_THEMES.light : BRAND_THEMES.dark
     if (typeof document !== 'undefined') {
-      document.documentElement.setAttribute('data-theme', nextTheme)
+      const root = document.documentElement
+      root.setAttribute('data-theme-switching', 'true')
+      root.setAttribute('data-theme', nextTheme)
+      root.getBoundingClientRect()
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            root.removeAttribute('data-theme-switching')
+          })
+        })
+      } else {
+        root.removeAttribute('data-theme-switching')
+      }
     }
     setTheme(nextTheme)
   }
@@ -119,6 +131,20 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
+      <a
+        href="#main-content"
+        onClick={(event) => {
+          event.preventDefault()
+          const target = document.getElementById('main-content')
+          if (target) {
+            target.focus({ preventScroll: true })
+            target.scrollIntoView({ block: 'start' })
+          }
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-accent focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-accent-foreground focus:shadow-overlay"
+      >
+        跳转到主内容
+      </a>
       <PageWatermark sessionManager={sessionManager} />
       <header className="sticky top-0 z-20 flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-separator bg-surface px-4">
         <div className="flex min-w-0 items-center gap-3">
@@ -225,7 +251,7 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
           />
         </aside>
 
-        <main className="min-w-0 flex-1 bg-background p-4">
+        <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 bg-background p-4 outline-none">
           {logoutError !== null ? (
             <div className="mb-3">
               <Alert status="danger">
@@ -243,11 +269,7 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
             </div>
           ) : null}
           {!isAuthorized ? (
-            <Card
-              role="region"
-              aria-label="无权限访问"
-              className="rounded-lg border border-separator bg-surface p-10 shadow-none"
-            >
+            <Card role="region" aria-label="无权限访问" className="rounded-lg border border-separator bg-surface p-10">
               <div className="mx-auto flex max-w-md flex-col items-center gap-3 text-center">
                 <span
                   aria-hidden="true"

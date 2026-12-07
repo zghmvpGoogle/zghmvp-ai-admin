@@ -163,7 +163,7 @@ export function AiSummary({
                       纳入摘要：{formatNumber(result.record_count)} 条记录
                     </span>
                   </div>
-                  <div className="max-h-[400px] overflow-y-auto rounded-lg border border-separator bg-surface p-3.5">
+                  <div className="max-h-[400px] overflow-y-auto overscroll-contain rounded-lg border border-separator bg-surface p-3.5">
                     <AiMarkdown>{result.summary_markdown}</AiMarkdown>
                   </div>
                 </div>

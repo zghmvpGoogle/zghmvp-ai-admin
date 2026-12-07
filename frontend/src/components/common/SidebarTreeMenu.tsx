@@ -352,7 +352,7 @@ function CollapsedGroupFlyout({ group, pathname, hasActiveChild, onNavigate }: C
       <Popover.Content
         placement="right top"
         offset={8}
-        className="min-w-[188px] rounded-md border border-separator bg-overlay p-0 shadow-overlay"
+        className="min-w-[188px] rounded-lg border border-separator bg-overlay p-0 shadow-overlay"
       >
         <Popover.Dialog
           aria-label={group.title}
@@ -363,7 +363,7 @@ function CollapsedGroupFlyout({ group, pathname, hasActiveChild, onNavigate }: C
           <div className="mb-1 border-b border-separator px-2.5 py-1.5 text-xs font-semibold text-muted">
             {group.title}
           </div>
-          <div className="flex flex-col gap-0.5">
+          <div className="-m-1 flex max-h-[70vh] flex-col gap-0.5 overflow-y-auto overscroll-contain p-1">
             {group.items.map((menu) => {
               const active = isSidebarPathActive(pathname, menu.path)
               return (
@@ -557,7 +557,7 @@ export function SidebarTreeMenu({
                       className={`flex h-8 items-center gap-2 rounded-md px-2.5 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none ${
                         active
                           ? 'bg-accent-soft font-medium text-accent-soft-foreground'
-                          : 'text-foreground/85 hover:bg-surface-secondary hover:text-foreground'
+                          : 'text-foreground hover:bg-surface-secondary'
                       }`}
                     >
                       {renderChildMenuIcon(menu.key)}

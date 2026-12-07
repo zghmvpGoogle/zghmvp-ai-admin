@@ -91,7 +91,7 @@ function InitialAdminPasswordModalContent({ payload, readPassword, onClose }: In
           </Alert.Content>
         </Alert>
 
-        <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface-secondary px-3 py-2">
+        <div className="flex items-center justify-between gap-2 rounded-md border border-separator bg-surface-secondary px-3 py-2">
           <code
             ref={passwordCodeRef}
             data-testid="initial-admin-password-value"
@@ -99,7 +99,7 @@ function InitialAdminPasswordModalContent({ payload, readPassword, onClose }: In
           />
           <Button
             size="sm"
-            variant="primary"
+            variant="outline"
             onPress={() => {
               void handleCopy()
             }}

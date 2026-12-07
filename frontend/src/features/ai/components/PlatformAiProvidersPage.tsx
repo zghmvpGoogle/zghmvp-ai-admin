@@ -196,12 +196,12 @@ function PlatformProviderCard({
   return (
     <Card
       data-testid={`platform-ai-provider-card-${provider.provider_code}`}
-      className="flex flex-col gap-3 rounded-lg border border-separator bg-surface p-4 shadow-none"
+      className="flex flex-col gap-3 rounded-lg border border-separator bg-surface p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold text-foreground">{provider.name}</h3>
+            <h2 className="text-sm font-semibold text-foreground">{provider.name}</h2>
             <ProChip tone={provider.dev_only ? 'warning' : 'accent'}>{provider.provider_code}</ProChip>
             {provider.dev_only ? <ProChip tone="warning">仅开发环境</ProChip> : null}
           </div>
@@ -499,12 +499,12 @@ function PlatformSceneRouteRow({
   return (
     <Card
       data-testid={`platform-scene-route-${route.scene}`}
-      className="flex flex-col gap-3 rounded-lg border border-separator bg-surface p-4 shadow-none"
+      className="flex flex-col gap-3 rounded-lg border border-separator bg-surface p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <div className="flex items-center gap-2">
-            <h3 className="text-sm font-semibold text-foreground">{sceneMeta.title}</h3>
+            <h2 className="text-sm font-semibold text-foreground">{sceneMeta.title}</h2>
             <ProChip tone={route.configured ? 'success' : 'warning'}>{route.configured ? '已配置' : '未配置'}</ProChip>
           </div>
           <p className="mt-0.5 text-xs text-muted">{sceneMeta.description}</p>
@@ -877,7 +877,7 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
             <Sparkles className="size-4" />
           </span>
           <div>
-            <h1 className="text-lg font-semibold text-foreground">AI 供应商与模型</h1>
+            <h1 className="text-base font-semibold text-foreground">AI 供应商与模型</h1>
             <p className="text-xs text-muted">
               仅支持平台核准清单内的国内合规供应商与固定接口地址；所有提示词版本随代码发布，页面仅提供只读查阅。
             </p>
@@ -1026,7 +1026,7 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
         </Tabs.Panel>
 
         <Tabs.Panel id="usage" className="mt-4 flex flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator bg-surface p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator bg-surface p-3 shadow-surface">
             <div className="flex items-center gap-2">
               <label htmlFor="platform-ai-usage-month" className="text-xs font-medium text-muted">
                 统计月份
@@ -1060,28 +1060,28 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
           ) : usage ? (
             <>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <Card className="rounded-lg border border-separator bg-surface p-3.5 shadow-none">
+                <Card className="rounded-lg border border-separator bg-surface p-3.5">
                   <span className="text-xs text-muted">本月已用平台额度</span>
                   <span className="mt-1 text-xl font-semibold text-foreground tabular-nums">
                     {formatNumber(usage.total_used_tokens)}
                   </span>
                   <span className="text-xs text-muted">Token</span>
                 </Card>
-                <Card className="rounded-lg border border-separator bg-surface p-3.5 shadow-none">
+                <Card className="rounded-lg border border-separator bg-surface p-3.5">
                   <span className="text-xs text-muted">当前预留中</span>
                   <span className="mt-1 text-xl font-semibold text-foreground tabular-nums">
                     {formatNumber(usage.total_reserved_tokens)}
                   </span>
                   <span className="text-xs text-muted">Token（在途调用预占）</span>
                 </Card>
-                <Card className="rounded-lg border border-separator bg-surface p-3.5 shadow-none">
+                <Card className="rounded-lg border border-separator bg-surface p-3.5">
                   <span className="text-xs text-muted">本月总费用</span>
                   <span className="mt-1 text-xl font-semibold text-foreground tabular-nums">
                     {formatCnyAmount(usage.total_cost_cny)}
                   </span>
                   <span className="text-xs text-muted">按平台定价折算</span>
                 </Card>
-                <Card className="rounded-lg border border-separator bg-surface p-3.5 shadow-none">
+                <Card className="rounded-lg border border-separator bg-surface p-3.5">
                   <span className="text-xs text-muted">总调用 / 备切次数</span>
                   <span className="mt-1 text-xl font-semibold text-foreground tabular-nums">
                     {formatNumber(usage.total_calls)} / {formatNumber(usage.total_fallbacks)}
@@ -1091,38 +1091,41 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
               </div>
 
               {/* 各租户明细表 */}
-              <Card className="rounded-lg border border-separator bg-surface p-4 shadow-none">
-                <h3 className="mb-3 text-sm font-semibold text-foreground">各租户额度与用量</h3>
+              <Card className="rounded-lg border border-separator bg-surface p-4">
+                <h2 className="mb-3 text-sm font-semibold text-foreground">各租户额度与用量</h2>
                 {usage.tenants.length === 0 ? (
                   <p className="py-4 text-center text-xs text-muted">本月暂无租户用量记录</p>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[680px] border-collapse text-left text-xs">
                       <thead>
-                        <tr className="border-b border-separator text-muted">
-                          <th className="px-2 py-2 font-medium">租户名称</th>
-                          <th className="px-2 py-2 font-medium">月度额度</th>
-                          <th className="px-2 py-2 font-medium">已用平台额度</th>
-                          <th className="px-2 py-2 font-medium">预留中</th>
-                          <th className="px-2 py-2 font-medium">租户自有密钥</th>
-                          <th className="px-2 py-2 font-medium">调用 / 备切</th>
-                          <th className="px-2 py-2 font-medium">平台费用</th>
+                        <tr className="border-b border-separator bg-surface-secondary text-muted">
+                          <th className="px-2.5 py-2 font-semibold text-foreground">租户名称</th>
+                          <th className="px-2.5 py-2 font-semibold text-foreground">月度额度</th>
+                          <th className="px-2.5 py-2 font-semibold text-foreground">已用平台额度</th>
+                          <th className="px-2.5 py-2 font-semibold text-foreground">预留中</th>
+                          <th className="px-2.5 py-2 font-semibold text-foreground">租户自有密钥</th>
+                          <th className="px-2.5 py-2 font-semibold text-foreground">调用 / 备切</th>
+                          <th className="px-2.5 py-2 font-semibold text-foreground">平台费用</th>
                         </tr>
                       </thead>
                       <tbody>
                         {usage.tenants.map((t) => (
-                          <tr key={t.tenant_id} className="border-b border-separator last:border-b-0">
-                            <td className="px-2 py-2 font-medium text-foreground">
+                          <tr
+                            key={t.tenant_id}
+                            className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
+                          >
+                            <td className="px-2.5 py-2 font-medium text-foreground">
                               {t.tenant_name} <span className="font-mono text-muted">({t.tenant_code})</span>
                             </td>
-                            <td className="px-2 py-2 tabular-nums">{formatNumber(t.quota_tokens)}</td>
-                            <td className="px-2 py-2 tabular-nums">{formatNumber(t.used_tokens)}</td>
-                            <td className="px-2 py-2 tabular-nums">{formatNumber(t.reserved_tokens)}</td>
-                            <td className="px-2 py-2 tabular-nums">{formatNumber(t.tenant_key_tokens)}</td>
-                            <td className="px-2 py-2 tabular-nums">
+                            <td className="px-2.5 py-2 tabular-nums">{formatNumber(t.quota_tokens)}</td>
+                            <td className="px-2.5 py-2 tabular-nums">{formatNumber(t.used_tokens)}</td>
+                            <td className="px-2.5 py-2 tabular-nums">{formatNumber(t.reserved_tokens)}</td>
+                            <td className="px-2.5 py-2 tabular-nums">{formatNumber(t.tenant_key_tokens)}</td>
+                            <td className="px-2.5 py-2 tabular-nums">
                               {formatNumber(t.call_count)} / {formatNumber(t.fallback_count)}
                             </td>
-                            <td className="px-2 py-2 tabular-nums">{formatCnyAmount(t.used_cost_cny)}</td>
+                            <td className="px-2.5 py-2 tabular-nums">{formatCnyAmount(t.used_cost_cny)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -1133,25 +1136,28 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
 
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
                 {/* 按供应商 */}
-                <Card className="rounded-lg border border-separator bg-surface p-4 shadow-none">
-                  <h3 className="mb-2.5 text-sm font-semibold text-foreground">按供应商分布</h3>
+                <Card className="rounded-lg border border-separator bg-surface p-4">
+                  <h2 className="mb-2.5 text-sm font-semibold text-foreground">按供应商分布</h2>
                   {usage.by_provider.length === 0 ? (
                     <p className="py-4 text-center text-xs text-muted">暂无数据</p>
                   ) : (
                     <table className="w-full border-collapse text-left text-xs">
                       <thead>
-                        <tr className="border-b border-separator text-muted">
-                          <th className="py-1.5 font-medium">供应商</th>
-                          <th className="py-1.5 font-medium">Token</th>
-                          <th className="py-1.5 font-medium">费用</th>
+                        <tr className="border-b border-separator bg-surface-secondary text-foreground">
+                          <th className="px-2 py-1.5 font-semibold">供应商</th>
+                          <th className="px-2 py-1.5 font-semibold">Token</th>
+                          <th className="px-2 py-1.5 font-semibold">费用</th>
                         </tr>
                       </thead>
                       <tbody>
                         {usage.by_provider.map((item) => (
-                          <tr key={item.provider_code} className="border-b border-separator last:border-b-0">
-                            <td className="py-1.5">{AI_PROVIDER_LABELS[item.provider_code]}</td>
-                            <td className="py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
-                            <td className="py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
+                          <tr
+                            key={item.provider_code}
+                            className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
+                          >
+                            <td className="px-2 py-1.5">{AI_PROVIDER_LABELS[item.provider_code]}</td>
+                            <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
+                            <td className="px-2 py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -1160,28 +1166,28 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                 </Card>
 
                 {/* 按模型 */}
-                <Card className="rounded-lg border border-separator bg-surface p-4 shadow-none">
-                  <h3 className="mb-2.5 text-sm font-semibold text-foreground">按模型分布</h3>
+                <Card className="rounded-lg border border-separator bg-surface p-4">
+                  <h2 className="mb-2.5 text-sm font-semibold text-foreground">按模型分布</h2>
                   {usage.by_model.length === 0 ? (
                     <p className="py-4 text-center text-xs text-muted">暂无数据</p>
                   ) : (
                     <table className="w-full border-collapse text-left text-xs">
                       <thead>
-                        <tr className="border-b border-separator text-muted">
-                          <th className="py-1.5 font-medium">模型</th>
-                          <th className="py-1.5 font-medium">Token</th>
-                          <th className="py-1.5 font-medium">调用</th>
+                        <tr className="border-b border-separator bg-surface-secondary text-foreground">
+                          <th className="px-2 py-1.5 font-semibold">模型</th>
+                          <th className="px-2 py-1.5 font-semibold">Token</th>
+                          <th className="px-2 py-1.5 font-semibold">调用</th>
                         </tr>
                       </thead>
                       <tbody>
                         {usage.by_model.map((item) => (
                           <tr
                             key={`${item.provider_code}:${item.model_name}`}
-                            className="border-b border-separator last:border-b-0"
+                            className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
                           >
-                            <td className="py-1.5 font-mono">{item.model_name}</td>
-                            <td className="py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
-                            <td className="py-1.5 tabular-nums">{formatNumber(item.call_count)}</td>
+                            <td className="px-2 py-1.5 font-mono">{item.model_name}</td>
+                            <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
+                            <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.call_count)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -1190,25 +1196,28 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                 </Card>
 
                 {/* 按场景 */}
-                <Card className="rounded-lg border border-separator bg-surface p-4 shadow-none">
-                  <h3 className="mb-2.5 text-sm font-semibold text-foreground">按场景分布</h3>
+                <Card className="rounded-lg border border-separator bg-surface p-4">
+                  <h2 className="mb-2.5 text-sm font-semibold text-foreground">按场景分布</h2>
                   {usage.by_scene.length === 0 ? (
                     <p className="py-4 text-center text-xs text-muted">暂无数据</p>
                   ) : (
                     <table className="w-full border-collapse text-left text-xs">
                       <thead>
-                        <tr className="border-b border-separator text-muted">
-                          <th className="py-1.5 font-medium">场景</th>
-                          <th className="py-1.5 font-medium">Token</th>
-                          <th className="py-1.5 font-medium">费用</th>
+                        <tr className="border-b border-separator bg-surface-secondary text-foreground">
+                          <th className="px-2 py-1.5 font-semibold">场景</th>
+                          <th className="px-2 py-1.5 font-semibold">Token</th>
+                          <th className="px-2 py-1.5 font-semibold">费用</th>
                         </tr>
                       </thead>
                       <tbody>
                         {usage.by_scene.map((item) => (
-                          <tr key={item.scene} className="border-b border-separator last:border-b-0">
-                            <td className="py-1.5">{AI_SCENE_META[item.scene].title}</td>
-                            <td className="py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
-                            <td className="py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
+                          <tr
+                            key={item.scene}
+                            className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
+                          >
+                            <td className="px-2 py-1.5">{AI_SCENE_META[item.scene].title}</td>
+                            <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
+                            <td className="px-2 py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -1443,7 +1452,7 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                       </div>
                       <pre
                         data-testid="prompt-readonly-content"
-                        className="max-h-[420px] overflow-auto rounded-md border border-separator bg-surface p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground"
+                        className="max-h-[420px] overflow-auto overscroll-contain rounded-md border border-separator bg-surface p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground"
                       >
                         {activePromptDetail.instructions}
                       </pre>

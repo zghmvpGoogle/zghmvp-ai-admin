@@ -566,7 +566,7 @@ export function ProDateTimePicker({
           <Description>{description}</Description>
         ) : null}
 
-        <DatePicker.Popover className="rounded-md border border-separator bg-overlay p-0 shadow-overlay">
+        <DatePicker.Popover className="rounded-lg border border-separator bg-overlay p-0 shadow-overlay">
           <DatePickerPopoverBody
             mode={mode}
             granularity={granularity}
@@ -649,7 +649,7 @@ export function ProMonthPicker({
       <Popover.Content
         placement="bottom start"
         offset={6}
-        className="w-60 rounded-md border border-separator bg-overlay p-0 shadow-overlay"
+        className="w-60 rounded-lg border border-separator bg-overlay p-0 shadow-overlay"
       >
         <Popover.Dialog className="p-0" aria-label={ariaLabel}>
           <div className="flex items-center justify-between border-b border-separator px-2.5 py-2">

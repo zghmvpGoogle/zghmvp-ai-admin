@@ -309,7 +309,7 @@ function ExistingAdminSearchSection({
             <div
               role="listbox"
               aria-label="候选平台账号列表"
-              className="flex max-h-48 flex-col gap-1 overflow-y-auto rounded-lg border border-separator bg-surface-secondary p-1.5"
+              className="flex max-h-48 flex-col gap-1 overflow-y-auto overscroll-contain rounded-lg border border-separator bg-surface-secondary p-1.5"
             >
               {searchState.items.map((candidate) => {
                 const isSelected = selectedAccountId === candidate.account_id

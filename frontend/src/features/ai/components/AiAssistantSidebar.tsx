@@ -686,7 +686,7 @@ export function AiAssistantSidebar({
       <aside
         aria-label="全局 AI 助手"
         data-testid="ai-assistant-sidebar"
-        className="fixed top-[52px] right-0 bottom-0 z-40 flex w-[328px] max-w-[92vw] shrink-0 flex-col border-l border-separator bg-surface shadow-overlay xl:static xl:z-auto xl:h-[calc(100vh-52px)] xl:max-w-none xl:shadow-none"
+        className="fixed top-[52px] right-0 bottom-0 z-40 flex w-[328px] max-w-[92vw] shrink-0 flex-col border-l border-separator bg-surface shadow-overlay xl:sticky xl:top-[52px] xl:z-auto xl:h-[calc(100dvh-52px)] xl:max-w-none xl:shadow-none"
       >
         {/* 顶栏标题与会话操作 */}
         <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-separator px-3">
@@ -763,7 +763,7 @@ export function AiAssistantSidebar({
         {historyOpen ? (
           <div
             data-testid="ai-history-panel"
-            className="flex max-h-64 shrink-0 flex-col gap-1 overflow-y-auto border-b border-separator bg-surface-secondary p-2"
+            className="flex max-h-64 shrink-0 flex-col gap-1 overflow-y-auto overscroll-contain border-b border-separator bg-surface-secondary p-2"
           >
             <div className="flex items-center justify-between px-1 py-0.5 text-xs font-medium text-muted">
               <span>本人历史会话</span>
@@ -793,7 +793,7 @@ export function AiAssistantSidebar({
                       onClick={() => {
                         void handleSelectConversation(item.conversation_id)
                       }}
-                      className="flex min-w-0 flex-1 flex-col items-start text-left focus-visible:outline-2 focus-visible:outline-accent"
+                      className="flex min-w-0 flex-1 flex-col items-start rounded-sm text-left focus-visible:outline-2 focus-visible:outline-accent"
                     >
                       <span className="w-full truncate font-medium">{displayTitle}</span>
                       <span className="text-[11px] text-muted tabular-nums">
@@ -822,7 +822,10 @@ export function AiAssistantSidebar({
         ) : null}
 
         {/* 消息与确认卡主滚动区 */}
-        <div data-testid="ai-messages-container" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
+        <div
+          data-testid="ai-messages-container"
+          className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-3"
+        >
           {sessionResetNotice !== null ? (
             <Alert status="warning" role="status" data-testid="ai-session-reset-notice">
               <Alert.Indicator />

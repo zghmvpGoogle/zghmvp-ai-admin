@@ -196,7 +196,7 @@ export function ProSelect({
       </Select.Trigger>
 
       <Select.Popover
-        className={`min-w-[var(--trigger-width)] rounded-md border border-separator bg-overlay shadow-overlay ${popoverClassName}`.trim()}
+        className={`min-w-[var(--trigger-width)] rounded-lg border border-separator bg-overlay shadow-overlay ${popoverClassName}`.trim()}
       >
         {isSearchable ? (
           <Autocomplete.Filter filter={contains}>
