@@ -152,12 +152,12 @@ function TenantKeyCard({
   return (
     <Card
       data-testid={`tenant-ai-key-card-${keyItem.provider_code}`}
-      className="flex flex-col gap-3 rounded-lg border border-separator bg-surface p-4 shadow-none"
+      className="flex flex-col gap-3 rounded-lg border border-separator bg-surface p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <div className="flex items-center gap-2">
-            <h3 className="text-sm font-semibold text-foreground">{keyItem.provider_name}</h3>
+            <h2 className="text-sm font-semibold text-foreground">{keyItem.provider_name}</h2>
             <ProChip tone="accent">{keyItem.provider_code}</ProChip>
           </div>
           <p className="mt-0.5 text-xs text-muted tabular-nums">
@@ -418,12 +418,12 @@ function TenantSceneRouteCard({
   return (
     <Card
       data-testid={`tenant-scene-route-${route.scene}`}
-      className="flex flex-col gap-3 rounded-lg border border-separator bg-surface p-4 shadow-none"
+      className="flex flex-col gap-3 rounded-lg border border-separator bg-surface p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold text-foreground">{sceneMeta.title}</h3>
+            <h2 className="text-sm font-semibold text-foreground">{sceneMeta.title}</h2>
             <ProChip tone={route.source === TenantAiSceneRouteItemSource.tenant ? 'accent' : 'default'}>
               {route.source === TenantAiSceneRouteItemSource.tenant ? '租户覆盖' : '跟随平台默认'}
             </ProChip>
@@ -678,7 +678,7 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
             <Sparkles className="size-4" />
           </span>
           <div>
-            <h1 className="text-lg font-semibold text-foreground">AI 管理</h1>
+            <h1 className="text-base font-semibold text-foreground">AI 管理</h1>
             <p className="text-xs text-muted">
               管理本单位核准供应商自有密钥、5 类 AI 场景模型路由、提示词版本查阅及月度额度与用量统计。
             </p>
@@ -833,12 +833,12 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
                   <Card
                     key={scene}
                     data-testid={`tenant-prompt-card-${scene}`}
-                    className="flex flex-col gap-2.5 rounded-lg border border-separator bg-surface p-4 shadow-none"
+                    className="flex flex-col gap-2.5 rounded-lg border border-separator bg-surface p-4"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <BookOpen className="size-4 text-accent" aria-hidden="true" />
-                        <h3 className="text-sm font-semibold text-foreground">{AI_SCENE_META[scene].title}</h3>
+                        <h2 className="text-sm font-semibold text-foreground">{AI_SCENE_META[scene].title}</h2>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {list.map((p) => (
@@ -863,7 +863,7 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
                           <span>{detail.title}</span>
                           <span className="tabular-nums">发布日期：{detail.released_at}</span>
                         </div>
-                        <pre className="max-h-60 overflow-auto rounded-md border border-separator bg-surface-secondary p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
+                        <pre className="max-h-60 overflow-auto overscroll-contain rounded-md border border-separator bg-surface-secondary p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
                           {detail.instructions}
                         </pre>
                       </>
@@ -879,7 +879,7 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
 
         {canReadUsage ? (
           <Tabs.Panel id="usage" className="mt-4 flex flex-col gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator bg-surface p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator bg-surface p-3 shadow-surface">
               <div className="flex items-center gap-2">
                 <label htmlFor="tenant-ai-usage-month" className="text-xs font-medium text-muted">
                   统计月份
@@ -915,7 +915,7 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
                 {/* 平台月度额度进度条 */}
                 <Card
                   data-testid="tenant-ai-quota-card"
-                  className="flex flex-col gap-3 rounded-lg border border-separator bg-surface p-4 shadow-none"
+                  className="flex flex-col gap-3 rounded-lg border border-separator bg-surface p-4"
                 >
                   <ProgressBar
                     value={quotaPercent}
@@ -972,10 +972,10 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <Card
                     data-testid="tenant-ai-usage-platform-bucket"
-                    className="flex flex-col gap-2 rounded-lg border border-separator bg-surface p-4 shadow-none"
+                    className="flex flex-col gap-2 rounded-lg border border-separator bg-surface p-4"
                   >
                     <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-semibold text-foreground">平台额度口径</h3>
+                      <h2 className="text-sm font-semibold text-foreground">平台额度口径</h2>
                       <ProChip tone="accent">计入月度套餐额度</ProChip>
                     </div>
                     <div className="grid grid-cols-3 gap-2 text-xs">
@@ -1004,10 +1004,10 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
 
                   <Card
                     data-testid="tenant-ai-usage-tenant-bucket"
-                    className="flex flex-col gap-2 rounded-lg border border-separator bg-surface p-4 shadow-none"
+                    className="flex flex-col gap-2 rounded-lg border border-separator bg-surface p-4"
                   >
                     <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-semibold text-foreground">本租户自有密钥口径</h3>
+                      <h2 className="text-sm font-semibold text-foreground">本租户自有密钥口径</h2>
                       <ProChip tone="success">不扣平台额度</ProChip>
                     </div>
                     <div className="grid grid-cols-3 gap-2 text-xs">
@@ -1034,29 +1034,32 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
 
                 {/* 按场景 / 模型 / 日期明细表 */}
                 <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-                  <Card className="rounded-lg border border-separator bg-surface p-4 shadow-none">
-                    <h3 className="mb-2.5 text-sm font-semibold text-foreground">按场景统计</h3>
+                  <Card className="rounded-lg border border-separator bg-surface p-4">
+                    <h2 className="mb-2.5 text-sm font-semibold text-foreground">按场景统计</h2>
                     {usage.by_scene.length === 0 ? (
                       <p className="py-4 text-center text-xs text-muted">本月暂无调用记录</p>
                     ) : (
                       <table className="w-full border-collapse text-left text-xs">
                         <thead>
-                          <tr className="border-b border-separator text-muted">
-                            <th className="py-1.5 font-medium">场景</th>
-                            <th className="py-1.5 font-medium">Token</th>
-                            <th className="py-1.5 font-medium">调用 / 备切</th>
-                            <th className="py-1.5 font-medium">费用</th>
+                          <tr className="border-b border-separator bg-surface-secondary text-foreground">
+                            <th className="px-2 py-1.5 font-semibold">场景</th>
+                            <th className="px-2 py-1.5 font-semibold">Token</th>
+                            <th className="px-2 py-1.5 font-semibold">调用 / 备切</th>
+                            <th className="px-2 py-1.5 font-semibold">费用</th>
                           </tr>
                         </thead>
                         <tbody>
                           {usage.by_scene.map((item) => (
-                            <tr key={item.scene} className="border-b border-separator last:border-b-0">
-                              <td className="py-1.5">{AI_SCENE_META[item.scene].title}</td>
-                              <td className="py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
-                              <td className="py-1.5 tabular-nums">
+                            <tr
+                              key={item.scene}
+                              className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
+                            >
+                              <td className="px-2 py-1.5">{AI_SCENE_META[item.scene].title}</td>
+                              <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
+                              <td className="px-2 py-1.5 tabular-nums">
                                 {formatNumber(item.call_count)} / {formatNumber(item.fallback_count)}
                               </td>
-                              <td className="py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
+                              <td className="px-2 py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -1064,35 +1067,35 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
                     )}
                   </Card>
 
-                  <Card className="rounded-lg border border-separator bg-surface p-4 shadow-none">
-                    <h3 className="mb-2.5 text-sm font-semibold text-foreground">按模型统计</h3>
+                  <Card className="rounded-lg border border-separator bg-surface p-4">
+                    <h2 className="mb-2.5 text-sm font-semibold text-foreground">按模型统计</h2>
                     {usage.by_model.length === 0 ? (
                       <p className="py-4 text-center text-xs text-muted">本月暂无调用记录</p>
                     ) : (
                       <table className="w-full border-collapse text-left text-xs">
                         <thead>
-                          <tr className="border-b border-separator text-muted">
-                            <th className="py-1.5 font-medium">供应商 / 模型</th>
-                            <th className="py-1.5 font-medium">Token</th>
-                            <th className="py-1.5 font-medium">调用 / 备切</th>
-                            <th className="py-1.5 font-medium">费用</th>
+                          <tr className="border-b border-separator bg-surface-secondary text-foreground">
+                            <th className="px-2 py-1.5 font-semibold">供应商 / 模型</th>
+                            <th className="px-2 py-1.5 font-semibold">Token</th>
+                            <th className="px-2 py-1.5 font-semibold">调用 / 备切</th>
+                            <th className="px-2 py-1.5 font-semibold">费用</th>
                           </tr>
                         </thead>
                         <tbody>
                           {usage.by_model.map((item) => (
                             <tr
                               key={`${item.provider_code}:${item.model_name}`}
-                              className="border-b border-separator last:border-b-0"
+                              className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
                             >
-                              <td className="py-1.5">
+                              <td className="px-2 py-1.5">
                                 <span className="font-mono">{item.model_name}</span>
                                 <span className="ml-1 text-muted">({AI_PROVIDER_LABELS[item.provider_code]})</span>
                               </td>
-                              <td className="py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
-                              <td className="py-1.5 tabular-nums">
+                              <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
+                              <td className="px-2 py-1.5 tabular-nums">
                                 {formatNumber(item.call_count)} / {formatNumber(item.fallback_count)}
                               </td>
-                              <td className="py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
+                              <td className="px-2 py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -1101,40 +1104,40 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
                   </Card>
                 </div>
 
-                <Card className="rounded-lg border border-separator bg-surface p-4 shadow-none">
-                  <h3 className="mb-2.5 text-sm font-semibold text-foreground">按日期明细</h3>
+                <Card className="rounded-lg border border-separator bg-surface p-4">
+                  <h2 className="mb-2.5 text-sm font-semibold text-foreground">按日期明细</h2>
                   {usage.by_day.length === 0 ? (
                     <p className="py-4 text-center text-xs text-muted">本月暂无按日明细</p>
                   ) : (
                     <div className="overflow-x-auto">
                       <table className="w-full min-w-[540px] border-collapse text-left text-xs">
                         <thead>
-                          <tr className="border-b border-separator text-muted">
-                            <th className="py-1.5 font-medium">日期</th>
-                            <th className="py-1.5 font-medium">密钥口径</th>
-                            <th className="py-1.5 font-medium">Token</th>
-                            <th className="py-1.5 font-medium">调用 / 备切 / 失败</th>
-                            <th className="py-1.5 font-medium">费用</th>
+                          <tr className="border-b border-separator bg-surface-secondary text-foreground">
+                            <th className="px-2 py-1.5 font-semibold">日期</th>
+                            <th className="px-2 py-1.5 font-semibold">密钥口径</th>
+                            <th className="px-2 py-1.5 font-semibold">Token</th>
+                            <th className="px-2 py-1.5 font-semibold">调用 / 备切 / 失败</th>
+                            <th className="px-2 py-1.5 font-semibold">费用</th>
                           </tr>
                         </thead>
                         <tbody>
                           {usage.by_day.map((item) => (
                             <tr
                               key={`${item.day}:${item.key_source}`}
-                              className="border-b border-separator last:border-b-0"
+                              className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
                             >
-                              <td className="py-1.5 tabular-nums">{item.day}</td>
-                              <td className="py-1.5">
+                              <td className="px-2 py-1.5 tabular-nums">{item.day}</td>
+                              <td className="px-2 py-1.5">
                                 <ProChip tone={item.key_source === AiKeySource.tenant ? 'success' : 'accent'}>
                                   {item.key_source === AiKeySource.tenant ? '本租户密钥' : '平台额度'}
                                 </ProChip>
                               </td>
-                              <td className="py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
-                              <td className="py-1.5 tabular-nums">
+                              <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
+                              <td className="px-2 py-1.5 tabular-nums">
                                 {formatNumber(item.call_count)} / {formatNumber(item.fallback_count)} /{' '}
                                 {formatNumber(item.failed_count)}
                               </td>
-                              <td className="py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
+                              <td className="px-2 py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
                             </tr>
                           ))}
                         </tbody>

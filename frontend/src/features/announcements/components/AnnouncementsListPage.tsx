@@ -232,7 +232,7 @@ export function AnnouncementsListPage({
                 onClick={() => {
                   void router.navigate({ href: getAnnouncementEditHref(workspace, row.id) })
                 }}
-                className="truncate text-left font-medium text-foreground hover:text-accent hover:underline"
+                className="truncate rounded-sm text-left font-medium text-foreground hover:text-link hover:underline focus-visible:outline-2 focus-visible:outline-accent"
                 title={row.title}
               >
                 {row.title}

@@ -223,7 +223,7 @@ export function TenantSupportAccessPage({
 
   return (
     <div className="flex flex-col gap-3">
-      <Card className="rounded-lg border border-separator bg-surface p-3.5 shadow-none">
+      <Card className="rounded-lg border border-separator bg-surface p-3.5">
         <Tabs
           selectedKey={selectedTab}
           onSelectionChange={(key) => {

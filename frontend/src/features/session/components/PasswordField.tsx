@@ -67,7 +67,11 @@ export function PasswordField({
               setIsVisible((prev) => !prev)
             }}
           >
-            {isVisible ? <EyeOff className="size-3.5 text-muted" /> : <Eye className="size-3.5 text-muted" />}
+            {isVisible ? (
+              <EyeOff className="size-3.5 text-muted" aria-hidden="true" />
+            ) : (
+              <Eye className="size-3.5 text-muted" aria-hidden="true" />
+            )}
           </Button>
         </InputGroup.Suffix>
       </InputGroup>

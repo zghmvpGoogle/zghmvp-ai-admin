@@ -83,7 +83,7 @@ export function RootErrorFallback({ error }: ErrorComponentProps) {
 
       <Button fullWidth variant="primary" isPending={isRetrying} onPress={handleRetry}>
         <RefreshCw className="size-4" aria-hidden="true" />
-        {isRetrying ? '正在重试...' : '重试'}
+        {isRetrying ? '正在重试…' : '重试'}
       </Button>
     </AuthPageShell>
   )

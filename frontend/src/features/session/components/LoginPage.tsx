@@ -231,7 +231,7 @@ export function LoginPage({ sessionManager }: LoginPageProps) {
           {({ isPending }) => (
             <>
               {isPending ? <Spinner color="current" size="sm" /> : null}
-              {isPending ? '登录中...' : '登录'}
+              {isPending ? '登录中…' : '登录'}
             </>
           )}
         </Button>

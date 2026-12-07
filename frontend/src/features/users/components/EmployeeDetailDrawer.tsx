@@ -74,7 +74,7 @@ export function EmployeeDetailDrawer({
           <Drawer.Dialog>
             <Drawer.CloseTrigger />
             <Drawer.Header>
-              <Drawer.Heading className="flex items-center justify-between gap-2 text-base font-semibold text-foreground">
+              <Drawer.Heading className="flex items-center justify-between gap-2 pe-9 text-base font-semibold text-foreground">
                 <span className="flex items-center gap-2">
                   <UserCheck className="size-4 text-accent" aria-hidden="true" />
                   员工详情

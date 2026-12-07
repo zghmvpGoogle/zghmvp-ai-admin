@@ -111,14 +111,14 @@ export function DepartmentsPage({ sessionManager = defaultSessionManager }: Depa
       ) : null}
 
       {treeQuery.isPending ? (
-        <Card className="rounded-lg border border-separator bg-surface p-10 shadow-none">
+        <Card className="rounded-lg border border-separator bg-surface p-10">
           <div className="flex flex-col items-center justify-center gap-3 text-center">
             <Spinner size="md" />
             <p className="text-sm text-muted">正在加载部门组织树…</p>
           </div>
         </Card>
       ) : treeQuery.isError || !rootNode ? (
-        <Card className="rounded-lg border border-separator bg-surface p-6 shadow-none">
+        <Card className="rounded-lg border border-separator bg-surface p-6">
           <Alert status="danger">
             <Alert.Indicator />
             <Alert.Content>
@@ -138,7 +138,7 @@ export function DepartmentsPage({ sessionManager = defaultSessionManager }: Depa
         </Card>
       ) : (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-          <Card className="overflow-hidden rounded-lg border border-separator bg-surface p-0 shadow-none lg:col-span-5">
+          <Card className="overflow-hidden rounded-lg border border-separator bg-surface p-0 lg:col-span-5">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator px-4 py-3">
               <div className="flex items-center gap-2">
                 <h1 className="text-base font-semibold text-foreground">部门管理</h1>
@@ -170,7 +170,11 @@ export function DepartmentsPage({ sessionManager = defaultSessionManager }: Depa
               </div>
             </div>
 
-            <div role="tree" aria-label="部门树" className="flex max-h-[600px] flex-col gap-0.5 overflow-y-auto p-2">
+            <div
+              role="tree"
+              aria-label="部门树"
+              className="flex max-h-[600px] flex-col gap-0.5 overflow-y-auto overscroll-contain p-2"
+            >
               {visibleTreeEntries.map((entry) => {
                 const hasChildren = (entry.node.children?.length ?? 0) > 0
                 const isCollapsed = collapsedIds.has(entry.node.department_id)
@@ -183,7 +187,7 @@ export function DepartmentsPage({ sessionManager = defaultSessionManager }: Depa
                     aria-expanded={hasChildren ? !isCollapsed : undefined}
                     aria-selected={isSelected}
                     style={{ paddingLeft: `${String(entry.depth * 18 + 6)}px` }}
-                    className={`flex items-center justify-between gap-2 rounded-md py-1.5 pr-2.5 transition-colors ${
+                    className={`flex items-center justify-between gap-2 rounded-md py-1.5 pr-2.5 transition-colors motion-reduce:transition-none ${
                       isSelected
                         ? 'bg-accent-soft text-accent-soft-foreground'
                         : 'text-foreground hover:bg-surface-secondary'
@@ -230,7 +234,7 @@ export function DepartmentsPage({ sessionManager = defaultSessionManager }: Depa
             </div>
           </Card>
 
-          <Card className="overflow-hidden rounded-lg border border-separator bg-surface p-0 shadow-none lg:col-span-7">
+          <Card className="overflow-hidden rounded-lg border border-separator bg-surface p-0 lg:col-span-7">
             {selectedEntry ? (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-separator px-5 py-3.5">

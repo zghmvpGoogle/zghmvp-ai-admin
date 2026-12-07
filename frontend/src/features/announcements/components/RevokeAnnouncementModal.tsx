@@ -70,7 +70,7 @@ export function RevokeAnnouncementModal({
           <Modal.Header className="flex flex-row items-center gap-2 border-b border-separator pb-3">
             <span
               aria-hidden="true"
-              className="flex size-8 shrink-0 items-center justify-center rounded-md bg-danger/10 text-danger"
+              className="flex size-8 shrink-0 items-center justify-center rounded-md bg-danger-soft text-danger-soft-foreground"
             >
               <AlertTriangle className="size-4" />
             </span>

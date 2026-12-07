@@ -78,7 +78,7 @@ export function ToastStack({ workspace, items, onDismiss, onOpenNotification }: 
           <div
             key={notification.id}
             data-testid={`notification-toast-${notification.id}`}
-            className="pointer-events-auto flex flex-col gap-2 rounded-lg border border-separator bg-surface p-3.5 shadow-overlay"
+            className="pointer-events-auto flex flex-col gap-2 rounded-lg border border-separator bg-overlay p-3.5 shadow-overlay"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">

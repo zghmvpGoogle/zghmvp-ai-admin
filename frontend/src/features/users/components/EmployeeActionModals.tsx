@@ -86,7 +86,7 @@ function EmployeeInitialPasswordModalContent({
   return (
     <>
       <Modal.Header>
-        <Modal.Icon className="bg-warning-soft text-warning">
+        <Modal.Icon className="bg-warning-soft text-warning-soft-foreground">
           <KeyRound className="size-5" aria-hidden="true" />
         </Modal.Icon>
         <Modal.Heading>新建账号初始密码（仅展示一次）</Modal.Heading>
@@ -131,7 +131,7 @@ function EmployeeInitialPasswordModalContent({
               >
                 {copied ? (
                   <>
-                    <Check className="size-3.5 text-success" aria-hidden="true" />
+                    <Check className="size-3.5 text-success-soft-foreground" aria-hidden="true" />
                     已复制
                   </>
                 ) : (
@@ -485,7 +485,13 @@ export function EmployeeStatusDialog({
         <Modal.Dialog role="alertdialog" className="sm:max-w-[440px]">
           <Modal.CloseTrigger />
           <Modal.Header>
-            <Modal.Icon className={isDisabling ? 'bg-danger-soft text-danger' : 'bg-accent-soft text-accent'}>
+            <Modal.Icon
+              className={
+                isDisabling
+                  ? 'bg-danger-soft text-danger-soft-foreground'
+                  : 'bg-accent-soft text-accent-soft-foreground'
+              }
+            >
               <ShieldAlert className="size-5" aria-hidden="true" />
             </Modal.Icon>
             <Modal.Heading>{isDisabling ? '确认停用员工成员关系' : '确认启用员工成员关系'}</Modal.Heading>

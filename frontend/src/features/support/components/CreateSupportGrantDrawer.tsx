@@ -297,7 +297,7 @@ export function CreateSupportGrantDrawer({
               ) : readablePermGroups.length === 0 ? (
                 <p className="text-xs text-muted">暂无可授予的只读权限码</p>
               ) : (
-                <div className="flex max-h-56 flex-col gap-3 overflow-y-auto rounded-md border border-separator bg-surface-secondary p-3">
+                <div className="flex max-h-56 flex-col gap-3 overflow-y-auto overscroll-contain rounded-md border border-separator bg-surface-secondary p-3">
                   {readablePermGroups.map((group) => (
                     <div key={group.module} className="flex flex-col gap-1.5">
                       <span className="text-xs font-semibold text-foreground">{group.module_title}</span>
@@ -335,7 +335,7 @@ export function CreateSupportGrantDrawer({
               ) : flatDepartments.length === 0 ? (
                 <p className="text-xs text-muted">留空将覆盖您本人的全部生效部门域</p>
               ) : (
-                <div className="flex max-h-40 flex-col gap-1.5 overflow-y-auto rounded-md border border-separator bg-surface-secondary p-2.5">
+                <div className="flex max-h-40 flex-col gap-1.5 overflow-y-auto overscroll-contain rounded-md border border-separator bg-surface-secondary p-2.5">
                   {flatDepartments.map((entry) => (
                     <div key={entry.node.department_id} style={{ paddingLeft: `${String(entry.depth * 14)}px` }}>
                       <Checkbox

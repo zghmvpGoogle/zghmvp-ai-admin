@@ -137,7 +137,7 @@ export function DictionaryItemsTable({
                 data-testid={`dictionary-item-row-${item.value}`}
                 data-item-id={item.item_id}
                 className={`border-b border-separator transition-colors data-[dragging]:opacity-50 data-[drop-target]:bg-accent-soft motion-reduce:transition-none ${
-                  isDisabled ? 'bg-surface-secondary/50 text-muted' : 'bg-surface hover:bg-surface-secondary'
+                  isDisabled ? 'bg-surface-secondary text-muted' : 'bg-surface hover:bg-surface-secondary'
                 }`}
               >
                 {canMutate ? (

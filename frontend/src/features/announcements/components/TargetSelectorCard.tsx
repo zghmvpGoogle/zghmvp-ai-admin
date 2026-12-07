@@ -200,7 +200,7 @@ export function TargetSelectorCard({
                           setActiveOptionType(tab.type)
                           setKeyword('')
                         }}
-                        className={`rounded-sm px-2 py-1 text-xs font-medium transition-colors ${
+                        className={`rounded-sm px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none ${
                           activeOptionType === tab.type
                             ? 'bg-surface text-foreground shadow-xs'
                             : 'text-muted hover:text-foreground'
@@ -221,7 +221,7 @@ export function TargetSelectorCard({
                   }}
                 />
 
-                <div className="max-h-40 overflow-y-auto rounded-md border border-separator bg-surface">
+                <div className="max-h-40 overflow-y-auto overscroll-contain rounded-md border border-separator bg-surface">
                   {optionsQuery.isPending ? (
                     <div className="flex items-center gap-2 px-3 py-3 text-xs text-muted">
                       <Spinner size="sm" />
@@ -574,7 +574,7 @@ export function CollaboratorsCard({
         </div>
 
         {candidates.length > 0 ? (
-          <div className="max-h-32 overflow-y-auto rounded-md border border-separator">
+          <div className="max-h-32 overflow-y-auto overscroll-contain rounded-md border border-separator">
             <ul className="divide-y divide-separator">
               {candidates.slice(0, 8).map((item) => {
                 const alreadyAdded = grants.some((g) => g.grantee_type === searchType && g.grantee_id === item.id)

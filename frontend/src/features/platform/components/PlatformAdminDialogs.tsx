@@ -209,7 +209,7 @@ function TemporaryPasswordModalContent({ payload, readPassword, onClose }: Tempo
           </Alert.Content>
         </Alert>
 
-        <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface-secondary px-3 py-2">
+        <div className="flex items-center justify-between gap-2 rounded-md border border-separator bg-surface-secondary px-3 py-2">
           <code
             ref={passwordCodeRef}
             data-testid="temporary-password-value"
@@ -217,7 +217,7 @@ function TemporaryPasswordModalContent({ payload, readPassword, onClose }: Tempo
           />
           <Button
             size="sm"
-            variant="primary"
+            variant="outline"
             onPress={() => {
               void handleCopy()
             }}
@@ -243,7 +243,7 @@ function TemporaryPasswordModalContent({ payload, readPassword, onClose }: Tempo
         ) : null}
       </Modal.Body>
       <Modal.Footer>
-        <Button variant="outline" onPress={handleClose}>
+        <Button variant="primary" onPress={handleClose}>
           我已保存，关闭
         </Button>
       </Modal.Footer>

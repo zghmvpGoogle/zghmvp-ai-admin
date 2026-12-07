@@ -49,7 +49,7 @@ export function ChangePasswordPage({ session, sessionManager }: ChangePasswordPa
           {({ isPending }) => (
             <>
               {isPending ? <Spinner color="current" size="sm" /> : <LogOut className="size-4" aria-hidden="true" />}
-              {isPending ? '正在退出...' : '退出登录'}
+              {isPending ? '正在退出…' : '退出登录'}
             </>
           )}
         </Button>

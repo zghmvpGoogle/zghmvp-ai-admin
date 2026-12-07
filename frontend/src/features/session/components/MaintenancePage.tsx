@@ -40,7 +40,7 @@ export function MaintenancePage({ session, sessionManager }: MaintenancePageProp
       <div className="flex flex-col items-center gap-3 rounded-md border border-separator bg-surface-secondary px-4 py-6 text-center">
         <span
           aria-hidden="true"
-          className="flex size-10 items-center justify-center rounded-md border border-separator bg-surface text-warning"
+          className="flex size-10 items-center justify-center rounded-md border border-warning-border bg-warning-soft text-warning-soft-foreground"
         >
           <Wrench className="size-5" />
         </span>
@@ -91,7 +91,7 @@ export function MaintenancePage({ session, sessionManager }: MaintenancePageProp
           {({ isPending }) => (
             <>
               {isPending ? <Spinner color="current" size="sm" /> : <LogOut className="size-4" aria-hidden="true" />}
-              {isPending ? '正在退出...' : '退出登录'}
+              {isPending ? '正在退出…' : '退出登录'}
             </>
           )}
         </Button>

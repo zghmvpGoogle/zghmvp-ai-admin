@@ -4,6 +4,20 @@
 @import '@heroui/styles';
 @import '../themes/brand/index.css';
 
+@layer base {
+  /* 避让 52px 吸顶通栏，防止键盘聚焦或锚点跳转被顶栏遮挡（WCAG 2.4.11） */
+  html {
+    scroll-padding-block-start: 3.5rem;
+  }
+}
+
+/* 切换亮暗主题时瞬时切换色彩，避免全站元素同步过渡造成色差拖影 */
+html[data-theme-switching='true'] *,
+html[data-theme-switching='true'] *::before,
+html[data-theme-switching='true'] *::after {
+  transition-duration: 0s;
+}
+
 @layer utilities {
   .page-watermark-overlay {
     position: fixed;
@@ -209,6 +223,7 @@
     border-collapse: collapse;
     margin: 0.5rem 0;
     font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
   }
 
   .ai-markdown th,

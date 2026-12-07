@@ -193,7 +193,7 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
   return (
     <main className="min-h-screen bg-background px-4 py-8 text-foreground sm:px-6 lg:px-8">
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
-        <header className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-separator bg-surface px-5 py-4">
+        <header className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-separator bg-surface px-5 py-4 shadow-surface">
           <div className="flex items-center gap-3">
             <span
               aria-hidden="true"
@@ -251,23 +251,23 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
         ) : null}
 
         {isBlockedByAnnouncementGate ? (
-          <Card className="rounded-lg border border-separator bg-surface p-8 shadow-none">
+          <Card className="rounded-lg border border-separator bg-surface p-8">
             <div role="status" aria-live="polite" className="flex flex-col items-center gap-3 text-center">
               <Spinner color="accent" size="md" />
               <p className="text-sm font-medium text-foreground">
-                请先阅读并确认必读紧急公告，确认完成后将自动加载工作区列表...
+                请先阅读并确认必读紧急公告，确认完成后将自动加载工作区列表…
               </p>
             </div>
           </Card>
         ) : tenantsQuery.isLoading ? (
-          <Card className="rounded-lg border border-separator bg-surface p-8 shadow-none">
+          <Card className="rounded-lg border border-separator bg-surface p-8">
             <div role="status" aria-live="polite" className="flex flex-col items-center gap-3 text-center">
               <Spinner color="accent" size="md" />
-              <p className="text-sm font-medium text-foreground">正在加载可访问的工作区...</p>
+              <p className="text-sm font-medium text-foreground">正在加载可访问的工作区…</p>
             </div>
           </Card>
         ) : tenantsQuery.isError ? (
-          <Card className="rounded-lg border border-separator bg-surface p-6 shadow-none">
+          <Card className="rounded-lg border border-separator bg-surface p-6">
             <div className="flex flex-col items-center gap-3 text-center">
               <p className="text-sm font-semibold text-danger">获取工作区列表失败</p>
               <p className="text-xs text-muted">请检查网络连接后重新加载工作区列表。</p>
@@ -286,7 +286,7 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
             </div>
           </Card>
         ) : !hasAnyEntry ? (
-          <Card className="rounded-lg border border-separator bg-surface p-8 shadow-none">
+          <Card className="rounded-lg border border-separator bg-surface p-8">
             <div className="flex flex-col items-center gap-4 text-center">
               <span
                 aria-hidden="true"
@@ -325,7 +325,7 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
                   onClick={() => {
                     void handleEnterPlatform()
                   }}
-                  className="group flex w-full items-center justify-between gap-4 rounded-lg border border-separator bg-surface p-4 text-left transition-colors hover:border-accent hover:bg-surface-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60"
+                  className="group flex w-full items-center justify-between gap-4 rounded-lg border border-separator bg-surface p-4 text-left shadow-surface transition-colors hover:border-accent hover:bg-surface-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
                 >
                   <div className="flex min-w-0 items-center gap-3.5">
                     <span
@@ -345,11 +345,11 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
                     </div>
                   </div>
 
-                  <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-accent">
+                  <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-link">
                     {switchingTarget === 'platform' ? (
                       <>
                         <Spinner color="current" size="sm" />
-                        切换中...
+                        切换中…
                       </>
                     ) : (
                       <>
@@ -379,7 +379,7 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
                         onClick={() => {
                           void handleEnterSupport(grant)
                         }}
-                        className="group flex flex-col justify-between gap-3 rounded-lg border border-warning-border bg-surface p-4 text-left transition-colors hover:bg-surface-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60"
+                        className="group flex flex-col justify-between gap-3 rounded-lg border border-warning-border bg-surface p-4 text-left shadow-surface transition-colors hover:bg-surface-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
                       >
                         <div className="flex w-full items-start justify-between gap-2">
                           <div className="flex min-w-0 items-center gap-2.5">
@@ -405,11 +405,11 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
                           <span className="truncate text-muted tabular-nums">
                             有效期至 {formatDateTime(grant.expires_at)}（{formatRemainingDuration(grant.expires_at)}）
                           </span>
-                          <span className="flex shrink-0 items-center gap-1 font-medium text-accent">
+                          <span className="flex shrink-0 items-center gap-1 font-medium text-link">
                             {isEnteringThis ? (
                               <>
                                 <Spinner color="current" size="sm" />
-                                进入中...
+                                进入中…
                               </>
                             ) : (
                               <>
@@ -447,7 +447,7 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
                           key={item.tenant_id}
                           aria-disabled="true"
                           data-testid={`tenant-card-${item.code}`}
-                          className="flex flex-col justify-between gap-3 rounded-lg border border-separator bg-surface-secondary p-4 opacity-70 select-none"
+                          className="flex flex-col justify-between gap-3 rounded-lg border border-separator bg-surface-secondary p-4 opacity-70"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
@@ -481,7 +481,7 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
                         onClick={() => {
                           void handleEnterTenant(item)
                         }}
-                        className="group flex flex-col justify-between gap-3 rounded-lg border border-separator bg-surface p-4 text-left transition-colors hover:border-accent hover:bg-surface-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60"
+                        className="group flex flex-col justify-between gap-3 rounded-lg border border-separator bg-surface p-4 text-left shadow-surface transition-colors hover:border-accent hover:bg-surface-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
                       >
                         <div className="flex w-full items-start justify-between gap-2">
                           <div className="min-w-0">
@@ -496,11 +496,11 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
 
                         <div className="flex w-full items-center justify-between gap-2 border-t border-separator pt-2.5">
                           <span className="truncate text-xs text-muted">员工身份：{employeeLine}</span>
-                          <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-accent">
+                          <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-link">
                             {isEnteringThis ? (
                               <>
                                 <Spinner color="current" size="sm" />
-                                进入中...
+                                进入中…
                               </>
                             ) : (
                               <>

@@ -52,7 +52,7 @@ export function AiSender({
       ) : null}
 
       <div
-        className={`flex flex-col gap-2 rounded-lg border border-border bg-surface p-2 transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20 motion-reduce:transition-none ${
+        className={`flex flex-col gap-2 rounded-lg border border-border bg-surface p-2 transition-colors focus-within:border-accent focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-accent motion-reduce:transition-none ${
           effectiveDisabled ? 'bg-surface-secondary opacity-75' : ''
         }`}
       >

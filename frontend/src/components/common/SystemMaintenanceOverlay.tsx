@@ -87,7 +87,7 @@ function SystemMaintenanceDialog({ message, pollIntervalMs, probeReady, onRecove
       aria-modal="true"
       aria-labelledby="system-maintenance-title"
       data-testid="system-maintenance-overlay"
-      className="fixed inset-0 z-50 overflow-y-auto bg-background text-foreground"
+      className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-background text-foreground"
     >
       <main className="flex min-h-screen flex-col items-center justify-center bg-background px-4 py-10 text-foreground">
         <div className="w-full max-w-[408px]">
@@ -116,7 +116,7 @@ function SystemMaintenanceDialog({ message, pollIntervalMs, probeReady, onRecove
               <div className="flex flex-col items-center gap-3 rounded-md border border-separator bg-surface-secondary px-4 py-6 text-center">
                 <span
                   aria-hidden="true"
-                  className="flex size-10 items-center justify-center rounded-md border border-separator bg-surface text-warning"
+                  className="flex size-10 items-center justify-center rounded-md border border-warning-border bg-warning-soft text-warning-soft-foreground"
                 >
                   <Wrench className="size-5" />
                 </span>
@@ -151,7 +151,7 @@ function SystemMaintenanceDialog({ message, pollIntervalMs, probeReady, onRecove
                     ) : (
                       <RefreshCw className="size-4" aria-hidden="true" />
                     )}
-                    {isPending ? '正在检测服务状态...' : '立即检查恢复状态'}
+                    {isPending ? '正在检测服务状态…' : '立即检查恢复状态'}
                   </>
                 )}
               </Button>

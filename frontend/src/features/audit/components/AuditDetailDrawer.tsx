@@ -1,7 +1,7 @@
 import { Button, Drawer } from '@heroui/react'
 
 import type { AuditDetailItem, AuditOutcome, TenantAuditCategory } from '@/api/generated/model'
-import { ProChip, ProStatusDot } from '@/components/common'
+import { ProChip } from '@/components/common'
 import { AUDIT_OUTCOME_META, TENANT_AUDIT_CATEGORY_LABELS } from '@/features/audit/constants'
 import { EMPTY_DISPLAY, formatDateTime } from '@/lib/format'
 
@@ -72,8 +72,7 @@ export function AuditDetailDrawer({ record, onClose }: AuditDetailDrawerProps) {
 
                     <div className="flex flex-col gap-0.5">
                       <dt className="text-muted">操作结果</dt>
-                      <dd className="inline-flex items-center gap-2">
-                        <ProStatusDot tone={outcomeMeta.dotTone} label="" />
+                      <dd>
                         <ProChip tone={outcomeMeta.chipTone}>{outcomeMeta.label}</ProChip>
                       </dd>
                     </div>

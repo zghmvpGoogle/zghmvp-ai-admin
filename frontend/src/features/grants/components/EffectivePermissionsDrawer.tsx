@@ -71,7 +71,7 @@ function DomainTraceCard({
         onClick={() => {
           setExpanded((prev) => !prev)
         }}
-        className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-surface-secondary"
+        className="flex w-full items-center justify-between gap-2 rounded-md px-3.5 py-2.5 text-left transition-colors hover:bg-surface-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none"
       >
         <span className="flex items-center gap-2 text-xs font-semibold text-foreground">
           {expanded ? (

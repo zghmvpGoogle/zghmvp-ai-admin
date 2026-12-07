@@ -370,7 +370,7 @@ export function MyDelegationsPage({
 
   return (
     <div className="flex flex-col gap-3">
-      <Card className="rounded-lg border border-separator bg-surface p-3.5 shadow-none">
+      <Card className="rounded-lg border border-separator bg-surface p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Tabs
             selectedKey={search.direction}
@@ -567,7 +567,7 @@ export function MyDelegationsPage({
                 ) : delegatableGroups.length === 0 ? (
                   <p className="text-xs text-muted">您当前没有可委托的业务权限</p>
                 ) : (
-                  <div className="flex max-h-56 flex-col gap-3 overflow-y-auto rounded-md border border-separator bg-surface-secondary p-3">
+                  <div className="flex max-h-56 flex-col gap-3 overflow-y-auto overscroll-contain rounded-md border border-separator bg-surface-secondary p-3">
                     {delegatableGroups.map((group) => (
                       <div key={group.module} className="flex flex-col gap-1.5">
                         <span className="text-xs font-semibold text-foreground">{group.module_title}</span>

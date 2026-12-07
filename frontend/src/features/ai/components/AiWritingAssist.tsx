@@ -269,7 +269,7 @@ export function AiWritingAssist({
 
                   <div className="flex flex-col gap-1">
                     <span className="text-xs font-medium text-muted">富文本预览（只读）</span>
-                    <div className="max-h-72 overflow-y-auto rounded-lg border border-separator bg-surface-secondary p-3.5">
+                    <div className="max-h-72 overflow-y-auto overscroll-contain rounded-lg border border-separator bg-surface-secondary p-3.5">
                       <RichTextView content={previewDoc} />
                     </div>
                   </div>

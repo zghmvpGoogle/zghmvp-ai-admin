@@ -333,7 +333,7 @@ export function MoveDepartmentModal({ root, target, onClose, onSuccess, onConfli
             <div
               role="listbox"
               aria-label="选择新上级部门"
-              className="flex max-h-72 flex-col gap-1 overflow-y-auto rounded-md border border-separator bg-surface p-2"
+              className="flex max-h-72 flex-col gap-1 overflow-y-auto overscroll-contain rounded-md border border-separator bg-surface p-2"
             >
               {flatNodes.map((item) => {
                 const isBlocked = disabledIds.has(item.node.department_id)
@@ -352,7 +352,7 @@ export function MoveDepartmentModal({ root, target, onClose, onSuccess, onConfli
                         setSelectedParentId(item.node.department_id)
                       }
                     }}
-                    className={`flex w-full items-center justify-between gap-2 rounded-sm py-1.5 pr-2.5 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
+                    className={`flex w-full items-center justify-between gap-2 rounded-md py-1.5 pr-2.5 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none ${
                       isBlocked
                         ? 'cursor-not-allowed text-muted opacity-50'
                         : isSelected
@@ -446,7 +446,7 @@ export function DeleteDepartmentDialog({ target, onClose, onDeleted, onConflictR
         <Modal.Dialog role="alertdialog" className="sm:max-w-[460px]">
           <Modal.CloseTrigger />
           <Modal.Header>
-            <Modal.Icon className="bg-danger-soft text-danger">
+            <Modal.Icon className="bg-danger-soft text-danger-soft-foreground">
               <Trash2 className="size-5" aria-hidden="true" />
             </Modal.Icon>
             <Modal.Heading>确认删除部门</Modal.Heading>

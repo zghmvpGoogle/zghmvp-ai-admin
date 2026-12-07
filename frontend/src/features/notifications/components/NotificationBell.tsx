@@ -147,7 +147,7 @@ export function NotificationBell({ workspace, sessionManager = defaultSessionMan
                 setIsOpen(false)
                 void router.navigate({ href: getMessagesCenterHref(workspace, 'announcements') })
               }}
-              className="flex items-center justify-between border-b border-separator bg-accent-soft px-3.5 py-2 text-left text-xs text-accent-soft-foreground transition-colors hover:opacity-90 motion-reduce:transition-none"
+              className="flex items-center justify-between border-b border-separator bg-accent-soft px-3.5 py-2 text-left text-xs text-accent-soft-foreground transition-colors hover:bg-accent-soft-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent motion-reduce:transition-none"
             >
               <span className="font-medium tabular-nums">您有 {formatNumber(unviewedAnnouncements)} 条未查看公告</span>
               <span className="inline-flex items-center gap-1 text-link">
@@ -157,7 +157,7 @@ export function NotificationBell({ workspace, sessionManager = defaultSessionMan
             </button>
           ) : null}
 
-          <div className="flex max-h-80 flex-col divide-y divide-separator overflow-y-auto">
+          <div className="flex max-h-80 flex-col divide-y divide-separator overflow-y-auto overscroll-contain">
             {recentUnread.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-1 px-4 py-8 text-center">
                 <p className="text-xs font-medium text-foreground">暂无未读站内通知</p>
