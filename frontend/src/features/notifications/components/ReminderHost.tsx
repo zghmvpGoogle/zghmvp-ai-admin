@@ -6,6 +6,7 @@ import {
   AnnouncementChangeType,
   NotificationChangeReason,
   NotificationLevel,
+  SessionType,
   type AnnouncementSource,
   type MyAnnouncementItem,
   type NotificationItem,
@@ -157,7 +158,14 @@ export function ReminderHost({ workspace, sessionManager = defaultSessionManager
 
   const syncTenantAnnouncementsAndGate = useCallback(
     async (alsoSyncNotifications = false) => {
-      if (!isTenant) {
+      // 切换工作区期间路由异步加载未卸载旧布局时，按实时会话态守卫，严禁拿新平台/排障令牌强刷租户待读公告接口
+      const liveSession = sessionManager.store.getState().session
+      if (
+        !isTenant ||
+        liveSession?.session_type !== SessionType.tenant ||
+        liveSession.tenant?.tenant_id == null ||
+        liveSession.support != null
+      ) {
         return
       }
       const result = await pendingAnnouncementsQuery.refetch()
@@ -294,9 +302,16 @@ export function ReminderHost({ workspace, sessionManager = defaultSessionManager
   // 订阅 SSE ready 重连补拉
   useSseResync(
     () => {
+      const liveSession = sessionManager.store.getState().session
       if (isTenant) {
-        void syncTenantAnnouncementsAndGate(true)
-      } else {
+        if (
+          liveSession?.session_type === SessionType.tenant &&
+          liveSession.tenant?.tenant_id != null &&
+          liveSession.support == null
+        ) {
+          void syncTenantAnnouncementsAndGate(true)
+        }
+      } else if (liveSession?.session_type === SessionType.platform) {
         invalidateNotifications()
       }
     },
