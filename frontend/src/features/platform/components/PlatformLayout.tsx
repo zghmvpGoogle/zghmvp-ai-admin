@@ -133,6 +133,14 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
     <div className="flex min-h-screen flex-col bg-background text-foreground">
       <a
         href="#main-content"
+        onClick={(event) => {
+          event.preventDefault()
+          const target = document.getElementById('main-content')
+          if (target) {
+            target.focus({ preventScroll: true })
+            target.scrollIntoView({ block: 'start' })
+          }
+        }}
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-accent focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-accent-foreground focus:shadow-overlay"
       >
         跳转到主内容
@@ -243,7 +251,7 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
           />
         </aside>
 
-        <main id="main-content" className="min-w-0 flex-1 bg-background p-4">
+        <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 bg-background p-4 outline-none">
           {logoutError !== null ? (
             <div className="mb-3">
               <Alert status="danger">

@@ -363,7 +363,7 @@ function CollapsedGroupFlyout({ group, pathname, hasActiveChild, onNavigate }: C
           <div className="mb-1 border-b border-separator px-2.5 py-1.5 text-xs font-semibold text-muted">
             {group.title}
           </div>
-          <div className="flex max-h-[70vh] flex-col gap-0.5 overflow-y-auto overscroll-contain">
+          <div className="-m-1 flex max-h-[70vh] flex-col gap-0.5 overflow-y-auto overscroll-contain p-1">
             {group.items.map((menu) => {
               const active = isSidebarPathActive(pathname, menu.path)
               return (

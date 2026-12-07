@@ -21,7 +21,7 @@ export function SessionNotificationHost({ store = sessionStore }: SessionNotific
   }
 
   return (
-    <div className="pointer-events-none fixed top-4 right-4 left-4 z-50 max-w-md sm:left-auto">
+    <div className="pointer-events-none fixed top-4 right-4 left-4 z-50 ms-auto max-w-md sm:left-auto">
       <div
         role="alert"
         aria-live="assertive"

@@ -189,7 +189,7 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
       <Popover.Content placement="bottom start" className="w-80 rounded-lg border border-separator bg-overlay p-0">
         <Popover.Dialog
           aria-label="切换工作区列表"
-          className="flex flex-col gap-2 p-2.5 focus:outline-none focus-visible:outline-2 focus-visible:outline-accent"
+          className="flex flex-col gap-2 p-2.5 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
         >
           <div className="px-1.5 pt-0.5 text-xs font-semibold text-muted">切换工作区</div>
 
