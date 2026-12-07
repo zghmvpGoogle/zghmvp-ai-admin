@@ -138,7 +138,7 @@ export function AiFilter({
         }}
       >
         <Modal.Container placement="center">
-          <Modal.Dialog data-testid="ai-filter-dialog" className="rounded-lg sm:max-w-[540px]">
+          <Modal.Dialog data-testid="ai-filter-dialog" className="w-full max-w-[600px] rounded-lg">
             <Modal.Header className="flex flex-row items-center gap-2 border-b border-separator pb-3">
               <span
                 aria-hidden="true"

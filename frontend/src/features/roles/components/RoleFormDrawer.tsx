@@ -1,4 +1,4 @@
-import { Alert, Button, Checkbox, Drawer, Input, Spinner } from '@heroui/react'
+import { Alert, Button, Checkbox, Input, Modal, Spinner } from '@heroui/react'
 import { KeyRound } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
@@ -370,7 +370,7 @@ export function RoleFormDrawer({
   const isInitialLoading = editingRoleId !== null && detailQuery.isPending
 
   return (
-    <Drawer.Backdrop
+    <Modal.Backdrop
       isOpen={isOpen}
       onOpenChange={(open) => {
         if (!open && !isPending) {
@@ -378,18 +378,18 @@ export function RoleFormDrawer({
         }
       }}
     >
-      <Drawer.Content placement="right" className="max-w-[580px]">
-        <Drawer.Dialog>
-          <Drawer.CloseTrigger />
-          <Drawer.Header>
-            <Drawer.Heading className="flex items-center gap-2 text-base font-semibold text-foreground">
-              <KeyRound className="size-4 text-accent" aria-hidden="true" />
+      <Modal.Container placement="center">
+        <Modal.Dialog className="w-full max-w-[880px]">
+          <Modal.CloseTrigger />
+          <Modal.Header className="border-b border-separator pb-3">
+            <Modal.Heading className="flex flex-wrap items-center gap-2 pe-8 text-base font-semibold text-foreground">
+              <KeyRound className="size-4 shrink-0 text-accent" aria-hidden="true" />
               {target?.mode === 'create' ? '新建角色' : isBuiltinReadOnly ? '查看内置角色' : '编辑角色'}
               {isBuiltinReadOnly ? <ProChip tone="accent">系统内置</ProChip> : null}
-            </Drawer.Heading>
-          </Drawer.Header>
+            </Modal.Heading>
+          </Modal.Header>
 
-          <Drawer.Body>
+          <Modal.Body className="py-3">
             {isInitialLoading ? (
               <div className="flex min-h-56 flex-col items-center justify-center gap-3">
                 <Spinner size="md" />
@@ -691,14 +691,14 @@ export function RoleFormDrawer({
                         {fieldCatalog.map((fieldItem) => (
                           <div
                             key={`deny-field-${fieldItem.field_key}`}
-                            className="flex items-center justify-between gap-2"
+                            className="flex flex-wrap items-center justify-between gap-2"
                           >
                             <span className="text-xs text-foreground">{fieldItem.title}</span>
                             <ProSelect
                               aria-label={`角色级拒绝字段：${fieldItem.title}`}
                               size="sm"
                               fullWidth={false}
-                              className="w-52"
+                              className="w-full sm:w-56"
                               value={watchedFieldDenies[fieldItem.field_key] ?? ''}
                               disabled={isReadOnly || isPending}
                               onChange={(nextValue) => {
@@ -723,9 +723,9 @@ export function RoleFormDrawer({
                 ) : null}
               </form>
             )}
-          </Drawer.Body>
+          </Modal.Body>
 
-          <Drawer.Footer className="flex justify-end gap-2 border-t border-separator">
+          <Modal.Footer className="flex justify-end gap-2 border-t border-separator pt-3">
             <Button type="button" size="sm" variant="outline" isDisabled={isPending} onPress={onClose}>
               {isReadOnly ? '关闭' : '取消'}
             </Button>
@@ -734,9 +734,9 @@ export function RoleFormDrawer({
                 {target?.mode === 'create' ? '创建角色' : '保存修改'}
               </Button>
             ) : null}
-          </Drawer.Footer>
-        </Drawer.Dialog>
-      </Drawer.Content>
-    </Drawer.Backdrop>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
   )
 }

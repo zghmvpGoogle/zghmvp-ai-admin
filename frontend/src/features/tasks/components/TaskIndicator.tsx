@@ -63,7 +63,7 @@ export function TaskIndicator({ workspace, sessionManager = defaultSessionManage
           className="gap-1.5"
         >
           <ListChecks className="size-4" aria-hidden="true" />
-          <span className="hidden sm:inline">任务</span>
+          <span className="hidden lg:inline">任务</span>
         </Button>
         {activeCount > 0 ? (
           <Badge

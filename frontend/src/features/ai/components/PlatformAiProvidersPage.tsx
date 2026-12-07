@@ -1,4 +1,4 @@
-import { Alert, Button, Card, CloseButton, Drawer, Input, Spinner, Switch, Tabs } from '@heroui/react'
+import { Alert, Button, Card, CloseButton, Input, Modal, Spinner, Switch, Tabs } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { BookOpen, KeyRound, Plus, RefreshCw, ShieldCheck, Sparkles, Wifi } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -257,7 +257,7 @@ function PlatformProviderCard({
 
       {/* 密钥状态与更换/清除 */}
       <div className="flex flex-col gap-2 rounded-md border border-separator bg-surface-secondary p-2.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
             <KeyRound className="size-3.5 text-muted" aria-hidden="true" />
             平台 API 密钥
@@ -523,7 +523,7 @@ function PlatformSceneRouteRow({
         </Button>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 @lg:grid-cols-2 @4xl:grid-cols-4">
         <div className="flex flex-col gap-1">
           <label htmlFor={`platform-primary-${route.scene}`} className="text-xs font-medium text-muted">
             主用模型
@@ -594,7 +594,7 @@ function PlatformSceneRouteRow({
           />
         </div>
 
-        <div className="flex items-end justify-between gap-2">
+        <div className="flex flex-wrap items-end justify-between gap-2">
           <span className="text-xs text-muted tabular-nums">v{formatNumber(route.version)}</span>
           {canEdit ? (
             <Button
@@ -939,7 +939,7 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
             </Alert>
           ) : (
             <>
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-2 @5xl:grid-cols-3">
                 {providers.map((provider) => (
                   <PlatformProviderCard
                     key={provider.provider_code}
@@ -1059,7 +1059,7 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
             </Alert>
           ) : usage ? (
             <>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid grid-cols-1 gap-3 @lg:grid-cols-2 @4xl:grid-cols-4">
                 <Card className="rounded-lg border border-separator bg-surface p-3.5">
                   <span className="text-xs text-muted">本月已用平台额度</span>
                   <span className="mt-1 text-xl font-semibold text-foreground tabular-nums">
@@ -1134,94 +1134,100 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                 )}
               </Card>
 
-              <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 @4xl:grid-cols-3">
                 {/* 按供应商 */}
-                <Card className="rounded-lg border border-separator bg-surface p-4">
+                <Card className="min-w-0 rounded-lg border border-separator bg-surface p-4">
                   <h2 className="mb-2.5 text-sm font-semibold text-foreground">按供应商分布</h2>
                   {usage.by_provider.length === 0 ? (
                     <p className="py-4 text-center text-xs text-muted">暂无数据</p>
                   ) : (
-                    <table className="w-full border-collapse text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-separator bg-surface-secondary text-foreground">
-                          <th className="px-2 py-1.5 font-semibold">供应商</th>
-                          <th className="px-2 py-1.5 font-semibold">Token</th>
-                          <th className="px-2 py-1.5 font-semibold">费用</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {usage.by_provider.map((item) => (
-                          <tr
-                            key={item.provider_code}
-                            className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
-                          >
-                            <td className="px-2 py-1.5">{AI_PROVIDER_LABELS[item.provider_code]}</td>
-                            <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
-                            <td className="px-2 py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-separator bg-surface-secondary text-foreground">
+                            <th className="px-2 py-1.5 font-semibold whitespace-nowrap">供应商</th>
+                            <th className="px-2 py-1.5 font-semibold whitespace-nowrap">Token</th>
+                            <th className="px-2 py-1.5 font-semibold whitespace-nowrap">费用</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {usage.by_provider.map((item) => (
+                            <tr
+                              key={item.provider_code}
+                              className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
+                            >
+                              <td className="px-2 py-1.5">{AI_PROVIDER_LABELS[item.provider_code]}</td>
+                              <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
+                              <td className="px-2 py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   )}
                 </Card>
 
                 {/* 按模型 */}
-                <Card className="rounded-lg border border-separator bg-surface p-4">
+                <Card className="min-w-0 rounded-lg border border-separator bg-surface p-4">
                   <h2 className="mb-2.5 text-sm font-semibold text-foreground">按模型分布</h2>
                   {usage.by_model.length === 0 ? (
                     <p className="py-4 text-center text-xs text-muted">暂无数据</p>
                   ) : (
-                    <table className="w-full border-collapse text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-separator bg-surface-secondary text-foreground">
-                          <th className="px-2 py-1.5 font-semibold">模型</th>
-                          <th className="px-2 py-1.5 font-semibold">Token</th>
-                          <th className="px-2 py-1.5 font-semibold">调用</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {usage.by_model.map((item) => (
-                          <tr
-                            key={`${item.provider_code}:${item.model_name}`}
-                            className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
-                          >
-                            <td className="px-2 py-1.5 font-mono">{item.model_name}</td>
-                            <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
-                            <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.call_count)}</td>
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-separator bg-surface-secondary text-foreground">
+                            <th className="px-2 py-1.5 font-semibold whitespace-nowrap">模型</th>
+                            <th className="px-2 py-1.5 font-semibold whitespace-nowrap">Token</th>
+                            <th className="px-2 py-1.5 font-semibold whitespace-nowrap">调用</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {usage.by_model.map((item) => (
+                            <tr
+                              key={`${item.provider_code}:${item.model_name}`}
+                              className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
+                            >
+                              <td className="px-2 py-1.5 font-mono">{item.model_name}</td>
+                              <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
+                              <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.call_count)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   )}
                 </Card>
 
                 {/* 按场景 */}
-                <Card className="rounded-lg border border-separator bg-surface p-4">
+                <Card className="min-w-0 rounded-lg border border-separator bg-surface p-4">
                   <h2 className="mb-2.5 text-sm font-semibold text-foreground">按场景分布</h2>
                   {usage.by_scene.length === 0 ? (
                     <p className="py-4 text-center text-xs text-muted">暂无数据</p>
                   ) : (
-                    <table className="w-full border-collapse text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-separator bg-surface-secondary text-foreground">
-                          <th className="px-2 py-1.5 font-semibold">场景</th>
-                          <th className="px-2 py-1.5 font-semibold">Token</th>
-                          <th className="px-2 py-1.5 font-semibold">费用</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {usage.by_scene.map((item) => (
-                          <tr
-                            key={item.scene}
-                            className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
-                          >
-                            <td className="px-2 py-1.5">{AI_SCENE_META[item.scene].title}</td>
-                            <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
-                            <td className="px-2 py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-separator bg-surface-secondary text-foreground">
+                            <th className="px-2 py-1.5 font-semibold whitespace-nowrap">场景</th>
+                            <th className="px-2 py-1.5 font-semibold whitespace-nowrap">Token</th>
+                            <th className="px-2 py-1.5 font-semibold whitespace-nowrap">费用</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {usage.by_scene.map((item) => (
+                            <tr
+                              key={item.scene}
+                              className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
+                            >
+                              <td className="px-2 py-1.5">{AI_SCENE_META[item.scene].title}</td>
+                              <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
+                              <td className="px-2 py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   )}
                 </Card>
               </div>
@@ -1230,8 +1236,8 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
         </Tabs.Panel>
       </Tabs>
 
-      {/* 新增/编辑模型抽屉 */}
-      <Drawer.Backdrop
+      {/* 新增/编辑模型居中弹窗 */}
+      <Modal.Backdrop
         isOpen={modelDrawer !== null}
         onOpenChange={(open) => {
           if (!open) {
@@ -1240,15 +1246,15 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
           }
         }}
       >
-        <Drawer.Content placement="right" className="max-w-[480px]">
-          <Drawer.Dialog>
-            <Drawer.CloseTrigger />
-            <Drawer.Header>
-              <Drawer.Heading className="text-base font-semibold text-foreground">
+        <Modal.Container placement="center">
+          <Modal.Dialog className="w-full max-w-[600px]">
+            <Modal.CloseTrigger />
+            <Modal.Header className="border-b border-separator pb-3">
+              <Modal.Heading className="text-base font-semibold text-foreground">
                 {modelDrawer?.mode === 'create' ? '新增平台模型' : '编辑平台模型'}
-              </Drawer.Heading>
-            </Drawer.Header>
-            <Drawer.Body className="flex flex-col gap-3">
+              </Modal.Heading>
+            </Modal.Header>
+            <Modal.Body className="flex flex-col gap-3 py-3">
               {modelDrawerError ? (
                 <Alert status="danger" role="alert">
                   <Alert.Indicator />
@@ -1317,7 +1323,7 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="flex flex-col gap-1">
                       <label htmlFor="model-drawer-input-price" className="text-xs font-medium text-muted">
                         输入单价（元/百万 Token）
@@ -1373,8 +1379,8 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                   </Switch>
                 </>
               ) : null}
-            </Drawer.Body>
-            <Drawer.Footer className="flex justify-end gap-2 border-t border-separator">
+            </Modal.Body>
+            <Modal.Footer className="flex justify-end gap-2 border-t border-separator pt-3">
               <Button
                 type="button"
                 size="sm"
@@ -1397,13 +1403,13 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
               >
                 保存
               </Button>
-            </Drawer.Footer>
-          </Drawer.Dialog>
-        </Drawer.Content>
-      </Drawer.Backdrop>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
 
-      {/* 提示词版本只读抽屉 */}
-      <Drawer.Backdrop
+      {/* 提示词版本只读居中弹窗 */}
+      <Modal.Backdrop
         isOpen={promptDrawerScene !== null}
         onOpenChange={(open) => {
           if (!open) {
@@ -1411,16 +1417,16 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
           }
         }}
       >
-        <Drawer.Content placement="right" className="max-w-[580px]">
-          <Drawer.Dialog>
-            <Drawer.CloseTrigger />
-            <Drawer.Header>
-              <Drawer.Heading className="text-base font-semibold text-foreground">
+        <Modal.Container placement="center">
+          <Modal.Dialog className="w-full max-w-[760px]">
+            <Modal.CloseTrigger />
+            <Modal.Header className="border-b border-separator pb-3">
+              <Modal.Heading className="text-base font-semibold text-foreground">
                 提示词版本（只读）
                 {promptDrawerScene ? ` · ${AI_SCENE_META[promptDrawerScene].title}` : ''}
-              </Drawer.Heading>
-            </Drawer.Header>
-            <Drawer.Body className="flex flex-col gap-3">
+              </Modal.Heading>
+            </Modal.Header>
+            <Modal.Body className="flex flex-col gap-3 py-3">
               <p className="text-xs text-muted">
                 提示词随后端代码版本发布并经安全评审，页面仅支持只读查阅与路由版本选择，不提供在线编辑或发布。
               </p>
@@ -1460,8 +1466,8 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                   ) : null}
                 </>
               )}
-            </Drawer.Body>
-            <Drawer.Footer className="flex justify-end border-t border-separator">
+            </Modal.Body>
+            <Modal.Footer className="flex justify-end border-t border-separator pt-3">
               <Button
                 type="button"
                 size="sm"
@@ -1472,10 +1478,10 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
               >
                 关闭
               </Button>
-            </Drawer.Footer>
-          </Drawer.Dialog>
-        </Drawer.Content>
-      </Drawer.Backdrop>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
     </div>
   )
 }

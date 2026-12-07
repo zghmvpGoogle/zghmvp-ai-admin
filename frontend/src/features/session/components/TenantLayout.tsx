@@ -168,8 +168,8 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
         跳转到主内容
       </a>
       <PageWatermark sessionManager={sessionManager} />
-      <header className="sticky top-0 z-20 flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-separator bg-surface px-4">
-        <div className="flex min-w-0 items-center gap-3">
+      <header className="sticky top-0 z-20 flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-separator bg-surface px-3 sm:gap-3 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           <Button
             isIconOnly
             size="sm"
@@ -186,20 +186,20 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
             )}
           </Button>
 
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
             <span
               aria-hidden="true"
               className="flex size-7 shrink-0 items-center justify-center rounded-md bg-accent text-accent-foreground"
             >
               <Building2 className="size-4" />
             </span>
-            <span className="hidden truncate text-sm font-semibold tracking-tight text-foreground sm:inline">
+            <span className="hidden truncate text-sm font-semibold tracking-tight text-foreground xl:inline">
               数据分析后台
             </span>
-            <span className="hidden h-4 w-px shrink-0 bg-separator sm:inline" aria-hidden="true" />
+            <span className="hidden h-4 w-px shrink-0 bg-separator xl:inline" aria-hidden="true" />
             <span
               data-testid="tenant-header-name"
-              className="max-w-44 truncate text-sm font-medium text-foreground"
+              className="max-w-28 truncate text-sm font-medium text-foreground md:max-w-36 xl:max-w-44"
               title={tenantName}
             >
               {tenantName}
@@ -209,7 +209,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
           <WorkspaceSwitcher sessionManager={sessionManager} />
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 lg:gap-2">
           <AiAssistantToggleButton sessionManager={sessionManager} />
           <NotificationBell workspace="tenant" sessionManager={sessionManager} />
           <TaskIndicator workspace="tenant" sessionManager={sessionManager} />
@@ -223,12 +223,12 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
             {theme === BRAND_DARK ? (
               <>
                 <Sun className="size-4" aria-hidden="true" />
-                <span className="hidden sm:inline">亮色</span>
+                <span className="hidden xl:inline">亮色</span>
               </>
             ) : (
               <>
                 <Moon className="size-4" aria-hidden="true" />
-                <span className="hidden sm:inline">暗色</span>
+                <span className="hidden xl:inline">暗色</span>
               </>
             )}
           </Button>
@@ -257,13 +257,14 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
           <Button
             size="sm"
             variant="outline"
+            aria-label="退出登录"
             isPending={isLoggingOut}
             onPress={() => {
               void handleLogout()
             }}
           >
             <LogOut className="size-3.5" aria-hidden="true" />
-            退出登录
+            <span className="hidden lg:inline">退出登录</span>
           </Button>
         </div>
       </header>
@@ -294,7 +295,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
           id="main-content"
           tabIndex={-1}
           key={workspaceInstanceKey}
-          className="min-w-0 flex-1 bg-background p-4 outline-none"
+          className="@container min-w-0 flex-1 bg-background p-4 outline-none"
         >
           {logoutError !== null ? (
             <div className="mb-3">

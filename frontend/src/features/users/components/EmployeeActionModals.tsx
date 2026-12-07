@@ -174,7 +174,7 @@ export function EmployeeInitialPasswordModal({ info, readPassword, onClose }: Em
       }}
     >
       <Modal.Container placement="center">
-        <Modal.Dialog className="sm:max-w-[460px]">
+        <Modal.Dialog className="w-full max-w-[480px]">
           {info !== null ? (
             <EmployeeInitialPasswordModalContent
               key={info.username}
@@ -294,7 +294,7 @@ export function TransferEmployeeModal({
       }}
     >
       <Modal.Container placement="center">
-        <Modal.Dialog className="sm:max-w-[480px]">
+        <Modal.Dialog className="w-full max-w-[480px]">
           <Modal.CloseTrigger />
           <Modal.Header>
             <Modal.Icon className="bg-accent-soft text-accent-soft-foreground">
@@ -482,7 +482,7 @@ export function EmployeeStatusDialog({
       }}
     >
       <Modal.Container placement="center">
-        <Modal.Dialog role="alertdialog" className="sm:max-w-[440px]">
+        <Modal.Dialog role="alertdialog" className="w-full max-w-[480px]">
           <Modal.CloseTrigger />
           <Modal.Header>
             <Modal.Icon

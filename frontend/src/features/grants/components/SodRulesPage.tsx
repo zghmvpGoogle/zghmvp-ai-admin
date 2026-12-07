@@ -327,7 +327,7 @@ export function SodRulesPage({ search, sessionManager = defaultSessionManager, o
         }}
       >
         <Modal.Container placement="center">
-          <Modal.Dialog className="sm:max-w-[500px]">
+          <Modal.Dialog className="w-full max-w-[600px]">
             <Modal.CloseTrigger />
             <Modal.Header>
               <Modal.Icon className="bg-accent-soft text-accent-soft-foreground">
@@ -458,8 +458,8 @@ export function SodRulesPage({ search, sessionManager = defaultSessionManager, o
           }
         }}
       >
-        <AlertDialog.Container>
-          <AlertDialog.Dialog className="sm:max-w-[420px]">
+        <AlertDialog.Container placement="center">
+          <AlertDialog.Dialog className="w-full max-w-[480px]">
             <AlertDialog.Header>
               <AlertDialog.Icon status="danger" />
               <AlertDialog.Heading>确认删除职责分离规则</AlertDialog.Heading>

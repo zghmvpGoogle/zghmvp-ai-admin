@@ -1,4 +1,4 @@
-import { Alert, Button, Checkbox, Drawer, Spinner, TextArea } from '@heroui/react'
+import { Alert, Button, Checkbox, Modal, Spinner, TextArea } from '@heroui/react'
 import { ShieldCheck } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
@@ -220,7 +220,7 @@ export function CreateSupportGrantDrawer({
   }
 
   return (
-    <Drawer.Backdrop
+    <Modal.Backdrop
       isOpen={isOpen}
       onOpenChange={(open) => {
         if (!open && !isPending) {
@@ -228,17 +228,17 @@ export function CreateSupportGrantDrawer({
         }
       }}
     >
-      <Drawer.Content placement="right" className="max-w-[580px]">
-        <Drawer.Dialog>
-          <Drawer.CloseTrigger />
-          <Drawer.Header>
-            <Drawer.Heading className="flex items-center gap-2 text-base font-semibold text-foreground">
-              <ShieldCheck className="size-4 text-accent" aria-hidden="true" />
+      <Modal.Container placement="center">
+        <Modal.Dialog className="w-full max-w-[760px]">
+          <Modal.CloseTrigger />
+          <Modal.Header className="border-b border-separator pb-3">
+            <Modal.Heading className="flex items-center gap-2 text-base font-semibold text-foreground">
+              <ShieldCheck className="size-4 shrink-0 text-accent" aria-hidden="true" />
               发起平台排障限时授权
-            </Drawer.Heading>
-          </Drawer.Header>
+            </Modal.Heading>
+          </Modal.Header>
 
-          <Drawer.Body className="flex flex-col gap-4">
+          <Modal.Body className="flex flex-col gap-4 py-3">
             <p className="text-xs leading-5 text-muted">
               平台管理员默认无法访问本租户业务数据。排障授权仅允许授予您本人拥有的非授权管理类只读权限，最高敏感字段级别仅限脱敏或隐藏，到期自动失效且全程写入租户审计。
             </p>
@@ -437,9 +437,9 @@ export function CreateSupportGrantDrawer({
                 }}
               />
             </FormField>
-          </Drawer.Body>
+          </Modal.Body>
 
-          <Drawer.Footer className="flex justify-end gap-2 border-t border-separator">
+          <Modal.Footer className="flex justify-end gap-2 border-t border-separator pt-3">
             <Button type="button" size="sm" variant="outline" isDisabled={isPending} onPress={onClose}>
               取消
             </Button>
@@ -454,9 +454,9 @@ export function CreateSupportGrantDrawer({
             >
               确认授权
             </Button>
-          </Drawer.Footer>
-        </Drawer.Dialog>
-      </Drawer.Content>
-    </Drawer.Backdrop>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
   )
 }

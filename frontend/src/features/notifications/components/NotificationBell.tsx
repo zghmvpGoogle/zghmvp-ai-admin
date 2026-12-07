@@ -86,7 +86,7 @@ export function NotificationBell({ workspace, sessionManager = defaultSessionMan
           className="gap-1.5"
         >
           <Bell className="size-4" aria-hidden="true" />
-          <span className="hidden sm:inline">消息</span>
+          <span className="hidden lg:inline">消息</span>
         </Button>
         {totalUnread > 0 ? (
           <Badge

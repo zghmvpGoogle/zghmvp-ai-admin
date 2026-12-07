@@ -1,4 +1,4 @@
-import { Alert, Button, Description, Drawer, FieldError, Input, Label, Spinner, TextField } from '@heroui/react'
+import { Alert, Button, Description, FieldError, Input, Label, Modal, Spinner, TextField } from '@heroui/react'
 import { Check, Search, UserCheck, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
@@ -469,19 +469,19 @@ function CreateTenantFormInner({ onClose, onSuccess, onSubmittingChange }: Creat
 
   return (
     <>
-      <Drawer.CloseTrigger aria-label="关闭开通租户向导" isDisabled={isBusy} />
-      <Drawer.Header className="border-b border-separator pb-4">
-        <Drawer.Heading>开通租户</Drawer.Heading>
-      </Drawer.Header>
+      <Modal.CloseTrigger aria-label="关闭开通租户向导" isDisabled={isBusy} />
+      <Modal.Header className="border-b border-separator pb-4">
+        <Modal.Heading>开通租户</Modal.Heading>
+      </Modal.Header>
 
       <form
         noValidate
-        className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        className="flex min-h-0 flex-1 flex-col"
         onSubmit={(event) => {
           void handleSubmit(onSubmit)(event)
         }}
       >
-        <Drawer.Body className="flex flex-col gap-5 py-4">
+        <Modal.Body className="flex flex-col gap-5 py-4">
           {formError !== null ? (
             <div role="alert">
               <Alert status="danger">
@@ -804,9 +804,9 @@ function CreateTenantFormInner({ onClose, onSuccess, onSubmittingChange }: Creat
               </div>
             )}
           </section>
-        </Drawer.Body>
+        </Modal.Body>
 
-        <Drawer.Footer className="border-t border-separator pt-4">
+        <Modal.Footer className="border-t border-separator pt-4">
           <Button variant="outline" isDisabled={isBusy} onPress={onClose}>
             取消
           </Button>
@@ -823,7 +823,7 @@ function CreateTenantFormInner({ onClose, onSuccess, onSubmittingChange }: Creat
               </>
             )}
           </Button>
-        </Drawer.Footer>
+        </Modal.Footer>
       </form>
     </>
   )
@@ -838,7 +838,7 @@ export function CreateTenantDrawer({ isOpen, onClose, onSuccess }: CreateTenantD
   }
 
   return (
-    <Drawer.Backdrop
+    <Modal.Backdrop
       isOpen={isOpen}
       isDismissable={false}
       isKeyboardDismissDisabled={isSubmitting}
@@ -848,8 +848,8 @@ export function CreateTenantDrawer({ isOpen, onClose, onSuccess }: CreateTenantD
         }
       }}
     >
-      <Drawer.Content placement="right">
-        <Drawer.Dialog className="w-full sm:w-[560px] sm:max-w-[90vw]">
+      <Modal.Container placement="center">
+        <Modal.Dialog className="w-full max-w-[760px]">
           {isOpen ? (
             <CreateTenantFormInner
               onClose={handleClose}
@@ -860,8 +860,8 @@ export function CreateTenantDrawer({ isOpen, onClose, onSuccess }: CreateTenantD
               onSubmittingChange={setIsSubmitting}
             />
           ) : null}
-        </Drawer.Dialog>
-      </Drawer.Content>
-    </Drawer.Backdrop>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
   )
 }

@@ -5,8 +5,8 @@ import {
   Card,
   Checkbox,
   CloseButton,
-  Drawer,
   Input,
+  Modal,
   Spinner,
   Tabs,
   TextArea,
@@ -489,7 +489,7 @@ export function MyDelegationsPage({
         }
       />
 
-      <Drawer.Backdrop
+      <Modal.Backdrop
         isOpen={isCreateOpen}
         onOpenChange={(open) => {
           if (!open && !createMutation.isPending) {
@@ -497,17 +497,17 @@ export function MyDelegationsPage({
           }
         }}
       >
-        <Drawer.Content placement="right" className="max-w-[580px]">
-          <Drawer.Dialog>
-            <Drawer.CloseTrigger />
-            <Drawer.Header>
-              <Drawer.Heading className="flex items-center gap-2 text-base font-semibold text-foreground">
-                <Share2 className="size-4 text-accent" aria-hidden="true" />
+        <Modal.Container placement="center">
+          <Modal.Dialog className="w-full max-w-[760px]">
+            <Modal.CloseTrigger />
+            <Modal.Header className="border-b border-separator pb-3">
+              <Modal.Heading className="flex items-center gap-2 text-base font-semibold text-foreground">
+                <Share2 className="size-4 shrink-0 text-accent" aria-hidden="true" />
                 发起权限委托
-              </Drawer.Heading>
-            </Drawer.Header>
+              </Modal.Heading>
+            </Modal.Header>
 
-            <Drawer.Body className="flex flex-col gap-4">
+            <Modal.Body className="flex flex-col gap-4 py-3">
               {formError !== null ? (
                 <Alert status="danger" role="alert">
                   <Alert.Indicator />
@@ -709,9 +709,9 @@ export function MyDelegationsPage({
                   }}
                 />
               </FormField>
-            </Drawer.Body>
+            </Modal.Body>
 
-            <Drawer.Footer className="flex justify-end gap-2 border-t border-separator">
+            <Modal.Footer className="flex justify-end gap-2 border-t border-separator pt-3">
               <Button
                 type="button"
                 size="sm"
@@ -734,10 +734,10 @@ export function MyDelegationsPage({
               >
                 确认发起委托
               </Button>
-            </Drawer.Footer>
-          </Drawer.Dialog>
-        </Drawer.Content>
-      </Drawer.Backdrop>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
 
       <AlertDialog.Backdrop
         isOpen={revokeTarget !== null}
@@ -747,8 +747,8 @@ export function MyDelegationsPage({
           }
         }}
       >
-        <AlertDialog.Container>
-          <AlertDialog.Dialog className="sm:max-w-[440px]">
+        <AlertDialog.Container placement="center">
+          <AlertDialog.Dialog className="w-full max-w-[480px]">
             <AlertDialog.Header>
               <AlertDialog.Icon status="danger" />
               <AlertDialog.Heading>

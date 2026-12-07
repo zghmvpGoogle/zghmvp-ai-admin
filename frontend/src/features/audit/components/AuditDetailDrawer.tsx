@@ -1,4 +1,4 @@
-import { Button, Drawer } from '@heroui/react'
+import { Button, Modal } from '@heroui/react'
 
 import type { AuditDetailItem, AuditOutcome, TenantAuditCategory } from '@/api/generated/model'
 import { ProChip } from '@/components/common'
@@ -33,7 +33,7 @@ export function AuditDetailDrawer({ record, onClose }: AuditDetailDrawerProps) {
   const outcomeMeta = record ? AUDIT_OUTCOME_META[record.outcome] : null
 
   return (
-    <Drawer.Backdrop
+    <Modal.Backdrop
       isOpen={record !== null}
       onOpenChange={(open) => {
         if (!open) {
@@ -41,12 +41,12 @@ export function AuditDetailDrawer({ record, onClose }: AuditDetailDrawerProps) {
         }
       }}
     >
-      <Drawer.Content placement="right">
-        <Drawer.Dialog className="w-full sm:w-[540px] sm:max-w-[92vw]">
-          <Drawer.CloseTrigger aria-label="关闭审计明细抽屉" />
-          <Drawer.Header className="border-b border-separator pb-4">
+      <Modal.Container placement="center">
+        <Modal.Dialog className="w-full max-w-[760px]">
+          <Modal.CloseTrigger aria-label="关闭审计明细弹窗" />
+          <Modal.Header className="border-b border-separator pb-3.5">
             <div className="flex flex-col gap-1 pr-6">
-              <Drawer.Heading>审计日志明细</Drawer.Heading>
+              <Modal.Heading>审计日志明细</Modal.Heading>
               {record ? (
                 <p className="text-xs text-muted">
                   <span className="font-medium text-foreground">{record.actionLabel}</span>（
@@ -54,9 +54,9 @@ export function AuditDetailDrawer({ record, onClose }: AuditDetailDrawerProps) {
                 </p>
               ) : null}
             </div>
-          </Drawer.Header>
+          </Modal.Header>
 
-          <Drawer.Body className="flex flex-col gap-4 py-4">
+          <Modal.Body className="flex flex-col gap-4 py-3.5">
             {record !== null && outcomeMeta !== null ? (
               <>
                 <section
@@ -164,15 +164,15 @@ export function AuditDetailDrawer({ record, onClose }: AuditDetailDrawerProps) {
                 </section>
               </>
             ) : null}
-          </Drawer.Body>
+          </Modal.Body>
 
-          <Drawer.Footer className="border-t border-separator pt-4">
+          <Modal.Footer className="border-t border-separator pt-3.5">
             <Button size="sm" variant="outline" onPress={onClose}>
               关闭
             </Button>
-          </Drawer.Footer>
-        </Drawer.Dialog>
-      </Drawer.Content>
-    </Drawer.Backdrop>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
   )
 }

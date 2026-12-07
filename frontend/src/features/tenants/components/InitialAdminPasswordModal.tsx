@@ -146,8 +146,8 @@ export function InitialAdminPasswordModal({ payload, readPassword, onClose }: In
         }
       }}
     >
-      <Modal.Container>
-        <Modal.Dialog className="sm:max-w-[480px]">
+      <Modal.Container placement="center">
+        <Modal.Dialog className="w-full max-w-[480px]">
           {payload !== null ? (
             <InitialAdminPasswordModalContent
               key={payload.tenant.tenant_id}

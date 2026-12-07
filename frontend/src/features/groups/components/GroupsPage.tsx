@@ -339,8 +339,8 @@ export function GroupsPage({ search, sessionManager = defaultSessionManager, onS
           }
         }}
       >
-        <AlertDialog.Container>
-          <AlertDialog.Dialog className="sm:max-w-[440px]">
+        <AlertDialog.Container placement="center">
+          <AlertDialog.Dialog className="w-full max-w-[480px]">
             <AlertDialog.Header>
               <AlertDialog.Icon status="danger" />
               <AlertDialog.Heading>确认删除用户组</AlertDialog.Heading>

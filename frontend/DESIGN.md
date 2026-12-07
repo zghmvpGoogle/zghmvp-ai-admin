@@ -42,13 +42,13 @@ frontend/src/themes/brand/
     ├── card.css              # Card：8px 圆角、1px separator 细边、重申 secondary/tertiary/transparent 变体
     ├── chip.css              # Chip / Tag：4px 微圆角、AntD 5 浅底细边语义色
     ├── field.css             # Input / TextArea / InputGroup / Select / SearchField / NumberField / DateField / Checkbox：32px 高度、6px 输入框圆角、4px 复选框圆角、紧凑步进与日期分段
-    ├── overlay.css           # Popover / Select / Dropdown / ComboBox / Autocomplete / DatePicker / DateRangePicker / Calendar / Modal / AlertDialog / Drawer / Tooltip / Toast / Alert / MenuItem / ListBoxItem：收敛至 6px/8px 微圆角与选中态高亮
+    ├── overlay.css           # Popover / Select / Dropdown / ComboBox / Autocomplete / DatePicker / DateRangePicker / Calendar / Modal / AlertDialog / Tooltip / Toast / Alert / MenuItem / ListBoxItem：收敛至 6px/8px 微圆角、统一居中弹窗与选中态高亮
     └── navigation.css        # Pagination / Tabs / Table：6px 分页块与选中框、6px 标签页、44px 标准表行、8px 表格白卡与 selected / drop-target 独立状态底色
 ```
 
 ### 根节点激活方式
 
-主题属性**必须挂载在 `<html>` 根节点**（而非内层节点），确保挂载于 `<body>` 的 Portal 浮层（Modal、Popover、Dropdown、Select、Drawer、Toast）与派生计算令牌同步生效：
+主题属性**必须挂载在 `<html>` 根节点**（而非内层节点），确保挂载于 `<body>` 的 Portal 浮层（Modal、AlertDialog、Popover、Dropdown、Select、Toast）与派生计算令牌同步生效：
 
 ```html
 <html lang="zh-CN" data-theme="brand-light">
@@ -87,7 +87,7 @@ frontend/src/themes/brand/
 | 次级表面 | `bg-surface-secondary` | `--surface-secondary` | `oklch(0.9851 0 0)` (`#FAFAFA`) | `oklch(0.2393 0 0)` (`#1F1F1F`) | 表头背景、表行悬停、浅灰内嵌块 |
 | 三级表面 | `bg-surface-tertiary` | `--surface-tertiary` | `oklch(0.9702 0 0)` (`#F5F5F5`) | `oklch(0.2686 0 0)` (`#262626`) | 嵌套低强调区、骨架屏底色 |
 | 浮层表面 | `bg-overlay` | `--overlay` | `oklch(1 0 0)` (`#FFFFFF`) | `oklch(0.2393 0 0)` (`#1F1F1F`) | Modal、Popover、Dropdown、Select 列表、Tooltip |
-| 遮罩层 | `bg-backdrop` | `--backdrop` | `oklch(0 0 0 / 0.45)` | `oklch(0 0 0 / 0.6)` | Modal / AlertDialog / Drawer 背景遮罩 |
+| 遮罩层 | `bg-backdrop` | `--backdrop` | `oklch(0 0 0 / 0.45)` | `oklch(0 0 0 / 0.6)` | Modal / AlertDialog 背景遮罩 |
 | 中性填充 | `bg-default` | `--default` | `oklch(0.9551 0 0)` (`#F0F0F0`) | `oklch(0.2686 0 0)` (`#262626`) | 悬停底色、Tabs 轨道、中性控件背景 |
 | 控件边框 | `border-border` | `--border` / `--field-border` | `oklch(0.64 0 0)` (`#8C8C8C`) | `oklch(0.53 0 0)` (`#6C6C6C`) | 输入框、选择框、复选框、描边按钮、中性 Tag 边框（满足 WCAG 1.4.11：亮 3.36:1 / 暗 3.49:1） |
 | 分隔线 | `border-separator` | `--separator` | `oklch(0.9551 0 0)` (`#F0F0F0`) | `oklch(0.2686 0 0)` (`#262626`) | 装饰性卡片外框细边、表格行分隔线、表头列间竖线 |
@@ -203,6 +203,18 @@ frontend/src/themes/brand/
 3. **表行与单元格**：标准行高 `44px`，行底 `1px border-separator`，普通行悬停 `bg-surface-secondary`（不覆盖选中行 `bg-accent-soft` 与拖放目标 `bg-accent-soft-hover` 状态底色）；状态列使用 **`6px` 实心圆点（`rounded-full`）+ 状态文案**；脱敏策略/角色/权限标签使用 **`4px` 微圆角 `<Chip variant="soft">`**；操作列使用 `text-link` 行内文字链接。
 4. **分页器**：位于表格白卡底部，完整展示「共 N 条」、每页条数选择器、页码块（`32px`、`6px` 圆角，当前页 `border-accent text-link bg-surface`）与快速跳转；全部列表默认服务端分页。
 
+### 6.4 全站弹窗统一居中规范（禁止侧边抽屉弹窗）
+
+全站所有按钮触发的业务浮层（新建/编辑表单、详情面板、开通进度、审计明细、高危审批、权限溯源、字典维护、个人资料编辑、导出与二次确认弹窗）**一律采用水平与垂直双向居中的 `Modal` / `AlertDialog`**，**严禁使用左右侧边贴靠或 `100vh` 全高窄条抽屉（`Drawer`）**（注：左侧 `SidebarTreeMenu` 导航栏与右侧 `328px` `AiAssistantSidebar` 属于持久化布局框架列，非业务弹窗）：
+
+1. **容器定位**：统一使用 `<Modal.Container placement="center">`（或 `<AlertDialog.Container placement="center">`），外层保留 `16px`（移动端 `p-4`）/ `24px`（桌面端 `sm:p-6`）呼吸边距。
+2. **四档标准宽度阶梯**（在窄屏下自适应 `w-full`，桌面端按复杂度锁定上限）：
+   - **`sm`（`w-full max-w-[480px]`）**：二次确认、重置/临时密码、状态切换与简短操作提示；
+   - **`md`（`w-full max-w-[600px]`）**：标准单列表单与紧凑配置弹窗（如部门表单、字典类型/字典项、编辑个人资料、平台 AI 模型表单）；
+   - **`lg`（`w-full max-w-[760px]`）**：多字段双列表单与富详情弹窗（如新建/编辑员工、员工详情、开通租户向导、6 步开通进度、审计明细、高危审批详情、用户组详情、权限委托、权限模板、排障限时授权、提示词查阅）；
+   - **`xl`（`w-full max-w-[880px]`）**：复杂权限树、矩阵与多域溯源弹窗（如角色表单与权限矩阵、功能套餐表单、有效权限溯源）。
+3. **限高与内部滚动**：对话框高度严格限制为 `max-h-[min(85dvh,840px)] flex flex-col overflow-hidden rounded-lg`，严禁撑满 `100vh` / `h-full`；头部（`Modal.Header`，`shrink-0`）与底部操作栏（`Modal.Footer`，`shrink-0`）固定，正文区（`Modal.Body`，`min-h-0 flex-1 overflow-y-auto overscroll-contain`）独立纵向滚动。
+
 ---
 
 ## 7. Ant Design X 风格 AI 助手与页面内 AI 组件
@@ -272,4 +284,5 @@ ECharts、AntV S2、React Flow（`@xyflow/react`）**严禁写死颜色值**，�
 - 禁止在业务组件上使用 `rounded-xl` / `rounded-2xl` / `rounded-3xl` 大圆角或胶囊按钮；
 - 禁止将任何阴影令牌设为 `none`（统一用 `0 0 0 0 transparent`）；
 - 禁止在组件代码中按亮暗模式写 `if (isDark)` 颜色分支，一律交由 CSS 语义令牌自动切换；
+- 禁止使用侧边贴靠或 `100vh` 全高的 `Drawer` 承载业务表单、详情或确认弹窗，所有按钮触发弹窗必须水平垂直居中并受 `max-h-[min(85dvh,840px)]` 约束；
 - 禁止单独通过颜色传达状态，必须配合状态文案、图标或无障碍标签。

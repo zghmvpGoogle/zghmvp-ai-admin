@@ -137,8 +137,8 @@ export function DepartmentsPage({ sessionManager = defaultSessionManager }: Depa
           </Alert>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-          <Card className="overflow-hidden rounded-lg border border-separator bg-surface p-0 lg:col-span-5">
+        <div className="grid grid-cols-1 gap-3 @4xl:grid-cols-12">
+          <Card className="min-w-0 overflow-hidden rounded-lg border border-separator bg-surface p-0 @4xl:col-span-5">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator px-4 py-3">
               <div className="flex items-center gap-2">
                 <h1 className="text-base font-semibold text-foreground">部门管理</h1>
@@ -234,7 +234,7 @@ export function DepartmentsPage({ sessionManager = defaultSessionManager }: Depa
             </div>
           </Card>
 
-          <Card className="overflow-hidden rounded-lg border border-separator bg-surface p-0 lg:col-span-7">
+          <Card className="min-w-0 overflow-hidden rounded-lg border border-separator bg-surface p-0 @4xl:col-span-7">
             {selectedEntry ? (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-separator px-5 py-3.5">

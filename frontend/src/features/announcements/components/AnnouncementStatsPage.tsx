@@ -489,7 +489,10 @@ export function AnnouncementStatsPage({
       ) : (
         <>
           {/* 4 列统计卡片（Statistic） */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="announcement-stats-kpis">
+          <div
+            className="grid grid-cols-1 gap-3 @lg:grid-cols-2 @4xl:grid-cols-4"
+            data-testid="announcement-stats-kpis"
+          >
             <Card className="rounded-lg border border-separator bg-surface p-4">
               <div className="flex items-center justify-between text-xs text-muted">
                 <span>收件总人数</span>
@@ -607,8 +610,8 @@ export function AnnouncementStatsPage({
           }
         }}
       >
-        <AlertDialog.Container>
-          <AlertDialog.Dialog className="rounded-lg sm:max-w-[440px]">
+        <AlertDialog.Container placement="center">
+          <AlertDialog.Dialog className="w-full max-w-[480px] rounded-lg">
             <AlertDialog.Header>
               <AlertDialog.Icon status="warning" />
               <AlertDialog.Heading>确认导出阅读名单</AlertDialog.Heading>

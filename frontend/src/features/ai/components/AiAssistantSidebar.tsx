@@ -96,7 +96,7 @@ export function AiAssistantToggleButton({
       }}
     >
       <Sparkles className="size-3.5 text-accent" aria-hidden="true" />
-      <span className="hidden sm:inline">AI 助手</span>
+      <span className="hidden lg:inline">AI 助手</span>
     </Button>
   )
 }
@@ -1058,8 +1058,8 @@ export function AiAssistantSidebar({
           }
         }}
       >
-        <AlertDialog.Container>
-          <AlertDialog.Dialog className="rounded-lg sm:max-w-[420px]">
+        <AlertDialog.Container placement="center">
+          <AlertDialog.Dialog className="w-full max-w-[480px] rounded-lg">
             <AlertDialog.Header>
               <AlertDialog.Heading>确认删除 AI 会话</AlertDialog.Heading>
             </AlertDialog.Header>

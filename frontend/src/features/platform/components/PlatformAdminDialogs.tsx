@@ -99,8 +99,8 @@ export function PlatformAdminConfirmDialog({
         }
       }}
     >
-      <AlertDialog.Container>
-        <AlertDialog.Dialog className="sm:max-w-[440px]">
+      <AlertDialog.Container placement="center">
+        <AlertDialog.Dialog className="w-full max-w-[480px]">
           {spec !== null ? (
             <>
               <AlertDialog.Header>
@@ -263,8 +263,8 @@ export function TemporaryPasswordModal({ payload, readPassword, onClose }: Tempo
         }
       }}
     >
-      <Modal.Container>
-        <Modal.Dialog className="sm:max-w-[460px]">
+      <Modal.Container placement="center">
+        <Modal.Dialog className="w-full max-w-[480px]">
           {payload !== null ? (
             <TemporaryPasswordModalContent payload={payload} readPassword={readPassword} onClose={onClose} />
           ) : null}

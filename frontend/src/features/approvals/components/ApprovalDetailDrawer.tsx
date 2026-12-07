@@ -1,4 +1,4 @@
-import { Alert, AlertDialog, Button, Drawer, Spinner, TextArea } from '@heroui/react'
+import { Alert, AlertDialog, Button, Modal, Spinner, TextArea } from '@heroui/react'
 import { Check, CheckCircle2, Copy, Download, ShieldAlert, Terminal, Undo2, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import { useStore } from 'zustand'
@@ -242,7 +242,7 @@ export function ApprovalDetailDrawer({
 
   return (
     <>
-      <Drawer.Backdrop
+      <Modal.Backdrop
         isOpen={approvalId !== null}
         onOpenChange={(open) => {
           if (!open && !isMutating) {
@@ -252,17 +252,17 @@ export function ApprovalDetailDrawer({
           }
         }}
       >
-        <Drawer.Content placement="right" className="max-w-[580px]">
-          <Drawer.Dialog>
-            <Drawer.CloseTrigger />
-            <Drawer.Header>
-              <Drawer.Heading className="flex items-center gap-2 text-base font-semibold text-foreground">
-                <ShieldAlert className="size-4 text-accent" aria-hidden="true" />
+        <Modal.Container placement="center">
+          <Modal.Dialog className="w-full max-w-[760px]">
+            <Modal.CloseTrigger />
+            <Modal.Header className="border-b border-separator pb-3">
+              <Modal.Heading className="flex items-center gap-2 text-base font-semibold text-foreground">
+                <ShieldAlert className="size-4 shrink-0 text-accent" aria-hidden="true" />
                 高危审批单详情
-              </Drawer.Heading>
-            </Drawer.Header>
+              </Modal.Heading>
+            </Modal.Header>
 
-            <Drawer.Body>
+            <Modal.Body className="py-3">
               {detailQuery.isPending ? (
                 <div className="flex min-h-56 flex-col items-center justify-center gap-3">
                   <Spinner size="md" />
@@ -567,9 +567,9 @@ export function ApprovalDetailDrawer({
                   ) : null}
                 </div>
               )}
-            </Drawer.Body>
+            </Modal.Body>
 
-            <Drawer.Footer className="flex flex-wrap items-center justify-between gap-2 border-t border-separator">
+            <Modal.Footer className="flex flex-wrap items-center justify-between gap-2 border-t border-separator pt-3">
               <div className="flex items-center gap-2">
                 {isPendingStatus && isInitiator ? (
                   <Button
@@ -626,10 +626,10 @@ export function ApprovalDetailDrawer({
                   </>
                 ) : null}
               </div>
-            </Drawer.Footer>
-          </Drawer.Dialog>
-        </Drawer.Content>
-      </Drawer.Backdrop>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
 
       <AlertDialog.Backdrop
         isOpen={confirmAction !== null}
@@ -639,8 +639,8 @@ export function ApprovalDetailDrawer({
           }
         }}
       >
-        <AlertDialog.Container>
-          <AlertDialog.Dialog className="sm:max-w-[440px]">
+        <AlertDialog.Container placement="center">
+          <AlertDialog.Dialog className="w-full max-w-[480px]">
             <AlertDialog.Header>
               <AlertDialog.Icon status={confirmAction === 'approve' ? 'warning' : 'danger'} />
               <AlertDialog.Heading>

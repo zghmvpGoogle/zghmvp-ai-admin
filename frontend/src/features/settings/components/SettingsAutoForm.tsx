@@ -451,7 +451,7 @@ export function SettingsAutoForm(props: SettingsAutoFormProps) {
                   <div
                     key={item.key}
                     data-testid={`setting-item-${item.key}`}
-                    className={`flex flex-col gap-3 px-4 py-3.5 lg:flex-row lg:items-start lg:justify-between ${
+                    className={`flex flex-col gap-3 px-4 py-3.5 @3xl:flex-row @3xl:items-start @3xl:justify-between ${
                       fieldError !== null ? 'bg-danger-soft/30' : ''
                     }`}
                   >
@@ -571,8 +571,8 @@ export function SettingsAutoForm(props: SettingsAutoFormProps) {
                       ) : null}
                     </div>
 
-                    <div className="flex shrink-0 flex-col items-start gap-1.5 lg:w-80 lg:items-end">
-                      <div className="flex w-full flex-wrap items-center justify-start gap-2 lg:justify-end">
+                    <div className="flex shrink-0 flex-col items-start gap-1.5 @3xl:w-80 @3xl:items-end">
+                      <div className="flex w-full flex-wrap items-center justify-start gap-2 @3xl:justify-end">
                         {item.value_type === ConfigValueType.int ? (
                           <div className="flex items-center gap-1.5">
                             <Input
@@ -617,7 +617,7 @@ export function SettingsAutoForm(props: SettingsAutoFormProps) {
                             type="text"
                             value={typeof controlValue === 'string' ? controlValue : ''}
                             disabled={!canUpdate || isSaving}
-                            className="w-60"
+                            className="w-full max-w-full sm:w-60"
                             onChange={(event) => {
                               updateDraft(item.key, { kind: 'set', value: event.target.value })
                             }}
@@ -625,7 +625,7 @@ export function SettingsAutoForm(props: SettingsAutoFormProps) {
                         ) : null}
 
                         {item.value_type === ConfigValueType.secret && platformItem !== null ? (
-                          <div className="flex w-full flex-col items-start gap-2 lg:items-end">
+                          <div className="flex w-full flex-col items-start gap-2 @3xl:items-end">
                             {draft?.kind === 'set_secret' ? (
                               <div className="flex w-full flex-wrap items-center justify-end gap-2">
                                 <Input
@@ -796,8 +796,8 @@ export function SettingsAutoForm(props: SettingsAutoFormProps) {
           }
         }}
       >
-        <AlertDialog.Container>
-          <AlertDialog.Dialog className="sm:max-w-[420px]">
+        <AlertDialog.Container placement="center">
+          <AlertDialog.Dialog className="w-full max-w-[480px]">
             {clearSecretTarget !== null ? (
               <>
                 <AlertDialog.Header>

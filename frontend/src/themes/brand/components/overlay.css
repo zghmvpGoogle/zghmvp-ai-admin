@@ -1,4 +1,4 @@
-/* Overlays, Feedback & Menus - 收敛 HeroUI 默认 24px/32px 大圆角至 6px/8px 微圆角 */
+/* Overlays, Feedback & Menus - 收敛 HeroUI 默认 24px/32px 大圆角至 6px/8px 微圆角，并强制全站弹窗统一居中与限高 */
 
 .popover,
 .select__popover,
@@ -7,12 +7,64 @@
 .autocomplete__popover,
 .date-picker__popover,
 .date-range-picker__popover,
-.modal__dialog,
-.alert-dialog__dialog,
 .toast,
 .alert {
   border-radius: var(--radius);
   border: 1px solid var(--separator);
+}
+
+/* 全站弹窗（Modal / AlertDialog）统一水平垂直居中、限高 85dvh（上限 840px），头部与底部固定、正文内部滚动 */
+.modal__container,
+.alert-dialog__container {
+  @apply justify-center p-4 sm:w-full sm:p-6;
+}
+
+.modal__container--full {
+  @apply p-0 sm:p-0;
+}
+
+.modal__dialog,
+.alert-dialog__dialog {
+  @apply my-auto max-h-[min(85dvh,840px)] overflow-hidden;
+  border-radius: var(--radius);
+  border: 1px solid var(--separator);
+
+  &[data-placement='auto'] {
+    @apply my-auto;
+  }
+}
+
+.modal__icon,
+.alert-dialog__icon {
+  border-radius: var(--radius);
+}
+
+.modal__header,
+.modal__footer,
+.alert-dialog__header,
+.alert-dialog__footer {
+  @apply shrink-0;
+}
+
+.modal__body,
+.alert-dialog__body {
+  @apply min-h-0 flex-1 overflow-y-auto overscroll-contain;
+}
+
+.modal__body--scroll-outside {
+  @apply overflow-y-visible;
+}
+
+/* 重申 cover 与全屏弹窗修饰符，避免被基础限高或边框覆盖 */
+.modal__dialog--cover,
+.alert-dialog__dialog--cover {
+  @apply max-h-full;
+}
+
+.modal__dialog--full {
+  @apply max-h-full;
+  border-radius: 0;
+  border: none;
 }
 
 /* 日历面板收敛至 Ant Design 5 风格 6px 微圆角 */
@@ -21,24 +73,6 @@
 .calendar-year-picker__trigger,
 .calendar-year-picker__year-cell {
   border-radius: var(--field-radius);
-}
-
-/* 重申全屏弹窗无圆角无边框 */
-.modal__dialog--full {
-  border-radius: 0;
-  border: none;
-}
-
-.drawer__dialog {
-  &[data-placement='bottom'] {
-    border-start-start-radius: var(--radius);
-    border-start-end-radius: var(--radius);
-  }
-
-  &[data-placement='top'] {
-    border-end-start-radius: var(--radius);
-    border-end-end-radius: var(--radius);
-  }
 }
 
 .tooltip {

@@ -173,7 +173,7 @@ function parseServerSort(sort: string | null | undefined, columns: readonly ProT
 
 export function ProStatusDot({ tone, label }: { tone: ProStatusTone; label: ReactNode }) {
   return (
-    <span className="inline-flex items-center gap-2 text-xs text-foreground">
+    <span className="inline-flex items-center gap-2 text-xs whitespace-nowrap text-foreground">
       <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${STATUS_DOT_CLASSES[tone]}`} />
       <span>{label}</span>
     </span>
@@ -190,7 +190,7 @@ export function ProChip({
   className?: string
 }) {
   return (
-    <Chip color={tone} size="sm" variant="soft" className={`rounded-sm ${className}`.trim()}>
+    <Chip color={tone} size="sm" variant="soft" className={`shrink-0 rounded-sm whitespace-nowrap ${className}`.trim()}>
       <Chip.Label>{children}</Chip.Label>
     </Chip>
   )
@@ -389,7 +389,7 @@ export function ProTable<TRow extends RowData>({
       : [...baseSizeOptions]
 
   return (
-    <Card className="overflow-hidden rounded-lg border border-separator bg-surface p-0">
+    <Card className="min-w-0 overflow-hidden rounded-lg border border-separator bg-surface p-0">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-separator px-4 py-3">
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -505,7 +505,7 @@ export function ProTable<TRow extends RowData>({
           className="flex flex-wrap items-center justify-between gap-2 border-b border-accent-border bg-accent-soft px-4 py-2 text-xs text-accent-soft-foreground"
         >
           <span className="font-medium tabular-nums">已选择 {formatNumber(selectedIdsList.length)} 项</span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {batchActions?.(selectedIdsList, clearSelection)}
             <Button size="sm" variant="ghost" className="text-link" onPress={clearSelection}>
               取消选择
@@ -593,7 +593,7 @@ export function ProTable<TRow extends RowData>({
                             key={header.id}
                             role="columnheader"
                             aria-sort={ariaSort}
-                            className={`relative px-3 py-2 text-[13px] font-semibold text-foreground select-none ${spec?.headerClassName ?? ''}`.trim()}
+                            className={`relative px-3 py-2 text-[13px] font-semibold whitespace-nowrap text-foreground select-none ${spec?.headerClassName ?? ''}`.trim()}
                           >
                             <div className="flex items-center justify-between gap-1.5">
                               {spec?.sortable && onSortChange ? (
@@ -770,8 +770,8 @@ export function ProTable<TRow extends RowData>({
                 />
               </div>
 
-              <Pagination size="sm" className="w-auto">
-                <Pagination.Content>
+              <Pagination size="sm" className="w-auto max-w-full">
+                <Pagination.Content className="flex-wrap">
                   <Pagination.Item>
                     <Pagination.Previous
                       isDisabled={pagination.page <= 1}

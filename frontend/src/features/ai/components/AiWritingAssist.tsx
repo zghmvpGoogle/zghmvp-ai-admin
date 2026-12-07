@@ -154,7 +154,7 @@ export function AiWritingAssist({
         }}
       >
         <Modal.Container placement="center">
-          <Modal.Dialog data-testid="ai-writing-dialog" className="rounded-lg sm:max-w-[680px]">
+          <Modal.Dialog data-testid="ai-writing-dialog" className="w-full max-w-[760px] rounded-lg">
             <Modal.Header className="flex flex-row items-center gap-2 border-b border-separator pb-3">
               <span
                 aria-hidden="true"

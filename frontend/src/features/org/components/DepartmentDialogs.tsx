@@ -1,4 +1,4 @@
-import { Alert, Button, Drawer, Input, Modal } from '@heroui/react'
+import { Alert, Button, Input, Modal } from '@heroui/react'
 import { AlertTriangle, Building2, FolderSync, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
@@ -142,7 +142,7 @@ export function DepartmentFormDrawer({ target, onClose, onSuccess, onConflictRef
   })
 
   return (
-    <Drawer.Backdrop
+    <Modal.Backdrop
       isOpen={target !== null}
       onOpenChange={(open) => {
         if (!open && !isPending) {
@@ -150,17 +150,17 @@ export function DepartmentFormDrawer({ target, onClose, onSuccess, onConflictRef
         }
       }}
     >
-      <Drawer.Content placement="right" className="max-w-[460px]">
-        <Drawer.Dialog>
-          <Drawer.CloseTrigger />
-          <Drawer.Header>
-            <Drawer.Heading className="flex items-center gap-2 text-base font-semibold text-foreground">
-              <Building2 className="size-4 text-accent" aria-hidden="true" />
+      <Modal.Container placement="center">
+        <Modal.Dialog className="w-full max-w-[600px]">
+          <Modal.CloseTrigger />
+          <Modal.Header className="border-b border-separator pb-3">
+            <Modal.Heading className="flex items-center gap-2 text-base font-semibold text-foreground">
+              <Building2 className="size-4 shrink-0 text-accent" aria-hidden="true" />
               {target?.mode === 'create' ? '新增子部门' : '编辑部门'}
-            </Drawer.Heading>
-          </Drawer.Header>
+            </Modal.Heading>
+          </Modal.Header>
 
-          <Drawer.Body>
+          <Modal.Body className="py-3">
             <form id="department-form" onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
               {target ? (
                 <div className="rounded-md border border-separator bg-surface-secondary px-3 py-2 text-xs text-muted">
@@ -221,19 +221,19 @@ export function DepartmentFormDrawer({ target, onClose, onSuccess, onConflictRef
                 />
               </FormField>
             </form>
-          </Drawer.Body>
+          </Modal.Body>
 
-          <Drawer.Footer className="flex justify-end gap-2 border-t border-separator">
+          <Modal.Footer className="flex justify-end gap-2 border-t border-separator pt-3">
             <Button type="button" size="sm" variant="outline" isDisabled={isPending} onPress={onClose}>
               取消
             </Button>
             <Button type="submit" form="department-form" size="sm" variant="primary" isPending={isPending}>
               {target?.mode === 'create' ? '确认新增' : '保存修改'}
             </Button>
-          </Drawer.Footer>
-        </Drawer.Dialog>
-      </Drawer.Content>
-    </Drawer.Backdrop>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
   )
 }
 
@@ -304,7 +304,7 @@ export function MoveDepartmentModal({ root, target, onClose, onSuccess, onConfli
       }}
     >
       <Modal.Container placement="center">
-        <Modal.Dialog className="sm:max-w-[500px]">
+        <Modal.Dialog className="w-full max-w-[600px]">
           <Modal.CloseTrigger />
           <Modal.Header>
             <Modal.Icon className="bg-accent-soft text-accent-soft-foreground">
@@ -443,7 +443,7 @@ export function DeleteDepartmentDialog({ target, onClose, onDeleted, onConflictR
       }}
     >
       <Modal.Container placement="center">
-        <Modal.Dialog role="alertdialog" className="sm:max-w-[460px]">
+        <Modal.Dialog role="alertdialog" className="w-full max-w-[480px]">
           <Modal.CloseTrigger />
           <Modal.Header>
             <Modal.Icon className="bg-danger-soft text-danger-soft-foreground">

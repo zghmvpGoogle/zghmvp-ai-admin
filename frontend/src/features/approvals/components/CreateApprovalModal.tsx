@@ -175,7 +175,7 @@ export function CreateApprovalModal({ target, onClose, onCreated }: CreateApprov
       }}
     >
       <Modal.Container placement="center">
-        <Modal.Dialog className="sm:max-w-[480px]">
+        <Modal.Dialog className="w-full max-w-[480px]">
           <Modal.CloseTrigger />
           <Modal.Header>
             <Modal.Icon

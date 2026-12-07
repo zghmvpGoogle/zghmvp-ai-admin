@@ -252,7 +252,7 @@ export function ProfilePage({ sessionManager = defaultSessionManager }: ProfileP
       ) : (
         <>
           <Card data-testid="profile-account-card" className="rounded-lg border border-separator bg-surface p-0">
-            <Card.Header className="flex flex-row items-center justify-between border-b border-separator px-4 py-3">
+            <Card.Header className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-separator px-4 py-3">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="size-4 text-accent" aria-hidden="true" />
                 <Card.Title className="text-sm font-semibold text-foreground">账号信息</Card.Title>
@@ -270,7 +270,7 @@ export function ProfilePage({ sessionManager = defaultSessionManager }: ProfileP
               </Button>
             </Card.Header>
             <Card.Content className="p-4">
-              <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+              <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm @lg:grid-cols-2 @4xl:grid-cols-3">
                 <div className="flex flex-col gap-0.5">
                   <dt className="text-xs text-muted">登录账号</dt>
                   <dd className="font-mono font-medium text-foreground">{profile.account.username}</dd>
@@ -312,7 +312,7 @@ export function ProfilePage({ sessionManager = defaultSessionManager }: ProfileP
                 <span className="text-xs text-muted">由租户管理员维护，个人中心仅支持查阅</span>
               </Card.Header>
               <Card.Content className="p-4">
-                <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm @lg:grid-cols-2 @4xl:grid-cols-3">
                   <div className="flex flex-col gap-0.5">
                     <dt className="text-xs text-muted">工号</dt>
                     <dd className="font-mono font-medium text-foreground">{profile.employee.employee_no}</dd>
@@ -349,7 +349,7 @@ export function ProfilePage({ sessionManager = defaultSessionManager }: ProfileP
                       {profile.employee.phone ?? EMPTY_DISPLAY}
                     </dd>
                   </div>
-                  <div className="flex flex-col gap-1 sm:col-span-2 lg:col-span-3">
+                  <div className="flex flex-col gap-1 @lg:col-span-2 @4xl:col-span-3">
                     <dt className="text-xs text-muted">角色与生效部门域</dt>
                     <dd className="flex flex-wrap gap-1.5">
                       {profile.employee.role_assignments.length > 0 ? (
@@ -478,8 +478,8 @@ export function ProfilePage({ sessionManager = defaultSessionManager }: ProfileP
               }
             }}
           >
-            <AlertDialog.Container>
-              <AlertDialog.Dialog className="sm:max-w-[440px]">
+            <AlertDialog.Container placement="center">
+              <AlertDialog.Dialog className="w-full max-w-[480px]">
                 <AlertDialog.Header>
                   <AlertDialog.Icon status="warning" />
                   <AlertDialog.Heading>确认下线其他全部设备</AlertDialog.Heading>
