@@ -1641,12 +1641,14 @@ async def _run_step_create_database(
     tenant_id: UUID,
     tenant_code: str,
     database_name: str,
+    migration_database_url: str | URL | None = None,
 ) -> None:
     await create_tenant_database(
-        platform_engine.url,
+        migration_database_url,
         tenant_id=tenant_id,
         tenant_code=tenant_code,
         database_name=database_name,
+        platform_url=platform_engine.url,
     )
 
 
@@ -1656,10 +1658,12 @@ async def _run_step_migrate_database(
     tenant_id: UUID,
     alembic_config: Config | None,
     engine_pool: TenantEnginePool | None,
+    migration_database_url: str | URL | None = None,
 ) -> None:
     result = await migrate_tenant(
         tenant_id,
         platform_engine=platform_engine,
+        migration_database_url=migration_database_url,
         alembic_config=alembic_config,
         engine_pool=engine_pool,
         actor_type=AuditActorType.SYSTEM,
@@ -2323,6 +2327,7 @@ async def execute_tenant_provisioning(
     platform_session_factory: async_sessionmaker[AsyncSession],
     engine_pool: TenantEnginePool | None = None,
     alembic_config: Config | None = None,
+    migration_database_url: str | URL | None = None,
     clock: UtcClock = utc_now,
 ) -> bool:
     """执行 6 步可续跑租户开通编排：覆盖全生命周期异常与 CancelledError 收口，绝不使租户卡死在 provisioning。"""
@@ -2382,6 +2387,7 @@ async def execute_tenant_provisioning(
                             tenant_id=payload.tenant_id,
                             tenant_code=tenant_code,
                             database_name=database_name,
+                            migration_database_url=migration_database_url,
                         )
                         if not await _commit_step_succeeded(
                             platform_session_factory,
@@ -2396,6 +2402,7 @@ async def execute_tenant_provisioning(
                             tenant_id=payload.tenant_id,
                             alembic_config=alembic_config,
                             engine_pool=engine_pool,
+                            migration_database_url=migration_database_url,
                         )
                         if not await _commit_step_succeeded(
                             platform_session_factory,
@@ -2884,11 +2891,12 @@ async def abandon_tenant_provisioning(
                 fence_attempt_id=fence_attempt_id,
             )
             drop_result = await drop_tenant_database(
-                platform_url,
+                None,
                 tenant_id=tenant_id,
                 tenant_code=tenant_code,
                 database_name=database_name,
                 engine_pool=engine_pool,
+                platform_url=platform_url,
             )
             logger.info(
                 "放弃租户开通物理删库阶段完成",
@@ -3135,13 +3143,14 @@ async def delete_tenant_execute(
         sess.support_grant_id = None
     await platform_session.flush()
 
-    # 2. 复用 S2 库身份核对物理删库原语
+    # 2. 复用 S2 库身份核对物理删库原语（经迁移账号引擎执行）
     await drop_tenant_database(
-        platform_url,
+        None,
         tenant_id=tenant_id,
         tenant_code=tenant_code,
         database_name=database_name,
         engine_pool=engine_pool,
+        platform_url=platform_url,
     )
 
     # 3. 清理平台登记：成员关系、开通步骤、排障授权、任务派发登记、租户行（平台账号与审批历史保留）

@@ -304,12 +304,53 @@ async def bump_policy_version(
     return resolved_version
 
 
+async def read_policy_version(tenant_session: AsyncSession) -> int:
+    """只读读取租户库当前 policy_version 版本号（供单租户恢复步骤 4 捕获恢复前计数）。"""
+    version = (
+        await tenant_session.execute(select(PolicyVersion.version).where(PolicyVersion.id == 1))
+    ).scalar_one_or_none()
+    if version is None:
+        raise RuntimeError("租户库策略版本行缺失")
+    return int(version)
+
+
+async def advance_policy_version_at_least(
+    tenant_session: AsyncSession,
+    *,
+    platform_session: AsyncSession,
+    tenant_id: UUID,
+    min_previous_version: int,
+) -> int:
+    """将租户库 policy_version 单调前推为 max(当前值, min_previous_version) + 1，并在平台事务内广播 NOTIFY。"""
+    current = (
+        await tenant_session.execute(select(PolicyVersion.version).where(PolicyVersion.id == 1).with_for_update())
+    ).scalar_one_or_none()
+    if current is None:
+        raise RuntimeError("租户库策略版本行缺失")
+    next_version = max(int(current), int(min_previous_version)) + 1
+    await tenant_session.execute(
+        sa.update(PolicyVersion).where(PolicyVersion.id == 1).values(version=next_version, updated_at=sa.func.now())
+    )
+    await tenant_session.flush()
+    payload = json.dumps(
+        {"tenant_id": str(tenant_id), "policy_version": next_version},
+        separators=(",", ":"),
+    )
+    await platform_session.execute(
+        text("SELECT pg_notify(:channel, :payload)"),
+        {"channel": AUTH_POLICY_CHANNEL, "payload": payload},
+    )
+    return next_version
+
+
 __all__ = [
     "AUTH_POLICY_CHANNEL",
     "POLICY_VERSION_LOCKED_KEY",
     "PolicyChangePublisher",
+    "advance_policy_version_at_least",
     "bump_policy_version",
     "is_policy_version_locked",
     "lock_policy_version",
     "mark_policy_version_locked",
+    "read_policy_version",
 ]

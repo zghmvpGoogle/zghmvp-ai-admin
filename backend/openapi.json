@@ -10,7 +10,7 @@
         "tags": [
           "health"
         ],
-        "summary": "健康检查",
+        "summary": "存活检查",
         "operationId": "getHealth",
         "responses": {
           "200": {
@@ -32,6 +32,54 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "public"
+      }
+    },
+    "/api/v1/health/ready": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "就绪探针",
+        "operationId": "getHealthReady",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthRead"
+                },
+                "example": {
+                  "status": "ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "服务暂未就绪（不泄露内部细节）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthUnavailableRead"
+                },
+                "example": {
+                  "status": "unavailable"
                 }
               }
             }
@@ -28763,6 +28811,90 @@
         "x-route-category": "tenant",
         "x-permission": "ai:assistant:use"
       }
+    },
+    "/api/v1/platform/ops/health": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "查询平台运维健康状态与未恢复告警",
+        "operationId": "getPlatformOpsHealth",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformOpsHealthRead"
+                },
+                "example": {
+                  "checked_at": "2026-12-06T08:00:00Z",
+                  "overall": "ok",
+                  "components": [
+                    {
+                      "key": "platform_db",
+                      "label": "平台数据库",
+                      "status": "ok",
+                      "summary": "平台数据库连接正常，迁移版本与代码一致",
+                      "metrics": {
+                        "connected": true
+                      }
+                    }
+                  ],
+                  "open_alerts": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "platform",
+        "x-permission": "platform:ops:read"
+      }
     }
   },
   "components": {
@@ -32037,7 +32169,8 @@
           "times",
           "chars",
           "entries",
-          "mb"
+          "mb",
+          "percent"
         ],
         "title": "ConfigUnit",
         "description": "前端展示单位枚举。"
@@ -35379,6 +35512,7 @@
           "TENANT_SELECTION_REQUIRED",
           "TENANT_UNAVAILABLE",
           "TENANT_MAINTENANCE",
+          "SYSTEM_MAINTENANCE",
           "PERMISSION_DENIED",
           "GRANT_EXCEEDS_OPERATOR",
           "PLAN_LIMIT_EXCEEDED",
@@ -36341,7 +36475,7 @@
             "type": "string",
             "const": "ok",
             "title": "Status",
-            "description": "接口进程存活时为 ok"
+            "description": "接口进程存活或就绪时为 ok"
           }
         },
         "type": "object",
@@ -36349,6 +36483,29 @@
           "status"
         ],
         "title": "HealthRead"
+      },
+      "HealthStatusLiteral": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "warning",
+          "critical"
+        ]
+      },
+      "HealthUnavailableRead": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "unavailable",
+            "title": "Status",
+            "description": "服务暂未就绪（不泄露内部诊断细节）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "HealthUnavailableRead"
       },
       "InitialAdminInput": {
         "oneOf": [
@@ -37744,6 +37901,146 @@
         ],
         "title": "ObjectGrantGranteeType",
         "description": "被授权主体类型枚举。"
+      },
+      "OpsAlertSeverityLiteral": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "critical"
+        ]
+      },
+      "OpsHealthComponentRead": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "检查项稳定键"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "检查项中文名称"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HealthStatusLiteral",
+            "description": "检查级别：ok / warning / critical"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "description": "中文状态摘要（不含口令与敏感数据）"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/OpsMetricScalar"
+            },
+            "type": "object",
+            "title": "Metrics",
+            "description": "不含敏感值的结构化只读指标"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "status",
+          "summary"
+        ],
+        "title": "OpsHealthComponentRead",
+        "description": "单个运维健康检查组件状态。"
+      },
+      "OpsMetricScalar": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "OpsOpenAlertRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "告警记录编号"
+          },
+          "alert_key": {
+            "type": "string",
+            "title": "Alert Key",
+            "description": "告警去重键"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category",
+            "description": "告警分类"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/OpsAlertSeverityLiteral",
+            "description": "告警严重级别：warning / critical"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "告警中文标题"
+          },
+          "detail": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/OpsMetricScalar"
+            },
+            "type": "object",
+            "title": "Detail",
+            "description": "安全标量明细（仅含计数、比例或编号）"
+          },
+          "first_seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "First Seen At",
+            "description": "首次触发时间"
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Seen At",
+            "description": "最近巡检命中时间"
+          },
+          "last_notified_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Notified At",
+            "description": "最近一次通知发送时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "alert_key",
+          "category",
+          "severity",
+          "title",
+          "first_seen_at",
+          "last_seen_at"
+        ],
+        "title": "OpsOpenAlertRead",
+        "description": "当前未恢复的平台运维告警条目。"
       },
       "ParentRoleSummary": {
         "properties": {
@@ -39433,6 +39730,45 @@
         ],
         "title": "PlatformAuditLogListResponse",
         "description": "平台审计日志分页响应。"
+      },
+      "PlatformOpsHealthRead": {
+        "properties": {
+          "checked_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Checked At",
+            "description": "本次检查执行时间（UTC）"
+          },
+          "overall": {
+            "$ref": "#/components/schemas/HealthStatusLiteral",
+            "description": "整体健康级别：ok / warning / critical"
+          },
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/OpsHealthComponentRead"
+            },
+            "type": "array",
+            "title": "Components",
+            "description": "全部健康检查组件明细"
+          },
+          "open_alerts": {
+            "items": {
+              "$ref": "#/components/schemas/OpsOpenAlertRead"
+            },
+            "type": "array",
+            "title": "Open Alerts",
+            "description": "当前未恢复告警清单"
+          }
+        },
+        "type": "object",
+        "required": [
+          "checked_at",
+          "overall",
+          "components",
+          "open_alerts"
+        ],
+        "title": "PlatformOpsHealthRead",
+        "description": "平台运行状态汇总响应（GET /api/v1/platform/ops/health）。"
       },
       "PlatformSettingChangeInput": {
         "properties": {

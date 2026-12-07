@@ -3279,6 +3279,14 @@ export const responseExamples = {
       "status": "ok"
     }
   },
+  "getHealthReady": {
+    "200": {
+      "status": "ok"
+    },
+    "503": {
+      "status": "unavailable"
+    }
+  },
   "getMyAnnouncement": {
     "200": {
       "source": "tenant",
@@ -3792,6 +3800,34 @@ export const responseExamples = {
     "404": {
       "code": "NOT_FOUND",
       "message": "高危审批单不存在",
+      "detail": null
+    }
+  },
+  "getPlatformOpsHealth": {
+    "200": {
+      "checked_at": "2026-12-06T08:00:00Z",
+      "overall": "ok",
+      "components": [
+        {
+          "key": "platform_db",
+          "label": "平台数据库",
+          "status": "ok",
+          "summary": "平台数据库连接正常，迁移版本与代码一致",
+          "metrics": {
+            "connected": true
+          }
+        }
+      ],
+      "open_alerts": []
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
       "detail": null
     }
   },
@@ -10009,6 +10045,9 @@ export const errorHandlers = {
     "403": http.get("*/api/v1/tenant/users/exports/:export_id", () => HttpResponse.json(responseExamples["getEmployeeExport"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/tenant/users/exports/:export_id", () => HttpResponse.json(responseExamples["getEmployeeExport"]["404"], { status: 404 })),
   },
+  "getHealthReady": {
+    "503": http.get("*/api/v1/health/ready", () => HttpResponse.json(responseExamples["getHealthReady"]["503"], { status: 503 })),
+  },
   "getMyAnnouncement": {
     "401": http.get("*/api/v1/me/announcements/:source/:version_id", () => HttpResponse.json(responseExamples["getMyAnnouncement"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/me/announcements/:source/:version_id", () => HttpResponse.json(responseExamples["getMyAnnouncement"]["403"], { status: 403 })),
@@ -10060,6 +10099,10 @@ export const errorHandlers = {
   },
   "getPlatformApproval": {
     "404": http.get("*/api/v1/platform/approvals/:approval_id", () => HttpResponse.json(responseExamples["getPlatformApproval"]["404"], { status: 404 })),
+  },
+  "getPlatformOpsHealth": {
+    "401": http.get("*/api/v1/platform/ops/health", () => HttpResponse.json(responseExamples["getPlatformOpsHealth"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/platform/ops/health", () => HttpResponse.json(responseExamples["getPlatformOpsHealth"]["403"], { status: 403 })),
   },
   "getRole": {
     "401": http.get("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["getRole"]["401"], { status: 401 })),
@@ -10691,6 +10734,7 @@ export const handlers = [
   http.post("*/api/v1/platform/announcements/assets", () => HttpResponse.json(responseExamples["uploadPlatformAnnouncementAsset"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/announcements/target-options", () => HttpResponse.json(responseExamples["listPlatformAnnouncementTargetOptions"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/audit-logs/exports", () => new HttpResponse(Uint8Array.from(atob(responseExamples["exportPlatformAuditLogs"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),
+  http.get("*/api/v1/platform/ops/health", () => HttpResponse.json(responseExamples["getPlatformOpsHealth"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants/admin-candidates", () => HttpResponse.json(responseExamples["listTenantAdminCandidates"]["200"], { status: 200 })),
   http.post("*/api/v1/profile/sessions/revoke-others", () => HttpResponse.json(responseExamples["revokeMyOtherSessions"]["200"], { status: 200 })),
@@ -10803,6 +10847,7 @@ export const handlers = [
   http.get("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["getRole"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["updateRole"]["200"], { status: 200 })),
   http.get("*/api/v1/events/stream", () => new HttpResponse(responseExamples["openEventStream"]["200"], { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })),
+  http.get("*/api/v1/health/ready", () => HttpResponse.json(responseExamples["getHealthReady"]["200"], { status: 200 })),
   http.get("*/api/v1/me/announcements", () => HttpResponse.json(responseExamples["listMyAnnouncements"]["200"], { status: 200 })),
   http.get("*/api/v1/me/notification-preferences", () => HttpResponse.json(responseExamples["getMyNotificationPreferences"]["200"], { status: 200 })),
   http.put("*/api/v1/me/notification-preferences", () => HttpResponse.json(responseExamples["updateMyNotificationPreferences"]["200"], { status: 200 })),

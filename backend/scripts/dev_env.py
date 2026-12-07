@@ -41,11 +41,10 @@ from alembic import command
 from alembic.config import Config
 from psycopg import sql
 from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
-from sqlalchemy import Connection, create_engine, func, select, text
+from sqlalchemy import Connection, func, select, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.pool import NullPool
 
 from app.auth import PolicyChangePublisher
 from app.auth.catalog_sync import TENANT_ADMIN_ROLE_CODE
@@ -171,6 +170,7 @@ from app.tenancy import (
     tenant_identity_marker,
     validate_tenant_database_name,
 )
+from app.tenancy.migration_engine import create_migration_sync_engine
 from scripts._git_env import sanitized_git_env
 from scripts._pg_admin import (
     drop_database_force,
@@ -1660,7 +1660,7 @@ def migrate_platform_database(
 ) -> None:
     """在目标开发平台库的实际物理连接上复核库名与归属标记，确认一致后运行 platform 迁移树到 head。"""
     cfg = Config(str(ALEMBIC_INI), ini_section="platform")
-    engine = create_engine(platform_url, poolclass=NullPool)
+    engine = create_migration_sync_engine(platform_url)
     try:
         with engine.connect() as conn:
             _verify_sqlalchemy_target_connection_ownership(
@@ -1924,7 +1924,7 @@ async def seed_default_tenants(
 
         if pending_drain:
             # 在命令内启动真实 Procrastinate worker（wait=False）同步执行 6 步开通任务直至队列清空
-            await drain_queued_tasks_once(platform_db_url)
+            await drain_queued_tasks_once(platform_db_url, migration_database_url=platform_db_url)
 
             async with session_factory() as verify_session:
                 await _verify_async_target_connection_ownership(

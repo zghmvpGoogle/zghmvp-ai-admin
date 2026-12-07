@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="refresh" content="30" />
+    <title>系统维护中 - 数据分析后台</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f8fafc;
+        --surface: #ffffff;
+        --border: #e2e8f0;
+        --fg: #0f172a;
+        --muted: #64748b;
+        --accent: #2563eb;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0b1120;
+          --surface: #111827;
+          --border: #1e293b;
+          --fg: #f8fafc;
+          --muted: #94a3b8;
+          --accent: #3b82f6;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+        background: var(--bg);
+        color: var(--fg);
+      }
+      main {
+        width: 100%;
+        max-width: 420px;
+        padding: 28px 24px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        text-align: center;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 18px;
+        font-weight: 600;
+      }
+      p {
+        margin: 0 0 12px;
+        font-size: 14px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+      .hint {
+        font-size: 12px;
+        margin-bottom: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <main role="status" aria-live="polite">
+      <h1>系统维护中</h1>
+      <p>系统正在执行计划维护与版本升级，期间暂不提供服务，请稍后再试。</p>
+      <p class="hint">本页面将每 30 秒自动刷新，维护完成后自动恢复访问。</p>
+    </main>
+  </body>
+</html>

@@ -25,6 +25,9 @@ class TemplateCode(StrEnum):
     TASK_FAILED = "task.failed"
     APPROVAL_PENDING = "approval.pending"
     APPROVAL_DECIDED = "approval.decided"
+    OPS_ALERT_CRITICAL = "ops.alert_critical"
+    OPS_ALERT_WARNING = "ops.alert_warning"
+    OPS_ALERT_RESOLVED = "ops.alert_resolved"
 
 
 class TaskSucceededVariables(BaseModel):
@@ -62,6 +65,24 @@ class ApprovalDecidedVariables(BaseModel):
     action_label: str = Field(min_length=1, max_length=100)
     target_summary: str = Field(min_length=1, max_length=300)
     outcome_label: str = Field(min_length=1, max_length=100)
+
+
+class OpsAlertVariables(BaseModel):
+    """ops.alert_critical / ops.alert_warning 模板变量模型。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    alert_title: str = Field(min_length=1, max_length=150)
+    alert_summary: str = Field(min_length=1, max_length=1000)
+
+
+class OpsAlertResolvedVariables(BaseModel):
+    """ops.alert_resolved 模板变量模型。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    alert_title: str = Field(min_length=1, max_length=150)
+    alert_summary: str = Field(min_length=1, max_length=1000)
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +129,30 @@ _REGISTERED_TEMPLATES: Final[tuple[TemplateDeclaration, ...]] = (
         body="您发起的高危操作「{action_label}」（目标：{target_summary}）审批结果：{outcome_label}。",
         variables_model=ApprovalDecidedVariables,
         link_target=LinkTarget.APPROVALS_DETAIL,
+    ),
+    TemplateDeclaration(
+        code=TemplateCode.OPS_ALERT_CRITICAL,
+        level=NotificationLevel.IMPORTANT,
+        title="【严重告警】{alert_title}",
+        body="系统巡检检测到严重异常：{alert_summary}。请尽快通过运维接口或主机检查处理。",
+        variables_model=OpsAlertVariables,
+        link_target=None,
+    ),
+    TemplateDeclaration(
+        code=TemplateCode.OPS_ALERT_WARNING,
+        level=NotificationLevel.NORMAL,
+        title="【运维提醒】{alert_title}",
+        body="系统巡检检测到异常提醒：{alert_summary}。请及时关注并评估处置。",
+        variables_model=OpsAlertVariables,
+        link_target=None,
+    ),
+    TemplateDeclaration(
+        code=TemplateCode.OPS_ALERT_RESOLVED,
+        level=NotificationLevel.NORMAL,
+        title="【已恢复】{alert_title}",
+        body="运维告警已恢复正常：{alert_summary}。",
+        variables_model=OpsAlertResolvedVariables,
+        link_target=None,
     ),
 )
 
@@ -160,6 +205,8 @@ __all__ = [
     "TEMPLATE_REGISTRY",
     "ApprovalDecidedVariables",
     "ApprovalPendingVariables",
+    "OpsAlertResolvedVariables",
+    "OpsAlertVariables",
     "TaskFailedVariables",
     "TaskSucceededVariables",
     "TemplateCode",

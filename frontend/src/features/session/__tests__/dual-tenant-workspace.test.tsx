@@ -218,7 +218,9 @@ describe('S3A-M6 双租户工作区壳层、跨标签同步与迟到响应丢弃
       expect(tab1.router.state.location.pathname).toBe('/workspace')
     })
     expect(enteredTenantId).toBe(TENANT_ALPHA_ID)
-    expect(await screen.findByTestId('tenant-header-name')).toHaveTextContent('华东示范单位')
+    await waitFor(() => {
+      expect(screen.getByTestId('tenant-header-name')).toHaveTextContent('华东示范单位')
+    })
     unmount1()
     tab1.manager.dispose()
 

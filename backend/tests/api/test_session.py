@@ -1478,6 +1478,7 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
                     "platform:announcement:read",
                     "platform:announcement:revoke",
                     "platform:approval:read",
+                    "platform:ops:read",
                     "platform:tenant:delete",
                     PLATFORM_ADMIN_READ,
                     PLATFORM_ADMIN_RESET_PASSWORD,
@@ -2827,7 +2828,7 @@ def test_refresh_session_rotates_token_preserves_last_login_and_tracks_platform_
         assert me_platform.status_code == 200
         assert me_platform.json()["session_type"] == "platform"
         assert me_platform.json()["session_version"] == 3
-        assert len(me_platform.json()["permissions"]) == 33
+        assert len(me_platform.json()["permissions"]) == 34
 
         db_sess_2, db_acc_2 = _run_db(platform_db_url, _inspect_db)
         assert db_sess_2 is not None

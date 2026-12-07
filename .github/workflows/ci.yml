@@ -37,12 +37,19 @@ jobs:
       - run: pnpm build
       - name: 路由树与提交一致
         run: git diff --exit-code -- src/routeTree.gen.ts
+      - name: 上传前端隐藏源码映射产物（不进入生产 Nginx 镜像，保留 30 天）
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-sourcemaps
+          path: frontend/dist/assets/*.map
+          if-no-files-found: error
+          retention-days: 30
 
   backend:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18
+        image: postgres:18.6-bookworm@sha256:f1ea2a1a4fb7b68d4836be1fdcb8a6466a89b072158bf9d97663600538c294c5
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -55,6 +62,21 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 安装 PostgreSQL 18 客户端工具（供 B1–B4 备份/恢复真实演练）
+        run: |
+          sudo apt-get update
+          if apt-cache show postgresql-client-18 >/dev/null 2>&1 && apt-cache show postgresql-18 >/dev/null 2>&1; then
+            sudo apt-get install -y --no-install-recommends postgresql-client-18 postgresql-18
+          else
+            sudo apt-get install -y --no-install-recommends curl gnupg lsb-release
+            sudo install -d -m 0755 /usr/share/postgresql-common/pgdg
+            curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --batch --yes --dearmor -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
+            echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends postgresql-client-18 postgresql-18
+          fi
+          sudo systemctl stop postgresql || true
+          echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: '0.13.9'
@@ -98,12 +120,18 @@ jobs:
         run: |
           git diff --exit-code -- backend/openapi.json frontend/src/api/generated
           test -z "$(git status --porcelain -- backend/openapi.json frontend/src/api/generated)"
+      - name: 出网白名单同源漂移检查（ops render-egress --check）
+        run: ./deploy/scripts/render-egress.sh --check
+      - name: 运维脚本语法与 shellcheck 检查
+        run: |
+          bash -n deploy/scripts/upgrade.sh deploy/scripts/render-egress.sh deploy/scripts/ci-prepare-secrets.sh deploy/postgres/initdb/10-roles.sh
+          shellcheck deploy/scripts/upgrade.sh deploy/scripts/render-egress.sh deploy/scripts/ci-prepare-secrets.sh
 
   migrations:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18
+        image: postgres:18.6-bookworm@sha256:f1ea2a1a4fb7b68d4836be1fdcb8a6466a89b072158bf9d97663600538c294c5
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -126,7 +154,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18
+        image: postgres:18.6-bookworm@sha256:f1ea2a1a4fb7b68d4836be1fdcb8a6466a89b072158bf9d97663600538c294c5
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -154,7 +182,7 @@ jobs:
       - name: 安装 Playwright Chromium
         working-directory: frontend
         run: pnpm exec playwright install --with-deps chromium
-      - name: 复跑 S5A/S5B/S6 安全网（审计只追加、门禁全路由矩阵、权限矩阵与 AI 架构边界）
+      - name: 复跑 S1–S7A 安全网（跨租户全路由扫描、权限矩阵、路由白名单、公告门禁、审计只追加与架构守卫）
         working-directory: backend
         env:
           TEST_POSTGRES_ADMIN_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
@@ -163,8 +191,15 @@ jobs:
           CONFIG_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
         run: |
           mkdir -p /tmp/zghmvp-ci-e2e-storage
-          uv run pytest tests/db/test_s5a_migrations_and_audit_partitions.py tests/api/test_s5b_announcement_gate_api.py tests/architecture/test_routes.py tests/architecture/test_permission_matrix.py tests/architecture/test_s6_architecture.py
-      - name: 执行端到端验收测试（真实 uvicorn + Procrastinate worker + PostgreSQL 18）
+          uv run pytest \
+            tests/db/test_s5a_migrations_and_audit_partitions.py \
+            tests/api/test_s5b_announcement_gate_api.py \
+            tests/api/test_v1_cross_tenant_route_scanner.py \
+            tests/architecture/test_routes.py \
+            tests/architecture/test_permission_matrix.py \
+            tests/architecture/test_s6_architecture.py \
+            tests/architecture/test_s7a_ops_architecture.py
+      - name: 执行 S1–S6 全栈端到端验收测试（真实 uvicorn + Procrastinate worker + PostgreSQL 18 + 本地模拟 AI）
         working-directory: frontend
         env:
           E2E_RUN_ID: ci-${{ github.run_id }}-${{ github.run_attempt }}
@@ -202,3 +237,67 @@ jobs:
             frontend/test-results
           if-no-files-found: warn
           retention-days: 7
+
+  v1-prod-stack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.9'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: uv sync --locked
+        working-directory: backend
+      - run: pnpm install --frozen-lockfile
+        working-directory: frontend
+      - name: 安装 Playwright Chromium
+        working-directory: frontend
+        run: pnpm exec playwright install --with-deps chromium
+      - name: 生成一次性演练密钥与自签 TLS 证书（不入库）
+        run: ./deploy/scripts/ci-prepare-secrets.sh
+      - name: 构建生产形态镜像并预拉取基础服务镜像（compose.yaml + compose.ci.yaml 官方构建源）
+        run: |
+          docker compose --env-file deploy/.env.production -f deploy/compose.yaml -f deploy/compose.ci.yaml build
+          docker compose --env-file deploy/.env.production -f deploy/compose.yaml -f deploy/compose.ci.yaml pull postgres glitchtip-valkey glitchtip egress
+      - name: 执行 C1 生产形态全链路安全、维护升级与单租户恢复演练 E2E
+        working-directory: frontend
+        run: pnpm test:e2e:prod-stack
+      - name: 收集脱敏容器日志与诊断产物
+        if: always()
+        run: |
+          mkdir -p frontend/prod-stack-diagnostics
+          docker compose --env-file deploy/.env.production -f deploy/compose.yaml -f deploy/compose.ci.yaml ps > frontend/prod-stack-diagnostics/compose-ps.txt 2>&1 || true
+          docker compose --env-file deploy/.env.production -f deploy/compose.yaml -f deploy/compose.ci.yaml logs --no-color web > frontend/prod-stack-diagnostics/web.log 2>&1 || true
+          docker compose --env-file deploy/.env.production -f deploy/compose.yaml -f deploy/compose.ci.yaml logs --no-color worker > frontend/prod-stack-diagnostics/worker.log 2>&1 || true
+          docker compose --env-file deploy/.env.production -f deploy/compose.yaml -f deploy/compose.ci.yaml logs --no-color nginx > frontend/prod-stack-diagnostics/nginx.log 2>&1 || true
+      - name: 销毁演练容器卷并清理一次性密钥文件
+        if: always()
+        run: |
+          docker compose --env-file deploy/.env.production -f deploy/compose.yaml -f deploy/compose.ci.yaml down -v --remove-orphans || true
+          find deploy/secrets -mindepth 1 ! -name '.gitkeep' -delete || true
+          rm -f deploy/.env.production deploy/runtime/maintenance.on
+      - name: 上传生产形态 Playwright 报告与诊断日志
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prod-stack-e2e-artifacts
+          path: |
+            frontend/prod-stack-diagnostics
+            frontend/playwright-report-prod-stack
+            frontend/test-results
+          if-no-files-found: warn
+          retention-days: 7
+
+  v1-acceptance:
+    runs-on: ubuntu-latest
+    needs: [frontend, backend, contract, migrations, e2e, v1-prod-stack]
+    steps:
+      - name: 汇总确认 v1 核心交付全部门禁通过
+        run: echo "v1 全链路总验收通过：frontend + backend + contract + migrations + e2e(S1–S6) + v1-prod-stack(C1) 100% 绿灯。"

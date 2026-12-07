@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "description": "前后端统一脱敏测试向量（日志、后端 Sentry、AI 外发载荷、前端 Sentry 共用同一脱敏口径，零原文残留）",
+  "text_cases": [
+    {
+      "id": "phone_plain",
+      "input": "请联系员工 13812345678 核对考勤",
+      "expected": "请联系员工 [手机号] 核对考勤",
+      "forbidden": ["13812345678", "138****", "5678"]
+    },
+    {
+      "id": "phone_masked",
+      "input": "掩码手机号 138****5678 不得继续泄露",
+      "expected": "掩码手机号 [手机号] 不得继续泄露",
+      "forbidden": ["138****5678", "138", "5678"]
+    },
+    {
+      "id": "id_card_18",
+      "input": "身份证 11010519900307123X 已录入",
+      "expected": "身份证 [身份证号] 已录入",
+      "forbidden": ["11010519900307123X", "110105", "19900307"]
+    },
+    {
+      "id": "id_card_15",
+      "input": "旧版身份证 110105900307123 需脱敏",
+      "expected": "旧版身份证 [身份证号] 需脱敏",
+      "forbidden": ["110105900307123", "110105"]
+    },
+    {
+      "id": "bank_card_luhn",
+      "input": "工资卡 6222 0202 0001 2345 670 付款失败",
+      "expected": "工资卡 [银行卡号] 付款失败",
+      "forbidden": ["6222", "2345", "670"]
+    },
+    {
+      "id": "email_plain",
+      "input": "收件人 zhang.ming@corp.example.com 发送失败",
+      "expected": "收件人 [邮箱] 发送失败",
+      "forbidden": ["zhang.ming@corp.example.com", "zhang.ming", "corp.example.com"]
+    },
+    {
+      "id": "bearer_token",
+      "input": "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abcdef123456.sig789012345",
+      "expected": "Authorization: [凭据]",
+      "forbidden": ["eyJhbGciOiJIUzI1NiJ9", "abcdef123456", "sig789012345"]
+    },
+    {
+      "id": "prefixed_secret",
+      "input": "密钥 sk-live-secret9876543210 已失效",
+      "expected": "密钥 [凭据] 已失效",
+      "forbidden": ["sk-live-secret9876543210", "secret9876543210"]
+    },
+    {
+      "id": "kv_secret",
+      "input": "配置项 api_key=my_super_secret_token_9988 无效",
+      "expected": "配置项 [凭据] 无效",
+      "forbidden": ["my_super_secret_token_9988"]
+    },
+    {
+      "id": "cookie_header",
+      "input": "收到 Cookie: refresh_token=rt_canary_99887766",
+      "expected": "收到 [凭据]",
+      "forbidden": ["rt_canary_99887766"]
+    },
+    {
+      "id": "dsn_userinfo",
+      "input": "连接失败 postgresql+psycopg://zghmvp_app:Sup3rSecretPw!@postgres:5432/zghmvp",
+      "expected": "连接失败 postgresql+psycopg://[凭据]@postgres:5432/zghmvp",
+      "forbidden": ["Sup3rSecretPw!", "zghmvp_app:"]
+    },
+    {
+      "id": "benign_uuid_and_timestamp",
+      "input": "任务 550e8400-e29b-41d4-a716-446655440000 于 2026-12-06 14:30:00 完成，共导出 300 条记录",
+      "expected": "任务 550e8400-e29b-41d4-a716-446655440000 于 2026-12-06 14:30:00 完成，共导出 300 条记录",
+      "forbidden": []
+    }
+  ],
+  "url_cases": [
+    {
+      "id": "strip_query_and_fragment",
+      "input": "https://admin.example.com/api/v1/users?token=secret123&phone=13812345678#section-1",
+      "expected": "https://admin.example.com/api/v1/users",
+      "forbidden": ["secret123", "13812345678", "section-1"]
+    },
+    {
+      "id": "strip_userinfo_and_query",
+      "input": "https://key123:pass456@glitchtip.internal:8000/1?sentry_key=abc",
+      "expected": "https://glitchtip.internal:8000/1",
+      "forbidden": ["key123", "pass456", "abc"]
+    },
+    {
+      "id": "relative_path_query",
+      "input": "/api/v1/exports/download?access_token=tok_999#hash",
+      "expected": "/api/v1/exports/download",
+      "forbidden": ["tok_999", "hash"]
+    }
+  ],
+  "mapping_cases": [
+    {
+      "id": "headers_and_nested_secrets",
+      "input": {
+        "Authorization": "Bearer jwt_secret_token_123456",
+        "Cookie": "refresh_token=cookie_secret_999",
+        "Set-Cookie": "refresh_token=cookie_secret_888; HttpOnly",
+        "password": "MyPassword#2026",
+        "api_key": "sk-proj-secret1234567890",
+        "dsn": "http://key123@glitchtip:8000/1",
+        "request_id": "req-abc-123",
+        "nested": {
+          "secret": "inner_secret_val",
+          "note": "员工 13900139000 邮箱 alice@example.com"
+        }
+      },
+      "expected_redacted_keys": ["Authorization", "Cookie", "Set-Cookie", "password", "api_key", "dsn"],
+      "forbidden": [
+        "jwt_secret_token_123456",
+        "cookie_secret_999",
+        "cookie_secret_888",
+        "MyPassword#2026",
+        "sk-proj-secret1234567890",
+        "key123@glitchtip",
+        "inner_secret_val",
+        "13900139000",
+        "alice@example.com"
+      ]
+    }
+  ]
+}

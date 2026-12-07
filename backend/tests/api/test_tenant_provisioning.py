@@ -103,6 +103,7 @@ def _run_db[T](db_url: str, fn: Callable[[AsyncSession], Awaitable[T]]) -> T:
 def _make_settings(platform_db_url: str) -> Settings:
     return Settings(
         platform_database_url=SecretStr(platform_db_url),
+        migration_database_url=SecretStr(platform_db_url),
         token_signing_key=SecretStr(secrets.token_hex(32)),
         config_encryption_key=SecretStr(generate_encryption_key()),
         app_env=AppEnv.TEST,
@@ -1966,6 +1967,7 @@ def test_b2_worker_cancellation_releases_lock_lands_failed_and_never_clobbers_ne
                     platform_session_factory: async_sessionmaker[AsyncSession],
                     engine_pool: TenantEnginePool | None = None,
                     alembic_config: Config | None = None,
+                    migration_database_url: str | None = None,
                     clock: UtcClock = tenants_service.utc_now,
                 ) -> bool:
                     try:
@@ -1974,6 +1976,7 @@ def test_b2_worker_cancellation_releases_lock_lands_failed_and_never_clobbers_ne
                             platform_session_factory=platform_session_factory,
                             engine_pool=engine_pool,
                             alembic_config=alembic_config,
+                            migration_database_url=migration_database_url,
                             clock=clock,
                         )
                     except asyncio.CancelledError:
@@ -2901,6 +2904,7 @@ def test_r2_b2a_step_boundary_unlock_cancel_marks_next_step_failed_and_resumes(
                     platform_session_factory: async_sessionmaker[AsyncSession],
                     engine_pool: TenantEnginePool | None = None,
                     alembic_config: Config | None = None,
+                    migration_database_url: str | None = None,
                     clock: UtcClock = tenants_service.utc_now,
                 ) -> bool:
                     try:
@@ -2909,6 +2913,7 @@ def test_r2_b2a_step_boundary_unlock_cancel_marks_next_step_failed_and_resumes(
                             platform_session_factory=platform_session_factory,
                             engine_pool=engine_pool,
                             alembic_config=alembic_config,
+                            migration_database_url=migration_database_url,
                             clock=clock,
                         )
                     except asyncio.CancelledError:
@@ -3311,6 +3316,7 @@ def test_r2_b2b_transient_failure_persist_exhaustion_controlled_recovery_and_can
                     platform_session_factory: async_sessionmaker[AsyncSession],
                     engine_pool: TenantEnginePool | None = None,
                     alembic_config: Config | None = None,
+                    migration_database_url: str | None = None,
                     clock: UtcClock = tenants_service.utc_now,
                 ) -> bool:
                     try:
@@ -3319,6 +3325,7 @@ def test_r2_b2b_transient_failure_persist_exhaustion_controlled_recovery_and_can
                             platform_session_factory=platform_session_factory,
                             engine_pool=engine_pool,
                             alembic_config=alembic_config,
+                            migration_database_url=migration_database_url,
                             clock=clock,
                         )
                     except asyncio.CancelledError:

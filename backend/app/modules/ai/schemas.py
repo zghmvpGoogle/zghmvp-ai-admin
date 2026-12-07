@@ -38,9 +38,11 @@ AI_RELEASE_STALE_RESERVATIONS_TASK_NAME: Final[str] = "ai.release_stale_reservat
 
 
 class AiReleaseStaleReservationsPayload(TaskPayload):
-    """平台周期任务 ai.release_stale_reservations v1 载荷。"""
+    """平台周期任务 ai.release_stale_reservations v1 载荷（兼容 Procrastinate 周期 timestamp）。"""
 
     model_config = ConfigDict(extra="forbid")
+    payload_version: int = 1
+    timestamp: int | None = None
 
 
 # ---------------------------------------------------------------------------

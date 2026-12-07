@@ -57,6 +57,7 @@ def _auth(token: str) -> dict[str, str]:
 def _make_settings(p_url: str, signing_key: str, enc_key: str, storage_root: Path | None = None) -> Settings:
     return Settings(
         platform_database_url=SecretStr(p_url),
+        migration_database_url=SecretStr(p_url),
         token_signing_key=SecretStr(signing_key),
         config_encryption_key=SecretStr(enc_key),
         app_env=AppEnv.TEST,
@@ -125,6 +126,7 @@ def _run_cli(
     env = {
         **os.environ,
         "PLATFORM_DATABASE_URL": p_url,
+        "MIGRATION_DATABASE_URL": p_url,
         "TOKEN_SIGNING_KEY": signing_key,
         "CONFIG_ENCRYPTION_KEY": enc_key,
         "APP_ENV": "test",

@@ -39,6 +39,7 @@ from app.modules.grants.router import router as grants_router
 from app.modules.groups.router import router as groups_router
 from app.modules.health.router import router as health_router
 from app.modules.notifications.router import router as notifications_router
+from app.modules.ops.router import router as ops_router
 from app.modules.org.router import router as org_router
 from app.modules.plans.router import router as plans_router
 from app.modules.platform.router import router as platform_router
@@ -51,7 +52,12 @@ from app.modules.tasks.router import router as tasks_router
 from app.modules.tenants.router import router as tenants_router
 from app.modules.users.router import router as users_router
 from app.notifications.sse import SseHub, merge_sse_event_into_openapi
-from app.tenancy import dispose_all_tenant_engines, open_tenant_session, verify_platform_schema_head
+from app.tenancy import (
+    bind_migration_database_url,
+    dispose_all_tenant_engines,
+    open_tenant_session,
+    verify_platform_schema_head,
+)
 
 api_router = APIRouter(prefix="/api/v1", dependencies=[Depends(enforce_route_policy)])
 api_router.include_router(health_router)
@@ -75,6 +81,7 @@ api_router.include_router(notifications_router)
 api_router.include_router(announcements_router)
 api_router.include_router(audit_router)
 api_router.include_router(ai_router)
+api_router.include_router(ops_router)
 
 
 class _TenantProxyAuditMiddleware:
@@ -186,7 +193,12 @@ class _ConfigStoreContextMiddleware:
         if not isinstance(store, ConfigStore):
             await self._app(scope, receive, send)
             return
-        with bind_config_store(store):
+        mig_url: object = getattr(self._application.state, "migration_database_url", None)
+        resolved_mig_url = mig_url if isinstance(mig_url, str) and mig_url else None
+        with (
+            bind_migration_database_url(resolved_mig_url),
+            bind_config_store(store),
+        ):
             if not store.is_connected:
                 await store.sync_platform_if_stale()
             await self._app(scope, receive, send)
@@ -219,6 +231,7 @@ def create_app(
         unsubscribe_monitoring = bind_error_monitoring_to_config_store(
             config_store,
             environment=resolved.app_env.value,
+            release=resolved.app_release,
         )
         with bind_config_store(config_store):
             policy_runtime = PolicyRuntime(platform_engine=engine, engine_pool=None)
@@ -233,6 +246,9 @@ def create_app(
             await sse_hub.start()
 
         application.state.settings = resolved
+        application.state.migration_database_url = (
+            resolved.migration_database_url.get_secret_value() if resolved.migration_database_url is not None else None
+        )
         application.state.secret_box = secret_box
         application.state.platform_engine = engine
         application.state.platform_session_factory = platform_session_factory

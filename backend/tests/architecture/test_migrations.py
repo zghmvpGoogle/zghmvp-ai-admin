@@ -140,7 +140,7 @@ def test_check_section_aborts_when_current_database_mismatches(monkeypatch: pyte
         alembic_calls.append("check")
 
     monkeypatch.setattr(check_migrations.psycopg, "connect", _fake_psycopg_connect)
-    monkeypatch.setattr(check_migrations, "create_engine", _fake_create_engine)
+    monkeypatch.setattr(check_migrations, "create_migration_sync_engine", _fake_create_engine)
     monkeypatch.setattr(check_migrations.command, "upgrade", _fail_upgrade)
     monkeypatch.setattr(check_migrations.command, "check", _fail_check)
 

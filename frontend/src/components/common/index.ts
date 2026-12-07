@@ -43,3 +43,9 @@ export {
   type TiptapDocJSON,
 } from '@/components/common/rich-text'
 export { SessionNotificationHost, type SessionNotificationHostProps } from '@/components/common/SessionNotificationHost'
+export {
+  HEALTH_READY_ENDPOINT,
+  SYSTEM_MAINTENANCE_POLL_INTERVAL_MS,
+  SystemMaintenanceOverlay,
+  type SystemMaintenanceOverlayProps,
+} from '@/components/common/SystemMaintenanceOverlay'

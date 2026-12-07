@@ -4,6 +4,7 @@ import { RefreshCw, ShieldAlert } from 'lucide-react'
 import { useState } from 'react'
 
 import { ErrorCode } from '@/api/generated/model'
+import { SystemMaintenanceOverlay } from '@/components/common/SystemMaintenanceOverlay'
 import { AuthPageShell } from '@/features/session/components/AuthPageShell'
 import { formatRateLimitedMessage } from '@/features/session/validation'
 import { ApiError, ContractError } from '@/lib/api-client'
@@ -26,6 +27,10 @@ function getInitErrorMessage(error: unknown): string {
 export function RootErrorFallback({ error }: ErrorComponentProps) {
   const router = useRouter()
   const [isRetrying, setIsRetrying] = useState(false)
+
+  if (error instanceof ApiError && error.code === ErrorCode.SYSTEM_MAINTENANCE) {
+    return <SystemMaintenanceOverlay />
+  }
 
   if (error instanceof BrowserCapabilityError) {
     return (

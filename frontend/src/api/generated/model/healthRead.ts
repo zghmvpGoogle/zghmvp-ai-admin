@@ -6,7 +6,7 @@
  */
 
 export const HealthReadValue = {
-  /** 接口进程存活时为 ok */
+  /** 接口进程存活或就绪时为 ok */
   status: 'ok',
 } as const;
 export type HealthRead = typeof HealthReadValue;

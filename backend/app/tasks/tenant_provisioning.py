@@ -22,6 +22,7 @@ async def tenant_provision_task(payload: TenantProvisionPayload) -> None:
         payload=payload,
         platform_session_factory=runtime.platform_session_factory,
         engine_pool=runtime.engine_pool,
+        migration_database_url=runtime.migration_database_url,
     )
 
 

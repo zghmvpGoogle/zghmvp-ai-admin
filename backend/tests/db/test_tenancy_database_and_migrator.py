@@ -99,6 +99,7 @@ def _random_code(prefix: str) -> str:
 def _make_settings(platform_db_url: str) -> Settings:
     return Settings(
         platform_database_url=SecretStr(platform_db_url),
+        migration_database_url=SecretStr(platform_db_url),
         token_signing_key=SecretStr(secrets.token_hex(32)),
         config_encryption_key=SecretStr(generate_encryption_key()),
         app_env=AppEnv.TEST,
@@ -1158,6 +1159,7 @@ def test_tenants_migrate_cli_errors_redaction_and_real_subprocess(
             env = {
                 **os.environ,
                 "PLATFORM_DATABASE_URL": platform_db_url,
+                "MIGRATION_DATABASE_URL": platform_db_url,
                 "TOKEN_SIGNING_KEY": secrets.token_hex(32),
                 "CONFIG_ENCRYPTION_KEY": generate_encryption_key(),
                 "APP_ENV": "test",

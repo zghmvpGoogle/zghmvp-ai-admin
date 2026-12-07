@@ -141,6 +141,8 @@ def test_cli_subcommand_allowlist() -> None:
         "tenants",
         "retention",
         "platform",
+        "ops",
+        "maintenance",
     }
 
     platform_parser = top_subparsers.choices["platform"]
@@ -149,8 +151,20 @@ def test_cli_subcommand_allowlist() -> None:
 
     tenants_parser = top_subparsers.choices["tenants"]
     tenants_subparsers = next(a for a in tenants_parser._actions if isinstance(a, argparse._SubParsersAction))
-    assert set(tenants_subparsers.choices.keys()) == {"migrate"}
+    assert set(tenants_subparsers.choices.keys()) == {"migrate", "restore", "restore-cleanup"}
 
     retention_parser = top_subparsers.choices["retention"]
     retention_subparsers = next(a for a in retention_parser._actions if isinstance(a, argparse._SubParsersAction))
     assert set(retention_subparsers.choices.keys()) == {"run"}
+
+    ops_parser = top_subparsers.choices["ops"]
+    ops_subparsers = next(a for a in ops_parser._actions if isinstance(a, argparse._SubParsersAction))
+    assert set(ops_subparsers.choices.keys()) == {"render-egress", "worker-health", "health-sweep", "backup"}
+
+    backup_parser = ops_subparsers.choices["backup"]
+    backup_subparsers = next(a for a in backup_parser._actions if isinstance(a, argparse._SubParsersAction))
+    assert set(backup_subparsers.choices.keys()) == {"run"}
+
+    maint_parser = top_subparsers.choices["maintenance"]
+    maint_subparsers = next(a for a in maint_parser._actions if isinstance(a, argparse._SubParsersAction))
+    assert set(maint_subparsers.choices.keys()) == {"preflight", "upgrade", "rollback-platform"}

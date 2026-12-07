@@ -14,6 +14,7 @@ export * from './grants/grants';
 export * from './groups/groups';
 export * from './health/health';
 export * from './notifications/notifications';
+export * from './ops/ops';
 export * from './org/org';
 export * from './plans/plans';
 export * from './platform/platform';

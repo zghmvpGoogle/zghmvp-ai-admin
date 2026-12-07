@@ -5,12 +5,14 @@ from typing import Final, TextIO
 
 from alembic.config import Config
 from sqlalchemy import select
+from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.db.platform.audit import AuditActorType
 from app.db.platform.session import create_platform_session_factory
 from app.db.platform.tenants import Tenant, TenantLifecycleStatus
 from app.tenancy.database import format_safe_database_error
+from app.tenancy.migration_engine import resolve_migration_database_url
 from app.tenancy.migrator import (
     MigrateAllTenantsResult,
     TenantMigrationOutcome,
@@ -100,10 +102,29 @@ def register_tenants_subcommands[P: argparse.ArgumentParser](
         help="仅迁移指定租户编码（单租户续跑）",
     )
 
+    restore_parser = tenants_subparsers.add_parser(
+        "restore",
+        help="执行或续跑单租户 11 步灾备恢复与三方对账",
+        description="按清单校验转储文件，新库恢复、改名交换并完成成员/队列/文件三方对账与单调计数前推。",
+    )
+    restore_parser.add_argument("--tenant", required=False, default=None, help="目标租户编码")
+    restore_parser.add_argument(
+        "--dump", required=False, default=None, help="带 .manifest.json 清单的 .dump 转储文件路径"
+    )
+    restore_parser.add_argument("--resume", required=False, default=None, help="从指定恢复运行编号（UUID）断点续跑")
+
+    cleanup_parser = tenants_subparsers.add_parser(
+        "restore-cleanup",
+        help="核对库身份标记后删除单租户恢复保留的旧库",
+        description="仅对已完成的恢复运行核对保留旧库身份标记一致后删除。",
+    )
+    cleanup_parser.add_argument("--run", required=True, help="已完成恢复运行编号（UUID）")
+
 
 async def run_tenants_migrate_cli(
     platform_engine: AsyncEngine,
     *,
+    migration_database_url: str | URL | None = None,
     tenant_code: str | None,
     alembic_config: Config | None,
     os_user: str,
@@ -112,6 +133,10 @@ async def run_tenants_migrate_cli(
     stderr: TextIO,
 ) -> int:
     """执行 tenants migrate 服务器命令并返回标准退出码（全部成功返回 0，否则返回 1）。"""
+    resolved_migration_url = resolve_migration_database_url(
+        migration_database_url,
+        platform_url=platform_engine.url,
+    )
     if tenant_code is not None:
         clean_code = tenant_code.strip()
         if not clean_code:
@@ -134,6 +159,7 @@ async def run_tenants_migrate_cli(
             result = await migrate_tenant(
                 tenant.id,
                 platform_engine=platform_engine,
+                migration_database_url=resolved_migration_url,
                 alembic_config=alembic_config,
                 actor_type=AuditActorType.CLI,
                 os_user=os_user,
@@ -148,6 +174,7 @@ async def run_tenants_migrate_cli(
     try:
         summary = await migrate_all_tenants(
             platform_engine=platform_engine,
+            migration_database_url=resolved_migration_url,
             alembic_config=alembic_config,
             actor_type=AuditActorType.CLI,
             os_user=os_user,

@@ -36,7 +36,13 @@ from app.tasks.outbox_relay import (
 )
 from app.tasks.registry import DEFAULT_QUEUE, DEFAULT_TASK_REGISTRY, TaskRegistry
 from app.tasks.tenant_context import TaskRuntimeContext, bind_task_runtime
-from app.tenancy import PlatformSchemaVersionError, TenantEnginePool, verify_platform_schema_head
+from app.tenancy import (
+    PlatformSchemaVersionError,
+    TenantEnginePool,
+    bind_migration_database_url,
+    get_bound_migration_database_url,
+    verify_platform_schema_head,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -266,6 +272,7 @@ async def run_worker_async(
         unsubscribe_monitoring = bind_error_monitoring_to_config_store(
             config_store,
             environment=settings.app_env.value,
+            release=settings.app_release,
         )
 
         with bind_config_store(config_store):
@@ -327,13 +334,23 @@ async def run_worker_async(
                 platform_session_factory=platform_session_factory,
                 engine_pool=engine_pool,
                 file_storage_root=settings.file_storage_root,
+                platform_database_url=settings.platform_database_url.get_secret_value(),
+                migration_database_url=(
+                    settings.migration_database_url.get_secret_value()
+                    if settings.migration_database_url is not None
+                    else None
+                ),
+                backup_root=settings.backup_root,
             )
             policy_runtime = PolicyRuntime(
                 platform_engine=platform_engine,
                 engine_pool=engine_pool,
             )
             config_store.register_on_listener(policy_runtime.listener)
-            with bind_task_runtime(runtime_ctx):
+            with (
+                bind_migration_database_url(runtime_ctx.migration_database_url),
+                bind_task_runtime(runtime_ctx),
+            ):
                 async with (
                     policy_runtime.running(),
                     proc_app.open_async(),
@@ -424,6 +441,8 @@ async def drain_queued_tasks_once(
     registry: TaskRegistry = DEFAULT_TASK_REGISTRY,
     concurrency: int | None = None,
     file_storage_root: Path | None = None,
+    migration_database_url: str | None = None,
+    backup_root: Path | None = None,
 ) -> None:
     """校验平台库版本后，通过 Procrastinate 官方 run_worker_async(wait=False) 同步消费当前队列中的全部任务。"""
     platform_engine = create_platform_engine(database_url)
@@ -448,12 +467,24 @@ async def drain_queued_tasks_once(
             import_task_modules()
             proc_app = create_procrastinate_app(database_url, registry=registry)
 
+            bound_mig = get_bound_migration_database_url()
+            effective_mig_url = (
+                migration_database_url
+                if migration_database_url is not None
+                else (bound_mig.render_as_string(hide_password=False) if bound_mig is not None else None)
+            )
             runtime_ctx = TaskRuntimeContext(
                 platform_session_factory=platform_session_factory,
                 engine_pool=engine_pool,
                 file_storage_root=file_storage_root,
+                platform_database_url=database_url,
+                migration_database_url=effective_mig_url,
+                backup_root=backup_root,
             )
-            with bind_task_runtime(runtime_ctx):
+            with (
+                bind_migration_database_url(effective_mig_url),
+                bind_task_runtime(runtime_ctx),
+            ):
                 async with proc_app.open_async():
                     await proc_app.run_worker_async(
                         queues=[DEFAULT_QUEUE],

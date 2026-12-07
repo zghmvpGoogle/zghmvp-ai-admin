@@ -6,6 +6,12 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+!deploy/.env.production.example
+deploy/.env.production
+deploy/secrets/*
+!deploy/secrets/.gitkeep
+deploy/runtime/*
+!deploy/runtime/.gitkeep
 
 # Python
 __pycache__/

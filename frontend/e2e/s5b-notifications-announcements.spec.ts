@@ -141,8 +141,9 @@ async function enterTenantByCode(page: Page, tenantCode: string): Promise<void> 
 }
 
 async function waitForSseStreamReady(page: Page): Promise<void> {
+  // 从实例首次访问包含冷 Vite 编译 + 登录跳转 + SSE 建连，2-vCPU CI 需 45s 预算
   await page.waitForResponse((res) => res.url().includes('/api/v1/events/stream') && res.status() === 200, {
-    timeout: 15_000,
+    timeout: 45_000,
   })
 }
 
@@ -301,14 +302,20 @@ test.describe
       })
       expect(enterTenantResp.status()).toBe(200)
       const tenantSession = (await enterTenantResp.json()) as { access_token: string }
-      const empOptsResp = await page.request.get(
-        `${fullstack.backendURL}/api/v1/tenant/announcements/target-options?type=employee&limit=100`,
+      const wfOptsResp = await page.request.get(
+        `${fullstack.backendURL}/api/v1/tenant/announcements/target-options?type=employee&keyword=${encodeURIComponent('王芳')}&limit=20`,
         { headers: { Authorization: `Bearer ${tenantSession.access_token}` } },
       )
-      expect(empOptsResp.status()).toBe(200)
-      const empOpts = (await empOptsResp.json()) as { items: Array<{ id: string; name: string }> }
-      wangFangEmpId = empOpts.items.find((item) => item.name === '王芳')?.id ?? ''
-      zhaoLeiEmpId = empOpts.items.find((item) => item.name === '赵磊')?.id ?? ''
+      expect(wfOptsResp.status()).toBe(200)
+      const wfOpts = (await wfOptsResp.json()) as { items: Array<{ id: string; name: string }> }
+      const zlOptsResp = await page.request.get(
+        `${fullstack.backendURL}/api/v1/tenant/announcements/target-options?type=employee&keyword=${encodeURIComponent('赵磊')}&limit=20`,
+        { headers: { Authorization: `Bearer ${tenantSession.access_token}` } },
+      )
+      expect(zlOptsResp.status()).toBe(200)
+      const zlOpts = (await zlOptsResp.json()) as { items: Array<{ id: string; name: string }> }
+      wangFangEmpId = wfOpts.items.find((item) => item.name === '王芳')?.id ?? ''
+      zhaoLeiEmpId = zlOpts.items.find((item) => item.name === '赵磊')?.id ?? ''
       expect(wangFangEmpId).not.toBe('')
       expect(zhaoLeiEmpId).not.toBe('')
     } finally {

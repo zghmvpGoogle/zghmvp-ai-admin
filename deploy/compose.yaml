@@ -1,0 +1,398 @@
+# 数据分析后台 v1 生产容器编排（S7A-P1 / #129 / #130）
+#
+# 安全边界：
+# - 仅 nginx 接入 edge 网络并暴露 80/443；其余全部服务位于 backend（internal: true，不可直接出网）；
+# - web 严禁注入 MIGRATION_DATABASE_URL 且不挂载 BACKUP_ROOT；
+# - 全部密钥经 Docker secrets（/run/secrets/*）与 *_FILE 变量注入，绝不写入明文密钥；
+# - 业务容器出网仅经固定 IP 172.30.0.10 的 egress SNI 白名单代理转发。
+
+x-egress-extra-hosts: &egress-extra-hosts
+  # BEGIN GENERATED EGRESS EXTRA_HOSTS (ops render-egress)
+  - "api.deepseek.com:172.30.0.10"
+  - "dashscope.aliyuncs.com:172.30.0.10"
+  # END GENERATED EGRESS EXTRA_HOSTS
+
+x-backend-common-env: &backend-common-env
+  APP_ENV: production
+  APP_RELEASE: ${APP_RELEASE:-v1.0.0}
+  PLATFORM_DATABASE_URL_FILE: /run/secrets/platform_database_url
+  TOKEN_SIGNING_KEY_FILE: /run/secrets/token_signing_key
+  CONFIG_ENCRYPTION_KEY_FILE: /run/secrets/config_encryption_key
+  FILE_STORAGE_ROOT: /var/lib/zghmvp/files
+  FILE_DELIVERY_MODE: x_accel
+  TRUSTED_PROXY_IPS: 172.30.0.0/24
+
+services:
+  nginx:
+    image: ${NGINX_IMAGE:-zghmvp-nginx}:${APP_RELEASE:-v1.0.0}
+    build:
+      context: ..
+      dockerfile: deploy/nginx/Dockerfile
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
+        VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
+        VITE_APP_RELEASE: ${APP_RELEASE:-v1.0.0}
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - CHOWN
+      - SETGID
+      - SETUID
+    mem_limit: ${NGINX_MEM_LIMIT:-256m}
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    environment:
+      PUBLIC_HOSTNAME: ${PUBLIC_HOSTNAME:-localhost}
+      GLITCHTIP_FRONTEND_PROJECT_ID: ${GLITCHTIP_FRONTEND_PROJECT_ID:-1}
+      NGINX_ENVSUBST_OUTPUT_DIR: /tmp/nginx/conf.d
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ${TLS_CERT_FILE:-./secrets/tls.crt}:/etc/nginx/certs/tls.crt:ro
+      - ${TLS_KEY_FILE:-./secrets/tls.key}:/etc/nginx/certs/tls.key:ro
+      - files_data:/var/lib/zghmvp/files:ro
+      - ./runtime:/etc/nginx/runtime:ro
+    networks:
+      - edge
+      - backend
+    depends_on:
+      web:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --no-check-certificate -O /dev/null https://127.0.0.1/api/v1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  web:
+    image: ${BACKEND_IMAGE:-zghmvp-backend}:${APP_RELEASE:-v1.0.0}
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        APT_MIRROR: ${APT_MIRROR:-https://mirrors.tuna.tsinghua.edu.cn/debian}
+        APT_SECURITY_MIRROR: ${APT_SECURITY_MIRROR:-https://mirrors.tuna.tsinghua.edu.cn/debian-security}
+        PGDG_MIRROR: ${PGDG_MIRROR:-https://mirrors.tuna.tsinghua.edu.cn/postgresql/repos/apt}
+        PYPI_INDEX_URL: ${PYPI_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}
+    command:
+      - uvicorn
+      - app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --workers
+      - "${WEB_WORKERS:-4}"
+      - --proxy-headers
+      - --forwarded-allow-ips=172.30.0.0/24
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: ${WEB_MEM_LIMIT:-4g}
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    environment:
+      <<: *backend-common-env
+    secrets:
+      - platform_database_url
+      - token_signing_key
+      - config_encryption_key
+    volumes:
+      - files_data:/var/lib/zghmvp/files
+    extra_hosts: *egress-extra-hosts
+    networks:
+      - backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=3).status == 200 else 1)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  worker:
+    image: ${BACKEND_IMAGE:-zghmvp-backend}:${APP_RELEASE:-v1.0.0}
+    command: ["python", "-m", "app.tasks.worker"]
+    group_add:
+      - "999"
+    restart: unless-stopped
+    stop_grace_period: 60s
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: ${WORKER_MEM_LIMIT:-8g}
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    environment:
+      <<: *backend-common-env
+      MIGRATION_DATABASE_URL_FILE: /run/secrets/migration_database_url
+      BACKUP_ROOT: /var/lib/zghmvp/backups
+    secrets:
+      - platform_database_url
+      - migration_database_url
+      - token_signing_key
+      - config_encryption_key
+    volumes:
+      - files_data:/var/lib/zghmvp/files
+      - backups_data:/var/lib/zghmvp/backups
+    extra_hosts: *egress-extra-hosts
+    networks:
+      - backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "uv", "run", "--offline", "--no-sync", "python", "-m", "app.cli", "ops", "worker-health"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 25s
+
+  ops:
+    image: ${BACKEND_IMAGE:-zghmvp-backend}:${APP_RELEASE:-v1.0.0}
+    profiles: ["ops"]
+    entrypoint: ["python", "-m", "app.cli"]
+    group_add:
+      - "999"
+    restart: "no"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: ${OPS_MEM_LIMIT:-2g}
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    environment:
+      <<: *backend-common-env
+      MIGRATION_DATABASE_URL_FILE: /run/secrets/migration_database_url
+      BACKUP_ROOT: /var/lib/zghmvp/backups
+    secrets:
+      - platform_database_url
+      - migration_database_url
+      - token_signing_key
+      - config_encryption_key
+    volumes:
+      - files_data:/var/lib/zghmvp/files
+      - backups_data:/var/lib/zghmvp/backups
+    extra_hosts: *egress-extra-hosts
+    networks:
+      - backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:18.6-bookworm@sha256:f1ea2a1a4fb7b68d4836be1fdcb8a6466a89b072158bf9d97663600538c294c5
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    mem_limit: ${POSTGRES_MEM_LIMIT:-24g}
+    shm_size: ${POSTGRES_SHM_SIZE:-256m}
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+      - /var/run/postgresql:size=32m,mode=1777
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_superuser_password
+      POSTGRES_APP_DB: ${POSTGRES_APP_DB:-zghmvp_platform}
+      POSTGRES_INITDB_ARGS: "--auth-local=peer --auth-host=scram-sha-256"
+    secrets:
+      - postgres_superuser_password
+      - zghmvp_migrator_password
+      - zghmvp_app_password
+      - glitchtip_db_password
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /backups/wal /backups/base /backups/dumps /backups/maintenance /backups/restore &&
+        chown -R 999:999 /backups &&
+        chmod -R 2770 /backups &&
+        exec docker-entrypoint.sh postgres -c config_file=/etc/postgresql/postgresql.conf -c hba_file=/etc/postgresql/pg_hba.conf
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - backups_data:/backups
+      - ./postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  glitchtip-valkey:
+    image: valkey/valkey:8.1.11-alpine@sha256:2602ace2be6569bc2bbb06f873776516ab9089821525be34f4305c67eb9db02a
+    user: "999:999"
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: ${GLITCHTIP_VALKEY_MEM_LIMIT:-256m}
+    tmpfs:
+      - /data:size=128m,mode=1777
+      - /tmp:size=32m,mode=1777
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # GlitchTip 7.0.0 采用官方单进程架构（bin/start.sh 统一托管 Web、迁移与后台任务，已废除独立 glitchtip-worker）
+  glitchtip:
+    image: glitchtip/glitchtip:7.0.0@sha256:c245745b4179667da3aebd73fb8d4f1fd918f7d68ba07d1fd73ea688933b6e01
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: ${GLITCHTIP_MEM_LIMIT:-1g}
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    environment:
+      PORT: "8000"
+      VALKEY_URL: redis://glitchtip-valkey:6379/0
+      GLITCHTIP_DOMAIN: https://${PUBLIC_HOSTNAME:-localhost}
+      ENABLE_USER_REGISTRATION: "false"
+      ENABLE_ORGANIZATION_CREATION: "false"
+      DEFAULT_FROM_EMAIL: noreply@${PUBLIC_HOSTNAME:-localhost}
+      EMAIL_URL: consolemail://
+      RUN_MIGRATIONS: "true"
+      CELERY_WORKER_CONCURRENCY: "1"
+    secrets:
+      - glitchtip_secret_key
+      - glitchtip_database_url
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        export SECRET_KEY="$$(tr -d '\r\n' < /run/secrets/glitchtip_secret_key)" &&
+        export DATABASE_URL="$$(tr -d '\r\n' < /run/secrets/glitchtip_database_url)" &&
+        exec /code/bin/start.sh
+    networks:
+      - backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      glitchtip-valkey:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/_health/', timeout=5).status == 200 else 1)",
+        ]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  egress:
+    image: nginx:1.28.3-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - CHOWN
+      - SETGID
+      - SETUID
+    mem_limit: ${EGRESS_MEM_LIMIT:-128m}
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    command: ["nginx", "-g", "daemon off;"]
+    volumes:
+      - ./egress/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./egress/allowlist.conf:/etc/nginx/egress/allowlist.conf:ro
+    networks:
+      backend:
+        ipv4_address: 172.30.0.10
+      egress: {}
+    healthcheck:
+      test: ["CMD", "nginx", "-t"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+secrets:
+  postgres_superuser_password:
+    file: ./secrets/postgres_superuser_password
+  zghmvp_migrator_password:
+    file: ./secrets/zghmvp_migrator_password
+  zghmvp_app_password:
+    file: ./secrets/zghmvp_app_password
+  glitchtip_db_password:
+    file: ./secrets/glitchtip_db_password
+  platform_database_url:
+    file: ./secrets/platform_database_url
+  migration_database_url:
+    file: ./secrets/migration_database_url
+  token_signing_key:
+    file: ./secrets/token_signing_key
+  config_encryption_key:
+    file: ./secrets/config_encryption_key
+  glitchtip_secret_key:
+    file: ./secrets/glitchtip_secret_key
+  glitchtip_database_url:
+    file: ./secrets/glitchtip_database_url
+
+volumes:
+  postgres_data:
+  files_data:
+  backups_data:
+
+networks:
+  edge:
+    driver: bridge
+  backend:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+  egress:
+    driver: bridge

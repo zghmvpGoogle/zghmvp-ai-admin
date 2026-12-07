@@ -26,7 +26,7 @@ def _get_request_now(request: Request) -> datetime | None:
     return request_now if isinstance(request_now, datetime) else None
 
 
-def _get_platform_engine(request: Request) -> AsyncEngine:
+def get_platform_engine(request: Request) -> AsyncEngine:
     engine: object = getattr(request.app.state, "platform_engine", None)
     if isinstance(engine, AsyncEngine):
         return engine
@@ -35,6 +35,9 @@ def _get_platform_engine(request: Request) -> AsyncEngine:
     if isinstance(bind, AsyncEngine):
         return bind
     raise RuntimeError("平台库引擎未初始化，请先启动应用生命周期")
+
+
+_get_platform_engine = get_platform_engine
 
 
 async def get_tenant_cross_db_read_sessions(
@@ -97,6 +100,7 @@ async def get_tenant_write_session(
         yield tenant_session
 
 
+PlatformEngineDep = Annotated[AsyncEngine, Depends(get_platform_engine)]
 PlatformSessionDep = Annotated[AsyncSession, Depends(get_platform_session)]
 TenantCrossDbReadSessions = Annotated[
     tuple[AsyncSession, AsyncSession],
@@ -107,11 +111,13 @@ TenantWriteSession = Annotated[AsyncSession, Depends(get_tenant_write_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 __all__ = [
+    "PlatformEngineDep",
     "PlatformSessionDep",
     "SettingsDep",
     "TenantCrossDbReadSessions",
     "TenantReadSession",
     "TenantWriteSession",
+    "get_platform_engine",
     "get_platform_session",
     "get_settings",
     "get_tenant_cross_db_read_sessions",

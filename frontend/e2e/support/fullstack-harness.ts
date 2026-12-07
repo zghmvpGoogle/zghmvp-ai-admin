@@ -1138,6 +1138,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
     const backendEnv: NodeJS.ProcessEnv = {
       ...process.env,
       PLATFORM_DATABASE_URL: platformDatabaseUrl,
+      MIGRATION_DATABASE_URL: platformDatabaseUrl,
       TOKEN_SIGNING_KEY: tokenSigningKey,
       CONFIG_ENCRYPTION_KEY: configEncryptionKey,
       APP_ENV: startMockAiProvider ? 'development' : 'test',
