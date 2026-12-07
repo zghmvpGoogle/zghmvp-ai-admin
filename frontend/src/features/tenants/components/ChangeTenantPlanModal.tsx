@@ -206,8 +206,8 @@ export function ChangeTenantPlanModal({
         }
       }}
     >
-      <Modal.Container>
-        <Modal.Dialog className="sm:max-w-[460px]">
+      <Modal.Container placement="center">
+        <Modal.Dialog className="w-full max-w-[480px]">
           {tenant !== null ? (
             <ChangeTenantPlanForm
               key={tenant.tenant_id}

@@ -532,8 +532,8 @@ export function TemporaryGrantsAndDelegationsPage({
           }
         }}
       >
-        <AlertDialog.Container>
-          <AlertDialog.Dialog className="sm:max-w-[420px]">
+        <AlertDialog.Container placement="center">
+          <AlertDialog.Dialog className="w-full max-w-[480px]">
             <AlertDialog.Header>
               <AlertDialog.Icon status="danger" />
               <AlertDialog.Heading>确认提前收回临时授权</AlertDialog.Heading>
@@ -578,8 +578,8 @@ export function TemporaryGrantsAndDelegationsPage({
           }
         }}
       >
-        <AlertDialog.Container>
-          <AlertDialog.Dialog className="sm:max-w-[440px]">
+        <AlertDialog.Container placement="center">
+          <AlertDialog.Dialog className="w-full max-w-[480px]">
             <AlertDialog.Header>
               <AlertDialog.Icon status="danger" />
               <AlertDialog.Heading>确认撤销权限委托</AlertDialog.Heading>

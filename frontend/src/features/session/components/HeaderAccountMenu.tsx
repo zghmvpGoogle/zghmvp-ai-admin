@@ -38,8 +38,12 @@ export function HeaderAccountMenu({
           {avatarLabel}
         </span>
         <span className="flex min-w-0 flex-col leading-tight">
-          <span className="max-w-32 truncate text-xs font-medium text-foreground">{displayName}</span>
-          {subtitle ? <span className="max-w-32 truncate text-[11px] text-muted">{subtitle}</span> : null}
+          <span className="max-w-20 truncate text-xs font-medium text-foreground md:max-w-24 lg:max-w-32">
+            {displayName}
+          </span>
+          {subtitle ? (
+            <span className="hidden max-w-32 truncate text-[11px] text-muted lg:block">{subtitle}</span>
+          ) : null}
         </span>
         <ChevronDown className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
       </Button>

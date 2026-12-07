@@ -1,4 +1,4 @@
-import { Alert, Button, Checkbox, Drawer, Input, Spinner } from '@heroui/react'
+import { Alert, Button, Checkbox, Input, Modal, Spinner } from '@heroui/react'
 import { UserPlus } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
@@ -302,7 +302,7 @@ export function EmployeeFormDrawer({
   const isInitialLoading = editingEmployeeId !== null && detailQuery.isPending
 
   return (
-    <Drawer.Backdrop
+    <Modal.Backdrop
       isOpen={isOpen}
       onOpenChange={(open) => {
         if (!open && !isPending) {
@@ -310,17 +310,17 @@ export function EmployeeFormDrawer({
         }
       }}
     >
-      <Drawer.Content placement="right" className="max-w-[540px]">
-        <Drawer.Dialog>
-          <Drawer.CloseTrigger />
-          <Drawer.Header>
-            <Drawer.Heading className="flex items-center gap-2 text-base font-semibold text-foreground">
-              <UserPlus className="size-4 text-accent" aria-hidden="true" />
+      <Modal.Container placement="center">
+        <Modal.Dialog className="w-full max-w-[760px]">
+          <Modal.CloseTrigger />
+          <Modal.Header className="border-b border-separator pb-3">
+            <Modal.Heading className="flex items-center gap-2 text-base font-semibold text-foreground">
+              <UserPlus className="size-4 shrink-0 text-accent" aria-hidden="true" />
               {target?.mode === 'create' ? '新建员工' : '编辑员工'}
-            </Drawer.Heading>
-          </Drawer.Header>
+            </Modal.Heading>
+          </Modal.Header>
 
-          <Drawer.Body>
+          <Modal.Body className="py-3">
             {isInitialLoading ? (
               <div className="flex min-h-56 flex-col items-center justify-center gap-3">
                 <Spinner size="md" />
@@ -560,9 +560,9 @@ export function EmployeeFormDrawer({
                 </FormField>
               </form>
             )}
-          </Drawer.Body>
+          </Modal.Body>
 
-          <Drawer.Footer className="flex justify-end gap-2 border-t border-separator">
+          <Modal.Footer className="flex justify-end gap-2 border-t border-separator pt-3">
             <Button type="button" size="sm" variant="outline" isDisabled={isPending} onPress={onClose}>
               取消
             </Button>
@@ -571,9 +571,9 @@ export function EmployeeFormDrawer({
                 {target?.mode === 'create' ? '创建员工' : '保存修改'}
               </Button>
             ) : null}
-          </Drawer.Footer>
-        </Drawer.Dialog>
-      </Drawer.Content>
-    </Drawer.Backdrop>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
   )
 }

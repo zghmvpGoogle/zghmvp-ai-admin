@@ -1,4 +1,4 @@
-import { Alert, Button, Drawer, Spinner, Tabs } from '@heroui/react'
+import { Alert, Button, Modal, Spinner, Tabs } from '@heroui/react'
 import { ShieldCheck, UserCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useStore } from 'zustand'
@@ -60,7 +60,7 @@ export function EmployeeDetailDrawer({
 
   return (
     <>
-      <Drawer.Backdrop
+      <Modal.Backdrop
         isOpen={employeeId !== null}
         onOpenChange={(open) => {
           if (!open) {
@@ -70,17 +70,17 @@ export function EmployeeDetailDrawer({
           }
         }}
       >
-        <Drawer.Content placement="right" className="max-w-[580px]">
-          <Drawer.Dialog>
-            <Drawer.CloseTrigger />
-            <Drawer.Header>
-              <Drawer.Heading className="flex items-center justify-between gap-2 pe-9 text-base font-semibold text-foreground">
-                <span className="flex items-center gap-2">
-                  <UserCheck className="size-4 text-accent" aria-hidden="true" />
+        <Modal.Container placement="center">
+          <Modal.Dialog className="w-full max-w-[760px]">
+            <Modal.CloseTrigger />
+            <Modal.Header className="border-b border-separator pb-3">
+              <Modal.Heading className="flex flex-wrap items-center justify-between gap-2 pe-9 text-base font-semibold text-foreground">
+                <span className="flex items-center gap-2 whitespace-nowrap">
+                  <UserCheck className="size-4 shrink-0 text-accent" aria-hidden="true" />
                   员工详情
                 </span>
                 {detail ? (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <AiSummary
                       pageKey="users.employee"
                       target={{ record_id: detail.employee_id }}
@@ -93,6 +93,7 @@ export function EmployeeDetailDrawer({
                         type="button"
                         size="sm"
                         variant="outline"
+                        className="shrink-0 whitespace-nowrap"
                         onPress={() => {
                           setShowEffectiveDrawer(true)
                         }}
@@ -103,10 +104,10 @@ export function EmployeeDetailDrawer({
                     ) : null}
                   </div>
                 ) : null}
-              </Drawer.Heading>
-            </Drawer.Header>
+              </Modal.Heading>
+            </Modal.Header>
 
-            <Drawer.Body>
+            <Modal.Body className="py-3">
               {detailQuery.isPending ? (
                 <div className="flex min-h-56 flex-col items-center justify-center gap-3">
                   <Spinner size="md" />
@@ -240,16 +241,16 @@ export function EmployeeDetailDrawer({
                   )}
                 </div>
               )}
-            </Drawer.Body>
+            </Modal.Body>
 
-            <Drawer.Footer className="flex justify-end border-t border-separator">
+            <Modal.Footer className="flex justify-end border-t border-separator pt-3">
               <Button type="button" size="sm" variant="outline" onPress={onClose}>
                 关闭
               </Button>
-            </Drawer.Footer>
-          </Drawer.Dialog>
-        </Drawer.Content>
-      </Drawer.Backdrop>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
 
       <EffectivePermissionsDrawer
         key={showEffectiveDrawer && detail ? `eff:${detail.employee_id}` : 'eff-closed'}

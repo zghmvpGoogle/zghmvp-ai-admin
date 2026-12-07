@@ -425,8 +425,8 @@ export function DictionariesPage({
         </div>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-12">
-        <div className="flex min-w-0 flex-col gap-3 xl:col-span-5">
+      <div className="grid grid-cols-1 gap-3 @4xl:grid-cols-12">
+        <div className="flex min-w-0 flex-col gap-3 @4xl:col-span-5">
           <QueryFilter
             ariaLabel="字典类型筛选"
             items={filterItems}
@@ -511,7 +511,7 @@ export function DictionariesPage({
           />
         </div>
 
-        <div className="flex min-w-0 flex-col gap-3 xl:col-span-7">
+        <div className="flex min-w-0 flex-col gap-3 @4xl:col-span-7">
           {activeTypeId === null ? (
             <Card className="flex flex-col items-center justify-center gap-2 rounded-lg border border-separator bg-surface py-16 text-center">
               <BookOpen className="size-8 text-muted" aria-hidden="true" />
@@ -742,8 +742,8 @@ export function DictionariesPage({
           }
         }}
       >
-        <AlertDialog.Container>
-          <AlertDialog.Dialog className="sm:max-w-[440px]">
+        <AlertDialog.Container placement="center">
+          <AlertDialog.Dialog className="w-full max-w-[480px]">
             {deleteTypeTarget !== null ? (
               <>
                 <AlertDialog.Header>
@@ -792,8 +792,8 @@ export function DictionariesPage({
           }
         }}
       >
-        <AlertDialog.Container>
-          <AlertDialog.Dialog className="sm:max-w-[440px]">
+        <AlertDialog.Container placement="center">
+          <AlertDialog.Dialog className="w-full max-w-[480px]">
             {deleteItemTarget !== null ? (
               <>
                 <AlertDialog.Header>

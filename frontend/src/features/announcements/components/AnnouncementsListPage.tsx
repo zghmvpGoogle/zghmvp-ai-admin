@@ -564,8 +564,8 @@ export function AnnouncementsListPage({
           }
         }}
       >
-        <AlertDialog.Container>
-          <AlertDialog.Dialog className="rounded-lg sm:max-w-[440px]">
+        <AlertDialog.Container placement="center">
+          <AlertDialog.Dialog className="w-full max-w-[480px] rounded-lg">
             <AlertDialog.Header>
               <AlertDialog.Icon status="warning" />
               <AlertDialog.Heading>确认删除草稿</AlertDialog.Heading>

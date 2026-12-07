@@ -685,8 +685,8 @@ export function RichTextEditor({
             }
           }}
         >
-          <Modal.Container>
-            <Modal.Dialog className="sm:max-w-[440px]">
+          <Modal.Container placement="center">
+            <Modal.Dialog className="w-full max-w-[480px]">
               <Modal.CloseTrigger />
               <Modal.Header>
                 <Modal.Heading>插入链接</Modal.Heading>

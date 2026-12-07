@@ -449,7 +449,7 @@ function TenantSceneRouteCard({
         ) : null}
       </div>
 
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-5">
+      <div className="grid grid-cols-1 gap-3 @lg:grid-cols-2 @4xl:grid-cols-5">
         <div className="flex flex-col gap-1">
           <label htmlFor={`tenant-keysource-${route.scene}`} className="text-xs font-medium text-muted">
             密钥与计费口径
@@ -540,7 +540,7 @@ function TenantSceneRouteCard({
           />
         </div>
 
-        <div className="flex items-end justify-between gap-2">
+        <div className="flex flex-wrap items-end justify-between gap-2">
           <span className="text-xs text-muted tabular-nums">v{formatNumber(route.version)}</span>
           {canEdit ? (
             <Button
@@ -754,7 +754,7 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
                 </Alert.Content>
               </Alert>
             ) : settings ? (
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-2">
                 {settings.keys.map((keyItem) => (
                   <TenantKeyCard
                     key={keyItem.provider_code}
@@ -934,7 +934,7 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
                     </ProgressBar.Track>
                   </ProgressBar>
 
-                  <div className="grid grid-cols-2 gap-3 pt-1 sm:grid-cols-5">
+                  <div className="grid grid-cols-2 gap-3 pt-1 @xl:grid-cols-3 @4xl:grid-cols-5">
                     <div className="flex flex-col">
                       <span className="text-xs text-muted">套餐月度额度</span>
                       <span className="text-base font-semibold text-foreground tabular-nums">
@@ -969,16 +969,16 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
                 </Card>
 
                 {/* 平台额度 vs 本租户密钥分列统计 */}
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-2">
                   <Card
                     data-testid="tenant-ai-usage-platform-bucket"
-                    className="flex flex-col gap-2 rounded-lg border border-separator bg-surface p-4"
+                    className="flex min-w-0 flex-col gap-2 rounded-lg border border-separator bg-surface p-4"
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="text-sm font-semibold text-foreground">平台额度口径</h2>
                       <ProChip tone="accent">计入月度套餐额度</ProChip>
                     </div>
-                    <div className="grid grid-cols-3 gap-2 text-xs">
+                    <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
                       <div>
                         <span className="block text-muted">总 Token</span>
                         <span className="font-semibold tabular-nums">
@@ -1004,13 +1004,13 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
 
                   <Card
                     data-testid="tenant-ai-usage-tenant-bucket"
-                    className="flex flex-col gap-2 rounded-lg border border-separator bg-surface p-4"
+                    className="flex min-w-0 flex-col gap-2 rounded-lg border border-separator bg-surface p-4"
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="text-sm font-semibold text-foreground">本租户自有密钥口径</h2>
                       <ProChip tone="success">不扣平台额度</ProChip>
                     </div>
-                    <div className="grid grid-cols-3 gap-2 text-xs">
+                    <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
                       <div>
                         <span className="block text-muted">总 Token</span>
                         <span className="font-semibold tabular-nums">
@@ -1033,73 +1033,77 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
                 </div>
 
                 {/* 按场景 / 模型 / 日期明细表 */}
-                <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-                  <Card className="rounded-lg border border-separator bg-surface p-4">
+                <div className="grid grid-cols-1 gap-4 @4xl:grid-cols-2">
+                  <Card className="min-w-0 rounded-lg border border-separator bg-surface p-4">
                     <h2 className="mb-2.5 text-sm font-semibold text-foreground">按场景统计</h2>
                     {usage.by_scene.length === 0 ? (
                       <p className="py-4 text-center text-xs text-muted">本月暂无调用记录</p>
                     ) : (
-                      <table className="w-full border-collapse text-left text-xs">
-                        <thead>
-                          <tr className="border-b border-separator bg-surface-secondary text-foreground">
-                            <th className="px-2 py-1.5 font-semibold">场景</th>
-                            <th className="px-2 py-1.5 font-semibold">Token</th>
-                            <th className="px-2 py-1.5 font-semibold">调用 / 备切</th>
-                            <th className="px-2 py-1.5 font-semibold">费用</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {usage.by_scene.map((item) => (
-                            <tr
-                              key={item.scene}
-                              className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
-                            >
-                              <td className="px-2 py-1.5">{AI_SCENE_META[item.scene].title}</td>
-                              <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
-                              <td className="px-2 py-1.5 tabular-nums">
-                                {formatNumber(item.call_count)} / {formatNumber(item.fallback_count)}
-                              </td>
-                              <td className="px-2 py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
+                      <div className="overflow-x-auto">
+                        <table className="w-full border-collapse text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-separator bg-surface-secondary text-foreground">
+                              <th className="px-2 py-1.5 font-semibold whitespace-nowrap">场景</th>
+                              <th className="px-2 py-1.5 font-semibold whitespace-nowrap">Token</th>
+                              <th className="px-2 py-1.5 font-semibold whitespace-nowrap">调用 / 备切</th>
+                              <th className="px-2 py-1.5 font-semibold whitespace-nowrap">费用</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          </thead>
+                          <tbody>
+                            {usage.by_scene.map((item) => (
+                              <tr
+                                key={item.scene}
+                                className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
+                              >
+                                <td className="px-2 py-1.5">{AI_SCENE_META[item.scene].title}</td>
+                                <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
+                                <td className="px-2 py-1.5 tabular-nums">
+                                  {formatNumber(item.call_count)} / {formatNumber(item.fallback_count)}
+                                </td>
+                                <td className="px-2 py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     )}
                   </Card>
 
-                  <Card className="rounded-lg border border-separator bg-surface p-4">
+                  <Card className="min-w-0 rounded-lg border border-separator bg-surface p-4">
                     <h2 className="mb-2.5 text-sm font-semibold text-foreground">按模型统计</h2>
                     {usage.by_model.length === 0 ? (
                       <p className="py-4 text-center text-xs text-muted">本月暂无调用记录</p>
                     ) : (
-                      <table className="w-full border-collapse text-left text-xs">
-                        <thead>
-                          <tr className="border-b border-separator bg-surface-secondary text-foreground">
-                            <th className="px-2 py-1.5 font-semibold">供应商 / 模型</th>
-                            <th className="px-2 py-1.5 font-semibold">Token</th>
-                            <th className="px-2 py-1.5 font-semibold">调用 / 备切</th>
-                            <th className="px-2 py-1.5 font-semibold">费用</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {usage.by_model.map((item) => (
-                            <tr
-                              key={`${item.provider_code}:${item.model_name}`}
-                              className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
-                            >
-                              <td className="px-2 py-1.5">
-                                <span className="font-mono">{item.model_name}</span>
-                                <span className="ml-1 text-muted">({AI_PROVIDER_LABELS[item.provider_code]})</span>
-                              </td>
-                              <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
-                              <td className="px-2 py-1.5 tabular-nums">
-                                {formatNumber(item.call_count)} / {formatNumber(item.fallback_count)}
-                              </td>
-                              <td className="px-2 py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
+                      <div className="overflow-x-auto">
+                        <table className="w-full border-collapse text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-separator bg-surface-secondary text-foreground">
+                              <th className="px-2 py-1.5 font-semibold whitespace-nowrap">供应商 / 模型</th>
+                              <th className="px-2 py-1.5 font-semibold whitespace-nowrap">Token</th>
+                              <th className="px-2 py-1.5 font-semibold whitespace-nowrap">调用 / 备切</th>
+                              <th className="px-2 py-1.5 font-semibold whitespace-nowrap">费用</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          </thead>
+                          <tbody>
+                            {usage.by_model.map((item) => (
+                              <tr
+                                key={`${item.provider_code}:${item.model_name}`}
+                                className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
+                              >
+                                <td className="px-2 py-1.5">
+                                  <span className="font-mono">{item.model_name}</span>
+                                  <span className="ml-1 text-muted">({AI_PROVIDER_LABELS[item.provider_code]})</span>
+                                </td>
+                                <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
+                                <td className="px-2 py-1.5 tabular-nums">
+                                  {formatNumber(item.call_count)} / {formatNumber(item.fallback_count)}
+                                </td>
+                                <td className="px-2 py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     )}
                   </Card>
                 </div>

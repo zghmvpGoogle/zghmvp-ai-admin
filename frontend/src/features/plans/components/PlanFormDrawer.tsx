@@ -5,10 +5,10 @@ import {
   CheckboxGroup,
   CloseButton,
   Description,
-  Drawer,
   FieldError,
   Input,
   Label,
+  Modal,
   Spinner,
   TextField,
 } from '@heroui/react'
@@ -315,12 +315,12 @@ function PlanFormInner({
   return (
     <form
       noValidate
-      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+      className="flex min-h-0 flex-1 flex-col"
       onSubmit={(event) => {
         void handleSubmit(onSubmit)(event)
       }}
     >
-      <Drawer.Body className="flex flex-col gap-5 py-4">
+      <Modal.Body className="flex flex-col gap-5 py-4">
         {formError !== null ? (
           <div role="alert">
             <Alert status="danger">
@@ -466,9 +466,9 @@ function PlanFormInner({
             />
           )}
         />
-      </Drawer.Body>
+      </Modal.Body>
 
-      <Drawer.Footer className="border-t border-separator pt-4">
+      <Modal.Footer className="border-t border-separator pt-4">
         <Button variant="outline" isDisabled={isBusy} onPress={onCancel}>
           取消
         </Button>
@@ -480,7 +480,7 @@ function PlanFormInner({
             </>
           )}
         </Button>
-      </Drawer.Footer>
+      </Modal.Footer>
     </form>
   )
 }
@@ -551,10 +551,10 @@ function PlanFormDrawerContent({
 
   return (
     <>
-      <Drawer.CloseTrigger aria-label="关闭功能套餐表单" />
-      <Drawer.Header className="border-b border-separator pb-4">
-        <Drawer.Heading>{isEdit ? '编辑功能套餐' : '新建功能套餐'}</Drawer.Heading>
-      </Drawer.Header>
+      <Modal.CloseTrigger aria-label="关闭功能套餐表单" />
+      <Modal.Header className="border-b border-separator pb-4">
+        <Modal.Heading>{isEdit ? '编辑功能套餐' : '新建功能套餐'}</Modal.Heading>
+      </Modal.Header>
 
       {conflictNotice !== null ? (
         <div role="alert" className="pt-3">
@@ -564,7 +564,7 @@ function PlanFormDrawerContent({
               <Alert.Title>{conflictNotice}</Alert.Title>
               <Alert.Description>
                 {conflictRefreshFailed
-                  ? '刷新最新详情失败，请关闭抽屉后重试。'
+                  ? '刷新最新详情失败，请关闭弹窗后重试。'
                   : '已自动重新拉取最新套餐详情并更新表单内容，请核对后重新保存。'}
               </Alert.Description>
             </Alert.Content>
@@ -581,7 +581,7 @@ function PlanFormDrawerContent({
 
       {submitNotFoundMessage !== null ? (
         <>
-          <Drawer.Body className="py-6">
+          <Modal.Body className="py-6">
             <Alert status="danger" role="alert">
               <Alert.Indicator />
               <Alert.Content>
@@ -589,21 +589,21 @@ function PlanFormDrawerContent({
                 <Alert.Description>{submitNotFoundMessage}</Alert.Description>
               </Alert.Content>
             </Alert>
-          </Drawer.Body>
-          <Drawer.Footer className="border-t border-separator pt-4">
+          </Modal.Body>
+          <Modal.Footer className="border-t border-separator pt-4">
             <Button variant="primary" onPress={onClose}>
               关闭
             </Button>
-          </Drawer.Footer>
+          </Modal.Footer>
         </>
       ) : isEdit && detailQuery.isPending ? (
-        <Drawer.Body className="flex min-h-64 flex-col items-center justify-center gap-3 py-12">
+        <Modal.Body className="flex min-h-64 flex-col items-center justify-center gap-3 py-12">
           <Spinner size="md" />
           <p className="text-sm text-muted">正在加载功能套餐详情…</p>
-        </Drawer.Body>
+        </Modal.Body>
       ) : isEdit && detailQuery.isError ? (
         <>
-          <Drawer.Body className="py-6">
+          <Modal.Body className="py-6">
             <Alert status="danger" role="alert">
               <Alert.Indicator />
               <Alert.Content>
@@ -622,8 +622,8 @@ function PlanFormDrawerContent({
                 </Button>
               ) : null}
             </Alert>
-          </Drawer.Body>
-          <Drawer.Footer className="border-t border-separator pt-4">
+          </Modal.Body>
+          <Modal.Footer className="border-t border-separator pt-4">
             <Button
               variant="outline"
               onPress={() => {
@@ -635,7 +635,7 @@ function PlanFormDrawerContent({
             >
               关闭
             </Button>
-          </Drawer.Footer>
+          </Modal.Footer>
         </>
       ) : (
         <PlanFormInner
@@ -683,7 +683,7 @@ export function PlanFormDrawer({ target, onClose, onSuccess, onListStale }: Plan
   }
 
   return (
-    <Drawer.Backdrop
+    <Modal.Backdrop
       isOpen={target !== null}
       isDismissable={false}
       isKeyboardDismissDisabled={isSubmitting}
@@ -693,8 +693,8 @@ export function PlanFormDrawer({ target, onClose, onSuccess, onListStale }: Plan
         }
       }}
     >
-      <Drawer.Content placement="right">
-        <Drawer.Dialog className="w-full sm:w-[560px] sm:max-w-[90vw]">
+      <Modal.Container placement="center">
+        <Modal.Dialog className="w-full max-w-[880px]">
           {target !== null ? (
             <PlanFormDrawerContent
               key={target.mode === 'create' ? 'create' : `edit:${target.planId}`}
@@ -708,8 +708,8 @@ export function PlanFormDrawer({ target, onClose, onSuccess, onListStale }: Plan
               onSubmittingChange={setIsSubmitting}
             />
           ) : null}
-        </Drawer.Dialog>
-      </Drawer.Content>
-    </Drawer.Backdrop>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
   )
 }

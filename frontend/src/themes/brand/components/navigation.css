@@ -14,12 +14,17 @@
 }
 
 .tabs__list-container {
+  max-width: 100%;
   border-radius: var(--radius);
 }
 
 .tabs__tab,
 .tabs__indicator {
   border-radius: var(--field-radius);
+}
+
+.tabs__tab {
+  @apply whitespace-nowrap;
 }
 
 /* 重申线性标签页（secondary）无圆角样式 */

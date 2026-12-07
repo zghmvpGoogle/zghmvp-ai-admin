@@ -19,7 +19,11 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: [/\/(?:slice(?:1|2|3a)|s3b|s4|s5a|s5b|s6)-[^/]+\.spec\.ts$/, /\/prod-stack\//],
+      testIgnore: [
+        /\/(?:slice(?:1|2|3a)|s3b|s4|s5a|s5b|s6)-[^/]+\.spec\.ts$/,
+        /\/modal-centering-and-responsive\.spec\.ts$/,
+        /\/prod-stack\//,
+      ],
       use: {
         ...devices['Desktop Chrome'],
         baseURL: brandThemeBaseURL,
@@ -85,6 +89,14 @@ export default defineConfig({
     {
       name: 's6-e2e',
       testMatch: /\/s6-[^/]+\.spec\.ts$/,
+      use: {
+        ...devices['Desktop Chrome'],
+        ...(channel ? { channel } : {}),
+      },
+    },
+    {
+      name: 'layout-e2e',
+      testMatch: /\/modal-centering-and-responsive\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),

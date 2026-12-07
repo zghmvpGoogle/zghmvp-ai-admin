@@ -373,7 +373,7 @@ export function ExportDialog({
       }}
     >
       <Modal.Container placement="center">
-        <Modal.Dialog className="sm:max-w-[460px]">
+        <Modal.Dialog className="w-full max-w-[480px]">
           <Modal.CloseTrigger />
           <Modal.Header>
             <Modal.Icon className="bg-accent-soft text-accent-soft-foreground">

@@ -55,7 +55,7 @@ export function DeleteRoleDialog({ role, onClose, onDeleted, onConflictRefresh }
       }}
     >
       <Modal.Container placement="center">
-        <Modal.Dialog role="alertdialog" className="sm:max-w-[440px]">
+        <Modal.Dialog role="alertdialog" className="w-full max-w-[480px]">
           <Modal.CloseTrigger />
           <Modal.Header>
             <Modal.Icon className="bg-danger-soft text-danger-soft-foreground">

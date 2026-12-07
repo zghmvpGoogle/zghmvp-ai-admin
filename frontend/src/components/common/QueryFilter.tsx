@@ -60,7 +60,10 @@ export function QueryFilter({
         >
           <div className="flex min-w-0 flex-1 flex-wrap items-end gap-3">
             {visibleItems.map((item) => (
-              <div key={item.key} className={`flex min-w-[168px] flex-col gap-1 ${item.className ?? ''}`.trim()}>
+              <div
+                key={item.key}
+                className={`flex max-w-full min-w-[160px] flex-col gap-1 ${item.className ?? ''}`.trim()}
+              >
                 <label htmlFor={item.htmlFor} className="text-xs font-medium text-muted">
                   {item.label}
                 </label>

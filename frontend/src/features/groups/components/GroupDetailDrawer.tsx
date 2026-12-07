@@ -1,4 +1,4 @@
-import { Alert, Button, CloseButton, Drawer, Spinner } from '@heroui/react'
+import { Alert, Button, CloseButton, Modal, Spinner } from '@heroui/react'
 import { Plus, Shield, Trash2, UserPlus, UsersRound } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useStore } from 'zustand'
@@ -206,7 +206,7 @@ export function GroupDetailDrawer({
   }
 
   return (
-    <Drawer.Backdrop
+    <Modal.Backdrop
       isOpen={groupId !== null}
       onOpenChange={(open) => {
         if (!open && !isMutating) {
@@ -215,17 +215,17 @@ export function GroupDetailDrawer({
         }
       }}
     >
-      <Drawer.Content placement="right" className="max-w-[600px]">
-        <Drawer.Dialog>
-          <Drawer.CloseTrigger />
-          <Drawer.Header>
-            <Drawer.Heading className="flex items-center gap-2 text-base font-semibold text-foreground">
-              <UsersRound className="size-4 text-accent" aria-hidden="true" />
+      <Modal.Container placement="center">
+        <Modal.Dialog className="w-full max-w-[760px]">
+          <Modal.CloseTrigger />
+          <Modal.Header className="border-b border-separator pb-3">
+            <Modal.Heading className="flex items-center gap-2 text-base font-semibold text-foreground">
+              <UsersRound className="size-4 shrink-0 text-accent" aria-hidden="true" />
               用户组详情与授权
-            </Drawer.Heading>
-          </Drawer.Header>
+            </Modal.Heading>
+          </Modal.Header>
 
-          <Drawer.Body>
+          <Modal.Body className="py-3">
             {detailQuery.isPending ? (
               <div className="flex min-h-56 flex-col items-center justify-center gap-3">
                 <Spinner size="md" />
@@ -443,7 +443,7 @@ export function GroupDetailDrawer({
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <label htmlFor="group-assign-expires" className="text-xs whitespace-nowrap text-muted">
                             可选到期时间
                           </label>
@@ -456,7 +456,7 @@ export function GroupDetailDrawer({
                               setExpiresAtLocal(nextValue)
                             }}
                             fullWidth={false}
-                            className="w-56"
+                            className="w-full sm:w-56"
                           />
                         </div>
                         <Button
@@ -478,15 +478,15 @@ export function GroupDetailDrawer({
                 </section>
               </div>
             )}
-          </Drawer.Body>
+          </Modal.Body>
 
-          <Drawer.Footer className="flex justify-end border-t border-separator">
+          <Modal.Footer className="flex justify-end border-t border-separator pt-3">
             <Button type="button" size="sm" variant="outline" onPress={onClose}>
               关闭
             </Button>
-          </Drawer.Footer>
-        </Drawer.Dialog>
-      </Drawer.Content>
-    </Drawer.Backdrop>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
   )
 }

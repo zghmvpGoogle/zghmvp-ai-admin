@@ -31,8 +31,8 @@ export function AuditExportConfirmDialog({
         }
       }}
     >
-      <AlertDialog.Container>
-        <AlertDialog.Dialog className="sm:max-w-[460px]">
+      <AlertDialog.Container placement="center">
+        <AlertDialog.Dialog className="w-full max-w-[480px]">
           <AlertDialog.Header>
             <AlertDialog.Icon status="warning" />
             <AlertDialog.Heading>确认导出{scopeLabel}</AlertDialog.Heading>

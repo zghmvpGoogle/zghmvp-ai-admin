@@ -748,9 +748,9 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
       ) : null}
 
       {/* 主体两栏布局 */}
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-12">
+      <div className="grid grid-cols-1 gap-3 @4xl:grid-cols-12">
         {/* 左栏：标题、摘要、富文本正文、版本历史 */}
-        <div className="flex flex-col gap-3 xl:col-span-8">
+        <div className="flex min-w-0 flex-col gap-3 @4xl:col-span-8">
           <Card className="rounded-lg border border-separator bg-surface p-0">
             <Card.Header className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-separator px-4 py-3">
               <Card.Title className="text-sm font-semibold text-foreground">公告内容</Card.Title>
@@ -887,7 +887,7 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
         </div>
 
         {/* 右栏：发布设置、发送目标、协作者 */}
-        <div className="flex flex-col gap-3 xl:col-span-4">
+        <div className="flex min-w-0 flex-col gap-3 @4xl:col-span-4">
           <Card className="rounded-lg border border-separator bg-surface p-0">
             <Card.Header className="border-b border-separator px-4 py-3">
               <Card.Title className="text-sm font-semibold text-foreground">发布设置</Card.Title>
@@ -1079,7 +1079,7 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
         }}
       >
         <Modal.Container placement="center">
-          <Modal.Dialog className="rounded-lg sm:max-w-[500px]">
+          <Modal.Dialog className="w-full max-w-[600px] rounded-lg">
             <Modal.Header className="flex flex-row items-center gap-2 border-b border-separator pb-3">
               <span
                 aria-hidden="true"

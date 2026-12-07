@@ -66,7 +66,7 @@ export function RevokeAnnouncementModal({
       }}
     >
       <Modal.Container placement="center">
-        <Modal.Dialog className="rounded-lg sm:max-w-[480px]">
+        <Modal.Dialog className="w-full max-w-[480px] rounded-lg">
           <Modal.Header className="flex flex-row items-center gap-2 border-b border-separator pb-3">
             <span
               aria-hidden="true"

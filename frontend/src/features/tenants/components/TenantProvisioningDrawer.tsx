@@ -1,4 +1,4 @@
-import { Alert, Button, Chip, CloseButton, Drawer, Label, ProgressBar, Spinner } from '@heroui/react'
+import { Alert, Button, Chip, CloseButton, Label, Modal, ProgressBar, Spinner } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, Clock, RefreshCw, RotateCcw, Trash2, XCircle } from 'lucide-react'
 import { useEffect, useRef } from 'react'
@@ -222,18 +222,18 @@ function TenantProvisioningDrawerContent({
 
   return (
     <>
-      <Drawer.CloseTrigger aria-label="关闭开通进度抽屉" isDisabled={isActionPending} />
-      <Drawer.Header className="border-b border-separator pb-4">
+      <Modal.CloseTrigger aria-label="关闭开通进度弹窗" isDisabled={isActionPending} />
+      <Modal.Header className="border-b border-separator pb-4">
         <div className="flex flex-col gap-1 pr-6">
-          <Drawer.Heading>租户开通进度</Drawer.Heading>
+          <Modal.Heading>租户开通进度</Modal.Heading>
           <p className="text-xs text-muted">
             租户：<span className="font-medium text-foreground">{tenant.name}</span>（
             <span className="font-mono">{tenant.code}</span>）
           </p>
         </div>
-      </Drawer.Header>
+      </Modal.Header>
 
-      <Drawer.Body className="flex flex-col gap-4 py-4">
+      <Modal.Body className="flex flex-col gap-4 py-4">
         {actionFeedback !== null ? (
           <div role={actionFeedback.status === 'danger' ? 'alert' : 'status'}>
             <Alert status={actionFeedback.status}>
@@ -389,9 +389,9 @@ function TenantProvisioningDrawerContent({
             })}
           </ol>
         )}
-      </Drawer.Body>
+      </Modal.Body>
 
-      <Drawer.Footer className="flex flex-wrap items-center justify-between gap-2 border-t border-separator pt-4">
+      <Modal.Footer className="flex flex-wrap items-center justify-between gap-2 border-t border-separator pt-4">
         <div className="flex flex-wrap items-center gap-2">
           {isFailed ? (
             <>
@@ -427,7 +427,7 @@ function TenantProvisioningDrawerContent({
         <Button variant="outline" isDisabled={isActionPending} onPress={onClose}>
           关闭
         </Button>
-      </Drawer.Footer>
+      </Modal.Footer>
     </>
   )
 }
@@ -450,7 +450,7 @@ export function TenantProvisioningDrawer({
   const isActionPending = isRetrying || isAbandoning
 
   return (
-    <Drawer.Backdrop
+    <Modal.Backdrop
       isOpen={tenant !== null}
       isDismissable={false}
       isKeyboardDismissDisabled={isActionPending}
@@ -460,8 +460,8 @@ export function TenantProvisioningDrawer({
         }
       }}
     >
-      <Drawer.Content placement="right">
-        <Drawer.Dialog className="w-full sm:w-[560px] sm:max-w-[90vw]">
+      <Modal.Container placement="center">
+        <Modal.Dialog className="w-full max-w-[760px]">
           {tenant !== null ? (
             <TenantProvisioningDrawerContent
               key={tenant.tenant_id}
@@ -480,8 +480,8 @@ export function TenantProvisioningDrawer({
               onNotFound={onNotFound}
             />
           ) : null}
-        </Drawer.Dialog>
-      </Drawer.Content>
-    </Drawer.Backdrop>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
   )
 }

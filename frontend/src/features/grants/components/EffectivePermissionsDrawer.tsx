@@ -1,4 +1,4 @@
-import { Alert, Button, Drawer, Spinner } from '@heroui/react'
+import { Alert, Button, Modal, Spinner } from '@heroui/react'
 import { ChevronDown, ChevronRight, Clock, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 
@@ -175,7 +175,7 @@ export function EffectivePermissionsDrawer({
   const data = query.data?.status === 200 ? query.data.data : null
 
   return (
-    <Drawer.Backdrop
+    <Modal.Backdrop
       isOpen={employeeId !== null}
       onOpenChange={(open) => {
         if (!open) {
@@ -183,18 +183,18 @@ export function EffectivePermissionsDrawer({
         }
       }}
     >
-      <Drawer.Content placement="right" className="max-w-[660px]">
-        <Drawer.Dialog>
-          <Drawer.CloseTrigger />
-          <Drawer.Header>
-            <Drawer.Heading className="flex items-center gap-2 text-base font-semibold text-foreground">
-              <ShieldCheck className="size-4 text-accent" aria-hidden="true" />
+      <Modal.Container placement="center">
+        <Modal.Dialog className="w-full max-w-[880px]">
+          <Modal.CloseTrigger />
+          <Modal.Header className="border-b border-separator pb-3">
+            <Modal.Heading className="flex flex-wrap items-center gap-2 pe-8 text-base font-semibold text-foreground">
+              <ShieldCheck className="size-4 shrink-0 text-accent" aria-hidden="true" />
               有效权限溯源
               {data ? <span className="text-sm font-normal text-muted">· {data.employee.display_name}</span> : null}
-            </Drawer.Heading>
-          </Drawer.Header>
+            </Modal.Heading>
+          </Modal.Header>
 
-          <Drawer.Body>
+          <Modal.Body className="py-3">
             {query.isPending ? (
               <div className="flex min-h-56 flex-col items-center justify-center gap-3">
                 <Spinner size="md" />
@@ -270,9 +270,9 @@ export function EffectivePermissionsDrawer({
                 </div>
               </div>
             )}
-          </Drawer.Body>
+          </Modal.Body>
 
-          <Drawer.Footer className="flex justify-between border-t border-separator">
+          <Modal.Footer className="flex justify-between border-t border-separator pt-3">
             <Button
               type="button"
               size="sm"
@@ -287,9 +287,9 @@ export function EffectivePermissionsDrawer({
             <Button type="button" size="sm" variant="primary" onPress={onClose}>
               关闭
             </Button>
-          </Drawer.Footer>
-        </Drawer.Dialog>
-      </Drawer.Content>
-    </Drawer.Backdrop>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
   )
 }

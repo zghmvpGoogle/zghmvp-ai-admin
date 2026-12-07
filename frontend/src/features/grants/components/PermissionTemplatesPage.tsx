@@ -1,4 +1,4 @@
-import { Alert, AlertDialog, Button, CloseButton, Drawer, Input, Modal, Spinner, TextArea } from '@heroui/react'
+import { Alert, AlertDialog, Button, CloseButton, Input, Modal, Spinner, TextArea } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Copy, FileSpreadsheet, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -516,7 +516,7 @@ export function PermissionTemplatesPage({
         }
       />
 
-      <Drawer.Backdrop
+      <Modal.Backdrop
         isOpen={editorTarget !== null}
         onOpenChange={(open) => {
           if (!open && !isSaving) {
@@ -524,16 +524,16 @@ export function PermissionTemplatesPage({
           }
         }}
       >
-        <Drawer.Content placement="right" className="max-w-[600px]">
-          <Drawer.Dialog>
-            <Drawer.CloseTrigger />
-            <Drawer.Header>
-              <Drawer.Heading className="flex items-center gap-2 text-base font-semibold text-foreground">
-                <FileSpreadsheet className="size-4 text-accent" aria-hidden="true" />
+        <Modal.Container placement="center">
+          <Modal.Dialog className="w-full max-w-[760px]">
+            <Modal.CloseTrigger />
+            <Modal.Header className="border-b border-separator pb-3">
+              <Modal.Heading className="flex items-center gap-2 text-base font-semibold text-foreground">
+                <FileSpreadsheet className="size-4 shrink-0 text-accent" aria-hidden="true" />
                 {editorTarget?.mode === 'create' ? '新建权限模板' : '编辑权限模板'}
-              </Drawer.Heading>
-            </Drawer.Header>
-            <Drawer.Body className="flex flex-col gap-4">
+              </Modal.Heading>
+            </Modal.Header>
+            <Modal.Body className="flex flex-col gap-4 py-3">
               {editorTarget?.mode === 'edit' && detailQuery.isPending ? (
                 <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted">
                   <Spinner size="sm" />
@@ -721,8 +721,8 @@ export function PermissionTemplatesPage({
                   </div>
                 </>
               )}
-            </Drawer.Body>
-            <Drawer.Footer className="flex justify-end gap-2 border-t border-separator">
+            </Modal.Body>
+            <Modal.Footer className="flex justify-end gap-2 border-t border-separator pt-3">
               <Button
                 type="button"
                 size="sm"
@@ -745,10 +745,10 @@ export function PermissionTemplatesPage({
               >
                 {editorTarget?.mode === 'create' ? '创建模板' : '保存修改'}
               </Button>
-            </Drawer.Footer>
-          </Drawer.Dialog>
-        </Drawer.Content>
-      </Drawer.Backdrop>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
 
       <Modal.Backdrop
         isOpen={applyTarget !== null}
@@ -759,7 +759,7 @@ export function PermissionTemplatesPage({
         }}
       >
         <Modal.Container placement="center">
-          <Modal.Dialog className="sm:max-w-[440px]">
+          <Modal.Dialog className="w-full max-w-[480px]">
             <Modal.CloseTrigger />
             <Modal.Header>
               <Modal.Heading>套用权限模板：{applyTarget?.name}</Modal.Heading>
@@ -826,7 +826,7 @@ export function PermissionTemplatesPage({
         }}
       >
         <Modal.Container placement="center">
-          <Modal.Dialog className="sm:max-w-[460px]">
+          <Modal.Dialog className="w-full max-w-[480px]">
             <Modal.CloseTrigger />
             <Modal.Header>
               <Modal.Heading>复制同事权限</Modal.Heading>
@@ -911,8 +911,8 @@ export function PermissionTemplatesPage({
           }
         }}
       >
-        <AlertDialog.Container>
-          <AlertDialog.Dialog className="sm:max-w-[420px]">
+        <AlertDialog.Container placement="center">
+          <AlertDialog.Dialog className="w-full max-w-[480px]">
             <AlertDialog.Header>
               <AlertDialog.Icon status="danger" />
               <AlertDialog.Heading>确认删除权限模板</AlertDialog.Heading>

@@ -117,7 +117,7 @@ export function AiSummary({
         }}
       >
         <Modal.Container placement="center">
-          <Modal.Dialog data-testid={`ai-summary-dialog-${pageKey}`} className="rounded-lg sm:max-w-[620px]">
+          <Modal.Dialog data-testid={`ai-summary-dialog-${pageKey}`} className="w-full max-w-[600px] rounded-lg">
             <Modal.Header className="flex flex-row items-center justify-between gap-2 border-b border-separator pb-3">
               <div className="flex items-center gap-2">
                 <span

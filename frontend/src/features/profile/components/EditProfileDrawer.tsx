@@ -1,4 +1,4 @@
-import { Alert, Button, Drawer, Input } from '@heroui/react'
+import { Alert, Button, Input, Modal } from '@heroui/react'
 import { useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod'
@@ -103,7 +103,7 @@ export function EditProfileDrawer({ isOpen, account, sessionManager, onClose, on
   }
 
   return (
-    <Drawer.Backdrop
+    <Modal.Backdrop
       isOpen={isOpen}
       isDismissable={!isBusy}
       isKeyboardDismissDisabled={isBusy}
@@ -113,15 +113,15 @@ export function EditProfileDrawer({ isOpen, account, sessionManager, onClose, on
         }
       }}
     >
-      <Drawer.Content placement="right" className="w-full max-w-[440px]">
-        <Drawer.Dialog>
-          <Drawer.CloseTrigger aria-label="关闭编辑资料抽屉" />
-          <Drawer.Header className="border-b border-separator pb-3">
-            <Drawer.Heading className="text-base font-semibold text-foreground">编辑账号资料</Drawer.Heading>
+      <Modal.Container placement="center">
+        <Modal.Dialog className="w-full max-w-[600px]">
+          <Modal.CloseTrigger aria-label="关闭编辑资料弹窗" />
+          <Modal.Header className="border-b border-separator pb-3">
+            <Modal.Heading className="text-base font-semibold text-foreground">编辑账号资料</Modal.Heading>
             <p className="mt-1 text-xs text-muted">修改后的姓名与邮箱将同步生效于平台管理与所有关联租户工作区</p>
-          </Drawer.Header>
+          </Modal.Header>
 
-          <Drawer.Body className="flex flex-col gap-4 py-4">
+          <Modal.Body className="flex flex-col gap-4 py-3.5">
             {submitError !== null ? (
               <Alert status="danger" role="alert">
                 <Alert.Indicator />
@@ -224,18 +224,18 @@ export function EditProfileDrawer({ isOpen, account, sessionManager, onClose, on
                 />
               ) : null}
             </form>
-          </Drawer.Body>
+          </Modal.Body>
 
-          <Drawer.Footer className="border-t border-separator pt-3">
+          <Modal.Footer className="border-t border-separator pt-3">
             <Button variant="outline" isDisabled={isBusy} onPress={onClose}>
               取消
             </Button>
             <Button type="submit" form="edit-profile-form" variant="primary" isPending={isBusy}>
               保存修改
             </Button>
-          </Drawer.Footer>
-        </Drawer.Dialog>
-      </Drawer.Content>
-    </Drawer.Backdrop>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
   )
 }

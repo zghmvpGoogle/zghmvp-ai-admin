@@ -521,11 +521,11 @@ export function UrgentOverlay({
       }}
       className="z-50 bg-backdrop"
     >
-      <Modal.Container placement="center" size="lg" scroll="inside">
+      <Modal.Container placement="center" scroll="inside">
         <Modal.Dialog
           role="alertdialog"
           data-testid="urgent-overlay-dialog"
-          className="w-full max-w-3xl rounded-lg border border-separator bg-surface shadow-overlay"
+          className="w-full max-w-[760px] rounded-lg border border-separator bg-surface shadow-overlay"
         >
           {active.kind === 'announcement' ? (
             <UrgentAnnouncementBody

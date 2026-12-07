@@ -58,8 +58,8 @@ export function PlanStatusConfirmDialog({ action, isSubmitting, onCancel, onConf
         }
       }}
     >
-      <AlertDialog.Container>
-        <AlertDialog.Dialog className="sm:max-w-[440px]">
+      <AlertDialog.Container placement="center">
+        <AlertDialog.Dialog className="w-full max-w-[480px]">
           {spec !== null ? (
             <>
               <AlertDialog.Header>
