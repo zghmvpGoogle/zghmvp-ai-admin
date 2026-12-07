@@ -1,4 +1,4 @@
-import { Alert, Button, CloseButton, Modal, Spinner } from '@heroui/react'
+import { Alert, Button, CloseButton, Input, Modal, Spinner } from '@heroui/react'
 import { Check, Sparkles, Wand2 } from 'lucide-react'
 import { type KeyboardEvent, useRef, useState } from 'react'
 import { useStore } from 'zustand'
@@ -155,7 +155,7 @@ export function AiFilter({
               </p>
 
               <div className="flex items-center gap-2">
-                <input
+                <Input
                   type="text"
                   aria-label="自然语言筛选条件"
                   data-testid="ai-filter-input"
@@ -172,7 +172,7 @@ export function AiFilter({
                   }}
                   onKeyDown={handleKeyDown}
                   placeholder="例如：查找销售一部所有在职员工"
-                  className="h-9 flex-1 rounded-lg border border-border bg-surface px-3 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
+                  className="flex-1 text-xs"
                 />
                 <Button
                   type="button"

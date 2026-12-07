@@ -10,7 +10,7 @@ import {
   type MyAnnouncementItem,
   type NotificationItem,
 } from '@/api/generated/model'
-import { ProChip, ProRowActions, ProTable, type ProTableColumn } from '@/components/common'
+import { ProChip, ProRowActions, ProSelect, ProTable, type ProTableColumn } from '@/components/common'
 import {
   ANNOUNCEMENT_SOURCE_LABELS,
   MESSAGES_DEFAULT_PAGE,
@@ -391,24 +391,24 @@ export function MessagesPage({
               </button>
             </div>
 
-            <label className="flex items-center gap-1.5 text-xs text-muted">
-              <span>级别</span>
-              <select
+            <div className="flex items-center gap-1.5 text-xs text-muted">
+              <label htmlFor="messages-notif-level">级别</label>
+              <ProSelect
+                id="messages-notif-level"
                 aria-label="按通知级别筛选"
+                fullWidth={false}
+                className="w-32"
                 value={notifLevel}
-                onChange={(event) => {
-                  setNotifLevel(event.target.value as '' | NotificationLevel)
+                onChange={(nextValue) => {
+                  setNotifLevel(nextValue as '' | NotificationLevel)
                   setNotifPage(1)
                 }}
-                className="h-8 rounded-md border border-separator bg-surface px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                {LEVEL_FILTER_OPTIONS.map((opt) => (
-                  <option key={opt.value || 'all'} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                options={LEVEL_FILTER_OPTIONS.map((opt) => ({
+                  value: opt.value,
+                  label: opt.label,
+                }))}
+              />
+            </div>
           </div>
 
           <div className="flex items-center gap-2">
@@ -509,24 +509,24 @@ export function MessagesPage({
               </button>
             </div>
 
-            <label className="flex items-center gap-1.5 text-xs text-muted">
-              <span>级别</span>
-              <select
+            <div className="flex items-center gap-1.5 text-xs text-muted">
+              <label htmlFor="messages-ann-level">级别</label>
+              <ProSelect
+                id="messages-ann-level"
                 aria-label="按公告级别筛选"
+                fullWidth={false}
+                className="w-32"
                 value={annLevel}
-                onChange={(event) => {
-                  setAnnLevel(event.target.value as '' | NotificationLevel)
+                onChange={(nextValue) => {
+                  setAnnLevel(nextValue as '' | NotificationLevel)
                   setAnnPage(1)
                 }}
-                className="h-8 rounded-md border border-separator bg-surface px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                {LEVEL_FILTER_OPTIONS.map((opt) => (
-                  <option key={opt.value || 'all'} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                options={LEVEL_FILTER_OPTIONS.map((opt) => ({
+                  value: opt.value,
+                  label: opt.label,
+                }))}
+              />
+            </div>
           </div>
 
           <Button

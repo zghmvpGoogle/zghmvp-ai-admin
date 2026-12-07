@@ -20,6 +20,7 @@ import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'
 import { createSessionManager, resolveTenantUnavailableMessage } from '@/lib/session-manager'
 import { sessionStore } from '@/stores/session-store'
+import { selectProOption } from '@/test/pro-controls-helpers'
 
 const server = setupServer(...handlers)
 
@@ -228,7 +229,7 @@ describe('S3B-P4 平台排障限时授权与排障模式横幅', () => {
     expect(await within(drawer).findByText('请选择被授权的平台管理员')).toBeInTheDocument()
 
     // 填完后提交，收到 GRANT_EXCEEDS_OPERATOR 显示权限中文名与部门名
-    await user.selectOptions(within(drawer).getByLabelText('被授权平台管理员'), ADMIN_ID)
+    await selectProOption(user, within(drawer).getByLabelText('被授权平台管理员'), /平台管理员/)
     await user.click(within(drawer).getByText('查看员工'))
     await user.type(within(drawer).getByLabelText(/授权原因/), '协助排查问题')
     await user.click(within(drawer).getByRole('button', { name: '确认授权' }))

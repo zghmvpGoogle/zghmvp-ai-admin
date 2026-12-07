@@ -18,6 +18,7 @@ import {
   hasPermission,
   ProChip,
   ProRowActions,
+  ProSelect,
   ProStatusDot,
   ProTable,
   QueryFilter,
@@ -144,26 +145,26 @@ function UsersFilterBar({
         className: 'min-w-[250px]',
         content: (
           <div className="flex items-center gap-2">
-            <select
+            <ProSelect
               id="filter-user-department"
               aria-label="归属部门"
               value={draftDeptId}
-              onChange={(e) => {
-                setDraftDeptId(e.target.value)
+              onChange={(nextValue) => {
+                setDraftDeptId(nextValue)
               }}
-              className="h-8 min-w-0 flex-1 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              <option value="">全部可见部门</option>
-              {filterDepartments.map((dept) => {
-                const indent = dept.depth > 0 ? `${'　'.repeat(dept.depth)}└ ` : ''
-                return (
-                  <option key={dept.department_id} value={dept.department_id} disabled={!dept.selectable}>
-                    {indent}
-                    {dept.name}
-                  </option>
-                )
-              })}
-            </select>
+              className="min-w-0 flex-1"
+              options={[
+                { value: '', label: '全部可见部门' },
+                ...filterDepartments.map((dept) => {
+                  const indent = dept.depth > 0 ? `${'　'.repeat(dept.depth)}└ ` : ''
+                  return {
+                    value: dept.department_id,
+                    label: `${indent}${dept.name}`,
+                    disabled: !dept.selectable,
+                  }
+                }),
+              ]}
+            />
 
             <Switch
               size="sm"
@@ -188,19 +189,19 @@ function UsersFilterBar({
         htmlFor: 'filter-user-status',
         className: 'min-w-[140px]',
         content: (
-          <select
+          <ProSelect
             id="filter-user-status"
             aria-label="成员状态"
             value={draftStatus}
-            onChange={(e) => {
-              setDraftStatus(e.target.value)
+            onChange={(nextValue) => {
+              setDraftStatus(nextValue)
             }}
-            className="h-8 w-full rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <option value="">全部状态</option>
-            <option value={TenantMembershipStatus.active}>正常</option>
-            <option value={TenantMembershipStatus.disabled}>已停用</option>
-          </select>
+            options={[
+              { value: '', label: '全部状态' },
+              { value: TenantMembershipStatus.active, label: '正常' },
+              { value: TenantMembershipStatus.disabled, label: '已停用' },
+            ]}
+          />
         ),
       },
       {
@@ -209,22 +210,21 @@ function UsersFilterBar({
         htmlFor: 'filter-user-role',
         className: 'min-w-[160px]',
         content: (
-          <select
+          <ProSelect
             id="filter-user-role"
             aria-label="角色"
             value={draftRoleId}
-            onChange={(e) => {
-              setDraftRoleId(e.target.value)
+            onChange={(nextValue) => {
+              setDraftRoleId(nextValue)
             }}
-            className="h-8 w-full rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <option value="">全部角色</option>
-            {filterRoles.map((role) => (
-              <option key={role.role_id} value={role.role_id}>
-                {role.name}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: '', label: '全部角色' },
+              ...filterRoles.map((role) => ({
+                value: role.role_id,
+                label: role.name,
+              })),
+            ]}
+          />
         ),
       },
     ],

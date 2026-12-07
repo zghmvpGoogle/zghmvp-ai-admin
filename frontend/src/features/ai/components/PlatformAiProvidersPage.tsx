@@ -1,4 +1,4 @@
-import { Alert, Button, Card, CloseButton, Drawer, Spinner, Switch, Tabs } from '@heroui/react'
+import { Alert, Button, Card, CloseButton, Drawer, Input, Spinner, Switch, Tabs } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { BookOpen, KeyRound, Plus, RefreshCw, ShieldCheck, Sparkles, Wifi } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -15,7 +15,17 @@ import {
   SessionType,
   type TestAiConnectionResponse,
 } from '@/api/generated/model'
-import { hasPermission, ProChip, ProRowActions, ProStatusDot, ProTable, type ProTableColumn } from '@/components/common'
+import {
+  hasPermission,
+  ProChip,
+  ProMonthPicker,
+  ProNumberInput,
+  ProRowActions,
+  ProSelect,
+  ProStatusDot,
+  ProTable,
+  type ProTableColumn,
+} from '@/components/common'
 import {
   AI_PERMISSIONS,
   AI_PROVIDER_LABELS,
@@ -224,8 +234,9 @@ function PlatformProviderCard({
           {provider.dev_only ? '开发测试接口地址（仅允许 https:// 或回环 http://）' : '核准固定接口地址（只读）'}
         </span>
         {provider.dev_only ? (
-          <input
+          <Input
             type="url"
+            fullWidth
             aria-label={`${provider.name}接口地址`}
             data-testid={`provider-dev-url-${provider.provider_code}`}
             value={draft.devBaseUrlInput}
@@ -234,7 +245,7 @@ function PlatformProviderCard({
               setDraft((prev) => ({ ...prev, devBaseUrlInput: e.target.value }))
             }}
             placeholder="http://127.0.0.1:19100/v1"
-            className="h-8 w-full rounded-md border border-border bg-surface px-2.5 font-mono text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
+            className="font-mono text-xs"
           />
         ) : (
           <div className="flex items-center gap-1.5 rounded-md border border-separator bg-surface-secondary px-2.5 py-1.5 font-mono text-xs text-muted">
@@ -258,8 +269,9 @@ function PlatformProviderCard({
 
         {canEdit ? (
           <div className="flex flex-col gap-2">
-            <input
+            <Input
               type="password"
+              fullWidth
               autoComplete="new-password"
               aria-label={`更换 ${provider.name} 平台密钥`}
               data-testid={`provider-key-input-${provider.provider_code}`}
@@ -270,7 +282,7 @@ function PlatformProviderCard({
               placeholder={
                 provider.key.configured ? '输入新密钥以更换（留空则保留原密钥）' : '输入平台 API 密钥（至少 12 位）'
               }
-              className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
+              className="text-xs"
             />
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -307,26 +319,25 @@ function PlatformProviderCard({
       {/* 安全测试连接（仅展示结果标签与耗时，不回显上游响应正文） */}
       {canEdit ? (
         <div className="flex flex-wrap items-center gap-2 border-t border-separator pt-2.5">
-          <select
+          <ProSelect
             aria-label={`选择 ${provider.name} 测试模型`}
             data-testid={`provider-test-model-${provider.provider_code}`}
             value={effectiveTestModelId}
             disabled={models.length === 0}
-            onChange={(e) => {
-              setDraft((prev) => ({ ...prev, testModelId: e.target.value }))
+            placeholder="暂无已登记模型"
+            className="min-w-[140px] flex-1"
+            onChange={(nextValue) => {
+              setDraft((prev) => ({ ...prev, testModelId: nextValue }))
             }}
-            className="h-8 min-w-[140px] flex-1 rounded-md border border-border bg-surface px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
-          >
-            {models.length === 0 ? (
-              <option value="">暂无已登记模型</option>
-            ) : (
-              models.map((m) => (
-                <option key={m.model_id} value={m.model_id}>
-                  {m.display_name}（{m.model_name}）
-                </option>
-              ))
-            )}
-          </select>
+            options={
+              models.length === 0
+                ? [{ value: '', label: '暂无已登记模型' }]
+                : models.map((m) => ({
+                    value: m.model_id,
+                    label: `${m.display_name}（${m.model_name}）`,
+                  }))
+            }
+          />
           <Button
             type="button"
             size="sm"
@@ -517,74 +528,70 @@ function PlatformSceneRouteRow({
           <label htmlFor={`platform-primary-${route.scene}`} className="text-xs font-medium text-muted">
             主用模型
           </label>
-          <select
+          <ProSelect
             id={`platform-primary-${route.scene}`}
+            aria-label="主用模型"
             data-testid={`platform-route-primary-${route.scene}`}
+            placeholder="请选择主用模型"
             value={draft.primaryModelId}
             disabled={!canEdit}
-            onChange={(e) => {
-              setDraft((prev) => ({ ...prev, primaryModelId: e.target.value }))
+            onChange={(nextValue) => {
+              setDraft((prev) => ({ ...prev, primaryModelId: nextValue }))
             }}
-            className="h-8 rounded-md border border-border bg-surface px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
-          >
-            <option value="">请选择主用模型</option>
-            {selectableModels.map((m) => (
-              <option key={m.model_id} value={m.model_id}>
-                {m.display_name}（{m.provider_code}）
-              </option>
-            ))}
-          </select>
+            options={selectableModels.map((m) => ({
+              value: m.model_id,
+              label: `${m.display_name}（${m.provider_code}）`,
+            }))}
+          />
         </div>
 
         <div className="flex flex-col gap-1">
           <label htmlFor={`platform-backup-${route.scene}`} className="text-xs font-medium text-muted">
             备用模型（可选）
           </label>
-          <select
+          <ProSelect
             id={`platform-backup-${route.scene}`}
+            aria-label="备用模型（可选）"
             data-testid={`platform-route-backup-${route.scene}`}
             value={draft.backupModelId}
             disabled={!canEdit}
-            onChange={(e) => {
-              setDraft((prev) => ({ ...prev, backupModelId: e.target.value }))
+            onChange={(nextValue) => {
+              setDraft((prev) => ({ ...prev, backupModelId: nextValue }))
             }}
-            className="h-8 rounded-md border border-border bg-surface px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
-          >
-            <option value="">不设置备用模型</option>
-            {selectableModels
-              .filter((m) => m.model_id !== draft.primaryModelId)
-              .map((m) => (
-                <option key={m.model_id} value={m.model_id}>
-                  {m.display_name}（{m.provider_code}）
-                </option>
-              ))}
-          </select>
+            options={[
+              { value: '', label: '不设置备用模型' },
+              ...selectableModels
+                .filter((m) => m.model_id !== draft.primaryModelId)
+                .map((m) => ({
+                  value: m.model_id,
+                  label: `${m.display_name}（${m.provider_code}）`,
+                })),
+            ]}
+          />
         </div>
 
         <div className="flex flex-col gap-1">
           <label htmlFor={`platform-prompt-${route.scene}`} className="text-xs font-medium text-muted">
             提示词版本
           </label>
-          <select
+          <ProSelect
             id={`platform-prompt-${route.scene}`}
+            aria-label="提示词版本"
             data-testid={`platform-route-prompt-${route.scene}`}
             value={draft.promptVersion}
             disabled={!canEdit}
-            onChange={(e) => {
-              setDraft((prev) => ({ ...prev, promptVersion: e.target.value }))
+            onChange={(nextValue) => {
+              setDraft((prev) => ({ ...prev, promptVersion: nextValue }))
             }}
-            className="h-8 rounded-md border border-border bg-surface px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
-          >
-            {scenePrompts.length === 0 ? (
-              <option value={draft.promptVersion}>{draft.promptVersion}</option>
-            ) : (
-              scenePrompts.map((p) => (
-                <option key={p.version} value={p.version}>
-                  {p.version} · {p.title}
-                </option>
-              ))
-            )}
-          </select>
+            options={
+              scenePrompts.length === 0
+                ? [{ value: draft.promptVersion, label: draft.promptVersion }]
+                : scenePrompts.map((p) => ({
+                    value: p.version,
+                    label: `${p.version} · ${p.title}`,
+                  }))
+            }
+          />
         </div>
 
         <div className="flex items-end justify-between gap-2">
@@ -1024,16 +1031,13 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
               <label htmlFor="platform-ai-usage-month" className="text-xs font-medium text-muted">
                 统计月份
               </label>
-              <input
+              <ProMonthPicker
                 id="platform-ai-usage-month"
-                type="month"
+                aria-label="统计月份"
                 value={usageMonth}
-                onChange={(e) => {
-                  if (e.target.value) {
-                    setUsageMonth(e.target.value)
-                  }
+                onChange={(nextMonth) => {
+                  setUsageMonth(nextMonth)
                 }}
-                className="h-8 rounded-md border border-border bg-surface px-2.5 text-xs text-foreground tabular-nums focus-visible:outline-2 focus-visible:outline-accent"
               />
             </div>
             <span className="text-xs text-muted">统计口径：Asia/Shanghai 自然月</span>
@@ -1251,33 +1255,30 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                     <label htmlFor="model-drawer-provider" className="text-xs font-medium text-muted">
                       所属核准供应商
                     </label>
-                    <select
+                    <ProSelect
                       id="model-drawer-provider"
+                      aria-label="所属核准供应商"
                       data-testid="model-drawer-provider"
                       value={modelDrawer.providerCode}
                       disabled={modelDrawer.mode === 'edit'}
-                      onChange={(e) => {
-                        setModelDrawer((prev) =>
-                          prev ? { ...prev, providerCode: e.target.value as AiProviderCode } : null,
-                        )
+                      onChange={(nextValue) => {
+                        setModelDrawer((prev) => (prev ? { ...prev, providerCode: nextValue as AiProviderCode } : null))
                       }}
-                      className="h-8 rounded-md border border-border bg-surface px-2.5 text-xs text-foreground disabled:opacity-60"
-                    >
-                      {providers.map((p) => (
-                        <option key={p.provider_code} value={p.provider_code}>
-                          {p.name}（{p.provider_code}）
-                        </option>
-                      ))}
-                    </select>
+                      options={providers.map((p) => ({
+                        value: p.provider_code,
+                        label: `${p.name}（${p.provider_code}）`,
+                      }))}
+                    />
                   </div>
 
                   <div className="flex flex-col gap-1">
                     <label htmlFor="model-drawer-name" className="text-xs font-medium text-muted">
                       上游模型标识名
                     </label>
-                    <input
+                    <Input
                       id="model-drawer-name"
                       data-testid="model-drawer-name"
+                      fullWidth
                       type="text"
                       value={modelDrawer.modelName}
                       disabled={modelDrawer.mode === 'edit'}
@@ -1285,7 +1286,7 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                         setModelDrawer((prev) => (prev ? { ...prev, modelName: e.target.value } : null))
                       }}
                       placeholder="例如 deepseek-chat / qwen-plus"
-                      className="h-8 rounded-md border border-border bg-surface px-2.5 font-mono text-xs text-foreground disabled:opacity-60"
+                      className="font-mono text-xs"
                     />
                   </div>
 
@@ -1293,16 +1294,17 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                     <label htmlFor="model-drawer-display-name" className="text-xs font-medium text-muted">
                       中文展示名称
                     </label>
-                    <input
+                    <Input
                       id="model-drawer-display-name"
                       data-testid="model-drawer-display-name"
+                      fullWidth
                       type="text"
                       value={modelDrawer.displayName}
                       onChange={(e) => {
                         setModelDrawer((prev) => (prev ? { ...prev, displayName: e.target.value } : null))
                       }}
                       placeholder="例如 DeepSeek 对话标准版"
-                      className="h-8 rounded-md border border-border bg-surface px-2.5 text-xs text-foreground"
+                      className="text-xs"
                     />
                   </div>
 
@@ -1311,16 +1313,18 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                       <label htmlFor="model-drawer-input-price" className="text-xs font-medium text-muted">
                         输入单价（元/百万 Token）
                       </label>
-                      <input
+                      <ProNumberInput
                         id="model-drawer-input-price"
-                        type="number"
-                        step="0.0001"
-                        min="0"
-                        value={modelDrawer.inputPrice}
-                        onChange={(e) => {
-                          setModelDrawer((prev) => (prev ? { ...prev, inputPrice: e.target.value } : null))
+                        aria-label="输入单价（元/百万 Token）"
+                        step={0.0001}
+                        min={0}
+                        formatOptions={{ minimumFractionDigits: 0, maximumFractionDigits: 4, useGrouping: false }}
+                        value={modelDrawer.inputPrice.trim() === '' ? null : Number(modelDrawer.inputPrice)}
+                        onChange={(next) => {
+                          setModelDrawer((prev) =>
+                            prev ? { ...prev, inputPrice: next === null ? '' : String(next) } : null,
+                          )
                         }}
-                        className="h-8 rounded-md border border-border bg-surface px-2.5 text-xs text-foreground tabular-nums"
                       />
                     </div>
 
@@ -1328,16 +1332,18 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                       <label htmlFor="model-drawer-output-price" className="text-xs font-medium text-muted">
                         输出单价（元/百万 Token）
                       </label>
-                      <input
+                      <ProNumberInput
                         id="model-drawer-output-price"
-                        type="number"
-                        step="0.0001"
-                        min="0"
-                        value={modelDrawer.outputPrice}
-                        onChange={(e) => {
-                          setModelDrawer((prev) => (prev ? { ...prev, outputPrice: e.target.value } : null))
+                        aria-label="输出单价（元/百万 Token）"
+                        step={0.0001}
+                        min={0}
+                        formatOptions={{ minimumFractionDigits: 0, maximumFractionDigits: 4, useGrouping: false }}
+                        value={modelDrawer.outputPrice.trim() === '' ? null : Number(modelDrawer.outputPrice)}
+                        onChange={(next) => {
+                          setModelDrawer((prev) =>
+                            prev ? { ...prev, outputPrice: next === null ? '' : String(next) } : null,
+                          )
                         }}
-                        className="h-8 rounded-md border border-border bg-surface px-2.5 text-xs text-foreground tabular-nums"
                       />
                     </div>
                   </div>

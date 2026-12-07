@@ -11,7 +11,9 @@ import {
 import {
   Can,
   ProChip,
+  ProDateTimePicker,
   ProRowActions,
+  ProSelect,
   ProStatusDot,
   ProTable,
   QueryFilter,
@@ -104,18 +106,18 @@ function PlatformAuditFilterBar({
         key: 'occurred_from',
         label: '开始日期（必填）',
         htmlFor: 'platform-audit-from',
-        className: 'min-w-[156px]',
+        className: 'min-w-[172px]',
         content: (
-          <input
+          <ProDateTimePicker
             id="platform-audit-from"
-            type="date"
+            mode="date"
             required
+            clearable={false}
             aria-label="开始日期"
             value={draftFrom}
-            onChange={(e) => {
-              setDraftFrom(e.target.value)
+            onChange={(nextValue) => {
+              setDraftFrom(nextValue)
             }}
-            className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
           />
         ),
       },
@@ -123,18 +125,18 @@ function PlatformAuditFilterBar({
         key: 'occurred_to',
         label: '结束日期（必填）',
         htmlFor: 'platform-audit-to',
-        className: 'min-w-[156px]',
+        className: 'min-w-[172px]',
         content: (
-          <input
+          <ProDateTimePicker
             id="platform-audit-to"
-            type="date"
+            mode="date"
             required
+            clearable={false}
             aria-label="结束日期"
             value={draftTo}
-            onChange={(e) => {
-              setDraftTo(e.target.value)
+            onChange={(nextValue) => {
+              setDraftTo(nextValue)
             }}
-            className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
           />
         ),
       },
@@ -144,22 +146,21 @@ function PlatformAuditFilterBar({
         htmlFor: 'platform-audit-action',
         className: 'min-w-[190px]',
         content: (
-          <select
+          <ProSelect
             id="platform-audit-action"
             aria-label="动作"
             value={draftAction}
-            onChange={(e) => {
-              setDraftAction(e.target.value)
+            onChange={(nextValue) => {
+              setDraftAction(nextValue)
             }}
-            className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <option value="">全部动作</option>
-            {actions.map((item) => (
-              <option key={item.action} value={item.action}>
-                {item.label}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: '', label: '全部动作' },
+              ...actions.map((item) => ({
+                value: item.action,
+                label: item.label,
+              })),
+            ]}
+          />
         ),
       },
       {
@@ -168,19 +169,19 @@ function PlatformAuditFilterBar({
         htmlFor: 'platform-audit-outcome',
         className: 'min-w-[140px]',
         content: (
-          <select
+          <ProSelect
             id="platform-audit-outcome"
             aria-label="结果"
             value={draftOutcome}
-            onChange={(e) => {
-              setDraftOutcome(e.target.value)
+            onChange={(nextValue) => {
+              setDraftOutcome(nextValue)
             }}
-            className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <option value="">全部结果</option>
-            <option value={AuditOutcome.allowed}>允许</option>
-            <option value={AuditOutcome.denied}>拒绝</option>
-          </select>
+            options={[
+              { value: '', label: '全部结果' },
+              { value: AuditOutcome.allowed, label: '允许' },
+              { value: AuditOutcome.denied, label: '拒绝' },
+            ]}
+          />
         ),
       },
       {
@@ -189,22 +190,21 @@ function PlatformAuditFilterBar({
         htmlFor: 'platform-audit-actor-type',
         className: 'min-w-[150px]',
         content: (
-          <select
+          <ProSelect
             id="platform-audit-actor-type"
             aria-label="执行者类型"
             value={draftActorType}
-            onChange={(e) => {
-              setDraftActorType(e.target.value)
+            onChange={(nextValue) => {
+              setDraftActorType(nextValue)
             }}
-            className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <option value="">全部类型</option>
-            {Object.values(AuditActorType).map((actorType) => (
-              <option key={actorType} value={actorType}>
-                {PLATFORM_ACTOR_TYPE_LABELS[actorType]}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: '', label: '全部类型' },
+              ...Object.values(AuditActorType).map((actorType) => ({
+                value: actorType,
+                label: PLATFORM_ACTOR_TYPE_LABELS[actorType],
+              })),
+            ]}
+          />
         ),
       },
       {

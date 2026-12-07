@@ -15,6 +15,7 @@ import {
   FormField,
   hasPermission,
   ProRowActions,
+  ProSelect,
   ProTable,
   type ProRowActionItem,
   type ProTableColumn,
@@ -612,21 +613,23 @@ export function PermissionTemplatesPage({
                           className="flex flex-col gap-2 rounded-md border border-separator bg-surface-secondary p-3"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <select
+                            <ProSelect
                               aria-label={`条目 ${String(idx + 1)} 类型`}
+                              fullWidth={false}
+                              className="w-36"
                               value={item.item_type}
                               disabled={isSaving}
-                              onChange={(e) => {
-                                const nextType = e.target.value as TemplateItemType
+                              onChange={(nextValue) => {
+                                const nextType = nextValue as TemplateItemType
                                 updateDraftItems((prev) =>
                                   prev.map((row) => (row.key === item.key ? { ...row, item_type: nextType } : row)),
                                 )
                               }}
-                              className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-                            >
-                              <option value={TemplateItemType.role}>授予角色</option>
-                              <option value={TemplateItemType.group}>加入用户组</option>
-                            </select>
+                              options={[
+                                { value: TemplateItemType.role, label: '授予角色' },
+                                { value: TemplateItemType.group, label: '加入用户组' },
+                              ]}
+                            />
                             {draftItems.length > 1 ? (
                               <Button
                                 type="button"
@@ -646,83 +649,71 @@ export function PermissionTemplatesPage({
 
                           {item.item_type === TemplateItemType.role ? (
                             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                              <select
+                              <ProSelect
                                 aria-label={`条目 ${String(idx + 1)} 角色`}
+                                placeholder="选择角色"
                                 value={item.role_id}
                                 disabled={isSaving}
-                                onChange={(e) => {
-                                  const val = e.target.value
+                                onChange={(val) => {
                                   updateDraftItems((prev) =>
                                     prev.map((row) => (row.key === item.key ? { ...row, role_id: val } : row)),
                                   )
                                 }}
-                                className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-                              >
-                                <option value="">选择角色</option>
-                                {roles.map((r) => (
-                                  <option key={r.role_id} value={r.role_id}>
-                                    {r.name}（{r.code}）
-                                  </option>
-                                ))}
-                              </select>
-                              <select
+                                options={roles.map((r) => ({
+                                  value: r.role_id,
+                                  label: `${r.name}（${r.code}）`,
+                                }))}
+                              />
+                              <ProSelect
                                 aria-label={`条目 ${String(idx + 1)} 部门域方式`}
                                 value={item.department_mode}
                                 disabled={isSaving}
-                                onChange={(e) => {
-                                  const val = e.target.value as TemplateDepartmentMode
+                                onChange={(nextValue) => {
+                                  const val = nextValue as TemplateDepartmentMode
                                   updateDraftItems((prev) =>
                                     prev.map((row) => (row.key === item.key ? { ...row, department_mode: val } : row)),
                                   )
                                 }}
-                                className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-                              >
-                                <option value={TemplateDepartmentMode.target_primary}>目标员工主部门</option>
-                                <option value={TemplateDepartmentMode.fixed}>指定固定部门</option>
-                              </select>
+                                options={[
+                                  { value: TemplateDepartmentMode.target_primary, label: '目标员工主部门' },
+                                  { value: TemplateDepartmentMode.fixed, label: '指定固定部门' },
+                                ]}
+                              />
                               {item.department_mode === TemplateDepartmentMode.fixed ? (
-                                <select
+                                <ProSelect
                                   aria-label={`条目 ${String(idx + 1)} 指定部门`}
+                                  placeholder="选择指定部门"
                                   value={item.department_id}
                                   disabled={isSaving}
-                                  onChange={(e) => {
-                                    const val = e.target.value
+                                  onChange={(val) => {
                                     updateDraftItems((prev) =>
                                       prev.map((row) => (row.key === item.key ? { ...row, department_id: val } : row)),
                                     )
                                   }}
-                                  className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground sm:col-span-2"
-                                >
-                                  <option value="">选择指定部门</option>
-                                  {flatDepartments.map((entry) => (
-                                    <option key={entry.node.department_id} value={entry.node.department_id}>
-                                      {entry.depth > 0 ? `${'　'.repeat(entry.depth)}└ ` : ''}
-                                      {entry.node.name}
-                                    </option>
-                                  ))}
-                                </select>
+                                  className="sm:col-span-2"
+                                  options={flatDepartments.map((entry) => ({
+                                    value: entry.node.department_id,
+                                    label: `${entry.depth > 0 ? `${'　'.repeat(entry.depth)}└ ` : ''}${entry.node.name}`,
+                                  }))}
+                                />
                               ) : null}
                             </div>
                           ) : (
-                            <select
+                            <ProSelect
                               aria-label={`条目 ${String(idx + 1)} 用户组`}
+                              placeholder="选择用户组"
                               value={item.group_id}
                               disabled={isSaving}
-                              onChange={(e) => {
-                                const val = e.target.value
+                              onChange={(val) => {
                                 updateDraftItems((prev) =>
                                   prev.map((row) => (row.key === item.key ? { ...row, group_id: val } : row)),
                                 )
                               }}
-                              className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-                            >
-                              <option value="">选择用户组</option>
-                              {groups.map((g) => (
-                                <option key={g.group_id} value={g.group_id}>
-                                  {g.name}（{g.code}）
-                                </option>
-                              ))}
-                            </select>
+                              options={groups.map((g) => ({
+                                value: g.group_id,
+                                label: `${g.name}（${g.code}）`,
+                              }))}
+                            />
                           )}
                         </div>
                       ))}
@@ -783,22 +774,20 @@ export function PermissionTemplatesPage({
                 </Alert>
               ) : null}
               <FormField label="目标员工" htmlFor="apply-tpl-employee" required>
-                <select
+                <ProSelect
                   id="apply-tpl-employee"
+                  aria-label="目标员工"
+                  placeholder="请选择目标员工"
                   value={applyEmployeeId}
                   disabled={applyMutation.isPending}
-                  onChange={(e) => {
-                    setApplyEmployeeId(e.target.value)
+                  onChange={(nextValue) => {
+                    setApplyEmployeeId(nextValue)
                   }}
-                  className="h-9 w-full rounded-md border border-separator bg-surface px-3 text-sm text-foreground"
-                >
-                  <option value="">请选择目标员工</option>
-                  {employees.map((e) => (
-                    <option key={e.employee_id} value={e.employee_id}>
-                      {e.display_name}（{e.employee_no} · {e.primary_department.name}）
-                    </option>
-                  ))}
-                </select>
+                  options={employees.map((e) => ({
+                    value: e.employee_id,
+                    label: `${e.display_name}（${e.employee_no} · ${e.primary_department.name}）`,
+                  }))}
+                />
               </FormField>
             </Modal.Body>
             <Modal.Footer>
@@ -855,40 +844,36 @@ export function PermissionTemplatesPage({
                 </Alert>
               ) : null}
               <FormField label="源员工（复制来源）" htmlFor="copy-source-employee" required>
-                <select
+                <ProSelect
                   id="copy-source-employee"
+                  aria-label="源员工（复制来源）"
+                  placeholder="请选择源员工"
                   value={copySourceId}
                   disabled={copyMutation.isPending}
-                  onChange={(e) => {
-                    setCopySourceId(e.target.value)
+                  onChange={(nextValue) => {
+                    setCopySourceId(nextValue)
                   }}
-                  className="h-9 w-full rounded-md border border-separator bg-surface px-3 text-sm text-foreground"
-                >
-                  <option value="">请选择源员工</option>
-                  {employees.map((e) => (
-                    <option key={e.employee_id} value={e.employee_id}>
-                      {e.display_name}（{e.employee_no} · {e.primary_department.name}）
-                    </option>
-                  ))}
-                </select>
+                  options={employees.map((e) => ({
+                    value: e.employee_id,
+                    label: `${e.display_name}（${e.employee_no} · ${e.primary_department.name}）`,
+                  }))}
+                />
               </FormField>
               <FormField label="目标员工（接收授权）" htmlFor="copy-target-employee" required>
-                <select
+                <ProSelect
                   id="copy-target-employee"
+                  aria-label="目标员工（接收授权）"
+                  placeholder="请选择目标员工"
                   value={copyTargetId}
                   disabled={copyMutation.isPending}
-                  onChange={(e) => {
-                    setCopyTargetId(e.target.value)
+                  onChange={(nextValue) => {
+                    setCopyTargetId(nextValue)
                   }}
-                  className="h-9 w-full rounded-md border border-separator bg-surface px-3 text-sm text-foreground"
-                >
-                  <option value="">请选择目标员工</option>
-                  {employees.map((e) => (
-                    <option key={e.employee_id} value={e.employee_id}>
-                      {e.display_name}（{e.employee_no} · {e.primary_department.name}）
-                    </option>
-                  ))}
-                </select>
+                  options={employees.map((e) => ({
+                    value: e.employee_id,
+                    label: `${e.display_name}（${e.employee_no} · ${e.primary_department.name}）`,
+                  }))}
+                />
               </FormField>
             </Modal.Body>
             <Modal.Footer>

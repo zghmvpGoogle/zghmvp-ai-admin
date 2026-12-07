@@ -158,6 +158,8 @@ test.describe
   const secondAdminUsername = `plat_s5a_${RUN_TAG}`
 
   test.beforeAll(async ({ fullstack }) => {
+    // Playwright 的 describe.configure({ timeout }) 不自动延长 beforeAll 钩子，显式放宽至 150s
+    test.setTimeout(150_000)
     expect(fullstack.workerPid).not.toBeNull()
     expect(isProcessGroupAlive(fullstack.workerPid)).toBe(true)
     expect(fullstack.secondaryBackendPid).not.toBeNull()
@@ -681,7 +683,8 @@ test.describe
     browser,
     fullstack,
   }) => {
-    test.setTimeout(90_000)
+    // 该场景含 3 组共 6 个独立浏览器上下文且首次命中第二实例 Vite 冷编译，放宽至 150s
+    test.setTimeout(150_000)
     const secondaryBase = fullstack.secondaryBaseURL ?? fullstack.baseURL
 
     // 4a) 同一账号（chen_jing）在实例 A 保持 SSE，在第二浏览器上下文（实例 B）修改密码 → 实例 A 立即收到 session_closed 并回 /login

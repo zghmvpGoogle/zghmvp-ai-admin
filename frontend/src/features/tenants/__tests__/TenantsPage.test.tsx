@@ -1,5 +1,5 @@
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -21,6 +21,7 @@ import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'
 import { createSessionManager } from '@/lib/session-manager'
 import { sessionStore } from '@/stores/session-store'
+import { clearProDateSegment, fillProDateTimePicker } from '@/test/pro-controls-helpers'
 
 const server = setupServer(...handlers)
 
@@ -687,14 +688,14 @@ describe('TenantsPage 租户管理列表与生命周期操作', () => {
       expect(within(dialog).getByRole('heading', { name: '修改到期时间' })).toBeInTheDocument()
 
       // 1. 输入过去时间 → 前端即时校验拦截，不发请求
-      const dateInput = within(dialog).getByLabelText('到期时间（北京时间 UTC+8）')
-      fireEvent.change(dateInput, { target: { value: '2020-01-01T08:00' } })
+      const datePicker = within(dialog).getByRole('group', { name: '到期时间（北京时间 UTC+8）' })
+      await fillProDateTimePicker(user, datePicker, '2020-01-01T08:00')
       expect(await within(dialog).findByText('到期时间必须晚于当前时间')).toBeInTheDocument()
       await user.click(within(dialog).getByRole('button', { name: '保存' }))
       expect(expiryCallCount).toBe(0)
 
       // 2. 输入未来时间 → 首次提交命中后端 422 VALIDATION_FAILED → 错误精准标在字段下
-      fireEvent.change(dateInput, { target: { value: '2030-06-15T18:30' } })
+      await fillProDateTimePicker(user, datePicker, '2030-06-15T18:30')
       await waitFor(() => {
         expect(within(dialog).queryByText('到期时间必须晚于当前时间')).not.toBeInTheDocument()
       })
@@ -970,27 +971,10 @@ describe('TenantsPage 租户管理列表与生命周期操作', () => {
       await user.click(within(alphaRow).getByRole('button', { name: '改到期' }))
 
       const dialog = await screen.findByRole('dialog')
-      const dateInput = within(dialog).getByLabelText<HTMLInputElement>('到期时间（北京时间 UTC+8）')
+      const datePicker = within(dialog).getByRole('group', { name: '到期时间（北京时间 UTC+8）' })
 
-      // 模拟浏览器中部分删除 datetime-local 分段：value 变空但 validity.badInput === true
-      const badValidity: ValidityState = {
-        badInput: true,
-        customError: false,
-        patternMismatch: false,
-        rangeOverflow: false,
-        rangeUnderflow: false,
-        stepMismatch: false,
-        tooLong: false,
-        tooShort: false,
-        typeMismatch: false,
-        valid: false,
-        valueMissing: false,
-      }
-      Object.defineProperty(dateInput, 'validity', {
-        value: badValidity,
-        configurable: true,
-      })
-      fireEvent.input(dateInput, { target: { value: '' } })
+      // 真实通过键盘部分删除 ProDateTimePicker 的月份分段：进入不完整输入态（data-incomplete="true"）
+      await clearProDateSegment(user, datePicker, 'month')
 
       // 断言立即标出字段错误，且点击保存绝不发出写请求
       expect(await within(dialog).findByText('请输入完整的日期时间，或点击「清空为不到期」')).toBeInTheDocument()

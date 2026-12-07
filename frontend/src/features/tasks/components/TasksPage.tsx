@@ -15,6 +15,7 @@ import {
   hasPermission,
   ProChip,
   ProRowActions,
+  ProSelect,
   ProStatusDot,
   ProTable,
   QueryFilter,
@@ -85,22 +86,21 @@ function TasksFilterBar({ workspace, search, isSubmitting, onApply, onReset }: T
         htmlFor: 'filter-task-status',
         className: 'min-w-[160px]',
         content: (
-          <select
+          <ProSelect
             id="filter-task-status"
             aria-label="任务状态"
             value={draftStatus}
-            onChange={(e) => {
-              setDraftStatus(e.target.value)
+            onChange={(nextValue) => {
+              setDraftStatus(nextValue)
             }}
-            className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <option value="">全部状态</option>
-            {Object.values(TaskStatus).map((status) => (
-              <option key={status} value={status}>
-                {TASK_STATUS_META[status].label}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: '', label: '全部状态' },
+              ...Object.values(TaskStatus).map((status) => ({
+                value: status,
+                label: TASK_STATUS_META[status].label,
+              })),
+            ]}
+          />
         ),
       },
       {
@@ -109,22 +109,21 @@ function TasksFilterBar({ workspace, search, isSubmitting, onApply, onReset }: T
         htmlFor: 'filter-task-kind',
         className: 'min-w-[180px]',
         content: (
-          <select
+          <ProSelect
             id="filter-task-kind"
             aria-label="任务类型"
             value={draftKind}
-            onChange={(e) => {
-              setDraftKind(e.target.value)
+            onChange={(nextValue) => {
+              setDraftKind(nextValue)
             }}
-            className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <option value="">全部类型</option>
-            {kindOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: '', label: '全部类型' },
+              ...kindOptions.map((option) => ({
+                value: option.value,
+                label: option.label,
+              })),
+            ]}
+          />
         ),
       },
     ],

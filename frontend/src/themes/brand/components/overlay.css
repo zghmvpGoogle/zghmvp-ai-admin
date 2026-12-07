@@ -5,12 +5,22 @@
 .dropdown__popover,
 .combo-box__popover,
 .autocomplete__popover,
+.date-picker__popover,
+.date-range-picker__popover,
 .modal__dialog,
 .alert-dialog__dialog,
 .toast,
 .alert {
   border-radius: var(--radius);
   border: 1px solid var(--separator);
+}
+
+/* 日历面板收敛至 Ant Design 5 风格 6px 微圆角 */
+.calendar__cell,
+.calendar__nav-button,
+.calendar-year-picker__trigger,
+.calendar-year-picker__year-cell {
+  border-radius: var(--field-radius);
 }
 
 /* 重申全屏弹窗无圆角无边框 */
@@ -44,5 +54,17 @@
   &[data-selected='true'] {
     background-color: var(--accent-soft);
     color: var(--accent-soft-foreground);
+    font-weight: 500;
+
+    .list-box-item__indicator {
+      color: var(--accent-soft-foreground);
+    }
+
+    @media (hover: hover) {
+      &:hover,
+      &[data-hovered='true'] {
+        background-color: var(--accent-soft-hover);
+      }
+    }
   }
 }

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 
 import { ErrorCode, FieldPolicyLevel, type EmployeeCreatedResponse, type EmployeeDetail } from '@/api/generated/model'
-import { applyServerValidationErrors, FormField } from '@/components/common'
+import { applyServerValidationErrors, FormField, ProSelect } from '@/components/common'
 import { flattenDepartmentTree } from '@/features/org'
 import {
   useCreateEmployee,
@@ -495,12 +495,14 @@ export function EmployeeFormDrawer({
                     required
                     error={form.formState.errors.primary_department_id?.message}
                   >
-                    <select
+                    <ProSelect
                       id="emp-primary-dept"
+                      aria-label="主部门"
                       disabled={isPending}
+                      isInvalid={Boolean(form.formState.errors.primary_department_id)}
+                      placeholder="请选择主部门"
                       value={watchedPrimaryDeptId}
-                      onChange={(event) => {
-                        const nextPrimary = event.target.value
+                      onChange={(nextPrimary) => {
                         form.setValue('primary_department_id', nextPrimary, { shouldDirty: true })
                         form.clearErrors('primary_department_id')
                         if (watchedPartTimeDeptIds.includes(nextPrimary)) {
@@ -510,19 +512,15 @@ export function EmployeeFormDrawer({
                           )
                         }
                       }}
-                      className="h-9 w-full rounded-md border border-separator bg-surface px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
-                    >
-                      <option value="">请选择主部门</option>
-                      {departmentChoices.map((dept) => {
+                      options={departmentChoices.map((dept) => {
                         const indent = dept.depth > 0 ? `${'　'.repeat(dept.depth)}└ ` : ''
-                        return (
-                          <option key={dept.department_id} value={dept.department_id} disabled={!dept.selectable}>
-                            {indent}
-                            {dept.name}
-                          </option>
-                        )
+                        return {
+                          value: dept.department_id,
+                          label: `${indent}${dept.name}`,
+                          disabled: !dept.selectable,
+                        }
                       })}
-                    </select>
+                    />
                   </FormField>
                 ) : employeeDetail ? (
                   <div className="rounded-md border border-separator bg-surface-secondary px-3 py-2 text-xs text-muted">

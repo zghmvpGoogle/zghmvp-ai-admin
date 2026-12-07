@@ -1,6 +1,7 @@
 import '@/lib/csp-init'
 import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
+import { I18nProvider } from 'react-aria-components'
 import { createRoot } from 'react-dom/client'
 
 import { router } from '@/app/router'
@@ -14,6 +15,8 @@ if (!rootElement) throw new Error('缺少 #root 挂载节点')
 
 createRoot(rootElement).render(
   <StrictMode>
-    <RouterProvider router={router} />
+    <I18nProvider locale="zh-CN">
+      <RouterProvider router={router} />
+    </I18nProvider>
   </StrictMode>,
 )

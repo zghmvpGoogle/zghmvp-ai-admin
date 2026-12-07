@@ -29,6 +29,9 @@ import {
   DEFAULT_EMPTY_TIPTAP_DOC,
   hasPermission,
   ProChip,
+  ProDateTimePicker,
+  ProNumberInput,
+  ProSelect,
   RichTextEditor,
   RichTextView,
   serializeEditorDocForBackend,
@@ -887,14 +890,15 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
               <Card.Title className="text-sm font-semibold text-foreground">发布设置</Card.Title>
             </Card.Header>
             <Card.Content className="flex flex-col gap-4 p-4 text-xs">
-              <label className="flex flex-col gap-1.5 font-medium text-foreground">
-                <span>提醒级别</span>
-                <select
+              <div className="flex flex-col gap-1.5 font-medium text-foreground">
+                <label htmlFor="announcement-level-select">提醒级别</label>
+                <ProSelect
+                  id="announcement-level-select"
                   aria-label="提醒级别"
                   disabled={!canEditForm}
                   value={level}
-                  onChange={(event) => {
-                    const nextLevel = event.target.value as NotificationLevel
+                  onChange={(nextValue) => {
+                    const nextLevel = nextValue as NotificationLevel
                     setLevel(nextLevel)
                     if (nextLevel !== NotificationLevel.urgent) {
                       setEnforced(false)
@@ -903,15 +907,12 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
                     }
                     setIsDirty(true)
                   }}
-                  className="h-9 rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-                >
-                  {ANNOUNCEMENT_LEVEL_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label} — {opt.hint}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  options={ANNOUNCEMENT_LEVEL_OPTIONS.map((opt) => ({
+                    value: opt.value,
+                    label: `${opt.label} — ${opt.hint}`,
+                  }))}
+                />
+              </div>
 
               {level === NotificationLevel.urgent && !hasUrgentPerm ? (
                 <Alert status="warning">
@@ -953,18 +954,21 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
                     </div>
                   </Can>
 
-                  <label className="flex flex-col gap-1.5 font-medium text-foreground">
-                    <span>最短阅读时间（秒）</span>
-                    <Input
-                      type="number"
+                  <div className="flex flex-col gap-1.5 font-medium text-foreground">
+                    <label htmlFor="announcement-min-read-seconds">最短阅读时间（秒）</label>
+                    <ProNumberInput
+                      id="announcement-min-read-seconds"
                       aria-label="最短阅读时间"
                       min={0}
                       max={maxMinReadSeconds}
+                      step={1}
+                      formatOptions={{ maximumFractionDigits: 0, useGrouping: false }}
                       disabled={!canEditForm}
-                      value={String(minReadSeconds)}
-                      onChange={(event) => {
-                        const parsed = Number.parseInt(event.target.value, 10)
-                        setMinReadSeconds(Number.isNaN(parsed) ? 0 : Math.max(0, Math.min(parsed, maxMinReadSeconds)))
+                      value={minReadSeconds}
+                      onChange={(next) => {
+                        setMinReadSeconds(
+                          next === null ? 0 : Math.max(0, Math.min(Math.trunc(next), maxMinReadSeconds)),
+                        )
                         setIsDirty(true)
                       }}
                     />
@@ -972,47 +976,47 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
                       默认 {DEFAULT_URGENT_MIN_READ_SECONDS} 秒，允许范围 0–{formatNumber(maxMinReadSeconds)}{' '}
                       秒（受当前配置上限约束）。
                     </span>
-                  </label>
+                  </div>
                 </>
               ) : null}
 
-              <label className="flex flex-col gap-1.5 font-medium text-foreground">
-                <span>定时发布时间（选填）</span>
-                <input
-                  type="datetime-local"
+              <div className="flex flex-col gap-1.5 font-medium text-foreground">
+                <label htmlFor="announcement-scheduled-at">定时发布时间（选填）</label>
+                <ProDateTimePicker
+                  id="announcement-scheduled-at"
                   aria-label="定时发布时间"
                   disabled={!canEditForm}
                   value={scheduledAtLocal}
-                  onChange={(event) => {
-                    setScheduledAtLocal(event.target.value)
+                  onChange={(nextValue) => {
+                    setScheduledAtLocal(nextValue)
                     setIsDirty(true)
                   }}
-                  className="h-9 rounded-md border border-border bg-surface px-2.5 text-xs text-foreground tabular-nums focus-visible:outline-2 focus-visible:outline-accent"
                 />
                 <span className="font-normal text-muted">留空表示提交后立即生效。</span>
-              </label>
+              </div>
 
-              <label className="flex flex-col gap-1.5 font-medium text-foreground">
-                <span>
+              <div className="flex flex-col gap-1.5 font-medium text-foreground">
+                <label htmlFor="announcement-expires-at">
                   到期时间{level === NotificationLevel.banner ? <span className="text-danger"> *</span> : '（选填）'}
-                </span>
-                <input
-                  type="datetime-local"
+                </label>
+                <ProDateTimePicker
+                  id="announcement-expires-at"
                   aria-label="到期时间"
+                  required={level === NotificationLevel.banner}
+                  clearable={level !== NotificationLevel.banner}
                   disabled={!canEditForm}
                   value={expiresAtLocal}
-                  onChange={(event) => {
-                    setExpiresAtLocal(event.target.value)
+                  onChange={(nextValue) => {
+                    setExpiresAtLocal(nextValue)
                     setIsDirty(true)
                   }}
-                  className="h-9 rounded-md border border-border bg-surface px-2.5 text-xs text-foreground tabular-nums focus-visible:outline-2 focus-visible:outline-accent"
                 />
                 <span className="font-normal text-muted">
                   {level === NotificationLevel.banner
                     ? '横幅公告必须设置到期时间，到期后顶部横幅自动隐藏。'
                     : '到期后公告将不再拦截收件人或自动弹出提醒。'}
                 </span>
-              </label>
+              </div>
 
               <Switch
                 size="sm"

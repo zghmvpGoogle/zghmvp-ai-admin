@@ -12,7 +12,7 @@ import {
   type PlatformAnnouncementTargets,
   type TargetOptionItem,
 } from '@/api/generated/model'
-import { ProChip } from '@/components/common'
+import { ProCheckbox, ProChip, ProSelect } from '@/components/common'
 import type { AnnouncementsWorkspace } from '@/features/announcements/constants'
 import {
   useAnnouncementTargetOptionsQuery,
@@ -316,25 +316,21 @@ export function TargetSelectorCard({
                             {formatTargetDisplay(dept.department_id)}
                           </span>
                           <div className="flex items-center gap-2">
-                            <label className="inline-flex items-center gap-1 text-[11px] text-muted">
-                              <input
-                                type="checkbox"
-                                disabled={isReadOnly}
-                                checked={dept.include_descendants ?? true}
-                                onChange={(event) => {
-                                  const checked = event.target.checked
-                                  onTenantTargetsChange({
-                                    ...tenantTargets,
-                                    departments: selectedTenantDepts.map((item) =>
-                                      item.department_id === dept.department_id
-                                        ? { ...item, include_descendants: checked }
-                                        : item,
-                                    ),
-                                  })
-                                }}
-                              />
-                              含下级部门
-                            </label>
+                            <ProCheckbox
+                              disabled={isReadOnly}
+                              checked={dept.include_descendants ?? true}
+                              onChange={(checked) => {
+                                onTenantTargetsChange({
+                                  ...tenantTargets,
+                                  departments: selectedTenantDepts.map((item) =>
+                                    item.department_id === dept.department_id
+                                      ? { ...item, include_descendants: checked }
+                                      : item,
+                                  ),
+                                })
+                              }}
+                              label={<span className="text-[11px] text-muted">含下级部门</span>}
+                            />
                             {!isReadOnly ? (
                               <button
                                 type="button"
@@ -553,18 +549,20 @@ export function CollaboratorsCard({
         ) : null}
 
         <div className="flex items-center gap-2">
-          <select
+          <ProSelect
             aria-label="协作者类型"
+            fullWidth={false}
+            className="w-28 shrink-0"
             value={searchType}
-            onChange={(event) => {
-              setSearchType(event.target.value as ObjectGrantGranteeType)
+            onChange={(nextValue) => {
+              setSearchType(nextValue as ObjectGrantGranteeType)
               setKeyword('')
             }}
-            className="h-8 rounded-md border border-separator bg-surface px-2 text-xs text-foreground"
-          >
-            <option value={ObjectGrantGranteeType.employee}>按员工</option>
-            <option value={ObjectGrantGranteeType.department}>按部门</option>
-          </select>
+            options={[
+              { value: ObjectGrantGranteeType.employee, label: '按员工' },
+              { value: ObjectGrantGranteeType.department, label: '按部门' },
+            ]}
+          />
           <Input
             aria-label="搜索协作者"
             placeholder="输入姓名或部门搜索…"
@@ -617,11 +615,14 @@ export function CollaboratorsCard({
                   <span className="font-medium text-foreground">{grant.grantee_name}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <select
+                  <ProSelect
                     aria-label={`设置 ${grant.grantee_name} 的协作权限`}
+                    size="sm"
+                    fullWidth={false}
+                    className="w-24"
                     value={grant.access_level}
-                    onChange={(event) => {
-                      const nextLevel = event.target.value as ObjectGrantAccessLevel
+                    onChange={(nextValue) => {
+                      const nextLevel = nextValue as ObjectGrantAccessLevel
                       setGrants((prev) =>
                         prev.map((item) =>
                           item.grantee_type === grant.grantee_type && item.grantee_id === grant.grantee_id
@@ -630,11 +631,11 @@ export function CollaboratorsCard({
                         ),
                       )
                     }}
-                    className="h-7 rounded-sm border border-separator bg-surface px-1.5 text-xs text-foreground"
-                  >
-                    <option value={ObjectGrantAccessLevel.read}>只读</option>
-                    <option value={ObjectGrantAccessLevel.edit}>可编辑</option>
-                  </select>
+                    options={[
+                      { value: ObjectGrantAccessLevel.read, label: '只读' },
+                      { value: ObjectGrantAccessLevel.edit, label: '可编辑' },
+                    ]}
+                  />
                   <Button
                     isIconOnly
                     size="sm"

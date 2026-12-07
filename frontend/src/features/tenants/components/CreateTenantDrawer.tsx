@@ -25,6 +25,7 @@ import {
   type TenantProvisioningResponse,
 } from '@/api/generated/model'
 import { createTenant, listTenantAdminCandidates } from '@/api/generated/react-query/tenants/tenants'
+import { ProDateTimePicker } from '@/components/common'
 import {
   ADMIN_CANDIDATE_KEYWORD_MAX_LENGTH,
   ADMIN_CANDIDATE_KEYWORD_MIN_LENGTH,
@@ -376,7 +377,6 @@ interface CreateTenantFormInnerProps {
 }
 
 function CreateTenantFormInner({ onClose, onSuccess, onSubmittingChange }: CreateTenantFormInnerProps) {
-  const expiryInputRef = useRef<HTMLInputElement | null>(null)
   const [expiryResetKey, setExpiryResetKey] = useState(0)
   const [hasExpiryBadInput, setHasExpiryBadInput] = useState(false)
   const [selectedCandidate, setSelectedCandidate] = useState<TenantAdminCandidateItem | null>(null)
@@ -415,9 +415,6 @@ function CreateTenantFormInner({ onClose, onSuccess, onSubmittingChange }: Creat
   }
 
   const handleClearExpiry = () => {
-    if (expiryInputRef.current !== null) {
-      expiryInputRef.current.value = ''
-    }
     setExpiryResetKey((prev) => prev + 1)
     setHasExpiryBadInput(false)
     setValue('expires_at', '', { shouldValidate: false })
@@ -427,13 +424,7 @@ function CreateTenantFormInner({ onClose, onSuccess, onSubmittingChange }: Creat
 
   const onSubmit = async (values: CreateTenantFormValues) => {
     setFormError(null)
-    const effectiveBadInput =
-      expiryInputRef.current !== null ? expiryInputRef.current.validity.badInput : hasExpiryBadInput
-    if (effectiveBadInput) {
-      setHasExpiryBadInput(true)
-    }
-
-    const payloadResult = buildCreateTenantPayload(values, Date.now(), { badInput: effectiveBadInput })
+    const payloadResult = buildCreateTenantPayload(values, Date.now(), { badInput: hasExpiryBadInput })
     if (!payloadResult.ok) {
       setError('expires_at', { type: 'validate', message: payloadResult.expiryError })
       return
@@ -665,46 +656,33 @@ function CreateTenantFormInner({ onClose, onSuccess, onSubmittingChange }: Creat
               name="expires_at"
               render={({ field, fieldState }) => (
                 <div className="flex flex-col gap-2">
-                  <TextField
-                    fullWidth
+                  <ProDateTimePicker
+                    key={expiryResetKey}
                     name={field.name}
+                    label="到期时间（选填，北京时间 UTC+8）"
+                    description="留空表示「不到期」（永不过期）；填写具体时间时必须晚于当前时间"
+                    error={fieldState.error?.message ?? null}
                     value={field.value}
+                    disabled={isBusy}
+                    isInvalid={Boolean(fieldState.error)}
+                    onBlur={field.onBlur}
                     onChange={(nextValue) => {
-                      const nextBadInput = expiryInputRef.current?.validity.badInput === true
-                      setHasExpiryBadInput(nextBadInput)
                       field.onChange(nextValue)
                       setFormError(null)
+                      if (nextValue !== '') {
+                        setHasExpiryBadInput(false)
+                        void trigger('expires_at')
+                      }
                     }}
-                    onBlur={field.onBlur}
-                    isDisabled={isBusy}
-                    isInvalid={Boolean(fieldState.error)}
-                    validationBehavior="aria"
-                  >
-                    <Label className="text-sm font-medium text-foreground">到期时间（选填，北京时间 UTC+8）</Label>
-                    <Input
-                      key={expiryResetKey}
-                      ref={expiryInputRef}
-                      fullWidth
-                      type="datetime-local"
-                      className="tabular-nums"
-                      onInput={(event) => {
-                        const target = event.currentTarget
-                        const isBadInput = target.validity.badInput
-                        setHasExpiryBadInput(isBadInput)
-                        field.onChange(target.value)
-                        if (isBadInput) {
-                          setError('expires_at', { type: 'validate', message: INCOMPLETE_EXPIRY_INPUT_ERROR })
-                        } else {
-                          void trigger('expires_at')
-                        }
-                      }}
-                    />
-                    {fieldState.error?.message ? (
-                      <FieldError>{fieldState.error.message}</FieldError>
-                    ) : (
-                      <Description>留空表示「不到期」（永不过期）；填写具体时间时必须晚于当前时间</Description>
-                    )}
-                  </TextField>
+                    onIncompleteChange={(isIncomplete) => {
+                      setHasExpiryBadInput(isIncomplete)
+                      if (isIncomplete) {
+                        setError('expires_at', { type: 'validate', message: INCOMPLETE_EXPIRY_INPUT_ERROR })
+                      } else {
+                        void trigger('expires_at')
+                      }
+                    }}
+                  />
 
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs text-muted">

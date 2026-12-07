@@ -10,6 +10,7 @@ import {
   type FullstackEnv,
   type Slice3aGoldenSeedResult,
 } from './support/fullstack-harness'
+import { clickSidebarMenuLink } from './support/ui-helpers'
 
 interface WorkerFixtures {
   fullstack: FullstackEnv
@@ -168,7 +169,7 @@ test.describe.serial('配置与个人中心切片 S4 双实例全栈终验（真
       await enterTenantFromSelectTenant(page, seed.alphaName)
 
       // 进入租户系统参数页
-      await page.getByRole('navigation', { name: '租户工作区导航' }).getByRole('link', { name: '系统参数' }).click()
+      await clickSidebarMenuLink(page, '租户工作区导航', '系统与 AI 配置', '系统参数')
       await expect(page).toHaveURL(/\/system\/settings$/)
       await expect(page.getByRole('heading', { name: '系统参数' })).toBeVisible()
 
@@ -212,7 +213,7 @@ test.describe.serial('配置与个人中心切片 S4 双实例全栈终验（真
       await page.getByRole('button', { name: /平台管理/ }).click()
       await expect(page).toHaveURL(/\/platform\//)
 
-      await page.getByRole('navigation', { name: '平台管理导航' }).getByRole('link', { name: '系统参数' }).click()
+      await clickSidebarMenuLink(page, '平台管理导航', '系统与 AI 配置', '系统参数')
       await expect(page).toHaveURL(/\/platform\/settings$/)
       const platIdleRow = page.getByTestId('setting-item-session.idle_timeout_seconds')
       await platIdleRow.getByLabel('会话空闲超时').fill('7200')
@@ -223,7 +224,7 @@ test.describe.serial('配置与个人中心切片 S4 双实例全栈终验（真
       await page.getByTestId('workspace-switcher-trigger').click()
       await page.getByRole('button', { name: new RegExp(seed.alphaName) }).click()
       await expect(page).toHaveURL(/\/system\//)
-      await page.getByRole('navigation', { name: '租户工作区导航' }).getByRole('link', { name: '系统参数' }).click()
+      await clickSidebarMenuLink(page, '租户工作区导航', '系统与 AI 配置', '系统参数')
       await expect(page).toHaveURL(/\/system\/settings$/)
 
       const updatedIdleRow = page.getByTestId('setting-item-session.idle_timeout_seconds')
@@ -233,7 +234,7 @@ test.describe.serial('配置与个人中心切片 S4 双实例全栈终验（真
       // 清理还原平台默认会话空闲超时（恢复默认），不污染后续用例
       await page.getByTestId('workspace-switcher-trigger').click()
       await page.getByRole('button', { name: /平台管理/ }).click()
-      await page.getByRole('navigation', { name: '平台管理导航' }).getByRole('link', { name: '系统参数' }).click()
+      await clickSidebarMenuLink(page, '平台管理导航', '系统与 AI 配置', '系统参数')
       await page
         .getByTestId('setting-item-session.idle_timeout_seconds')
         .getByRole('button', { name: '恢复默认' })
@@ -315,7 +316,7 @@ test.describe.serial('配置与个人中心切片 S4 双实例全栈终验（真
       // 2) 平台管理员在实例 A 关闭平台水印
       await loginWithPassword(pageA, seed.adminUsername, currentAdminPassword)
       await enterPlatformFromSelectTenant(pageA)
-      await pageA.getByRole('navigation', { name: '平台管理导航' }).getByRole('link', { name: '系统参数' }).click()
+      await clickSidebarMenuLink(pageA, '平台管理导航', '系统与 AI 配置', '系统参数')
       await expect(pageA).toHaveURL(/\/platform\/settings$/)
 
       const platWmRow = pageA.getByTestId('setting-item-watermark.enabled')
@@ -342,7 +343,7 @@ test.describe.serial('配置与个人中心切片 S4 双实例全栈终验（真
       // 4) 租户管理员在实例 A 开启本租户 alpha 水印覆盖（平台关闭时允许租户调严开启）
       await pageA.getByTestId('workspace-switcher-trigger').click()
       await pageA.getByRole('button', { name: new RegExp(seed.alphaName) }).click()
-      await pageA.getByRole('navigation', { name: '租户工作区导航' }).getByRole('link', { name: '系统参数' }).click()
+      await clickSidebarMenuLink(pageA, '租户工作区导航', '系统与 AI 配置', '系统参数')
       await expect(pageA).toHaveURL(/\/system\/settings$/)
 
       await pageA.getByTestId('setting-switch-watermark.enabled').click()
@@ -519,7 +520,7 @@ test.describe.serial('配置与个人中心切片 S4 双实例全栈终验（真
       await loginWithPassword(page, seed.adminUsername, currentAdminPassword)
       await enterTenantFromSelectTenant(page, seed.alphaName)
 
-      await page.getByRole('navigation', { name: '租户工作区导航' }).getByRole('link', { name: '数据字典' }).click()
+      await clickSidebarMenuLink(page, '租户工作区导航', '系统与 AI 配置', '数据字典')
       await expect(page).toHaveURL(/\/system\/dictionaries/)
 
       // 1) 内置“成员状态”“提醒级别”完全只读，详情区与字典项区无任何写按钮
@@ -644,7 +645,7 @@ test.describe.serial('配置与个人中心切片 S4 双实例全栈终验（真
 
       await loginWithPassword(page, seed.adminUsername, currentAdminPassword)
       await enterPlatformFromSelectTenant(page)
-      await page.getByRole('navigation', { name: '平台管理导航' }).getByRole('link', { name: '系统参数' }).click()
+      await clickSidebarMenuLink(page, '平台管理导航', '系统与 AI 配置', '系统参数')
       await expect(page).toHaveURL(/\/platform\/settings$/)
 
       const dsnRow = page.getByTestId('setting-item-monitoring.server_dsn')

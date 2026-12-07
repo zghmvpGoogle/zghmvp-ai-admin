@@ -5,6 +5,7 @@ import type { PermissionHolderItem } from '@/api/generated/model'
 import {
   ProChip,
   ProRowActions,
+  ProSelect,
   ProTable,
   QueryFilter,
   type ProTableColumn,
@@ -69,26 +70,22 @@ export function PermissionHoldersPage({
         htmlFor: 'holders-perm-select',
         className: 'min-w-[260px]',
         content: (
-          <select
+          <ProSelect
             id="holders-perm-select"
             aria-label="选择要反查的权限码"
+            placeholder="请选择权限码"
             value={draftPermCode}
-            onChange={(e) => {
-              setDraftPermCode(e.target.value)
+            onChange={(nextValue) => {
+              setDraftPermCode(nextValue)
             }}
-            className="h-8 w-full rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-          >
-            <option value="">请选择权限码</option>
-            {permGroups.map((g) => (
-              <optgroup key={g.module} label={g.module_title}>
-                {g.permissions.map((p) => (
-                  <option key={p.code} value={p.code}>
-                    {p.title}（{p.code}）
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
+            options={permGroups.flatMap((g) =>
+              g.permissions.map((p) => ({
+                value: p.code,
+                label: `${p.title}（${p.code}）`,
+                description: g.module_title,
+              })),
+            )}
+          />
         ),
       },
       {
@@ -97,23 +94,21 @@ export function PermissionHoldersPage({
         htmlFor: 'holders-dept-select',
         className: 'min-w-[200px]',
         content: (
-          <select
+          <ProSelect
             id="holders-dept-select"
             aria-label="限定部门域"
             value={draftDeptId}
-            onChange={(e) => {
-              setDraftDeptId(e.target.value)
+            onChange={(nextValue) => {
+              setDraftDeptId(nextValue)
             }}
-            className="h-8 w-full rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-          >
-            <option value="">任意部门域</option>
-            {flatDepartments.map((entry) => (
-              <option key={entry.node.department_id} value={entry.node.department_id}>
-                {entry.depth > 0 ? `${'　'.repeat(entry.depth)}└ ` : ''}
-                {entry.node.name}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: '', label: '任意部门域' },
+              ...flatDepartments.map((entry) => ({
+                value: entry.node.department_id,
+                label: `${entry.depth > 0 ? `${'　'.repeat(entry.depth)}└ ` : ''}${entry.node.name}`,
+              })),
+            ]}
+          />
         ),
       },
     ],

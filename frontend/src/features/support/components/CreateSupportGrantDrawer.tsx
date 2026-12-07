@@ -1,9 +1,9 @@
-import { Alert, Button, Checkbox, Drawer, Input, Label, Radio, RadioGroup, Spinner, TextArea } from '@heroui/react'
+import { Alert, Button, Checkbox, Drawer, Label, Radio, RadioGroup, Spinner, TextArea } from '@heroui/react'
 import { ShieldCheck } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import { ErrorCode, SupportMaxFieldLevel, type SupportAccessGrantItem } from '@/api/generated/model'
-import { FormField, parseValidationDetail } from '@/components/common'
+import { FormField, parseValidationDetail, ProDateTimePicker, ProSelect } from '@/components/common'
 import { flattenDepartmentTree } from '@/features/org'
 import { SUPPORT_DEFAULT_MAX_HOURS, SUPPORT_MAX_FIELD_LEVEL_LABELS } from '@/features/support/constants'
 import {
@@ -264,24 +264,22 @@ export function CreateSupportGrantDrawer({
                   <span>正在加载可用平台管理员…</span>
                 </div>
               ) : (
-                <select
+                <ProSelect
                   id="support-admin-select"
                   aria-label="被授权平台管理员"
+                  placeholder="请选择平台管理员"
                   value={adminAccountId}
                   disabled={isPending}
-                  onChange={(event) => {
-                    setAdminAccountId(event.target.value)
+                  isInvalid={Boolean(fieldErrors.platform_admin_account_id)}
+                  onChange={(nextValue) => {
+                    setAdminAccountId(nextValue)
                     setFieldErrors((prev) => ({ ...prev, platform_admin_account_id: undefined }))
                   }}
-                  className="h-9 w-full rounded-md border border-separator bg-surface px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
-                >
-                  <option value="">请选择平台管理员</option>
-                  {candidates.map((admin) => (
-                    <option key={admin.account_id} value={admin.account_id}>
-                      {admin.display_name}（{admin.username}）
-                    </option>
-                  ))}
-                </select>
+                  options={candidates.map((admin) => ({
+                    value: admin.account_id,
+                    label: `${admin.display_name}（${admin.username}）`,
+                  }))}
+                />
               )}
             </FormField>
 
@@ -404,14 +402,17 @@ export function CreateSupportGrantDrawer({
               error={fieldErrors.expires_at}
             >
               <div className="flex flex-col gap-2">
-                <Input
+                <ProDateTimePicker
                   id="support-expires-at"
-                  type="datetime-local"
-                  step={1}
+                  aria-label="到期时间（Asia/Shanghai）"
+                  granularity="second"
+                  required
+                  clearable={false}
+                  isInvalid={Boolean(fieldErrors.expires_at)}
                   value={expiresAtLocal}
                   disabled={isPending}
-                  onChange={(event) => {
-                    setExpiresAtLocal(event.target.value)
+                  onChange={(nextValue) => {
+                    setExpiresAtLocal(nextValue)
                     setFieldErrors((prev) => ({ ...prev, expires_at: undefined }))
                   }}
                 />

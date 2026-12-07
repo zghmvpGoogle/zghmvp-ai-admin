@@ -1,4 +1,4 @@
-import { Alert, Button, Card, CloseButton, Label, ProgressBar, Spinner, Tabs } from '@heroui/react'
+import { Alert, Button, Card, CloseButton, Input, Label, ProgressBar, Spinner, Tabs } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { BookOpen, KeyRound, RefreshCw, RotateCcw, Sparkles, Wifi } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -16,7 +16,7 @@ import {
   type TenantAvailableAiModelItem,
   type TestAiConnectionResponse,
 } from '@/api/generated/model'
-import { hasPermission, ProChip } from '@/components/common'
+import { hasPermission, ProChip, ProMonthPicker, ProSelect } from '@/components/common'
 import {
   AI_PERMISSIONS,
   AI_PROVIDER_LABELS,
@@ -177,8 +177,9 @@ function TenantKeyCard({
             <KeyRound className="size-3.5" aria-hidden="true" />
             <span>仅用于核准固定接口地址；密钥提交后加密落库且接口永不回显。</span>
           </div>
-          <input
+          <Input
             type="password"
+            fullWidth
             autoComplete="new-password"
             aria-label={`配置 ${keyItem.provider_name} 租户自有密钥`}
             data-testid={`tenant-key-input-${keyItem.provider_code}`}
@@ -189,7 +190,7 @@ function TenantKeyCard({
             placeholder={
               keyItem.configured ? '输入新密钥以更换（至少 12 位）' : '输入本租户自有 API 密钥（至少 12 位）'
             }
-            className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
+            className="text-xs"
           />
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -224,26 +225,25 @@ function TenantKeyCard({
 
       {canEdit ? (
         <div className="flex flex-wrap items-center gap-2 border-t border-separator pt-2.5">
-          <select
+          <ProSelect
             aria-label={`选择 ${keyItem.provider_name} 测试模型`}
             data-testid={`tenant-key-test-model-${keyItem.provider_code}`}
             value={effectiveTestModelId}
             disabled={providerModels.length === 0 || !keyItem.configured}
-            onChange={(e) => {
-              setTestModelId(e.target.value)
+            placeholder="暂无可用模型"
+            className="min-w-[140px] flex-1"
+            onChange={(nextValue) => {
+              setTestModelId(nextValue)
             }}
-            className="h-8 min-w-[140px] flex-1 rounded-md border border-border bg-surface px-2 text-xs text-foreground disabled:opacity-60"
-          >
-            {providerModels.length === 0 ? (
-              <option value="">暂无可用模型</option>
-            ) : (
-              providerModels.map((m) => (
-                <option key={m.model_id} value={m.model_id}>
-                  {m.display_name}（{m.model_name}）
-                </option>
-              ))
-            )}
-          </select>
+            options={
+              providerModels.length === 0
+                ? [{ value: '', label: '暂无可用模型' }]
+                : providerModels.map((m) => ({
+                    value: m.model_id,
+                    label: `${m.display_name}（${m.model_name}）`,
+                  }))
+            }
+          />
           <Button
             type="button"
             size="sm"
@@ -454,93 +454,90 @@ function TenantSceneRouteCard({
           <label htmlFor={`tenant-keysource-${route.scene}`} className="text-xs font-medium text-muted">
             密钥与计费口径
           </label>
-          <select
+          <ProSelect
             id={`tenant-keysource-${route.scene}`}
+            aria-label="密钥与计费口径"
             data-testid={`tenant-route-keysource-${route.scene}`}
             value={keySource}
             disabled={!canEdit}
-            onChange={(e) => {
-              setKeySource(e.target.value as AiKeySource)
+            onChange={(nextValue) => {
+              setKeySource(nextValue as AiKeySource)
             }}
-            className="h-8 rounded-md border border-border bg-surface px-2 text-xs text-foreground disabled:opacity-60"
-          >
-            <option value={AiKeySource.platform}>使用平台额度</option>
-            <option value={AiKeySource.tenant}>使用本租户密钥</option>
-          </select>
+            options={[
+              { value: AiKeySource.platform, label: '使用平台额度' },
+              { value: AiKeySource.tenant, label: '使用本租户密钥' },
+            ]}
+          />
         </div>
 
         <div className="flex flex-col gap-1">
           <label htmlFor={`tenant-primary-${route.scene}`} className="text-xs font-medium text-muted">
             主用模型
           </label>
-          <select
+          <ProSelect
             id={`tenant-primary-${route.scene}`}
+            aria-label="主用模型"
             data-testid={`tenant-route-primary-${route.scene}`}
+            placeholder="请选择主用模型"
             value={primaryModelId}
             disabled={!canEdit}
-            onChange={(e) => {
-              setPrimaryModelId(e.target.value)
+            onChange={(nextValue) => {
+              setPrimaryModelId(nextValue)
             }}
-            className="h-8 rounded-md border border-border bg-surface px-2 text-xs text-foreground disabled:opacity-60"
-          >
-            <option value="">请选择主用模型</option>
-            {candidateModels.map((m) => (
-              <option key={m.model_id} value={m.model_id}>
-                {m.display_name}（{m.provider_name}）
-              </option>
-            ))}
-          </select>
+            options={candidateModels.map((m) => ({
+              value: m.model_id,
+              label: `${m.display_name}（${m.provider_name}）`,
+            }))}
+          />
         </div>
 
         <div className="flex flex-col gap-1">
           <label htmlFor={`tenant-backup-${route.scene}`} className="text-xs font-medium text-muted">
             备用模型（可选）
           </label>
-          <select
+          <ProSelect
             id={`tenant-backup-${route.scene}`}
+            aria-label="备用模型（可选）"
             data-testid={`tenant-route-backup-${route.scene}`}
             value={backupModelId}
             disabled={!canEdit}
-            onChange={(e) => {
-              setBackupModelId(e.target.value)
+            onChange={(nextValue) => {
+              setBackupModelId(nextValue)
             }}
-            className="h-8 rounded-md border border-border bg-surface px-2 text-xs text-foreground disabled:opacity-60"
-          >
-            <option value="">不设置备用模型</option>
-            {candidateModels
-              .filter((m) => m.model_id !== primaryModelId)
-              .map((m) => (
-                <option key={m.model_id} value={m.model_id}>
-                  {m.display_name}（{m.provider_name}）
-                </option>
-              ))}
-          </select>
+            options={[
+              { value: '', label: '不设置备用模型' },
+              ...candidateModels
+                .filter((m) => m.model_id !== primaryModelId)
+                .map((m) => ({
+                  value: m.model_id,
+                  label: `${m.display_name}（${m.provider_name}）`,
+                })),
+            ]}
+          />
         </div>
 
         <div className="flex flex-col gap-1">
           <label htmlFor={`tenant-prompt-${route.scene}`} className="text-xs font-medium text-muted">
             提示词版本
           </label>
-          <select
+          <ProSelect
             id={`tenant-prompt-${route.scene}`}
+            aria-label="提示词版本"
             data-testid={`tenant-route-prompt-${route.scene}`}
             value={promptVersion}
             disabled={!canEdit}
-            onChange={(e) => {
-              setPromptVersion(e.target.value)
+            onChange={(nextValue) => {
+              setPromptVersion(nextValue)
             }}
-            className="h-8 rounded-md border border-border bg-surface px-2 text-xs text-foreground disabled:opacity-60"
-          >
-            {scenePrompts.length === 0 ? (
-              <option value={promptVersion}>{promptVersion}</option>
-            ) : (
-              scenePrompts.map((p) => (
-                <option key={p.version} value={p.version}>
-                  {p.version} · {p.title}
-                </option>
-              ))
-            )}
-          </select>
+            options={
+              scenePrompts.length === 0
+                ? [{ value: promptVersion, label: promptVersion }]
+                : scenePrompts.map((p) => ({
+                    value: p.version,
+                    label: `${p.version} · ${p.title}`,
+                  }))
+            }
+          />
         </div>
 
         <div className="flex items-end justify-between gap-2">
@@ -887,16 +884,13 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
                 <label htmlFor="tenant-ai-usage-month" className="text-xs font-medium text-muted">
                   统计月份
                 </label>
-                <input
+                <ProMonthPicker
                   id="tenant-ai-usage-month"
-                  type="month"
+                  aria-label="统计月份"
                   value={usageMonth}
-                  onChange={(e) => {
-                    if (e.target.value) {
-                      setUsageMonth(e.target.value)
-                    }
+                  onChange={(nextMonth) => {
+                    setUsageMonth(nextMonth)
                   }}
-                  className="h-8 rounded-md border border-border bg-surface px-2.5 text-xs text-foreground tabular-nums focus-visible:outline-2 focus-visible:outline-accent"
                 />
               </div>
               <span className="text-xs text-muted">统计口径：Asia/Shanghai 自然月</span>

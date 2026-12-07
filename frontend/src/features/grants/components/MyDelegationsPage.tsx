@@ -27,7 +27,9 @@ import {
   FormField,
   parseValidationDetail,
   ProChip,
+  ProDateTimePicker,
   ProRowActions,
+  ProSelect,
   ProTable,
   type ProRowActionItem,
   type ProTableColumn,
@@ -397,11 +399,13 @@ export function MyDelegationsPage({
             </Tabs.ListContainer>
           </Tabs>
 
-          <select
+          <ProSelect
             aria-label="我的委托状态筛选"
+            fullWidth={false}
+            className="w-36"
             value={search.status ?? ''}
-            onChange={(e) => {
-              const val = e.target.value as DelegationFilterStatus | ''
+            onChange={(nextValue) => {
+              const val = nextValue as DelegationFilterStatus | ''
               const next: MyDelegationsSearchParams = { ...search, page: GRANTS_DEFAULT_PAGE }
               if (val) {
                 next.status = val
@@ -410,13 +414,13 @@ export function MyDelegationsPage({
               }
               onSearchChange(next)
             }}
-            className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-          >
-            <option value="">全部状态</option>
-            <option value={DelegationFilterStatus.active}>生效中</option>
-            <option value={DelegationFilterStatus.scheduled}>未开始</option>
-            <option value={DelegationFilterStatus.ended}>已结束</option>
-          </select>
+            options={[
+              { value: '', label: '全部状态' },
+              { value: DelegationFilterStatus.active, label: '生效中' },
+              { value: DelegationFilterStatus.scheduled, label: '未开始' },
+              { value: DelegationFilterStatus.ended, label: '已结束' },
+            ]}
+          />
         </div>
       </Card>
 
@@ -520,24 +524,22 @@ export function MyDelegationsPage({
                 error={fieldErrors.delegatee_employee_id}
               >
                 {colleagues.length > 0 ? (
-                  <select
+                  <ProSelect
                     id="delegation-delegatee"
                     aria-label="选择被委托人"
+                    placeholder="请选择被委托同事"
                     value={delegateeId}
                     disabled={createMutation.isPending}
-                    onChange={(e) => {
-                      setDelegateeId(e.target.value)
+                    isInvalid={Boolean(fieldErrors.delegatee_employee_id)}
+                    onChange={(nextValue) => {
+                      setDelegateeId(nextValue)
                       setFieldErrors((prev) => ({ ...prev, delegatee_employee_id: undefined }))
                     }}
-                    className="h-9 w-full rounded-md border border-separator bg-surface px-3 text-sm text-foreground"
-                  >
-                    <option value="">请选择被委托同事</option>
-                    {colleagues.map((emp) => (
-                      <option key={emp.employee_id} value={emp.employee_id}>
-                        {emp.display_name}（{emp.employee_no} · {emp.primary_department.name}）
-                      </option>
-                    ))}
-                  </select>
+                    options={colleagues.map((emp) => ({
+                      value: emp.employee_id,
+                      label: `${emp.display_name}（${emp.employee_no} · ${emp.primary_department.name}）`,
+                    }))}
+                  />
                 ) : (
                   <Input
                     id="delegation-delegatee"
@@ -638,14 +640,14 @@ export function MyDelegationsPage({
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <FormField label="开始时间（选填，留空立即生效）" htmlFor="delegation-starts-at">
-                  <Input
+                  <ProDateTimePicker
                     id="delegation-starts-at"
-                    type="datetime-local"
-                    step={1}
+                    aria-label="开始时间（选填，留空立即生效）"
+                    granularity="second"
                     value={startsAtLocal}
                     disabled={createMutation.isPending}
-                    onChange={(e) => {
-                      setStartsAtLocal(e.target.value)
+                    onChange={(nextValue) => {
+                      setStartsAtLocal(nextValue)
                     }}
                   />
                 </FormField>
@@ -655,14 +657,17 @@ export function MyDelegationsPage({
                   required
                   error={fieldErrors.ends_at}
                 >
-                  <Input
+                  <ProDateTimePicker
                     id="delegation-ends-at"
-                    type="datetime-local"
-                    step={1}
+                    aria-label="结束时间（Asia/Shanghai）"
+                    granularity="second"
+                    required
+                    clearable={false}
+                    isInvalid={Boolean(fieldErrors.ends_at)}
                     value={endsAtLocal}
                     disabled={createMutation.isPending}
-                    onChange={(e) => {
-                      setEndsAtLocal(e.target.value)
+                    onChange={(nextValue) => {
+                      setEndsAtLocal(nextValue)
                       setFieldErrors((prev) => ({ ...prev, ends_at: undefined }))
                     }}
                   />

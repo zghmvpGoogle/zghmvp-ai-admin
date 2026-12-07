@@ -1,34 +1,11 @@
 import { Alert, Button, Card, CloseButton } from '@heroui/react'
 import { useLocation, useRouter } from '@tanstack/react-router'
-import {
-  BookOpen,
-  Building2,
-  Clock,
-  FileClock,
-  FileSpreadsheet,
-  FolderOpen,
-  Headphones,
-  KeyRound,
-  LayoutGrid,
-  Lock,
-  LogOut,
-  Megaphone,
-  Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Scale,
-  SearchCheck,
-  ShieldAlert,
-  SlidersHorizontal,
-  Sparkles,
-  Sun,
-  Users,
-  UsersRound,
-} from 'lucide-react'
-import { type MouseEvent, type ReactNode, useEffect, useState } from 'react'
+import { Building2, Lock, LogOut, Moon, PanelLeftClose, PanelLeftOpen, Sun } from 'lucide-react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { SessionMenuItem } from '@/api/generated/model'
+import { SidebarTreeMenu } from '@/components/common'
 import { AiAssistantSidebar, AiAssistantToggleButton } from '@/features/ai'
 import { NotificationBell, ReminderHost } from '@/features/notifications'
 import { HeaderAccountMenu } from '@/features/session/components/HeaderAccountMenu'
@@ -78,64 +55,6 @@ function normalizePath(path: string): string {
     return path.slice(0, -1)
   }
   return path
-}
-
-function isMenuPathActive(currentPathname: string, menuPath: string): boolean {
-  const current = normalizePath(currentPathname)
-  const target = normalizePath(menuPath)
-  return current === target || current.startsWith(`${target}/`)
-}
-
-function renderTenantMenuIcon(menuKey: string) {
-  if (menuKey.includes('department') || menuKey.includes('org')) {
-    return <Building2 className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey.includes('group')) {
-    return <UsersRound className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey.includes('temporary')) {
-    return <Clock className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey.includes('sod')) {
-    return <Scale className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey.includes('template')) {
-    return <FileSpreadsheet className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey.includes('holder')) {
-    return <SearchCheck className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey.includes('approval')) {
-    return <ShieldAlert className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey.includes('announcement')) {
-    return <Megaphone className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey.includes('support')) {
-    return <Headphones className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey.includes('user') || menuKey.includes('employee')) {
-    return <Users className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey.includes('role')) {
-    return <KeyRound className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey.includes('dict')) {
-    return <BookOpen className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey === 'tenant.ai_settings' || menuKey.includes('ai_setting')) {
-    return <Sparkles className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey.includes('setting')) {
-    return <SlidersHorizontal className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey.includes('file')) {
-    return <FolderOpen className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey.includes('audit')) {
-    return <FileClock className="size-4 shrink-0" aria-hidden="true" />
-  }
-  return <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
 }
 
 function getAvatarLabel(name: string): string {
@@ -218,14 +137,6 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
     } finally {
       setIsLoggingOut(false)
     }
-  }
-
-  const handleMenuClick = (event: MouseEvent<HTMLAnchorElement>, path: string) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
-      return
-    }
-    event.preventDefault()
-    void router.navigate({ href: path })
   }
 
   return (
@@ -341,40 +252,16 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
             sidebarCollapsed ? 'w-[56px]' : 'w-[204px]'
           }`}
         >
-          <nav aria-label="租户工作区导航" className="flex flex-col gap-1 p-2">
-            {menus.length === 0 ? (
-              <p className="px-2 py-3 text-xs text-muted">{sidebarCollapsed ? '—' : '暂无可用菜单'}</p>
-            ) : (
-              menus.map((menu) => {
-                const active = isMenuPathActive(pathname, menu.path)
-                return (
-                  <a
-                    key={menu.key}
-                    href={menu.path}
-                    aria-current={active ? 'page' : undefined}
-                    title={sidebarCollapsed ? menu.title : undefined}
-                    onClick={(event) => {
-                      handleMenuClick(event, menu.path)
-                    }}
-                    className={`flex h-10 items-center rounded-md text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none ${
-                      sidebarCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
-                    } ${
-                      active
-                        ? 'bg-accent-soft font-medium text-accent-soft-foreground'
-                        : 'text-foreground hover:bg-surface-secondary'
-                    }`}
-                  >
-                    {renderTenantMenuIcon(menu.key)}
-                    {sidebarCollapsed ? (
-                      <span className="sr-only">{menu.title}</span>
-                    ) : (
-                      <span className="truncate">{menu.title}</span>
-                    )}
-                  </a>
-                )
-              })
-            )}
-          </nav>
+          <SidebarTreeMenu
+            workspace="tenant"
+            menus={menus}
+            pathname={pathname}
+            collapsed={sidebarCollapsed}
+            ariaLabel="租户工作区导航"
+            onNavigate={(path) => {
+              void router.navigate({ href: path })
+            }}
+          />
         </aside>
 
         <main key={workspaceInstanceKey} className="min-w-0 flex-1 bg-background p-4">

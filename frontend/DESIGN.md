@@ -41,8 +41,8 @@ frontend/src/themes/brand/
     ├── button.css            # Button / ToggleButton / ButtonGroup / ToggleButtonGroup：32px 高度、6px 圆角（sm 4px / 内接角 0px）、主按钮轻阴影、描边次按钮、AA 实心危险按钮
     ├── card.css              # Card：8px 圆角、1px separator 细边、重申 secondary/tertiary/transparent 变体
     ├── chip.css              # Chip / Tag：4px 微圆角、AntD 5 浅底细边语义色
-    ├── field.css             # Input / TextArea / InputGroup / Select / SearchField / NumberField / Checkbox：32px 高度、6px 输入框圆角、4px 复选框圆角
-    ├── overlay.css           # Popover / Select / Dropdown / ComboBox / Autocomplete / Modal / AlertDialog / Drawer / Tooltip / Toast / Alert / MenuItem / ListBoxItem：收敛至 6px/8px 微圆角
+    ├── field.css             # Input / TextArea / InputGroup / Select / SearchField / NumberField / DateField / Checkbox：32px 高度、6px 输入框圆角、4px 复选框圆角、紧凑步进与日期分段
+    ├── overlay.css           # Popover / Select / Dropdown / ComboBox / Autocomplete / DatePicker / DateRangePicker / Calendar / Modal / AlertDialog / Drawer / Tooltip / Toast / Alert / MenuItem / ListBoxItem：收敛至 6px/8px 微圆角与选中态高亮
     └── navigation.css        # Pagination / Tabs / Table：6px 分页块与选中框、6px 标签页、44px 标准表行、8px 表格白卡与 selected / drop-target 独立状态底色
 ```
 
@@ -172,7 +172,7 @@ frontend/src/themes/brand/
 | 维度 | 规范值 | 说明 |
 | --- | --- | --- |
 | 顶栏高度 | `52px`（`h-[52px]`） | 全宽通栏，固定置顶，承载品牌、租户切换、双工作区切换、全局搜索、通知、主题、身份区 |
-| 侧栏宽度 | `204px`（折叠 `56px`） | 位于顶栏下方，纯白底色 + 右侧 `1px border-separator`；菜单项高度 `40px`、`rounded-md`（6px） |
+| 侧栏宽度 | `204px`（折叠 `56px`） | 位于顶栏下方，纯白底色 + 右侧 `1px border-separator`；采用 `SidebarTreeMenu` 二级可折叠树形分组菜单（分组头 `36px`、子项 `32px`、`rounded-md` 6px、缩进树线 `border-l border-separator`，默认仅展开当前路由所属分组；折叠态通过分组图标 Popover 展示子菜单） |
 | AI 助手侧栏 | `328px`（可收起） | 位于工作区右侧，纯白底色 + 左侧 `1px border-separator` |
 | 工作区内边距 / 卡片间距 | `16px`（`p-4`） / `12px`（`gap-3`） | 保持顶部 Statistic + QueryFilter + ProTable 一屏完整可见 |
 | 标准控件高度 | `32px`（`h-8`） | 按钮、输入框、选择框、分页块统一 32px；小号按钮 `24px`（`h-6`） |
@@ -258,7 +258,7 @@ ECharts、AntV S2、React Flow（`@xyflow/react`）**严禁写死颜色值**，�
 
 ### Do
 
-- 优先使用 HeroUI v3 复合组件（`<Card><Card.Header>...</Card.Header></Card>`）与 `components/common/` 业务封装；
+- 优先使用 HeroUI v3 复合组件（`<Card><Card.Header>...</Card.Header></Card>`）与 `components/common/` 业务封装（表单/筛选控件统一使用 `ProSelect`、`ProDateTimePicker`、`ProMonthPicker`、`ProCheckbox`、`ProRadioGroup`、`ProNumberInput`）；
 - 全站统一使用语义类（`bg-background`、`bg-surface`、`text-foreground`、`border-separator`、`bg-accent-soft`）；
 - 所有数字列、指标卡、分页统计添加 `tabular-nums`，通过 `lib/format.ts` 格式化；
 - 弹窗、下拉、菜单通过 HeroUI Portal 挂载并继承 `<html data-theme="...">`；
@@ -266,6 +266,7 @@ ECharts、AntV S2、React Flow（`@xyflow/react`）**严禁写死颜色值**，�
 
 ### Don't
 
+- 禁止在 `frontend/src/**/*.tsx` 源码中使用原生 `<select>`、`<option>` 或 `type="datetime-local"|"date"|"time"|"month"|"week"|"checkbox"|"radio"|"number"` 浏览器控件（由 ESLint 与静态源码单测双重拦截）；
 - 禁止引入 `antd`、shadcn/ui、Radix UI 或任意未批准第三方样式/组件库；
 - 禁止写死颜色值（`bg-[#2F54EB]`、`text-[#666]`）或退回裸 Tailwind 灰阶（`bg-gray-100`、`text-slate-600`）；
 - 禁止在业务组件上使用 `rounded-xl` / `rounded-2xl` / `rounded-3xl` 大圆角或胶囊按钮；

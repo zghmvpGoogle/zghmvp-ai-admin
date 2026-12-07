@@ -12,6 +12,7 @@ import {
 } from '@playwright/test'
 
 import { isProcessGroupAlive, startFullstackEnv, type FullstackEnv } from './support/fullstack-harness'
+import { fillProDateTimePicker } from './support/ui-helpers'
 
 interface WorkerFixtures {
   fullstack: FullstackEnv
@@ -484,7 +485,7 @@ test.describe.serial('业务第二切片（Slice 2）全栈端到端验收（真
       await tenantARow.getByRole('button', { name: '改到期' }).click()
       const expiryModal = page.getByRole('dialog')
       await expect(expiryModal.getByRole('heading', { name: '修改到期时间' })).toBeVisible()
-      await expiryModal.locator('input[type="datetime-local"]').fill('2028-06-15T18:30')
+      await fillProDateTimePicker(expiryModal.locator('[data-incomplete]'), '2028-06-15T18:30')
 
       const updateExpiryRespPromise = page.waitForResponse(
         (res) => /\/api\/v1\/platform\/tenants\/[^/]+\/expiry$/.test(res.url()) && res.request().method() === 'PUT',

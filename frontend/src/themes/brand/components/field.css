@@ -13,13 +13,71 @@
 
 .input-group,
 .search-field__group,
-.number-field__group {
+.number-field__group,
+.date-input-group {
   min-height: 2rem;
   height: 2rem;
 }
 
 .input-group:has([data-slot='input-group-textarea']) {
   height: auto;
+}
+
+.date-input-group__input {
+  padding-block: 0.25rem;
+  padding-inline: 0.625rem;
+  font-size: 0.875rem;
+}
+
+.date-input-group__segment {
+  border-radius: var(--radius-xs);
+}
+
+.date-input-group__suffix {
+  margin-inline-end: 0.375rem;
+}
+
+.number-field__group {
+  &:has([slot='decrement']) {
+    grid-template-columns: 1.75rem 1fr;
+  }
+
+  &:has([slot='increment']) {
+    grid-template-columns: 1fr 1.75rem;
+  }
+
+  &:has([slot='decrement']):has([slot='increment']) {
+    grid-template-columns: 1.75rem 1fr 1.75rem;
+  }
+}
+
+.number-field__input {
+  padding-block: 0.25rem;
+  padding-inline: 0.625rem;
+  font-size: 0.875rem;
+}
+
+.number-field__increment-button,
+.number-field__decrement-button {
+  width: 1.75rem;
+  border: 0;
+  color: var(--muted);
+
+  @media (hover: hover) {
+    &:hover:not(:disabled),
+    &[data-hovered='true']:not([data-disabled='true']) {
+      background-color: var(--surface-secondary);
+      color: var(--foreground);
+    }
+  }
+}
+
+.number-field__increment-button {
+  border-inline-start: 1px solid var(--separator);
+}
+
+.number-field__decrement-button {
+  border-inline-end: 1px solid var(--separator);
 }
 
 .select__trigger,

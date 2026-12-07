@@ -20,6 +20,7 @@ import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'
 import { createSessionManager } from '@/lib/session-manager'
 import { sessionStore } from '@/stores/session-store'
+import { fillProDateTimePicker, selectProOption } from '@/test/pro-controls-helpers'
 
 const server = setupServer(...handlers)
 const TENANT_ID = '00000000-0000-4000-8000-000000000101'
@@ -213,7 +214,7 @@ describe('FilesPage 租户文件管理', () => {
     expect(screen.queryByText(/storage_key|sha256/i)).not.toBeInTheDocument()
 
     // Filter by category and keyword
-    await user.selectOptions(screen.getByLabelText('文件类别'), FileCategory.export)
+    await selectProOption(user, screen.getByLabelText('文件类别'), '导出文件')
     await user.type(screen.getByLabelText('文件名'), '员工名册')
     await user.click(screen.getByRole('button', { name: '查询' }))
 
@@ -229,10 +230,8 @@ describe('FilesPage 租户文件管理', () => {
     if (expandButton) {
       await user.click(expandButton)
     }
-    await user.clear(screen.getByLabelText('创建起始日期'))
-    await user.type(screen.getByLabelText('创建起始日期'), '2026-12-10')
-    await user.clear(screen.getByLabelText('创建截止日期'))
-    await user.type(screen.getByLabelText('创建截止日期'), '2026-12-01')
+    await fillProDateTimePicker(user, screen.getByRole('group', { name: '创建起始日期' }), '2026-12-10')
+    await fillProDateTimePicker(user, screen.getByRole('group', { name: '创建截止日期' }), '2026-12-01')
     await user.click(screen.getByRole('button', { name: '查询' }))
 
     expect(await screen.findByText('创建起始日期不能晚于截止日期')).toBeInTheDocument()
