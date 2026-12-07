@@ -38,9 +38,9 @@ function makePlatformSession(overrides?: Partial<CurrentSessionResponse>): Curre
       email: 'admin@example.com',
     },
     menus: [
-      { key: 'platform_admins', title: '平台管理员', path: '/platform/admins' },
-      { key: 'platform_plans', title: '功能套餐', path: '/platform/plans' },
-      { key: 'platform_tenants', title: '租户管理', path: '/platform/tenants' },
+      { key: 'platform.admins', title: '平台管理员', path: '/platform/admins' },
+      { key: 'platform.plans', title: '功能套餐', path: '/platform/plans' },
+      { key: 'platform.tenants', title: '租户管理', path: '/platform/tenants' },
     ],
     permissions: [
       'platform:admin:read',
@@ -117,7 +117,8 @@ describe('PlatformLayout 平台管理工作区布局与路由守卫', () => {
       const nav = await screen.findByRole('navigation', { name: '平台管理导航' })
       expect(router.state.location.pathname).toBe('/platform/admins')
 
-      // 严格按 getCurrentSession.menus 动态渲染全部 3 个菜单项，且当前路由高亮
+      // 严格按 getCurrentSession.menus 动态渲染全部 3 个菜单项，且“账号与租户”父组默认展开、当前路由高亮
+      expect(within(nav).getByRole('button', { name: '账号与租户' })).toHaveAttribute('aria-expanded', 'true')
       const links = within(nav).getAllByRole('link')
       expect(links.map((el) => el.textContent)).toEqual(['平台管理员', '功能套餐', '租户管理'])
       expect(within(nav).getByRole('link', { name: '平台管理员' })).toHaveAttribute('aria-current', 'page')

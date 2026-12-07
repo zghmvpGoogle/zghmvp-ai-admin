@@ -1,6 +1,8 @@
 /// <reference lib="dom" />
 import { expect, test, type Page } from '@playwright/test'
 
+import { clearProDateSegment } from './support/ui-helpers'
+
 const SAMPLE_SESSION = {
   session_type: 'platform',
   session_version: 2,
@@ -510,23 +512,20 @@ test.describe('租户管理页 /platform/tenants 视觉与双模式检查', () =
     await alphaRow.getByRole('button', { name: '改到期' }).click()
 
     const dialog = page.getByRole('dialog')
-    const dateInput = dialog.locator('input[type="datetime-local"]')
-    await expect(dateInput).toBeVisible()
+    const datePicker = dialog.locator('[data-incomplete]')
+    await expect(datePicker).toBeVisible()
 
-    // 在真实 Chromium 中聚焦日期输入框并删除当前分段，触发原生 validity.badInput === true
-    await dateInput.focus()
-    await page.keyboard.press('Delete')
-    const isBadInput = await dateInput.evaluate((el: HTMLInputElement) => el.validity.badInput)
-    expect(isBadInput).toBe(true)
+    // 在真实 Chromium 中通过键盘删除 ProDateTimePicker 的月份分段，触发不完整输入态（data-incomplete="true"）
+    await clearProDateSegment(datePicker, 'month')
+    await expect(datePicker).toHaveAttribute('data-incomplete', 'true')
 
     await dialog.getByRole('button', { name: '保存' }).click()
     await expect(dialog.getByText('请输入完整的日期时间，或点击「清空为不到期」')).toBeVisible()
     expect(expiryPutCount).toBe(0)
 
-    // 明确点击“清空为不到期”后，badInput 归零并允许提交 expires_at: null
+    // 明确点击“清空为不到期”后，不完整态归零并允许提交 expires_at: null
     await dialog.getByRole('button', { name: '清空为不到期' }).click()
-    const afterClearBadInput = await dateInput.evaluate((el: HTMLInputElement) => el.validity.badInput)
-    expect(afterClearBadInput).toBe(false)
+    await expect(datePicker).toHaveAttribute('data-incomplete', 'false')
 
     await dialog.getByRole('button', { name: '保存' }).click()
     await expect(dialog).toBeHidden()

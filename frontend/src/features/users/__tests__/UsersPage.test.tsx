@@ -24,6 +24,7 @@ import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'
 import { createSessionManager } from '@/lib/session-manager'
 import { sessionStore } from '@/stores/session-store'
+import { openProSelectListbox, selectProOption } from '@/test/pro-controls-helpers'
 
 const server = setupServer(...handlers)
 
@@ -255,10 +256,11 @@ describe('UsersPage 租户受限员工列表、详情、写操作与导出接入
 
       // 部门筛选：selectable=false 的「总公司」禁用；选「销售一部」并关闭“含下级”后 URL 与请求参数同步
       const deptSelect = screen.getByLabelText('归属部门')
-      const rootOpt = within(deptSelect).getByRole('option', { name: '总公司' })
-      expect(rootOpt).toBeDisabled()
+      const deptListbox = await openProSelectListbox(user, deptSelect)
+      const rootOpt = within(deptListbox).getByRole('option', { name: '总公司' })
+      expect(rootOpt).toHaveAttribute('aria-disabled', 'true')
 
-      await user.selectOptions(deptSelect, DEPT_SALES1_ID)
+      await user.click(within(deptListbox).getByRole('option', { name: /销售一部/ }))
       await user.click(screen.getByRole('switch', { name: '含下级' }))
       await user.click(screen.getByRole('button', { name: '查询' }))
 
@@ -425,7 +427,7 @@ describe('UsersPage 租户受限员工列表、详情、写操作与导出接入
       await user.type(screen.getByLabelText(/账号邮箱/), 'new@alpha.example.com')
       await user.type(screen.getByLabelText(/^工号/), 'R9')
       await user.type(screen.getByLabelText(/^姓名/), '新同事')
-      await user.selectOptions(screen.getByLabelText(/^主部门/), DEPT_SALES1_ID)
+      await selectProOption(user, screen.getByLabelText(/^主部门/), '销售一部')
       await user.click(screen.getByRole('button', { name: '创建员工' }))
 
       expect(await screen.findByTestId('employee-initial-password-value')).toHaveTextContent('OneTime#Pass99')
@@ -442,7 +444,7 @@ describe('UsersPage 租户受限员工列表、详情、写操作与导出接入
       // 3. 调岗：选择目标主部门后调用 previewEmployeeTransfer，列出将被影响的角色并采用 revoke_by_default=false
       const rowR1 = within(grid).getByRole('row', { name: 'R1' })
       await user.click(within(rowR1).getByRole('button', { name: '调岗' }))
-      await user.selectOptions(await screen.findByLabelText('调入目标主部门'), DEPT_FIN_ID)
+      await selectProOption(user, await screen.findByLabelText('调入目标主部门'), '财务部')
       expect(await screen.findByText('部门主管（销售一部）')).toBeInTheDocument()
       const revokeCheckbox = screen.getByRole('checkbox', { name: /回收原部门角色/ })
       expect(revokeCheckbox).not.toBeChecked()

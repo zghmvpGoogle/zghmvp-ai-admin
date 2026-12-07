@@ -1,10 +1,10 @@
-import { Alert, Button, CloseButton, Input } from '@heroui/react'
+import { Alert, Button, CloseButton } from '@heroui/react'
 import { Plus, Shield, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import { ErrorCode, TenantApprovalActionInput, type EmployeeRoleAssignmentItem } from '@/api/generated/model'
-import { Can, hasPermission, ProChip } from '@/components/common'
+import { Can, hasPermission, ProChip, ProDateTimePicker, ProSelect } from '@/components/common'
 import { CreateApprovalModal, type CreateApprovalTarget } from '@/features/approvals'
 import { flattenDepartmentTree } from '@/features/org'
 import { ROLE_PERMISSIONS } from '@/features/roles/constants'
@@ -268,51 +268,44 @@ export function EmployeeRoleAssignmentsSection({
               <label htmlFor="assign-department-select" className="text-[11px] text-muted">
                 生效部门域
               </label>
-              <select
+              <ProSelect
                 id="assign-department-select"
                 aria-label="选择生效部门域"
+                placeholder="请选择部门域"
                 value={selectedDepartmentId}
                 disabled={isMutating}
-                onChange={(event) => {
-                  setSelectedDepartmentId(event.target.value)
+                onChange={(nextValue) => {
+                  setSelectedDepartmentId(nextValue)
                 }}
-                className="h-8 w-full rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
-              >
-                <option value="">请选择部门域</option>
-                {departmentOptions.map((dept) => {
+                options={departmentOptions.map((dept) => {
                   const prefix = dept.depth && dept.depth > 0 ? `${'　'.repeat(dept.depth)}└ ` : ''
-                  const isDisabled = dept.selectable === false
-                  return (
-                    <option key={dept.department_id} value={dept.department_id} disabled={isDisabled}>
-                      {prefix}
-                      {dept.name}
-                    </option>
-                  )
+                  return {
+                    value: dept.department_id,
+                    label: `${prefix}${dept.name}`,
+                    disabled: dept.selectable === false,
+                  }
                 })}
-              </select>
+              />
             </div>
 
             <div className="flex flex-col gap-1">
               <label htmlFor="assign-role-select" className="text-[11px] text-muted">
                 授予角色
               </label>
-              <select
+              <ProSelect
                 id="assign-role-select"
                 aria-label="选择授予角色"
+                placeholder="请选择角色"
                 value={selectedRoleId}
                 disabled={isMutating}
-                onChange={(event) => {
-                  setSelectedRoleId(event.target.value)
+                onChange={(nextValue) => {
+                  setSelectedRoleId(nextValue)
                 }}
-                className="h-8 w-full rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
-              >
-                <option value="">请选择角色</option>
-                {roleOptions.map((role) => (
-                  <option key={role.role_id} value={role.role_id}>
-                    {role.code ? `${role.name}（${role.code}）` : role.name}
-                  </option>
-                ))}
-              </select>
+                options={roleOptions.map((role) => ({
+                  value: role.role_id,
+                  label: role.code ? `${role.name}（${role.code}）` : role.name,
+                }))}
+              />
             </div>
           </div>
 
@@ -321,16 +314,16 @@ export function EmployeeRoleAssignmentsSection({
               <label htmlFor="assign-role-expires" className="text-[11px] whitespace-nowrap text-muted">
                 可选到期时间
               </label>
-              <Input
+              <ProDateTimePicker
                 id="assign-role-expires"
-                type="datetime-local"
-                step={1}
+                aria-label="可选到期时间"
                 value={expiresAtLocal}
                 disabled={isMutating}
-                onChange={(event) => {
-                  setExpiresAtLocal(event.target.value)
+                onChange={(nextValue) => {
+                  setExpiresAtLocal(nextValue)
                 }}
-                className="h-8 w-52 text-xs"
+                fullWidth={false}
+                className="w-56"
               />
             </div>
             <Button

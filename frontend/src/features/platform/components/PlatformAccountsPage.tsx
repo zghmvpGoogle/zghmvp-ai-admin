@@ -15,6 +15,7 @@ import {
   hasPermission,
   ProChip,
   ProRowActions,
+  ProSelect,
   ProStatusDot,
   ProTable,
   QueryFilter,
@@ -160,19 +161,19 @@ export function PlatformAccountsPage({
         htmlFor: 'filter-platform-account-status',
         className: 'min-w-[150px]',
         content: (
-          <select
+          <ProSelect
             id="filter-platform-account-status"
             aria-label="账号状态"
             value={draftStatus}
-            onChange={(event) => {
-              setDraftStatus(event.target.value)
+            onChange={(nextValue) => {
+              setDraftStatus(nextValue)
             }}
-            className="h-8 w-full rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <option value="">全部状态</option>
-            <option value={PlatformAccountStatus.active}>正常</option>
-            <option value={PlatformAccountStatus.banned}>已封禁</option>
-          </select>
+            options={[
+              { value: '', label: '全部状态' },
+              { value: PlatformAccountStatus.active, label: '正常' },
+              { value: PlatformAccountStatus.banned, label: '已封禁' },
+            ]}
+          />
         ),
       },
     ],

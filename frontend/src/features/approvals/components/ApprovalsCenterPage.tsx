@@ -9,6 +9,7 @@ import {
   hasPermission,
   ProChip,
   ProRowActions,
+  ProSelect,
   ProTable,
   type ProRowActionItem,
   type ProTableColumn,
@@ -260,11 +261,13 @@ export function ApprovalsCenterPage({
 
           <div className="flex flex-wrap items-center gap-2">
             {surface === 'platform' ? (
-              <select
+              <ProSelect
                 aria-label="按审批范围筛选"
+                fullWidth={false}
+                className="w-40"
                 value={search.scope ?? ''}
-                onChange={(event) => {
-                  const val = event.target.value as ApprovalScope | ''
+                onChange={(nextValue) => {
+                  const val = nextValue as ApprovalScope | ''
                   const next: ApprovalsSearchParams = {
                     ...search,
                     page: APPROVALS_DEFAULT_PAGE,
@@ -276,19 +279,21 @@ export function ApprovalsCenterPage({
                   }
                   onSearchChange(next)
                 }}
-                className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                <option value="">全部范围</option>
-                <option value={ApprovalScope.platform}>平台一级</option>
-                <option value={ApprovalScope.tenant}>租户跨层级补位</option>
-              </select>
+                options={[
+                  { value: '', label: '全部范围' },
+                  { value: ApprovalScope.platform, label: '平台一级' },
+                  { value: ApprovalScope.tenant, label: '租户跨层级补位' },
+                ]}
+              />
             ) : null}
 
-            <select
+            <ProSelect
               aria-label="按审批状态筛选"
+              fullWidth={false}
+              className="w-36"
               value={search.status ?? ''}
-              onChange={(event) => {
-                const val = event.target.value as ApprovalStatus | ''
+              onChange={(nextValue) => {
+                const val = nextValue as ApprovalStatus | ''
                 const next: ApprovalsSearchParams = {
                   ...search,
                   page: APPROVALS_DEFAULT_PAGE,
@@ -300,15 +305,14 @@ export function ApprovalsCenterPage({
                 }
                 onSearchChange(next)
               }}
-              className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              <option value="">全部状态</option>
-              {Object.values(ApprovalStatus).map((statusVal) => (
-                <option key={statusVal} value={statusVal}>
-                  {APPROVAL_STATUS_META[statusVal].label}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: '', label: '全部状态' },
+                ...Object.values(ApprovalStatus).map((statusVal) => ({
+                  value: statusVal,
+                  label: APPROVAL_STATUS_META[statusVal].label,
+                })),
+              ]}
+            />
           </div>
         </div>
       </Card>

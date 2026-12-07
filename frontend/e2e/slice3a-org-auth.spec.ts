@@ -10,6 +10,7 @@ import {
   type FullstackEnv,
   type Slice3aGoldenSeedResult,
 } from './support/fullstack-harness'
+import { selectProOptionByText } from './support/ui-helpers'
 
 interface WorkerFixtures {
   fullstack: FullstackEnv
@@ -677,17 +678,11 @@ test.describe.serial('组织权限切片 S3A 全栈端到端验收（真实 uvic
       const zmDetailDrawer = adminPage.getByRole('dialog')
       await expect(zmDetailDrawer).toContainText('部门域：销售一部')
 
-      const deptSelect = zmDetailDrawer.getByRole('combobox', { name: '选择生效部门域' })
-      await expect(deptSelect.locator('option', { hasText: '销售二部' })).toBeAttached()
-      const sales2Value = await deptSelect.locator('option', { hasText: '销售二部' }).getAttribute('value')
-      expect(sales2Value).toBeTruthy()
-      await deptSelect.selectOption(sales2Value ?? '')
+      const deptSelect = zmDetailDrawer.getByRole('button', { name: /选择生效部门域/ })
+      await selectProOptionByText(adminPage, deptSelect, '销售二部')
 
-      const roleSelect = zmDetailDrawer.getByRole('combobox', { name: '选择授予角色' })
-      await expect(roleSelect.locator('option', { hasText: '部门经理' })).toBeAttached()
-      const deptMgrValue = await roleSelect.locator('option', { hasText: '部门经理' }).getAttribute('value')
-      expect(deptMgrValue).toBeTruthy()
-      await roleSelect.selectOption(deptMgrValue ?? '')
+      const roleSelect = zmDetailDrawer.getByRole('button', { name: /选择授予角色/ })
+      await selectProOptionByText(adminPage, roleSelect, '部门经理')
 
       const grantRespPromise = adminPage.waitForResponse(
         (res) => res.url().endsWith('/api/v1/tenant/roles/assignments') && res.request().method() === 'POST',

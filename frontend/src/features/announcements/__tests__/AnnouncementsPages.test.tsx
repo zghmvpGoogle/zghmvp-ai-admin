@@ -25,6 +25,7 @@ import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'
 import { createSessionManager } from '@/lib/session-manager'
 import { sessionStore } from '@/stores/session-store'
+import { selectProOption } from '@/test/pro-controls-helpers'
 
 const server = setupServer(...handlers)
 
@@ -498,7 +499,7 @@ describe('公告管理、编辑、发布、撤回、统计与收件人阅读页�
     await user.click(within(pageView).getByRole('button', { name: '再次提醒未读人员' }))
     expect(await within(pageView).findByText(/120 秒后重试/)).toBeInTheDocument()
 
-    await user.selectOptions(within(pageView).getByLabelText('切换公告发布版本'), VER_1_ID)
+    await selectProOption(user, within(pageView).getByLabelText('切换公告发布版本'), /^v1（/)
     await waitFor(() => {
       expect(within(pageView).getByTestId('announcement-stats-kpis')).toHaveTextContent('10')
     })

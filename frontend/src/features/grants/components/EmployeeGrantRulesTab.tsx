@@ -1,4 +1,4 @@
-import { Alert, Button, CloseButton, Input, Spinner } from '@heroui/react'
+import { Alert, Button, CloseButton, Spinner } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Ban, Plus, Sparkles, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -11,7 +11,7 @@ import {
   type DenyRuleItem,
   type DirectGrantItem,
 } from '@/api/generated/model'
-import { Can, hasPermission, ProChip } from '@/components/common'
+import { Can, hasPermission, ProChip, ProDateTimePicker, ProSelect } from '@/components/common'
 import { GRANT_FIELD_DENY_LABELS, GRANT_FIELD_LEVEL_LABELS, GRANT_PERMISSIONS } from '@/features/grants/constants'
 import {
   getGetEmployeeEffectivePermissionsQueryKey,
@@ -337,90 +337,79 @@ export function EmployeeGrantRulesTab({
           <div className="flex flex-col gap-2.5 rounded-md border border-separator bg-surface-secondary p-3">
             <span className="text-xs font-medium text-foreground">新增直接授权（覆盖所选部门及下级）</span>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <select
+              <ProSelect
                 aria-label="直接授权部门域"
+                placeholder="选择部门域"
                 value={dgDeptId}
                 disabled={isMutating}
-                onChange={(e) => {
-                  setDgDeptId(e.target.value)
+                onChange={(nextValue) => {
+                  setDgDeptId(nextValue)
                 }}
-                className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-              >
-                <option value="">选择部门域</option>
-                {flatDepartments.map((entry) => (
-                  <option key={entry.node.department_id} value={entry.node.department_id}>
-                    {entry.depth > 0 ? `${'　'.repeat(entry.depth)}└ ` : ''}
-                    {entry.node.name}
-                  </option>
-                ))}
-              </select>
+                options={flatDepartments.map((entry) => ({
+                  value: entry.node.department_id,
+                  label: `${entry.depth > 0 ? `${'　'.repeat(entry.depth)}└ ` : ''}${entry.node.name}`,
+                }))}
+              />
 
-              <select
+              <ProSelect
                 aria-label="直接授权类型"
                 value={dgType}
                 disabled={isMutating}
-                onChange={(e) => {
-                  setDgType(e.target.value as TenantDirectGrantType)
+                onChange={(nextValue) => {
+                  setDgType(nextValue as TenantDirectGrantType)
                 }}
-                className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-              >
-                <option value={TenantDirectGrantType.permission}>功能权限码</option>
-                <option value={TenantDirectGrantType.field}>敏感字段级别</option>
-              </select>
+                options={[
+                  { value: TenantDirectGrantType.permission, label: '功能权限码' },
+                  { value: TenantDirectGrantType.field, label: '敏感字段级别' },
+                ]}
+              />
             </div>
 
             {dgType === TenantDirectGrantType.permission ? (
-              <select
+              <ProSelect
                 aria-label="直接授权权限码"
+                placeholder="请选择权限码"
                 value={dgPermCode}
                 disabled={isMutating}
-                onChange={(e) => {
-                  setDgPermCode(e.target.value)
+                onChange={(nextValue) => {
+                  setDgPermCode(nextValue)
                 }}
-                className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-              >
-                <option value="">请选择权限码</option>
-                {permGroups.map((group) => (
-                  <optgroup key={group.module} label={group.module_title}>
-                    {group.permissions.map((perm) => (
-                      <option key={perm.code} value={perm.code}>
-                        {perm.title}（{perm.code}）
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
+                options={permGroups.flatMap((group) =>
+                  group.permissions.map((perm) => ({
+                    value: perm.code,
+                    label: `${perm.title}（${perm.code}）`,
+                    description: group.module_title,
+                  })),
+                )}
+              />
             ) : (
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <select
+                <ProSelect
                   aria-label="直接授权敏感字段"
+                  placeholder="请选择敏感字段"
                   value={dgFieldKey}
                   disabled={isMutating}
-                  onChange={(e) => {
-                    setDgFieldKey(e.target.value)
+                  onChange={(nextValue) => {
+                    setDgFieldKey(nextValue)
                   }}
-                  className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-                >
-                  <option value="">请选择敏感字段</option>
-                  {fieldCatalog.map((f) => (
-                    <option key={f.field_key} value={f.field_key}>
-                      {f.title}
-                    </option>
-                  ))}
-                </select>
-                <select
+                  options={fieldCatalog.map((f) => ({
+                    value: f.field_key,
+                    label: f.title,
+                  }))}
+                />
+                <ProSelect
                   aria-label="直接授权字段级别"
                   value={dgFieldLevel}
                   disabled={isMutating}
-                  onChange={(e) => {
-                    setDgFieldLevel(e.target.value as FieldPolicyLevel)
+                  onChange={(nextValue) => {
+                    setDgFieldLevel(nextValue as FieldPolicyLevel)
                   }}
-                  className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-                >
-                  <option value={FieldPolicyLevel.plain}>明文</option>
-                  <option value={FieldPolicyLevel.mask}>脱敏</option>
-                  <option value={FieldPolicyLevel.hide}>隐藏</option>
-                </select>
+                  options={[
+                    { value: FieldPolicyLevel.plain, label: '明文' },
+                    { value: FieldPolicyLevel.mask, label: '脱敏' },
+                    { value: FieldPolicyLevel.hide, label: '隐藏' },
+                  ]}
+                />
               </div>
             )}
 
@@ -429,16 +418,16 @@ export function EmployeeGrantRulesTab({
                 <label htmlFor="dg-expires-at" className="text-xs whitespace-nowrap text-muted">
                   可选到期时间
                 </label>
-                <Input
+                <ProDateTimePicker
                   id="dg-expires-at"
-                  type="datetime-local"
-                  step={1}
+                  aria-label="可选到期时间"
                   value={dgExpiresLocal}
                   disabled={isMutating}
-                  onChange={(e) => {
-                    setDgExpiresLocal(e.target.value)
+                  onChange={(nextValue) => {
+                    setDgExpiresLocal(nextValue)
                   }}
-                  className="h-8 w-52 text-xs"
+                  fullWidth={false}
+                  className="w-56"
                 />
               </div>
               <Button
@@ -522,89 +511,80 @@ export function EmployeeGrantRulesTab({
           <div className="flex flex-col gap-2.5 rounded-md border border-separator bg-surface-secondary p-3">
             <span className="text-xs font-medium text-foreground">新增成员拒绝规则</span>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <select
+              <ProSelect
                 aria-label="拒绝规则部门域"
                 value={drDeptId}
                 disabled={isMutating}
-                onChange={(e) => {
-                  setDrDeptId(e.target.value)
+                onChange={(nextValue) => {
+                  setDrDeptId(nextValue)
                 }}
-                className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-              >
-                <option value="">不限域（全部部门及 @self）</option>
-                {flatDepartments.map((entry) => (
-                  <option key={entry.node.department_id} value={entry.node.department_id}>
-                    {entry.depth > 0 ? `${'　'.repeat(entry.depth)}└ ` : ''}
-                    {entry.node.name}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: '', label: '不限域（全部部门及 @self）' },
+                  ...flatDepartments.map((entry) => ({
+                    value: entry.node.department_id,
+                    label: `${entry.depth > 0 ? `${'　'.repeat(entry.depth)}└ ` : ''}${entry.node.name}`,
+                  })),
+                ]}
+              />
 
-              <select
+              <ProSelect
                 aria-label="拒绝规则类型"
                 value={drType}
                 disabled={isMutating}
-                onChange={(e) => {
-                  setDrType(e.target.value as TenantDenyRuleType)
+                onChange={(nextValue) => {
+                  setDrType(nextValue as TenantDenyRuleType)
                 }}
-                className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-              >
-                <option value={TenantDenyRuleType.permission}>禁止权限码</option>
-                <option value={TenantDenyRuleType.field}>压降敏感字段级别</option>
-              </select>
+                options={[
+                  { value: TenantDenyRuleType.permission, label: '禁止权限码' },
+                  { value: TenantDenyRuleType.field, label: '压降敏感字段级别' },
+                ]}
+              />
             </div>
 
             {drType === TenantDenyRuleType.permission ? (
-              <select
+              <ProSelect
                 aria-label="拒绝权限码"
+                placeholder="请选择要拒绝的权限码"
                 value={drPermCode}
                 disabled={isMutating}
-                onChange={(e) => {
-                  setDrPermCode(e.target.value)
+                onChange={(nextValue) => {
+                  setDrPermCode(nextValue)
                 }}
-                className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-              >
-                <option value="">请选择要拒绝的权限码</option>
-                {permGroups.map((group) => (
-                  <optgroup key={group.module} label={group.module_title}>
-                    {group.permissions.map((perm) => (
-                      <option key={perm.code} value={perm.code}>
-                        {perm.title}（{perm.code}）
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
+                options={permGroups.flatMap((group) =>
+                  group.permissions.map((perm) => ({
+                    value: perm.code,
+                    label: `${perm.title}（${perm.code}）`,
+                    description: group.module_title,
+                  })),
+                )}
+              />
             ) : (
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <select
+                <ProSelect
                   aria-label="拒绝敏感字段"
+                  placeholder="请选择敏感字段"
                   value={drFieldKey}
                   disabled={isMutating}
-                  onChange={(e) => {
-                    setDrFieldKey(e.target.value)
+                  onChange={(nextValue) => {
+                    setDrFieldKey(nextValue)
                   }}
-                  className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-                >
-                  <option value="">请选择敏感字段</option>
-                  {fieldCatalog.map((f) => (
-                    <option key={f.field_key} value={f.field_key}>
-                      {f.title}
-                    </option>
-                  ))}
-                </select>
-                <select
+                  options={fieldCatalog.map((f) => ({
+                    value: f.field_key,
+                    label: f.title,
+                  }))}
+                />
+                <ProSelect
                   aria-label="拒绝字段级别"
                   value={drDeniedLevel}
                   disabled={isMutating}
-                  onChange={(e) => {
-                    setDrDeniedLevel(e.target.value as FieldPolicyLevel)
+                  onChange={(nextValue) => {
+                    setDrDeniedLevel(nextValue as FieldPolicyLevel)
                   }}
-                  className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-                >
-                  <option value={FieldPolicyLevel.plain}>{GRANT_FIELD_DENY_LABELS.plain}</option>
-                  <option value={FieldPolicyLevel.mask}>{GRANT_FIELD_DENY_LABELS.mask}</option>
-                </select>
+                  options={[
+                    { value: FieldPolicyLevel.plain, label: GRANT_FIELD_DENY_LABELS.plain },
+                    { value: FieldPolicyLevel.mask, label: GRANT_FIELD_DENY_LABELS.mask },
+                  ]}
+                />
               </div>
             )}
 

@@ -8,7 +8,7 @@ import {
   type EmployeeListItem,
   type EmployeeRoleAssignmentItem,
 } from '@/api/generated/model'
-import { ProChip } from '@/components/common'
+import { ProChip, ProSelect } from '@/components/common'
 import {
   useDisableEmployee,
   useEmployeeDetailQuery,
@@ -261,33 +261,25 @@ export function TransferEmployeeModal({
               <label htmlFor="transfer-target-dept" className="text-xs font-medium text-foreground">
                 调入目标主部门
               </label>
-              <select
+              <ProSelect
                 id="transfer-target-dept"
                 aria-label="调入目标主部门"
+                placeholder="请选择目标主部门"
                 value={targetDeptId}
                 disabled={isBusy}
-                onChange={(event) => {
-                  void handleSelectTargetDepartment(event.target.value)
+                onChange={(nextValue) => {
+                  void handleSelectTargetDepartment(nextValue)
                 }}
-                className="h-9 w-full rounded-md border border-separator bg-surface px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
-              >
-                <option value="">请选择目标主部门</option>
-                {departments.map((dept) => {
+                options={departments.map((dept) => {
                   const isCurrentPrimary = dept.department_id === employee?.primary_department.department_id
                   const indent = dept.depth > 0 ? `${'　'.repeat(dept.depth)}└ ` : ''
-                  return (
-                    <option
-                      key={dept.department_id}
-                      value={dept.department_id}
-                      disabled={isCurrentPrimary || !dept.selectable}
-                    >
-                      {indent}
-                      {dept.name}
-                      {isCurrentPrimary ? '（当前主部门）' : ''}
-                    </option>
-                  )
+                  return {
+                    value: dept.department_id,
+                    label: `${indent}${dept.name}${isCurrentPrimary ? '（当前主部门）' : ''}`,
+                    disabled: isCurrentPrimary || !dept.selectable,
+                  }
                 })}
-              </select>
+              />
             </div>
 
             {previewMutation.isPending ? (

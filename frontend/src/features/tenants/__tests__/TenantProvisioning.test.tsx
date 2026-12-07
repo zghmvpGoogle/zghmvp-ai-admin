@@ -27,6 +27,7 @@ import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'
 import { createSessionManager } from '@/lib/session-manager'
 import { sessionStore } from '@/stores/session-store'
+import { fillProDateTimePicker } from '@/test/pro-controls-helpers'
 
 const server = setupServer(...handlers)
 
@@ -1620,8 +1621,8 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       await user.type(within(drawer).getByLabelText(/^邮箱/), 'omega_admin@example.com')
 
       // 在截止点前 1ms 填入到期时间，此时合法无报错
-      const expiryInput = within(drawer).getByLabelText(/到期时间/)
-      fireEvent.change(expiryInput, { target: { value: '2030-06-15T18:30' } })
+      const expiryPicker = within(drawer).getByRole('group', { name: /到期时间/ })
+      await fillProDateTimePicker(user, expiryPicker, '2030-06-15T18:30')
       expect(within(drawer).queryByText('到期时间必须晚于当前时间')).not.toBeInTheDocument()
 
       // 提交瞬间推进时钟跨过截止点 → 必须报错并拦截 POST，绝不静默降级为 null
@@ -1631,7 +1632,7 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       expect(capturedBodies).toHaveLength(0)
 
       // 调整为晚于当前时间的未来时刻 → 正常提交带 +08:00 时区的 ISO-8601 字符串
-      fireEvent.change(expiryInput, { target: { value: '2030-06-15T18:35' } })
+      await fillProDateTimePicker(user, expiryPicker, '2030-06-15T18:35')
       await user.click(within(drawer).getByRole('button', { name: '提交开通' }))
       await waitFor(() => {
         expect(capturedBodies).toHaveLength(1)

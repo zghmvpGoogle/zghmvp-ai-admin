@@ -17,6 +17,7 @@ import {
   type FullstackEnv,
   type Slice3aGoldenSeedResult,
 } from './support/fullstack-harness'
+import { clickSidebarMenuLink, selectProOptionByValue } from './support/ui-helpers'
 
 interface WorkerFixtures {
   fullstack: FullstackEnv
@@ -326,7 +327,7 @@ test.describe
       await expect(page.getByTestId('ai-assistant-sidebar')).toHaveCount(0)
 
       // 导航至平台 AI 供应商配置页
-      await page.getByRole('link', { name: 'AI 供应商' }).click()
+      await clickSidebarMenuLink(page, '平台管理导航', '系统与 AI 配置', 'AI 供应商')
       await expect(page).toHaveURL(/\/platform\/ai-providers$/)
       await expect(page.getByTestId('platform-ai-providers-page')).toBeVisible()
 
@@ -355,7 +356,7 @@ test.describe
         { name: 'mock-backup', display: '本地模拟备用模型' },
       ]) {
         await page.getByTestId('platform-add-model-btn').click()
-        await page.getByTestId('model-drawer-provider').selectOption('dev_local')
+        await selectProOptionByValue(page, page.getByTestId('model-drawer-provider'), 'dev_local')
         await page.getByTestId('model-drawer-name').fill(modelSpec.name)
         await page.getByTestId('model-drawer-display-name').fill(modelSpec.display)
         await page.getByTestId('model-drawer-submit-btn').click()
@@ -388,8 +389,8 @@ test.describe
       )
 
       for (const scene of ['assistant_chat', 'list_filter', 'record_summary', 'form_fill', 'announcement_draft']) {
-        await page.getByTestId(`platform-route-primary-${scene}`).selectOption(primaryModelId)
-        await page.getByTestId(`platform-route-backup-${scene}`).selectOption(backupModelId)
+        await selectProOptionByValue(page, page.getByTestId(`platform-route-primary-${scene}`), primaryModelId)
+        await selectProOptionByValue(page, page.getByTestId(`platform-route-backup-${scene}`), backupModelId)
         await page.getByTestId(`platform-route-save-${scene}`).click()
         await expect(page.getByTestId(`platform-scene-route-${scene}`)).toContainText('已保存默认路由')
       }
@@ -1164,7 +1165,7 @@ test.describe
       const countBeforeApply = employeeListFetchCount
       await page.getByTestId('ai-filter-apply-btn').click()
       await expect(page.getByTestId('ai-filter-dialog')).toBeHidden()
-      await expect(page.locator('#filter-user-status')).toHaveValue('active')
+      await expect(page.locator('#filter-user-status')).toHaveAttribute('data-value', 'active')
       await page.waitForTimeout(300)
       // 回填后绝不自动触发查询
       expect(employeeListFetchCount).toBe(countBeforeApply)

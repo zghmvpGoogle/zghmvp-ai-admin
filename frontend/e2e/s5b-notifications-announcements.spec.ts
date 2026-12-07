@@ -10,6 +10,7 @@ import {
   type FullstackEnv,
   type Slice3aGoldenSeedResult,
 } from './support/fullstack-harness'
+import { selectProOptionByValue } from './support/ui-helpers'
 
 interface WorkerFixtures {
   fullstack: FullstackEnv
@@ -709,12 +710,12 @@ test.describe
 
       // 统计页校验 v2 与 v1 切换，并校验带水印名单导出
       await adminPage.goto(`/system/announcements/${scenario1AnnouncementId}/stats`)
-      const versionSelect = adminPage.getByLabel('切换公告发布版本')
+      const versionSelect = adminPage.getByRole('button', { name: /切换公告发布版本/ })
       await expect(versionSelect).toBeVisible()
       await expect(adminPage.getByTestId('announcement-stats-kpis')).toContainText('100.0%')
 
       // 切到 v1（已被替代）
-      await versionSelect.selectOption(scenario1Version1Id)
+      await selectProOptionByValue(adminPage, versionSelect, scenario1Version1Id)
       await expect(adminPage.getByText('已被替代').first()).toBeVisible()
       await expect(adminPage.getByTestId('announcement-stats-kpis')).toContainText('2')
 

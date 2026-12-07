@@ -20,6 +20,7 @@ import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'
 import { createSessionManager } from '@/lib/session-manager'
 import { sessionStore } from '@/stores/session-store'
+import { selectProOption } from '@/test/pro-controls-helpers'
 
 const server = setupServer(...handlers)
 
@@ -304,7 +305,7 @@ describe('S3B-P4 权限治理页面与有效权限溯源抽屉', () => {
     expect(await within(dialog).findByText('请选择被委托人')).toBeInTheDocument()
 
     // 填写表单并验证 GRANT_EXCEEDS_OPERATOR 呈现
-    await user.selectOptions(within(dialog).getByLabelText('选择被委托人'), EMP_LIHUA_ID)
+    await selectProOption(user, within(dialog).getByLabelText('选择被委托人'), /赵磊/)
     await user.click(within(dialog).getByText('查看员工'))
     await user.type(within(dialog).getByLabelText(/委托原因/), '请假代办')
     await user.click(within(dialog).getByRole('button', { name: '确认发起委托' }))
@@ -375,7 +376,7 @@ describe('S3B-P4 权限治理页面与有效权限溯源抽屉', () => {
     )
 
     expect(await screen.findByText('权限持有人反查')).toBeInTheDocument()
-    await user.selectOptions(await screen.findByLabelText('选择要反查的权限码'), 'user:employee:export')
+    await selectProOption(user, await screen.findByLabelText('选择要反查的权限码'), /导出员工/)
     await user.click(screen.getByRole('button', { name: '查询' }))
     expect(await screen.findByText('共 1 名持有人')).toBeInTheDocument()
   })

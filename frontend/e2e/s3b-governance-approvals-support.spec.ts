@@ -10,6 +10,12 @@ import {
   type FullstackEnv,
   type Slice3aGoldenSeedResult,
 } from './support/fullstack-harness'
+import {
+  ensureSidebarGroupExpanded,
+  fillProDateTimePicker,
+  selectProOptionByText,
+  selectProOptionByValue,
+} from './support/ui-helpers'
 
 interface WorkerFixtures {
   fullstack: FullstackEnv
@@ -187,21 +193,7 @@ function formatShanghaiDateTimeLocalAfterSeconds(secondsFromNow: number): string
 }
 
 async function selectOptionByPartialText(selectLocator: ReturnType<Page['locator']>, needle: string): Promise<void> {
-  let matchedValue = ''
-  await expect(async () => {
-    await expect(selectLocator).toBeVisible()
-    matchedValue = await selectLocator.evaluate((el, text) => {
-      if (!(el instanceof HTMLSelectElement)) {
-        throw new Error('目标控件尚未切换为下拉选择框')
-      }
-      const opt = Array.from(el.options).find((o) => o.text.includes(text))
-      if (!opt) {
-        throw new Error(`下拉框未找到包含「${text}」的选项`)
-      }
-      return opt.value
-    }, needle)
-  }).toPass({ timeout: 10_000, intervals: [200] })
-  await selectLocator.selectOption(matchedValue)
+  await selectProOptionByText(selectLocator.page(), selectLocator, needle)
 }
 
 async function openFreshContext(browser: Browser, baseURL: string): Promise<BrowserContext> {
@@ -232,7 +224,7 @@ async function loginAndCompleteFirstPasswordChange(
   input: { username: string; initialPassword: string; newPassword: string },
 ): Promise<void> {
   await page.goto('/login')
-  await expect(page.getByRole('heading', { name: '账号登录' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '账号登录' })).toBeVisible({ timeout: 15_000 })
   await page.getByPlaceholder('请输入用户名或邮箱').fill(input.username)
   await page.getByPlaceholder('请输入密码').fill(input.initialPassword)
   await page.getByRole('button', { name: '登录' }).click()
@@ -344,6 +336,8 @@ test.describe.serial('权限进阶切片 S3B 全栈端到端验收（双实例 u
   let adminCUsername = ''
 
   test.beforeAll(async ({ browser, fullstack }) => {
+    // Playwright 默认 beforeAll 仅 30s，黄金样表灌数 + 首次 Vite 冷编译登录需放宽至 150s（与 s5b 一致）
+    test.setTimeout(150_000)
     expect(fullstack.workerPid).not.toBeNull()
     expect(isProcessGroupAlive(fullstack.workerPid)).toBe(true)
     expect(fullstack.secondaryBaseURL).not.toBeNull()
@@ -524,17 +518,25 @@ test.describe.serial('权限进阶切片 S3B 全栈端到端验收（双实例 u
       }
 
       // 新增 1：销售一部拒绝导出员工（user:employee:export）
-      await selectOptionByPartialText(denySection.getByLabel('拒绝规则部门域'), '销售一部')
-      await denySection.getByLabel('拒绝规则类型').selectOption('permission')
-      await denySection.getByLabel('拒绝权限码').selectOption('user:employee:export')
+      await selectOptionByPartialText(denySection.getByRole('button', { name: /拒绝规则部门域/ }), '销售一部')
+      await selectProOptionByValue(page, denySection.getByRole('button', { name: /拒绝规则类型/ }), 'permission')
+      await selectProOptionByValue(
+        page,
+        denySection.getByRole('button', { name: /拒绝权限码/ }),
+        'user:employee:export',
+      )
       await denySection.getByRole('button', { name: '添加拒绝规则' }).click()
       await expect(denySection).toContainText('导出员工')
 
       // 新增 2：销售一部拒绝手机号明文
-      await selectOptionByPartialText(denySection.getByLabel('拒绝规则部门域'), '销售一部')
-      await denySection.getByLabel('拒绝规则类型').selectOption('field')
-      await denySection.getByLabel('拒绝敏感字段').selectOption('user.employee.phone')
-      await denySection.getByLabel('拒绝字段级别').selectOption('plain')
+      await selectOptionByPartialText(denySection.getByRole('button', { name: /拒绝规则部门域/ }), '销售一部')
+      await selectProOptionByValue(page, denySection.getByRole('button', { name: /拒绝规则类型/ }), 'field')
+      await selectProOptionByValue(
+        page,
+        denySection.getByRole('button', { name: /拒绝敏感字段/ }),
+        'user.employee.phone',
+      )
+      await selectProOptionByValue(page, denySection.getByRole('button', { name: /拒绝字段级别/ }), 'plain')
       await denySection.getByRole('button', { name: '添加拒绝规则' }).click()
       await expect(denySection).toContainText('拒绝明文')
 
@@ -614,11 +616,14 @@ test.describe.serial('权限进阶切片 S3B 全栈端到端验收（双实例 u
       await wfPage.getByRole('button', { name: '发起委托' }).click()
       const delModal = wfPage.getByRole('dialog')
       await expect(delModal).toBeVisible()
-      await selectOptionByPartialText(delModal.locator('select#delegation-delegatee'), '赵磊')
+      await selectOptionByPartialText(delModal.locator('#delegation-delegatee'), '赵磊')
       await delModal.getByText('查看员工', { exact: false }).first().click()
       await delModal.getByText('编辑与调岗员工', { exact: false }).first().click()
       await delModal.getByText('导出员工', { exact: false }).first().click()
-      await delModal.locator('#delegation-ends-at').fill(formatShanghaiDateTimeLocalAfterSeconds(24 * 3600))
+      await fillProDateTimePicker(
+        delModal.locator('#delegation-ends-at'),
+        formatShanghaiDateTimeLocalAfterSeconds(24 * 3600),
+      )
       await delModal.locator('#delegation-reason').fill('王芳出差委托 24 小时')
       await delModal.getByRole('button', { name: '确认发起委托' }).click()
       await expect(wfPage.locator('body')).toContainText('发起权限委托')
@@ -704,9 +709,12 @@ test.describe.serial('权限进阶切片 S3B 全栈端到端验收（双实例 u
       // 建一条真实 10 秒到期的短时长委托（不引入任何测试时钟）
       await wfPage.getByRole('button', { name: '发起委托' }).click()
       const shortModal = wfPage.getByRole('dialog')
-      await selectOptionByPartialText(shortModal.locator('select#delegation-delegatee'), '赵磊')
+      await selectOptionByPartialText(shortModal.locator('#delegation-delegatee'), '赵磊')
       await shortModal.getByText('查看员工', { exact: false }).first().click()
-      await shortModal.locator('#delegation-ends-at').fill(formatShanghaiDateTimeLocalAfterSeconds(10))
+      await fillProDateTimePicker(
+        shortModal.locator('#delegation-ends-at'),
+        formatShanghaiDateTimeLocalAfterSeconds(10),
+      )
       await shortModal.locator('#delegation-reason').fill('真实短时长到期验证')
       await shortModal.getByRole('button', { name: '确认发起委托' }).click()
       await expect(wfPage.locator('body')).toContainText('发起权限委托')
@@ -829,6 +837,8 @@ test.describe.serial('权限进阶切片 S3B 全栈端到端验收（双实例 u
       })
       await enterTenantFromSelectPage(cjPage, TENANT_BETA_CODE)
       const cjNav = cjPage.getByRole('navigation', { name: '租户工作区导航' })
+      await ensureSidebarGroupExpanded(cjNav, '权限与访问治理')
+      await ensureSidebarGroupExpanded(cjNav, '安全与审计')
       await expect(cjNav).toContainText('角色权限')
       await expect(cjNav).toContainText('高危审批')
       await expect(cjNav).toContainText('排障授权')
@@ -1062,7 +1072,10 @@ test.describe.serial('权限进阶切片 S3B 全栈端到端验收（双实例 u
       const createDrawer = taPage.getByRole('dialog')
       await selectOptionByPartialText(createDrawer.locator('#support-admin-select'), adminCUsername)
       await createDrawer.getByText('查看员工', { exact: true }).click()
-      await createDrawer.locator('#support-expires-at').fill(formatShanghaiDateTimeLocalAfterSeconds(18))
+      await fillProDateTimePicker(
+        createDrawer.locator('#support-expires-at'),
+        formatShanghaiDateTimeLocalAfterSeconds(18),
+      )
       await createDrawer.locator('#support-reason').fill('E2E 限时只读排障验证')
       await createDrawer.getByRole('button', { name: '确认授权' }).click()
       await expect(taPage.locator('body')).toContainText('授予限时排障权限')
@@ -1116,7 +1129,10 @@ test.describe.serial('权限进阶切片 S3B 全栈端到端验收（双实例 u
       const createDrawer2 = taPage.getByRole('dialog')
       await selectOptionByPartialText(createDrawer2.locator('#support-admin-select'), adminCUsername)
       await createDrawer2.getByText('查看员工', { exact: true }).click()
-      await createDrawer2.locator('#support-expires-at').fill(formatShanghaiDateTimeLocalAfterSeconds(600))
+      await fillProDateTimePicker(
+        createDrawer2.locator('#support-expires-at'),
+        formatShanghaiDateTimeLocalAfterSeconds(600),
+      )
       await createDrawer2.locator('#support-reason').fill('E2E 主动撤销排障验证')
       await createDrawer2.getByRole('button', { name: '确认授权' }).click()
       await expect(taPage.locator('body')).toContainText('授予限时排障权限')

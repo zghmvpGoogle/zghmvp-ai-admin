@@ -5,6 +5,8 @@ import { useMemo, useState } from 'react'
 import { FileCategory, FileStatus, type StorageCategoryUsageItem, type TenantFileListItem } from '@/api/generated/model'
 import {
   ProChip,
+  ProDateTimePicker,
+  ProSelect,
   ProStatusDot,
   ProTable,
   QueryFilter,
@@ -83,22 +85,21 @@ function FilesFilterBar({ search, isSubmitting, onValidationError, onApply, onRe
         htmlFor: 'filter-file-category',
         className: 'min-w-[160px]',
         content: (
-          <select
+          <ProSelect
             id="filter-file-category"
             aria-label="文件类别"
             value={draftCategory}
-            onChange={(e) => {
-              setDraftCategory(e.target.value)
+            onChange={(nextValue) => {
+              setDraftCategory(nextValue)
             }}
-            className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <option value="">全部类别</option>
-            {Object.values(FileCategory).map((category) => (
-              <option key={category} value={category}>
-                {FILE_CATEGORY_LABELS[category]}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: '', label: '全部类别' },
+              ...Object.values(FileCategory).map((category) => ({
+                value: category,
+                label: FILE_CATEGORY_LABELS[category],
+              })),
+            ]}
+          />
         ),
       },
       {
@@ -107,39 +108,37 @@ function FilesFilterBar({ search, isSubmitting, onValidationError, onApply, onRe
         htmlFor: 'filter-file-status',
         className: 'min-w-[150px]',
         content: (
-          <select
+          <ProSelect
             id="filter-file-status"
             aria-label="文件状态"
             value={draftStatus}
-            onChange={(e) => {
-              setDraftStatus(e.target.value)
+            onChange={(nextValue) => {
+              setDraftStatus(nextValue)
             }}
-            className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <option value="">全部状态</option>
-            {Object.values(FileStatus).map((status) => (
-              <option key={status} value={status}>
-                {FILE_STATUS_META[status].label}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: '', label: '全部状态' },
+              ...Object.values(FileStatus).map((status) => ({
+                value: status,
+                label: FILE_STATUS_META[status].label,
+              })),
+            ]}
+          />
         ),
       },
       {
         key: 'created_from',
         label: '创建起始日期',
         htmlFor: 'filter-file-from',
-        className: 'min-w-[156px]',
+        className: 'min-w-[172px]',
         content: (
-          <input
+          <ProDateTimePicker
             id="filter-file-from"
-            type="date"
+            mode="date"
             aria-label="创建起始日期"
             value={draftFrom}
-            onChange={(e) => {
-              setDraftFrom(e.target.value)
+            onChange={(nextValue) => {
+              setDraftFrom(nextValue)
             }}
-            className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
           />
         ),
       },
@@ -147,17 +146,16 @@ function FilesFilterBar({ search, isSubmitting, onValidationError, onApply, onRe
         key: 'created_to',
         label: '创建截止日期',
         htmlFor: 'filter-file-to',
-        className: 'min-w-[156px]',
+        className: 'min-w-[172px]',
         content: (
-          <input
+          <ProDateTimePicker
             id="filter-file-to"
-            type="date"
+            mode="date"
             aria-label="创建截止日期"
             value={draftTo}
-            onChange={(e) => {
-              setDraftTo(e.target.value)
+            onChange={(nextValue) => {
+              setDraftTo(nextValue)
             }}
-            className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
           />
         ),
       },

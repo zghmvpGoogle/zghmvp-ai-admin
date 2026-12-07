@@ -172,6 +172,35 @@ export default defineConfig([
     },
   },
   {
+    files: ['src/**/*.tsx'],
+    ignores: ['src/**/__tests__/**', 'src/**/*.test.tsx'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "JSXOpeningElement[name.name='select']",
+          message: '禁止使用原生 <select>，请改用 @/components/common 的 ProSelect。',
+        },
+        {
+          selector: "JSXOpeningElement[name.name='option']",
+          message: '禁止使用原生 <option>，请改用 @/components/common 的 ProSelect。',
+        },
+        {
+          selector:
+            "JSXOpeningElement[name.name=/^(?:input|Input)$/] > JSXAttribute[name.name='type'][value.value=/^(?:datetime-local|date|time|month|week|checkbox|radio|number)$/]",
+          message:
+            '禁止使用原生日期/时间/复选/单选/数字控件，请改用 @/components/common 的 ProDateTimePicker / ProMonthPicker / ProCheckbox / ProRadioGroup / ProNumberInput。',
+        },
+        {
+          selector:
+            "JSXOpeningElement[name.name=/^(?:input|Input)$/] > JSXAttribute[name.name='type'] > JSXExpressionContainer > Literal[value=/^(?:datetime-local|date|time|month|week|checkbox|radio|number)$/]",
+          message:
+            '禁止使用原生日期/时间/复选/单选/数字控件，请改用 @/components/common 的 ProDateTimePicker / ProMonthPicker / ProCheckbox / ProRadioGroup / ProNumberInput。',
+        },
+      ],
+    },
+  },
+  {
     files: ['**/*.{js,ts,tsx}'],
     rules: { 'no-warning-comments': ['error', { terms: ['todo', 'fixme', 'xxx', 'hack'] }] },
   },

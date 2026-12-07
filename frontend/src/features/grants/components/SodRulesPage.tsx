@@ -11,6 +11,7 @@ import {
   hasPermission,
   ProChip,
   ProRowActions,
+  ProSelect,
   ProTable,
   type ProRowActionItem,
   type ProTableColumn,
@@ -359,48 +360,42 @@ export function SodRulesPage({ search, sessionManager = defaultSessionManager, o
               {modalTarget?.mode === 'create' ? (
                 <>
                   <FormField label="互斥权限码 A" htmlFor="sod-perm-a" required>
-                    <select
+                    <ProSelect
                       id="sod-perm-a"
+                      aria-label="互斥权限码 A"
+                      placeholder="请选择权限码 A"
                       value={permA}
                       disabled={isSaving}
-                      onChange={(e) => {
-                        setPermA(e.target.value)
+                      onChange={(nextValue) => {
+                        setPermA(nextValue)
                       }}
-                      className="h-9 w-full rounded-md border border-separator bg-surface px-3 text-sm text-foreground"
-                    >
-                      <option value="">请选择权限码 A</option>
-                      {permGroups.map((g) => (
-                        <optgroup key={g.module} label={g.module_title}>
-                          {g.permissions.map((p) => (
-                            <option key={p.code} value={p.code}>
-                              {p.title}（{p.code}）
-                            </option>
-                          ))}
-                        </optgroup>
-                      ))}
-                    </select>
+                      options={permGroups.flatMap((g) =>
+                        g.permissions.map((p) => ({
+                          value: p.code,
+                          label: `${p.title}（${p.code}）`,
+                          description: g.module_title,
+                        })),
+                      )}
+                    />
                   </FormField>
                   <FormField label="互斥权限码 B" htmlFor="sod-perm-b" required>
-                    <select
+                    <ProSelect
                       id="sod-perm-b"
+                      aria-label="互斥权限码 B"
+                      placeholder="请选择权限码 B"
                       value={permB}
                       disabled={isSaving}
-                      onChange={(e) => {
-                        setPermB(e.target.value)
+                      onChange={(nextValue) => {
+                        setPermB(nextValue)
                       }}
-                      className="h-9 w-full rounded-md border border-separator bg-surface px-3 text-sm text-foreground"
-                    >
-                      <option value="">请选择权限码 B</option>
-                      {permGroups.map((g) => (
-                        <optgroup key={g.module} label={g.module_title}>
-                          {g.permissions.map((p) => (
-                            <option key={p.code} value={p.code}>
-                              {p.title}（{p.code}）
-                            </option>
-                          ))}
-                        </optgroup>
-                      ))}
-                    </select>
+                      options={permGroups.flatMap((g) =>
+                        g.permissions.map((p) => ({
+                          value: p.code,
+                          label: `${p.title}（${p.code}）`,
+                          description: g.module_title,
+                        })),
+                      )}
+                    />
                   </FormField>
                 </>
               ) : modalTarget?.mode === 'edit' ? (

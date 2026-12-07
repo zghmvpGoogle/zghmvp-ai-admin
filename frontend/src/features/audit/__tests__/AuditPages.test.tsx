@@ -24,6 +24,7 @@ import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'
 import { createSessionManager } from '@/lib/session-manager'
 import { sessionStore } from '@/stores/session-store'
+import { fillProDateTimePicker } from '@/test/pro-controls-helpers'
 
 const server = setupServer(...handlers)
 const TENANT_ID = '00000000-0000-4000-8000-000000000101'
@@ -310,12 +311,10 @@ describe('AuditPages 平台与租户审计日志页', () => {
       expect(await within(updatedTable).findByText('导出审计日志')).toBeInTheDocument()
 
       // Validate > 366 days client-side rejection
-      const fromInput = screen.getByLabelText('开始日期')
-      const toInput = screen.getByLabelText('结束日期')
-      await user.clear(fromInput)
-      await user.type(fromInput, '2024-01-01')
-      await user.clear(toInput)
-      await user.type(toInput, '2026-12-05')
+      const fromPicker = screen.getByRole('group', { name: '开始日期' })
+      const toPicker = screen.getByRole('group', { name: '结束日期' })
+      await fillProDateTimePicker(user, fromPicker, '2024-01-01')
+      await fillProDateTimePicker(user, toPicker, '2026-12-05')
       await user.click(screen.getByRole('button', { name: '查询' }))
       expect(await screen.findByText('查询时间跨度不能超过 366 天，请缩小时间范围')).toBeInTheDocument()
 

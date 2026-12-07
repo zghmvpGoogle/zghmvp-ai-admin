@@ -10,7 +10,15 @@ import {
   RecipientReadStatusFilter,
   type AnnouncementRecipientItem,
 } from '@/api/generated/model'
-import { Can, ProChip, ProTable, QueryFilter, type ProTableColumn, type QueryFilterItem } from '@/components/common'
+import {
+  Can,
+  ProChip,
+  ProSelect,
+  ProTable,
+  QueryFilter,
+  type ProTableColumn,
+  type QueryFilterItem,
+} from '@/components/common'
 import {
   ANNOUNCEMENT_PERMISSIONS,
   ANNOUNCEMENT_VERSION_STATUS_META,
@@ -218,21 +226,18 @@ export function AnnouncementStatsPage({
         htmlFor: 'stats-filter-status',
         className: 'min-w-[160px]',
         content: (
-          <select
+          <ProSelect
             id="stats-filter-status"
             aria-label="阅读状态"
             value={draftStatus}
-            onChange={(event) => {
-              setDraftStatus(event.target.value as RecipientReadStatusFilter)
+            onChange={(nextValue) => {
+              setDraftStatus(nextValue as RecipientReadStatusFilter)
             }}
-            className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            {RECIPIENT_STATUS_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+            options={RECIPIENT_STATUS_OPTIONS.map((opt) => ({
+              value: opt.value,
+              label: opt.label,
+            }))}
+          />
         ),
       },
       {
@@ -404,23 +409,23 @@ export function AnnouncementStatsPage({
 
           <div className="flex flex-wrap items-center gap-2">
             {versions.length > 0 ? (
-              <label className="flex items-center gap-1.5 text-xs text-muted">
-                <span>发布版本</span>
-                <select
+              <div className="flex items-center gap-1.5 text-xs text-muted">
+                <label htmlFor="stats-version-select">发布版本</label>
+                <ProSelect
+                  id="stats-version-select"
                   aria-label="切换公告发布版本"
+                  fullWidth={false}
+                  className="w-40"
                   value={activeVersionId ?? ''}
-                  onChange={(event) => {
-                    handleVersionChange(event.target.value)
+                  onChange={(nextValue) => {
+                    handleVersionChange(nextValue)
                   }}
-                  className="h-8 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-                >
-                  {versions.map((ver) => (
-                    <option key={ver.version_id} value={ver.version_id}>
-                      v{formatNumber(ver.version_no)}（{ANNOUNCEMENT_VERSION_STATUS_META[ver.status].label}）
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  options={versions.map((ver) => ({
+                    value: ver.version_id,
+                    label: `v${formatNumber(ver.version_no)}（${ANNOUNCEMENT_VERSION_STATUS_META[ver.status].label}）`,
+                  }))}
+                />
+              </div>
             ) : null}
 
             {activeVersionId ? (

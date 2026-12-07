@@ -1,10 +1,10 @@
-import { Alert, Button, CloseButton, Drawer, Input, Spinner } from '@heroui/react'
+import { Alert, Button, CloseButton, Drawer, Spinner } from '@heroui/react'
 import { Plus, Shield, Trash2, UserPlus, UsersRound } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { GroupRoleAssignmentItem } from '@/api/generated/model'
-import { Can, hasPermission, ProChip } from '@/components/common'
+import { Can, hasPermission, ProChip, ProDateTimePicker, ProSelect } from '@/components/common'
 import { GROUP_PERMISSIONS } from '@/features/groups/constants'
 import {
   useAddUserGroupMembers,
@@ -326,22 +326,20 @@ export function GroupDetailDrawer({
 
                   <Can permission={GROUP_PERMISSIONS.update}>
                     <div className="flex flex-wrap items-center gap-2 rounded-md border border-separator bg-surface-secondary p-2.5">
-                      <select
+                      <ProSelect
                         aria-label="选择要加入用户组的员工"
+                        placeholder="请选择要加入的员工"
                         value={selectedEmployeeId}
                         disabled={isMutating}
-                        onChange={(event) => {
-                          setSelectedEmployeeId(event.target.value)
+                        onChange={(nextValue) => {
+                          setSelectedEmployeeId(nextValue)
                         }}
-                        className="h-8 min-w-[200px] flex-1 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-                      >
-                        <option value="">请选择要加入的员工</option>
-                        {availableEmployees.map((emp) => (
-                          <option key={emp.employee_id} value={emp.employee_id}>
-                            {emp.display_name}（{emp.employee_no} · {emp.primary_department.name}）
-                          </option>
-                        ))}
-                      </select>
+                        className="min-w-[200px] flex-1"
+                        options={availableEmployees.map((emp) => ({
+                          value: emp.employee_id,
+                          label: `${emp.display_name}（${emp.employee_no} · ${emp.primary_department.name}）`,
+                        }))}
+                      />
                       <Button
                         type="button"
                         size="sm"
@@ -415,40 +413,33 @@ export function GroupDetailDrawer({
                         新增组角色授权（内置「租户管理员」不可授予用户组）
                       </span>
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                        <select
+                        <ProSelect
                           aria-label="选择组授权角色"
+                          placeholder="请选择角色"
                           value={selectedRoleId}
                           disabled={isMutating}
-                          onChange={(event) => {
-                            setSelectedRoleId(event.target.value)
+                          onChange={(nextValue) => {
+                            setSelectedRoleId(nextValue)
                           }}
-                          className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-                        >
-                          <option value="">请选择角色</option>
-                          {assignableRoles.map((role) => (
-                            <option key={role.role_id} value={role.role_id}>
-                              {role.name}（{role.code}）
-                            </option>
-                          ))}
-                        </select>
+                          options={assignableRoles.map((role) => ({
+                            value: role.role_id,
+                            label: `${role.name}（${role.code}）`,
+                          }))}
+                        />
 
-                        <select
+                        <ProSelect
                           aria-label="选择组授权生效部门域"
+                          placeholder="请选择生效部门域"
                           value={selectedDepartmentId}
                           disabled={isMutating}
-                          onChange={(event) => {
-                            setSelectedDepartmentId(event.target.value)
+                          onChange={(nextValue) => {
+                            setSelectedDepartmentId(nextValue)
                           }}
-                          className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-                        >
-                          <option value="">请选择生效部门域</option>
-                          {flatDepartments.map((entry) => (
-                            <option key={entry.node.department_id} value={entry.node.department_id}>
-                              {entry.depth > 0 ? `${'　'.repeat(entry.depth)}└ ` : ''}
-                              {entry.node.name}
-                            </option>
-                          ))}
-                        </select>
+                          options={flatDepartments.map((entry) => ({
+                            value: entry.node.department_id,
+                            label: `${entry.depth > 0 ? `${'　'.repeat(entry.depth)}└ ` : ''}${entry.node.name}`,
+                          }))}
+                        />
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -456,16 +447,16 @@ export function GroupDetailDrawer({
                           <label htmlFor="group-assign-expires" className="text-xs whitespace-nowrap text-muted">
                             可选到期时间
                           </label>
-                          <Input
+                          <ProDateTimePicker
                             id="group-assign-expires"
-                            type="datetime-local"
-                            step={1}
+                            aria-label="可选到期时间"
                             value={expiresAtLocal}
                             disabled={isMutating}
-                            onChange={(event) => {
-                              setExpiresAtLocal(event.target.value)
+                            onChange={(nextValue) => {
+                              setExpiresAtLocal(nextValue)
                             }}
-                            className="h-8 w-52 text-xs"
+                            fullWidth={false}
+                            className="w-56"
                           />
                         </div>
                         <Button

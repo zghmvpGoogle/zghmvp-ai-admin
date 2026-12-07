@@ -12,7 +12,7 @@ import {
   type RoleFieldDenyItem,
   type RoleFieldPolicyItem,
 } from '@/api/generated/model'
-import { applyServerValidationErrors, FormField, hasPermission, ProChip } from '@/components/common'
+import { applyServerValidationErrors, FormField, hasPermission, ProChip, ProSelect } from '@/components/common'
 import { flattenDepartmentTree } from '@/features/org'
 import { DATA_SCOPE_OPTIONS, FIELD_POLICY_LEVEL_LABELS, ROLE_PERMISSIONS } from '@/features/roles/constants'
 import {
@@ -92,6 +92,7 @@ export function RoleFormDrawer({
 
   const watchedScopeType = useWatch({ control: form.control, name: 'data_scope_type' })
   const watchedPermissions = useWatch({ control: form.control, name: 'permission_codes' })
+  const watchedParentRoleId = useWatch({ control: form.control, name: 'parent_role_id' })
   const watchedCustomDepts = useWatch({ control: form.control, name: 'custom_department_ids' })
   const watchedFieldLevels = useWatch({ control: form.control, name: 'field_levels' })
   const watchedDenyPermissions = useWatch({ control: form.control, name: 'deny_permission_codes' })
@@ -471,19 +472,24 @@ export function RoleFormDrawer({
                   description="仅继承上级角色的功能权限码（已自动排除自身与下级角色）"
                   error={form.formState.errors.parent_role_id?.message}
                 >
-                  <select
+                  <ProSelect
                     id="role-parent"
+                    aria-label="上级继承角色"
                     disabled={isReadOnly || isPending}
-                    className="h-9 w-full rounded-md border border-separator bg-surface px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60"
-                    {...form.register('parent_role_id')}
-                  >
-                    <option value="">不继承上级角色</option>
-                    {availableParentRoles.map((parentOption) => (
-                      <option key={parentOption.role_id} value={parentOption.role_id}>
-                        {parentOption.name}（{parentOption.code}）
-                      </option>
-                    ))}
-                  </select>
+                    isInvalid={Boolean(form.formState.errors.parent_role_id)}
+                    value={watchedParentRoleId}
+                    onChange={(nextValue) => {
+                      form.setValue('parent_role_id', nextValue, { shouldDirty: true })
+                      form.clearErrors('parent_role_id')
+                    }}
+                    options={[
+                      { value: '', label: '不继承上级角色' },
+                      ...availableParentRoles.map((parentOption) => ({
+                        value: parentOption.role_id,
+                        label: `${parentOption.name}（${parentOption.code}）`,
+                      })),
+                    ]}
+                  />
                 </FormField>
 
                 <div className="flex flex-col gap-2">
@@ -702,24 +708,27 @@ export function RoleFormDrawer({
                             className="flex items-center justify-between gap-2"
                           >
                             <span className="text-xs text-foreground">{fieldItem.title}</span>
-                            <select
+                            <ProSelect
                               aria-label={`角色级拒绝字段：${fieldItem.title}`}
+                              size="sm"
+                              fullWidth={false}
+                              className="w-52"
                               value={watchedFieldDenies[fieldItem.field_key] ?? ''}
                               disabled={isReadOnly || isPending}
-                              onChange={(event) => {
-                                const val = event.target.value as '' | 'plain' | 'mask'
+                              onChange={(nextValue) => {
+                                const val = nextValue as '' | 'plain' | 'mask'
                                 form.setValue(
                                   'field_denies',
                                   { ...watchedFieldDenies, [fieldItem.field_key]: val },
                                   { shouldDirty: true },
                                 )
                               }}
-                              className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-                            >
-                              <option value="">不设置拒绝</option>
-                              <option value="plain">拒绝明文（压降至脱敏）</option>
-                              <option value="mask">拒绝脱敏（压降至隐藏）</option>
-                            </select>
+                              options={[
+                                { value: '', label: '不设置拒绝' },
+                                { value: 'plain', label: '拒绝明文（压降至脱敏）' },
+                                { value: 'mask', label: '拒绝脱敏（压降至隐藏）' },
+                              ]}
+                            />
                           </div>
                         ))}
                       </div>

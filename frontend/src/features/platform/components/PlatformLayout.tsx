@@ -1,28 +1,11 @@
 import { Alert, Button, Card, CloseButton } from '@heroui/react'
 import { useLocation, useRouter } from '@tanstack/react-router'
-import {
-  FileClock,
-  Headphones,
-  LayoutGrid,
-  Lock,
-  LogOut,
-  Megaphone,
-  Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  ShieldAlert,
-  ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
-  Sun,
-  UserCog,
-  Users,
-} from 'lucide-react'
-import { type MouseEvent, type ReactNode, useEffect, useState } from 'react'
+import { Lock, LogOut, Moon, PanelLeftClose, PanelLeftOpen, ShieldCheck, Sun } from 'lucide-react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { SessionMenuItem } from '@/api/generated/model'
-import { ProChip } from '@/components/common'
+import { ProChip, SidebarTreeMenu } from '@/components/common'
 import { NotificationBell, ReminderHost } from '@/features/notifications'
 import { BRAND_THEMES, type BrandTheme } from '@/features/platform/constants'
 import { HeaderAccountMenu, WorkspaceSwitcher } from '@/features/session'
@@ -72,40 +55,6 @@ function normalizePath(path: string): string {
     return path.slice(0, -1)
   }
   return path
-}
-
-function isMenuPathActive(currentPathname: string, menuPath: string): boolean {
-  const current = normalizePath(currentPathname)
-  const target = normalizePath(menuPath)
-  return current === target || current.startsWith(`${target}/`)
-}
-
-function renderMenuIcon(menuKey: string) {
-  if (menuKey === 'platform_admins' || menuKey === 'platform.admins') {
-    return <Users className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey === 'platform.accounts' || menuKey.includes('account')) {
-    return <UserCog className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey === 'platform.approvals' || menuKey.includes('approval')) {
-    return <ShieldAlert className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey === 'platform.announcements' || menuKey.includes('announcement')) {
-    return <Megaphone className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey === 'platform.support' || menuKey.includes('support')) {
-    return <Headphones className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey === 'platform.ai_providers' || menuKey.includes('ai_provider')) {
-    return <Sparkles className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey === 'platform.settings' || menuKey.includes('setting')) {
-    return <SlidersHorizontal className="size-4 shrink-0" aria-hidden="true" />
-  }
-  if (menuKey === 'platform.audit' || menuKey.includes('audit')) {
-    return <FileClock className="size-4 shrink-0" aria-hidden="true" />
-  }
-  return <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
 }
 
 function getAvatarLabel(displayName: string, username: string): string {
@@ -166,14 +115,6 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
     } finally {
       setIsLoggingOut(false)
     }
-  }
-
-  const handleMenuClick = (event: MouseEvent<HTMLAnchorElement>, path: string) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
-      return
-    }
-    event.preventDefault()
-    void router.navigate({ href: path })
   }
 
   return (
@@ -272,40 +213,16 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
             sidebarCollapsed ? 'w-[56px]' : 'w-[204px]'
           }`}
         >
-          <nav aria-label="平台管理导航" className="flex flex-col gap-1 p-2">
-            {menus.length === 0 ? (
-              <p className="px-2 py-3 text-xs text-muted">{sidebarCollapsed ? '—' : '暂无可用菜单'}</p>
-            ) : (
-              menus.map((menu) => {
-                const active = isMenuPathActive(pathname, menu.path)
-                return (
-                  <a
-                    key={menu.key}
-                    href={menu.path}
-                    aria-current={active ? 'page' : undefined}
-                    title={sidebarCollapsed ? menu.title : undefined}
-                    onClick={(event) => {
-                      handleMenuClick(event, menu.path)
-                    }}
-                    className={`flex h-10 items-center rounded-md text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none ${
-                      sidebarCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
-                    } ${
-                      active
-                        ? 'bg-accent-soft font-medium text-accent-soft-foreground'
-                        : 'text-foreground hover:bg-surface-secondary'
-                    }`}
-                  >
-                    {renderMenuIcon(menu.key)}
-                    {sidebarCollapsed ? (
-                      <span className="sr-only">{menu.title}</span>
-                    ) : (
-                      <span className="truncate">{menu.title}</span>
-                    )}
-                  </a>
-                )
-              })
-            )}
-          </nav>
+          <SidebarTreeMenu
+            workspace="platform"
+            menus={menus}
+            pathname={pathname}
+            collapsed={sidebarCollapsed}
+            ariaLabel="平台管理导航"
+            onNavigate={(path) => {
+              void router.navigate({ href: path })
+            }}
+          />
         </aside>
 
         <main className="min-w-0 flex-1 bg-background p-4">

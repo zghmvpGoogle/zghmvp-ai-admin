@@ -23,6 +23,7 @@ import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'
 import { createSessionManager } from '@/lib/session-manager'
 import { sessionStore } from '@/stores/session-store'
+import { openProSelectListbox, selectProOption } from '@/test/pro-controls-helpers'
 
 const server = setupServer(...handlers)
 
@@ -285,10 +286,14 @@ describe('RolesPage 与 EmployeeRoleAssignmentsSection', () => {
       // 3. 编辑「部门主管」时，上级角色下拉排除自身（dept_manager）与下级（sales_lead）
       await user.click(within(deptMgrRow).getByRole('button', { name: '编辑' }))
       const parentSelect = await screen.findByLabelText('上级继承角色')
-      const optionTexts = Array.from(parentSelect.querySelectorAll('option')).map((o) => o.textContent)
+      const parentListbox = await openProSelectListbox(user, parentSelect)
+      const optionTexts = within(parentListbox)
+        .getAllByRole('option')
+        .map((o) => o.textContent)
       expect(optionTexts.some((t) => t.includes('dept_manager'))).toBe(false)
       expect(optionTexts.some((t) => t.includes('sales_lead'))).toBe(false)
       expect(optionTexts.some((t) => t.includes('tenant_admin'))).toBe(true)
+      await user.keyboard('{Escape}')
       await user.click(screen.getByRole('button', { name: '取消' }))
 
       // 4. 新建角色：切到“指定部门”才出现部门树多选，切回“本部门”后隐藏且提交不携带 department_ids
@@ -398,8 +403,8 @@ describe('RolesPage 与 EmployeeRoleAssignmentsSection', () => {
 
       expect(screen.getByText('部门域：总公司')).toBeInTheDocument()
 
-      await user.selectOptions(screen.getByLabelText('选择生效部门域'), DEPT_SALES_ID)
-      await user.selectOptions(screen.getByLabelText('选择授予角色'), ROLE_BUILTIN_ID)
+      await selectProOption(user, screen.getByLabelText('选择生效部门域'), '销售一部')
+      await selectProOption(user, screen.getByLabelText('选择授予角色'), /租户管理员/)
       await user.click(screen.getByRole('button', { name: '添加分配' }))
       expect(await screen.findByText('授予租户管理员需走高危审批')).toBeInTheDocument()
 
@@ -408,7 +413,7 @@ describe('RolesPage 与 EmployeeRoleAssignmentsSection', () => {
       expect(await screen.findByText('无权限在该部门域分配或撤销此角色')).toBeInTheDocument()
 
       createMode = 'ok'
-      await user.selectOptions(screen.getByLabelText('选择授予角色'), ROLE_PARENT_ID)
+      await selectProOption(user, screen.getByLabelText('选择授予角色'), /部门主管/)
       await user.click(screen.getByRole('button', { name: '添加分配' }))
       expect(await screen.findByText(/已为员工授予「部门主管」/)).toBeInTheDocument()
 

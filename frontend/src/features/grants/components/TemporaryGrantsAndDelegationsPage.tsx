@@ -17,6 +17,7 @@ import {
   hasPermission,
   ProChip,
   ProRowActions,
+  ProSelect,
   ProTable,
   type ProRowActionItem,
   type ProTableColumn,
@@ -366,11 +367,13 @@ export function TemporaryGrantsAndDelegationsPage({
 
           {activeTab === 'temporary' ? (
             <div className="flex flex-wrap items-center gap-2">
-              <select
+              <ProSelect
                 aria-label="临时授权状态筛选"
+                fullWidth={false}
+                className="w-40"
                 value={search.temp_status ?? ''}
-                onChange={(e) => {
-                  const val = e.target.value as TemporaryGrantStatus | ''
+                onChange={(nextValue) => {
+                  const val = nextValue as TemporaryGrantStatus | ''
                   const next: TemporaryGrantsSearchParams = { ...search, page: GRANTS_DEFAULT_PAGE }
                   if (val) {
                     next.temp_status = val
@@ -379,18 +382,20 @@ export function TemporaryGrantsAndDelegationsPage({
                   }
                   onSearchChange(next)
                 }}
-                className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-              >
-                <option value="">全部状态</option>
-                <option value={TemporaryGrantStatus.active}>生效中</option>
-                <option value={TemporaryGrantStatus.expiring}>24 小时内到期</option>
-                <option value={TemporaryGrantStatus.expired}>已到期</option>
-              </select>
-              <select
+                options={[
+                  { value: '', label: '全部状态' },
+                  { value: TemporaryGrantStatus.active, label: '生效中' },
+                  { value: TemporaryGrantStatus.expiring, label: '24 小时内到期' },
+                  { value: TemporaryGrantStatus.expired, label: '已到期' },
+                ]}
+              />
+              <ProSelect
                 aria-label="临时授权来源筛选"
+                fullWidth={false}
+                className="w-40"
                 value={search.source_type ?? ''}
-                onChange={(e) => {
-                  const val = e.target.value as TemporaryGrantSourceType | ''
+                onChange={(nextValue) => {
+                  const val = nextValue as TemporaryGrantSourceType | ''
                   const next: TemporaryGrantsSearchParams = { ...search, page: GRANTS_DEFAULT_PAGE }
                   if (val) {
                     next.source_type = val
@@ -399,20 +404,22 @@ export function TemporaryGrantsAndDelegationsPage({
                   }
                   onSearchChange(next)
                 }}
-                className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-              >
-                <option value="">全部来源</option>
-                <option value={TemporaryGrantSourceType.role_assignment}>角色分配</option>
-                <option value={TemporaryGrantSourceType.group_role_assignment}>用户组角色授权</option>
-                <option value={TemporaryGrantSourceType.direct_grant}>直接授权</option>
-              </select>
+                options={[
+                  { value: '', label: '全部来源' },
+                  { value: TemporaryGrantSourceType.role_assignment, label: '角色分配' },
+                  { value: TemporaryGrantSourceType.group_role_assignment, label: '用户组角色授权' },
+                  { value: TemporaryGrantSourceType.direct_grant, label: '直接授权' },
+                ]}
+              />
             </div>
           ) : (
-            <select
+            <ProSelect
               aria-label="委托状态筛选"
+              fullWidth={false}
+              className="w-36"
               value={search.delegation_status ?? ''}
-              onChange={(e) => {
-                const val = e.target.value as DelegationFilterStatus | ''
+              onChange={(nextValue) => {
+                const val = nextValue as DelegationFilterStatus | ''
                 const next: TemporaryGrantsSearchParams = { ...search, page: GRANTS_DEFAULT_PAGE }
                 if (val) {
                   next.delegation_status = val
@@ -421,13 +428,13 @@ export function TemporaryGrantsAndDelegationsPage({
                 }
                 onSearchChange(next)
               }}
-              className="h-8 rounded-md border border-separator bg-surface px-2.5 text-xs text-foreground"
-            >
-              <option value="">全部状态</option>
-              <option value={DelegationFilterStatus.active}>生效中</option>
-              <option value={DelegationFilterStatus.scheduled}>未开始</option>
-              <option value={DelegationFilterStatus.ended}>已结束</option>
-            </select>
+              options={[
+                { value: '', label: '全部状态' },
+                { value: DelegationFilterStatus.active, label: '生效中' },
+                { value: DelegationFilterStatus.scheduled, label: '未开始' },
+                { value: DelegationFilterStatus.ended, label: '已结束' },
+              ]}
+            />
           )}
         </div>
       </Card>

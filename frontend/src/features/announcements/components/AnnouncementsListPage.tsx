@@ -10,6 +10,7 @@ import {
   hasPermission,
   ProChip,
   ProRowActions,
+  ProSelect,
   ProTable,
   QueryFilter,
   type ProRowActionItem,
@@ -149,20 +150,20 @@ export function AnnouncementsListPage({
         htmlFor: 'announcement-filter-status',
         className: 'min-w-[150px]',
         content: (
-          <select
+          <ProSelect
             id="announcement-filter-status"
             aria-label="公告状态"
             value={draftStatus}
-            onChange={(event) => {
-              setDraftStatus(event.target.value as '' | AnnouncementStatus)
+            onChange={(nextValue) => {
+              setDraftStatus(nextValue as '' | AnnouncementStatus)
             }}
-            className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <option value="">全部状态</option>
-            <option value={AnnouncementStatus.draft}>草稿</option>
-            <option value={AnnouncementStatus.published}>已发布</option>
-            <option value={AnnouncementStatus.revoked}>已撤回</option>
-          </select>
+            options={[
+              { value: '', label: '全部状态' },
+              { value: AnnouncementStatus.draft, label: '草稿' },
+              { value: AnnouncementStatus.published, label: '已发布' },
+              { value: AnnouncementStatus.revoked, label: '已撤回' },
+            ]}
+          />
         ),
       },
       {
@@ -171,22 +172,21 @@ export function AnnouncementsListPage({
         htmlFor: 'announcement-filter-level',
         className: 'min-w-[150px]',
         content: (
-          <select
+          <ProSelect
             id="announcement-filter-level"
             aria-label="提醒级别"
             value={draftLevel}
-            onChange={(event) => {
-              setDraftLevel(event.target.value as '' | NotificationLevel)
+            onChange={(nextValue) => {
+              setDraftLevel(nextValue as '' | NotificationLevel)
             }}
-            className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <option value="">全部级别</option>
-            {ANNOUNCEMENT_LEVEL_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: '', label: '全部级别' },
+              ...ANNOUNCEMENT_LEVEL_OPTIONS.map((opt) => ({
+                value: opt.value,
+                label: opt.label,
+              })),
+            ]}
+          />
         ),
       },
       {
