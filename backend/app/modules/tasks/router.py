@@ -127,10 +127,11 @@ async def list_tenant_tasks(
     page: Annotated[int, Query(ge=1, description="页码")] = 1,
     page_size: Annotated[int, Query(ge=1, le=500, description="每页条数")] = 20,
 ) -> TaskListResponse:
-    platform_session, _tenant_session = sessions
+    platform_session, tenant_session = sessions
     return await service.list_tenant_tasks(
+        ctx,
         platform_session,
-        tenant_id=ctx.tenant_id,
+        tenant_session,
         status=status,
         kind=kind,
         initiator_employee_id=initiator_employee_id,

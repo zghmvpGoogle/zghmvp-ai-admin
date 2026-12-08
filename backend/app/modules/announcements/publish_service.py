@@ -22,9 +22,7 @@ from app.auth.guard import (
     read_clock,
     utc_now,
 )
-from app.auth.object_access import check_object_access
 from app.auth.permissions import (
-    ANNOUNCEMENT_ITEM_MANAGE,
     ANNOUNCEMENT_ITEM_PUBLISH,
     ANNOUNCEMENT_ITEM_PUBLISH_FORCED,
     ANNOUNCEMENT_ITEM_PUBLISH_URGENT,
@@ -64,12 +62,12 @@ from app.db.tenant.announcements import (
 )
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeDepartment, EmployeeType
-from app.db.tenant.object_grants import ObjectGrantObjectType
 from app.modules.announcements._common import (
     ANNOUNCEMENT_OBJECT_TYPE,
     PLATFORM_ANNOUNCEMENT_OBJECT_TYPE,
     RECEIPT_BATCH_SIZE,
     build_xlsx_download_response,
+    check_tenant_announcement_access,
     clamp_page_size,
     compute_version_ended_at,
     escape_like,
@@ -148,14 +146,7 @@ async def _ensure_tenant_announcement_access(
 ) -> Announcement:
     if ann is None:
         raise AppError(ErrorCode.NOT_FOUND, _ANNOUNCEMENT_NOT_FOUND)
-    access = await check_object_access(
-        tenant_session,
-        ctx=ctx,
-        object_type=ObjectGrantObjectType.ANNOUNCEMENT,
-        object_id=ann.id,
-        owner_employee_id=ann.owner_employee_id,
-        manage_permission=ANNOUNCEMENT_ITEM_MANAGE,
-    )
+    access = await check_tenant_announcement_access(tenant_session, ctx=ctx, ann=ann)
     if not access.can_read:
         raise AppError(ErrorCode.NOT_FOUND, _ANNOUNCEMENT_NOT_FOUND)
     if require_edit and not access.can_edit:
