@@ -5,7 +5,7 @@
 
 import contextlib
 import math
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -43,6 +43,7 @@ from app.auth.tenant_audit import (
     write_tenant_audit,
 )
 from app.core.errors import AppError, ErrorCode
+from app.db.audit_partitioning import SHANGHAI_TZ
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
 from app.db.platform.announcements import (
     AnnouncementStatus,
@@ -1898,9 +1899,7 @@ async def list_platform_announcement_version_recipients(
 
 
 def _fmt_dt(value: datetime | None) -> str:
-    if value is None:
-        return ""
-    return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+    return exports_service.format_export_datetime(value)
 
 
 async def export_announcement_version_recipients(
@@ -2000,7 +1999,8 @@ async def export_announcement_version_recipients(
         if platform_session.in_transaction():
             await platform_session.rollback()
 
-        filename = f"公告阅读名单_v{ver.version_no}_{now.strftime('%Y%m%d%H%M%S')}.xlsx"
+        date_tag = now.astimezone(SHANGHAI_TZ).strftime("%Y%m%d_%H%M%S")
+        filename = f"公告阅读名单_v{ver.version_no}_{date_tag}.xlsx"
         return build_xlsx_download_response(xlsx_bytes, filename=filename)
     except BaseException:
         await _rollback_pair(tenant_session, platform_session)
@@ -2088,7 +2088,8 @@ async def export_platform_announcement_version_recipients(
         )
         await platform_session.commit()
 
-        filename = f"平台公告阅读名单_v{ver.version_no}_{now.strftime('%Y%m%d%H%M%S')}.xlsx"
+        date_tag = now.astimezone(SHANGHAI_TZ).strftime("%Y%m%d_%H%M%S")
+        filename = f"平台公告阅读名单_v{ver.version_no}_{date_tag}.xlsx"
         return build_xlsx_download_response(xlsx_bytes, filename=filename)
     except BaseException:
         if platform_session.in_transaction():

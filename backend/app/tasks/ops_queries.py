@@ -4,6 +4,7 @@
 本模块经 app.tasks.dispatch 白名单门面向 app.ops 与 app.modules.ops 暴露脱耦后的最小原语。
 """
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Final
@@ -220,6 +221,47 @@ async def query_queue_health_metrics(
     )
 
 
+async def find_inflight_tenant_drop_ids(
+    platform_session: AsyncSession,
+    *,
+    candidate_tenant_ids: Collection[UUID],
+) -> set[UUID]:
+    """查询候选租户集合中仍存在在途 tenants.drop_database 删库任务（含排队、执行中或重试等待）的租户编号。"""
+    if not candidate_tenant_ids:
+        return set()
+    id_strs = sorted({str(tid) for tid in candidate_tenant_ids})
+    rows = (
+        await platform_session.execute(
+            text(
+                """
+                SELECT DISTINCT tid
+                FROM (
+                    SELECT d.subject_id AS tid
+                    FROM task_dispatches AS d
+                    WHERE d.task_name = 'tenants.drop_database'
+                      AND d.subject_type = 'tenant'
+                      AND d.subject_id = ANY(:id_strs)
+                      AND d.status IN ('queued', 'running')
+                    UNION
+                    SELECT COALESCE(j.args->>'target_tenant_id', j.args->'payload'->>'target_tenant_id') AS tid
+                    FROM procrastinate_jobs AS j
+                    WHERE j.task_name = 'tenants.drop_database'
+                      AND j.status IN ('todo'::procrastinate_job_status, 'doing'::procrastinate_job_status)
+                      AND COALESCE(j.args->>'target_tenant_id', j.args->'payload'->>'target_tenant_id') = ANY(:id_strs)
+                ) AS active_drops
+                WHERE tid IS NOT NULL
+                """
+            ),
+            {"id_strs": id_strs},
+        )
+    ).scalars()
+    inflight: set[UUID] = set()
+    for raw in rows:
+        if isinstance(raw, str):
+            inflight.add(UUID(raw))
+    return inflight
+
+
 async def count_active_tenant_doing_jobs(
     platform_session: AsyncSession,
     *,
@@ -412,6 +454,7 @@ __all__ = [
     "QueueHealthMetrics",
     "TenantQueueRestoreReport",
     "count_active_tenant_doing_jobs",
+    "find_inflight_tenant_drop_ids",
     "query_queue_health_metrics",
     "reconcile_tenant_queue_after_restore",
 ]

@@ -16,14 +16,14 @@ import { ProSelect } from '@/components/common/ProSelect'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
 import {
-  DictionaryItemDrawer,
-  type DictionaryItemDrawerTarget,
-} from '@/features/dictionaries/components/DictionaryItemDrawer'
+  DictionaryItemModal,
+  type DictionaryItemModalTarget,
+} from '@/features/dictionaries/components/DictionaryItemModal'
 import { DictionaryItemsTable } from '@/features/dictionaries/components/DictionaryItemsTable'
 import {
-  DictionaryTypeDrawer,
-  type DictionaryTypeDrawerTarget,
-} from '@/features/dictionaries/components/DictionaryTypeDrawer'
+  DictionaryTypeModal,
+  type DictionaryTypeModalTarget,
+} from '@/features/dictionaries/components/DictionaryTypeModal'
 import {
   DICTIONARY_PAGE_SIZE_OPTIONS,
   DICTIONARY_PERMISSIONS,
@@ -41,7 +41,7 @@ import {
   useUpdateDictionaryTypeStatusMutation,
 } from '@/features/dictionaries/hooks'
 import type { DictionariesSearchParams } from '@/features/dictionaries/utils/search-params'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { EMPTY_DISPLAY, formatDateTime, formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
@@ -86,8 +86,8 @@ export function DictionariesPage({
     items: DictionaryItemResponse[]
   } | null>(null)
 
-  const [typeDrawerTarget, setTypeDrawerTarget] = useState<DictionaryTypeDrawerTarget | null>(null)
-  const [itemDrawerTarget, setItemDrawerTarget] = useState<DictionaryItemDrawerTarget | null>(null)
+  const [typeModalTarget, setTypeModalTarget] = useState<DictionaryTypeModalTarget | null>(null)
+  const [itemModalTarget, setItemModalTarget] = useState<DictionaryItemModalTarget | null>(null)
   const [deleteTypeTarget, setDeleteTypeTarget] = useState<DictionaryTypeSummary | null>(null)
   const [deleteItemTarget, setDeleteItemTarget] = useState<DictionaryItemResponse | null>(null)
   const [busyItemId, setBusyItemId] = useState<string | null>(null)
@@ -154,7 +154,7 @@ export function DictionariesPage({
       })
       await refreshDictionaries(typeDetail.type_id)
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError && error.code === ErrorCode.OBJECT_VERSION_CONFLICT) {
@@ -185,7 +185,7 @@ export function DictionariesPage({
       setFeedback({ status: 'success', message: `已删除字典类型「${deletedName}」` })
       await refreshDictionaries()
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       setDeleteTypeTarget(null)
@@ -232,7 +232,7 @@ export function DictionariesPage({
       })
       await refreshDictionaries(typeDetail.type_id)
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError && error.code === ErrorCode.OBJECT_VERSION_CONFLICT) {
@@ -262,7 +262,7 @@ export function DictionariesPage({
       setFeedback({ status: 'success', message: `已删除字典项「${deletedLabel}」` })
       await refreshDictionaries(typeDetail.type_id)
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       setDeleteItemTarget(null)
@@ -295,7 +295,7 @@ export function DictionariesPage({
       await refreshDictionaries(typeDetail.type_id)
     } catch (error) {
       setOptimisticItemsByType(null)
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError && error.code === ErrorCode.OBJECT_VERSION_CONFLICT) {
@@ -476,7 +476,7 @@ export function DictionariesPage({
                   variant="primary"
                   onPress={() => {
                     setFeedback(null)
-                    setTypeDrawerTarget({ mode: 'create' })
+                    setTypeModalTarget({ mode: 'create' })
                   }}
                 >
                   <Plus className="size-3.5" aria-hidden="true" />
@@ -565,7 +565,7 @@ export function DictionariesPage({
                             variant="outline"
                             onPress={() => {
                               setFeedback(null)
-                              setTypeDrawerTarget({ mode: 'edit', type: typeDetail })
+                              setTypeModalTarget({ mode: 'edit', type: typeDetail })
                             }}
                           >
                             <Pencil className="size-3.5" aria-hidden="true" />
@@ -633,7 +633,7 @@ export function DictionariesPage({
                         variant="primary"
                         onPress={() => {
                           setFeedback(null)
-                          setItemDrawerTarget({ mode: 'create', typeDetail })
+                          setItemModalTarget({ mode: 'create', typeDetail })
                         }}
                       >
                         <Plus className="size-3.5" aria-hidden="true" />
@@ -654,7 +654,7 @@ export function DictionariesPage({
                     }}
                     onEditItem={(item) => {
                       setFeedback(null)
-                      setItemDrawerTarget({ mode: 'edit', typeDetail, item })
+                      setItemModalTarget({ mode: 'edit', typeDetail, item })
                     }}
                     onToggleItemStatus={(item) => {
                       void handleToggleItemStatus(item)
@@ -671,21 +671,21 @@ export function DictionariesPage({
         </div>
       </div>
 
-      <DictionaryTypeDrawer
+      <DictionaryTypeModal
         key={
-          typeDrawerTarget === null
+          typeModalTarget === null
             ? 'dict-type-closed'
-            : typeDrawerTarget.mode === 'create'
+            : typeModalTarget.mode === 'create'
               ? 'dict-type-create'
-              : `dict-type-edit:${typeDrawerTarget.type.type_id}:${String(typeDrawerTarget.type.version)}`
+              : `dict-type-edit:${typeModalTarget.type.type_id}:${String(typeModalTarget.type.version)}`
         }
-        target={typeDrawerTarget}
+        target={typeModalTarget}
         sessionManager={sessionManager}
         onClose={() => {
-          setTypeDrawerTarget(null)
+          setTypeModalTarget(null)
         }}
         onSaved={(mode, detail) => {
-          setTypeDrawerTarget(null)
+          setTypeModalTarget(null)
           setSelectedTypeId(detail.type_id)
           setFeedback({
             status: 'success',
@@ -694,27 +694,27 @@ export function DictionariesPage({
           void refreshDictionaries(detail.type_id)
         }}
         onConflictRefresh={(message) => {
-          setTypeDrawerTarget(null)
+          setTypeModalTarget(null)
           setFeedback({ status: 'danger', message })
           void refreshDictionaries(activeTypeId)
         }}
       />
 
-      <DictionaryItemDrawer
+      <DictionaryItemModal
         key={
-          itemDrawerTarget === null
+          itemModalTarget === null
             ? 'dict-item-closed'
-            : itemDrawerTarget.mode === 'create'
-              ? `dict-item-create:${itemDrawerTarget.typeDetail.type_id}:${String(itemDrawerTarget.typeDetail.version)}`
-              : `dict-item-edit:${itemDrawerTarget.item.item_id}:${String(itemDrawerTarget.item.version)}`
+            : itemModalTarget.mode === 'create'
+              ? `dict-item-create:${itemModalTarget.typeDetail.type_id}:${String(itemModalTarget.typeDetail.version)}`
+              : `dict-item-edit:${itemModalTarget.item.item_id}:${String(itemModalTarget.item.version)}`
         }
-        target={itemDrawerTarget}
+        target={itemModalTarget}
         sessionManager={sessionManager}
         onClose={() => {
-          setItemDrawerTarget(null)
+          setItemModalTarget(null)
         }}
         onSaved={(mode, saved) => {
-          setItemDrawerTarget(null)
+          setItemModalTarget(null)
           setFeedback({
             status: 'success',
             message: mode === 'create' ? `已新增字典项「${saved.label}」` : `已更新字典项「${saved.label}」`,
@@ -722,7 +722,7 @@ export function DictionariesPage({
           void refreshDictionaries(activeTypeId)
         }}
         onConflictRefresh={(message) => {
-          setItemDrawerTarget(null)
+          setItemModalTarget(null)
           setFeedback({ status: 'danger', message })
           void refreshDictionaries(activeTypeId)
         }}

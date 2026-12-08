@@ -14,7 +14,7 @@ import {
 } from '@/api/generated/model'
 import { handlers, responseExamples } from '@/api/generated/msw/handlers'
 import { createAppRouter } from '@/app/router'
-import { EffectivePermissionsDrawer } from '@/features/grants/components/EffectivePermissionsDrawer'
+import { EffectivePermissionsModal } from '@/features/grants/components/EffectivePermissionsModal'
 import { setDefaultApiRuntime } from '@/lib/api-client'
 import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'
@@ -102,7 +102,7 @@ afterAll(() => {
 })
 
 describe('S3B-P4 权限治理页面与有效权限溯源抽屉', () => {
-  test('EffectivePermissionsDrawer 展示全部来源标签、被拒绝压降原因、valid_until 与不可用委托警告', async () => {
+  test('EffectivePermissionsModal 展示全部来源标签、被拒绝压降原因、valid_until 与不可用委托警告', async () => {
     const session = makeTenantSession(['grant:effective:read'])
     const { manager, queryClient } = setupManager(session)
 
@@ -194,7 +194,7 @@ describe('S3B-P4 权限治理页面与有效权限溯源抽屉', () => {
 
     render(
       <QueryClientProvider client={queryClient}>
-        <EffectivePermissionsDrawer employeeId={EMP_LIHUA_ID} sessionManager={manager} onClose={() => {}} />
+        <EffectivePermissionsModal employeeId={EMP_LIHUA_ID} sessionManager={manager} onClose={() => {}} />
       </QueryClientProvider>,
     )
 

@@ -8,6 +8,7 @@ import {
 } from '@/api/generated/model'
 import { formatAiErrorMessage } from '@/features/ai/constants'
 import { ApiError } from '@/lib/api-client'
+import { isSchemaChunkLoadError, resolveUnexpectedErrorMessage } from '@/lib/chunk-error'
 
 /**
  * 确认凭证卡前端状态机（严格满足 ADR 0008 与 #125 红线）：
@@ -416,8 +417,14 @@ export async function executeConfirmationDecisionFlow({
       return
     }
 
+    if (isSchemaChunkLoadError(error) && error.mutationSucceeded) {
+      return
+    }
+
     const message =
-      error instanceof ApiError ? formatAiErrorMessage(error, '保存决定失败，请重试') : '网络异常，保存决定失败，请重试'
+      error instanceof ApiError
+        ? formatAiErrorMessage(error, '保存决定失败，请重试')
+        : resolveUnexpectedErrorMessage(error, '网络异常，保存决定失败，请重试')
     dispatch({
       type: 'SUBMIT_FAILED',
       confirmationId,

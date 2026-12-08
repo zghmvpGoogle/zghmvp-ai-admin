@@ -1,7 +1,7 @@
 import { Alert, Button, Card, Spinner } from '@heroui/react'
 import { useRouter, type ErrorComponentProps } from '@tanstack/react-router'
 import { RefreshCw, RotateCw, ShieldAlert } from 'lucide-react'
-import { useState } from 'react'
+import { createContext, type ReactNode, useContext, useState } from 'react'
 
 import { ErrorCode } from '@/api/generated/model'
 import { SystemMaintenanceOverlay } from '@/components/common/SystemMaintenanceOverlay'
@@ -31,8 +31,15 @@ export function reloadCurrentPage(): void {
   }
 }
 
+const WorkspaceShellContext = createContext(false)
+
+export function WorkspaceShellProvider({ children }: { children: ReactNode }) {
+  return <WorkspaceShellContext value={true}>{children}</WorkspaceShellContext>
+}
+
 export function RoutePendingFallback() {
-  return (
+  const insideWorkspaceShell = useContext(WorkspaceShellContext)
+  const card = (
     <Card
       role="status"
       aria-live="polite"
@@ -45,9 +52,18 @@ export function RoutePendingFallback() {
       </div>
     </Card>
   )
+  if (insideWorkspaceShell) {
+    return card
+  }
+  return (
+    <div data-testid="route-fallback-viewport-shell" className="min-h-screen bg-background p-4">
+      {card}
+    </div>
+  )
 }
 
 export function RouteErrorFallback({ error, reset }: ErrorComponentProps) {
+  const insideWorkspaceShell = useContext(WorkspaceShellContext)
   const router = useRouter()
   const [isRetrying, setIsRetrying] = useState(false)
 
@@ -68,7 +84,7 @@ export function RouteErrorFallback({ error, reset }: ErrorComponentProps) {
     })
   }
 
-  return (
+  const card = (
     <Card
       role="region"
       aria-label={chunkFailed ? '页面资源加载失败' : '页面加载失败'}
@@ -115,6 +131,15 @@ export function RouteErrorFallback({ error, reset }: ErrorComponentProps) {
         </div>
       </div>
     </Card>
+  )
+
+  if (insideWorkspaceShell) {
+    return card
+  }
+  return (
+    <div data-testid="route-fallback-viewport-shell" className="min-h-screen bg-background p-4">
+      {card}
+    </div>
   )
 }
 

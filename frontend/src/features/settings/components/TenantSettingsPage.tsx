@@ -14,7 +14,7 @@ import {
   useUpdateTenantSettingsMutation,
 } from '@/features/settings/hooks'
 import { mapSettingsServerValidationErrors } from '@/features/settings/utils/validation'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
@@ -59,14 +59,14 @@ export function TenantSettingsPage({ sessionManager = defaultSessionManager }: T
       try {
         await sessionManager.syncCurrentSession()
       } catch (syncError) {
-        if (isStaleSessionResponseError(syncError)) {
+        if (isGloballyHandledClientError(syncError)) {
           return true
         }
       }
       setSuccessMessage('本租户系统参数已保存并实时生效')
       return true
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return false
       }
       const validation = mapSettingsServerValidationErrors(error, payload.changes)

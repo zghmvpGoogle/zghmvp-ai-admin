@@ -320,9 +320,6 @@ async def _check_tenant_dbs(
             )
         else:
             summary = f"共检测 {len(tenants)} 个租户库，{maintenance_count} 个处于维护中"
-    elif behind_head_count > 0:
-        status = ComponentHealthStatus.CRITICAL
-        summary = f"共检测 {len(tenants)} 个租户库，{behind_head_count} 个迁移版本不匹配"
     else:
         status = ComponentHealthStatus.OK
         summary = f"全部 {len(tenants)} 个就绪租户库连接正常"

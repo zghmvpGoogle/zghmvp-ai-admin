@@ -6,7 +6,7 @@ import type { CurrentSessionResponse } from '@/api/generated/model'
 import { AuthPageShell } from '@/features/session/components/AuthPageShell'
 import { ChangePasswordForm } from '@/features/session/components/ChangePasswordForm'
 import { useLogoutMutation } from '@/features/session/hooks'
-import { isStaleSessionResponseError } from '@/lib/api-client'
+import { isGloballyHandledClientError } from '@/lib/api-client'
 import { SESSION_ROUTES, type SessionManager } from '@/lib/session-manager'
 
 export interface ChangePasswordPageProps {
@@ -24,7 +24,7 @@ export function ChangePasswordPage({ session, sessionManager }: ChangePasswordPa
     try {
       await logoutMutation.mutateAsync()
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       setLogoutError('退出登录失败，请检查网络后重试')

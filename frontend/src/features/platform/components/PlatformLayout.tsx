@@ -11,10 +11,11 @@ import { NotificationBell } from '@/features/notifications/components/Notificati
 import { ReminderHost } from '@/features/notifications/components/ReminderHost'
 import { BRAND_THEMES, type BrandTheme } from '@/features/platform/constants'
 import { HeaderAccountMenu } from '@/features/session/components/HeaderAccountMenu'
+import { WorkspaceShellProvider } from '@/features/session/components/RootErrorFallback'
 import { WorkspaceSwitcher } from '@/features/session/components/WorkspaceSwitcher'
 import { PageWatermark } from '@/features/settings/components/PageWatermark'
 import { TaskIndicator } from '@/features/tasks/components/TaskIndicator'
-import { isStaleSessionResponseError } from '@/lib/api-client'
+import { isGloballyHandledClientError } from '@/lib/api-client'
 import type { SessionManager } from '@/lib/session-manager'
 
 const PLATFORM_ROUTE_PERMISSION_RULES: ReadonlyArray<{ prefix: string; permission: string }> = [
@@ -125,7 +126,7 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
     try {
       await sessionManager.logoutSession()
     } catch (error) {
-      if (!isStaleSessionResponseError(error)) {
+      if (!isGloballyHandledClientError(error)) {
         setLogoutError('退出登录失败，请稍后重试')
       }
     } finally {
@@ -306,7 +307,7 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
               </div>
             </Card>
           ) : (
-            children
+            <WorkspaceShellProvider>{children}</WorkspaceShellProvider>
           )}
         </main>
       </div>

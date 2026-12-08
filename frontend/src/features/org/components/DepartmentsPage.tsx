@@ -8,7 +8,7 @@ import { Can } from '@/components/common/Can'
 import { ProChip } from '@/components/common/ProChip'
 import {
   DeleteDepartmentDialog,
-  DepartmentFormDrawer,
+  DepartmentFormModal,
   MoveDepartmentModal,
   type DepartmentFormTarget,
 } from '@/features/org/components/DepartmentDialogs'
@@ -364,7 +364,7 @@ export function DepartmentsPage({ sessionManager = defaultSessionManager }: Depa
         </div>
       )}
 
-      <DepartmentFormDrawer
+      <DepartmentFormModal
         key={
           formTarget === null
             ? 'dept-form-closed'

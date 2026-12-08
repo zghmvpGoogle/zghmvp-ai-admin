@@ -38,7 +38,7 @@ import {
   useRemindAnnouncementUnviewedMutation,
 } from '@/features/announcements/hooks'
 import { NOTIFICATION_LEVEL_META } from '@/features/notifications/constants'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { EMPTY_DISPLAY, formatDateTime, formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
@@ -143,7 +143,7 @@ export function AnnouncementStatsPage({
         setFeedback({ status: 'success', message: '阅读名单已导出（已记入审计并加水印）' })
       }
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       setExportConfirmOpen(false)
@@ -180,7 +180,7 @@ export function AnnouncementStatsPage({
         })
       }
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {

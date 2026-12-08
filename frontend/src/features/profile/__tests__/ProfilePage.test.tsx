@@ -283,22 +283,22 @@ describe('ProfilePage 个人中心与设备管理', () => {
 
       // 编辑资料：修改邮箱时才出现当前密码框，邮箱冲突错误落到邮箱字段
       await user.click(screen.getByRole('button', { name: '编辑资料' }))
-      const drawer = await screen.findByRole('dialog')
-      expect(within(drawer).queryByPlaceholderText('请输入当前密码')).not.toBeInTheDocument()
-      const emailInput = within(drawer).getByPlaceholderText('请输入登录邮箱')
+      const modal = await screen.findByRole('dialog')
+      expect(within(modal).queryByPlaceholderText('请输入当前密码')).not.toBeInTheDocument()
+      const emailInput = within(modal).getByPlaceholderText('请输入登录邮箱')
       await user.clear(emailInput)
       await user.type(emailInput, 'taken@alpha.example.com')
-      const pwdInput = await within(drawer).findByPlaceholderText('请输入当前密码')
+      const pwdInput = await within(modal).findByPlaceholderText('请输入当前密码')
       await user.type(pwdInput, 'OldPass!2026')
-      await user.click(within(drawer).getByRole('button', { name: '保存修改' }))
+      await user.click(within(modal).getByRole('button', { name: '保存修改' }))
       await waitFor(() => {
-        expect(within(drawer).getByText('该邮箱不可用')).toBeInTheDocument()
+        expect(within(modal).getByText('该邮箱不可用')).toBeInTheDocument()
       })
 
       // 改为可用邮箱并保存成功
       await user.clear(emailInput)
       await user.type(emailInput, 'zm.new@alpha.example.com')
-      await user.click(within(drawer).getByRole('button', { name: '保存修改' }))
+      await user.click(within(modal).getByRole('button', { name: '保存修改' }))
       await waitFor(() => {
         expect(screen.getByTestId('profile-account-card')).toHaveTextContent('zm.new@alpha.example.com')
       })

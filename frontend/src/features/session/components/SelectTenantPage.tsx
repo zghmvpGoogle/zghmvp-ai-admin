@@ -17,7 +17,7 @@ import { EnforcedAnnouncementGateHost } from '@/features/notifications/component
 import { useListMyTenantsQuery, useLogoutMutation } from '@/features/session/hooks'
 import { SUPPORT_MAX_FIELD_LEVEL_SHORT_LABELS } from '@/features/support/constants'
 import { useMySupportAccessGrantsQuery } from '@/features/support/hooks'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatDateTime, formatRemainingDuration } from '@/lib/format'
 import { resolveDefaultRouteForSession, type SessionManager } from '@/lib/session-manager'
 
@@ -85,7 +85,7 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
     try {
       await sessionManager.enterTenantWorkspace(item.tenant_id)
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {
@@ -124,7 +124,7 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
     try {
       await sessionManager.enterPlatformWorkspace()
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {
@@ -158,7 +158,7 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
     try {
       await sessionManager.enterSupportWorkspace(grant.grant_id)
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {
@@ -185,7 +185,7 @@ export function SelectTenantPage({ session: initialSession, sessionManager }: Se
     try {
       await logoutMutation.mutateAsync()
     } catch (error) {
-      if (!isStaleSessionResponseError(error)) {
+      if (!isGloballyHandledClientError(error)) {
         setActionError('退出登录失败，请检查网络后重试')
       }
     }

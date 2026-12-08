@@ -15,7 +15,7 @@ import {
   useMyAnnouncementDetailQuery,
 } from '@/features/notifications/hooks'
 import { resolveNotificationLinkHref } from '@/features/notifications/link-targets'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatDateTime } from '@/lib/format'
 import type { SessionManager } from '@/lib/session-manager'
 
@@ -119,7 +119,7 @@ function UrgentAnnouncementBody({
         setViewError(null)
       })
       .catch((error: unknown) => {
-        if (!active || controller.signal.aborted || isStaleSessionResponseError(error)) {
+        if (!active || controller.signal.aborted || isGloballyHandledClientError(error)) {
           return
         }
         if (
@@ -179,7 +179,7 @@ function UrgentAnnouncementBody({
       await ackMutation.mutateAsync({ source: item.source, versionId: item.version_id })
       onAcknowledged(item.source, item.version_id)
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {
@@ -403,7 +403,7 @@ function UrgentNotificationBody({
         void router.navigate({ href: linkHref })
       }
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {

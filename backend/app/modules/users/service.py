@@ -2520,9 +2520,7 @@ _EMPLOYEE_EXPORT_COLUMNS: Final[tuple[exports_service.ExportColumnSpec, ...]] = 
 
 def _employee_item_to_export_row(item: EmployeeListItem) -> exports_service.ExportRowRecord:
     status_label = "正常" if item.member_status is TenantMembershipStatus.ACTIVE else "已停用"
-    login_str = (
-        item.last_login_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC") if item.last_login_at is not None else ""
-    )
+    login_str = exports_service.format_export_datetime(item.last_login_at)
     cells = (
         item.employee_no,
         item.display_name,

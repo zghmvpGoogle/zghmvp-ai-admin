@@ -9,7 +9,7 @@ import { ProChip } from '@/components/common/ProChip'
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { AI_PERMISSIONS, formatAiErrorMessage } from '@/features/ai/constants'
 import { useRunAiRecordSummary } from '@/features/ai/hooks'
-import { isStaleSessionResponseError } from '@/lib/api-client'
+import { isGloballyHandledClientError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
@@ -82,7 +82,7 @@ export function AiSummary({
         setResult(resp.data)
       }
     } catch (err) {
-      if (!isStaleSessionResponseError(err)) {
+      if (!isGloballyHandledClientError(err)) {
         setErrorMessage(formatAiErrorMessage(err, '生成受限摘要失败，请稍后重试'))
       }
     }

@@ -4,7 +4,7 @@ import { useState } from 'react'
 
 import { type AnnouncementsWorkspace } from '@/features/announcements/constants'
 import { useRevokeAnnouncementMutation } from '@/features/announcements/hooks'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 
 export interface RevokeAnnouncementModalProps {
   workspace: AnnouncementsWorkspace
@@ -43,7 +43,7 @@ export function RevokeAnnouncementModal({
       })
       onRevoked(`已撤回公告「${announcementTitle}」`)
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {

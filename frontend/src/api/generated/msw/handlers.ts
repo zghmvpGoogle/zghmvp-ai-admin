@@ -3464,6 +3464,13 @@ export const responseExamples = {
       "message": "请先登录",
       "detail": null
     },
+    "403": {
+      "code": "TENANT_UNAVAILABLE",
+      "message": "您在该租户的成员资格已停用",
+      "detail": {
+        "reason": "membership_disabled"
+      }
+    },
     "404": {
       "code": "NOT_FOUND",
       "message": "任务不存在",
@@ -5051,6 +5058,13 @@ export const responseExamples = {
       "code": "AUTH_REQUIRED",
       "message": "请先登录",
       "detail": null
+    },
+    "403": {
+      "code": "TENANT_UNAVAILABLE",
+      "message": "您在该租户的成员资格已停用",
+      "detail": {
+        "reason": "membership_disabled"
+      }
     }
   },
   "listMyTenants": {
@@ -10067,6 +10081,7 @@ export const errorHandlers = {
   },
   "getMyTask": {
     "401": http.get("*/api/v1/me/tasks/:task_id", () => HttpResponse.json(responseExamples["getMyTask"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/me/tasks/:task_id", () => HttpResponse.json(responseExamples["getMyTask"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/me/tasks/:task_id", () => HttpResponse.json(responseExamples["getMyTask"]["404"], { status: 404 })),
   },
   "getPermissionTemplate": {
@@ -10197,6 +10212,7 @@ export const errorHandlers = {
   },
   "listMyTasks": {
     "401": http.get("*/api/v1/me/tasks", () => HttpResponse.json(responseExamples["listMyTasks"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/me/tasks", () => HttpResponse.json(responseExamples["listMyTasks"]["403"], { status: 403 })),
   },
   "listMyTenants": {
     "401": http.get("*/api/v1/session/tenants", () => HttpResponse.json(responseExamples["listMyTenants"]["401"], { status: 401 })),

@@ -9,7 +9,7 @@ import { Can, hasPermission } from '@/components/common/Can'
 import { ProChip, ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { DeleteRoleDialog } from '@/features/roles/components/DeleteRoleDialog'
-import { RoleFormDrawer, type RoleDrawerTarget } from '@/features/roles/components/RoleFormDrawer'
+import { RoleFormModal, type RoleModalTarget } from '@/features/roles/components/RoleFormModal'
 import { DATA_SCOPE_LABELS, ROLE_PERMISSIONS, ROLES_PAGE_SIZE_OPTIONS } from '@/features/roles/constants'
 import { getGetRoleQueryKey, getListRolesQueryKey, useRolesListQuery } from '@/features/roles/hooks'
 import { EMPTY_DISPLAY, formatDateTime, formatNumber } from '@/lib/format'
@@ -35,7 +35,7 @@ export function RolesPage({
   const canUpdateRole = hasPermission(permissions, ROLE_PERMISSIONS.update)
   const canDeleteRole = hasPermission(permissions, ROLE_PERMISSIONS.delete)
 
-  const [drawerTarget, setDrawerTarget] = useState<RoleDrawerTarget | null>(null)
+  const [modalTarget, setModalTarget] = useState<RoleModalTarget | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<RoleListItem | null>(null)
   const [feedback, setFeedback] = useState<{ status: 'success' | 'danger'; message: string } | null>(null)
 
@@ -132,7 +132,7 @@ export function RolesPage({
                 label: '查看',
                 onPress: () => {
                   setFeedback(null)
-                  setDrawerTarget({ mode: 'edit', roleId: role.role_id })
+                  setModalTarget({ mode: 'edit', roleId: role.role_id })
                 },
               })
             }
@@ -145,7 +145,7 @@ export function RolesPage({
               label: canUpdateRole ? '编辑' : '查看',
               onPress: () => {
                 setFeedback(null)
-                setDrawerTarget({ mode: 'edit', roleId: role.role_id })
+                setModalTarget({ mode: 'edit', roleId: role.role_id })
               },
             })
           }
@@ -210,7 +210,7 @@ export function RolesPage({
               variant="primary"
               onPress={() => {
                 setFeedback(null)
-                setDrawerTarget({ mode: 'create' })
+                setModalTarget({ mode: 'create' })
               }}
             >
               <Plus className="size-3.5" aria-hidden="true" />
@@ -234,21 +234,21 @@ export function RolesPage({
         }
       />
 
-      <RoleFormDrawer
+      <RoleFormModal
         key={
-          drawerTarget === null
-            ? 'role-drawer-closed'
-            : drawerTarget.mode === 'create'
-              ? 'role-drawer-create'
-              : `role-drawer-edit:${drawerTarget.roleId}`
+          modalTarget === null
+            ? 'role-modal-closed'
+            : modalTarget.mode === 'create'
+              ? 'role-modal-create'
+              : `role-modal-edit:${modalTarget.roleId}`
         }
-        target={drawerTarget}
+        target={modalTarget}
         sessionManager={sessionManager}
         onClose={() => {
-          setDrawerTarget(null)
+          setModalTarget(null)
         }}
         onSaved={(mode, role) => {
-          setDrawerTarget(null)
+          setModalTarget(null)
           setFeedback({
             status: 'success',
             message:
@@ -259,9 +259,9 @@ export function RolesPage({
           void refreshRoles(role.role_id)
         }}
         onConflictRefresh={(message) => {
-          setDrawerTarget(null)
+          setModalTarget(null)
           setFeedback({ status: 'danger', message })
-          void refreshRoles(drawerTarget?.mode === 'edit' ? drawerTarget.roleId : undefined)
+          void refreshRoles(modalTarget?.mode === 'edit' ? modalTarget.roleId : undefined)
         }}
       />
 

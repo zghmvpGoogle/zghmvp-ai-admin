@@ -768,8 +768,8 @@ async def _execute_and_finalize_approval(
     publisher: PolicyChangePublisher | None,
     engine_pool: TenantEnginePool | None,
     now: datetime,
+    storage_root: Path,
     actor_description: str | None = None,
-    storage_root: Path | None = None,
 ) -> None:
     """在审批单已落决定信息后同步调用执行器；前置条件失败落 failed + 中文原因，绝不抛 500。"""
     action = ApprovalAction(approval.action)
@@ -970,8 +970,8 @@ async def approve_platform_approval(
     approval_id: UUID,
     payload: DecideApprovalRequest,
     publisher: PolicyChangePublisher,
+    storage_root: Path,
     engine_pool: TenantEnginePool | None = None,
-    storage_root: Path | None = None,
     clock: UtcClock = utc_now,
 ) -> ApprovalDetail:
     """平台侧批准高危审批单（含平台双人模式与跨层级补位单），同请求执行。"""
@@ -1138,6 +1138,7 @@ async def approve_platform_approval(
                         publisher=publisher,
                         engine_pool=engine_pool,
                         now=now,
+                        storage_root=storage_root,
                     )
         else:
             await _execute_and_finalize_approval(
@@ -1470,10 +1471,10 @@ async def approve_by_cli(
     approval_id: UUID,
     operator: str,
     reason: str,
+    storage_root: Path,
     os_user: str | None = None,
     hostname: str | None = None,
     engine_pool: TenantEnginePool | None = None,
-    storage_root: Path | None = None,
     clock: UtcClock = utc_now,
 ) -> CliApprovalResult:
     """服务器命令复核单首管平台高危审批（仅允许 platform_cli_single 模式，绝不输出敏感值）。"""
@@ -2017,6 +2018,7 @@ async def approve_tenant_approval(
     approval_id: UUID,
     payload: DecideApprovalRequest,
     publisher: PolicyChangePublisher,
+    storage_root: Path,
     clock: UtcClock = utc_now,
 ) -> ApprovalDetail:
     """租户侧批准本租户高危审批单（tenant_cross_platform 返回 APPROVAL_STATE_CONFLICT）。"""
@@ -2174,6 +2176,7 @@ async def approve_tenant_approval(
             publisher=publisher,
             engine_pool=None,
             now=now,
+            storage_root=storage_root,
         )
         detail_out = (
             await _serialize_approvals(

@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
@@ -457,30 +457,38 @@ describe('公告管理、编辑、发布、撤回、统计与收件人阅读页�
       broadcastChannel: createNoopChannel(),
       sseFetchImpl: createNoopSseFetch(),
     })
+    activeManagers.push(sessionManager)
     setDefaultApiRuntime(sessionManager.apiRuntime)
+    await sessionManager.initializeSession()
 
-    const router = createAppRouter({
-      queryClient,
-      sessionManager,
-      history: createMemoryHistory({ initialEntries: ['/messages'] }),
+    function StatsTestRouteComponent() {
+      return (
+        <AnnouncementStatsPage
+          workspace="tenant"
+          announcementId={ANN_ID}
+          sessionManager={sessionManager}
+          triggerDownload={triggerDownload}
+        />
+      )
+    }
+
+    const rootRoute = createRootRoute()
+    const statsRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: '/system/announcements/$announcementId/stats',
+      component: StatsTestRouteComponent,
     })
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([statsRoute]),
+      history: createMemoryHistory({
+        initialEntries: [`/system/announcements/${ANN_ID}/stats`],
+      }),
+    })
+    await router.load()
 
     render(
       <QueryClientProvider client={queryClient}>
-        <RouterProvider
-          router={router}
-          InnerWrap={({ children }) => (
-            <div>
-              {children}
-              <AnnouncementStatsPage
-                workspace="tenant"
-                announcementId={ANN_ID}
-                sessionManager={sessionManager}
-                triggerDownload={triggerDownload}
-              />
-            </div>
-          )}
-        />
+        <RouterProvider router={router} />
       </QueryClientProvider>,
     )
 

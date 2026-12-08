@@ -9,7 +9,7 @@ import { ProChip, ProRowActions } from '@/components/common/ProChip'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { NotificationPreferencesCard } from '@/features/notifications/components/NotificationPreferencesCard'
 import { ChangePasswordDialog } from '@/features/profile/components/ChangePasswordDialog'
-import { EditProfileDrawer } from '@/features/profile/components/EditProfileDrawer'
+import { EditProfileModal } from '@/features/profile/components/EditProfileModal'
 import {
   getGetMyProfileQueryKey,
   getListMySessionsQueryKey,
@@ -20,7 +20,7 @@ import {
 } from '@/features/profile/hooks'
 import { consumePendingProfileNotice } from '@/features/profile/utils/flash'
 import { parseUserAgentSummary } from '@/features/profile/utils/user-agent'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { EMPTY_DISPLAY, formatDateTime, formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
@@ -46,7 +46,7 @@ export function ProfilePage({ sessionManager = defaultSessionManager }: ProfileP
   const [sessionsPage, setSessionsPage] = useState(1)
   const [sessionsPageSize, setSessionsPageSize] = useState(20)
 
-  const [editDrawerOpen, setEditDrawerOpen] = useState(false)
+  const [editModalOpen, setEditModalOpen] = useState(false)
   const [passwordDialogOpen, setPasswordDialogOpen] = useState(false)
   const [revokeOthersConfirmOpen, setRevokeOthersConfirmOpen] = useState(false)
   const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null)
@@ -84,7 +84,7 @@ export function ProfilePage({ sessionManager = defaultSessionManager }: ProfileP
       setFeedback({ status: 'success', message: '已下线该登录设备' })
       await queryClient.invalidateQueries({ queryKey: getListMySessionsQueryKey() })
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError && error.code === ErrorCode.NOT_FOUND) {
@@ -113,7 +113,7 @@ export function ProfilePage({ sessionManager = defaultSessionManager }: ProfileP
       })
       await queryClient.invalidateQueries({ queryKey: getListMySessionsQueryKey() })
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       setRevokeOthersConfirmOpen(false)
@@ -271,7 +271,7 @@ export function ProfilePage({ sessionManager = defaultSessionManager }: ProfileP
                   variant="outline"
                   onPress={() => {
                     setFeedback(null)
-                    setEditDrawerOpen(true)
+                    setEditModalOpen(true)
                   }}
                 >
                   <Pencil className="size-3.5" aria-hidden="true" />
@@ -447,16 +447,16 @@ export function ProfilePage({ sessionManager = defaultSessionManager }: ProfileP
             emptyState={<p className="text-sm text-muted">暂无活跃登录设备</p>}
           />
 
-          <EditProfileDrawer
-            key={editDrawerOpen ? `edit-profile:${profile.account.display_name}:${profile.account.email}` : 'closed'}
-            isOpen={editDrawerOpen}
+          <EditProfileModal
+            key={editModalOpen ? `edit-profile:${profile.account.display_name}:${profile.account.email}` : 'closed'}
+            isOpen={editModalOpen}
             account={profile.account}
             sessionManager={sessionManager}
             onClose={() => {
-              setEditDrawerOpen(false)
+              setEditModalOpen(false)
             }}
             onSaved={() => {
-              setEditDrawerOpen(false)
+              setEditModalOpen(false)
               setFeedback({ status: 'success', message: '账号资料已更新' })
               void refreshProfileAndSessions()
               void sessionManager.syncCurrentSession().catch(() => undefined)

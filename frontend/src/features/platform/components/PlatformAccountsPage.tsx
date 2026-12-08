@@ -23,7 +23,7 @@ import {
   PLATFORM_ADMINS_PAGE_SIZE_OPTIONS,
 } from '@/features/platform/constants'
 import type { PlatformAccountsSearch } from '@/features/platform/utils/search-params'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatDateTime, formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
@@ -116,7 +116,7 @@ export function PlatformAccountsPage({
         void refreshAccounts()
       }
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       setUnbanTarget(null)

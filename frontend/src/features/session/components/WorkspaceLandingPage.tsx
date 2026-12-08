@@ -7,7 +7,7 @@ import { useStore } from 'zustand'
 import { ErrorCode, MyTenantStatus, SessionType, type CurrentSessionResponse } from '@/api/generated/model'
 import { AuthPageShell } from '@/features/session/components/AuthPageShell'
 import { useListMyTenantsQuery, useLogoutMutation } from '@/features/session/hooks'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { SESSION_ROUTES, type SessionManager } from '@/lib/session-manager'
 
 export interface WorkspaceLandingPageProps {
@@ -55,7 +55,7 @@ export function WorkspaceLandingPage({ session, sessionManager }: WorkspaceLandi
         completedRef.current = true
         setHasCompletedDispatch(true)
       } catch (error) {
-        if (isStaleSessionResponseError(error)) {
+        if (isGloballyHandledClientError(error)) {
           return
         }
         if (error instanceof ApiError) {
@@ -91,7 +91,7 @@ export function WorkspaceLandingPage({ session, sessionManager }: WorkspaceLandi
         completedRef.current = true
         setHasCompletedDispatch(true)
       } catch (error) {
-        if (isStaleSessionResponseError(error)) {
+        if (isGloballyHandledClientError(error)) {
           return
         }
         if (error instanceof ApiError) {
@@ -150,7 +150,7 @@ export function WorkspaceLandingPage({ session, sessionManager }: WorkspaceLandi
     try {
       await logoutMutation.mutateAsync()
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       setLogoutError('退出登录失败，请检查网络后重试')

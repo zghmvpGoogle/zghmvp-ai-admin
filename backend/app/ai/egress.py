@@ -16,14 +16,18 @@ from pydantic_ai.messages import (
     ModelRequestPart,
     ModelResponse,
     ModelResponsePart,
+    NativeToolCallPart,
     RetryFeedbackPart,
+    SystemPromptPart,
     TextPart,
+    ThinkingPart,
+    ToolCallPart,
     ToolReturnPart,
     UserContent,
     UserPromptPart,
 )
 
-from app.core.redaction import passes_luhn, redact_text
+from app.core.redaction import REDACTED_VALUE, is_sensitive_key, normalize_sensitive_key, passes_luhn, redact_text
 from app.db.ai_enums import AiScene
 
 # 任何场景都严禁外发的硬红线字段名（无论嵌套层级）
@@ -307,21 +311,105 @@ def _scrub_user_content(scene: AiScene, content: str | Sequence[UserContent]) ->
     raise ValueError(f"AI 外发网关拒绝非纯文本用户消息载荷：{type(content).__qualname__}")
 
 
+def _is_forbidden_or_sensitive_key(key: str) -> bool:
+    return normalize_sensitive_key(key) in FORBIDDEN_EGRESS_KEYS or is_sensitive_key(key)
+
+
+def _scrub_freeform_structure(value: object, *, _depth: int = 0) -> object:
+    """递归脱敏历史部件中的自由结构（不丢弃工具入参/错误明细骨架，但彻底脱敏敏感键取值与所有字符串中的 PII/凭据）。"""
+    if _depth > 16:
+        return REDACTED_VALUE
+    if isinstance(value, BaseModel):
+        value = value.model_dump(mode="json")
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.startswith(("{", "[")):
+            try:
+                parsed = json.loads(stripped)
+            except json.JSONDecodeError:
+                return scrub_pii_text(value)
+            if isinstance(parsed, (Mapping, list)):
+                return json.dumps(_scrub_freeform_structure(parsed, _depth=_depth + 1), ensure_ascii=False)
+        return scrub_pii_text(value)
+    if isinstance(value, Mapping):
+        raw_loc = value.get("loc")
+        loc_has_sensitive_key = (
+            isinstance(raw_loc, Sequence)
+            and not isinstance(raw_loc, (str, bytes, bytearray))
+            and any(isinstance(seg, str) and _is_forbidden_or_sensitive_key(seg) for seg in raw_loc)
+        )
+        scrubbed_map: dict[str, Any] = {}
+        for raw_k, raw_v in value.items():
+            key_str = str(raw_k)
+            if _is_forbidden_or_sensitive_key(key_str) or (key_str == "input" and loc_has_sensitive_key):
+                scrubbed_map[key_str] = REDACTED_VALUE
+            elif key_str == "loc" and isinstance(raw_v, tuple):
+                scrubbed_map[key_str] = tuple(scrub_pii_text(seg) if isinstance(seg, str) else seg for seg in raw_v)
+            else:
+                scrubbed_map[key_str] = _scrub_freeform_structure(raw_v, _depth=_depth + 1)
+        return scrubbed_map
+    if isinstance(value, tuple):
+        return tuple(_scrub_freeform_structure(item, _depth=_depth + 1) for item in value)
+    if isinstance(value, list):
+        return [_scrub_freeform_structure(item, _depth=_depth + 1) for item in value]
+    return value
+
+
+def _scrub_retry_content(content: object) -> object:
+    if isinstance(content, str):
+        return scrub_pii_text(content)
+    return _scrub_freeform_structure(content)
+
+
+def _scrub_tool_call_args(args: str | dict[str, Any] | None) -> str | dict[str, Any] | None:
+    if args is None:
+        return None
+    if isinstance(args, str):
+        stripped = args.strip()
+        if stripped.startswith(("{", "[")):
+            try:
+                parsed = json.loads(stripped)
+            except json.JSONDecodeError:
+                return scrub_pii_text(args)
+            if isinstance(parsed, (Mapping, list)):
+                return json.dumps(_scrub_freeform_structure(parsed), ensure_ascii=False)
+        return scrub_pii_text(args)
+    if isinstance(args, Mapping):
+        scrubbed = _scrub_freeform_structure(args)
+        assert isinstance(scrubbed, dict)
+        return scrubbed
+    return args
+
+
 def _scrub_request_part(scene: AiScene, part: ModelRequestPart) -> ModelRequestPart:
     if isinstance(part, UserPromptPart):
         return replace(part, content=_scrub_user_content(scene, part.content))
+    if isinstance(part, SystemPromptPart):
+        scrubbed_meta = (
+            _scrub_freeform_structure(part.metadata) if isinstance(part.metadata, Mapping) else part.metadata
+        )
+        assert scrubbed_meta is None or isinstance(scrubbed_meta, dict)
+        return replace(part, content=scrub_pii_text(part.content), metadata=scrubbed_meta)
     if isinstance(part, ToolReturnPart):
+        if part.outcome != "success":
+            return replace(part, content=_scrub_retry_content(part.content))
         return replace(part, content=_scrub_tool_return_content(scene, part.content))
     if isinstance(part, RetryFeedbackPart):
-        if isinstance(part.content, str):
-            return replace(part, content=scrub_pii_text(part.content))
-        return part
+        scrubbed_retry: Any = _scrub_retry_content(part.content)
+        return replace(part, content=scrubbed_retry)
+    if getattr(part, "part_kind", None) == "retry-prompt":
+        scrubbed_legacy_retry: Any = _scrub_retry_content(getattr(part, "content", None))
+        return replace(part, content=scrubbed_legacy_retry)
     return part
 
 
 def _scrub_response_part(part: ModelResponsePart) -> ModelResponsePart:
     if isinstance(part, TextPart):
         return replace(part, content=scrub_pii_text(part.content))
+    if isinstance(part, ThinkingPart):
+        return replace(part, content=scrub_pii_text(part.content))
+    if isinstance(part, (ToolCallPart, NativeToolCallPart)):
+        return replace(part, args=_scrub_tool_call_args(part.args))
     return part
 
 

@@ -7,7 +7,7 @@ import { ProChip } from '@/components/common/ProChip'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { SUPPORT_MAX_FIELD_LEVEL_SHORT_LABELS } from '@/features/support/constants'
 import { useMySupportAccessGrantsQuery } from '@/features/support/hooks'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatDateTime, formatNumber, formatRemainingDuration } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
@@ -34,7 +34,7 @@ export function PlatformMySupportGrantsPage({
       try {
         await sessionManager.enterSupportWorkspace(grant.grant_id)
       } catch (error) {
-        if (isStaleSessionResponseError(error)) {
+        if (isGloballyHandledClientError(error)) {
           return
         }
         if (error instanceof ApiError) {

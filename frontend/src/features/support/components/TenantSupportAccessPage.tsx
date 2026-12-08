@@ -9,7 +9,7 @@ import { Can, hasPermission } from '@/components/common/Can'
 import { FormField } from '@/components/common/FormField'
 import { ProChip, ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
-import { CreateSupportGrantDrawer } from '@/features/support/components/CreateSupportGrantDrawer'
+import { CreateSupportGrantModal } from '@/features/support/components/CreateSupportGrantModal'
 import {
   SUPPORT_DEFAULT_PAGE,
   SUPPORT_MAX_FIELD_LEVEL_SHORT_LABELS,
@@ -323,7 +323,7 @@ export function TenantSupportAccessPage({
         }
       />
 
-      <CreateSupportGrantDrawer
+      <CreateSupportGrantModal
         key={isCreateOpen ? 'create-support-open' : 'create-support-closed'}
         isOpen={isCreateOpen}
         sessionManager={sessionManager}

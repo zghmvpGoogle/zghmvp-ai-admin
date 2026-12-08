@@ -38,7 +38,7 @@ import {
   EmployeeInitialPasswordModal,
   type OneTimeEmployeePasswordInfo,
 } from '@/features/users/components/EmployeeActionModals'
-import { EmployeeFormDrawer } from '@/features/users/components/EmployeeFormDrawer'
+import { EmployeeFormModal } from '@/features/users/components/EmployeeFormModal'
 import { setDefaultApiRuntime } from '@/lib/api-client'
 import { parseShanghaiDateTimeLocalToIso, toShanghaiDateTimeLocalValue } from '@/lib/format'
 import { createAppQueryClient } from '@/lib/query-client'
@@ -265,22 +265,22 @@ describe('v1 交叉审计里程碑 4 前端回归测试 (M-18 / M-19 / M-20 / M-
     let strippedSummaryKeys: string[] = []
 
     function Harness() {
-      const [drawerOpen, setDrawerOpen] = useState(true)
+      const [modalOpen, setModalOpen] = useState(true)
       const [info, setInfo] = useState<OneTimeEmployeePasswordInfo | null>(null)
       const passwordRef = useRef<string | null>(null)
 
       return (
         <div>
-          <EmployeeFormDrawer
-            target={drawerOpen ? { mode: 'create' } : null}
+          <EmployeeFormModal
+            target={modalOpen ? { mode: 'create' } : null}
             fallbackDepartments={[{ department_id: deptId, name: '研发部', selectable: true, depth: 0 }]}
             sessionManager={sessionManager}
             onClose={() => {
-              setDrawerOpen(false)
+              setModalOpen(false)
             }}
             onCreated={(summary, oneTimePassword) => {
               strippedSummaryKeys = Object.keys(summary)
-              setDrawerOpen(false)
+              setModalOpen(false)
               passwordRef.current = oneTimePassword
               capturedSecretRefValue = passwordRef.current
               if (oneTimePassword) {

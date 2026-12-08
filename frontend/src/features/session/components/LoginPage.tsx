@@ -9,7 +9,7 @@ import { PasswordField } from '@/features/session/components/PasswordField'
 import { useLoginMutation } from '@/features/session/hooks'
 import { formatRateLimitedMessage } from '@/features/session/rate-limit'
 import { applyServerValidationErrors, loginFormResolver } from '@/features/session/validation'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { BROWSER_CAPABILITY_LABELS, checkBrowserCapabilities } from '@/lib/browser-capabilities'
 import { SESSION_ROUTES, type SessionManager } from '@/lib/session-manager'
 
@@ -77,7 +77,7 @@ export function LoginPage({ sessionManager }: LoginPageProps) {
           targetRoute,
         })
       } catch (syncError) {
-        if (isStaleSessionResponseError(syncError)) {
+        if (isGloballyHandledClientError(syncError)) {
           return
         }
         if (
@@ -89,7 +89,7 @@ export function LoginPage({ sessionManager }: LoginPageProps) {
         setFormError('登录成功但同步会话信息失败，请重试')
       }
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
 

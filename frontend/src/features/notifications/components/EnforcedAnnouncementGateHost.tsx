@@ -11,6 +11,7 @@ import {
 } from '@/api/generated/model'
 import { getListMyTenantsQueryKey } from '@/api/generated/react-query/session/session'
 import { getListMySupportAccessGrantsQueryKey } from '@/api/generated/react-query/support/support'
+import { UrgentOverlayLoadingFallback } from '@/features/notifications/components/UrgentOverlayLoadingFallback'
 import { getListPendingAnnouncementsQueryKey, usePendingAnnouncementsQuery } from '@/features/notifications/hooks'
 import type { SessionManager } from '@/lib/session-manager'
 import { useSseEvent, useSseResync } from '@/lib/sse'
@@ -228,7 +229,7 @@ export function EnforcedAnnouncementGateHost({
   }
 
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<UrgentOverlayLoadingFallback />}>
       <LazyUrgentOverlay
         workspace="tenant"
         announcements={enforcedAnnouncements}

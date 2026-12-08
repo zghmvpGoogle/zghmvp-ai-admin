@@ -498,7 +498,7 @@ describe('PlatformAiProvidersPage (F1 平台 AI 供应商与模型管理)', () =
       throw new Error('未找到编辑按钮')
     }
     await user.click(firstEditBtn)
-    await user.click(screen.getByTestId('model-drawer-submit-btn'))
+    await user.click(screen.getByTestId('model-modal-submit-btn'))
     expect(await screen.findByText(/该模型正在被平台默认路由或租户场景路由引用/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '取消' }))
 

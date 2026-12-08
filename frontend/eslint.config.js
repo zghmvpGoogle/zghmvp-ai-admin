@@ -42,7 +42,7 @@ const globalSidebarRestrictedPaths = [
 
 const PAGE_AI_ALLOWED_FILES = [
   'src/features/users/components/UsersPage.tsx',
-  'src/features/users/components/EmployeeDetailDrawer.tsx',
+  'src/features/users/components/EmployeeDetailModal.tsx',
   'src/features/announcements/components/AnnouncementEditorPage.tsx',
 ]
 

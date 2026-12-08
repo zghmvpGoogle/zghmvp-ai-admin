@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.auth.guard import TenantContextDep
 from app.core.settings import Settings
 from app.db.platform.session import get_platform_session
-from app.tenancy.routing import TenantEnginePool, get_default_tenant_engine_pool, open_tenant_session
+from app.tenancy.routing import TenantEnginePool, open_tenant_session
 
 
 def get_settings(request: Request) -> Settings:
@@ -45,7 +45,7 @@ def get_tenant_engine_pool(request: Request) -> TenantEnginePool:
     pool: object = getattr(request.app.state, "tenant_engine_pool", None)
     if isinstance(pool, TenantEnginePool):
         return pool
-    return get_default_tenant_engine_pool()
+    raise RuntimeError("租户库引擎池未初始化，请先启动应用生命周期")
 
 
 async def get_tenant_cross_db_read_sessions(
@@ -64,6 +64,7 @@ async def get_tenant_cross_db_read_sessions(
         open_tenant_session(
             tenant_context.tenant_id,
             platform_session=platform_session,
+            engine_pool=get_tenant_engine_pool(request),
             now=_get_request_now(request),
         ) as tenant_session,
     ):
@@ -83,6 +84,7 @@ async def get_tenant_read_session(
     async with open_tenant_session(
         tenant_context.tenant_id,
         platform_session=platform_session,
+        engine_pool=get_tenant_engine_pool(request),
         now=_get_request_now(request),
     ) as tenant_session:
         await platform_session.rollback()
@@ -101,6 +103,7 @@ async def get_tenant_write_session(
     async with open_tenant_session(
         tenant_context.tenant_id,
         platform_session=platform_session,
+        engine_pool=get_tenant_engine_pool(request),
         now=_get_request_now(request),
     ) as tenant_session:
         await platform_session.rollback()

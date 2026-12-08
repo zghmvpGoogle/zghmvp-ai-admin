@@ -452,6 +452,7 @@ def test_m06_prelock_order_support_revoke_notify_and_export_retry_lock_order(
 
 def test_m07_delete_tenant_historical_sessions_restore_runs_identity_and_worker_fallback(
     platform_admin_url: str,
+    tmp_path: Path,
 ) -> None:
     """M-07：删除租户兼容历史会话约束、拦截未完结恢复台账、核验库身份防孤儿库并支持无迁移凭据 Web 派发 Worker。"""
     with (
@@ -624,6 +625,7 @@ def test_m07_delete_tenant_historical_sessions_restore_runs_identity_and_worker_
                             actor_type=AuditActorType.ACCOUNT,
                             actor_account_id=actor_id,
                             now=now,
+                            storage_root=tmp_path,
                             migration_database_url=db_url,
                         )
                     assert exc_running.value.code is ErrorCode.TENANT_STATE_CONFLICT
@@ -649,6 +651,7 @@ def test_m07_delete_tenant_historical_sessions_restore_runs_identity_and_worker_
                             actor_type=AuditActorType.ACCOUNT,
                             actor_account_id=actor_id,
                             now=now,
+                            storage_root=tmp_path,
                             migration_database_url=db_url,
                         )
                     assert exc_id.value.code is ErrorCode.TENANT_STATE_CONFLICT
@@ -670,6 +673,7 @@ def test_m07_delete_tenant_historical_sessions_restore_runs_identity_and_worker_
                         actor_type=AuditActorType.ACCOUNT,
                         actor_account_id=actor_id,
                         now=now,
+                        storage_root=tmp_path,
                         migration_database_url=db_url,
                     )
                     assert res["database_drop_mode"] == "immediate"
@@ -714,6 +718,7 @@ def test_m07_delete_tenant_historical_sessions_restore_runs_identity_and_worker_
                             actor_type=AuditActorType.ACCOUNT,
                             actor_account_id=actor_id,
                             now=now,
+                            storage_root=tmp_path,
                             migration_database_url=None,
                         )
                         assert res_web["database_drop_mode"] == "deferred_worker"
@@ -726,6 +731,7 @@ def test_m07_delete_tenant_historical_sessions_restore_runs_identity_and_worker_
                         approval_id=web_approval_id,
                     ),
                     platform_session_factory=factory,
+                    storage_root=tmp_path,
                     migration_database_url=db_url,
                 )
                 with admin_sync_engine.connect() as conn:

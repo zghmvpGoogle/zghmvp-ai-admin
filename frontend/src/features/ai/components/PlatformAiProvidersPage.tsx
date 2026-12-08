@@ -44,7 +44,7 @@ import {
   useUpdatePlatformAiProvider,
   useUpdatePlatformAiSceneRoute,
 } from '@/features/ai/hooks'
-import { ApiError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { EMPTY_DISPLAY, formatDateTimeMinute, formatNumber } from '@/lib/format'
 import type { SessionManager } from '@/lib/session-manager'
 
@@ -72,7 +72,7 @@ interface RouteRowDraft {
   versionConflict: boolean
 }
 
-interface ModelDrawerState {
+interface ModelModalState {
   mode: 'create' | 'edit'
   modelId?: string
   providerCode: AiProviderCode
@@ -155,6 +155,9 @@ function PlatformProviderCard({
       }))
       await onSaved()
     } catch (err) {
+      if (isGloballyHandledClientError(err)) {
+        return
+      }
       const isConflict = err instanceof ApiError && err.code === ErrorCode.OBJECT_VERSION_CONFLICT
       setDraft((prev) => ({
         ...prev,
@@ -179,6 +182,9 @@ function PlatformProviderCard({
         setDraft((prev) => ({ ...prev, testResult: resp.data }))
       }
     } catch (err) {
+      if (isGloballyHandledClientError(err)) {
+        return
+      }
       setDraft((prev) => ({
         ...prev,
         errorMessage: formatAiErrorMessage(err, '连接测试失败，请稍后重试'),
@@ -482,6 +488,9 @@ function PlatformSceneRouteRow({
       setDraft((prev) => ({ ...prev, successMessage: '已保存默认路由' }))
       await onSaved()
     } catch (err) {
+      if (isGloballyHandledClientError(err)) {
+        return
+      }
       const isConflict = err instanceof ApiError && err.code === ErrorCode.OBJECT_VERSION_CONFLICT
       setDraft((prev) => ({
         ...prev,
@@ -653,9 +662,9 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
 
   const [activeTab, setActiveTab] = useState<'providers' | 'routes' | 'usage'>('providers')
   const [usageMonth, setUsageMonth] = useState<string>(() => getCurrentShanghaiMonth())
-  const [modelDrawer, setModelDrawer] = useState<ModelDrawerState | null>(null)
-  const [modelDrawerError, setModelDrawerError] = useState<string | null>(null)
-  const [promptDrawerScene, setPromptDrawerScene] = useState<AiScene | null>(null)
+  const [modelModal, setModelModal] = useState<ModelModalState | null>(null)
+  const [modelModalError, setModelModalError] = useState<string | null>(null)
+  const [promptModalScene, setPromptModalScene] = useState<AiScene | null>(null)
   const [selectedPromptVersion, setSelectedPromptVersion] = useState<string>('')
 
   const providersQuery = usePlatformAiProvidersQuery({ enabled: isPlatformSession })
@@ -708,13 +717,13 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
     ])
   }
 
-  const openCreateModelDrawer = () => {
+  const openCreateModelModal = () => {
     const defaultProvider = providers[0]?.provider_code
     if (!defaultProvider) {
       return
     }
-    setModelDrawerError(null)
-    setModelDrawer({
+    setModelModalError(null)
+    setModelModal({
       mode: 'create',
       providerCode: defaultProvider,
       modelName: '',
@@ -726,9 +735,9 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
     })
   }
 
-  const openEditModelDrawer = (model: PlatformAiModelItem) => {
-    setModelDrawerError(null)
-    setModelDrawer({
+  const openEditModelModal = (model: PlatformAiModelItem) => {
+    setModelModalError(null)
+    setModelModal({
       mode: 'edit',
       modelId: model.model_id,
       providerCode: model.provider_code,
@@ -741,47 +750,50 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
     })
   }
 
-  const handleSubmitModelDrawer = async () => {
-    if (!modelDrawer) {
+  const handleSubmitModelModal = async () => {
+    if (!modelModal) {
       return
     }
-    setModelDrawerError(null)
-    if (!modelDrawer.displayName.trim()) {
-      setModelDrawerError('请填写模型中文展示名称')
+    setModelModalError(null)
+    if (!modelModal.displayName.trim()) {
+      setModelModalError('请填写模型中文展示名称')
       return
     }
-    if (modelDrawer.mode === 'create' && !modelDrawer.modelName.trim()) {
-      setModelDrawerError('请填写上游模型标识名')
+    if (modelModal.mode === 'create' && !modelModal.modelName.trim()) {
+      setModelModalError('请填写上游模型标识名')
       return
     }
     try {
-      if (modelDrawer.mode === 'create') {
+      if (modelModal.mode === 'create') {
         await createModelMutation.mutateAsync({
-          providerCode: modelDrawer.providerCode,
+          providerCode: modelModal.providerCode,
           data: {
-            model_name: modelDrawer.modelName.trim(),
-            display_name: modelDrawer.displayName.trim(),
-            input_price_per_million: modelDrawer.inputPrice.trim() || '0',
-            output_price_per_million: modelDrawer.outputPrice.trim() || '0',
-            enabled: modelDrawer.enabled,
+            model_name: modelModal.modelName.trim(),
+            display_name: modelModal.displayName.trim(),
+            input_price_per_million: modelModal.inputPrice.trim() || '0',
+            output_price_per_million: modelModal.outputPrice.trim() || '0',
+            enabled: modelModal.enabled,
           },
         })
-      } else if (modelDrawer.modelId) {
+      } else if (modelModal.modelId) {
         await updateModelMutation.mutateAsync({
-          modelId: modelDrawer.modelId,
+          modelId: modelModal.modelId,
           data: {
-            display_name: modelDrawer.displayName.trim(),
-            input_price_per_million: modelDrawer.inputPrice.trim() || '0',
-            output_price_per_million: modelDrawer.outputPrice.trim() || '0',
-            enabled: modelDrawer.enabled,
-            expected_version: modelDrawer.expectedVersion,
+            display_name: modelModal.displayName.trim(),
+            input_price_per_million: modelModal.inputPrice.trim() || '0',
+            output_price_per_million: modelModal.outputPrice.trim() || '0',
+            enabled: modelModal.enabled,
+            expected_version: modelModal.expectedVersion,
           },
         })
       }
-      setModelDrawer(null)
+      setModelModal(null)
       await invalidateProvidersAndRoutes()
     } catch (err) {
-      setModelDrawerError(formatAiErrorMessage(err, '保存模型配置失败，请稍后重试'))
+      if (isGloballyHandledClientError(err)) {
+        return
+      }
+      setModelModalError(formatAiErrorMessage(err, '保存模型配置失败，请稍后重试'))
     }
   }
 
@@ -848,7 +860,7 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                   key: 'edit',
                   label: '编辑',
                   onPress: () => {
-                    openEditModelDrawer(row)
+                    openEditModelModal(row)
                   },
                 },
               ]}
@@ -861,8 +873,8 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
     [canEdit],
   )
 
-  const drawerPrompts = promptDrawerScene ? (promptsByScene.get(promptDrawerScene) ?? []) : []
-  const activePromptDetail = drawerPrompts.find((p) => p.version === selectedPromptVersion) ?? drawerPrompts[0] ?? null
+  const modalPrompts = promptModalScene ? (promptsByScene.get(promptModalScene) ?? []) : []
+  const activePromptDetail = modalPrompts.find((p) => p.version === selectedPromptVersion) ?? modalPrompts[0] ?? null
 
   const usage = usageQuery.data?.status === 200 ? usageQuery.data.data : null
 
@@ -971,7 +983,7 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                       variant="primary"
                       data-testid="platform-add-model-btn"
                       isDisabled={providers.length === 0}
-                      onPress={openCreateModelDrawer}
+                      onPress={openCreateModelModal}
                     >
                       <Plus className="size-3.5" aria-hidden="true" />
                       新增模型
@@ -1015,7 +1027,7 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                   canEdit={canEdit}
                   onOpenPrompts={(targetScene) => {
                     const list = promptsByScene.get(targetScene) ?? []
-                    setPromptDrawerScene(targetScene)
+                    setPromptModalScene(targetScene)
                     setSelectedPromptVersion(route.prompt_version || list[0]?.version || '')
                   }}
                   onSaved={invalidateProvidersAndRoutes}
@@ -1248,11 +1260,11 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
 
       {/* 新增/编辑模型居中弹窗 */}
       <Modal.Backdrop
-        isOpen={modelDrawer !== null}
+        isOpen={modelModal !== null}
         onOpenChange={(open) => {
           if (!open) {
-            setModelDrawer(null)
-            setModelDrawerError(null)
+            setModelModal(null)
+            setModelModalError(null)
           }
         }}
       >
@@ -1261,33 +1273,33 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
             <Modal.CloseTrigger />
             <Modal.Header className="border-b border-separator pb-3">
               <Modal.Heading className="text-base font-semibold text-foreground">
-                {modelDrawer?.mode === 'create' ? '新增平台模型' : '编辑平台模型'}
+                {modelModal?.mode === 'create' ? '新增平台模型' : '编辑平台模型'}
               </Modal.Heading>
             </Modal.Header>
             <Modal.Body className="flex flex-col gap-3 py-3">
-              {modelDrawerError ? (
+              {modelModalError ? (
                 <Alert status="danger" role="alert">
                   <Alert.Indicator />
                   <Alert.Content>
-                    <Alert.Title className="text-xs">{modelDrawerError}</Alert.Title>
+                    <Alert.Title className="text-xs">{modelModalError}</Alert.Title>
                   </Alert.Content>
                 </Alert>
               ) : null}
 
-              {modelDrawer ? (
+              {modelModal ? (
                 <>
                   <div className="flex flex-col gap-1">
-                    <label htmlFor="model-drawer-provider" className="text-xs font-medium text-muted">
+                    <label htmlFor="model-modal-provider" className="text-xs font-medium text-muted">
                       所属核准供应商
                     </label>
                     <ProSelect
-                      id="model-drawer-provider"
+                      id="model-modal-provider"
                       aria-label="所属核准供应商"
-                      data-testid="model-drawer-provider"
-                      value={modelDrawer.providerCode}
-                      disabled={modelDrawer.mode === 'edit'}
+                      data-testid="model-modal-provider"
+                      value={modelModal.providerCode}
+                      disabled={modelModal.mode === 'edit'}
                       onChange={(nextValue) => {
-                        setModelDrawer((prev) => (prev ? { ...prev, providerCode: nextValue as AiProviderCode } : null))
+                        setModelModal((prev) => (prev ? { ...prev, providerCode: nextValue as AiProviderCode } : null))
                       }}
                       options={providers.map((p) => ({
                         value: p.provider_code,
@@ -1297,18 +1309,18 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                   </div>
 
                   <div className="flex flex-col gap-1">
-                    <label htmlFor="model-drawer-name" className="text-xs font-medium text-muted">
+                    <label htmlFor="model-modal-name" className="text-xs font-medium text-muted">
                       上游模型标识名
                     </label>
                     <Input
-                      id="model-drawer-name"
-                      data-testid="model-drawer-name"
+                      id="model-modal-name"
+                      data-testid="model-modal-name"
                       fullWidth
                       type="text"
-                      value={modelDrawer.modelName}
-                      disabled={modelDrawer.mode === 'edit'}
+                      value={modelModal.modelName}
+                      disabled={modelModal.mode === 'edit'}
                       onChange={(e) => {
-                        setModelDrawer((prev) => (prev ? { ...prev, modelName: e.target.value } : null))
+                        setModelModal((prev) => (prev ? { ...prev, modelName: e.target.value } : null))
                       }}
                       placeholder="例如 deepseek-chat / qwen-plus"
                       className="font-mono text-xs"
@@ -1316,17 +1328,17 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                   </div>
 
                   <div className="flex flex-col gap-1">
-                    <label htmlFor="model-drawer-display-name" className="text-xs font-medium text-muted">
+                    <label htmlFor="model-modal-display-name" className="text-xs font-medium text-muted">
                       中文展示名称
                     </label>
                     <Input
-                      id="model-drawer-display-name"
-                      data-testid="model-drawer-display-name"
+                      id="model-modal-display-name"
+                      data-testid="model-modal-display-name"
                       fullWidth
                       type="text"
-                      value={modelDrawer.displayName}
+                      value={modelModal.displayName}
                       onChange={(e) => {
-                        setModelDrawer((prev) => (prev ? { ...prev, displayName: e.target.value } : null))
+                        setModelModal((prev) => (prev ? { ...prev, displayName: e.target.value } : null))
                       }}
                       placeholder="例如 DeepSeek 对话标准版"
                       className="text-xs"
@@ -1335,18 +1347,18 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="flex flex-col gap-1">
-                      <label htmlFor="model-drawer-input-price" className="text-xs font-medium text-muted">
+                      <label htmlFor="model-modal-input-price" className="text-xs font-medium text-muted">
                         输入单价（元/百万 Token）
                       </label>
                       <ProNumberInput
-                        id="model-drawer-input-price"
+                        id="model-modal-input-price"
                         aria-label="输入单价（元/百万 Token）"
                         step={0.0001}
                         min={0}
                         formatOptions={{ minimumFractionDigits: 0, maximumFractionDigits: 4, useGrouping: false }}
-                        value={modelDrawer.inputPrice.trim() === '' ? null : Number(modelDrawer.inputPrice)}
+                        value={modelModal.inputPrice.trim() === '' ? null : Number(modelModal.inputPrice)}
                         onChange={(next) => {
-                          setModelDrawer((prev) =>
+                          setModelModal((prev) =>
                             prev ? { ...prev, inputPrice: next === null ? '' : String(next) } : null,
                           )
                         }}
@@ -1354,18 +1366,18 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                     </div>
 
                     <div className="flex flex-col gap-1">
-                      <label htmlFor="model-drawer-output-price" className="text-xs font-medium text-muted">
+                      <label htmlFor="model-modal-output-price" className="text-xs font-medium text-muted">
                         输出单价（元/百万 Token）
                       </label>
                       <ProNumberInput
-                        id="model-drawer-output-price"
+                        id="model-modal-output-price"
                         aria-label="输出单价（元/百万 Token）"
                         step={0.0001}
                         min={0}
                         formatOptions={{ minimumFractionDigits: 0, maximumFractionDigits: 4, useGrouping: false }}
-                        value={modelDrawer.outputPrice.trim() === '' ? null : Number(modelDrawer.outputPrice)}
+                        value={modelModal.outputPrice.trim() === '' ? null : Number(modelModal.outputPrice)}
                         onChange={(next) => {
-                          setModelDrawer((prev) =>
+                          setModelModal((prev) =>
                             prev ? { ...prev, outputPrice: next === null ? '' : String(next) } : null,
                           )
                         }}
@@ -1375,16 +1387,16 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
 
                   <Switch
                     aria-label="模型启用状态"
-                    isSelected={modelDrawer.enabled}
+                    isSelected={modelModal.enabled}
                     onChange={(selected) => {
-                      setModelDrawer((prev) => (prev ? { ...prev, enabled: selected } : null))
+                      setModelModal((prev) => (prev ? { ...prev, enabled: selected } : null))
                     }}
                   >
                     <Switch.Content className="inline-flex items-center gap-2 text-xs text-foreground">
                       <Switch.Control>
                         <Switch.Thumb />
                       </Switch.Control>
-                      <span>{modelDrawer.enabled ? '启用该模型' : '停用该模型'}</span>
+                      <span>{modelModal.enabled ? '启用该模型' : '停用该模型'}</span>
                     </Switch.Content>
                   </Switch>
                 </>
@@ -1396,7 +1408,7 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                 size="sm"
                 variant="outline"
                 onPress={() => {
-                  setModelDrawer(null)
+                  setModelModal(null)
                 }}
               >
                 取消
@@ -1405,10 +1417,10 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                 type="button"
                 size="sm"
                 variant="primary"
-                data-testid="model-drawer-submit-btn"
+                data-testid="model-modal-submit-btn"
                 isPending={createModelMutation.isPending || updateModelMutation.isPending}
                 onPress={() => {
-                  void handleSubmitModelDrawer()
+                  void handleSubmitModelModal()
                 }}
               >
                 保存
@@ -1420,10 +1432,10 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
 
       {/* 提示词版本只读居中弹窗 */}
       <Modal.Backdrop
-        isOpen={promptDrawerScene !== null}
+        isOpen={promptModalScene !== null}
         onOpenChange={(open) => {
           if (!open) {
-            setPromptDrawerScene(null)
+            setPromptModalScene(null)
           }
         }}
       >
@@ -1433,19 +1445,19 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
             <Modal.Header className="border-b border-separator pb-3">
               <Modal.Heading className="text-base font-semibold text-foreground">
                 提示词版本（只读）
-                {promptDrawerScene ? ` · ${AI_SCENE_META[promptDrawerScene].title}` : ''}
+                {promptModalScene ? ` · ${AI_SCENE_META[promptModalScene].title}` : ''}
               </Modal.Heading>
             </Modal.Header>
             <Modal.Body className="flex flex-col gap-3 py-3">
               <p className="text-xs text-muted">
                 提示词随后端代码版本发布并经安全评审，页面仅支持只读查阅与路由版本选择，不提供在线编辑或发布。
               </p>
-              {drawerPrompts.length === 0 ? (
+              {modalPrompts.length === 0 ? (
                 <p className="py-6 text-center text-xs text-muted">暂无已登记提示词版本</p>
               ) : (
                 <>
                   <div className="flex flex-wrap gap-1.5">
-                    {drawerPrompts.map((p) => (
+                    {modalPrompts.map((p) => (
                       <Button
                         key={p.version}
                         type="button"
@@ -1483,7 +1495,7 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                 size="sm"
                 variant="outline"
                 onPress={() => {
-                  setPromptDrawerScene(null)
+                  setPromptModalScene(null)
                 }}
               >
                 关闭

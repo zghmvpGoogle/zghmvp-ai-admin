@@ -7,6 +7,7 @@ import {
   ErrorCode,
 } from '@/api/generated/model'
 import { ApiError } from '@/lib/api-client'
+import { resolveUnexpectedErrorMessage } from '@/lib/chunk-error'
 import { EMPTY_DISPLAY, formatNumber } from '@/lib/format'
 
 export const AI_PERMISSIONS = {
@@ -260,7 +261,7 @@ export function extractValidationFieldCode(detail: ApiError['detail']): string |
 
 export function formatAiErrorMessage(error: unknown, fallback: string): string {
   if (!(error instanceof ApiError)) {
-    return fallback
+    return resolveUnexpectedErrorMessage(error, fallback)
   }
   switch (error.code) {
     case ErrorCode.PLAN_LIMIT_EXCEEDED: {

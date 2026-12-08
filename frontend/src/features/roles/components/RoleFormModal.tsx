@@ -33,7 +33,7 @@ import { collectSelfAndDescendantRoleIds, resolveRoleActionError } from '@/featu
 import { ApiError } from '@/lib/api-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
-export type RoleDrawerTarget = { mode: 'create' } | { mode: 'edit'; roleId: string }
+export type RoleModalTarget = { mode: 'create' } | { mode: 'edit'; roleId: string }
 
 interface RoleFormValues {
   code: string
@@ -48,21 +48,21 @@ interface RoleFormValues {
   field_denies: Record<string, '' | 'plain' | 'mask'>
 }
 
-export interface RoleFormDrawerProps {
-  target: RoleDrawerTarget | null
+export interface RoleFormModalProps {
+  target: RoleModalTarget | null
   sessionManager?: SessionManager
   onClose: () => void
   onSaved: (mode: 'create' | 'edit', role: RoleDetail) => void
   onConflictRefresh: (message: string) => void
 }
 
-export function RoleFormDrawer({
+export function RoleFormModal({
   target,
   sessionManager = defaultSessionManager,
   onClose,
   onSaved,
   onConflictRefresh,
-}: RoleFormDrawerProps) {
+}: RoleFormModalProps) {
   const permissions = useStore(sessionManager.store, (state) => state.session?.permissions)
   const canCreate = hasPermission(permissions, ROLE_PERMISSIONS.create)
   const canUpdate = hasPermission(permissions, ROLE_PERMISSIONS.update)

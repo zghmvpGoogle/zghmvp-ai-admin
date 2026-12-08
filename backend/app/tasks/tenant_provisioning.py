@@ -44,12 +44,14 @@ async def tenant_drop_database_task(payload: TenantDropDatabasePayload) -> None:
     runtime = get_current_task_runtime()
     if runtime is None:
         raise RuntimeError("任务运行上下文未绑定平台库会话工厂，无法执行租户数据库清理任务")
+    if runtime.file_storage_root is None:
+        raise RuntimeError("任务运行上下文未绑定文件存储根目录，无法执行租户数据库清理任务")
     await tenants_service.execute_tenant_database_drop(
         payload=payload,
         platform_session_factory=runtime.platform_session_factory,
+        storage_root=runtime.file_storage_root,
         engine_pool=runtime.engine_pool,
         migration_database_url=runtime.migration_database_url,
-        storage_root=runtime.file_storage_root,
     )
 
 

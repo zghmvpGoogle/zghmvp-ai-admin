@@ -10,7 +10,7 @@ import type { TiptapDocJSON } from '@/components/common/rich-text/types'
 import { serializeEditorDocForBackend } from '@/components/common/rich-text/validation'
 import { AI_PERMISSIONS, AI_WRITING_MODE_META, formatAiErrorMessage } from '@/features/ai/constants'
 import { useRunAiWritingAssist } from '@/features/ai/hooks'
-import { isStaleSessionResponseError } from '@/lib/api-client'
+import { isGloballyHandledClientError } from '@/lib/api-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
 export interface AiWritingAssistApplyPayload {
@@ -90,7 +90,7 @@ export function AiWritingAssist({
         setApplySummary(Boolean(resp.data.summary_suggestion))
       }
     } catch (err) {
-      if (!isStaleSessionResponseError(err)) {
+      if (!isGloballyHandledClientError(err)) {
         setErrorMessage(formatAiErrorMessage(err, 'AI 写作辅助生成失败，请稍后重试'))
       }
     }

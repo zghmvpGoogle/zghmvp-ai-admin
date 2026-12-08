@@ -6,13 +6,13 @@ import { ErrorCode, type DictionaryTypeDetailResponse, type DictionaryTypeSummar
 import { applyServerValidationErrors } from '@/components/common/form-validation'
 import { FormField } from '@/components/common/FormField'
 import { useCreateDictionaryTypeMutation, useUpdateDictionaryTypeMutation } from '@/features/dictionaries/hooks'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import type { SessionManager } from '@/lib/session-manager'
 
 const CODE_REGEX = /^[a-z][a-z0-9_]{1,63}$/
 const TYPE_FORM_FIELDS = ['code', 'name', 'description', 'sort_order'] as const
 
-export type DictionaryTypeDrawerTarget = { mode: 'create' } | { mode: 'edit'; type: DictionaryTypeSummary }
+export type DictionaryTypeModalTarget = { mode: 'create' } | { mode: 'edit'; type: DictionaryTypeSummary }
 
 interface DictionaryTypeFormValues {
   code: string
@@ -21,21 +21,21 @@ interface DictionaryTypeFormValues {
   sort_order: string
 }
 
-export interface DictionaryTypeDrawerProps {
-  target: DictionaryTypeDrawerTarget | null
+export interface DictionaryTypeModalProps {
+  target: DictionaryTypeModalTarget | null
   sessionManager: SessionManager
   onClose: () => void
   onSaved: (mode: 'create' | 'edit', detail: DictionaryTypeDetailResponse) => void
   onConflictRefresh: (message: string) => void
 }
 
-export function DictionaryTypeDrawer({
+export function DictionaryTypeModal({
   target,
   sessionManager,
   onClose,
   onSaved,
   onConflictRefresh,
-}: DictionaryTypeDrawerProps) {
+}: DictionaryTypeModalProps) {
   const isOpen = target !== null
   const isEdit = target?.mode === 'edit'
   const editingType = target?.mode === 'edit' ? target.type : null
@@ -120,7 +120,7 @@ export function DictionaryTypeDrawer({
         onSaved('edit', res.data)
       }
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {

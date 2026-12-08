@@ -6,7 +6,7 @@ import { ProChip, ProRowActions } from '@/components/common/ProChip'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
-import { EffectivePermissionsDrawer } from '@/features/grants/components/EffectivePermissionsDrawer'
+import { EffectivePermissionsModal } from '@/features/grants/components/EffectivePermissionsModal'
 import { EFFECTIVE_SOURCE_TYPE_META, GRANTS_DEFAULT_PAGE, GRANTS_PAGE_SIZE_OPTIONS } from '@/features/grants/constants'
 import {
   useGrantsDepartmentTreeQuery,
@@ -254,7 +254,7 @@ export function PermissionHoldersPage({
         }
       />
 
-      <EffectivePermissionsDrawer
+      <EffectivePermissionsModal
         key={traceEmployeeId ?? 'holders-trace-closed'}
         employeeId={traceEmployeeId}
         sessionManager={sessionManager}

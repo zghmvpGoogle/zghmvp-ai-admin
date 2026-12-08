@@ -35,7 +35,7 @@ interface EmployeeFormValues {
 
 export type SafeEmployeeCreatedSummary = Omit<EmployeeCreatedResponse, 'initial_password'>
 
-export interface EmployeeFormDrawerProps {
+export interface EmployeeFormModalProps {
   target: EmployeeFormTarget | null
   fallbackDepartments: readonly FlatFilterDepartmentOption[]
   sessionManager?: SessionManager
@@ -45,7 +45,7 @@ export interface EmployeeFormDrawerProps {
   onConflictRefresh: (message: string) => void
 }
 
-export function EmployeeFormDrawer({
+export function EmployeeFormModal({
   target,
   fallbackDepartments,
   sessionManager = defaultSessionManager,
@@ -53,7 +53,7 @@ export function EmployeeFormDrawer({
   onCreated,
   onUpdated,
   onConflictRefresh,
-}: EmployeeFormDrawerProps) {
+}: EmployeeFormModalProps) {
   const isOpen = target !== null
   const editingEmployeeId = target?.mode === 'edit' ? target.employeeId : null
 

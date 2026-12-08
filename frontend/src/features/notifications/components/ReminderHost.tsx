@@ -16,6 +16,7 @@ import { getListMyTasksQueryKey } from '@/api/generated/react-query/tasks/tasks'
 import { ImportantDialog } from '@/features/notifications/components/ImportantDialog'
 import { ToastStack, type ToastStackItem } from '@/features/notifications/components/ToastStack'
 import { TopBanner } from '@/features/notifications/components/TopBanner'
+import { UrgentOverlayLoadingFallback } from '@/features/notifications/components/UrgentOverlayLoadingFallback'
 import { TOAST_AUTO_DISMISS_MS, type NotificationsWorkspace } from '@/features/notifications/constants'
 import {
   getGetMyNotificationSummaryQueryKey,
@@ -488,7 +489,7 @@ export function ReminderHost({ workspace, sessionManager = defaultSessionManager
       />
 
       {hasUrgentOverlay ? (
-        <Suspense fallback={null}>
+        <Suspense fallback={<UrgentOverlayLoadingFallback />}>
           <LazyUrgentOverlay
             workspace={workspace}
             announcements={visibleUrgentAnnouncements}

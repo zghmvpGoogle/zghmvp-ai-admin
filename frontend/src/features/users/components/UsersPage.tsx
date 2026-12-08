@@ -23,7 +23,7 @@ import { AiSummary } from '@/features/ai/components/AiSummary'
 import { useAiPageContext } from '@/features/ai/context-store'
 import { CreateApprovalModal, type CreateApprovalTarget } from '@/features/approvals/components/CreateApprovalModal'
 import { APPROVAL_PERMISSIONS } from '@/features/approvals/constants'
-import { EffectivePermissionsDrawer } from '@/features/grants/components/EffectivePermissionsDrawer'
+import { EffectivePermissionsModal } from '@/features/grants/components/EffectivePermissionsModal'
 import { GRANT_PERMISSIONS } from '@/features/grants/constants'
 import {
   EmployeeInitialPasswordModal,
@@ -32,8 +32,8 @@ import {
   type EmployeeStatusAction,
   type OneTimeEmployeePasswordInfo,
 } from '@/features/users/components/EmployeeActionModals'
-import { EmployeeDetailDrawer } from '@/features/users/components/EmployeeDetailDrawer'
-import { EmployeeFormDrawer, type EmployeeFormTarget } from '@/features/users/components/EmployeeFormDrawer'
+import { EmployeeDetailModal } from '@/features/users/components/EmployeeDetailModal'
+import { EmployeeFormModal, type EmployeeFormTarget } from '@/features/users/components/EmployeeFormModal'
 import { EmployeePhoneValue } from '@/features/users/components/EmployeePhoneValue'
 import { USER_PERMISSIONS, USERS_DEFAULT_PAGE, USERS_PAGE_SIZE_OPTIONS } from '@/features/users/constants'
 import {
@@ -721,7 +721,7 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
         }
       />
 
-      <EmployeeDetailDrawer
+      <EmployeeDetailModal
         employeeId={detailEmployeeId}
         sessionManager={sessionManager}
         fallbackDepartments={filterDepartments}
@@ -742,7 +742,7 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
         }}
       />
 
-      <EmployeeFormDrawer
+      <EmployeeFormModal
         key={
           formTarget === null
             ? 'emp-form-closed'
@@ -883,7 +883,7 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
         }
       />
 
-      <EffectivePermissionsDrawer
+      <EffectivePermissionsModal
         key={effectiveEmployeeId ?? 'users-eff-closed'}
         employeeId={effectiveEmployeeId}
         sessionManager={sessionManager}

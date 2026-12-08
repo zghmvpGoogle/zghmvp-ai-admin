@@ -1,9 +1,15 @@
 import { QueryClient } from '@tanstack/react-query'
 
 import { ApiError, ContractError, isStaleSessionResponseError } from '@/lib/api-client'
+import { isChunkLoadError } from '@/lib/chunk-error'
 
 export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
-  if (isStaleSessionResponseError(error) || error instanceof ApiError || error instanceof ContractError) {
+  if (
+    isStaleSessionResponseError(error) ||
+    isChunkLoadError(error) ||
+    error instanceof ApiError ||
+    error instanceof ContractError
+  ) {
     return false
   }
   return failureCount < 1

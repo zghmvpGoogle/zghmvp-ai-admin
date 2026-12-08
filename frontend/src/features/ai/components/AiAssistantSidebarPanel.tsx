@@ -52,7 +52,7 @@ import {
   useCreateAiConversation,
   useDeleteAiConversation,
 } from '@/features/ai/hooks'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatDateTimeMinute, formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
@@ -312,7 +312,7 @@ export function AiAssistantSidebarPanel({
         refreshConversationList()
       },
       onError: (err) => {
-        if (isStaleSessionResponseError(err)) {
+        if (isGloballyHandledClientError(err)) {
           return
         }
         if (lastStreamErrorFromDataRef.current !== null) {
@@ -450,7 +450,7 @@ export function AiAssistantSidebarPanel({
       }
       return null
     } catch (err) {
-      if (!isStaleSessionResponseError(err)) {
+      if (!isGloballyHandledClientError(err)) {
         setChatError(formatAiErrorMessage(err, '创建 AI 会话失败，请稍后重试'))
       }
       return null
@@ -482,7 +482,7 @@ export function AiAssistantSidebarPanel({
         clearError()
       }
     } catch (err) {
-      if (!isStaleSessionResponseError(err)) {
+      if (!isGloballyHandledClientError(err)) {
         setChatError(formatAiErrorMessage(err, '加载历史会话失败，请稍后重试'))
       }
     } finally {
@@ -507,7 +507,7 @@ export function AiAssistantSidebarPanel({
       setDeleteTarget(null)
       refreshConversationList()
     } catch (err) {
-      if (!isStaleSessionResponseError(err)) {
+      if (!isGloballyHandledClientError(err)) {
         setChatError(formatAiErrorMessage(err, '删除会话失败，请稍后重试'))
       }
       setDeleteTarget(null)
@@ -534,7 +534,7 @@ export function AiAssistantSidebarPanel({
     try {
       await sendMessage({ text: trimmed })
     } catch (err) {
-      if (!isStaleSessionResponseError(err)) {
+      if (!isGloballyHandledClientError(err)) {
         setChatError(formatAiErrorMessage(err, '发送消息失败，请稍后重试'))
       }
     }
@@ -573,7 +573,7 @@ export function AiAssistantSidebarPanel({
     try {
       await sendMessage()
     } catch (err) {
-      if (!isStaleSessionResponseError(err)) {
+      if (!isGloballyHandledClientError(err)) {
         setChatError(formatAiErrorMessage(err, '继续执行确认批次失败，请稍后重试'))
       }
     }
@@ -600,7 +600,7 @@ export function AiAssistantSidebarPanel({
         refreshConversationList()
       }
     } catch (err) {
-      if (isStaleSessionResponseError(err)) {
+      if (isGloballyHandledClientError(err)) {
         return
       }
       if (err instanceof ApiError && err.code === ErrorCode.AI_CONFIRMATION_INVALID) {

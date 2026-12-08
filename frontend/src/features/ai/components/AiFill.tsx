@@ -7,7 +7,7 @@ import type { AiFormFillResponse } from '@/api/generated/model'
 import { hasPermission } from '@/components/common/Can'
 import { AI_PERMISSIONS, formatAiErrorMessage } from '@/features/ai/constants'
 import { useRunAiFormFill } from '@/features/ai/hooks'
-import { isStaleSessionResponseError } from '@/lib/api-client'
+import { isGloballyHandledClientError } from '@/lib/api-client'
 import { EMPTY_DISPLAY } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
@@ -138,7 +138,7 @@ export function AiFill({
         setResult(resp.data)
       }
     } catch (err) {
-      if (!isStaleSessionResponseError(err)) {
+      if (!isGloballyHandledClientError(err)) {
         setErrorMessage(formatAiErrorMessage(err, 'AI 预填表单失败，请稍后重试'))
       }
     }

@@ -17,7 +17,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Final, Protocol
 from uuid import UUID, uuid4
@@ -53,6 +53,7 @@ from app.core.config_store import (
 )
 from app.core.errors import AppError, ErrorCode
 from app.core.settings import FileDeliveryMode
+from app.db.audit_partitioning import SHANGHAI_TZ
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
 from app.db.platform.plans import Plan
 from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
@@ -232,6 +233,13 @@ def _sanitize_excel_text(value: str) -> str:
     return ILLEGAL_CHARACTERS_RE.sub("", value)
 
 
+def format_export_datetime(value: datetime | None) -> str:
+    """将导出时间戳统一格式化为北京时间（Asia/Shanghai，显式附带 UTC+8 标识）。"""
+    if value is None:
+        return ""
+    return value.astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d %H:%M:%S (UTC+8)")
+
+
 def build_watermark_text(
     *,
     exporter_display_name: str,
@@ -239,8 +247,8 @@ def build_watermark_text(
     tenant_name: str,
     exported_at: datetime,
 ) -> str:
-    """构造正式导出与审计导出共用的统一中文水印文案。"""
-    ts = exported_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+    """构造正式导出与审计导出共用的统一中文水印文案（北京时间）。"""
+    ts = format_export_datetime(exported_at)
     return f"导出人：{exporter_display_name}（{exporter_username}） 租户：{tenant_name} 导出时间：{ts}"
 
 
@@ -439,7 +447,7 @@ async def _generate_export_into_job[Q](
         retention_days = get_export_file_retention_days()
     finally:
         _CURRENT_EXPORT_TENANT_ID.reset(token)
-    date_tag = now.astimezone(UTC).strftime("%Y%m%d_%H%M%S")
+    date_tag = now.astimezone(SHANGHAI_TZ).strftime("%Y%m%d_%H%M%S")
     display_name = f"{source.default_file_stem}_{date_tag}.xlsx"
     expires_at = now + timedelta(days=retention_days)
 
@@ -1657,6 +1665,7 @@ __all__ = [
     "create_export",
     "download_export_file",
     "execute_export_generate_task",
+    "format_export_datetime",
     "get_export_archive_max_rows",
     "get_export_async_max_rows",
     "get_export_data_source",

@@ -30,19 +30,19 @@ import {
 } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
-export interface GroupDetailDrawerProps {
+export interface GroupDetailModalProps {
   groupId: string | null
   sessionManager?: SessionManager
   onClose: () => void
   onChanged: () => void
 }
 
-export function GroupDetailDrawer({
+export function GroupDetailModal({
   groupId,
   sessionManager = defaultSessionManager,
   onClose,
   onChanged,
-}: GroupDetailDrawerProps) {
+}: GroupDetailModalProps) {
   const permissions = useStore(sessionManager.store, (state) => state.session?.permissions)
   const canUpdateGroup = hasPermission(permissions, GROUP_PERMISSIONS.update)
   const canAssignRole = hasPermission(permissions, GROUP_PERMISSIONS.assignmentUpdate)

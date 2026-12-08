@@ -17773,6 +17773,23 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "TENANT_UNAVAILABLE",
+                  "message": "您在该租户的成员资格已停用",
+                  "detail": {
+                    "reason": "membership_disabled"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           }
         },
         "x-route-category": "limited"
@@ -17869,6 +17886,23 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "TENANT_UNAVAILABLE",
+                  "message": "您在该租户的成员资格已停用",
+                  "detail": {
+                    "reason": "membership_disabled"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {

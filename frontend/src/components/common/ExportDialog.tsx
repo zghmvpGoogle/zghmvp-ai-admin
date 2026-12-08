@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { ErrorCode, ExportJobStatus, ExportScope, TaskStatus, type ExportJobResponse } from '@/api/generated/model'
 import { ProRadioGroup } from '@/components/common/ProRadioGroup'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 import { useSseEvent, useSseResync, type SseClient } from '@/lib/sse'
 
@@ -65,7 +65,7 @@ function defaultTriggerBrowserDownload(blob: Blob, fileName: string): void {
 function resolveExportActionError(
   error: unknown,
 ): { kind: 'not_ready' } | { kind: 'fatal'; message: string; rowLimitExceeded?: boolean } | null {
-  if (isStaleSessionResponseError(error)) {
+  if (isGloballyHandledClientError(error)) {
     return null
   }
   if (error instanceof ApiError) {
