@@ -15,7 +15,7 @@ from typing import NoReturn, cast
 from uuid import UUID, uuid4
 
 from pydantic import JsonValue
-from sqlalchemy import or_, select
+from sqlalchemy import ColumnElement, Select, and_, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.authorization import (
@@ -23,6 +23,7 @@ from app.auth.authorization import (
     align_read_grants_to_snapshot,
     authorize_record,
     has_permission_anywhere,
+    scope_filter,
 )
 from app.auth.catalog_sync import TENANT_ADMIN_ROLE_CODE
 from app.auth.guard import (
@@ -161,6 +162,59 @@ def _effective_status(approval: HighRiskApproval, *, now: datetime) -> ApprovalS
     if raw is ApprovalStatus.PENDING and now >= approval.expires_at:
         return ApprovalStatus.EXPIRED
     return raw
+
+
+def _effective_status_clause(status: ApprovalStatus, *, now: datetime) -> ColumnElement[bool]:
+    """与 _effective_status 同口径的 SQL 条件：到期未决的 pending 单按 expired 计。"""
+    is_pending = HighRiskApproval.status == ApprovalStatus.PENDING.value
+    if status is ApprovalStatus.PENDING:
+        return and_(is_pending, HighRiskApproval.expires_at > now)
+    if status is ApprovalStatus.EXPIRED:
+        return or_(
+            HighRiskApproval.status == ApprovalStatus.EXPIRED.value,
+            and_(is_pending, HighRiskApproval.expires_at <= now),
+        )
+    return HighRiskApproval.status == status.value
+
+
+async def _page_approvals(
+    platform_session: AsyncSession,
+    stmt: Select[HighRiskApproval],
+    *,
+    status: ApprovalStatus | None,
+    reviewable: Callable[[HighRiskApproval], Awaitable[bool]] | None,
+    page: int,
+    page_size: int,
+    now: datetime,
+) -> tuple[list[HighRiskApproval], int]:
+    """在 SQL 中完成状态筛选、计数与分页，返回 (当前页审批单, 总数)。
+
+    “待我审批”依赖审计库的 24h 独立性核验，无法写成 SQL：先取出符合条件的待审单逐条核验，
+    再以审批单 ID 集合回到 SQL 计数与分页。待审单受“同动作同目标仅一张待审”唯一索引与有效期约束，数量有界。
+    """
+    if status is not None:
+        stmt = stmt.where(_effective_status_clause(status, now=now))
+    if reviewable is not None:
+        candidates = (
+            (await platform_session.execute(stmt.where(_effective_status_clause(ApprovalStatus.PENDING, now=now))))
+            .scalars()
+            .all()
+        )
+        reviewable_ids = [r.id for r in candidates if await reviewable(r)]
+        stmt = stmt.where(HighRiskApproval.id.in_(reviewable_ids))
+    total = int((await platform_session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one())
+    rows = list(
+        (
+            await platform_session.execute(
+                stmt.order_by(HighRiskApproval.created_at.desc(), HighRiskApproval.id.asc())
+                .limit(page_size)
+                .offset((page - 1) * page_size)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return rows, total
 
 
 def _target_summary_text(approval: HighRiskApproval) -> str:
@@ -678,11 +732,28 @@ async def list_platform_approvals(
             HighRiskApproval.scope == ApprovalScope.TENANT.value,
             HighRiskApproval.mode == ApprovalMode.TENANT_CROSS_PLATFORM.value,
         )
+    if query.mine is ApprovalMineFilter.INITIATED:
+        stmt = stmt.where(HighRiskApproval.initiator_account_id == auth_session.account_id)
 
-    rows = list(
-        (await platform_session.execute(stmt.order_by(HighRiskApproval.created_at.desc(), HighRiskApproval.id.asc())))
-        .scalars()
-        .all()
+    async def _reviewable(approval: HighRiskApproval) -> bool:
+        ok, _reason, _code, _msg = await check_approver(
+            approval,
+            approver_account_id=auth_session.account_id,
+            viewer_surface=ApprovalScope.PLATFORM,
+            platform_session=platform_session,
+            is_approver_available_platform_admin=True,
+            now=now,
+        )
+        return ok
+
+    rows, total = await _page_approvals(
+        platform_session,
+        stmt,
+        status=query.status,
+        reviewable=_reviewable if query.mine is ApprovalMineFilter.TO_REVIEW else None,
+        page=query.page,
+        page_size=page_size,
+        now=now,
     )
     serialized = await _serialize_approvals(
         platform_session,
@@ -692,21 +763,8 @@ async def list_platform_approvals(
         is_viewer_platform_admin=True,
         now=now,
     )
-
-    filtered: list[ApprovalListItem] = []
-    for item in serialized:
-        if query.status is not None and item.status is not query.status:
-            continue
-        if query.mine is ApprovalMineFilter.INITIATED and item.initiator.account_id != auth_session.account_id:
-            continue
-        if query.mine is ApprovalMineFilter.TO_REVIEW and not item.can_approve:
-            continue
-        filtered.append(_to_list_item(item))
-
-    total = len(filtered)
-    start = (query.page - 1) * page_size
     return ApprovalListResponse(
-        items=filtered[start : start + page_size],
+        items=[_to_list_item(item) for item in serialized],
         total=total,
         page=query.page,
         page_size=page_size,
@@ -1921,6 +1979,47 @@ async def _is_viewer_tenant_admin(
     return row is not None
 
 
+async def _visible_tenant_approvals(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+) -> ColumnElement[bool]:
+    """本租户审批单的可见范围条件：审批单归属发起人当前主部门，按 approval:request:read 的数据范围判定。
+
+    与任务、文件列表同一口径：读权限覆盖全部部门的主体看到全租户审批单；部门域主体只看到发起人主部门
+    在其授权域内的审批单（@self 授权另含本人发起的单）。审批单在平台库、员工与部门在租户库，无法跨库连接，
+    故先取本租户审批单的去重发起人，再经数据范围引擎在租户库筛出可见发起人，回到平台库按发起人过滤。
+    列表、详情与批准 / 拒绝 / 撤回共用本条件，越域单一律按不存在处理，不能凭 ID 绕过。
+    """
+    tenant_clause = and_(
+        HighRiskApproval.scope == ApprovalScope.TENANT.value,
+        HighRiskApproval.tenant_id == ctx.tenant_id,
+    )
+    initiator_ids = (
+        (await platform_session.execute(select(HighRiskApproval.initiator_employee_id).where(tenant_clause).distinct()))
+        .scalars()
+        .all()
+    )
+    visible_initiator_ids = (
+        (
+            await tenant_session.execute(
+                select(Employee.id).where(
+                    Employee.id.in_(initiator_ids),
+                    scope_filter(
+                        ctx,
+                        APPROVAL_REQUEST_READ,
+                        domain_column=Employee.primary_department_id,
+                        owner_column=Employee.id,
+                    ),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return and_(tenant_clause, HighRiskApproval.initiator_employee_id.in_(visible_initiator_ids))
+
+
 async def list_tenant_approvals(
     ctx: TenantContext,
     tenant_session: AsyncSession,
@@ -1929,52 +2028,55 @@ async def list_tenant_approvals(
     *,
     clock: UtcClock = utc_now,
 ) -> ApprovalListResponse:
-    """租户侧分页查询本租户高危审批单（严格按 tenant_id 隔离）。"""
-    await align_read_grants_to_snapshot(ctx, tenant_session)
+    """租户侧分页查询本租户高危审批单（严格按 tenant_id 隔离，并按 approval:request:read 数据范围过滤）。"""
+    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
     now = read_clock(clock)
     page_size = clamp_page_size(query.page_size)
-    is_t_admin = await _is_viewer_tenant_admin(ctx, tenant_session, now=now)
+    is_t_admin = await _is_viewer_tenant_admin(aligned_ctx, tenant_session, now=now)
 
-    rows = list(
-        (
-            await platform_session.execute(
-                select(HighRiskApproval)
-                .where(
-                    HighRiskApproval.scope == ApprovalScope.TENANT.value,
-                    HighRiskApproval.tenant_id == ctx.tenant_id,
-                )
-                .order_by(HighRiskApproval.created_at.desc(), HighRiskApproval.id.asc())
-            )
+    stmt = select(HighRiskApproval).where(
+        await _visible_tenant_approvals(aligned_ctx, tenant_session, platform_session)
+    )
+    if query.mine is ApprovalMineFilter.INITIATED:
+        # 排障会话不是租户成员，不存在“我发起的”审批单
+        stmt = stmt.where(
+            false()
+            if aligned_ctx.is_support_session
+            else HighRiskApproval.initiator_account_id == aligned_ctx.account_id
         )
-        .scalars()
-        .all()
+
+    async def _reviewable(approval: HighRiskApproval) -> bool:
+        ok, _reason, _code, _msg = await check_approver(
+            approval,
+            approver_account_id=aligned_ctx.account_id,
+            viewer_surface=ApprovalScope.TENANT,
+            platform_session=platform_session,
+            tenant_session=tenant_session,
+            is_approver_available_tenant_admin=is_t_admin,
+            now=now,
+        )
+        return ok
+
+    rows, total = await _page_approvals(
+        platform_session,
+        stmt,
+        status=query.status,
+        reviewable=_reviewable if query.mine is ApprovalMineFilter.TO_REVIEW else None,
+        page=query.page,
+        page_size=page_size,
+        now=now,
     )
     serialized = await _serialize_approvals(
         platform_session,
         rows,
-        viewer_account_id=ctx.account_id,
+        viewer_account_id=aligned_ctx.account_id,
         viewer_surface=ApprovalScope.TENANT,
         tenant_session=tenant_session,
         is_viewer_tenant_admin=is_t_admin,
         now=now,
     )
-
-    filtered: list[ApprovalListItem] = []
-    for item in serialized:
-        if query.status is not None and item.status is not query.status:
-            continue
-        if query.mine is ApprovalMineFilter.INITIATED and (
-            ctx.is_support_session or item.initiator.account_id != ctx.account_id
-        ):
-            continue
-        if query.mine is ApprovalMineFilter.TO_REVIEW and not item.can_approve:
-            continue
-        filtered.append(_to_list_item(item))
-
-    total = len(filtered)
-    start = (query.page - 1) * page_size
     return ApprovalListResponse(
-        items=filtered[start : start + page_size],
+        items=[_to_list_item(item) for item in serialized],
         total=total,
         page=query.page,
         page_size=page_size,
@@ -1989,27 +2091,26 @@ async def get_tenant_approval(
     approval_id: UUID,
     clock: UtcClock = utc_now,
 ) -> ApprovalDetail:
-    """租户侧查询单条本租户高危审批详情（跨租户返回 NOT_FOUND）。"""
-    await align_read_grants_to_snapshot(ctx, tenant_session)
+    """租户侧查询单条本租户高危审批详情（跨租户或超出数据范围均返回 NOT_FOUND）。"""
+    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
     now = read_clock(clock)
     approval = (
         await platform_session.execute(
             select(HighRiskApproval).where(
                 HighRiskApproval.id == approval_id,
-                HighRiskApproval.scope == ApprovalScope.TENANT.value,
-                HighRiskApproval.tenant_id == ctx.tenant_id,
+                await _visible_tenant_approvals(aligned_ctx, tenant_session, platform_session),
             )
         )
     ).scalar_one_or_none()
     if approval is None:
         raise AppError(ErrorCode.NOT_FOUND, _APPROVAL_NOT_FOUND_MSG)
 
-    is_t_admin = await _is_viewer_tenant_admin(ctx, tenant_session, now=now)
+    is_t_admin = await _is_viewer_tenant_admin(aligned_ctx, tenant_session, now=now)
     return (
         await _serialize_approvals(
             platform_session,
             (approval,),
-            viewer_account_id=ctx.account_id,
+            viewer_account_id=aligned_ctx.account_id,
             viewer_surface=ApprovalScope.TENANT,
             tenant_session=tenant_session,
             is_viewer_tenant_admin=is_t_admin,
@@ -2052,8 +2153,7 @@ async def approve_tenant_approval(
                 select(HighRiskApproval)
                 .where(
                     HighRiskApproval.id == approval_id,
-                    HighRiskApproval.scope == ApprovalScope.TENANT.value,
-                    HighRiskApproval.tenant_id == fresh_ctx.tenant_id,
+                    await _visible_tenant_approvals(fresh_ctx, tenant_session, platform_session),
                 )
                 .with_for_update()
             )
@@ -2239,8 +2339,7 @@ async def reject_tenant_approval(
                 select(HighRiskApproval)
                 .where(
                     HighRiskApproval.id == approval_id,
-                    HighRiskApproval.scope == ApprovalScope.TENANT.value,
-                    HighRiskApproval.tenant_id == fresh_ctx.tenant_id,
+                    await _visible_tenant_approvals(fresh_ctx, tenant_session, platform_session),
                 )
                 .with_for_update()
             )
@@ -2428,8 +2527,7 @@ async def cancel_tenant_approval(
                 select(HighRiskApproval)
                 .where(
                     HighRiskApproval.id == approval_id,
-                    HighRiskApproval.scope == ApprovalScope.TENANT.value,
-                    HighRiskApproval.tenant_id == fresh_ctx.tenant_id,
+                    await _visible_tenant_approvals(fresh_ctx, tenant_session, platform_session),
                 )
                 .with_for_update()
             )
