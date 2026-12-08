@@ -20,6 +20,7 @@ const FULL_TENANT_MENUS: readonly SessionMenuItem[] = [
   { key: 'tenant.announcements', title: '公告管理', path: '/system/announcements' },
   { key: 'tenant.files', title: '文件管理', path: '/system/files' },
   { key: 'tenant.dictionaries', title: '数据字典', path: '/system/dictionaries' },
+  { key: 'tenant.service_accounts', title: '服务账号', path: '/system/service-accounts' },
   { key: 'tenant.settings', title: '系统参数', path: '/system/settings' },
   { key: 'tenant.ai_settings', title: 'AI 管理', path: '/system/ai-settings' },
 ]

@@ -1951,11 +1951,23 @@ async def export_announcement_version_recipients(
             )
 
         rows = (await tenant_session.execute(ordered_stmt)).all()
-        account = await platform_session.get(PlatformAccount, ctx.account_id)
+        account = await platform_session.get(PlatformAccount, ctx.account_id) if ctx.account_id is not None else None
         tenant = await platform_session.get(Tenant, ctx.tenant_id)
         watermark = exports_service.build_watermark_text(
-            exporter_display_name=account.display_name if account is not None else "管理员",
-            exporter_username=account.username if account is not None else str(ctx.account_id),
+            exporter_display_name=(
+                account.display_name
+                if account is not None
+                else (f"服务账号:{ctx.service_account_code}" if ctx.is_service_account else "管理员")
+            ),
+            exporter_username=(
+                account.username
+                if account is not None
+                else (
+                    f"service:{ctx.service_account_code or ctx.service_account_id}"
+                    if ctx.is_service_account
+                    else str(ctx.account_id)
+                )
+            ),
             tenant_name=tenant.name if tenant is not None else str(ctx.tenant_id),
             exported_at=now,
         )

@@ -203,6 +203,12 @@ AI_SETTING_EDIT: Final[str] = "ai:setting:edit"
 AI_USAGE_READ: Final[str] = "ai:usage:read"
 AI_ASSISTANT_USE: Final[str] = "ai:assistant:use"
 
+# 租户服务账号与 API 密钥管理模块权限码（v2 S7B-1）
+SYSTEM_SERVICE_ACCOUNT_READ: Final[str] = "system:service_account:read"
+SYSTEM_SERVICE_ACCOUNT_CREATE: Final[str] = "system:service_account:create"
+SYSTEM_SERVICE_ACCOUNT_UPDATE: Final[str] = "system:service_account:update"
+SYSTEM_SERVICE_ACCOUNT_KEY_MANAGE: Final[str] = "system:service_account:key_manage"
+
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
         code=PLATFORM_ADMIN_READ,
@@ -908,6 +914,38 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         name="使用 AI 助手与页面 AI",
         description="使用全局 AI 助手侧栏、确认写入卡片及页面级 AI 筛选、摘要、填表与写作辅助",
     ),
+    PermissionDescriptor(
+        code=SYSTEM_SERVICE_ACCOUNT_READ,
+        scope=PermissionScope.TENANT,
+        module="service_accounts",
+        module_title="服务账号",
+        name="查看服务账号与密钥列表",
+        description="查看所属部门范围内的租户服务账号、角色授权与 API 密钥元信息",
+    ),
+    PermissionDescriptor(
+        code=SYSTEM_SERVICE_ACCOUNT_CREATE,
+        scope=PermissionScope.TENANT,
+        module="service_accounts",
+        module_title="服务账号",
+        name="创建服务账号",
+        description="在授权部门范围内创建租户服务账号并配置初始非高危角色授权",
+    ),
+    PermissionDescriptor(
+        code=SYSTEM_SERVICE_ACCOUNT_UPDATE,
+        scope=PermissionScope.TENANT,
+        module="service_accounts",
+        module_title="服务账号",
+        name="编辑服务账号、角色授权与启用停用",
+        description="修改服务账号基本信息、所属部门、角色授权以及启用或停用服务账号",
+    ),
+    PermissionDescriptor(
+        code=SYSTEM_SERVICE_ACCOUNT_KEY_MANAGE,
+        scope=PermissionScope.TENANT,
+        module="service_accounts",
+        module_title="服务账号",
+        name="签发与吊销服务账号 API 密钥",
+        description="为服务账号签发带有效期与来源 IP 白名单的 API 密钥或立即吊销既有密钥",
+    ),
 )
 
 
@@ -1128,6 +1166,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         session_type=SessionType.TENANT,
         permission=ANNOUNCEMENT_ITEM_READ,
         order=45,
+    ),
+    MenuDescriptor(
+        key="tenant.service_accounts",
+        title="服务账号",
+        path="/system/service-accounts",
+        session_type=SessionType.TENANT,
+        permission=SYSTEM_SERVICE_ACCOUNT_READ,
+        order=48,
     ),
     MenuDescriptor(
         key="tenant.settings",
@@ -1412,6 +1458,10 @@ __all__ = [
     "SETTING_CONFIG_UPDATE",
     "SUPPORT_ACCESS_MANAGE",
     "SUPPORT_ACCESS_READ",
+    "SYSTEM_SERVICE_ACCOUNT_CREATE",
+    "SYSTEM_SERVICE_ACCOUNT_KEY_MANAGE",
+    "SYSTEM_SERVICE_ACCOUNT_READ",
+    "SYSTEM_SERVICE_ACCOUNT_UPDATE",
     "USER_EMPLOYEE_CREATE",
     "USER_EMPLOYEE_EDIT",
     "USER_EMPLOYEE_EXPORT",

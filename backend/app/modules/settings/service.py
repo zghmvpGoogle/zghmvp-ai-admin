@@ -401,6 +401,7 @@ async def update_tenant_settings(
         required_permission=SETTING_CONFIG_UPDATE,
         clock=clock,
     )
+    actor_account_id = guard.ctx.require_human_account_id("服务账号不支持修改租户系统参数")
     now = read_clock(clock)
     store = get_active_config_store()
     change_inputs = [
@@ -415,7 +416,7 @@ async def update_tenant_settings(
         platform_session,
         tenant_session,
         tenant_id=guard.ctx.tenant_id,
-        actor_account_id=guard.ctx.account_id,
+        actor_account_id=actor_account_id,
         actor_employee_id=guard.ctx.employee_id,
         expected_version=payload.expected_version,
         changes=change_inputs,

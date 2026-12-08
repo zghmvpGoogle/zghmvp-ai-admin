@@ -1563,6 +1563,81 @@ export const responseExamples = {
       }
     }
   },
+  "createServiceAccount": {
+    "201": {
+      "id": "00000000-0000-4000-8000-000000000801",
+      "employee_id": "00000000-0000-4000-8000-000000000802",
+      "code": "bi_sync",
+      "name": "BI 数据同步服务",
+      "description": "供内部报表平台定时拉取脱敏组织员工数据",
+      "primary_department_id": "00000000-0000-4000-8000-000000000201",
+      "primary_department_name": "销售一部",
+      "status": "enabled",
+      "version": 1,
+      "role_count": 1,
+      "active_key_count": 1,
+      "last_used_at": null,
+      "role_assignments": [
+        {
+          "assignment_id": "00000000-0000-4000-8000-000000000402",
+          "role_id": "00000000-0000-4000-8000-000000000401",
+          "role_code": "sales_reader",
+          "role_name": "销售数据只读",
+          "department_id": "00000000-0000-4000-8000-000000000201",
+          "department_name": "销售一部"
+        }
+      ],
+      "created_at": "2026-12-08T10:00:00Z",
+      "updated_at": "2026-12-08T10:00:00Z",
+      "keys": [
+        {
+          "id": "00000000-0000-4000-8000-000000000803",
+          "name": "BI 同步专用密钥",
+          "key_prefix": "zghk_alpha.AbCdEf...",
+          "allowed_cidrs": [
+            "10.0.0.0/24"
+          ],
+          "expires_at": "2027-06-08T10:00:00Z",
+          "expired": false,
+          "status": "active",
+          "last_used_at": null,
+          "last_used_ip": null,
+          "revoked_at": null,
+          "created_at": "2026-12-08T10:00:00Z"
+        }
+      ]
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "服务账号禁止分配内置租户管理员角色",
+      "detail": null
+    }
+  },
+  "createServiceAccountKey": {
+    "201": {
+      "key": {
+        "id": "00000000-0000-4000-8000-000000000803",
+        "name": "BI 同步专用密钥",
+        "key_prefix": "zghk_alpha.AbCdEf...",
+        "allowed_cidrs": [
+          "10.0.0.0/24"
+        ],
+        "expires_at": "2027-06-08T10:00:00Z",
+        "expired": false,
+        "status": "active",
+        "last_used_at": null,
+        "last_used_ip": null,
+        "revoked_at": null,
+        "created_at": "2026-12-08T10:00:00Z"
+      },
+      "raw_key": "zghk_alpha.example_one_time_secret_placeholder_1234"
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "服务账号不存在或无权访问",
+      "detail": null
+    }
+  },
   "createSodRule": {
     "201": {
       "rule_id": "00000000-0000-4000-8000-000000000604",
@@ -2318,6 +2393,63 @@ export const responseExamples = {
       }
     }
   },
+  "disableServiceAccount": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000801",
+      "employee_id": "00000000-0000-4000-8000-000000000802",
+      "code": "bi_sync",
+      "name": "BI 数据同步服务",
+      "description": "供内部报表平台定时拉取脱敏组织员工数据",
+      "primary_department_id": "00000000-0000-4000-8000-000000000201",
+      "primary_department_name": "销售一部",
+      "status": "enabled",
+      "version": 1,
+      "role_count": 1,
+      "active_key_count": 1,
+      "last_used_at": null,
+      "role_assignments": [
+        {
+          "assignment_id": "00000000-0000-4000-8000-000000000402",
+          "role_id": "00000000-0000-4000-8000-000000000401",
+          "role_code": "sales_reader",
+          "role_name": "销售数据只读",
+          "department_id": "00000000-0000-4000-8000-000000000201",
+          "department_name": "销售一部"
+        }
+      ],
+      "created_at": "2026-12-08T10:00:00Z",
+      "updated_at": "2026-12-08T10:00:00Z",
+      "keys": [
+        {
+          "id": "00000000-0000-4000-8000-000000000803",
+          "name": "BI 同步专用密钥",
+          "key_prefix": "zghk_alpha.AbCdEf...",
+          "allowed_cidrs": [
+            "10.0.0.0/24"
+          ],
+          "expires_at": "2027-06-08T10:00:00Z",
+          "expired": false,
+          "status": "active",
+          "last_used_at": null,
+          "last_used_ip": null,
+          "revoked_at": null,
+          "created_at": "2026-12-08T10:00:00Z"
+        }
+      ]
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "服务账号不存在或无权访问",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "服务账号已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    }
+  },
   "disableTenant": {
     "200": {
       "tenant_id": "00000000-0000-4000-8000-000000000201",
@@ -2573,6 +2705,63 @@ export const responseExamples = {
       "code": "NOT_FOUND",
       "message": "员工不存在",
       "detail": null
+    }
+  },
+  "enableServiceAccount": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000801",
+      "employee_id": "00000000-0000-4000-8000-000000000802",
+      "code": "bi_sync",
+      "name": "BI 数据同步服务",
+      "description": "供内部报表平台定时拉取脱敏组织员工数据",
+      "primary_department_id": "00000000-0000-4000-8000-000000000201",
+      "primary_department_name": "销售一部",
+      "status": "enabled",
+      "version": 1,
+      "role_count": 1,
+      "active_key_count": 1,
+      "last_used_at": null,
+      "role_assignments": [
+        {
+          "assignment_id": "00000000-0000-4000-8000-000000000402",
+          "role_id": "00000000-0000-4000-8000-000000000401",
+          "role_code": "sales_reader",
+          "role_name": "销售数据只读",
+          "department_id": "00000000-0000-4000-8000-000000000201",
+          "department_name": "销售一部"
+        }
+      ],
+      "created_at": "2026-12-08T10:00:00Z",
+      "updated_at": "2026-12-08T10:00:00Z",
+      "keys": [
+        {
+          "id": "00000000-0000-4000-8000-000000000803",
+          "name": "BI 同步专用密钥",
+          "key_prefix": "zghk_alpha.AbCdEf...",
+          "allowed_cidrs": [
+            "10.0.0.0/24"
+          ],
+          "expires_at": "2027-06-08T10:00:00Z",
+          "expired": false,
+          "status": "active",
+          "last_used_at": null,
+          "last_used_ip": null,
+          "revoked_at": null,
+          "created_at": "2026-12-08T10:00:00Z"
+        }
+      ]
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "服务账号不存在或无权访问",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "服务账号已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
     }
   },
   "enableTenant": {
@@ -3946,6 +4135,56 @@ export const responseExamples = {
     "404": {
       "code": "NOT_FOUND",
       "message": "角色不存在",
+      "detail": null
+    }
+  },
+  "getServiceAccount": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000801",
+      "employee_id": "00000000-0000-4000-8000-000000000802",
+      "code": "bi_sync",
+      "name": "BI 数据同步服务",
+      "description": "供内部报表平台定时拉取脱敏组织员工数据",
+      "primary_department_id": "00000000-0000-4000-8000-000000000201",
+      "primary_department_name": "销售一部",
+      "status": "enabled",
+      "version": 1,
+      "role_count": 1,
+      "active_key_count": 1,
+      "last_used_at": null,
+      "role_assignments": [
+        {
+          "assignment_id": "00000000-0000-4000-8000-000000000402",
+          "role_id": "00000000-0000-4000-8000-000000000401",
+          "role_code": "sales_reader",
+          "role_name": "销售数据只读",
+          "department_id": "00000000-0000-4000-8000-000000000201",
+          "department_name": "销售一部"
+        }
+      ],
+      "created_at": "2026-12-08T10:00:00Z",
+      "updated_at": "2026-12-08T10:00:00Z",
+      "keys": [
+        {
+          "id": "00000000-0000-4000-8000-000000000803",
+          "name": "BI 同步专用密钥",
+          "key_prefix": "zghk_alpha.AbCdEf...",
+          "allowed_cidrs": [
+            "10.0.0.0/24"
+          ],
+          "expires_at": "2027-06-08T10:00:00Z",
+          "expired": false,
+          "status": "active",
+          "last_used_at": null,
+          "last_used_ip": null,
+          "revoked_at": null,
+          "created_at": "2026-12-08T10:00:00Z"
+        }
+      ]
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "服务账号不存在或无权访问",
       "detail": null
     }
   },
@@ -5483,6 +5722,28 @@ export const responseExamples = {
         ]
       },
       {
+        "module": "service_accounts",
+        "module_title": "服务账号",
+        "permissions": [
+          {
+            "code": "system:service_account:create",
+            "title": "创建服务账号"
+          },
+          {
+            "code": "system:service_account:key_manage",
+            "title": "签发与吊销服务账号 API 密钥"
+          },
+          {
+            "code": "system:service_account:read",
+            "title": "查看服务账号与密钥列表"
+          },
+          {
+            "code": "system:service_account:update",
+            "title": "编辑服务账号、角色授权与启用停用"
+          }
+        ]
+      },
+      {
         "module": "settings",
         "module_title": "系统参数",
         "permissions": [
@@ -6059,6 +6320,61 @@ export const responseExamples = {
           }
         ]
       }
+    }
+  },
+  "listServiceAccountOptions": {
+    "200": {
+      "departments": [
+        {
+          "department_id": "00000000-0000-4000-8000-000000000201",
+          "name": "销售一部",
+          "selectable": true,
+          "children": []
+        }
+      ],
+      "roles": [
+        {
+          "role_id": "00000000-0000-4000-8000-000000000401",
+          "code": "sales_reader",
+          "name": "销售数据只读",
+          "data_scope_type": "department_and_below"
+        }
+      ]
+    }
+  },
+  "listServiceAccounts": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000801",
+          "employee_id": "00000000-0000-4000-8000-000000000802",
+          "code": "bi_sync",
+          "name": "BI 数据同步服务",
+          "description": "供内部报表平台定时拉取脱敏组织员工数据",
+          "primary_department_id": "00000000-0000-4000-8000-000000000201",
+          "primary_department_name": "销售一部",
+          "status": "enabled",
+          "version": 1,
+          "role_count": 1,
+          "active_key_count": 1,
+          "last_used_at": null,
+          "role_assignments": [
+            {
+              "assignment_id": "00000000-0000-4000-8000-000000000402",
+              "role_id": "00000000-0000-4000-8000-000000000401",
+              "role_code": "sales_reader",
+              "role_name": "销售数据只读",
+              "department_id": "00000000-0000-4000-8000-000000000201",
+              "department_name": "销售一部"
+            }
+          ],
+          "created_at": "2026-12-08T10:00:00Z",
+          "updated_at": "2026-12-08T10:00:00Z"
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
     }
   },
   "listSodRules": {
@@ -7567,6 +7883,28 @@ export const responseExamples = {
           }
         ]
       }
+    }
+  },
+  "revokeServiceAccountKey": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000803",
+      "name": "BI 同步专用密钥",
+      "key_prefix": "zghk_alpha.AbCdEf...",
+      "allowed_cidrs": [
+        "10.0.0.0/24"
+      ],
+      "expires_at": "2027-06-08T10:00:00Z",
+      "expired": false,
+      "status": "revoked",
+      "last_used_at": null,
+      "last_used_ip": null,
+      "revoked_at": "2026-12-08T10:00:00Z",
+      "created_at": "2026-12-08T10:00:00Z"
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "服务账号不存在或无权访问",
+      "detail": null
     }
   },
   "revokeSupportAccessGrant": {
@@ -9168,6 +9506,68 @@ export const responseExamples = {
       }
     }
   },
+  "updateServiceAccount": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000801",
+      "employee_id": "00000000-0000-4000-8000-000000000802",
+      "code": "bi_sync",
+      "name": "BI 数据同步服务",
+      "description": "供内部报表平台定时拉取脱敏组织员工数据",
+      "primary_department_id": "00000000-0000-4000-8000-000000000201",
+      "primary_department_name": "销售一部",
+      "status": "enabled",
+      "version": 1,
+      "role_count": 1,
+      "active_key_count": 1,
+      "last_used_at": null,
+      "role_assignments": [
+        {
+          "assignment_id": "00000000-0000-4000-8000-000000000402",
+          "role_id": "00000000-0000-4000-8000-000000000401",
+          "role_code": "sales_reader",
+          "role_name": "销售数据只读",
+          "department_id": "00000000-0000-4000-8000-000000000201",
+          "department_name": "销售一部"
+        }
+      ],
+      "created_at": "2026-12-08T10:00:00Z",
+      "updated_at": "2026-12-08T10:00:00Z",
+      "keys": [
+        {
+          "id": "00000000-0000-4000-8000-000000000803",
+          "name": "BI 同步专用密钥",
+          "key_prefix": "zghk_alpha.AbCdEf...",
+          "allowed_cidrs": [
+            "10.0.0.0/24"
+          ],
+          "expires_at": "2027-06-08T10:00:00Z",
+          "expired": false,
+          "status": "active",
+          "last_used_at": null,
+          "last_used_ip": null,
+          "revoked_at": null,
+          "created_at": "2026-12-08T10:00:00Z"
+        }
+      ]
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "服务账号禁止分配内置租户管理员角色",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "服务账号不存在或无权访问",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "服务账号已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    }
+  },
   "updateSodRule": {
     "200": {
       "rule_id": "00000000-0000-4000-8000-000000000604",
@@ -9796,6 +10196,12 @@ export const errorHandlers = {
     "404": http.post("*/api/v1/tenant/roles/assignments", () => HttpResponse.json(responseExamples["createRoleAssignment"]["404"], { status: 404 })),
     "422": http.post("*/api/v1/tenant/roles/assignments", () => HttpResponse.json(responseExamples["createRoleAssignment"]["422"], { status: 422 })),
   },
+  "createServiceAccount": {
+    "403": http.post("*/api/v1/tenant/service-accounts", () => HttpResponse.json(responseExamples["createServiceAccount"]["403"], { status: 403 })),
+  },
+  "createServiceAccountKey": {
+    "404": http.post("*/api/v1/tenant/service-accounts/:service_account_id/keys", () => HttpResponse.json(responseExamples["createServiceAccountKey"]["404"], { status: 404 })),
+  },
   "createSodRule": {
     "401": http.post("*/api/v1/tenant/grants/sod-rules", () => HttpResponse.json(responseExamples["createSodRule"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/tenant/grants/sod-rules", () => HttpResponse.json(responseExamples["createSodRule"]["403"], { status: 403 })),
@@ -9896,6 +10302,10 @@ export const errorHandlers = {
     "409": http.post("*/api/v1/tenant/users/employees/:employee_id/disable", () => HttpResponse.json(responseExamples["disableEmployee"]["409"], { status: 409 })),
     "422": http.post("*/api/v1/tenant/users/employees/:employee_id/disable", () => HttpResponse.json(responseExamples["disableEmployee"]["422"], { status: 422 })),
   },
+  "disableServiceAccount": {
+    "404": http.post("*/api/v1/tenant/service-accounts/:service_account_id/disable", () => HttpResponse.json(responseExamples["disableServiceAccount"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/service-accounts/:service_account_id/disable", () => HttpResponse.json(responseExamples["disableServiceAccount"]["409"], { status: 409 })),
+  },
   "disableTenant": {
     "401": http.post("*/api/v1/platform/tenants/:tenant_id/disable", () => HttpResponse.json(responseExamples["disableTenant"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/platform/tenants/:tenant_id/disable", () => HttpResponse.json(responseExamples["disableTenant"]["403"], { status: 403 })),
@@ -9948,6 +10358,10 @@ export const errorHandlers = {
     "401": http.post("*/api/v1/tenant/users/employees/:employee_id/enable", () => HttpResponse.json(responseExamples["enableEmployee"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/tenant/users/employees/:employee_id/enable", () => HttpResponse.json(responseExamples["enableEmployee"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/tenant/users/employees/:employee_id/enable", () => HttpResponse.json(responseExamples["enableEmployee"]["404"], { status: 404 })),
+  },
+  "enableServiceAccount": {
+    "404": http.post("*/api/v1/tenant/service-accounts/:service_account_id/enable", () => HttpResponse.json(responseExamples["enableServiceAccount"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/service-accounts/:service_account_id/enable", () => HttpResponse.json(responseExamples["enableServiceAccount"]["409"], { status: 409 })),
   },
   "enableTenant": {
     "401": http.post("*/api/v1/platform/tenants/:tenant_id/enable", () => HttpResponse.json(responseExamples["enableTenant"]["401"], { status: 401 })),
@@ -10123,6 +10537,9 @@ export const errorHandlers = {
     "401": http.get("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["getRole"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["getRole"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["getRole"]["404"], { status: 404 })),
+  },
+  "getServiceAccount": {
+    "404": http.get("*/api/v1/tenant/service-accounts/:service_account_id", () => HttpResponse.json(responseExamples["getServiceAccount"]["404"], { status: 404 })),
   },
   "getTenant": {
     "401": http.get("*/api/v1/platform/tenants/:tenant_id", () => HttpResponse.json(responseExamples["getTenant"]["401"], { status: 401 })),
@@ -10463,6 +10880,9 @@ export const errorHandlers = {
     "409": http.post("*/api/v1/platform/announcements/:announcement_id/revoke", () => HttpResponse.json(responseExamples["revokePlatformAnnouncement"]["409"], { status: 409 })),
     "422": http.post("*/api/v1/platform/announcements/:announcement_id/revoke", () => HttpResponse.json(responseExamples["revokePlatformAnnouncement"]["422"], { status: 422 })),
   },
+  "revokeServiceAccountKey": {
+    "404": http.post("*/api/v1/tenant/service-accounts/:service_account_id/keys/:key_id/revoke", () => HttpResponse.json(responseExamples["revokeServiceAccountKey"]["404"], { status: 404 })),
+  },
   "revokeSupportAccessGrant": {
     "404": http.post("*/api/v1/tenant/support-access/:grant_id/revoke", () => HttpResponse.json(responseExamples["revokeSupportAccessGrant"]["404"], { status: 404 })),
     "422": http.post("*/api/v1/tenant/support-access/:grant_id/revoke", () => HttpResponse.json(responseExamples["revokeSupportAccessGrant"]["422"], { status: 422 })),
@@ -10643,6 +11063,11 @@ export const errorHandlers = {
     "409": http.put("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["updateRole"]["409"], { status: 409 })),
     "422": http.put("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["updateRole"]["422"], { status: 422 })),
   },
+  "updateServiceAccount": {
+    "403": http.patch("*/api/v1/tenant/service-accounts/:service_account_id", () => HttpResponse.json(responseExamples["updateServiceAccount"]["403"], { status: 403 })),
+    "404": http.patch("*/api/v1/tenant/service-accounts/:service_account_id", () => HttpResponse.json(responseExamples["updateServiceAccount"]["404"], { status: 404 })),
+    "409": http.patch("*/api/v1/tenant/service-accounts/:service_account_id", () => HttpResponse.json(responseExamples["updateServiceAccount"]["409"], { status: 409 })),
+  },
   "updateSodRule": {
     "401": http.put("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["updateSodRule"]["401"], { status: 401 })),
     "403": http.put("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["updateSodRule"]["403"], { status: 403 })),
@@ -10785,6 +11210,7 @@ export const handlers = [
   http.post("*/api/v1/tenant/roles/assignments", () => HttpResponse.json(responseExamples["createRoleAssignment"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/roles/field-catalog", () => HttpResponse.json(responseExamples["listFieldCatalog"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/roles/permission-catalog", () => HttpResponse.json(responseExamples["listPermissionCatalog"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/service-accounts/options", () => HttpResponse.json(responseExamples["listServiceAccountOptions"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/support-access/candidates", () => HttpResponse.json(responseExamples["listSupportAccessCandidates"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["listEmployees"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees", () => HttpResponse.json(responseExamples["createEmployee"]["201"], { status: 201 })),
@@ -10800,6 +11226,7 @@ export const handlers = [
   http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/recipients", () => HttpResponse.json(responseExamples["listAnnouncementVersionRecipients"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/remind", () => HttpResponse.json(responseExamples["remindAnnouncementUnviewed"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/stats", () => HttpResponse.json(responseExamples["getAnnouncementVersionStats"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/service-accounts/:service_account_id/keys/:key_id/revoke", () => HttpResponse.json(responseExamples["revokeServiceAccountKey"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/announcements/:announcement_id/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadPlatformAnnouncementAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
   http.get("*/api/v1/platform/announcements/:announcement_id/versions/:version_id", () => HttpResponse.json(responseExamples["getPlatformAnnouncementVersion"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/:announcement_id/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnnouncementAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
@@ -10840,6 +11267,9 @@ export const handlers = [
   http.get("*/api/v1/tenant/employees/:employee_id/grant-rules", () => HttpResponse.json(responseExamples["listEmployeeGrantRules"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/groups/:group_id/members", () => HttpResponse.json(responseExamples["addUserGroupMembers"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/groups/:group_id/role-assignments", () => HttpResponse.json(responseExamples["createGroupRoleAssignment"]["201"], { status: 201 })),
+  http.post("*/api/v1/tenant/service-accounts/:service_account_id/disable", () => HttpResponse.json(responseExamples["disableServiceAccount"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/service-accounts/:service_account_id/enable", () => HttpResponse.json(responseExamples["enableServiceAccount"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/service-accounts/:service_account_id/keys", () => HttpResponse.json(responseExamples["createServiceAccountKey"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/support-access/:grant_id/revoke", () => HttpResponse.json(responseExamples["revokeSupportAccessGrant"]["200"], { status: 200 })),
   http.get("*/api/v1/me/announcements/:source/:version_id/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadMyAnnouncementAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
   http.post("*/api/v1/me/announcements/:source/:version_id/ack", () => HttpResponse.json(responseExamples["acknowledgeMyAnnouncement"]["200"], { status: 200 })),
@@ -10862,6 +11292,8 @@ export const handlers = [
   http.delete("*/api/v1/tenant/roles/:role_id", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["getRole"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/roles/:role_id", () => HttpResponse.json(responseExamples["updateRole"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/service-accounts/:service_account_id", () => HttpResponse.json(responseExamples["getServiceAccount"]["200"], { status: 200 })),
+  http.patch("*/api/v1/tenant/service-accounts/:service_account_id", () => HttpResponse.json(responseExamples["updateServiceAccount"]["200"], { status: 200 })),
   http.get("*/api/v1/events/stream", () => new HttpResponse(responseExamples["openEventStream"]["200"], { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })),
   http.get("*/api/v1/health/ready", () => HttpResponse.json(responseExamples["getHealthReady"]["200"], { status: 200 })),
   http.get("*/api/v1/me/announcements", () => HttpResponse.json(responseExamples["listMyAnnouncements"]["200"], { status: 200 })),
@@ -10908,6 +11340,8 @@ export const handlers = [
   http.post("*/api/v1/tenant/groups", () => HttpResponse.json(responseExamples["createUserGroup"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/roles", () => HttpResponse.json(responseExamples["listRoles"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/roles", () => HttpResponse.json(responseExamples["createRole"]["201"], { status: 201 })),
+  http.get("*/api/v1/tenant/service-accounts", () => HttpResponse.json(responseExamples["listServiceAccounts"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/service-accounts", () => HttpResponse.json(responseExamples["createServiceAccount"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/settings", () => HttpResponse.json(responseExamples["getTenantSettings"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/settings", () => HttpResponse.json(responseExamples["updateTenantSettings"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/support-access", () => HttpResponse.json(responseExamples["listSupportAccessGrants"]["200"], { status: 200 })),

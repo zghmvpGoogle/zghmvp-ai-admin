@@ -1673,6 +1673,7 @@ async def create_tenant_approval(
 ) -> ApprovalDetail:
     """租户侧发起高危审批（授予租户管理员 / 租户全量归档导出），持租户管理员锁计数锁定审批模式。"""
     try:
+        actor_account_id = ctx.require_human_account_id("服务账号禁止发起高危审批申请")
         clean_reason = payload.reason.strip()
         if not clean_reason:
             _raise_field_validation_error(loc=("body", "reason"), code="blank_reason", message="申请原因不能为空")
@@ -1894,7 +1895,7 @@ async def create_tenant_approval(
             await _serialize_approvals(
                 platform_session,
                 (approval,),
-                viewer_account_id=fresh_ctx.account_id,
+                viewer_account_id=actor_account_id,
                 viewer_surface=ApprovalScope.TENANT,
                 tenant_session=tenant_session,
                 is_viewer_tenant_admin=True,
@@ -2039,6 +2040,7 @@ async def list_tenant_approvals(
     clock: UtcClock = utc_now,
 ) -> ApprovalListResponse:
     """租户侧分页查询本租户高危审批单（严格按 tenant_id 隔离，并按 approval:request:read 数据范围过滤）。"""
+    viewer_account_id = ctx.require_human_account_id("服务账号禁止查询高危审批")
     aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
     now = read_clock(clock)
     page_size = clamp_page_size(query.page_size)
@@ -2050,15 +2052,13 @@ async def list_tenant_approvals(
     if query.mine is ApprovalMineFilter.INITIATED:
         # 排障会话不是租户成员，不存在“我发起的”审批单
         stmt = stmt.where(
-            false()
-            if aligned_ctx.is_support_session
-            else HighRiskApproval.initiator_account_id == aligned_ctx.account_id
+            false() if aligned_ctx.is_support_session else HighRiskApproval.initiator_account_id == viewer_account_id
         )
 
     async def _reviewable(approval: HighRiskApproval) -> bool:
         ok, _reason, _code, _msg = await check_approver(
             approval,
-            approver_account_id=aligned_ctx.account_id,
+            approver_account_id=viewer_account_id,
             viewer_surface=ApprovalScope.TENANT,
             platform_session=platform_session,
             tenant_session=tenant_session,
@@ -2079,7 +2079,7 @@ async def list_tenant_approvals(
     serialized = await _serialize_approvals(
         platform_session,
         rows,
-        viewer_account_id=aligned_ctx.account_id,
+        viewer_account_id=viewer_account_id,
         viewer_surface=ApprovalScope.TENANT,
         tenant_session=tenant_session,
         is_viewer_tenant_admin=is_t_admin,
@@ -2102,6 +2102,7 @@ async def get_tenant_approval(
     clock: UtcClock = utc_now,
 ) -> ApprovalDetail:
     """租户侧查询单条本租户高危审批详情（跨租户或超出数据范围均返回 NOT_FOUND）。"""
+    viewer_account_id = ctx.require_human_account_id("服务账号禁止查询高危审批")
     aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
     now = read_clock(clock)
     approval = (
@@ -2120,7 +2121,7 @@ async def get_tenant_approval(
         await _serialize_approvals(
             platform_session,
             (approval,),
-            viewer_account_id=aligned_ctx.account_id,
+            viewer_account_id=viewer_account_id,
             viewer_surface=ApprovalScope.TENANT,
             tenant_session=tenant_session,
             is_viewer_tenant_admin=is_t_admin,
@@ -2142,6 +2143,7 @@ async def approve_tenant_approval(
     clock: UtcClock = utc_now,
 ) -> ApprovalDetail:
     """租户侧批准本租户高危审批单（tenant_cross_platform 返回 APPROVAL_STATE_CONFLICT）。"""
+    approver_account_id = ctx.require_human_account_id("服务账号禁止审批高危操作")
     committed_denial = False
     try:
         guard_res = await enter_tenant_write_guard(
@@ -2188,10 +2190,10 @@ async def approve_tenant_approval(
                 detail={"status": ApprovalStatus.EXPIRED.value, "reason": "expired"},
             )
 
-        is_t_admin = fresh_ctx.account_id in available_admins.account_ids
+        is_t_admin = approver_account_id in available_admins.account_ids
         ok, reason, err_code, err_msg = await check_approver(
             approval,
-            approver_account_id=fresh_ctx.account_id,
+            approver_account_id=approver_account_id,
             viewer_surface=ApprovalScope.TENANT,
             platform_session=platform_session,
             tenant_session=tenant_session,
@@ -2301,7 +2303,7 @@ async def approve_tenant_approval(
             await _serialize_approvals(
                 platform_session,
                 (approval,),
-                viewer_account_id=fresh_ctx.account_id,
+                viewer_account_id=approver_account_id,
                 viewer_surface=ApprovalScope.TENANT,
                 tenant_session=tenant_session,
                 is_viewer_tenant_admin=True,
@@ -2328,6 +2330,7 @@ async def reject_tenant_approval(
     clock: UtcClock = utc_now,
 ) -> ApprovalDetail:
     """租户侧拒绝本租户高危审批单。"""
+    approver_account_id = ctx.require_human_account_id("服务账号禁止审批高危操作")
     committed_denial = False
     try:
         guard_res = await enter_tenant_write_guard(
@@ -2374,10 +2377,10 @@ async def reject_tenant_approval(
                 detail={"status": ApprovalStatus.EXPIRED.value, "reason": "expired"},
             )
 
-        is_t_admin = fresh_ctx.account_id in available_admins.account_ids
+        is_t_admin = approver_account_id in available_admins.account_ids
         ok, reason, err_code, err_msg = await check_approver(
             approval,
-            approver_account_id=fresh_ctx.account_id,
+            approver_account_id=approver_account_id,
             viewer_surface=ApprovalScope.TENANT,
             platform_session=platform_session,
             tenant_session=tenant_session,
@@ -2472,7 +2475,7 @@ async def reject_tenant_approval(
             await _serialize_approvals(
                 platform_session,
                 (approval,),
-                viewer_account_id=fresh_ctx.account_id,
+                viewer_account_id=approver_account_id,
                 viewer_surface=ApprovalScope.TENANT,
                 tenant_session=tenant_session,
                 is_viewer_tenant_admin=True,
@@ -2520,6 +2523,7 @@ async def cancel_tenant_approval(
     clock: UtcClock = utc_now,
 ) -> ApprovalDetail:
     """租户侧撤回本人发起的待审高危申请。"""
+    actor_account_id = ctx.require_human_account_id("服务账号禁止撤回高危审批申请")
     committed_expiry = False
     try:
         guard_res = await enter_tenant_write_guard(
@@ -2610,7 +2614,7 @@ async def cancel_tenant_approval(
             await _serialize_approvals(
                 platform_session,
                 (approval,),
-                viewer_account_id=fresh_ctx.account_id,
+                viewer_account_id=actor_account_id,
                 viewer_surface=ApprovalScope.TENANT,
                 tenant_session=tenant_session,
                 is_viewer_tenant_admin=True,

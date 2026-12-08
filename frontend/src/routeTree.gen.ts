@@ -46,6 +46,7 @@ import { Route as TenantSystemGroupsRouteImport } from './routes/_tenant/system/
 import { Route as TenantSystemPermissionHoldersRouteImport } from './routes/_tenant/system/permission-holders'
 import { Route as TenantSystemPermissionTemplatesRouteImport } from './routes/_tenant/system/permission-templates'
 import { Route as TenantSystemRolesRouteImport } from './routes/_tenant/system/roles'
+import { Route as TenantSystemServiceAccountsRouteImport } from './routes/_tenant/system/service-accounts'
 import { Route as TenantSystemSettingsRouteImport } from './routes/_tenant/system/settings'
 import { Route as TenantSystemSodRulesRouteImport } from './routes/_tenant/system/sod-rules'
 import { Route as TenantSystemSupportAccessRouteImport } from './routes/_tenant/system/support-access'
@@ -252,6 +253,12 @@ const TenantSystemRolesRoute = TenantSystemRolesRouteImport.update({
   path: '/system/roles',
   getParentRoute: () => TenantRouteRoute,
 } as any)
+const TenantSystemServiceAccountsRoute =
+  TenantSystemServiceAccountsRouteImport.update({
+    id: '/system/service-accounts',
+    path: '/system/service-accounts',
+    getParentRoute: () => TenantRouteRoute,
+  } as any)
 const TenantSystemSettingsRoute = TenantSystemSettingsRouteImport.update({
   id: '/system/settings',
   path: '/system/settings',
@@ -368,6 +375,7 @@ export interface FileRoutesByFullPath {
   '/system/permission-holders': typeof TenantSystemPermissionHoldersRoute
   '/system/permission-templates': typeof TenantSystemPermissionTemplatesRoute
   '/system/roles': typeof TenantSystemRolesRoute
+  '/system/service-accounts': typeof TenantSystemServiceAccountsRoute
   '/system/settings': typeof TenantSystemSettingsRoute
   '/system/sod-rules': typeof TenantSystemSodRulesRoute
   '/system/support-access': typeof TenantSystemSupportAccessRoute
@@ -418,6 +426,7 @@ export interface FileRoutesByTo {
   '/system/permission-holders': typeof TenantSystemPermissionHoldersRoute
   '/system/permission-templates': typeof TenantSystemPermissionTemplatesRoute
   '/system/roles': typeof TenantSystemRolesRoute
+  '/system/service-accounts': typeof TenantSystemServiceAccountsRoute
   '/system/settings': typeof TenantSystemSettingsRoute
   '/system/sod-rules': typeof TenantSystemSodRulesRoute
   '/system/support-access': typeof TenantSystemSupportAccessRoute
@@ -472,6 +481,7 @@ export interface FileRoutesById {
   '/_tenant/system/permission-holders': typeof TenantSystemPermissionHoldersRoute
   '/_tenant/system/permission-templates': typeof TenantSystemPermissionTemplatesRoute
   '/_tenant/system/roles': typeof TenantSystemRolesRoute
+  '/_tenant/system/service-accounts': typeof TenantSystemServiceAccountsRoute
   '/_tenant/system/settings': typeof TenantSystemSettingsRoute
   '/_tenant/system/sod-rules': typeof TenantSystemSodRulesRoute
   '/_tenant/system/support-access': typeof TenantSystemSupportAccessRoute
@@ -524,6 +534,7 @@ export interface FileRouteTypes {
     | '/system/permission-holders'
     | '/system/permission-templates'
     | '/system/roles'
+    | '/system/service-accounts'
     | '/system/settings'
     | '/system/sod-rules'
     | '/system/support-access'
@@ -574,6 +585,7 @@ export interface FileRouteTypes {
     | '/system/permission-holders'
     | '/system/permission-templates'
     | '/system/roles'
+    | '/system/service-accounts'
     | '/system/settings'
     | '/system/sod-rules'
     | '/system/support-access'
@@ -627,6 +639,7 @@ export interface FileRouteTypes {
     | '/_tenant/system/permission-holders'
     | '/_tenant/system/permission-templates'
     | '/_tenant/system/roles'
+    | '/_tenant/system/service-accounts'
     | '/_tenant/system/settings'
     | '/_tenant/system/sod-rules'
     | '/_tenant/system/support-access'
@@ -911,6 +924,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TenantSystemRolesRouteImport
       parentRoute: typeof TenantRouteRoute
     }
+    '/_tenant/system/service-accounts': {
+      id: '/_tenant/system/service-accounts'
+      path: '/system/service-accounts'
+      fullPath: '/system/service-accounts'
+      preLoaderRoute: typeof TenantSystemServiceAccountsRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
     '/_tenant/system/settings': {
       id: '/_tenant/system/settings'
       path: '/system/settings'
@@ -1097,6 +1117,7 @@ interface TenantRouteRouteChildren {
   TenantSystemPermissionHoldersRoute: typeof TenantSystemPermissionHoldersRoute
   TenantSystemPermissionTemplatesRoute: typeof TenantSystemPermissionTemplatesRoute
   TenantSystemRolesRoute: typeof TenantSystemRolesRoute
+  TenantSystemServiceAccountsRoute: typeof TenantSystemServiceAccountsRoute
   TenantSystemSettingsRoute: typeof TenantSystemSettingsRoute
   TenantSystemSodRulesRoute: typeof TenantSystemSodRulesRoute
   TenantSystemSupportAccessRoute: typeof TenantSystemSupportAccessRoute
@@ -1125,6 +1146,7 @@ const TenantRouteRouteChildren: TenantRouteRouteChildren = {
   TenantSystemPermissionHoldersRoute: TenantSystemPermissionHoldersRoute,
   TenantSystemPermissionTemplatesRoute: TenantSystemPermissionTemplatesRoute,
   TenantSystemRolesRoute: TenantSystemRolesRoute,
+  TenantSystemServiceAccountsRoute: TenantSystemServiceAccountsRoute,
   TenantSystemSettingsRoute: TenantSystemSettingsRoute,
   TenantSystemSodRulesRoute: TenantSystemSodRulesRoute,
   TenantSystemSupportAccessRoute: TenantSystemSupportAccessRoute,

@@ -77,7 +77,7 @@ export const TENANT_SIDEBAR_GROUPS: readonly SidebarGroupDefinition[] = [
     key: 'tenant.system_ai',
     title: '系统与 AI 配置',
     icon: SlidersHorizontal,
-    menuKeys: ['tenant.dictionaries', 'tenant.settings', 'tenant.ai_settings'],
+    menuKeys: ['tenant.dictionaries', 'tenant.service_accounts', 'tenant.settings', 'tenant.ai_settings'],
   },
 ]
 
@@ -195,6 +195,9 @@ function renderChildMenuIcon(menuKey: string) {
   }
   if (menuKey.includes('support')) {
     return <Headphones className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey === 'tenant.service_accounts') {
+    return <KeyRound className="size-4 shrink-0" aria-hidden="true" />
   }
   if (menuKey === 'platform.accounts' || menuKey.includes('account')) {
     return <UserCog className="size-4 shrink-0" aria-hidden="true" />

@@ -83,6 +83,7 @@ def _attach_test_upload_probe(app: FastAPI, storage_root: Path) -> None:
         filename: str = "upload.bin",
         purpose: UploadPurpose = "general",
     ) -> dict[str, object]:
+        assert ctx.account_id is not None
         stored, _final_path = await files_service.stage_upload(
             tenant_session,
             platform_session,

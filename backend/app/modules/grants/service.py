@@ -400,7 +400,7 @@ async def list_employee_grant_rules(
 ) -> EmployeeGrantRulesResponse:
     """查询指定员工的全部直接授权与成员显式拒绝规则。"""
     read_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
-    emp = await _ensure_employee_visible(read_ctx, tenant_session, employee_id, require_member=False)
+    emp = await _ensure_employee_visible(read_ctx, tenant_session, employee_id, require_member=True)
     if emp is None:
         raise AppError(ErrorCode.NOT_FOUND, _EMPLOYEE_NOT_FOUND_MESSAGE)
 
@@ -736,7 +736,7 @@ async def delete_direct_grant(
         if grant is None:
             raise AppError(ErrorCode.NOT_FOUND, _DIRECT_GRANT_NOT_FOUND_MESSAGE)
 
-        emp = await _ensure_employee_visible(fresh_ctx, tenant_session, grant.employee_id, require_member=False)
+        emp = await _ensure_employee_visible(fresh_ctx, tenant_session, grant.employee_id, require_member=True)
         if emp is None:
             raise AppError(ErrorCode.NOT_FOUND, _DIRECT_GRANT_NOT_FOUND_MESSAGE)
 
@@ -980,7 +980,7 @@ async def delete_deny_rule(
         if rule is None:
             raise AppError(ErrorCode.NOT_FOUND, _DENY_RULE_NOT_FOUND_MESSAGE)
 
-        emp = await _ensure_employee_visible(fresh_ctx, tenant_session, rule.employee_id, require_member=False)
+        emp = await _ensure_employee_visible(fresh_ctx, tenant_session, rule.employee_id, require_member=True)
         if emp is None:
             raise AppError(ErrorCode.NOT_FOUND, _DENY_RULE_NOT_FOUND_MESSAGE)
 
@@ -1176,7 +1176,10 @@ async def list_temporary_grants(
             .join(Employee, Employee.id == EmployeeRoleAssignment.employee_id)
             .join(Role, Role.id == EmployeeRoleAssignment.role_id)
             .join(Department, Department.id == EmployeeRoleAssignment.department_id)
-            .where(EmployeeRoleAssignment.expires_at.is_not(None))
+            .where(
+                EmployeeRoleAssignment.expires_at.is_not(None),
+                Employee.employee_type == EmployeeType.MEMBER.value,
+            )
         )
         if query.employee_id is not None:
             stmt = stmt.where(EmployeeRoleAssignment.employee_id == query.employee_id)
@@ -1240,7 +1243,10 @@ async def list_temporary_grants(
             select(EmployeeDirectGrant, Employee, Department)
             .join(Employee, Employee.id == EmployeeDirectGrant.employee_id)
             .join(Department, Department.id == EmployeeDirectGrant.department_id)
-            .where(EmployeeDirectGrant.expires_at.is_not(None))
+            .where(
+                EmployeeDirectGrant.expires_at.is_not(None),
+                Employee.employee_type == EmployeeType.MEMBER.value,
+            )
         )
         if query.employee_id is not None:
             stmt = stmt.where(EmployeeDirectGrant.employee_id == query.employee_id)
@@ -1319,7 +1325,7 @@ async def revoke_temporary_grant(
             ).scalar_one_or_none()
             if assign is None:
                 raise AppError(ErrorCode.NOT_FOUND, _TEMPORARY_GRANT_NOT_FOUND_MESSAGE)
-            emp = await _ensure_employee_visible(fresh_ctx, tenant_session, assign.employee_id, require_member=False)
+            emp = await _ensure_employee_visible(fresh_ctx, tenant_session, assign.employee_id, require_member=True)
             if emp is None:
                 raise AppError(ErrorCode.NOT_FOUND, _TEMPORARY_GRANT_NOT_FOUND_MESSAGE)
             if not authorize_record(
@@ -1358,7 +1364,7 @@ async def revoke_temporary_grant(
             ).scalar_one_or_none()
             if dg is None:
                 raise AppError(ErrorCode.NOT_FOUND, _TEMPORARY_GRANT_NOT_FOUND_MESSAGE)
-            emp = await _ensure_employee_visible(fresh_ctx, tenant_session, dg.employee_id, require_member=False)
+            emp = await _ensure_employee_visible(fresh_ctx, tenant_session, dg.employee_id, require_member=True)
             if emp is None:
                 raise AppError(ErrorCode.NOT_FOUND, _TEMPORARY_GRANT_NOT_FOUND_MESSAGE)
             if not authorize_record(fresh_ctx, GRANT_RULE_UPDATE, domain_id=dg.department_id, owner_employee_id=None):
@@ -2127,10 +2133,10 @@ async def revoke_delegation(
             raise AppError(ErrorCode.NOT_FOUND, _DELEGATION_NOT_FOUND_MESSAGE)
 
         d1 = await _ensure_employee_visible(
-            fresh_ctx, tenant_session, delegation.delegator_employee_id, require_member=False
+            fresh_ctx, tenant_session, delegation.delegator_employee_id, require_member=True
         )
         d2 = await _ensure_employee_visible(
-            fresh_ctx, tenant_session, delegation.delegatee_employee_id, require_member=False
+            fresh_ctx, tenant_session, delegation.delegatee_employee_id, require_member=True
         )
         if d1 is None and d2 is None:
             raise AppError(ErrorCode.NOT_FOUND, _DELEGATION_NOT_FOUND_MESSAGE)
@@ -3908,7 +3914,7 @@ async def get_employee_effective_permissions(
 ) -> EmployeeEffectivePermissionsResponse:
     """按 fresh=True 与 trace=True 现算员工逐域有效权限溯源与不可用委托提示。"""
     read_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
-    emp = await _ensure_employee_visible(read_ctx, tenant_session, employee_id, require_member=False)
+    emp = await _ensure_employee_visible(read_ctx, tenant_session, employee_id, require_member=True)
     if emp is None:
         raise AppError(ErrorCode.NOT_FOUND, _EMPLOYEE_NOT_FOUND_MESSAGE)
 

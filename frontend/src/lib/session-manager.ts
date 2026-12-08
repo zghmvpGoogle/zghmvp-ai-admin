@@ -19,17 +19,18 @@ import {
   type enterSupportSessionResponseSuccess,
   type enterTenantResponseSuccess,
 } from '@/api/generated/react-query/session/session'
-import { operationContracts, type OperationContract } from '@/api/generated/response-schemas'
 import {
   ApiError,
   ContractError,
   createApiFetch,
   createApiStreamFetch,
   isStaleSessionResponseError,
+  loadDefaultOperationContracts,
   setDefaultApiRuntime,
   StaleSessionResponseError,
   type ApiClientRuntime,
   type ApiFetchFn,
+  type OperationContractsSource,
 } from '@/lib/api-client'
 import { isChunkLoadError } from '@/lib/chunk-error'
 import { appQueryClient } from '@/lib/query-client'
@@ -128,7 +129,7 @@ export interface SelfCredentialHoldHandle {
 export interface CreateSessionManagerOptions {
   store?: SessionStore
   queryClient?: QueryClient
-  contracts?: readonly OperationContract[]
+  contracts?: OperationContractsSource
   fetchImpl?: typeof fetch
   sseFetchImpl?: typeof fetch
   sseBackoff?: SseBackoffOptions
@@ -267,7 +268,7 @@ function deserializeRefreshError(failure: SerializedRefreshFailure): Error {
 export function createSessionManager(options?: CreateSessionManagerOptions): SessionManager {
   const store = options?.store ?? createSessionStore()
   const queryClient = options?.queryClient ?? appQueryClient
-  const contracts = options?.contracts ?? operationContracts
+  const contracts = options?.contracts ?? loadDefaultOperationContracts
   const now = options?.now ?? Date.now
 
   let navigatorFn: SessionNavigator | null = options?.navigate ?? null

@@ -46,6 +46,7 @@ from app.modules.plans.router import router as plans_router
 from app.modules.platform.router import router as platform_router
 from app.modules.profile.router import router as profile_router
 from app.modules.roles.router import router as roles_router
+from app.modules.service_accounts.router import router as service_accounts_router
 from app.modules.session.router import router as session_router
 from app.modules.settings.router import router as settings_router
 from app.modules.support.router import router as support_router
@@ -70,6 +71,7 @@ api_router.include_router(tenants_router)
 api_router.include_router(org_router)
 api_router.include_router(users_router)
 api_router.include_router(roles_router)
+api_router.include_router(service_accounts_router)
 api_router.include_router(groups_router)
 api_router.include_router(grants_router)
 api_router.include_router(approvals_router)

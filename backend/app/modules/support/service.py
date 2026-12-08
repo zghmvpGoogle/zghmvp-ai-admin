@@ -415,11 +415,12 @@ async def create_support_access_grant(
             now=now,
         )
 
+        grantor_account_id = fresh_ctx.require_human_account_id("服务账号禁止发放平台排障授权")
         grant = SupportAccessGrant(
             id=uuid4(),
             tenant_id=fresh_ctx.tenant_id,
             platform_admin_account_id=payload.platform_admin_account_id,
-            grantor_account_id=fresh_ctx.account_id,
+            grantor_account_id=grantor_account_id,
             grantor_employee_id=fresh_ctx.employee_id,
             permission_codes=dedup_codes,
             department_ids=dedup_dept_ids,
@@ -507,8 +508,9 @@ async def revoke_support_access_grant(
                 message="该排障授权已撤销或已到期，无需重复撤销",
             )
 
+        revoker_account_id = fresh_ctx.require_human_account_id("服务账号禁止撤销平台排障授权")
         grant.revoked_at = now
-        grant.revoked_by_account_id = fresh_ctx.account_id
+        grant.revoked_by_account_id = revoker_account_id
         grant.revoked_reason = clean_reason
 
         active_sessions = list(

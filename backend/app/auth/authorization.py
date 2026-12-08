@@ -29,6 +29,7 @@ from app.auth.permission_engine import (
 from app.auth.policy_cache import GrantsCache
 from app.auth.policy_loader import inspect_tenant_tx_mode, load_raw_grants
 from app.auth.policy_version import is_policy_version_locked
+from app.auth.service_keys import is_service_account_forbidden_permission
 from app.auth.tenant_audit import (
     TenantAuditProxy,
     get_current_tenant_audit_proxy,
@@ -208,12 +209,12 @@ class TenantGrants:
 
 @dataclass(frozen=True, slots=True)
 class TenantContext:
-    """经第 1–10 步核对完成的当前租户工作上下文（HTTP 路由绑定 session_id，CLI/种子内部操作人为 None）。"""
+    """经第 1–10 步核对完成的当前租户工作上下文（普通会话绑定 session_id，服务账号与 CLI/种子为 None）。"""
 
     tenant_id: UUID
     tenant_code: str
     tenant_name: str
-    account_id: UUID
+    account_id: UUID | None
     employee_id: UUID
     session_id: UUID | None
     session_version: int
@@ -222,17 +223,36 @@ class TenantContext:
     grants: TenantGrants
     support_grant_id: UUID | None = None
     support_spec: SupportGrantSpec | None = None
+    service_account_id: UUID | None = None
+    service_account_code: str | None = None
+    service_account_key_id: UUID | None = None
+    service_account_key_prefix: str | None = None
     delegation_tracker: DelegationUsageTracker = field(default_factory=DelegationUsageTracker)
 
     @property
     def is_support_session(self) -> bool:
         return self.support_grant_id is not None
 
+    @property
+    def is_service_account(self) -> bool:
+        return self.service_account_id is not None
+
+    def require_human_account_id(self, message: str = "服务账号不支持执行此操作") -> UUID:
+        """需要人工平台账号编号时强校验；服务账号上下文无平台账号，统一拒绝。"""
+        if self.account_id is None:
+            raise AppError(ErrorCode.PERMISSION_DENIED, message)
+        return self.account_id
+
     def to_audit_proxy(self) -> TenantAuditProxy | None:
         if self.support_grant_id is not None:
             return TenantAuditProxy(
                 support_grant_id=self.support_grant_id,
                 support_platform_account_id=self.account_id,
+            )
+        if self.service_account_id is not None:
+            return TenantAuditProxy(
+                service_account_id=self.service_account_id,
+                service_account_key_prefix=self.service_account_key_prefix,
             )
         return self.delegation_tracker.to_audit_proxy()
 
@@ -437,6 +457,11 @@ async def refresh_tenant_grants(
         )
         return replace(ctx, plan_permissions=live_plan_permissions, grants=fresh_grants)
 
+    if ctx.is_service_account:
+        live_plan_permissions = frozenset(
+            code for code in live_plan_permissions if not is_service_account_forbidden_permission(code)
+        )
+
     fresh_grants = await load_tenant_grants(
         tenant_session,
         tenant_id=ctx.tenant_id,
@@ -445,7 +470,7 @@ async def refresh_tenant_grants(
         cache=None,
         fresh=True,
         now=effective_now,
-        platform_session=platform_session,
+        platform_session=None if ctx.is_service_account else platform_session,
     )
     return replace(ctx, plan_permissions=live_plan_permissions, grants=fresh_grants)
 
@@ -515,6 +540,7 @@ async def align_read_grants_to_snapshot(
         tenant_session,
         employee_id=ctx.employee_id,
         now=effective_now,
+        include_delegations=not ctx.is_service_account,
         _verified_tx_mode=(isolation, read_only),
     )
     raw_grants = loaded.raw

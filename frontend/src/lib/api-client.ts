@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 import { ErrorCode, type ErrorResponse, type SessionTokenResponse, type SessionType } from '@/api/generated/model'
-import { operationContracts, type OperationContract } from '@/api/generated/response-schemas'
+import type { OperationContract } from '@/api/generated/response-schemas'
 import {
   isChunkLoadError,
   isSchemaChunkLoadError,
@@ -253,7 +253,30 @@ export interface CreateApiFetchOptions {
 
 export type ApiFetchFn = <T>(url: string, init?: ApiFetchInit) => Promise<T>
 
-export function createApiFetch(contracts: readonly OperationContract[], options?: CreateApiFetchOptions): ApiFetchFn {
+export type OperationContractsSource =
+  readonly OperationContract[] | (() => readonly OperationContract[] | Promise<readonly OperationContract[]>)
+
+let cachedDefaultOperationContracts: readonly OperationContract[] | null = null
+let defaultOperationContractsPromise: Promise<readonly OperationContract[]> | null = null
+
+/** 延迟加载 OpenAPI 响应契约注册表，避免将全量路径契约打入首屏入口分片；首次解析后同步命中内存缓存，避免引入额外微任务 */
+export function loadDefaultOperationContracts(): readonly OperationContract[] | Promise<readonly OperationContract[]> {
+  if (cachedDefaultOperationContracts !== null) {
+    return cachedDefaultOperationContracts
+  }
+  defaultOperationContractsPromise ??= import('@/api/generated/response-schemas')
+    .then((mod) => {
+      cachedDefaultOperationContracts = mod.operationContracts
+      return mod.operationContracts
+    })
+    .catch((error: unknown) => {
+      defaultOperationContractsPromise = null
+      throw error
+    })
+  return defaultOperationContractsPromise
+}
+
+export function createApiFetch(contracts: OperationContractsSource, options?: CreateApiFetchOptions): ApiFetchFn {
   const resolveRuntime = options?.getRuntime ?? (() => null)
 
   return async <T>(url: string, init?: ApiFetchInit): Promise<T> => {
@@ -332,9 +355,56 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
       let response: Response
       let rawText = ''
       let binaryBlob: Blob | null = null
+      let resolvedContracts: readonly OperationContract[] | null = null
+      let pendingContractsPromise: Promise<readonly OperationContract[]> | null = null
+      if (typeof contracts === 'function') {
+        const loaded = contracts()
+        if (loaded instanceof Promise) {
+          pendingContractsPromise = loaded
+          // 避免在 fetch 失败或非 2xx 分支提前返回时触发 unhandledRejection
+          void pendingContractsPromise.catch(() => undefined)
+        } else {
+          resolvedContracts = loaded
+        }
+      } else {
+        resolvedContracts = contracts
+      }
+
+      const resolveContractsOrThrow = async (status: number): Promise<readonly OperationContract[]> => {
+        if (resolvedContracts !== null) {
+          return resolvedContracts
+        }
+        try {
+          resolvedContracts = await (pendingContractsPromise ??
+            Promise.resolve(
+              (contracts as () => readonly OperationContract[] | Promise<readonly OperationContract[]>)(),
+            ))
+        } catch (contractsError) {
+          if (isRequestStale()) {
+            throw createStaleError()
+          }
+          if (isChunkLoadError(contractsError)) {
+            const mutationSucceeded = method !== 'GET' && method !== 'HEAD'
+            notifyChunkReloadRequired({ mutationSucceeded })
+            throw new SchemaChunkLoadError({
+              status,
+              method,
+              operationId: `${method} ${requestUrl.pathname}`,
+              mutationSucceeded,
+              cause: contractsError,
+            })
+          }
+          throw contractsError
+        }
+        if (isRequestStale()) {
+          throw createStaleError()
+        }
+        return resolvedContracts
+      }
+
       try {
-        if (method === 'GET' && requestUrl.pathname === '/api/v1/session/me') {
-          const preloadContract = matchOperationContract(contracts, method, requestUrl.pathname)
+        if (method === 'GET' && requestUrl.pathname === '/api/v1/session/me' && resolvedContracts !== null) {
+          const preloadContract = matchOperationContract(resolvedContracts, method, requestUrl.pathname)
           const preloadExpected = preloadContract?.statuses[200]
           if (typeof preloadExpected === 'function') {
             try {
@@ -355,7 +425,8 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
           signal,
         })
         if (response.ok) {
-          const previewContract = matchOperationContract(contracts, method, requestUrl.pathname)
+          const activeContracts = resolvedContracts ?? (await resolveContractsOrThrow(response.status))
+          const previewContract = matchOperationContract(activeContracts, method, requestUrl.pathname)
           if (previewContract?.statuses[response.status] === 'binary') {
             binaryBlob = await response.blob()
           } else {
@@ -379,7 +450,8 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
       }
 
       if (response.ok) {
-        const contract = matchOperationContract(contracts, method, requestUrl.pathname)
+        const activeContracts = resolvedContracts ?? (await resolveContractsOrThrow(response.status))
+        const contract = matchOperationContract(activeContracts, method, requestUrl.pathname)
         if (!contract) {
           throw new ContractError(response.status, rawText, `未在契约中登记的接口：${method} ${requestUrl.pathname}`)
         }
@@ -562,7 +634,7 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
   }
 }
 
-export const apiFetch = createApiFetch(operationContracts, {
+export const apiFetch = createApiFetch(loadDefaultOperationContracts, {
   getRuntime: () => defaultApiRuntime,
 })
 

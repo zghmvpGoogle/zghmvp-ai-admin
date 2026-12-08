@@ -14,6 +14,7 @@ export * from './plans/plans.zod';
 export * from './platform/platform.zod';
 export * from './profile/profile.zod';
 export * from './roles/roles.zod';
+export * from './service-accounts/service-accounts.zod';
 export * from './session/session.zod';
 export * from './settings/settings.zod';
 export * from './support/support.zod';

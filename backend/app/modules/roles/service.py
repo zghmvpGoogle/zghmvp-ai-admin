@@ -58,6 +58,7 @@ from app.auth.permissions import (
 )
 from app.auth.policy_loader import load_department_closure, load_reachable_role_definitions
 from app.auth.policy_version import lock_policy_version
+from app.auth.service_keys import is_service_account_forbidden_permission
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.config_registry import (
     AUTH_TEMPORARY_GRANT_MAX_DAYS_KEY,
@@ -1088,6 +1089,22 @@ async def update_role(
             new_full_perms.update(_resolve_role_full_perms(payload.parent_role_id, new_p_map))
 
         holder_ids = await collect_role_holder_employee_ids(tenant_session, role_id=role.id)
+        if holder_ids and any(is_service_account_forbidden_permission(code) for code in new_full_perms):
+            service_holder_exists = (
+                await tenant_session.execute(
+                    select(Employee.id)
+                    .where(
+                        Employee.id.in_(tuple(holder_ids)),
+                        Employee.employee_type == EmployeeType.SERVICE.value,
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if service_holder_exists is not None:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "该角色（或其下级继承角色）已分配给服务账号，禁止包含服务账号管理或高危审批权限",
+                )
         try:
             await ensure_role_update_within_operator(
                 fresh_ctx,
@@ -1840,8 +1857,10 @@ async def resolve_direct_role_holder_employee_ids(
         (
             await tenant_session.execute(
                 select(EmployeeRoleAssignment.employee_id)
+                .join(Employee, Employee.id == EmployeeRoleAssignment.employee_id)
                 .where(
                     EmployeeRoleAssignment.role_id.in_(unique_ids),
+                    Employee.employee_type == EmployeeType.MEMBER.value,
                     or_(
                         EmployeeRoleAssignment.expires_at.is_(None),
                         EmployeeRoleAssignment.expires_at > now,
