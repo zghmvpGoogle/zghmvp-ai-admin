@@ -290,14 +290,14 @@ describe('AuditPages 平台与租户审计日志页', () => {
       expect(await within(table).findByText('新增员工')).toBeInTheDocument()
       expect(requestedCategory).toBe(TenantAuditCategory.operation)
 
-      // Open detail drawer & inspect Chinese labels + masked email
+      // Open detail modal & inspect Chinese labels + masked email
       await user.click(within(table).getByRole('button', { name: '查看明细' }))
-      const drawerDialog = await screen.findByRole('dialog')
-      expect(within(drawerDialog).getByText('审计日志明细')).toBeInTheDocument()
-      expect(within(drawerDialog).getByText(/li\*\*\*@alpha\.example\.com/)).toBeInTheDocument()
-      expect(within(drawerDialog).getByText('req-audit-001')).toBeInTheDocument()
-      expect(within(drawerDialog).getByText('来源 IP')).toBeInTheDocument()
-      await user.click(within(drawerDialog).getByRole('button', { name: '关闭' }))
+      const modalDialog = await screen.findByRole('dialog')
+      expect(within(modalDialog).getByText('审计日志明细')).toBeInTheDocument()
+      expect(within(modalDialog).getByText(/li\*\*\*@alpha\.example\.com/)).toBeInTheDocument()
+      expect(within(modalDialog).getByText('req-audit-001')).toBeInTheDocument()
+      expect(within(modalDialog).getByText('来源 IP')).toBeInTheDocument()
+      await user.click(within(modalDialog).getByRole('button', { name: '关闭' }))
       await waitFor(() => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
       })

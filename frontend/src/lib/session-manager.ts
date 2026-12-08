@@ -31,6 +31,7 @@ import {
   type ApiClientRuntime,
   type ApiFetchFn,
 } from '@/lib/api-client'
+import { isChunkLoadError } from '@/lib/chunk-error'
 import { appQueryClient } from '@/lib/query-client'
 import {
   createSessionCoordinator,
@@ -690,7 +691,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
             }
           })
           .catch((error: unknown) => {
-            if (isStaleSessionResponseError(error)) {
+            if (isStaleSessionResponseError(error) || isChunkLoadError(error)) {
               return
             }
             if (!(
@@ -777,7 +778,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
           navigateTo(resolveDefaultRouteForSession(latestSession))
         }
       } catch (error) {
-        if (isStaleSessionResponseError(error)) {
+        if (isStaleSessionResponseError(error) || isChunkLoadError(error)) {
           return
         }
         // 非鉴权终态故障（如网络错误/500）：switchSessionInternal 已置 initialized=false、记录 lastSyncError 并触发路由失效，此处补发可见提示

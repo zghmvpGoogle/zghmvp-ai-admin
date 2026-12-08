@@ -29,14 +29,14 @@ import { resolveTenantProvisioningError } from '@/features/tenants/utils/tenant-
 import { formatDateTime, formatNumber } from '@/lib/format'
 import { useSseEvent, useSseResync, type SseClient } from '@/lib/sse'
 
-export interface ProvisioningDrawerFeedback {
+export interface ProvisioningModalFeedback {
   status: 'danger' | 'success'
   message: string
 }
 
-export interface TenantProvisioningDrawerProps {
+export interface TenantProvisioningModalProps {
   tenant: TenantListItem | null
-  actionFeedback: ProvisioningDrawerFeedback | null
+  actionFeedback: ProvisioningModalFeedback | null
   isRetrying: boolean
   isAbandoning: boolean
   sseClient?: SseClient | null
@@ -84,9 +84,9 @@ function StepLeadingIcon({ step }: { step: TenantProvisioningStepItem }) {
   }
 }
 
-interface TenantProvisioningDrawerContentProps {
+interface TenantProvisioningModalContentProps {
   tenant: TenantListItem
-  actionFeedback: ProvisioningDrawerFeedback | null
+  actionFeedback: ProvisioningModalFeedback | null
   isRetrying: boolean
   isAbandoning: boolean
   sseClient?: SseClient | null
@@ -105,7 +105,7 @@ interface TenantProvisioningDrawerContentProps {
   onNotFound: (tenantId: string, message: string) => void
 }
 
-function TenantProvisioningDrawerContent({
+function TenantProvisioningModalContent({
   tenant,
   actionFeedback,
   isRetrying,
@@ -119,7 +119,7 @@ function TenantProvisioningDrawerContent({
   onRequestAbandon,
   onProgressSynced,
   onNotFound,
-}: TenantProvisioningDrawerContentProps) {
+}: TenantProvisioningModalContentProps) {
   const queryClient = useQueryClient()
   const isActionPending = isRetrying || isAbandoning
   const lastSyncedRef = useRef<{ status: TenantDisplayStatus; completedSteps: number }>({
@@ -432,7 +432,7 @@ function TenantProvisioningDrawerContent({
   )
 }
 
-export function TenantProvisioningDrawer({
+export function TenantProvisioningModal({
   tenant,
   actionFeedback,
   isRetrying,
@@ -446,7 +446,7 @@ export function TenantProvisioningDrawer({
   onRequestAbandon,
   onProgressSynced,
   onNotFound,
-}: TenantProvisioningDrawerProps) {
+}: TenantProvisioningModalProps) {
   const isActionPending = isRetrying || isAbandoning
 
   return (
@@ -463,7 +463,7 @@ export function TenantProvisioningDrawer({
       <Modal.Container placement="center">
         <Modal.Dialog className="w-full max-w-[760px]">
           {tenant !== null ? (
-            <TenantProvisioningDrawerContent
+            <TenantProvisioningModalContent
               key={tenant.tenant_id}
               tenant={tenant}
               actionFeedback={actionFeedback}

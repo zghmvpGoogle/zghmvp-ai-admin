@@ -16,7 +16,7 @@ import { ProDateTimePicker } from '@/components/common/ProDateTimePicker'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
-import { AuditDetailDrawer, type AuditDetailRecord } from '@/features/audit/components/AuditDetailDrawer'
+import { AuditDetailModal, type AuditDetailRecord } from '@/features/audit/components/AuditDetailModal'
 import { AuditExportConfirmDialog } from '@/features/audit/components/AuditExportConfirmDialog'
 import {
   AUDIT_DEFAULT_PAGE,
@@ -592,7 +592,7 @@ export function TenantAuditPage({
         }
       />
 
-      <AuditDetailDrawer
+      <AuditDetailModal
         record={selectedRecord}
         onClose={() => {
           setSelectedRecord(null)

@@ -37,8 +37,8 @@ class ApprovalExecutionContext:
     publisher: PolicyChangePublisher | None
     engine_pool: TenantEnginePool | None
     now: datetime
+    storage_root: Path
     actor_description: str | None = None
-    storage_root: Path | None = None
 
 
 class ApprovalExecutorFn(Protocol):

@@ -24,7 +24,7 @@ import { ApiError } from '@/lib/api-client'
 import { parseShanghaiDateTimeLocalToIso, toShanghaiDateTimeLocalValue } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
-export interface CreateSupportGrantDrawerProps {
+export interface CreateSupportGrantModalProps {
   isOpen: boolean
   maxHours?: number
   sessionManager?: SessionManager
@@ -49,13 +49,13 @@ function buildExpiryLocalAfterHours(hours: number, maxHours: number): string {
   return toShanghaiDateTimeLocalValue(new Date(Date.now() + clampedHours * 3_600 * 1_000))
 }
 
-export function CreateSupportGrantDrawer({
+export function CreateSupportGrantModal({
   isOpen,
   maxHours = SUPPORT_DEFAULT_MAX_HOURS,
   sessionManager = defaultSessionManager,
   onClose,
   onCreated,
-}: CreateSupportGrantDrawerProps) {
+}: CreateSupportGrantModalProps) {
   const candidatesQuery = useSupportAccessCandidatesQuery(sessionManager, { enabled: isOpen })
   const permCatalogQuery = useSupportPermissionCatalogQuery(sessionManager, { enabled: isOpen })
   const deptTreeQuery = useSupportDepartmentTreeQuery(sessionManager, { enabled: isOpen })

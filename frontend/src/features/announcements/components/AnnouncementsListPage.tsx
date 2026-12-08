@@ -32,7 +32,7 @@ import {
   useDeleteAnnouncementDraftMutation,
 } from '@/features/announcements/hooks'
 import { NOTIFICATION_LEVEL_META } from '@/features/notifications/constants'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { EMPTY_DISPLAY, formatDateTime, formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
@@ -100,7 +100,7 @@ export function AnnouncementsListPage({
         void router.navigate({ href: getAnnouncementEditHref(workspace, nextId) })
       }
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {
@@ -123,7 +123,7 @@ export function AnnouncementsListPage({
       setFeedback({ status: 'success', message: `已删除草稿「${deleteTarget.title}」` })
       setDeleteTarget(null)
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       setDeleteTarget(null)

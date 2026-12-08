@@ -1,5 +1,5 @@
 import { ErrorCode, type DepartmentTreeNode, type ErrorResponseDetail } from '@/api/generated/model'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 
 export interface FlatDepartmentNode {
@@ -117,7 +117,7 @@ export function resolveDepartmentActionError(error: unknown): {
   shouldRefreshTree: boolean
   inUseReferences?: DepartmentReferenceSummaryItem[]
 } | null {
-  if (isStaleSessionResponseError(error)) {
+  if (isGloballyHandledClientError(error)) {
     return null
   }
   if (error instanceof ApiError) {

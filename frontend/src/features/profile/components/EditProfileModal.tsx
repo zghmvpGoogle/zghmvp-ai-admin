@@ -7,7 +7,7 @@ import { ErrorCode, type MyProfileResponse, type ProfileAccountInfo } from '@/ap
 import { applyServerValidationErrors } from '@/components/common/form-validation'
 import { FormField } from '@/components/common/FormField'
 import { useUpdateMyProfileMutation } from '@/features/profile/hooks'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import type { SessionManager } from '@/lib/session-manager'
 
 const EDIT_PROFILE_FIELDS = ['display_name', 'email', 'current_password'] as const
@@ -20,7 +20,7 @@ interface EditProfileFormValues {
   current_password: string
 }
 
-export interface EditProfileDrawerProps {
+export interface EditProfileModalProps {
   isOpen: boolean
   account: ProfileAccountInfo
   sessionManager: SessionManager
@@ -28,7 +28,7 @@ export interface EditProfileDrawerProps {
   onSaved: (updated: MyProfileResponse) => void
 }
 
-export function EditProfileDrawer({ isOpen, account, sessionManager, onClose, onSaved }: EditProfileDrawerProps) {
+export function EditProfileModal({ isOpen, account, sessionManager, onClose, onSaved }: EditProfileModalProps) {
   const updateMutation = useUpdateMyProfileMutation(sessionManager)
   const [submitError, setSubmitError] = useState<string | null>(null)
 
@@ -81,7 +81,7 @@ export function EditProfileDrawer({ isOpen, account, sessionManager, onClose, on
       })
       onSaved(response.data)
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError && error.code === ErrorCode.VALIDATION_FAILED) {

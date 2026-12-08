@@ -6,7 +6,7 @@ import {
   TemporaryGrantStatus,
 } from '@/api/generated/model'
 import { GRANTS_DEFAULT_PAGE, GRANTS_DEFAULT_PAGE_SIZE } from '@/features/grants/constants'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 
 export interface TemporaryGrantsSearchParams {
@@ -120,7 +120,7 @@ export interface GrantErrorResolution {
 }
 
 export function resolveGrantError(error: unknown, context?: GrantErrorContext): GrantErrorResolution | null {
-  if (isStaleSessionResponseError(error)) {
+  if (isGloballyHandledClientError(error)) {
     return null
   }
   if (error instanceof ApiError) {

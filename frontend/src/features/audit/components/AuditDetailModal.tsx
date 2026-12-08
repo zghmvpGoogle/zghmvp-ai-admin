@@ -24,12 +24,12 @@ export interface AuditDetailRecord {
   readonly detail: readonly AuditDetailItem[]
 }
 
-export interface AuditDetailDrawerProps {
+export interface AuditDetailModalProps {
   record: AuditDetailRecord | null
   onClose: () => void
 }
 
-export function AuditDetailDrawer({ record, onClose }: AuditDetailDrawerProps) {
+export function AuditDetailModal({ record, onClose }: AuditDetailModalProps) {
   const outcomeMeta = record ? AUDIT_OUTCOME_META[record.outcome] : null
 
   return (

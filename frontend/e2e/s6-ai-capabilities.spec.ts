@@ -356,11 +356,11 @@ test.describe
         { name: 'mock-backup', display: '本地模拟备用模型' },
       ]) {
         await page.getByTestId('platform-add-model-btn').click()
-        await selectProOptionByValue(page, page.getByTestId('model-drawer-provider'), 'dev_local')
-        await page.getByTestId('model-drawer-name').fill(modelSpec.name)
-        await page.getByTestId('model-drawer-display-name').fill(modelSpec.display)
-        await page.getByTestId('model-drawer-submit-btn').click()
-        await expect(page.getByTestId('model-drawer-submit-btn')).toBeHidden()
+        await selectProOptionByValue(page, page.getByTestId('model-modal-provider'), 'dev_local')
+        await page.getByTestId('model-modal-name').fill(modelSpec.name)
+        await page.getByTestId('model-modal-display-name').fill(modelSpec.display)
+        await page.getByTestId('model-modal-submit-btn').click()
+        await expect(page.getByTestId('model-modal-submit-btn')).toBeHidden()
       }
 
       // 安全连接测试：仅显示结果标签与毫秒耗时，绝不回显原始上游响应正文

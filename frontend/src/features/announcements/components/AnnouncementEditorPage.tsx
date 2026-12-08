@@ -65,7 +65,7 @@ import {
   useUpdateAnnouncementDraftMutation,
 } from '@/features/announcements/hooks'
 import { NOTIFICATION_LEVEL_META } from '@/features/notifications/constants'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import {
   formatDateTime,
   formatNumber,
@@ -440,7 +440,7 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
       }
       return null
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return null
       }
       if (error instanceof ApiError) {
@@ -503,7 +503,7 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
         setPublishConfirmOpen(true)
       }
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {
@@ -539,7 +539,7 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
         }
       }
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {
@@ -568,7 +568,7 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
         void router.navigate({ href: getAnnouncementEditHref(workspace, response.data.id) })
       }
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {

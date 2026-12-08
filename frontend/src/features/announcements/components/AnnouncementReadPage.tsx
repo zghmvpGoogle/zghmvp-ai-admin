@@ -20,7 +20,7 @@ import {
   useRecordAnnouncementViewMutation,
 } from '@/features/notifications/hooks'
 import { getMessagesCenterHref } from '@/features/notifications/link-targets'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatDateTime, formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
@@ -116,7 +116,7 @@ function AnnouncementReadArticle({ detail, onAcknowledged }: AnnouncementReadArt
       await ackMutation.mutateAsync({ source: detail.source, versionId: detail.version_id })
       onAcknowledged()
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {

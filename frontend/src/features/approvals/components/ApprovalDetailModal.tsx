@@ -34,7 +34,7 @@ import {
 import { EMPTY_DISPLAY, formatDateTime, formatRemainingDuration } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
-export interface ApprovalDetailDrawerProps {
+export interface ApprovalDetailModalProps {
   surface: 'platform' | 'tenant'
   approvalId: string | null
   sessionManager?: SessionManager
@@ -65,14 +65,14 @@ function triggerBrowserBlobDownload(blob: Blob, fileName: string): void {
   }
 }
 
-export function ApprovalDetailDrawer({
+export function ApprovalDetailModal({
   surface,
   approvalId,
   sessionManager = defaultSessionManager,
   onClose,
   onChanged,
   onRefreshNeeded,
-}: ApprovalDetailDrawerProps) {
+}: ApprovalDetailModalProps) {
   const currentAccountId = useStore(sessionManager.store, (state) => state.session?.account.account_id ?? null)
 
   const platformDetailQuery = usePlatformApprovalDetailQuery(approvalId, {

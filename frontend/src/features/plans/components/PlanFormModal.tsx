@@ -41,10 +41,10 @@ import {
 import { ApiError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 
-export type PlanDrawerTarget = { mode: 'create' } | { mode: 'edit'; planId: string }
+export type PlanModalTarget = { mode: 'create' } | { mode: 'edit'; planId: string }
 
-export interface PlanFormDrawerProps {
-  target: PlanDrawerTarget | null
+export interface PlanFormModalProps {
+  target: PlanModalTarget | null
   onClose: () => void
   onSuccess: (result: { mode: PlanFormMode; plan: PlanDetailResponse }) => void
   onListStale: () => void
@@ -485,21 +485,21 @@ function PlanFormInner({
   )
 }
 
-interface PlanFormDrawerContentProps {
-  target: PlanDrawerTarget
+interface PlanFormModalContentProps {
+  target: PlanModalTarget
   onClose: () => void
   onSuccess: (result: { mode: PlanFormMode; plan: PlanDetailResponse }) => void
   onListStale: () => void
   onSubmittingChange: (submitting: boolean) => void
 }
 
-function PlanFormDrawerContent({
+function PlanFormModalContent({
   target,
   onClose,
   onSuccess,
   onListStale,
   onSubmittingChange,
-}: PlanFormDrawerContentProps) {
+}: PlanFormModalContentProps) {
   const isEdit = target.mode === 'edit'
   const planId = target.mode === 'edit' ? target.planId : ''
 
@@ -674,7 +674,7 @@ function PlanFormDrawerContent({
   )
 }
 
-export function PlanFormDrawer({ target, onClose, onSuccess, onListStale }: PlanFormDrawerProps) {
+export function PlanFormModal({ target, onClose, onSuccess, onListStale }: PlanFormModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const handleClose = () => {
@@ -696,7 +696,7 @@ export function PlanFormDrawer({ target, onClose, onSuccess, onListStale }: Plan
       <Modal.Container placement="center">
         <Modal.Dialog className="w-full max-w-[880px]">
           {target !== null ? (
-            <PlanFormDrawerContent
+            <PlanFormModalContent
               key={target.mode === 'create' ? 'create' : `edit:${target.planId}`}
               target={target}
               onClose={handleClose}

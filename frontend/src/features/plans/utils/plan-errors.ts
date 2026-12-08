@@ -1,5 +1,5 @@
 import { ErrorCode } from '@/api/generated/model'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 
 const GLOBALLY_HANDLED_ERROR_CODES = new Set<ErrorCode>([
   ErrorCode.AUTH_REQUIRED,
@@ -76,7 +76,7 @@ export function resolvePlanPermissionOptionsError(error: unknown): string {
 }
 
 export function resolvePlanStatusActionError(error: unknown): PlanStatusActionErrorResolution | null {
-  if (isStaleSessionResponseError(error)) {
+  if (isGloballyHandledClientError(error)) {
     return null
   }
 
@@ -116,7 +116,7 @@ export function resolvePlanStatusActionError(error: unknown): PlanStatusActionEr
 }
 
 export function resolvePlanSubmitError(error: unknown): PlanSubmitErrorResolution | null {
-  if (isStaleSessionResponseError(error)) {
+  if (isGloballyHandledClientError(error)) {
     return null
   }
 

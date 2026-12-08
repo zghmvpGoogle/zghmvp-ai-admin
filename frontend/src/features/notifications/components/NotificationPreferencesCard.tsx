@@ -9,7 +9,7 @@ import {
   useNotificationPreferencesQuery,
   useUpdateNotificationPreferencesMutation,
 } from '@/features/notifications/hooks'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
 export interface NotificationPreferencesCardProps {
@@ -74,7 +74,7 @@ export function NotificationPreferencesCard({
         message: `${level === NotificationLevel.normal ? '普通站内通知' : '静默站内通知'}已${enabled ? '开启' : '关闭'}`,
       })
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {

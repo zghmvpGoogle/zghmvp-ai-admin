@@ -381,28 +381,28 @@ describe('DictionariesPage 数据字典管理', () => {
 
       // 新建类型时编码冲突提示落到编码字段，改编码后新建成功
       await user.click(screen.getByRole('button', { name: '新建类型' }))
-      const drawer = await screen.findByRole('dialog')
-      await user.type(within(drawer).getByPlaceholderText('如 customer_level'), 'customer_level')
-      await user.type(within(drawer).getByPlaceholderText('如 客户等级'), '重复测试')
-      await user.click(within(drawer).getByRole('button', { name: '确认新建' }))
+      const modal = await screen.findByRole('dialog')
+      await user.type(within(modal).getByPlaceholderText('如 customer_level'), 'customer_level')
+      await user.type(within(modal).getByPlaceholderText('如 客户等级'), '重复测试')
+      await user.click(within(modal).getByRole('button', { name: '确认新建' }))
       await waitFor(() => {
-        expect(within(drawer).getByText('该字典类型编码已存在')).toBeInTheDocument()
+        expect(within(modal).getByText('该字典类型编码已存在')).toBeInTheDocument()
       })
 
-      const codeInput = within(drawer).getByPlaceholderText('如 customer_level')
+      const codeInput = within(modal).getByPlaceholderText('如 customer_level')
       await user.clear(codeInput)
       await user.type(codeInput, 'contract_type')
-      await user.click(within(drawer).getByRole('button', { name: '确认新建' }))
+      await user.click(within(modal).getByRole('button', { name: '确认新建' }))
       await waitFor(() => {
         expect(screen.getByTestId('dictionary-type-detail-header')).toHaveTextContent('contract_type')
       })
 
       // 新增字典项
       await user.click(screen.getByRole('button', { name: '新增字典项' }))
-      const itemDrawer = await screen.findByRole('dialog')
-      await user.type(within(itemDrawer).getByPlaceholderText('如 vip_gold'), 'annual')
-      await user.type(within(itemDrawer).getByPlaceholderText('如 金牌客户'), '年度合同')
-      await user.click(within(itemDrawer).getByRole('button', { name: '确认新增' }))
+      const itemModal = await screen.findByRole('dialog')
+      await user.type(within(itemModal).getByPlaceholderText('如 vip_gold'), 'annual')
+      await user.type(within(itemModal).getByPlaceholderText('如 金牌客户'), '年度合同')
+      await user.click(within(itemModal).getByRole('button', { name: '确认新增' }))
       await waitFor(() => {
         expect(screen.getByTestId('dictionary-item-row-annual')).toHaveTextContent('年度合同')
       })

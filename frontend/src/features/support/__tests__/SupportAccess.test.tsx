@@ -219,24 +219,24 @@ describe('S3B-P4 平台排障限时授权与排障模式横幅', () => {
 
     // 打开新建抽屉并验证仅显示非授权管理类 :read 权限码
     await user.click(screen.getByRole('button', { name: '发起排障授权' }))
-    const drawer = await screen.findByRole('dialog')
-    expect(await within(drawer).findByText('查看员工')).toBeInTheDocument()
-    expect(within(drawer).queryByText('编辑员工')).not.toBeInTheDocument()
-    expect(within(drawer).queryByText('查看角色')).not.toBeInTheDocument()
+    const modal = await screen.findByRole('dialog')
+    expect(await within(modal).findByText('查看员工')).toBeInTheDocument()
+    expect(within(modal).queryByText('编辑员工')).not.toBeInTheDocument()
+    expect(within(modal).queryByText('查看角色')).not.toBeInTheDocument()
 
     // 直接提交触发前端必填校验
-    await user.click(within(drawer).getByRole('button', { name: '确认授权' }))
-    expect(await within(drawer).findByText('请选择被授权的平台管理员')).toBeInTheDocument()
+    await user.click(within(modal).getByRole('button', { name: '确认授权' }))
+    expect(await within(modal).findByText('请选择被授权的平台管理员')).toBeInTheDocument()
 
     // 填完后提交，收到 GRANT_EXCEEDS_OPERATOR 显示权限中文名与部门名
-    await selectProOption(user, within(drawer).getByLabelText('被授权平台管理员'), /平台管理员/)
-    await user.click(within(drawer).getByText('查看员工'))
-    await user.type(within(drawer).getByLabelText(/授权原因/), '协助排查问题')
-    await user.click(within(drawer).getByRole('button', { name: '确认授权' }))
-    expect((await within(drawer).findAllByText(/超出您本人的授权范围.*查看员工.*阿尔法集团/)).length).toBeGreaterThan(0)
+    await selectProOption(user, within(modal).getByLabelText('被授权平台管理员'), /平台管理员/)
+    await user.click(within(modal).getByText('查看员工'))
+    await user.type(within(modal).getByLabelText(/授权原因/), '协助排查问题')
+    await user.click(within(modal).getByRole('button', { name: '确认授权' }))
+    expect((await within(modal).findAllByText(/超出您本人的授权范围.*查看员工.*阿尔法集团/)).length).toBeGreaterThan(0)
 
     // 关闭抽屉并撤销已有授权
-    await user.click(within(drawer).getByRole('button', { name: '取消' }))
+    await user.click(within(modal).getByRole('button', { name: '取消' }))
     await user.click(screen.getByRole('button', { name: '撤销' }))
     await user.click(await screen.findByRole('button', { name: '确认撤销' }))
     expect(await screen.findByText(/已撤销平台管理员/)).toBeInTheDocument()

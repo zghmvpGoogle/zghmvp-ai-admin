@@ -9,7 +9,7 @@ import { Can, hasPermission } from '@/components/common/Can'
 import { ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
-import { GroupDetailDrawer } from '@/features/groups/components/GroupDetailDrawer'
+import { GroupDetailModal } from '@/features/groups/components/GroupDetailModal'
 import { GroupFormModal, type GroupFormTarget } from '@/features/groups/components/GroupFormModal'
 import { GROUP_PERMISSIONS, GROUPS_DEFAULT_PAGE, GROUPS_PAGE_SIZE_OPTIONS } from '@/features/groups/constants'
 import {
@@ -315,7 +315,7 @@ export function GroupsPage({ search, sessionManager = defaultSessionManager, onS
         }}
       />
 
-      <GroupDetailDrawer
+      <GroupDetailModal
         key={detailGroupId ?? 'group-detail-closed'}
         groupId={detailGroupId}
         sessionManager={sessionManager}

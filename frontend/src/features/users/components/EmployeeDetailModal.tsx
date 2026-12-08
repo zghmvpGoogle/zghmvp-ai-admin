@@ -7,7 +7,7 @@ import { ErrorCode, TenantMembershipStatus } from '@/api/generated/model'
 import { hasPermission } from '@/components/common/Can'
 import { ProChip, ProStatusDot } from '@/components/common/ProChip'
 import { AiSummary } from '@/features/ai/components/AiSummary'
-import { EffectivePermissionsDrawer } from '@/features/grants/components/EffectivePermissionsDrawer'
+import { EffectivePermissionsModal } from '@/features/grants/components/EffectivePermissionsModal'
 import { EmployeeGrantRulesTab } from '@/features/grants/components/EmployeeGrantRulesTab'
 import { GRANT_PERMISSIONS } from '@/features/grants/constants'
 import {
@@ -21,7 +21,7 @@ import { ApiError } from '@/lib/api-client'
 import { EMPTY_DISPLAY, formatDateTime } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
-export interface EmployeeDetailDrawerProps {
+export interface EmployeeDetailModalProps {
   employeeId: string | null
   sessionManager?: SessionManager
   fallbackDepartments?: readonly AssignableDepartmentOption[]
@@ -31,7 +31,7 @@ export interface EmployeeDetailDrawerProps {
   onAssignmentsChanged: (employeeId: string) => void
 }
 
-export function EmployeeDetailDrawer({
+export function EmployeeDetailModal({
   employeeId,
   sessionManager = defaultSessionManager,
   fallbackDepartments = [],
@@ -39,14 +39,14 @@ export function EmployeeDetailDrawer({
   onClose,
   onNotFoundRefresh,
   onAssignmentsChanged,
-}: EmployeeDetailDrawerProps) {
+}: EmployeeDetailModalProps) {
   const detailQuery = useEmployeeDetailQuery(employeeId, sessionManager, { enabled: employeeId !== null })
   const permissions = useStore(sessionManager.store, (state) => state.session?.permissions)
   const canReadGrantRules = hasPermission(permissions, GRANT_PERMISSIONS.ruleRead)
   const canReadEffective = hasPermission(permissions, GRANT_PERMISSIONS.effectiveRead)
 
   const [activeTab, setActiveTab] = useState<'overview' | 'grants'>('overview')
-  const [showEffectiveDrawer, setShowEffectiveDrawer] = useState(false)
+  const [showEffectiveModal, setShowEffectiveModal] = useState(false)
 
   useEffect(() => {
     if (
@@ -68,7 +68,7 @@ export function EmployeeDetailDrawer({
         onOpenChange={(open) => {
           if (!open) {
             setActiveTab('overview')
-            setShowEffectiveDrawer(false)
+            setShowEffectiveModal(false)
             onClose()
           }
         }}
@@ -98,7 +98,7 @@ export function EmployeeDetailDrawer({
                         variant="outline"
                         className="shrink-0 whitespace-nowrap"
                         onPress={() => {
-                          setShowEffectiveDrawer(true)
+                          setShowEffectiveModal(true)
                         }}
                       >
                         <ShieldCheck className="size-3.5" aria-hidden="true" />
@@ -255,12 +255,12 @@ export function EmployeeDetailDrawer({
         </Modal.Container>
       </Modal.Backdrop>
 
-      <EffectivePermissionsDrawer
-        key={showEffectiveDrawer && detail ? `eff:${detail.employee_id}` : 'eff-closed'}
-        employeeId={showEffectiveDrawer && detail ? detail.employee_id : null}
+      <EffectivePermissionsModal
+        key={showEffectiveModal && detail ? `eff:${detail.employee_id}` : 'eff-closed'}
+        employeeId={showEffectiveModal && detail ? detail.employee_id : null}
         sessionManager={sessionManager}
         onClose={() => {
-          setShowEffectiveDrawer(false)
+          setShowEffectiveModal(false)
         }}
       />
     </>

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 import { ErrorCode, type ErrorResponseDetail } from '@/api/generated/model'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 
 const GLOBALLY_HANDLED_ERROR_CODES = new Set<ErrorCode>([
   ErrorCode.AUTH_REQUIRED,
@@ -94,7 +94,7 @@ export type TenantActionErrorResolution =
     }
 
 export function resolveTenantActionError(error: unknown): TenantActionErrorResolution | null {
-  if (isStaleSessionResponseError(error)) {
+  if (isGloballyHandledClientError(error)) {
     return null
   }
 

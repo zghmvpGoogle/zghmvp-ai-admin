@@ -35,7 +35,7 @@ import {
   resolveEnabledPlansLoadError,
   resolveTenantActionError,
 } from '@/features/tenants/utils/tenant-errors'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 
 export interface CreateTenantSuccessResult {
@@ -48,7 +48,7 @@ export interface CreateTenantSuccessResult {
   } | null
 }
 
-export interface CreateTenantDrawerProps {
+export interface CreateTenantModalProps {
   isOpen: boolean
   onClose: () => void
   onSuccess: (result: CreateTenantSuccessResult) => void
@@ -148,7 +148,7 @@ function ExistingAdminSearchSection({
           controller.signal.aborted ||
           activeControllerRef.current !== controller ||
           isAbortError(error) ||
-          isStaleSessionResponseError(error)
+          isGloballyHandledClientError(error)
         ) {
           return
         }
@@ -831,7 +831,7 @@ function CreateTenantFormInner({ onClose, onSuccess, onSubmittingChange }: Creat
   )
 }
 
-export function CreateTenantDrawer({ isOpen, onClose, onSuccess }: CreateTenantDrawerProps) {
+export function CreateTenantModal({ isOpen, onClose, onSuccess }: CreateTenantModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const handleClose = () => {

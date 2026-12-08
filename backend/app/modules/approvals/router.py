@@ -469,6 +469,7 @@ async def approve_tenant_approval(
     tenant_session: TenantWriteSession,
     platform_session: PlatformSessionDep,
     publisher: PolicyPublisherDep,
+    settings: SettingsDep,
     clock: ClockDep,
 ) -> ApprovalDetail:
     return await service.approve_tenant_approval(
@@ -478,6 +479,7 @@ async def approve_tenant_approval(
         approval_id=approval_id,
         payload=payload,
         publisher=publisher,
+        storage_root=settings.file_storage_root,
         clock=clock,
     )
 

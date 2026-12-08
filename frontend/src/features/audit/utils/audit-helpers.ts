@@ -1,6 +1,6 @@
 import { ErrorCode, type PlatformAuditLogItem, type TenantAuditEventItem } from '@/api/generated/model'
 import { PLATFORM_ACTOR_TYPE_LABELS, TENANT_ACTOR_TYPE_LABELS } from '@/features/audit/constants'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 
 export function formatPlatformAuditActor(item: PlatformAuditLogItem): { primary: string; secondary: string | null } {
@@ -63,7 +63,7 @@ export function resolveAuditQueryError(error: unknown): string {
 }
 
 export function resolveAuditExportError(error: unknown): string | null {
-  if (isStaleSessionResponseError(error)) {
+  if (isGloballyHandledClientError(error)) {
     return null
   }
   if (error instanceof ApiError) {

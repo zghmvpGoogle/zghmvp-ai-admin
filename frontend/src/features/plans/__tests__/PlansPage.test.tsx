@@ -384,15 +384,15 @@ describe('PlansPage 功能套餐管理页', () => {
       expect(listCalls).toBe(1)
 
       await user.click(screen.getByRole('button', { name: '新建套餐' }))
-      const drawer = await screen.findByRole('dialog')
-      expect(within(drawer).getByRole('heading', { name: '新建功能套餐' })).toBeInTheDocument()
+      const modal = await screen.findByRole('dialog')
+      expect(within(modal).getByRole('heading', { name: '新建功能套餐' })).toBeInTheDocument()
 
       // 1. 预填 OpenAPI 默认配额：200 / 10 / 5 / 5000000 / 10
-      const maxUsersInput = within(drawer).getByLabelText(/最大用户数上限/)
-      const storageInput = within(drawer).getByLabelText(/存储空间配额/)
-      const concurrentTasksInput = within(drawer).getByLabelText(/最大并发任务数/)
-      const aiTokenInput = within(drawer).getByLabelText(/AI 月度 Token 配额/)
-      const aiRateInput = within(drawer).getByLabelText(/单用户每分钟 AI 请求上限/)
+      const maxUsersInput = within(modal).getByLabelText(/最大用户数上限/)
+      const storageInput = within(modal).getByLabelText(/存储空间配额/)
+      const concurrentTasksInput = within(modal).getByLabelText(/最大并发任务数/)
+      const aiTokenInput = within(modal).getByLabelText(/AI 月度 Token 配额/)
+      const aiRateInput = within(modal).getByLabelText(/单用户每分钟 AI 请求上限/)
 
       expect(maxUsersInput).toHaveValue('200')
       expect(storageInput).toHaveValue('10')
@@ -401,18 +401,18 @@ describe('PlansPage 功能套餐管理页', () => {
       expect(aiRateInput).toHaveValue('10')
 
       // 2. 权限码选项为空时展示约定空态文案
-      expect(await within(drawer).findByText('暂无可选的功能权限')).toBeInTheDocument()
+      expect(await within(modal).findByText('暂无可选的功能权限')).toBeInTheDocument()
 
       // 3. 前端即时范围校验：输入越界值立即提示，且阻止提交
       await user.clear(maxUsersInput)
       await user.type(maxUsersInput, '0')
-      expect(await within(drawer).findByText('最大用户数上限须为 1 至 100,000 之间的整数')).toBeInTheDocument()
+      expect(await within(modal).findByText('最大用户数上限须为 1 至 100,000 之间的整数')).toBeInTheDocument()
 
       await user.clear(concurrentTasksInput)
       await user.type(concurrentTasksInput, '51')
-      expect(await within(drawer).findByText('最大并发任务数须为 1 至 50 之间的整数')).toBeInTheDocument()
+      expect(await within(modal).findByText('最大并发任务数须为 1 至 50 之间的整数')).toBeInTheDocument()
 
-      await user.click(within(drawer).getByRole('button', { name: '确认创建' }))
+      await user.click(within(modal).getByRole('button', { name: '确认创建' }))
       expect(createCalls).toBe(0)
 
       // 恢复合法配额，输入编码与名称，验证后端 VALIDATION_FAILED 按 detail.fields 精准标在 code 字段
@@ -421,25 +421,25 @@ describe('PlansPage 功能套餐管理页', () => {
       await user.clear(concurrentTasksInput)
       await user.type(concurrentTasksInput, '5')
 
-      const codeInput = within(drawer).getByLabelText(/套餐编码/)
-      const nameInput = within(drawer).getByLabelText(/套餐名称/)
+      const codeInput = within(modal).getByLabelText(/套餐编码/)
+      const nameInput = within(modal).getByLabelText(/套餐名称/)
       await user.type(codeInput, 'basic')
       await user.type(nameInput, '基础套餐')
-      await user.click(within(drawer).getByRole('button', { name: '确认创建' }))
+      await user.click(within(modal).getByRole('button', { name: '确认创建' }))
 
-      expect(await within(drawer).findByText('套餐编码已存在')).toBeInTheDocument()
+      expect(await within(modal).findByText('套餐编码已存在')).toBeInTheDocument()
       expect(codeInput).toHaveAttribute('aria-invalid', 'true')
 
       // 修改编码再次提交，验证后端嵌套 quotas.max_users 校验错误精准标在对应配额字段下
       await user.clear(codeInput)
       await user.type(codeInput, 'pro_team')
-      await user.click(within(drawer).getByRole('button', { name: '确认创建' }))
+      await user.click(within(modal).getByRole('button', { name: '确认创建' }))
 
-      expect(await within(drawer).findByText('最大用户数超出系统允许上限')).toBeInTheDocument()
+      expect(await within(modal).findByText('最大用户数超出系统允许上限')).toBeInTheDocument()
       expect(maxUsersInput).toHaveAttribute('aria-invalid', 'true')
 
       // 第 3 次提交成功：关闭抽屉、提示成功、刷新列表
-      await user.click(within(drawer).getByRole('button', { name: '确认创建' }))
+      await user.click(within(modal).getByRole('button', { name: '确认创建' }))
       await waitFor(() => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
       })
@@ -495,23 +495,23 @@ describe('PlansPage 功能套餐管理页', () => {
       await screen.findByRole('grid', { name: '功能套餐列表' })
       await user.click(screen.getByRole('button', { name: '新建套餐' }))
 
-      const drawer = await screen.findByRole('dialog')
-      expect(await within(drawer).findByText('组织与用户')).toBeInTheDocument()
-      expect(within(drawer).getByText('审计日志')).toBeInTheDocument()
-      expect(within(drawer).queryByText('暂无可选的功能权限')).not.toBeInTheDocument()
+      const modal = await screen.findByRole('dialog')
+      expect(await within(modal).findByText('组织与用户')).toBeInTheDocument()
+      expect(within(modal).getByText('审计日志')).toBeInTheDocument()
+      expect(within(modal).queryByText('暂无可选的功能权限')).not.toBeInTheDocument()
 
       // 点击「组织与用户」模块级复选框全选该模块，再单独勾选「查看审计日志」
-      await user.click(within(drawer).getByRole('checkbox', { name: '组织与用户' }))
-      await user.click(within(drawer).getByRole('checkbox', { name: /查看审计日志/ }))
-      expect(within(drawer).getByText('已选 3 / 3 项')).toBeInTheDocument()
+      await user.click(within(modal).getByRole('checkbox', { name: '组织与用户' }))
+      await user.click(within(modal).getByRole('checkbox', { name: /查看审计日志/ }))
+      expect(within(modal).getByText('已选 3 / 3 项')).toBeInTheDocument()
 
       // 取消勾选「维护员工」
-      await user.click(within(drawer).getByRole('checkbox', { name: /维护员工/ }))
-      expect(within(drawer).getByText('已选 2 / 3 项')).toBeInTheDocument()
+      await user.click(within(modal).getByRole('checkbox', { name: /维护员工/ }))
+      expect(within(modal).getByText('已选 2 / 3 项')).toBeInTheDocument()
 
-      await user.type(within(drawer).getByLabelText(/套餐编码/), 'team_std')
-      await user.type(within(drawer).getByLabelText(/套餐名称/), '团队标准版')
-      await user.click(within(drawer).getByRole('button', { name: '确认创建' }))
+      await user.type(within(modal).getByLabelText(/套餐编码/), 'team_std')
+      await user.type(within(modal).getByLabelText(/套餐名称/), '团队标准版')
+      await user.click(within(modal).getByRole('button', { name: '确认创建' }))
 
       await waitFor(() => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -608,42 +608,42 @@ describe('PlansPage 功能套餐管理页', () => {
       const basicRow = within(table).getByRole('row', { name: 'basic' })
       await user.click(within(basicRow).getByRole('button', { name: '编辑' }))
 
-      const drawer = await screen.findByRole('dialog')
-      expect(await within(drawer).findByText('版本号 v1')).toBeInTheDocument()
+      const modal = await screen.findByRole('dialog')
+      expect(await within(modal).findByText('版本号 v1')).toBeInTheDocument()
 
       // 编码在编辑态不可修改
-      const codeInput = within(drawer).getByLabelText(/套餐编码/)
+      const codeInput = within(modal).getByLabelText(/套餐编码/)
       expect(codeInput).toBeDisabled()
       expect(codeInput).toHaveValue('basic')
 
-      const nameInput = within(drawer).getByLabelText(/套餐名称/)
+      const nameInput = within(modal).getByLabelText(/套餐名称/)
       expect(nameInput).toHaveValue('基础套餐')
 
       await user.clear(nameInput)
       await user.type(nameInput, '基础套餐（本地编辑）')
-      await user.click(within(drawer).getByRole('button', { name: '保存修改' }))
+      await user.click(within(modal).getByRole('button', { name: '保存修改' }))
 
       // 1. 409 OBJECT_VERSION_CONFLICT：显示规定中文提示（不显示后端原始 message）并刷新为最新 v2 详情
-      expect(await within(drawer).findByText('已被他人修改，请刷新后重试')).toBeInTheDocument()
-      expect(within(drawer).queryByText('RAW_CONFLICT_MESSAGE_MUST_NOT_APPEAR')).not.toBeInTheDocument()
-      expect(await within(drawer).findByText('版本号 v2')).toBeInTheDocument()
-      expect(within(drawer).getByLabelText(/套餐名称/)).toHaveValue('基础套餐（他人已更新）')
-      expect(within(drawer).getByLabelText(/最大用户数上限/)).toHaveValue('350')
+      expect(await within(modal).findByText('已被他人修改，请刷新后重试')).toBeInTheDocument()
+      expect(within(modal).queryByText('RAW_CONFLICT_MESSAGE_MUST_NOT_APPEAR')).not.toBeInTheDocument()
+      expect(await within(modal).findByText('版本号 v2')).toBeInTheDocument()
+      expect(within(modal).getByLabelText(/套餐名称/)).toHaveValue('基础套餐（他人已更新）')
+      expect(within(modal).getByLabelText(/最大用户数上限/)).toHaveValue('350')
       expect(getPlanCalls).toBe(2)
       expect(submittedUpdates[0]?.version).toBe(1)
 
       // 2. 第 2 次提交遇 422 permission_codes 校验失败：标在权限码区块下
-      await user.click(within(drawer).getByRole('button', { name: '保存修改' }))
+      await user.click(within(modal).getByRole('button', { name: '保存修改' }))
       expect(
-        await within(drawer).findByText('套餐只能包含租户类权限码，不能包含平台权限码：platform:admin:read'),
+        await within(modal).findByText('套餐只能包含租户类权限码，不能包含平台权限码：platform:admin:read'),
       ).toBeInTheDocument()
       expect(submittedUpdates[1]?.version).toBe(2)
 
       // 3. 第 3 次提交成功（携带最新 version: 2）
-      const refreshedNameInput = within(drawer).getByLabelText(/套餐名称/)
+      const refreshedNameInput = within(modal).getByLabelText(/套餐名称/)
       await user.clear(refreshedNameInput)
       await user.type(refreshedNameInput, '基础套餐（最终版）')
-      await user.click(within(drawer).getByRole('button', { name: '保存修改' }))
+      await user.click(within(modal).getByRole('button', { name: '保存修改' }))
 
       await waitFor(() => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

@@ -1,6 +1,6 @@
 import { ErrorCode } from '@/api/generated/model'
 import { GROUPS_DEFAULT_PAGE, GROUPS_DEFAULT_PAGE_SIZE } from '@/features/groups/constants'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 
 export interface GroupsSearchParams {
@@ -35,7 +35,7 @@ export function resolveGroupError(
   error: unknown,
   context?: { departmentNameById?: ReadonlyMap<string, string> },
 ): GroupErrorResolution | null {
-  if (isStaleSessionResponseError(error)) {
+  if (isGloballyHandledClientError(error)) {
     return null
   }
   if (error instanceof ApiError) {

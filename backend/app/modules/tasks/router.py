@@ -29,6 +29,11 @@ _SAMPLE_ACCOUNT_ID = UUID("00000000-0000-4000-8000-000000000101")
 _SAMPLE_TIME = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
 
 _AUTH_REQUIRED_EXAMPLE = ErrorResponse(code=ErrorCode.AUTH_REQUIRED, message="请先登录", detail=None)
+_TENANT_UNAVAILABLE_EXAMPLE = ErrorResponse(
+    code=ErrorCode.TENANT_UNAVAILABLE,
+    message="您在该租户的成员资格已停用",
+    detail={"reason": "membership_disabled"},
+)
 _PERMISSION_DENIED_EXAMPLE = ErrorResponse(code=ErrorCode.PERMISSION_DENIED, message="无权执行此操作", detail=None)
 _NOT_FOUND_EXAMPLE = ErrorResponse(code=ErrorCode.NOT_FOUND, message="任务不存在", detail=None)
 
@@ -65,7 +70,7 @@ _SAMPLE_TASK_LIST = TaskListResponse(items=[_SAMPLE_TASK_ITEM], total=1, page=1,
     openapi_extra=route_policy(RouteCategory.LIMITED),
     responses=contract_examples(
         _SAMPLE_TASK_LIST,
-        errors={401: _AUTH_REQUIRED_EXAMPLE},
+        errors={401: _AUTH_REQUIRED_EXAMPLE, 403: _TENANT_UNAVAILABLE_EXAMPLE},
     ),
 )
 async def list_my_tasks(
@@ -95,7 +100,11 @@ async def list_my_tasks(
     openapi_extra=route_policy(RouteCategory.LIMITED),
     responses=contract_examples(
         _SAMPLE_TASK_ITEM,
-        errors={401: _AUTH_REQUIRED_EXAMPLE, 404: _NOT_FOUND_EXAMPLE},
+        errors={
+            401: _AUTH_REQUIRED_EXAMPLE,
+            403: _TENANT_UNAVAILABLE_EXAMPLE,
+            404: _NOT_FOUND_EXAMPLE,
+        },
     ),
 )
 async def get_my_task(

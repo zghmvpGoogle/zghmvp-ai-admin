@@ -17,7 +17,7 @@ import { useEmployeeEffectivePermissionsQuery } from '@/features/grants/hooks'
 import { formatDateTime, formatRemainingDuration } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
-export interface EffectivePermissionsDrawerProps {
+export interface EffectivePermissionsModalProps {
   employeeId: string | null
   sessionManager?: SessionManager
   onClose: () => void
@@ -166,11 +166,11 @@ function DomainTraceCard({
   )
 }
 
-export function EffectivePermissionsDrawer({
+export function EffectivePermissionsModal({
   employeeId,
   sessionManager = defaultSessionManager,
   onClose,
-}: EffectivePermissionsDrawerProps) {
+}: EffectivePermissionsModalProps) {
   const query = useEmployeeEffectivePermissionsQuery(employeeId, sessionManager, { enabled: employeeId !== null })
   const data = query.data?.status === 200 ? query.data.data : null
 

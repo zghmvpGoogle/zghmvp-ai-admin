@@ -44,6 +44,7 @@ DISPATCH_FACADE_PUBLIC_API: frozenset[str] = frozenset(
         "defer_platform_task",
         "delete_tenant_task_dispatches",
         "enqueue_tenant_task",
+        "find_inflight_tenant_drop_ids",
         "get_my_task",
         "get_platform_task_job_state",
         "get_task_kind_descriptor",

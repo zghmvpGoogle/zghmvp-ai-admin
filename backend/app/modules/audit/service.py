@@ -183,7 +183,7 @@ def _format_detail_for_xlsx(items: Sequence[AuditDetailItem]) -> str:
 
 
 def _format_ts_shanghai(dt: datetime) -> str:
-    return dt.astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    return exports_service.format_export_datetime(dt)
 
 
 # ---------------------------------------------------------------------------

@@ -2,6 +2,12 @@ import { z } from 'zod'
 
 import { ErrorCode, type ErrorResponse, type SessionTokenResponse, type SessionType } from '@/api/generated/model'
 import { operationContracts, type OperationContract } from '@/api/generated/response-schemas'
+import {
+  isChunkLoadError,
+  isSchemaChunkLoadError,
+  notifyChunkReloadRequired,
+  SchemaChunkLoadError,
+} from '@/lib/chunk-error'
 import { compareOpenApiPaths } from '@/lib/openapi-path'
 import { recordLastFailedRequestId } from '@/lib/monitoring'
 import { enterSystemMaintenance } from '@/lib/system-maintenance'
@@ -99,6 +105,10 @@ export class UntrustedApiOriginError extends Error {
 
 export function isStaleSessionResponseError(error: unknown): error is StaleSessionResponseError {
   return error instanceof StaleSessionResponseError
+}
+
+export function isGloballyHandledClientError(error: unknown): boolean {
+  return isStaleSessionResponseError(error) || isSchemaChunkLoadError(error)
 }
 
 export function resolveTrustedApiUrl(rawUrl: string, trustedOrigin: string = window.location.origin): URL {
@@ -323,6 +333,20 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
       let rawText = ''
       let binaryBlob: Blob | null = null
       try {
+        if (method === 'GET' && requestUrl.pathname === '/api/v1/session/me') {
+          const preloadContract = matchOperationContract(contracts, method, requestUrl.pathname)
+          const preloadExpected = preloadContract?.statuses[200]
+          if (typeof preloadExpected === 'function') {
+            try {
+              const preloadResult = preloadExpected()
+              if (preloadResult instanceof Promise) {
+                void preloadResult.catch(() => undefined)
+              }
+            } catch {
+              // 预加载失败在响应返回后由正式契约解析统一处理
+            }
+          }
+        }
         response = await fetchFn(requestUrl, {
           ...baseInit,
           method,
@@ -394,9 +418,34 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
           throw new ContractError(response.status, rawText, '响应体不是合法 JSON')
         }
 
-        const resolvedSchema = typeof expected === 'function' ? expected() : expected
-        const schema = resolvedSchema instanceof Promise ? await resolvedSchema : resolvedSchema
-        if (resolvedSchema instanceof Promise && isRequestStale()) {
+        let schema: z.ZodType
+        let didAwaitAsyncSchema = false
+        try {
+          const resolvedSchema = typeof expected === 'function' ? expected() : expected
+          if (resolvedSchema instanceof Promise) {
+            didAwaitAsyncSchema = true
+            schema = await resolvedSchema
+          } else {
+            schema = resolvedSchema
+          }
+        } catch (schemaError) {
+          if (didAwaitAsyncSchema && isRequestStale()) {
+            throw createStaleError()
+          }
+          if (isChunkLoadError(schemaError)) {
+            const mutationSucceeded = method !== 'GET' && method !== 'HEAD'
+            notifyChunkReloadRequired({ mutationSucceeded })
+            throw new SchemaChunkLoadError({
+              status: response.status,
+              method,
+              operationId: contract.operationId,
+              mutationSucceeded,
+              cause: schemaError,
+            })
+          }
+          throw schemaError
+        }
+        if (didAwaitAsyncSchema && isRequestStale()) {
           throw createStaleError()
         }
         const checked = schema.safeParse(data)

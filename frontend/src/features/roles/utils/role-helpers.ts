@@ -1,5 +1,5 @@
 import { ErrorCode, type ErrorResponseDetail, type RoleListItem } from '@/api/generated/model'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 
 /**
@@ -72,7 +72,7 @@ export function resolveRoleActionError(error: unknown): {
   shouldRefreshList: boolean
   inUseReferences?: RoleReferenceSummaryItem[]
 } | null {
-  if (isStaleSessionResponseError(error)) {
+  if (isGloballyHandledClientError(error)) {
     return null
   }
   if (error instanceof ApiError) {
@@ -147,7 +147,7 @@ export function resolveRoleActionError(error: unknown): {
 }
 
 export function resolveRoleAssignmentError(error: unknown): string | null {
-  if (isStaleSessionResponseError(error)) {
+  if (isGloballyHandledClientError(error)) {
     return null
   }
   if (error instanceof ApiError) {

@@ -6,7 +6,7 @@ import { ErrorCode, type ChangePasswordRequest, type ChangePasswordResponse } fr
 import { PasswordField } from '@/features/session/components/PasswordField'
 import { useChangePasswordMutation } from '@/features/session/hooks'
 import { applyServerValidationErrors, changePasswordFormResolver } from '@/features/session/validation'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import type { SessionManager } from '@/lib/session-manager'
 
 const CHANGE_PASSWORD_FIELDS = ['current_password', 'new_password', 'new_password_confirm'] as const
@@ -59,7 +59,7 @@ export function ChangePasswordForm({
       try {
         await onSuccess(result.data)
       } catch (syncError) {
-        if (isStaleSessionResponseError(syncError)) {
+        if (isGloballyHandledClientError(syncError)) {
           return
         }
         if (
@@ -71,7 +71,7 @@ export function ChangePasswordForm({
         setFormError('密码已修改，但同步会话状态失败，请刷新页面后重试')
       }
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
 

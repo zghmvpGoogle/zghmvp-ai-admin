@@ -7,7 +7,7 @@ import type { CurrentSessionResponse } from '@/api/generated/model'
 import { EnforcedAnnouncementGateHost } from '@/features/notifications/components/EnforcedAnnouncementGateHost'
 import { AuthPageShell } from '@/features/session/components/AuthPageShell'
 import { useLogoutMutation } from '@/features/session/hooks'
-import { isStaleSessionResponseError } from '@/lib/api-client'
+import { isGloballyHandledClientError } from '@/lib/api-client'
 import { SESSION_ROUTES, type SessionManager } from '@/lib/session-manager'
 
 export interface MaintenancePageProps {
@@ -29,7 +29,7 @@ export function MaintenancePage({ session, sessionManager }: MaintenancePageProp
     try {
       await logoutMutation.mutateAsync()
     } catch (error) {
-      if (!isStaleSessionResponseError(error)) {
+      if (!isGloballyHandledClientError(error)) {
         setLogoutError('退出登录失败，请检查网络后重试')
       }
     }

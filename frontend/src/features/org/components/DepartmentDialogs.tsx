@@ -26,14 +26,14 @@ interface DepartmentFormValues {
   dingtalk_dept_id: string
 }
 
-export interface DepartmentFormDrawerProps {
+export interface DepartmentFormModalProps {
   target: DepartmentFormTarget | null
   onClose: () => void
   onSuccess: (mode: 'create' | 'edit', saved: DepartmentNode) => void
   onConflictRefresh: (message: string) => void
 }
 
-export function DepartmentFormDrawer({ target, onClose, onSuccess, onConflictRefresh }: DepartmentFormDrawerProps) {
+export function DepartmentFormModal({ target, onClose, onSuccess, onConflictRefresh }: DepartmentFormModalProps) {
   const createMutation = useCreateDepartment()
   const updateMutation = useUpdateDepartment()
   const [submitError, setSubmitError] = useState<string | null>(null)

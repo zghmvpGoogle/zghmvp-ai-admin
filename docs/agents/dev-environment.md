@@ -6,7 +6,7 @@
 
 | 项目 | 锁定版本 | 锁定位置 |
 | --- | --- | --- |
-| Node.js | 26.14.0（LTS） | `frontend/.nvmrc`、`frontend/package.json` 的 `engines` |
+| Node.js | 26.x（LTS，`.nvmrc` 与构建镜像固定 `26.14.0`，`engines.node` 为 `>=26.0.0 <27`） | `frontend/.nvmrc`、`frontend/package.json` 的 `engines` |
 | pnpm | 12.26.0 | `frontend/package.json` 的 `packageManager`（pnpm 会自动切换到该版本） |
 | Python | 3.15.2 | `backend/.python-version`、`backend/pyproject.toml` 的 `requires-python` |
 | PostgreSQL | 18.6（`postgres:18.6-bookworm@sha256:f1ea2a1a4fb7b68d4836be1fdcb8a6466a89b072158bf9d97663600538c294c5`） | `deploy/compose.yaml`、`.github/workflows/ci.yml` 与后端架构方案 |

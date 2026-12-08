@@ -8,7 +8,7 @@ import { hasPermission } from '@/components/common/Can'
 import { ProChip } from '@/components/common/ProChip'
 import { AI_PERMISSIONS, formatAiErrorMessage } from '@/features/ai/constants'
 import { useRunAiListFilter } from '@/features/ai/hooks'
-import { isStaleSessionResponseError } from '@/lib/api-client'
+import { isGloballyHandledClientError } from '@/lib/api-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
 export interface AiFilterProps {
@@ -89,7 +89,7 @@ export function AiFilter({
         setResult(resp.data)
       }
     } catch (err) {
-      if (!isStaleSessionResponseError(err)) {
+      if (!isGloballyHandledClientError(err)) {
         setErrorMessage(formatAiErrorMessage(err, 'AI 生成筛选条件失败，请稍后重试'))
       }
     }

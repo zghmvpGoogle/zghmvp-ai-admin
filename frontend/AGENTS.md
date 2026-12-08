@@ -58,9 +58,7 @@ Before editing files for a substantial task:
 - Vitest: https://vitest.dev/llms.txt
 - Zustand: https://zustand.docs.pmnd.rs/llms.txt
 - Zod: https://zod.dev/llms.txt
-- ECharts: https://echarts.apache.org/en/llms.txt
 - React Flow: https://reactflow.dev/llms-medium.txt
-- tailwind-variants: https://www.tailwind-variants.org/llms.txt
 - TanStack 各库: https://tanstack.com/router/latest/llms.txt 等，优先用 TanStack MCP
 
 ## 接口契约

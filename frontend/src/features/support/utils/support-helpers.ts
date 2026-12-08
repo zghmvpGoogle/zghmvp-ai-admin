@@ -4,7 +4,7 @@ import {
   SUPPORT_DEFAULT_PAGE,
   SUPPORT_DEFAULT_PAGE_SIZE,
 } from '@/features/support/constants'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 
 export interface SupportAccessSearchParams {
   status?: SupportAccessFilterStatus
@@ -69,7 +69,7 @@ export function resolveSupportActionError(
   message: string
   field?: 'permission_codes' | 'department_ids' | 'expires_at' | 'reason' | 'platform_admin_account_id'
 } | null {
-  if (isStaleSessionResponseError(error)) {
+  if (isGloballyHandledClientError(error)) {
     return null
   }
   if (error instanceof ApiError) {

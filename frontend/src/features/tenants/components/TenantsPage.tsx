@@ -24,15 +24,15 @@ import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { CreateApprovalModal, type CreateApprovalTarget } from '@/features/approvals/components/CreateApprovalModal'
 import { ChangeTenantExpiryModal } from '@/features/tenants/components/ChangeTenantExpiryModal'
 import { ChangeTenantPlanModal } from '@/features/tenants/components/ChangeTenantPlanModal'
-import { CreateTenantDrawer, type CreateTenantSuccessResult } from '@/features/tenants/components/CreateTenantDrawer'
+import { CreateTenantModal, type CreateTenantSuccessResult } from '@/features/tenants/components/CreateTenantModal'
 import {
   InitialAdminPasswordModal,
   type InitialAdminPasswordPayload,
 } from '@/features/tenants/components/InitialAdminPasswordModal'
 import {
-  TenantProvisioningDrawer,
-  type ProvisioningDrawerFeedback,
-} from '@/features/tenants/components/TenantProvisioningDrawer'
+  TenantProvisioningModal,
+  type ProvisioningModalFeedback,
+} from '@/features/tenants/components/TenantProvisioningModal'
 import { TenantStatusBadge } from '@/features/tenants/components/TenantStatusBadge'
 import {
   TenantStatusConfirmDialog,
@@ -74,13 +74,13 @@ export function TenantsPage({
   const queryClient = useQueryClient()
   const permissions = useStore(sessionManager.store, (state) => state.session?.permissions)
 
-  const [isCreateDrawerOpen, setIsCreateDrawerOpen] = useState(false)
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
   const [oneTimePasswordPayload, setOneTimePasswordPayload] = useState<InitialAdminPasswordPayload | null>(null)
   const oneTimePasswordBoxRef = useRef<{ password: string | null }>({ password: null })
   const provisioningGenerationRef = useRef<Map<string, number>>(new Map())
   const supersededTaskIdsRef = useRef<Map<string, Set<string>>>(new Map())
   const [provisioningTarget, setProvisioningTarget] = useState<TenantListItem | null>(null)
-  const [drawerFeedback, setDrawerFeedback] = useState<ProvisioningDrawerFeedback | null>(null)
+  const [modalFeedback, setModalFeedback] = useState<ProvisioningModalFeedback | null>(null)
   const [confirmAction, setConfirmAction] = useState<TenantStatusConfirmAction | null>(null)
   const [planTarget, setPlanTarget] = useState<TenantListItem | null>(null)
   const [expiryTarget, setExpiryTarget] = useState<TenantListItem | null>(null)
@@ -230,7 +230,7 @@ export function TenantsPage({
   const applyFatalErrorResolution = useCallback(
     (
       resolution: Extract<TenantActionErrorResolution, { shouldRefreshList: true }>,
-      options?: { tenantId?: string; keepProvisioningDrawerOnConflict?: boolean },
+      options?: { tenantId?: string; keepProvisioningModalOnConflict?: boolean },
     ) => {
       setConfirmAction(null)
       setPlanTarget(null)
@@ -242,7 +242,7 @@ export function TenantsPage({
 
       if (resolution.kind === 'not_found') {
         setProvisioningTarget(null)
-        setDrawerFeedback(null)
+        setModalFeedback(null)
         if (options?.tenantId) {
           queryClient.removeQueries({ queryKey: getGetTenantProvisioningQueryKey(options.tenantId) })
         }
@@ -250,8 +250,8 @@ export function TenantsPage({
         return
       }
 
-      if (options?.keepProvisioningDrawerOnConflict && provisioningTarget !== null) {
-        setDrawerFeedback({
+      if (options?.keepProvisioningModalOnConflict && provisioningTarget !== null) {
+        setModalFeedback({
           status: 'danger',
           message: resolution.message,
         })
@@ -265,8 +265,8 @@ export function TenantsPage({
   )
 
   const handleCreateTenantSuccess = (result: CreateTenantSuccessResult) => {
-    setIsCreateDrawerOpen(false)
-    setDrawerFeedback(null)
+    setIsCreateModalOpen(false)
+    setModalFeedback(null)
     setFeedback({
       status: 'success',
       message: `已提交租户「${result.tenant.name}」（${result.tenant.code}）的开通任务`,
@@ -298,18 +298,18 @@ export function TenantsPage({
     oneTimePasswordBoxRef.current.password = null
     setOneTimePasswordPayload(null)
     if (nextTenant !== null) {
-      setDrawerFeedback(null)
+      setModalFeedback(null)
       setProvisioningTarget(nextTenant)
     }
   }
 
-  const handleCloseProvisioningDrawer = () => {
+  const handleCloseProvisioningModal = () => {
     const closedTenantId = activeProvisioningTenant?.tenant_id ?? null
     setProvisioningTarget(null)
     if (initialProvisioningTenantId !== undefined) {
       setDismissedInitialProvisioningId(initialProvisioningTenantId)
     }
-    setDrawerFeedback(null)
+    setModalFeedback(null)
 
     if (closedTenantId !== null) {
       bumpProvisioningGeneration(closedTenantId)
@@ -326,7 +326,7 @@ export function TenantsPage({
     async (tenant: TenantListItem) => {
       const tenantLabel = `「${tenant.name}」（${tenant.code}）`
       setFeedback(null)
-      setDrawerFeedback(null)
+      setModalFeedback(null)
 
       const previousCached = queryClient.getQueryData<getTenantProvisioningResponse>(
         getGetTenantProvisioningQueryKey(tenant.tenant_id),
@@ -376,7 +376,7 @@ export function TenantsPage({
         if (resolution.shouldRefreshList) {
           applyFatalErrorResolution(resolution, {
             tenantId: tenant.tenant_id,
-            keepProvisioningDrawerOnConflict: true,
+            keepProvisioningModalOnConflict: true,
           })
           return
         }
@@ -385,7 +385,7 @@ export function TenantsPage({
           message: resolution.message,
         })
         if (provisioningTarget?.tenant_id === tenant.tenant_id) {
-          setDrawerFeedback({
+          setModalFeedback({
             status: 'danger',
             message: resolution.message,
           })
@@ -423,7 +423,7 @@ export function TenantsPage({
         if (response.status === 204) {
           if (provisioningTarget?.tenant_id === currentAction.tenant.tenant_id) {
             setProvisioningTarget(null)
-            setDrawerFeedback(null)
+            setModalFeedback(null)
           }
           queryClient.removeQueries({
             queryKey: getGetTenantProvisioningQueryKey(currentAction.tenant.tenant_id),
@@ -461,7 +461,7 @@ export function TenantsPage({
       if (resolution.shouldRefreshList) {
         applyFatalErrorResolution(resolution, {
           tenantId: currentAction.tenant.tenant_id,
-          keepProvisioningDrawerOnConflict: currentAction.type === 'abandon',
+          keepProvisioningModalOnConflict: currentAction.type === 'abandon',
         })
         return
       }
@@ -470,7 +470,7 @@ export function TenantsPage({
         message: resolution.message,
       })
       if (currentAction.type === 'abandon' && provisioningTarget?.tenant_id === currentAction.tenant.tenant_id) {
-        setDrawerFeedback({
+        setModalFeedback({
           status: 'danger',
           message: resolution.message,
         })
@@ -529,7 +529,7 @@ export function TenantsPage({
   const handleProvisioningNotFound = useCallback(
     (tenantId: string, message: string) => {
       setProvisioningTarget((prev) => (prev?.tenant_id === tenantId ? null : prev))
-      setDrawerFeedback(null)
+      setModalFeedback(null)
       queryClient.removeQueries({ queryKey: getGetTenantProvisioningQueryKey(tenantId) })
       setFeedback({
         status: 'danger',
@@ -666,7 +666,7 @@ export function TenantsPage({
               label: '查看进度',
               onPress: () => {
                 setFeedback(null)
-                setDrawerFeedback(null)
+                setModalFeedback(null)
                 setProvisioningTarget(tenant)
               },
             })
@@ -814,7 +814,7 @@ export function TenantsPage({
               isDisabled={isAnyWritePending}
               onPress={() => {
                 setFeedback(null)
-                setIsCreateDrawerOpen(true)
+                setIsCreateModalOpen(true)
               }}
             >
               <Plus className="size-3.5" aria-hidden="true" />
@@ -862,10 +862,10 @@ export function TenantsPage({
         }
       />
 
-      <CreateTenantDrawer
-        isOpen={isCreateDrawerOpen}
+      <CreateTenantModal
+        isOpen={isCreateModalOpen}
         onClose={() => {
-          setIsCreateDrawerOpen(false)
+          setIsCreateModalOpen(false)
         }}
         onSuccess={handleCreateTenantSuccess}
       />
@@ -876,23 +876,23 @@ export function TenantsPage({
         onClose={handleCloseOneTimePasswordModal}
       />
 
-      <TenantProvisioningDrawer
+      <TenantProvisioningModal
         tenant={activeProvisioningTenant}
-        actionFeedback={drawerFeedback}
+        actionFeedback={modalFeedback}
         isRetrying={retryProvisioningMutation.isPending}
         isAbandoning={abandonProvisioningMutation.isPending}
         sseClient={sessionManager.sseClient}
         getRequestGeneration={getProvisioningGeneration}
         isTaskSuperseded={isProvisioningTaskSuperseded}
-        onClose={handleCloseProvisioningDrawer}
+        onClose={handleCloseProvisioningModal}
         onClearActionFeedback={() => {
-          setDrawerFeedback(null)
+          setModalFeedback(null)
         }}
         onRetry={(tenant) => {
           void handleRetryProvisioning(tenant)
         }}
         onRequestAbandon={(tenant) => {
-          setDrawerFeedback(null)
+          setModalFeedback(null)
           setConfirmAction({ type: 'abandon', tenant })
         }}
         onProgressSynced={handleProvisioningProgressSynced}

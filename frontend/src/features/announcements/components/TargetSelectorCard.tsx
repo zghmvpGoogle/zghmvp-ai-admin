@@ -20,7 +20,7 @@ import {
   useAnnouncementTargetOptionsQuery,
   useUpdateAnnouncementCollaboratorsMutation,
 } from '@/features/announcements/hooks'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
 export interface TargetSelectorCardProps {
@@ -513,7 +513,7 @@ export function CollaboratorsCard({
       }
       setFeedback({ status: 'success', message: '协作者授权已保存' })
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {

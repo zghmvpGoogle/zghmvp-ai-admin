@@ -1,5 +1,5 @@
 import { ErrorCode, TaskStatus, type TaskItem } from '@/api/generated/model'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 
 export function isTaskActive(status: TaskStatus): boolean {
@@ -75,7 +75,7 @@ export function formatTaskProgressSummary(task: TaskItem): {
 }
 
 export function resolveTaskActionError(error: unknown): string | null {
-  if (isStaleSessionResponseError(error)) {
+  if (isGloballyHandledClientError(error)) {
     return null
   }
   if (error instanceof ApiError) {

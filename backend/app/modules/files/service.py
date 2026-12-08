@@ -69,6 +69,7 @@ from app.modules.files.storage import (
     write_async_chunks_to_tmp,
     write_bytes_to_tmp,
 )
+from app.tasks.dispatch import find_inflight_tenant_drop_ids
 
 logger = logging.getLogger(__name__)
 
@@ -1510,7 +1511,7 @@ def purge_deleted_tenant_storage_dirs(
     return purge_tenant_storage_dirs(storage_root, tenant_id=tenant_id)
 
 
-# 不注册为 AI 工具：平台每日留存任务兜底扫描并清理无租户行的 24h 孤儿租户目录。
+# 不注册为 AI 工具：平台每日留存任务兜底扫描并清理无租户行且无在途删库任务的 24h 孤儿租户目录。
 async def sweep_orphan_tenant_storage_dirs(
     platform_session: AsyncSession,
     *,
@@ -1518,9 +1519,10 @@ async def sweep_orphan_tenant_storage_dirs(
     min_age_seconds: float = 86_400.0,
     now: datetime | None = None,
 ) -> int:
-    """扫描 tenants/ 与 pending_cleanup/tenants/ 下超过 min_age_seconds 且平台库已无对应租户行的孤儿目录并安全移除。"""
+    """扫描超过 min_age_seconds、平台库无租户行且无在途删库任务的孤儿租户目录并安全移除。"""
     effective_now = utc_now() if now is None else now
-    candidates = scan_stale_tenant_storage_candidates(
+    candidates = await asyncio.to_thread(
+        scan_stale_tenant_storage_candidates,
         storage_root,
         min_age_seconds=min_age_seconds,
         now_ts=effective_now.timestamp(),
@@ -1532,15 +1534,20 @@ async def sweep_orphan_tenant_storage_dirs(
     existing_ids = set(
         (await platform_session.execute(select(Tenant.id).where(Tenant.id.in_(candidate_ids)))).scalars().all()
     )
+    inflight_drop_ids = await find_inflight_tenant_drop_ids(
+        platform_session,
+        candidate_tenant_ids=candidate_ids - existing_ids,
+    )
     if platform_session.in_transaction():
         await platform_session.rollback()
 
+    protected_ids = existing_ids | inflight_drop_ids
     deleted_dirs = 0
     for cand_tid, rel_parts in candidates:
-        if cand_tid in existing_ids:
+        if cand_tid in protected_ids:
             continue
         try:
-            if remove_tenant_storage_tree(storage_root, rel_parts, tenant_id=cand_tid):
+            if await asyncio.to_thread(remove_tenant_storage_tree, storage_root, rel_parts, tenant_id=cand_tid):
                 deleted_dirs += 1
         except AppError, OSError:
             logger.warning(

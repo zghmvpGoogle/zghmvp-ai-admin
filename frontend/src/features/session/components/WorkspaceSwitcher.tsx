@@ -14,7 +14,7 @@ import { ProChip } from '@/components/common/ProChip'
 import { getTenantStatusMeta } from '@/features/session/components/SelectTenantPage'
 import { useListMyTenantsQuery } from '@/features/session/hooks'
 import { useMySupportAccessGrantsQuery } from '@/features/support/hooks'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatRemainingDuration } from '@/lib/format'
 import type { SessionManager } from '@/lib/session-manager'
 
@@ -61,7 +61,7 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
       await sessionManager.enterPlatformWorkspace()
       setIsOpen(false)
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {
@@ -97,7 +97,7 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
       await sessionManager.enterTenantWorkspace(item.tenant_id)
       setIsOpen(false)
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {
@@ -135,7 +135,7 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
       await sessionManager.enterSupportWorkspace(grant.grant_id)
       setIsOpen(false)
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {

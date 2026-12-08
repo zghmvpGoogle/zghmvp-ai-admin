@@ -9,7 +9,7 @@ import { hasPermission } from '@/components/common/Can'
 import { ProChip, ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
-import { ApprovalDetailDrawer } from '@/features/approvals/components/ApprovalDetailDrawer'
+import { ApprovalDetailModal } from '@/features/approvals/components/ApprovalDetailModal'
 import { CreateApprovalModal, type CreateApprovalTarget } from '@/features/approvals/components/CreateApprovalModal'
 import {
   APPROVAL_ACTION_LABELS,
@@ -401,7 +401,7 @@ export function ApprovalsCenterPage({
         }
       />
 
-      <ApprovalDetailDrawer
+      <ApprovalDetailModal
         key={activeDetailApprovalId ?? 'approval-detail-closed'}
         surface={surface}
         approvalId={activeDetailApprovalId}

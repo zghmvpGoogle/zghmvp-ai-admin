@@ -11,7 +11,7 @@ import {
   APPROVALS_DEFAULT_PAGE_SIZE,
   CANNOT_APPROVE_REASON_LABELS,
 } from '@/features/approvals/constants'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 
 export type ApprovalsTabKey = 'to_review' | 'initiated' | 'all'
 
@@ -125,7 +125,7 @@ export interface ApprovalErrorResolution {
 }
 
 export function resolveApprovalError(error: unknown): ApprovalErrorResolution | null {
-  if (isStaleSessionResponseError(error)) {
+  if (isGloballyHandledClientError(error)) {
     return null
   }
   if (error instanceof ApiError) {

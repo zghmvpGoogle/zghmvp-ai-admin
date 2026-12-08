@@ -29,6 +29,7 @@ from app.tasks.ops_queries import (
     QueueHealthMetrics,
     TenantQueueRestoreReport,
     count_active_tenant_doing_jobs,
+    find_inflight_tenant_drop_ids,
     query_queue_health_metrics,
     reconcile_tenant_queue_after_restore,
 )
@@ -92,6 +93,7 @@ __all__ = [
     "defer_platform_task",
     "delete_tenant_task_dispatches",
     "enqueue_tenant_task",
+    "find_inflight_tenant_drop_ids",
     "get_my_task",
     "get_platform_task_job_state",
     "get_task_kind_descriptor",

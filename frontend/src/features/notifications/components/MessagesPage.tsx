@@ -29,7 +29,7 @@ import {
 } from '@/features/notifications/hooks'
 import { getAnnouncementReadHref, resolveNotificationLinkHref } from '@/features/notifications/link-targets'
 import type { MessagesTab } from '@/features/notifications/utils/search-params'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { EMPTY_DISPLAY, formatDateTime, formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
@@ -142,7 +142,7 @@ export function MessagesPage({
     try {
       await markReadMutation.mutateAsync({ ids: [item.id] })
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {
@@ -165,7 +165,7 @@ export function MessagesPage({
         message: updatedCount > 0 ? `已将 ${formatNumber(updatedCount)} 条未读通知标为已读` : '当前没有未读通知',
       })
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {

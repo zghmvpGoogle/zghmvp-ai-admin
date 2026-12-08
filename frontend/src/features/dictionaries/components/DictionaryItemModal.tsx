@@ -15,13 +15,13 @@ import { ProChip } from '@/components/common/ProChip'
 import { ProSelect } from '@/components/common/ProSelect'
 import { DICTIONARY_COLOR_OPTIONS, DICTIONARY_STATUS_LABELS } from '@/features/dictionaries/constants'
 import { useCreateDictionaryItemMutation, useUpdateDictionaryItemMutation } from '@/features/dictionaries/hooks'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import type { SessionManager } from '@/lib/session-manager'
 
 const ITEM_VALUE_REGEX = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
 const ITEM_FORM_FIELDS = ['value', 'label', 'color', 'status', 'remark'] as const
 
-export type DictionaryItemDrawerTarget =
+export type DictionaryItemModalTarget =
   | { mode: 'create'; typeDetail: DictionaryTypeDetailResponse }
   | { mode: 'edit'; typeDetail: DictionaryTypeDetailResponse; item: DictionaryItemResponse }
 
@@ -33,21 +33,21 @@ interface DictionaryItemFormValues {
   remark: string
 }
 
-export interface DictionaryItemDrawerProps {
-  target: DictionaryItemDrawerTarget | null
+export interface DictionaryItemModalProps {
+  target: DictionaryItemModalTarget | null
   sessionManager: SessionManager
   onClose: () => void
   onSaved: (mode: 'create' | 'edit', saved: DictionaryItemResponse) => void
   onConflictRefresh: (message: string) => void
 }
 
-export function DictionaryItemDrawer({
+export function DictionaryItemModal({
   target,
   sessionManager,
   onClose,
   onSaved,
   onConflictRefresh,
-}: DictionaryItemDrawerProps) {
+}: DictionaryItemModalProps) {
   const isOpen = target !== null
   const isEdit = target?.mode === 'edit'
   const editingItem = target?.mode === 'edit' ? target.item : null
@@ -129,7 +129,7 @@ export function DictionaryItemDrawer({
         onSaved('edit', res.data)
       }
     } catch (error) {
-      if (isStaleSessionResponseError(error)) {
+      if (isGloballyHandledClientError(error)) {
         return
       }
       if (error instanceof ApiError) {

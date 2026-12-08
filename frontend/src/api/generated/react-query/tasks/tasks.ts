@@ -65,15 +65,20 @@ export type listMyTasksResponse401 = {
   status: 401
 }
 
+export type listMyTasksResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
 export type listMyTasksResponseDefault = {
   data: ErrorResponse
-  status: Exclude<HTTPStatusCodes, 200 | 401>
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403>
 }
 
 export type listMyTasksResponseSuccess = (listMyTasksResponse200) & {
   headers: Headers;
 };
-export type listMyTasksResponseError = (listMyTasksResponse401 | listMyTasksResponseDefault) & {
+export type listMyTasksResponseError = (listMyTasksResponse401 | listMyTasksResponse403 | listMyTasksResponseDefault) & {
   headers: Headers;
 };
 
@@ -196,6 +201,11 @@ export type getMyTaskResponse401 = {
   status: 401
 }
 
+export type getMyTaskResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
 export type getMyTaskResponse404 = {
   data: ErrorResponse
   status: 404
@@ -203,13 +213,13 @@ export type getMyTaskResponse404 = {
 
 export type getMyTaskResponseDefault = {
   data: ErrorResponse
-  status: Exclude<HTTPStatusCodes, 200 | 401 | 404>
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404>
 }
 
 export type getMyTaskResponseSuccess = (getMyTaskResponse200) & {
   headers: Headers;
 };
-export type getMyTaskResponseError = (getMyTaskResponse401 | getMyTaskResponse404 | getMyTaskResponseDefault) & {
+export type getMyTaskResponseError = (getMyTaskResponse401 | getMyTaskResponse403 | getMyTaskResponse404 | getMyTaskResponseDefault) & {
   headers: Headers;
 };
 

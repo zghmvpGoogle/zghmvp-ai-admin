@@ -1,5 +1,5 @@
 import { ErrorCode, type FilterDepartmentNode } from '@/api/generated/model'
-import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 
 export interface FlatFilterDepartmentOption {
   department_id: string
@@ -36,7 +36,7 @@ export function resolveEmployeeActionError(
   message: string
   shouldRefreshList: boolean
 } | null {
-  if (isStaleSessionResponseError(error)) {
+  if (isGloballyHandledClientError(error)) {
     return null
   }
   if (error instanceof ApiError) {

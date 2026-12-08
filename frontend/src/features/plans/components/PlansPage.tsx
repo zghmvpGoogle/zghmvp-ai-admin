@@ -9,7 +9,7 @@ import { getListPlansQueryKey, useListPlans, useUpdatePlanStatus } from '@/api/g
 import { Can, hasPermission } from '@/components/common/Can'
 import { ProRowActions, ProStatusDot, type ProRowActionItem } from '@/components/common/ProChip'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
-import { PlanFormDrawer, type PlanDrawerTarget } from '@/features/plans/components/PlanFormDrawer'
+import { PlanFormModal, type PlanModalTarget } from '@/features/plans/components/PlanFormModal'
 import {
   PlanStatusConfirmDialog,
   type PlanStatusConfirmAction,
@@ -40,7 +40,7 @@ export function PlansPage({
   const queryClient = useQueryClient()
   const permissions = useStore(sessionManager.store, (state) => state.session?.permissions)
 
-  const [drawerTarget, setDrawerTarget] = useState<PlanDrawerTarget | null>(null)
+  const [modalTarget, setModalTarget] = useState<PlanModalTarget | null>(null)
   const [pendingStatusAction, setPendingStatusAction] = useState<PlanStatusConfirmAction | null>(null)
   const [feedback, setFeedback] = useState<PageFeedback | null>(null)
 
@@ -61,7 +61,7 @@ export function PlansPage({
 
   const handleOpenCreate = useCallback(() => {
     setFeedback(null)
-    setDrawerTarget({ mode: 'create' })
+    setModalTarget({ mode: 'create' })
   }, [])
 
   const handleConfirmStatusChange = async () => {
@@ -185,7 +185,7 @@ export function PlansPage({
               label: '编辑',
               onPress: () => {
                 setFeedback(null)
-                setDrawerTarget({ mode: 'edit', planId: plan.plan_id })
+                setModalTarget({ mode: 'edit', planId: plan.plan_id })
               },
             })
           }
@@ -299,16 +299,16 @@ export function PlansPage({
         }
       />
 
-      <PlanFormDrawer
-        target={drawerTarget}
+      <PlanFormModal
+        target={modalTarget}
         onClose={() => {
-          setDrawerTarget(null)
+          setModalTarget(null)
         }}
         onListStale={() => {
           void refreshPlansList()
         }}
         onSuccess={({ mode, plan }) => {
-          setDrawerTarget(null)
+          setModalTarget(null)
           const verb = mode === 'create' ? '创建' : '更新'
           setFeedback({
             status: 'success',

@@ -41,7 +41,7 @@ import {
   useUpdateTenantAiKey,
   useUpdateTenantAiSceneRoute,
 } from '@/features/ai/hooks'
-import { ApiError } from '@/lib/api-client'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatDateTimeMinute, formatNumber } from '@/lib/format'
 import type { SessionManager } from '@/lib/session-manager'
 
@@ -107,6 +107,9 @@ function TenantKeyCard({
       setSuccessMessage('已保存本租户自有密钥')
       await onSaved()
     } catch (err) {
+      if (isGloballyHandledClientError(err)) {
+        return
+      }
       setVersionConflict(err instanceof ApiError && err.code === ErrorCode.OBJECT_VERSION_CONFLICT)
       setErrorMessage(formatAiErrorMessage(err, '保存租户自有密钥失败，请稍后重试'))
     }
@@ -125,6 +128,9 @@ function TenantKeyCard({
       setSuccessMessage('已清除本租户自有密钥')
       await onSaved()
     } catch (err) {
+      if (isGloballyHandledClientError(err)) {
+        return
+      }
       setErrorMessage(formatAiErrorMessage(err, '清除租户自有密钥失败，请稍后重试'))
     }
   }
@@ -146,6 +152,9 @@ function TenantKeyCard({
         setTestResult(resp.data)
       }
     } catch (err) {
+      if (isGloballyHandledClientError(err)) {
+        return
+      }
       setErrorMessage(formatAiErrorMessage(err, '自有密钥连接测试失败，请稍后重试'))
     }
   }
@@ -400,6 +409,9 @@ function TenantSceneRouteCard({
       setSuccessMessage('已保存租户场景路由覆盖')
       await onSaved()
     } catch (err) {
+      if (isGloballyHandledClientError(err)) {
+        return
+      }
       setVersionConflict(err instanceof ApiError && err.code === ErrorCode.OBJECT_VERSION_CONFLICT)
       setErrorMessage(formatAiErrorMessage(err, '保存场景模型路由失败，请稍后重试'))
     }
@@ -414,6 +426,9 @@ function TenantSceneRouteCard({
       setSuccessMessage('已恢复跟随平台默认路由')
       await onSaved()
     } catch (err) {
+      if (isGloballyHandledClientError(err)) {
+        return
+      }
       setErrorMessage(formatAiErrorMessage(err, '恢复默认路由失败，请稍后重试'))
     }
   }

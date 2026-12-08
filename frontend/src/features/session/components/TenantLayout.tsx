@@ -11,11 +11,12 @@ import { AiAssistantToggleButton } from '@/features/ai/components/AiAssistantTog
 import { NotificationBell } from '@/features/notifications/components/NotificationBell'
 import { ReminderHost } from '@/features/notifications/components/ReminderHost'
 import { HeaderAccountMenu } from '@/features/session/components/HeaderAccountMenu'
+import { WorkspaceShellProvider } from '@/features/session/components/RootErrorFallback'
 import { WorkspaceSwitcher } from '@/features/session/components/WorkspaceSwitcher'
 import { PageWatermark } from '@/features/settings/components/PageWatermark'
 import { SupportSessionBanner } from '@/features/support/components/SupportSessionBanner'
 import { TaskIndicator } from '@/features/tasks/components/TaskIndicator'
-import { isStaleSessionResponseError } from '@/lib/api-client'
+import { isGloballyHandledClientError } from '@/lib/api-client'
 import type { SessionManager } from '@/lib/session-manager'
 
 const BRAND_LIGHT = 'brand-light'
@@ -145,7 +146,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
     try {
       await sessionManager.logoutSession()
     } catch (error) {
-      if (!isStaleSessionResponseError(error)) {
+      if (!isGloballyHandledClientError(error)) {
         setLogoutError('退出登录失败，请稍后重试')
       }
     } finally {
@@ -347,7 +348,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
               </div>
             </Card>
           ) : (
-            children
+            <WorkspaceShellProvider>{children}</WorkspaceShellProvider>
           )}
         </main>
 

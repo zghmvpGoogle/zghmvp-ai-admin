@@ -448,25 +448,25 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       await screen.findByRole('grid', { name: '租户列表' })
 
       await user.click(screen.getByRole('button', { name: '开通租户' }))
-      const drawer = await screen.findByRole('dialog')
-      expect(within(drawer).getByRole('heading', { name: '开通租户' })).toBeInTheDocument()
+      const modal = await screen.findByRole('dialog')
+      expect(within(modal).getByRole('heading', { name: '开通租户' })).toBeInTheDocument()
 
       // 确认全量分页加载启用套餐（拉取 2 页，不截断）
       await waitFor(() => {
         expect(capturedPlanPages).toEqual([1, 2])
       })
 
-      await user.type(within(drawer).getByLabelText(/租户编码/), 'gamma_ops')
-      await user.type(within(drawer).getByLabelText(/租户名称/), '伽马运营部')
+      await user.type(within(modal).getByLabelText(/租户编码/), 'gamma_ops')
+      await user.type(within(modal).getByLabelText(/租户名称/), '伽马运营部')
 
       // 选择第 101 个启用套餐
-      await user.click(within(drawer).getByRole('button', { name: /绑定套餐/ }))
+      await user.click(within(modal).getByRole('button', { name: /绑定套餐/ }))
       await user.click(await screen.findByRole('option', { name: /第 101 号企业套餐/ }))
 
       // 远程搜索候选账号：1 个字符不触发请求
-      const searchInput = within(drawer).getByLabelText('搜索已有平台账号')
+      const searchInput = within(modal).getByLabelText('搜索已有平台账号')
       await user.type(searchInput, 'a')
-      expect(within(drawer).getByText(/请至少输入 2 个字符/)).toBeInTheDocument()
+      expect(within(modal).getByText(/请至少输入 2 个字符/)).toBeInTheDocument()
       expect(capturedCandidateKeywords).toEqual([])
 
       // 输入 "al" 触发第 1 次在途请求
@@ -485,13 +485,13 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
         resolveFirstSearch?.()
       })
 
-      const zhangOption = await within(drawer).findByRole('option', { name: /张明/ })
-      expect(within(drawer).queryByRole('option', { name: /李华/ })).not.toBeInTheDocument()
+      const zhangOption = await within(modal).findByRole('option', { name: /张明/ })
+      expect(within(modal).queryByRole('option', { name: /李华/ })).not.toBeInTheDocument()
       await user.click(zhangOption)
-      expect(within(drawer).getByTestId('selected-admin-candidate')).toHaveTextContent('张明')
+      expect(within(modal).getByTestId('selected-admin-candidate')).toHaveTextContent('张明')
 
       // 留空到期时间提交 → expires_at 传 null
-      await user.click(within(drawer).getByRole('button', { name: '提交开通' }))
+      await user.click(within(modal).getByRole('button', { name: '提交开通' }))
 
       // 已有账号模式无一次性密码弹窗，直接打开 6 步进度抽屉并刷新列表
       await waitFor(() => {
@@ -610,28 +610,28 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       await screen.findByRole('grid', { name: '租户列表' })
 
       await user.click(screen.getByRole('button', { name: '开通租户' }))
-      const drawer = await screen.findByRole('dialog')
+      const modal = await screen.findByRole('dialog')
 
-      await user.type(within(drawer).getByLabelText(/租户编码/), 'delta_new')
-      await user.type(within(drawer).getByLabelText(/租户名称/), '德尔塔新建部')
+      await user.type(within(modal).getByLabelText(/租户编码/), 'delta_new')
+      await user.type(within(modal).getByLabelText(/租户名称/), '德尔塔新建部')
 
-      await user.click(await within(drawer).findByRole('button', { name: /绑定套餐/ }))
+      await user.click(await within(modal).findByRole('button', { name: /绑定套餐/ }))
       await user.click(await screen.findByRole('option', { name: /基础套餐/ }))
 
       // 切换至“新建账号”模式
-      await user.click(within(drawer).getByRole('radio', { name: '新建账号' }))
-      await user.type(within(drawer).getByLabelText(/^用户名/), 'delta_admin')
-      await user.type(within(drawer).getByLabelText(/^姓名/), '王五')
-      await user.type(within(drawer).getByLabelText(/^邮箱/), 'delta_admin@example.com')
+      await user.click(within(modal).getByRole('radio', { name: '新建账号' }))
+      await user.type(within(modal).getByLabelText(/^用户名/), 'delta_admin')
+      await user.type(within(modal).getByLabelText(/^姓名/), '王五')
+      await user.type(within(modal).getByLabelText(/^邮箱/), 'delta_admin@example.com')
 
       // 首次提交命中 422 VALIDATION_FAILED → 精准标在对应字段下
-      await user.click(within(drawer).getByRole('button', { name: '提交开通' }))
-      expect(await within(drawer).findByText('租户编码已被占用')).toBeInTheDocument()
-      expect(within(drawer).getByText('管理员用户名已存在')).toBeInTheDocument()
-      expect(within(drawer).getByText('管理员邮箱已被注册')).toBeInTheDocument()
+      await user.click(within(modal).getByRole('button', { name: '提交开通' }))
+      expect(await within(modal).findByText('租户编码已被占用')).toBeInTheDocument()
+      expect(within(modal).getByText('管理员用户名已存在')).toBeInTheDocument()
+      expect(within(modal).getByText('管理员邮箱已被注册')).toBeInTheDocument()
 
       // 再次提交成功 → 弹出一次性密码对话框
-      await user.click(within(drawer).getByRole('button', { name: '提交开通' }))
+      await user.click(within(modal).getByRole('button', { name: '提交开通' }))
 
       const pwdDialog = await screen.findByRole('dialog')
       expect(within(pwdDialog).getByText('初始管理员密码已生成')).toBeInTheDocument()
@@ -813,11 +813,11 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
         await vi.advanceTimersByTimeAsync(50)
       })
 
-      const drawer = screen.getByRole('dialog')
+      const modal = screen.getByRole('dialog')
       expect(provisioningCalls).toBe(1)
-      expect(within(drawer).getByText('实时同步进度中')).toBeInTheDocument()
-      expect(within(drawer).getByText('创建租户数据库')).toBeInTheDocument()
-      expect(within(drawer).getByText('耗时：2.5 秒')).toBeInTheDocument()
+      expect(within(modal).getByText('实时同步进度中')).toBeInTheDocument()
+      expect(within(modal).getByText('创建租户数据库')).toBeInTheDocument()
+      expect(within(modal).getByText('耗时：2.5 秒')).toBeInTheDocument()
 
       // 假定时器推进 15 秒 → 零周期轮询，请求数仍为 1
       await act(async () => {
@@ -866,8 +866,8 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
         await vi.advanceTimersByTimeAsync(50)
       })
       expect(provisioningCalls).toBe(3)
-      expect(within(drawer).getByText('已完成 6 / 6 步')).toBeInTheDocument()
-      expect(within(drawer).queryByText('实时同步进度中')).not.toBeInTheDocument()
+      expect(within(modal).getByText('已完成 6 / 6 步')).toBeInTheDocument()
+      expect(within(modal).queryByText('实时同步进度中')).not.toBeInTheDocument()
 
       // 状态跳变后同步刷新租户列表行
       expect(listCalls).toBeGreaterThanOrEqual(2)
@@ -949,13 +949,13 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       })
       expect(provisioningCalls).toBe(2)
 
-      const drawer = screen.getByRole('dialog')
-      expect(within(drawer).getByText(/目标租户数据库已存在且缺少归属标记/)).toBeInTheDocument()
-      expect(within(drawer).getByRole('button', { name: '续跑' })).toBeInTheDocument()
-      expect(within(drawer).getByRole('button', { name: '放弃开通' })).toBeInTheDocument()
+      const modal = screen.getByRole('dialog')
+      expect(within(modal).getByText(/目标租户数据库已存在且缺少归属标记/)).toBeInTheDocument()
+      expect(within(modal).getByRole('button', { name: '续跑' })).toBeInTheDocument()
+      expect(within(modal).getByRole('button', { name: '放弃开通' })).toBeInTheDocument()
 
       // 关闭抽屉，切换为持续 provisioning 模式并重新打开，随后在中途关闭抽屉 → 不再响应后续事件
-      fireEvent.click(within(drawer).getByRole('button', { name: '关闭' }))
+      fireEvent.click(within(modal).getByRole('button', { name: '关闭' }))
       await act(async () => {
         await vi.advanceTimersByTimeAsync(50)
       })
@@ -1060,10 +1060,10 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
 
       // 1. 打开进度抽屉，点击“放弃开通” → 检查二次确认必含文案，点取消不发请求
       await user.click(within(zetaRow).getByRole('button', { name: '查看进度' }))
-      const drawer = await screen.findByRole('dialog')
-      expect(await within(drawer).findByText(/初始化租户元数据失败/)).toBeInTheDocument()
+      const modal = await screen.findByRole('dialog')
+      expect(await within(modal).findByText(/初始化租户元数据失败/)).toBeInTheDocument()
 
-      await user.click(within(drawer).getByRole('button', { name: '放弃开通' }))
+      await user.click(within(modal).getByRole('button', { name: '放弃开通' }))
       const confirmDialog = await screen.findByRole('alertdialog')
       expect(within(confirmDialog).getByText(/将删除该租户的数据库并清除登记，不可恢复/)).toBeInTheDocument()
       await user.click(within(confirmDialog).getByRole('button', { name: '取消' }))
@@ -1073,14 +1073,14 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       expect(abandonCalls).toBe(0)
 
       // 2. 在进度抽屉中点击“续跑” → 202 并刷新列表
-      await user.click(within(drawer).getByRole('button', { name: '续跑' }))
+      await user.click(within(modal).getByRole('button', { name: '续跑' }))
       await waitFor(() => {
         expect(retryCalls).toBe(1)
         expect(listCalls).toBeGreaterThanOrEqual(2)
       })
 
       // 3. 关闭抽屉后从行操作触发“放弃开通”确认 → 204 并刷新列表
-      await user.click(within(drawer).getByRole('button', { name: '关闭' }))
+      await user.click(within(modal).getByRole('button', { name: '关闭' }))
       await waitFor(() => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
       })
@@ -1162,13 +1162,13 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       await user.click(
         within(within(table).getByRole('row', { name: 'zeta' })).getByRole('button', { name: '查看进度' }),
       )
-      const drawer = await screen.findByRole('dialog')
-      await within(drawer).findByText(/建库失败/)
+      const modal = await screen.findByRole('dialog')
+      await within(modal).findByText(/建库失败/)
       expect(provisioningCalls).toBe(1)
 
       // 1. 409 TENANT_STATE_CONFLICT → 提示中文冲突、保持进度抽屉打开、同时刷新进度与列表
-      await user.click(within(drawer).getByRole('button', { name: '续跑' }))
-      expect(await within(drawer).findByText('租户当前状态不允许该操作')).toBeInTheDocument()
+      await user.click(within(modal).getByRole('button', { name: '续跑' }))
+      expect(await within(modal).findByText('租户当前状态不允许该操作')).toBeInTheDocument()
       expect(screen.queryByText('RAW_RETRY_CONFLICT_MUST_NOT_APPEAR')).not.toBeInTheDocument()
       await waitFor(() => {
         expect(provisioningCalls).toBe(2)
@@ -1176,7 +1176,7 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       })
 
       // 2. 404 NOT_FOUND → 关闭进度抽屉、展示中文提示并刷新列表
-      await user.click(within(drawer).getByRole('button', { name: '续跑' }))
+      await user.click(within(modal).getByRole('button', { name: '续跑' }))
       await waitFor(() => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
       })
@@ -1219,10 +1219,10 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       expect(within(zetaRow).queryByRole('button', { name: '放弃开通' })).not.toBeInTheDocument()
 
       await user.click(within(zetaRow).getByRole('button', { name: '查看进度' }))
-      const drawer = await screen.findByRole('dialog')
-      await within(drawer).findByText(/建库失败/)
-      expect(within(drawer).getByRole('button', { name: '续跑' })).toBeInTheDocument()
-      expect(within(drawer).queryByRole('button', { name: '放弃开通' })).not.toBeInTheDocument()
+      const modal = await screen.findByRole('dialog')
+      await within(modal).findByText(/建库失败/)
+      expect(within(modal).getByRole('button', { name: '续跑' })).toBeInTheDocument()
+      expect(within(modal).queryByRole('button', { name: '放弃开通' })).not.toBeInTheDocument()
     } finally {
       manager.dispose()
     }
@@ -1359,18 +1359,18 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       await user.click(
         within(within(table).getByRole('row', { name: 'zeta' })).getByRole('button', { name: '查看进度' }),
       )
-      const drawer = await screen.findByRole('dialog')
-      await within(drawer).findByText(/建库失败/)
+      const modal = await screen.findByRole('dialog')
+      await within(modal).findByText(/建库失败/)
       expect(provisioningCalls).toBe(1)
 
-      await user.click(within(drawer).getByRole('button', { name: '放弃开通' }))
+      await user.click(within(modal).getByRole('button', { name: '放弃开通' }))
       const confirmDialog = await screen.findByRole('alertdialog')
       await user.click(within(confirmDialog).getByRole('button', { name: '确认放弃开通' }))
 
       await waitFor(() => {
         expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
       })
-      expect(await within(drawer).findByText('租户当前状态不允许该操作')).toBeInTheDocument()
+      expect(await within(modal).findByText('租户当前状态不允许该操作')).toBeInTheDocument()
       expect(screen.queryByText('RAW_ABANDON_CONFLICT_MUST_NOT_APPEAR')).not.toBeInTheDocument()
       await waitFor(() => {
         expect(provisioningCalls).toBe(2)
@@ -1489,12 +1489,12 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
         await vi.advanceTimersByTimeAsync(50)
       })
 
-      const drawer = screen.getByRole('dialog')
+      const modal = screen.getByRole('dialog')
       expect(provisioningCalls).toBe(1)
-      expect(within(drawer).getByText(OLD_ATTEMPT_ID)).toBeInTheDocument()
+      expect(within(modal).getByText(OLD_ATTEMPT_ID)).toBeInTheDocument()
 
       // 手动刷新挂起旧批次 GET #2
-      fireEvent.click(within(drawer).getByRole('button', { name: '刷新进度' }))
+      fireEvent.click(within(modal).getByRole('button', { name: '刷新进度' }))
       await act(async () => {
         await vi.advanceTimersByTimeAsync(20)
       })
@@ -1502,13 +1502,13 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       expect(releaseStaleGet).not.toBeNull()
 
       // 在旧 GET #2 在途时点击“续跑” → 取消旧 GET 并返回新批次 202
-      fireEvent.click(within(drawer).getByRole('button', { name: '续跑' }))
+      fireEvent.click(within(modal).getByRole('button', { name: '续跑' }))
       await act(async () => {
         await vi.advanceTimersByTimeAsync(50)
       })
       expect(staleGetAborted).toBe(true)
-      expect(within(drawer).getByText(NEW_ATTEMPT_ID)).toBeInTheDocument()
-      expect(within(drawer).getByText('实时同步进度中')).toBeInTheDocument()
+      expect(within(modal).getByText(NEW_ATTEMPT_ID)).toBeInTheDocument()
+      expect(within(modal).getByText('实时同步进度中')).toBeInTheDocument()
 
       // 放行旧批次 failed 响应 → 不得覆盖新批次
       act(() => {
@@ -1517,9 +1517,9 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       await act(async () => {
         await vi.advanceTimersByTimeAsync(50)
       })
-      expect(within(drawer).getByText(NEW_ATTEMPT_ID)).toBeInTheDocument()
-      expect(within(drawer).queryByText(/迟到的旧批次失败响应/)).not.toBeInTheDocument()
-      expect(within(drawer).getByText('实时同步进度中')).toBeInTheDocument()
+      expect(within(modal).getByText(NEW_ATTEMPT_ID)).toBeInTheDocument()
+      expect(within(modal).queryByText(/迟到的旧批次失败响应/)).not.toBeInTheDocument()
+      expect(within(modal).getByText('实时同步进度中')).toBeInTheDocument()
 
       const listCallsBeforeReady = listCalls
 
@@ -1543,8 +1543,8 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
         await vi.advanceTimersByTimeAsync(50)
       })
       expect(provisioningCalls).toBe(3)
-      expect(within(drawer).getByText('已完成 6 / 6 步')).toBeInTheDocument()
-      expect(within(drawer).queryByText('实时同步进度中')).not.toBeInTheDocument()
+      expect(within(modal).getByText('已完成 6 / 6 步')).toBeInTheDocument()
+      expect(within(modal).queryByText('实时同步进度中')).not.toBeInTheDocument()
       expect(listCalls).toBeGreaterThan(listCallsBeforeReady)
       expect(
         within(within(table).getByRole('row', { name: 'zeta', hidden: true })).getByText('已就绪'),
@@ -1608,32 +1608,32 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
     try {
       await screen.findByRole('grid', { name: '租户列表' })
       await user.click(screen.getByRole('button', { name: '开通租户' }))
-      const drawer = await screen.findByRole('dialog')
+      const modal = await screen.findByRole('dialog')
 
-      await user.type(within(drawer).getByLabelText(/租户编码/), 'omega_b3')
-      await user.type(within(drawer).getByLabelText(/租户名称/), '欧米茄测试部')
-      await user.click(await within(drawer).findByRole('button', { name: /绑定套餐/ }))
+      await user.type(within(modal).getByLabelText(/租户编码/), 'omega_b3')
+      await user.type(within(modal).getByLabelText(/租户名称/), '欧米茄测试部')
+      await user.click(await within(modal).findByRole('button', { name: /绑定套餐/ }))
       await user.click(await screen.findByRole('option', { name: /基础套餐/ }))
 
-      await user.click(within(drawer).getByRole('radio', { name: '新建账号' }))
-      await user.type(within(drawer).getByLabelText(/^用户名/), 'omega_admin')
-      await user.type(within(drawer).getByLabelText(/^姓名/), '赵六')
-      await user.type(within(drawer).getByLabelText(/^邮箱/), 'omega_admin@example.com')
+      await user.click(within(modal).getByRole('radio', { name: '新建账号' }))
+      await user.type(within(modal).getByLabelText(/^用户名/), 'omega_admin')
+      await user.type(within(modal).getByLabelText(/^姓名/), '赵六')
+      await user.type(within(modal).getByLabelText(/^邮箱/), 'omega_admin@example.com')
 
       // 在截止点前 1ms 填入到期时间，此时合法无报错
-      const expiryPicker = within(drawer).getByRole('group', { name: /到期时间/ })
+      const expiryPicker = within(modal).getByRole('group', { name: /到期时间/ })
       await fillProDateTimePicker(user, expiryPicker, '2030-06-15T18:30')
-      expect(within(drawer).queryByText('到期时间必须晚于当前时间')).not.toBeInTheDocument()
+      expect(within(modal).queryByText('到期时间必须晚于当前时间')).not.toBeInTheDocument()
 
       // 提交瞬间推进时钟跨过截止点 → 必须报错并拦截 POST，绝不静默降级为 null
       currentNowMs = deadlineMs
-      await user.click(within(drawer).getByRole('button', { name: '提交开通' }))
-      expect(await within(drawer).findByText('到期时间必须晚于当前时间')).toBeInTheDocument()
+      await user.click(within(modal).getByRole('button', { name: '提交开通' }))
+      expect(await within(modal).findByText('到期时间必须晚于当前时间')).toBeInTheDocument()
       expect(capturedBodies).toHaveLength(0)
 
       // 调整为晚于当前时间的未来时刻 → 正常提交带 +08:00 时区的 ISO-8601 字符串
       await fillProDateTimePicker(user, expiryPicker, '2030-06-15T18:35')
-      await user.click(within(drawer).getByRole('button', { name: '提交开通' }))
+      await user.click(within(modal).getByRole('button', { name: '提交开通' }))
       await waitFor(() => {
         expect(capturedBodies).toHaveLength(1)
       })

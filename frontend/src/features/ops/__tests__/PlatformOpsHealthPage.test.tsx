@@ -13,6 +13,7 @@ import {
 } from '@/api/generated/model'
 import { handlers, responseExamples } from '@/api/generated/msw/handlers'
 import { createAppRouter } from '@/app/router'
+import { OpsDetailModal } from '@/features/ops/components/OpsDetailModal'
 import { setDefaultApiRuntime } from '@/lib/api-client'
 import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'
@@ -310,5 +311,53 @@ describe('PlatformOpsHealthPage 平台运维健康监控页', () => {
     const forbiddenRegion = await screen.findByRole('region', { name: '无权限访问' })
     expect(within(forbiddenRegion).getByText('无权限访问')).toBeInTheDocument()
     expect(healthFetchCount).toBe(0)
+  })
+
+  test('OpsDetailModal 关闭退出动画期间保留上一份目标内容，避免淡出时闪白或退化为空标题', async () => {
+    const tenantDbComp = HEALTH_CRITICAL_REPORT.components.find((item) => item.key === 'tenant_dbs')
+    if (!tenantDbComp) {
+      throw new Error('缺少 tenant_dbs 测试夹具')
+    }
+
+    let simulateExit = false
+    let finishExit!: () => void
+    const exitFinished = new Promise<Animation>((resolve) => {
+      finishExit = () => {
+        resolve({} as Animation)
+      }
+    })
+    const proto = Element.prototype as unknown as { getAnimations?: () => Animation[] }
+    const hadOwnGetAnimations = Object.prototype.hasOwnProperty.call(proto, 'getAnimations')
+    const originalGetAnimations = proto.getAnimations
+    proto.getAnimations = () =>
+      simulateExit ? ([{ playState: 'running', finished: exitFinished }] as unknown as Animation[]) : []
+
+    try {
+      const { rerender } = render(
+        <OpsDetailModal target={{ kind: 'component', component: tenantDbComp }} onClose={() => {}} />,
+      )
+      expect(screen.getByText('组件指标详情 · 租户数据库')).toBeInTheDocument()
+      expect(screen.getByTestId('ops-detail-metric-behind_head_count')).toHaveTextContent('1')
+
+      simulateExit = true
+      rerender(<OpsDetailModal target={null} onClose={() => {}} />)
+
+      const exitingModal = screen.getByTestId('ops-detail-modal')
+      expect(within(exitingModal).getByText('组件指标详情 · 租户数据库')).toBeInTheDocument()
+      expect(within(exitingModal).getByTestId('ops-detail-metric-behind_head_count')).toHaveTextContent('1')
+
+      act(() => {
+        finishExit()
+      })
+      await waitFor(() => {
+        expect(screen.queryByTestId('ops-detail-modal')).toBeNull()
+      })
+    } finally {
+      if (hadOwnGetAnimations) {
+        proto.getAnimations = originalGetAnimations
+      } else {
+        delete proto.getAnimations
+      }
+    }
   })
 })
