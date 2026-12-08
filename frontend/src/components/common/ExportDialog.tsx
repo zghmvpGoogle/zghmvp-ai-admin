@@ -121,6 +121,7 @@ export function ExportDialog({
   const activeRunIdRef = useRef(0)
   const lastStateVersionRef = useRef(0)
   const syncInFlightRef = useRef(false)
+  const syncPendingRef = useRef<{ runId: number; exportId: string } | null>(null)
   const callbacksRef = useRef({
     getExport,
     downloadExport,
@@ -143,6 +144,7 @@ export function ExportDialog({
     activeRunIdRef.current += 1
     lastStateVersionRef.current = 0
     syncInFlightRef.current = false
+    syncPendingRef.current = null
   }, [])
 
   useEffect(() => {
@@ -199,41 +201,56 @@ export function ExportDialog({
 
   const syncExportStatus = useCallback(
     async (runId: number, exportId: string) => {
-      if (!isRunActive(runId) || syncInFlightRef.current) {
+      if (!isRunActive(runId)) {
+        return
+      }
+      if (syncInFlightRef.current) {
+        syncPendingRef.current = { runId, exportId }
         return
       }
       syncInFlightRef.current = true
+      let nextTarget: { runId: number; exportId: string } | null = { runId, exportId }
       try {
-        const job = await callbacksRef.current.getExport(exportId)
-        if (!isRunActive(runId)) {
-          return
-        }
+        while (nextTarget !== null) {
+          const current = nextTarget
+          nextTarget = null
+          syncPendingRef.current = null
+          const job = await callbacksRef.current.getExport(current.exportId)
+          if (!isRunActive(current.runId)) {
+            return
+          }
 
-        if (job.status === ExportJobStatus.empty) {
-          setUiState({ phase: 'empty' })
-          return
-        }
-        if (job.status === ExportJobStatus.failed) {
-          setUiState({
-            phase: 'error',
-            message: job.error_message?.trim() || '导出任务生成失败，请重新发起导出',
-          })
-          return
-        }
-        if (job.status === ExportJobStatus.ready) {
-          await performDownload(runId, exportId, job.file_name ?? null, job.row_count ?? null)
-          return
-        }
+          if (job.status === ExportJobStatus.empty) {
+            setUiState({ phase: 'empty' })
+            return
+          }
+          if (job.status === ExportJobStatus.failed) {
+            setUiState({
+              phase: 'error',
+              message: job.error_message?.trim() || '导出任务生成失败，请重新发起导出',
+            })
+            return
+          }
+          if (job.status === ExportJobStatus.ready) {
+            await performDownload(current.runId, current.exportId, job.file_name ?? null, job.row_count ?? null)
+            return
+          }
 
-        setUiState((prev) =>
-          prev.phase === 'waiting' && prev.exportId === exportId
-            ? {
-                ...prev,
-                rowCount: job.row_count ?? prev.rowCount,
-                notice: undefined,
-              }
-            : prev,
-        )
+          setUiState((prev) =>
+            prev.phase === 'waiting' && prev.exportId === current.exportId
+              ? {
+                  ...prev,
+                  rowCount: job.row_count ?? prev.rowCount,
+                  notice: undefined,
+                }
+              : prev,
+          )
+
+          const pending = syncPendingRef.current as { runId: number; exportId: string } | null
+          if (pending !== null && isRunActive(pending.runId)) {
+            nextTarget = pending
+          }
+        }
       } catch (error) {
         if (!isRunActive(runId)) {
           return
@@ -256,6 +273,7 @@ export function ExportDialog({
         setUiState({ phase: 'error', message: resolved.message })
       } finally {
         syncInFlightRef.current = false
+        syncPendingRef.current = null
       }
     },
     [isRunActive, performDownload],

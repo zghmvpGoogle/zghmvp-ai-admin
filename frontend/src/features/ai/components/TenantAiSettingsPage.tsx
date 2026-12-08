@@ -1,7 +1,7 @@
 import { Alert, Button, Card, CloseButton, Input, Label, ProgressBar, Spinner, Tabs } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { BookOpen, KeyRound, RefreshCw, RotateCcw, Sparkles, Wifi } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import {
@@ -72,9 +72,16 @@ function TenantKeyCard({
   canEdit: boolean
   onSaved: () => Promise<void>
 }) {
-  const updateKeyMutation = useUpdateTenantAiKey()
+  const updateKeyMutation = useUpdateTenantAiKey({ mutation: { gcTime: 0 } })
   const deleteKeyMutation = useDeleteTenantAiKey()
   const testKeyMutation = useTestTenantAiKey()
+  const resetUpdateKey = updateKeyMutation.reset
+
+  useEffect(() => {
+    return () => {
+      resetUpdateKey()
+    }
+  }, [resetUpdateKey])
 
   const defaultModelId = providerModels[0]?.model_id ?? ''
   const [apiKeyInput, setApiKeyInput] = useState('')
@@ -112,6 +119,8 @@ function TenantKeyCard({
       }
       setVersionConflict(err instanceof ApiError && err.code === ErrorCode.OBJECT_VERSION_CONFLICT)
       setErrorMessage(formatAiErrorMessage(err, '保存租户自有密钥失败，请稍后重试'))
+    } finally {
+      updateKeyMutation.reset()
     }
   }
 

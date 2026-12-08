@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.authorization import (
     TenantContext,
     align_read_grants_to_snapshot,
+    allowed_domains,
     authorize_record,
     has_permission_anywhere,
     scope_filter,
@@ -1995,11 +1996,18 @@ async def _visible_tenant_approvals(
         HighRiskApproval.scope == ApprovalScope.TENANT.value,
         HighRiskApproval.tenant_id == ctx.tenant_id,
     )
+    all_dept_ids = set((await tenant_session.execute(select(Department.id))).scalars().all())
+    readable_domains = allowed_domains(ctx, APPROVAL_REQUEST_READ)
+    if bool(all_dept_ids) and all_dept_ids.issubset(readable_domains):
+        return tenant_clause
+
     initiator_ids = (
         (await platform_session.execute(select(HighRiskApproval.initiator_employee_id).where(tenant_clause).distinct()))
         .scalars()
         .all()
     )
+    if not initiator_ids:
+        return false()
     visible_initiator_ids = (
         (
             await tenant_session.execute(
@@ -2017,6 +2025,8 @@ async def _visible_tenant_approvals(
         .scalars()
         .all()
     )
+    if not visible_initiator_ids:
+        return false()
     return and_(tenant_clause, HighRiskApproval.initiator_employee_id.in_(visible_initiator_ids))
 
 

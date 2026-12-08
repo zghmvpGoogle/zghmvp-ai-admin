@@ -62,6 +62,7 @@ export function WorkspaceLandingPage({ session, sessionManager }: WorkspaceLandi
           if (
             error.code === ErrorCode.AUTH_REQUIRED ||
             error.code === ErrorCode.AUTH_SESSION_REVOKED ||
+            error.code === ErrorCode.AUTH_SESSION_STALE ||
             error.code === ErrorCode.PASSWORD_CHANGE_REQUIRED ||
             error.code === ErrorCode.TENANT_MAINTENANCE ||
             error.code === ErrorCode.TENANT_UNAVAILABLE ||
@@ -98,6 +99,7 @@ export function WorkspaceLandingPage({ session, sessionManager }: WorkspaceLandi
           if (
             error.code === ErrorCode.AUTH_REQUIRED ||
             error.code === ErrorCode.AUTH_SESSION_REVOKED ||
+            error.code === ErrorCode.AUTH_SESSION_STALE ||
             error.code === ErrorCode.PASSWORD_CHANGE_REQUIRED
           ) {
             return

@@ -24,6 +24,7 @@ from app.db.platform.auth_sessions import SessionType
 from app.db.platform.plans import Plan
 from app.db.platform.support_access import SupportAccessGrant
 from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
+from app.db.tenant.employees import Employee, EmployeeType
 
 # 按子模块导入：app.tenancy 包初始化会经迁移器反向导入 app.auth，直接导入包会形成循环
 from app.tenancy.schema_version import get_tenant_schema_head
@@ -301,6 +302,29 @@ async def verify_tenant_workspace_access(
     if plan is None:
         raise RuntimeError(f"租户 {tenant.id} 绑定的功能套餐不存在")
     return tenant, plan, membership, frozenset(plan.permission_codes)
+
+
+async def resolve_tenant_member_employee_id(
+    tenant_session: AsyncSession,
+    *,
+    account_id: UUID,
+) -> UUID:
+    """在当前租户库中按正常成员类型解析当前平台账号对应的员工编号；缺失时统一返回 PROFILE_MISSING。"""
+    employee_id = (
+        await tenant_session.execute(
+            select(Employee.id).where(
+                Employee.account_id == account_id,
+                Employee.employee_type == EmployeeType.MEMBER.value,
+            )
+        )
+    ).scalar_one_or_none()
+    if employee_id is None:
+        raise AppError(
+            ErrorCode.TENANT_UNAVAILABLE,
+            "当前账号在该租户中缺少员工资料",
+            detail={"reason": TenantUnavailableReason.PROFILE_MISSING.value},
+        )
+    return employee_id
 
 
 async def verify_platform_admin_available(session: AsyncSession, *, account_id: UUID) -> None:

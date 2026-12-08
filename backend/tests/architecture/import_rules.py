@@ -294,16 +294,34 @@ def _expand_from_targets(base: str, aliases: list[ast.alias]) -> list[str]:
     parts = base.split(".") if base else []
     should_append_name = base in {
         "app",
+        "app.db",
+        "app.db.platform",
+        "app.db.tenant",
         "app.modules",
         "app.tasks",
         "app.tasks.dispatch",
-        "app.db.platform",
-        "app.db.tenant",
+        "migrations",
+        "migrations.platform",
+        "migrations.tenant",
     } or (len(parts) == 3 and parts[0] == "app" and parts[1] == "modules")
-    if not should_append_name:
-        return [base] if base else []
 
     targets: list[str] = []
+    if not should_append_name:
+        # 即使 base 不在显式展开集合中，只要 base + alias 指向双库或迁移隔离边界，仍展开为独立导入边
+        cross_db_targets = [
+            f"{base}.{alias.name}"
+            for alias in aliases
+            if base
+            and alias.name != "*"
+            and any(
+                _matches_prefix(f"{base}.{alias.name}", prefix)
+                for prefix in ("app.db.platform", "app.db.tenant", "migrations.platform", "migrations.tenant")
+            )
+        ]
+        if cross_db_targets:
+            return cross_db_targets
+        return [base] if base else []
+
     for alias in aliases:
         if alias.name == "*":
             if base == "app.tasks.dispatch":
@@ -364,8 +382,26 @@ def _dotted_expr_name(node: ast.AST) -> str | None:
     return None
 
 
-def import_violations(edges: list[ImportEdge]) -> list[str]:
+def cross_db_import_violations(edges: list[ImportEdge]) -> list[str]:
+    """R1: 平台库/平台迁移与租户库/租户迁移严禁相互导入（含包级 from app.db import platform|tenant 与相对导入）。"""
     violations: list[str] = []
+    for edge in edges:
+        src = edge.importer
+        dst = edge.imported
+        loc = f"{src}:{edge.lineno}"
+        src_is_platform = _matches_prefix(src, "app.db.platform") or _matches_prefix(src, "migrations.platform")
+        src_is_tenant = _matches_prefix(src, "app.db.tenant") or _matches_prefix(src, "migrations.tenant")
+        dst_is_platform = _matches_prefix(dst, "app.db.platform") or _matches_prefix(dst, "migrations.platform")
+        dst_is_tenant = _matches_prefix(dst, "app.db.tenant") or _matches_prefix(dst, "migrations.tenant")
+        if src_is_platform and dst_is_tenant:
+            violations.append(f"[R1] {loc} 平台库/平台迁移禁止导入租户库模块 {dst}")
+        elif src_is_tenant and dst_is_platform:
+            violations.append(f"[R1] {loc} 租户库/租户迁移禁止导入平台库模块 {dst}")
+    return violations
+
+
+def import_violations(edges: list[ImportEdge]) -> list[str]:
+    violations: list[str] = cross_db_import_violations(edges)
     for edge in edges:
         src = edge.importer
         dst = edge.imported

@@ -6,7 +6,7 @@ import { useStore } from 'zustand'
 import { ErrorCode, TenantApprovalActionInput, type EmployeeRoleAssignmentItem } from '@/api/generated/model'
 import { Can, hasPermission } from '@/components/common/Can'
 import { ProChip } from '@/components/common/ProChip'
-import { ProDateTimePicker } from '@/components/common/ProDateTimePicker'
+import { INCOMPLETE_DATETIME_ERROR, ProDateTimePicker } from '@/components/common/ProDateTimePicker'
 import { ProSelect } from '@/components/common/ProSelect'
 import { CreateApprovalModal, type CreateApprovalTarget } from '@/features/approvals/components/CreateApprovalModal'
 import { flattenDepartmentTree } from '@/features/org/utils/department-tree'
@@ -66,6 +66,8 @@ export function EmployeeRoleAssignmentsSection({
   const [selectedDepartmentId, setSelectedDepartmentId] = useState('')
   const [selectedRoleId, setSelectedRoleId] = useState('')
   const [expiresAtLocal, setExpiresAtLocal] = useState('')
+  const [expiresAtIncomplete, setExpiresAtIncomplete] = useState(false)
+  const [expiresAtError, setExpiresAtError] = useState<string | null>(null)
   const [pendingApprovalPayload, setPendingApprovalPayload] = useState<CreateApprovalTarget | null>(null)
   const [approvalTarget, setApprovalTarget] = useState<CreateApprovalTarget | null>(null)
   const [revokingId, setRevokingId] = useState<string | null>(null)
@@ -103,14 +105,21 @@ export function EmployeeRoleAssignmentsSection({
       setFeedback({ status: 'danger', message: '请先选择生效部门域与角色' })
       return
     }
+    if (expiresAtIncomplete) {
+      setExpiresAtError(INCOMPLETE_DATETIME_ERROR)
+      setFeedback({ status: 'danger', message: INCOMPLETE_DATETIME_ERROR })
+      return
+    }
     let expiresAtIso: string | null = null
     if (expiresAtLocal.trim()) {
       expiresAtIso = parseShanghaiDateTimeLocalToIso(expiresAtLocal)
       if (expiresAtIso === null) {
+        setExpiresAtError('到期时间格式无效')
         setFeedback({ status: 'danger', message: '到期时间格式无效' })
         return
       }
     }
+    setExpiresAtError(null)
     setFeedback(null)
     setPendingApprovalPayload(null)
 
@@ -126,6 +135,8 @@ export function EmployeeRoleAssignmentsSection({
       if (res.status === 201) {
         setSelectedRoleId('')
         setExpiresAtLocal('')
+        setExpiresAtIncomplete(false)
+        setExpiresAtError(null)
         setFeedback({
           status: 'success',
           message: `已为员工授予「${res.data.role.name}」（生效域：${res.data.department.name}）`,
@@ -322,8 +333,20 @@ export function EmployeeRoleAssignmentsSection({
                 aria-label="可选到期时间"
                 value={expiresAtLocal}
                 disabled={isMutating}
+                isInvalid={Boolean(expiresAtError)}
+                error={expiresAtError}
                 onChange={(nextValue) => {
                   setExpiresAtLocal(nextValue)
+                  setExpiresAtIncomplete(false)
+                  setExpiresAtError(null)
+                  setFeedback((prev) => (prev?.message === INCOMPLETE_DATETIME_ERROR ? null : prev))
+                }}
+                onIncompleteChange={(incomplete) => {
+                  setExpiresAtIncomplete(incomplete)
+                  if (!incomplete) {
+                    setExpiresAtError(null)
+                    setFeedback((prev) => (prev?.message === INCOMPLETE_DATETIME_ERROR ? null : prev))
+                  }
                 }}
                 fullWidth={false}
                 className="w-56"

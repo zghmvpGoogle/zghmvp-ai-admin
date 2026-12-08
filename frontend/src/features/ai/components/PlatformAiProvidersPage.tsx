@@ -1,7 +1,7 @@
 import { Alert, Button, Card, CloseButton, Input, Modal, Spinner, Switch, Tabs } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { BookOpen, KeyRound, Plus, RefreshCw, ShieldCheck, Sparkles, Wifi } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import {
@@ -101,8 +101,15 @@ function PlatformProviderCard({
   canEdit: boolean
   onSaved: () => Promise<void>
 }) {
-  const updateProviderMutation = useUpdatePlatformAiProvider()
+  const updateProviderMutation = useUpdatePlatformAiProvider({ mutation: { gcTime: 0 } })
   const testProviderMutation = useTestPlatformAiProvider()
+  const resetUpdateProvider = updateProviderMutation.reset
+
+  useEffect(() => {
+    return () => {
+      resetUpdateProvider()
+    }
+  }, [resetUpdateProvider])
 
   const models = provider.models ?? []
   const defaultTestModelId = models[0]?.model_id ?? ''
@@ -164,6 +171,8 @@ function PlatformProviderCard({
         versionConflict: isConflict,
         errorMessage: formatAiErrorMessage(err, '保存供应商配置失败，请稍后重试'),
       }))
+    } finally {
+      updateProviderMutation.reset()
     }
   }
 

@@ -26,7 +26,7 @@ import {
 } from '@/api/generated/model'
 import { Can, hasPermission } from '@/components/common/Can'
 import { ProChip } from '@/components/common/ProChip'
-import { ProDateTimePicker } from '@/components/common/ProDateTimePicker'
+import { INCOMPLETE_DATETIME_ERROR, ProDateTimePicker } from '@/components/common/ProDateTimePicker'
 import { ProNumberInput } from '@/components/common/ProNumberInput'
 import { ProSelect } from '@/components/common/ProSelect'
 import { RichTextEditor } from '@/components/common/rich-text/RichTextEditor'
@@ -176,9 +176,13 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
   const [scheduledAtLocal, setScheduledAtLocal] = useState<string>(() =>
     toShanghaiDateTimeLocalValue(initialDetail?.scheduled_at),
   )
+  const [scheduledAtIncomplete, setScheduledAtIncomplete] = useState(false)
+  const [scheduledAtError, setScheduledAtError] = useState<string | null>(null)
   const [expiresAtLocal, setExpiresAtLocal] = useState<string>(() =>
     toShanghaiDateTimeLocalValue(initialDetail?.expires_at),
   )
+  const [expiresAtIncomplete, setExpiresAtIncomplete] = useState(false)
+  const [expiresAtError, setExpiresAtError] = useState<string | null>(null)
   const [pinned, setPinned] = useState<boolean>(initialDetail?.pinned ?? false)
   const [isDirty, setIsDirty] = useState<boolean>(false)
 
@@ -355,6 +359,16 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
         return `最短阅读秒数须为 0 至 ${String(maxMinReadSeconds)} 之间的整数`
       }
     }
+    if (scheduledAtIncomplete) {
+      setScheduledAtError(INCOMPLETE_DATETIME_ERROR)
+      return INCOMPLETE_DATETIME_ERROR
+    }
+    if (expiresAtIncomplete) {
+      setExpiresAtError(INCOMPLETE_DATETIME_ERROR)
+      return INCOMPLETE_DATETIME_ERROR
+    }
+    setScheduledAtError(null)
+    setExpiresAtError(null)
     if (forPublish) {
       if (!hasAnyTarget(workspace, tenantTargets, platformTargets)) {
         return workspace === 'platform'
@@ -991,9 +1005,21 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
                   aria-label="定时发布时间"
                   disabled={!canEditForm}
                   value={scheduledAtLocal}
+                  isInvalid={Boolean(scheduledAtError)}
+                  error={scheduledAtError}
                   onChange={(nextValue) => {
                     setScheduledAtLocal(nextValue)
+                    setScheduledAtIncomplete(false)
+                    setScheduledAtError(null)
+                    setFeedback((prev) => (prev?.message === INCOMPLETE_DATETIME_ERROR ? null : prev))
                     setIsDirty(true)
+                  }}
+                  onIncompleteChange={(incomplete) => {
+                    setScheduledAtIncomplete(incomplete)
+                    if (!incomplete) {
+                      setScheduledAtError(null)
+                      setFeedback((prev) => (prev?.message === INCOMPLETE_DATETIME_ERROR ? null : prev))
+                    }
                   }}
                 />
                 <span className="font-normal text-muted">留空表示提交后立即生效。</span>
@@ -1010,9 +1036,21 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
                   clearable={level !== NotificationLevel.banner}
                   disabled={!canEditForm}
                   value={expiresAtLocal}
+                  isInvalid={Boolean(expiresAtError)}
+                  error={expiresAtError}
                   onChange={(nextValue) => {
                     setExpiresAtLocal(nextValue)
+                    setExpiresAtIncomplete(false)
+                    setExpiresAtError(null)
+                    setFeedback((prev) => (prev?.message === INCOMPLETE_DATETIME_ERROR ? null : prev))
                     setIsDirty(true)
+                  }}
+                  onIncompleteChange={(incomplete) => {
+                    setExpiresAtIncomplete(incomplete)
+                    if (!incomplete) {
+                      setExpiresAtError(null)
+                      setFeedback((prev) => (prev?.message === INCOMPLETE_DATETIME_ERROR ? null : prev))
+                    }
                   }}
                 />
                 <span className="font-normal text-muted">

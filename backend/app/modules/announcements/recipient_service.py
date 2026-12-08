@@ -22,7 +22,7 @@ from app.auth.tenant_audit import (
     TenantAuditOutcome,
     write_tenant_audit,
 )
-from app.auth.workspace_access import verify_tenant_workspace_access
+from app.auth.workspace_access import resolve_tenant_member_employee_id, verify_tenant_workspace_access
 from app.core.errors import AppError, ErrorCode
 from app.core.pagination import clamp_page_size
 from app.core.settings import FileDeliveryMode
@@ -39,7 +39,6 @@ from app.db.tenant.announcements import (
     AnnouncementVersion,
     AnnouncementVersionFile,
 )
-from app.db.tenant.employees import Employee
 from app.modules.announcements._common import (
     compute_ack_available_at,
     compute_remaining_seconds,
@@ -108,12 +107,7 @@ def _require_tenant_working_session(auth_session: AuthenticatedSession) -> UUID:
 
 
 async def _load_actor_employee_id(tenant_session: AsyncSession, account_id: UUID) -> UUID:
-    emp_id = (
-        await tenant_session.execute(select(Employee.id).where(Employee.account_id == account_id))
-    ).scalar_one_or_none()
-    if emp_id is None:
-        raise AppError(ErrorCode.TENANT_UNAVAILABLE, "当前账号在所选租户下无对应员工资料")
-    return emp_id
+    return await resolve_tenant_member_employee_id(tenant_session, account_id=account_id)
 
 
 def _to_my_item(
