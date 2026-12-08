@@ -209,6 +209,10 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.MULTIPART_UPLOAD_INITIATED: "初始化分片文件上传",
         TenantAuditAction.MULTIPART_UPLOAD_COMPLETED: "完成分片文件上传",
         TenantAuditAction.MULTIPART_UPLOAD_ABORTED: "取消或中止分片文件上传",
+        TenantAuditAction.DATA_SOURCE_CREATED: "新建业务数据源",
+        TenantAuditAction.DATA_SOURCE_UPDATED: "编辑业务数据源",
+        TenantAuditAction.DATA_SOURCE_STATUS_CHANGED: "变更业务数据源状态",
+        TenantAuditAction.DATA_SOURCE_CONNECTION_TESTED: "测试业务数据源连接",
     }
 )
 
@@ -562,6 +566,15 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "result_file_id": "生成文件编号",
         "expired_multipart_sessions_cleaned": "清理过期分片会话数",
         "orphan_multipart_dirs_deleted": "清理孤立分片目录数",
+        "db_kind": "数据源类型",
+        "host": "数据库主机地址",
+        "port": "数据库端口",
+        "schema_name": "默认 Schema",
+        "ssl_mode": "SSL 模式",
+        "allowed_tables_count": "白名单表数量",
+        "password_rotated": "是否轮换连接密码",
+        "test_ok": "连接测试是否成功",
+        "test_message": "连接测试结果说明",
     }
 )
 

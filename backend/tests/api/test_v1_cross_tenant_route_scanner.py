@@ -54,6 +54,7 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "campaign_id",
         "confirmation_id",
         "conversation_id",
+        "data_source_id",
         "delegation_id",
         "department_id",
         "employee_id",
@@ -278,6 +279,36 @@ def _build_minimal_payload(
         },
         "completeMultipartUpload": {},
         "abortMultipartUpload": {},
+        "createDataSource": {
+            "code": f"probe_ds_{uuid4().hex[:6]}",
+            "name": "跨租户探测数据源",
+            "db_kind": "postgresql",
+            "host": "127.0.0.1",
+            "port": 5432,
+            "database_name": "sales_probe_db",
+            "schema_name": "public",
+            "username": "ro_user",
+            "password": "ProbePassword#2026",
+            "ssl_mode": "prefer",
+            "allowed_tables": ["monthly_sales"],
+        },
+        "previewDataSourceConnection": {
+            "db_kind": "postgresql",
+            "host": "169.254.169.254",
+            "port": 5432,
+            "database_name": "sales_probe_db",
+            "schema_name": "public",
+            "username": "ro_user",
+            "password": "ProbePassword#2026",
+            "ssl_mode": "prefer",
+        },
+        "updateDataSource": {
+            "expected_version": 1,
+            "name": "跨租户篡改数据源",
+        },
+        "enableDataSource": {"expected_version": 1},
+        "disableDataSource": {"expected_version": 1},
+        "testDataSourceConnection": {},
     }
     if op_id in custom:
         return custom[op_id]
@@ -455,6 +486,28 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 assert r_mp.status_code in (200, 201), r_mp.text
                 tb_session_id = str(r_mp.json()["session_id"])
 
+                canary_ds = f"CANARY_TB_DS_{uuid4().hex[:6]}"
+                r_ds = client.post(
+                    "/api/v1/tenant/data-sources",
+                    headers=tb_headers,
+                    json={
+                        "code": f"tb_ds_{uuid4().hex[:6]}",
+                        "name": canary_ds,
+                        "description": f"租户B哨兵数据源 {canary_ds}",
+                        "db_kind": "postgresql",
+                        "host": "10.0.99.21",
+                        "port": 5432,
+                        "database_name": "tb_sales_dw",
+                        "schema_name": "public",
+                        "username": "tb_ro",
+                        "password": "TbSecretPassword#2026",
+                        "ssl_mode": "prefer",
+                        "allowed_tables": ["monthly_sales"],
+                    },
+                )
+                assert r_ds.status_code in (200, 201), r_ds.text
+                tb_ds_id = str(r_ds.json()["id"])
+
                 tenant_b_ids: dict[str, str] = {
                     "announcement_id": tb_ann_id,
                     "approval_id": str(uuid4()),
@@ -462,6 +515,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     "campaign_id": tb_campaign_id,
                     "confirmation_id": str(uuid4()),
                     "conversation_id": tb_conv_id,
+                    "data_source_id": tb_ds_id,
                     "delegation_id": str(uuid4()),
                     "department_id": tb_dept_id,
                     "employee_id": tb_emp_id,
@@ -497,6 +551,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     canary_tpl,
                     canary_sa,
                     canary_review,
+                    canary_ds,
                     tb_dept_id,
                     tb_role_id,
                     tb_group_id,
@@ -509,6 +564,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     tb_key_id,
                     tb_campaign_id,
                     tb_session_id,
+                    tb_ds_id,
                 )
 
                 # 2. 切换为租户 A 全权管理员并挂载日志捕获
@@ -612,6 +668,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     canary_conv,
                     canary_role,
                     canary_tpl,
+                    canary_ds,
                 ):
                     assert content_canary not in all_logs, f"后端日志泄露租户 B 业务内容：{content_canary}"
 
@@ -644,6 +701,10 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 assert (
                     client.get(f"/api/v1/tenant/grants/templates/{tb_tpl_id}", headers=tb_headers2).json()["name"]
                     == canary_tpl
+                )
+                assert (
+                    client.get(f"/api/v1/tenant/data-sources/{tb_ds_id}", headers=tb_headers2).json()["name"]
+                    == canary_ds
                 )
         finally:
             asyncio.run(dispose_all_tenant_engines())

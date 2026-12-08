@@ -3,6 +3,7 @@ export * from './ai/ai.zod';
 export * from './announcements/announcements.zod';
 export * from './approvals/approvals.zod';
 export * from './audit/audit.zod';
+export * from './data-sources/data-sources.zod';
 export * from './dictionaries/dictionaries.zod';
 export * from './files/files.zod';
 export * from './grants/grants.zod';

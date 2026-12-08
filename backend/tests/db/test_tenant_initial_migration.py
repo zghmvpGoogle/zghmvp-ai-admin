@@ -85,6 +85,7 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "app.db.tenant.service_accounts",
         "app.db.tenant.access_reviews",
         "app.db.tenant.ai",
+        "app.db.tenant.data_sources",
     } <= loaded
 
     assert set(TenantBase.metadata.tables) == {
@@ -142,6 +143,7 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "ai_runs",
         "ai_confirmations",
         "ai_model_calls",
+        "tenant_data_sources",
     }
     assert set(TenantBase.metadata.tables).isdisjoint(set(PlatformBase.metadata.tables))
 

@@ -172,6 +172,10 @@ class TenantAuditAction(StrEnum):
     MULTIPART_UPLOAD_INITIATED = "multipart_upload.initiated"
     MULTIPART_UPLOAD_COMPLETED = "multipart_upload.completed"
     MULTIPART_UPLOAD_ABORTED = "multipart_upload.aborted"
+    DATA_SOURCE_CREATED = "data_source.created"
+    DATA_SOURCE_UPDATED = "data_source.updated"
+    DATA_SOURCE_STATUS_CHANGED = "data_source.status_changed"
+    DATA_SOURCE_CONNECTION_TESTED = "data_source.connection_tested"
 
 
 # 租户审计代理人与 AI 执行保留键：对全部租户审计动作放行（委托、排障、经由 AI 写入、服务账号 API 密钥）
@@ -1578,6 +1582,63 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "category": str,
                     "total_size_bytes": int,
                     "reason": str,
+                }
+            ),
+        ),
+        TenantAuditAction.DATA_SOURCE_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "name": str,
+                    "db_kind": str,
+                    "host": str,
+                    "port": int,
+                    "database_name": str,
+                    "schema_name": str,
+                    "ssl_mode": str,
+                    "allowed_tables_count": int,
+                }
+            ),
+        ),
+        TenantAuditAction.DATA_SOURCE_UPDATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "name": str,
+                    "host": str,
+                    "port": int,
+                    "database_name": str,
+                    "schema_name": str,
+                    "ssl_mode": str,
+                    "password_rotated": bool,
+                    "allowed_tables_count": int,
+                }
+            ),
+        ),
+        TenantAuditAction.DATA_SOURCE_STATUS_CHANGED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "from_status": str,
+                    "to_status": str,
+                }
+            ),
+        ),
+        TenantAuditAction.DATA_SOURCE_CONNECTION_TESTED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "test_ok": bool,
+                    "latency_ms": int,
+                    "test_message": (str, type(None)),
                 }
             ),
         ),

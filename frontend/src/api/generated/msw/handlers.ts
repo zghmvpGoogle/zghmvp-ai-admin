@@ -858,6 +858,40 @@ export const responseExamples = {
       }
     }
   },
+  "createDataSource": {
+    "201": {
+      "id": "00000000-0000-4000-8000-000000000901",
+      "code": "sales_dw",
+      "name": "销售业务数仓（只读）",
+      "description": "用于月度业绩考核读取清洗后的订单与回款宽表",
+      "db_kind": "postgresql",
+      "host": "10.0.10.21",
+      "port": 5432,
+      "database_name": "sales_analytics",
+      "schema_name": "public",
+      "username": "assessment_ro",
+      "password_masked": "••••••••9012",
+      "password_last4": "9012",
+      "ssl_mode": "prefer",
+      "allowed_tables": [
+        "monthly_sales_metrics",
+        "employee_targets"
+      ],
+      "status": "enabled",
+      "last_tested_at": "2026-12-10T10:00:00Z",
+      "last_test_ok": true,
+      "last_test_message": "只读连接测试成功（PostgreSQL 18.6）",
+      "version": 1,
+      "created_by_employee_id": "00000000-0000-4000-8000-000000000902",
+      "created_at": "2026-12-10T10:00:00Z",
+      "updated_at": "2026-12-10T10:00:00Z"
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "禁止将系统内部平台库或租户库配置为业务数据源",
+      "detail": null
+    }
+  },
   "createDenyRule": {
     "201": {
       "rule_id": "00000000-0000-4000-8000-000000000602",
@@ -2536,6 +2570,47 @@ export const responseExamples = {
     }
   },
   "deleteUserGroup": {},
+  "disableDataSource": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000901",
+      "code": "sales_dw",
+      "name": "销售业务数仓（只读）",
+      "description": "用于月度业绩考核读取清洗后的订单与回款宽表",
+      "db_kind": "postgresql",
+      "host": "10.0.10.21",
+      "port": 5432,
+      "database_name": "sales_analytics",
+      "schema_name": "public",
+      "username": "assessment_ro",
+      "password_masked": "••••••••9012",
+      "password_last4": "9012",
+      "ssl_mode": "prefer",
+      "allowed_tables": [
+        "monthly_sales_metrics",
+        "employee_targets"
+      ],
+      "status": "enabled",
+      "last_tested_at": "2026-12-10T10:00:00Z",
+      "last_test_ok": true,
+      "last_test_message": "只读连接测试成功（PostgreSQL 18.6）",
+      "version": 1,
+      "created_by_employee_id": "00000000-0000-4000-8000-000000000902",
+      "created_at": "2026-12-10T10:00:00Z",
+      "updated_at": "2026-12-10T10:00:00Z"
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "业务数据源不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "业务数据源已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    }
+  },
   "disableEmployee": {
     "200": {
       "employee_id": "00000000-0000-4000-8000-000000000301",
@@ -2866,6 +2941,47 @@ export const responseExamples = {
       "code": "NOT_FOUND",
       "message": "公告不存在",
       "detail": null
+    }
+  },
+  "enableDataSource": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000901",
+      "code": "sales_dw",
+      "name": "销售业务数仓（只读）",
+      "description": "用于月度业绩考核读取清洗后的订单与回款宽表",
+      "db_kind": "postgresql",
+      "host": "10.0.10.21",
+      "port": 5432,
+      "database_name": "sales_analytics",
+      "schema_name": "public",
+      "username": "assessment_ro",
+      "password_masked": "••••••••9012",
+      "password_last4": "9012",
+      "ssl_mode": "prefer",
+      "allowed_tables": [
+        "monthly_sales_metrics",
+        "employee_targets"
+      ],
+      "status": "enabled",
+      "last_tested_at": "2026-12-10T10:00:00Z",
+      "last_test_ok": true,
+      "last_test_message": "只读连接测试成功（PostgreSQL 18.6）",
+      "version": 1,
+      "created_by_employee_id": "00000000-0000-4000-8000-000000000902",
+      "created_at": "2026-12-10T10:00:00Z",
+      "updated_at": "2026-12-10T10:00:00Z"
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "业务数据源不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "业务数据源已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
     }
   },
   "enableEmployee": {
@@ -3452,6 +3568,40 @@ export const responseExamples = {
     "401": {
       "code": "AUTH_REQUIRED",
       "message": "请先登录",
+      "detail": null
+    }
+  },
+  "getDataSource": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000901",
+      "code": "sales_dw",
+      "name": "销售业务数仓（只读）",
+      "description": "用于月度业绩考核读取清洗后的订单与回款宽表",
+      "db_kind": "postgresql",
+      "host": "10.0.10.21",
+      "port": 5432,
+      "database_name": "sales_analytics",
+      "schema_name": "public",
+      "username": "assessment_ro",
+      "password_masked": "••••••••9012",
+      "password_last4": "9012",
+      "ssl_mode": "prefer",
+      "allowed_tables": [
+        "monthly_sales_metrics",
+        "employee_targets"
+      ],
+      "status": "enabled",
+      "last_tested_at": "2026-12-10T10:00:00Z",
+      "last_test_ok": true,
+      "last_test_message": "只读连接测试成功（PostgreSQL 18.6）",
+      "version": 1,
+      "created_by_employee_id": "00000000-0000-4000-8000-000000000902",
+      "created_at": "2026-12-10T10:00:00Z",
+      "updated_at": "2026-12-10T10:00:00Z"
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "业务数据源不存在",
       "detail": null
     }
   },
@@ -4924,6 +5074,47 @@ export const responseExamples = {
       }
     }
   },
+  "inspectDataSourceTables": {
+    "200": {
+      "data_source_id": "00000000-0000-4000-8000-000000000901",
+      "schema_name": "public",
+      "allowed_tables": [
+        "monthly_sales_metrics"
+      ],
+      "tables": [
+        {
+          "table_name": "monthly_sales_metrics",
+          "exists_in_schema": true,
+          "columns": [
+            {
+              "column_name": "employee_no",
+              "data_type": "character varying",
+              "udt_name": "varchar",
+              "is_nullable": false,
+              "ordinal_position": 1
+            },
+            {
+              "column_name": "sales_amount",
+              "data_type": "numeric",
+              "udt_name": "numeric",
+              "is_nullable": false,
+              "ordinal_position": 2
+            }
+          ]
+        }
+      ]
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "禁止将系统内部平台库或租户库配置为业务数据源",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "业务数据源不存在",
+      "detail": null
+    }
+  },
   "listAccessReviewCampaigns": {
     "200": {
       "items": [
@@ -5117,6 +5308,42 @@ export const responseExamples = {
       "code": "NOT_FOUND",
       "message": "公告不存在",
       "detail": null
+    }
+  },
+  "listDataSources": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000901",
+          "code": "sales_dw",
+          "name": "销售业务数仓（只读）",
+          "description": "用于月度业绩考核读取清洗后的订单与回款宽表",
+          "db_kind": "postgresql",
+          "host": "10.0.10.21",
+          "port": 5432,
+          "database_name": "sales_analytics",
+          "schema_name": "public",
+          "username": "assessment_ro",
+          "password_masked": "••••••••9012",
+          "password_last4": "9012",
+          "ssl_mode": "prefer",
+          "allowed_tables": [
+            "monthly_sales_metrics",
+            "employee_targets"
+          ],
+          "status": "enabled",
+          "last_tested_at": "2026-12-10T10:00:00Z",
+          "last_test_ok": true,
+          "last_test_message": "只读连接测试成功（PostgreSQL 18.6）",
+          "version": 1,
+          "created_by_employee_id": "00000000-0000-4000-8000-000000000902",
+          "created_at": "2026-12-10T10:00:00Z",
+          "updated_at": "2026-12-10T10:00:00Z"
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
     }
   },
   "listDelegatablePermissions": {
@@ -5992,6 +6219,20 @@ export const responseExamples = {
           {
             "code": "audit:log:read",
             "title": "查看租户审计日志"
+          }
+        ]
+      },
+      {
+        "module": "data_sources",
+        "module_title": "数据源管理",
+        "permissions": [
+          {
+            "code": "assessment:data_source:manage",
+            "title": "管理业务数据源与测试连接"
+          },
+          {
+            "code": "assessment:data_source:read",
+            "title": "查看业务数据源与白名单表结构"
           }
         ]
       },
@@ -7427,6 +7668,25 @@ export const responseExamples = {
       }
     }
   },
+  "previewDataSourceConnection": {
+    "200": {
+      "ok": true,
+      "latency_ms": 18,
+      "server_version": "18.6",
+      "message": "只读连接测试成功（PostgreSQL 18.6）",
+      "tested_at": "2026-12-10T10:00:00Z"
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "禁止将系统内部平台库或租户库配置为业务数据源",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "业务数据源不存在",
+      "detail": null
+    }
+  },
   "previewEmployeeTransfer": {
     "200": {
       "roles_to_revoke": [
@@ -8688,6 +8948,25 @@ export const responseExamples = {
       }
     }
   },
+  "testDataSourceConnection": {
+    "200": {
+      "ok": true,
+      "latency_ms": 18,
+      "server_version": "18.6",
+      "message": "只读连接测试成功（PostgreSQL 18.6）",
+      "tested_at": "2026-12-10T10:00:00Z"
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "禁止将系统内部平台库或租户库配置为业务数据源",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "业务数据源不存在",
+      "detail": null
+    }
+  },
   "testPlatformAiProvider": {
     "200": {
       "ok": true,
@@ -8977,6 +9256,52 @@ export const responseExamples = {
             "message": "发布公告前必须填写标题"
           }
         ]
+      }
+    }
+  },
+  "updateDataSource": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000901",
+      "code": "sales_dw",
+      "name": "销售业务数仓（只读）",
+      "description": "用于月度业绩考核读取清洗后的订单与回款宽表",
+      "db_kind": "postgresql",
+      "host": "10.0.10.21",
+      "port": 5432,
+      "database_name": "sales_analytics",
+      "schema_name": "public",
+      "username": "assessment_ro",
+      "password_masked": "••••••••9012",
+      "password_last4": "9012",
+      "ssl_mode": "prefer",
+      "allowed_tables": [
+        "monthly_sales_metrics",
+        "employee_targets"
+      ],
+      "status": "enabled",
+      "last_tested_at": "2026-12-10T10:00:00Z",
+      "last_test_ok": true,
+      "last_test_message": "只读连接测试成功（PostgreSQL 18.6）",
+      "version": 1,
+      "created_by_employee_id": "00000000-0000-4000-8000-000000000902",
+      "created_at": "2026-12-10T10:00:00Z",
+      "updated_at": "2026-12-10T10:00:00Z"
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "禁止将系统内部平台库或租户库配置为业务数据源",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "业务数据源不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "业务数据源已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 2
       }
     }
   },
@@ -10609,6 +10934,9 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/tenant/announcements", () => HttpResponse.json(responseExamples["createAnnouncementDraft"]["403"], { status: 403 })),
     "422": http.post("*/api/v1/tenant/announcements", () => HttpResponse.json(responseExamples["createAnnouncementDraft"]["422"], { status: 422 })),
   },
+  "createDataSource": {
+    "403": http.post("*/api/v1/tenant/data-sources", () => HttpResponse.json(responseExamples["createDataSource"]["403"], { status: 403 })),
+  },
   "createDenyRule": {
     "401": http.post("*/api/v1/tenant/grants/deny-rules", () => HttpResponse.json(responseExamples["createDenyRule"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/tenant/grants/deny-rules", () => HttpResponse.json(responseExamples["createDenyRule"]["403"], { status: 403 })),
@@ -10799,6 +11127,10 @@ export const errorHandlers = {
     "404": http.delete("*/api/v1/tenant/ai/keys/:provider_code", () => HttpResponse.json(responseExamples["deleteTenantAiKey"]["404"], { status: 404 })),
     "422": http.delete("*/api/v1/tenant/ai/keys/:provider_code", () => HttpResponse.json(responseExamples["deleteTenantAiKey"]["422"], { status: 422 })),
   },
+  "disableDataSource": {
+    "404": http.post("*/api/v1/tenant/data-sources/:data_source_id/disable", () => HttpResponse.json(responseExamples["disableDataSource"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/data-sources/:data_source_id/disable", () => HttpResponse.json(responseExamples["disableDataSource"]["409"], { status: 409 })),
+  },
   "disableEmployee": {
     "401": http.post("*/api/v1/tenant/users/employees/:employee_id/disable", () => HttpResponse.json(responseExamples["disableEmployee"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/tenant/users/employees/:employee_id/disable", () => HttpResponse.json(responseExamples["disableEmployee"]["403"], { status: 403 })),
@@ -10857,6 +11189,10 @@ export const errorHandlers = {
     "401": http.get("*/api/v1/platform/announcements/assets/:file_id", () => HttpResponse.json(responseExamples["downloadPlatformAnnouncementStagedAsset"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/platform/announcements/assets/:file_id", () => HttpResponse.json(responseExamples["downloadPlatformAnnouncementStagedAsset"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/platform/announcements/assets/:file_id", () => HttpResponse.json(responseExamples["downloadPlatformAnnouncementStagedAsset"]["404"], { status: 404 })),
+  },
+  "enableDataSource": {
+    "404": http.post("*/api/v1/tenant/data-sources/:data_source_id/enable", () => HttpResponse.json(responseExamples["enableDataSource"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/data-sources/:data_source_id/enable", () => HttpResponse.json(responseExamples["enableDataSource"]["409"], { status: 409 })),
   },
   "enableEmployee": {
     "401": http.post("*/api/v1/tenant/users/employees/:employee_id/enable", () => HttpResponse.json(responseExamples["enableEmployee"]["401"], { status: 401 })),
@@ -10958,6 +11294,9 @@ export const errorHandlers = {
   },
   "getCurrentSession": {
     "401": http.get("*/api/v1/session/me", () => HttpResponse.json(responseExamples["getCurrentSession"]["401"], { status: 401 })),
+  },
+  "getDataSource": {
+    "404": http.get("*/api/v1/tenant/data-sources/:data_source_id", () => HttpResponse.json(responseExamples["getDataSource"]["404"], { status: 404 })),
   },
   "getDepartmentTree": {
     "401": http.get("*/api/v1/tenant/org/departments", () => HttpResponse.json(responseExamples["getDepartmentTree"]["401"], { status: 401 })),
@@ -11082,6 +11421,10 @@ export const errorHandlers = {
     "401": http.post("*/api/v1/tenant/files/multipart", () => HttpResponse.json(responseExamples["initMultipartUpload"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/tenant/files/multipart", () => HttpResponse.json(responseExamples["initMultipartUpload"]["403"], { status: 403 })),
     "422": http.post("*/api/v1/tenant/files/multipart", () => HttpResponse.json(responseExamples["initMultipartUpload"]["422"], { status: 422 })),
+  },
+  "inspectDataSourceTables": {
+    "403": http.get("*/api/v1/tenant/data-sources/:data_source_id/tables", () => HttpResponse.json(responseExamples["inspectDataSourceTables"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/data-sources/:data_source_id/tables", () => HttpResponse.json(responseExamples["inspectDataSourceTables"]["404"], { status: 404 })),
   },
   "listAccessReviewCampaigns": {
     "401": http.get("*/api/v1/tenant/access-reviews/campaigns", () => HttpResponse.json(responseExamples["listAccessReviewCampaigns"]["401"], { status: 401 })),
@@ -11292,6 +11635,10 @@ export const errorHandlers = {
     "429": http.get("*/api/v1/events/stream", () => HttpResponse.json(responseExamples["openEventStream"]["429"], { status: 429 })),
     "503": http.get("*/api/v1/events/stream", () => HttpResponse.json(responseExamples["openEventStream"]["503"], { status: 503 })),
   },
+  "previewDataSourceConnection": {
+    "403": http.post("*/api/v1/tenant/data-sources/preview-connection", () => HttpResponse.json(responseExamples["previewDataSourceConnection"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/data-sources/preview-connection", () => HttpResponse.json(responseExamples["previewDataSourceConnection"]["404"], { status: 404 })),
+  },
   "previewEmployeeTransfer": {
     "401": http.post("*/api/v1/tenant/users/employees/:employee_id/transfer/preview", () => HttpResponse.json(responseExamples["previewEmployeeTransfer"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/tenant/users/employees/:employee_id/transfer/preview", () => HttpResponse.json(responseExamples["previewEmployeeTransfer"]["403"], { status: 403 })),
@@ -11457,6 +11804,10 @@ export const errorHandlers = {
     "429": http.post("*/api/v1/tenant/ai/conversations/:conversation_id/chat", () => HttpResponse.json(responseExamples["streamAiChat"]["429"], { status: 429 })),
     "503": http.post("*/api/v1/tenant/ai/conversations/:conversation_id/chat", () => HttpResponse.json(responseExamples["streamAiChat"]["503"], { status: 503 })),
   },
+  "testDataSourceConnection": {
+    "403": http.post("*/api/v1/tenant/data-sources/:data_source_id/test-connection", () => HttpResponse.json(responseExamples["testDataSourceConnection"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/data-sources/:data_source_id/test-connection", () => HttpResponse.json(responseExamples["testDataSourceConnection"]["404"], { status: 404 })),
+  },
   "testPlatformAiProvider": {
     "404": http.post("*/api/v1/platform/ai/providers/:provider_code/test", () => HttpResponse.json(responseExamples["testPlatformAiProvider"]["404"], { status: 404 })),
     "422": http.post("*/api/v1/platform/ai/providers/:provider_code/test", () => HttpResponse.json(responseExamples["testPlatformAiProvider"]["422"], { status: 422 })),
@@ -11492,6 +11843,11 @@ export const errorHandlers = {
     "404": http.patch("*/api/v1/tenant/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updateAnnouncementDraft"]["404"], { status: 404 })),
     "409": http.patch("*/api/v1/tenant/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updateAnnouncementDraft"]["409"], { status: 409 })),
     "422": http.patch("*/api/v1/tenant/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updateAnnouncementDraft"]["422"], { status: 422 })),
+  },
+  "updateDataSource": {
+    "403": http.patch("*/api/v1/tenant/data-sources/:data_source_id", () => HttpResponse.json(responseExamples["updateDataSource"]["403"], { status: 403 })),
+    "404": http.patch("*/api/v1/tenant/data-sources/:data_source_id", () => HttpResponse.json(responseExamples["updateDataSource"]["404"], { status: 404 })),
+    "409": http.patch("*/api/v1/tenant/data-sources/:data_source_id", () => HttpResponse.json(responseExamples["updateDataSource"]["409"], { status: 409 })),
   },
   "updateDepartment": {
     "401": http.put("*/api/v1/tenant/org/departments/:department_id", () => HttpResponse.json(responseExamples["updateDepartment"]["401"], { status: 401 })),
@@ -11735,6 +12091,7 @@ export const handlers = [
   http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/target-options", () => HttpResponse.json(responseExamples["listAnnouncementTargetOptions"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/audit-events/exports", () => new HttpResponse(Uint8Array.from(atob(responseExamples["exportTenantAuditEvents"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),
+  http.post("*/api/v1/tenant/data-sources/preview-connection", () => HttpResponse.json(responseExamples["previewDataSourceConnection"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/dictionaries/types", () => HttpResponse.json(responseExamples["listDictionaryTypes"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/dictionaries/types", () => HttpResponse.json(responseExamples["createDictionaryType"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/files/multipart", () => HttpResponse.json(responseExamples["initMultipartUpload"]["201"], { status: 201 })),
@@ -11809,6 +12166,10 @@ export const handlers = [
   http.post("*/api/v1/tenant/approvals/:approval_id/approve", () => HttpResponse.json(responseExamples["approveTenantApproval"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/approvals/:approval_id/cancel", () => HttpResponse.json(responseExamples["cancelTenantApproval"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/approvals/:approval_id/reject", () => HttpResponse.json(responseExamples["rejectTenantApproval"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/data-sources/:data_source_id/disable", () => HttpResponse.json(responseExamples["disableDataSource"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/data-sources/:data_source_id/enable", () => HttpResponse.json(responseExamples["enableDataSource"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/data-sources/:data_source_id/tables", () => HttpResponse.json(responseExamples["inspectDataSourceTables"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/data-sources/:data_source_id/test-connection", () => HttpResponse.json(responseExamples["testDataSourceConnection"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/employees/:employee_id/effective-permissions", () => HttpResponse.json(responseExamples["getEmployeeEffectivePermissions"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/employees/:employee_id/grant-rules", () => HttpResponse.json(responseExamples["listEmployeeGrantRules"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/groups/:group_id/members", () => HttpResponse.json(responseExamples["addUserGroupMembers"]["200"], { status: 200 })),
@@ -11832,6 +12193,8 @@ export const handlers = [
   http.delete("*/api/v1/tenant/announcements/:announcement_id", () => HttpResponse.json(responseExamples["deleteAnnouncementDraft"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/:announcement_id", () => HttpResponse.json(responseExamples["getAnnouncement"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/approvals/:approval_id", () => HttpResponse.json(responseExamples["getTenantApproval"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/data-sources/:data_source_id", () => HttpResponse.json(responseExamples["getDataSource"]["200"], { status: 200 })),
+  http.patch("*/api/v1/tenant/data-sources/:data_source_id", () => HttpResponse.json(responseExamples["updateDataSource"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/groups/:group_id", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/v1/tenant/groups/:group_id", () => HttpResponse.json(responseExamples["getUserGroup"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/groups/:group_id", () => HttpResponse.json(responseExamples["updateUserGroup"]["200"], { status: 200 })),
@@ -11881,6 +12244,8 @@ export const handlers = [
   http.post("*/api/v1/tenant/approvals", () => HttpResponse.json(responseExamples["createTenantApproval"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/audit-actions", () => HttpResponse.json(responseExamples["listTenantAuditActions"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/audit-events", () => HttpResponse.json(responseExamples["listTenantAuditEvents"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/data-sources", () => HttpResponse.json(responseExamples["listDataSources"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/data-sources", () => HttpResponse.json(responseExamples["createDataSource"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/files", () => HttpResponse.json(responseExamples["listTenantFiles"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/groups", () => HttpResponse.json(responseExamples["listUserGroups"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/groups", () => HttpResponse.json(responseExamples["createUserGroup"]["201"], { status: 201 })),
