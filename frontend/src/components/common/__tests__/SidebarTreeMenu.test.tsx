@@ -35,6 +35,7 @@ const FULL_PLATFORM_MENUS: readonly SessionMenuItem[] = [
   { key: 'platform.announcements', title: '平台公告', path: '/platform/announcements' },
   { key: 'platform.settings', title: '系统参数', path: '/platform/settings' },
   { key: 'platform.ai_providers', title: 'AI 供应商', path: '/platform/ai-providers' },
+  { key: 'platform.ops', title: '运维监控', path: '/platform/ops' },
 ]
 
 describe('SidebarTreeMenu 二级可折叠树形侧栏菜单', () => {
@@ -178,6 +179,7 @@ describe('SidebarTreeMenu 二级可折叠树形侧栏菜单', () => {
     await user.click(systemGroupTrigger)
     const dialog = await screen.findByRole('dialog', { name: '系统与 AI 配置' })
     expect(within(dialog).getByRole('link', { name: 'AI 供应商' })).toHaveAttribute('aria-current', 'page')
+    expect(within(dialog).getByRole('link', { name: '运维监控' })).toHaveAttribute('href', '/platform/ops')
 
     await user.click(within(dialog).getByRole('link', { name: '系统参数' }))
     expect(navigated).toEqual(['/platform/settings'])

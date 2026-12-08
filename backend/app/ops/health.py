@@ -173,20 +173,29 @@ async def _check_platform_db(platform_session: AsyncSession) -> ComponentHealthR
 async def _probe_single_tenant_db(
     tenant: Tenant,
     *,
+    platform_session: AsyncSession,
     platform_database_url: str,
     engine_pool: TenantEnginePool | None,
 ) -> tuple[bool, str | None, str | None]:
-    """探活单个租户库并读取当前迁移版本；不抛出底层连接串。"""
+    """探活单个租户库并读取当前迁移版本；传入连接池时复用共享池并受排空计数保护，不抛出底层连接串。"""
     temp_engine: AsyncEngine | None = None
     try:
-        cached = engine_pool.get_engine(tenant.id) if engine_pool is not None else None
-        if cached is not None:
-            engine = cached
-        else:
-            tenant_url = build_tenant_database_url(platform_database_url, tenant.database_name)
-            temp_engine = create_async_engine(tenant_url, poolclass=NullPool, pool_pre_ping=True)
-            engine = temp_engine
-        async with engine.connect() as conn:
+        if engine_pool is not None:
+            async with engine_pool.borrow_session(
+                tenant_id=tenant.id,
+                database_name=tenant.database_name,
+                platform_session=platform_session,
+            ) as tenant_session:
+                await tenant_session.execute(text("SELECT 1"))
+                rows = (await tenant_session.execute(text("SELECT version_num FROM alembic_version"))).all()
+                current_rev = str(rows[0][0]) if len(rows) == 1 else None
+                if tenant_session.in_transaction():
+                    await tenant_session.rollback()
+                return True, current_rev, None
+
+        tenant_url = build_tenant_database_url(platform_database_url, tenant.database_name)
+        temp_engine = create_async_engine(tenant_url, poolclass=NullPool, pool_pre_ping=True)
+        async with temp_engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
             rows = (await conn.execute(text("SELECT version_num FROM alembic_version"))).all()
             current_rev = str(rows[0][0]) if len(rows) == 1 else None
@@ -220,11 +229,13 @@ async def _check_tenant_dbs(
     unreachable_count = 0
     maintenance_count = 0
     behind_head_count = 0
+    ready_behind_head_count = 0
     signals: list[AlertSignal] = []
 
     for tenant in tenants:
         connected, current_rev, error_type = await _probe_single_tenant_db(
             tenant,
+            platform_session=platform_session,
             platform_database_url=platform_database_url,
             engine_pool=engine_pool,
         )
@@ -246,7 +257,8 @@ async def _check_tenant_dbs(
             )
             continue
 
-        if current_rev != expected_head:
+        revision_mismatch = current_rev != expected_head or tenant.schema_revision != expected_head
+        if revision_mismatch:
             behind_head_count += 1
 
         if tenant.lifecycle_status is TenantLifecycleStatus.MAINTENANCE:
@@ -266,13 +278,51 @@ async def _check_tenant_dbs(
                     },
                 )
             )
+        elif revision_mismatch:
+            ready_behind_head_count += 1
+            signals.append(
+                AlertSignal(
+                    alert_key=f"tenant_dbs:{tenant.id}",
+                    category="database",
+                    severity=OpsAlertSeverity.CRITICAL,
+                    title=f"租户库迁移版本不一致（{tenant.code}）",
+                    summary=(
+                        f"就绪租户 {tenant.code} 迁移版本与代码不匹配"
+                        f"（物理库：{current_rev or '异常'}，平台登记：{tenant.schema_revision or '空'}，"
+                        f"期望：{expected_head}）"
+                    ),
+                    detail={
+                        "tenant_id": str(tenant.id),
+                        "tenant_code": tenant.code,
+                        "current_revision": current_rev,
+                        "recorded_revision": tenant.schema_revision,
+                        "expected_head": expected_head,
+                    },
+                )
+            )
 
-    if unreachable_count > 0:
+    if unreachable_count > 0 or ready_behind_head_count > 0:
         status = ComponentHealthStatus.CRITICAL
-        summary = f"共检测 {len(tenants)} 个租户库，{unreachable_count} 个连接失败，{maintenance_count} 个处于维护中"
+        parts: list[str] = []
+        if unreachable_count > 0:
+            parts.append(f"{unreachable_count} 个连接失败")
+        if behind_head_count > 0:
+            parts.append(f"{behind_head_count} 个迁移版本不匹配")
+        if maintenance_count > 0:
+            parts.append(f"{maintenance_count} 个处于维护中")
+        summary = f"共检测 {len(tenants)} 个租户库，{'，'.join(parts)}"
     elif maintenance_count > 0:
         status = ComponentHealthStatus.WARNING
-        summary = f"共检测 {len(tenants)} 个租户库，{maintenance_count} 个处于维护中"
+        if behind_head_count > 0:
+            summary = (
+                f"共检测 {len(tenants)} 个租户库，{maintenance_count} 个处于维护中"
+                f"（{behind_head_count} 个迁移版本落后）"
+            )
+        else:
+            summary = f"共检测 {len(tenants)} 个租户库，{maintenance_count} 个处于维护中"
+    elif behind_head_count > 0:
+        status = ComponentHealthStatus.CRITICAL
+        summary = f"共检测 {len(tenants)} 个租户库，{behind_head_count} 个迁移版本不匹配"
     else:
         status = ComponentHealthStatus.OK
         summary = f"全部 {len(tenants)} 个就绪租户库连接正常"
@@ -287,6 +337,7 @@ async def _check_tenant_dbs(
             "unreachable_count": unreachable_count,
             "maintenance_count": maintenance_count,
             "behind_head_count": behind_head_count,
+            "ready_behind_head_count": ready_behind_head_count,
             "expected_head": expected_head,
         },
         signals=tuple(signals),

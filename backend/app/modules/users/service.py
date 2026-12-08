@@ -840,21 +840,22 @@ async def list_employee_filter_options(
         dom if isinstance(dom, UUID) else UUID(str(dom)) for dom in allowed_domains(aligned_ctx, USER_EMPLOYEE_READ)
     }
 
-    own_primary_dept_id = (
-        await tenant_session.execute(
-            select(Employee.primary_department_id).where(
-                Employee.id == aligned_ctx.employee_id,
-                Employee.employee_type == EmployeeType.MEMBER.value,
+    if not aligned_ctx.is_support_session:
+        own_primary_dept_id = (
+            await tenant_session.execute(
+                select(Employee.primary_department_id).where(
+                    Employee.id == aligned_ctx.employee_id,
+                    Employee.employee_type == EmployeeType.MEMBER.value,
+                )
             )
-        )
-    ).scalar_one_or_none()
-    if own_primary_dept_id is not None and authorize_record(
-        aligned_ctx,
-        USER_EMPLOYEE_READ,
-        domain_id=own_primary_dept_id,
-        owner_employee_id=aligned_ctx.employee_id,
-    ):
-        readable_dept_ids.add(own_primary_dept_id)
+        ).scalar_one_or_none()
+        if own_primary_dept_id is not None and authorize_record(
+            aligned_ctx,
+            USER_EMPLOYEE_READ,
+            domain_id=own_primary_dept_id,
+            owner_employee_id=aligned_ctx.employee_id,
+        ):
+            readable_dept_ids.add(own_primary_dept_id)
 
     departments = await org_service.build_selectable_department_forest(tenant_session, readable_dept_ids)
     role_rows = (
@@ -2586,6 +2587,8 @@ class EmployeeExportDataSource:
         ctx: TenantContext,
         tenant_session: AsyncSession,
     ) -> bool:
+        if ctx.is_support_session:
+            return False
         if allowed_domains(ctx, USER_EMPLOYEE_READ) & allowed_domains(ctx, USER_EMPLOYEE_EXPORT):
             return True
         caller_primary_dept = (

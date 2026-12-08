@@ -10,6 +10,7 @@ from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
+from pathlib import Path
 from typing import Final
 from uuid import UUID
 
@@ -204,10 +205,14 @@ def _build_audit_actor_fields(
 
 def _clone_and_validate_alembic_config(alembic_config: Config | None) -> tuple[Config, str]:
     """加载默认或克隆显式传入的租户 Alembic Config，并前置校验迁移树为唯一 head。"""
+    from configparser import ConfigParser
+
+    from app.tenancy.schema_version import load_alembic_config
+
     if alembic_config is None:
         if not DEFAULT_ALEMBIC_INI.is_file():
             raise RuntimeError(f"未找到 Alembic 配置文件：{DEFAULT_ALEMBIC_INI}")
-        resolved = Config(str(DEFAULT_ALEMBIC_INI), ini_section=TENANT_ALEMBIC_SECTION)
+        resolved = load_alembic_config(DEFAULT_ALEMBIC_INI, ini_section=TENANT_ALEMBIC_SECTION)
     else:
         if not isinstance(alembic_config, Config):
             raise TypeError("alembic_config 必须是 alembic.config.Config 实例")
@@ -219,7 +224,14 @@ def _clone_and_validate_alembic_config(alembic_config: Config | None) -> tuple[C
             config_args=dict(alembic_config.config_args),
             attributes=safe_attrs,
         )
-        resolved.file_config = copy.deepcopy(alembic_config.file_config)
+        if "file_config" not in alembic_config.__dict__ and alembic_config.config_file_name:
+            ini_file = Path(alembic_config.config_file_name)
+            resolved.config_args["here"] = ini_file.absolute().parent.as_posix()
+            fc = ConfigParser(resolved.config_args)
+            fc.read([ini_file], encoding="utf-8")
+            resolved.file_config = fc
+        else:
+            resolved.file_config = copy.deepcopy(alembic_config.file_config)
 
     heads = ScriptDirectory.from_config(resolved).get_heads()
     if len(heads) != 1:

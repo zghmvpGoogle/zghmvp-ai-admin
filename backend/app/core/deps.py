@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.auth.guard import TenantContextDep
 from app.core.settings import Settings
 from app.db.platform.session import get_platform_session
-from app.tenancy.routing import open_tenant_session
+from app.tenancy.routing import TenantEnginePool, get_default_tenant_engine_pool, open_tenant_session
 
 
 def get_settings(request: Request) -> Settings:
@@ -37,7 +37,15 @@ def get_platform_engine(request: Request) -> AsyncEngine:
     raise RuntimeError("平台库引擎未初始化，请先启动应用生命周期")
 
 
-_get_platform_engine = get_platform_engine
+def _get_platform_engine(request: Request) -> AsyncEngine:
+    return get_platform_engine(request)
+
+
+def get_tenant_engine_pool(request: Request) -> TenantEnginePool:
+    pool: object = getattr(request.app.state, "tenant_engine_pool", None)
+    if isinstance(pool, TenantEnginePool):
+        return pool
+    return get_default_tenant_engine_pool()
 
 
 async def get_tenant_cross_db_read_sessions(
@@ -106,6 +114,7 @@ TenantCrossDbReadSessions = Annotated[
     tuple[AsyncSession, AsyncSession],
     Depends(get_tenant_cross_db_read_sessions),
 ]
+TenantEnginePoolDep = Annotated[TenantEnginePool, Depends(get_tenant_engine_pool)]
 TenantReadSession = Annotated[AsyncSession, Depends(get_tenant_read_session)]
 TenantWriteSession = Annotated[AsyncSession, Depends(get_tenant_write_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
@@ -115,12 +124,14 @@ __all__ = [
     "PlatformSessionDep",
     "SettingsDep",
     "TenantCrossDbReadSessions",
+    "TenantEnginePoolDep",
     "TenantReadSession",
     "TenantWriteSession",
     "get_platform_engine",
     "get_platform_session",
     "get_settings",
     "get_tenant_cross_db_read_sessions",
+    "get_tenant_engine_pool",
     "get_tenant_read_session",
     "get_tenant_write_session",
 ]

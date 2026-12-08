@@ -419,19 +419,24 @@ async def refresh_tenant_grants(
                     .where(SupportAccessGrant.id == ctx.support_spec.grant_id)
                 )
             ).one_or_none()
-            if support_row is not None:
-                s_grant, grantor_acc_status, grantor_mem_status = support_row
-                if (
-                    s_grant.revoked_at is not None
-                    or effective_now >= s_grant.expires_at
-                    or grantor_acc_status is not PlatformAccountStatus.ACTIVE
-                    or grantor_mem_status is not TenantMembershipStatus.ACTIVE
-                ):
-                    raise AppError(
-                        ErrorCode.TENANT_UNAVAILABLE,
-                        "排障授权已到期或已失效，请重新选择工作区",
-                        detail={"reason": "support_access_ended"},
-                    )
+            if support_row is None:
+                raise AppError(
+                    ErrorCode.TENANT_UNAVAILABLE,
+                    "排障授权已到期或已失效，请重新选择工作区",
+                    detail={"reason": "support_access_ended"},
+                )
+            s_grant, grantor_acc_status, grantor_mem_status = support_row
+            if (
+                s_grant.revoked_at is not None
+                or effective_now >= s_grant.expires_at
+                or grantor_acc_status is not PlatformAccountStatus.ACTIVE
+                or grantor_mem_status is not TenantMembershipStatus.ACTIVE
+            ):
+                raise AppError(
+                    ErrorCode.TENANT_UNAVAILABLE,
+                    "排障授权已到期或已失效，请重新选择工作区",
+                    detail={"reason": "support_access_ended"},
+                )
         loaded = await load_raw_grants(
             tenant_session,
             employee_id=ctx.support_spec.grantor_employee_id,

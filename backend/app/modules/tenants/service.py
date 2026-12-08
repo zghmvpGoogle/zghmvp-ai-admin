@@ -7,18 +7,20 @@
 import asyncio
 import hashlib
 import logging
+import os
 from collections.abc import AsyncGenerator, Collection, Coroutine, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
+from pathlib import Path
 from typing import Final, NoReturn
 from uuid import UUID, uuid4
 
 from alembic.config import Config
 from psycopg import errors as psycopg_errors
 from pydantic import JsonValue
-from sqlalchemy import Connection, Engine, delete, func, or_, select, text
+from sqlalchemy import Connection, Engine, delete, event, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import IntegrityError
@@ -29,6 +31,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.orm import Session as SyncSession
 from sqlalchemy.pool import NullPool
 
 from app.auth.catalog_sync import assign_initial_tenant_admin, sync_permission_catalog
@@ -75,6 +78,7 @@ from app.db.platform.tenants import (
 from app.db.tenant.departments import Department, DepartmentClosure
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.meta import TenantMeta
+from app.modules.files import service as files_service
 from app.modules.plans.service import get_enabled_plan
 from app.modules.platform.service import (
     create_platform_account,
@@ -3101,6 +3105,111 @@ async def delete_membership(
     return True
 
 
+def _resolve_optional_storage_root(storage_root: Path | None) -> Path | None:
+    if storage_root is not None:
+        return storage_root
+    raw_env = os.environ.get("FILE_STORAGE_ROOT", "").strip()
+    if raw_env:
+        candidate = Path(raw_env)
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+_PENDING_TENANT_STORAGE_CLEANUPS_KEY: Final[str] = "_pending_deleted_tenant_storage_cleanups"
+
+
+@dataclass(frozen=True)
+class _ScheduledTenantStorageCleanup:
+    tenant_id: UUID
+    storage_root: Path
+    tx_chain: tuple[object, ...]
+
+
+def _purge_deleted_tenant_dirs_best_effort(*, storage_root: Path, tenant_id: UUID) -> None:
+    try:
+        files_service.purge_deleted_tenant_storage_dirs(storage_root, tenant_id=tenant_id)
+    except AppError, OSError:
+        logger.error(
+            "租户删库提交后清理物理文件目录失败，将由平台孤儿目录留存任务兜底处理",
+            extra={"tenant_id": str(tenant_id)},
+        )
+
+
+@event.listens_for(SyncSession, "after_commit")
+def _flush_scheduled_tenant_storage_cleanups(sess: SyncSession) -> None:
+    if sess.in_nested_transaction():
+        return
+    scheduled: list[_ScheduledTenantStorageCleanup] | None = sess.info.pop(
+        _PENDING_TENANT_STORAGE_CLEANUPS_KEY,
+        None,
+    )
+    if not scheduled:
+        return
+    seen: set[tuple[Path, UUID]] = set()
+    for item in scheduled:
+        dedupe_key = (item.storage_root, item.tenant_id)
+        if dedupe_key in seen:
+            continue
+        seen.add(dedupe_key)
+        _purge_deleted_tenant_dirs_best_effort(
+            storage_root=item.storage_root,
+            tenant_id=item.tenant_id,
+        )
+
+
+@event.listens_for(SyncSession, "after_soft_rollback")
+def _discard_rolled_back_tenant_storage_cleanups(
+    sess: SyncSession,
+    previous_transaction: object,
+) -> None:
+    if not sess.in_transaction():
+        sess.info.pop(_PENDING_TENANT_STORAGE_CLEANUPS_KEY, None)
+        return
+    scheduled: list[_ScheduledTenantStorageCleanup] | None = sess.info.get(
+        _PENDING_TENANT_STORAGE_CLEANUPS_KEY,
+    )
+    if not scheduled:
+        return
+    remaining = [item for item in scheduled if previous_transaction not in item.tx_chain]
+    if remaining:
+        sess.info[_PENDING_TENANT_STORAGE_CLEANUPS_KEY] = remaining
+    else:
+        sess.info.pop(_PENDING_TENANT_STORAGE_CLEANUPS_KEY, None)
+
+
+def _schedule_tenant_storage_cleanup_after_commit(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    storage_root: Path,
+) -> None:
+    """在平台库外层事务成功 commit 后清理已物理删库租户的磁盘存储目录（回滚或仅释放 SAVEPOINT 绝不提前清理）。"""
+    sync_sess: SyncSession = platform_session.sync_session
+    current_tx: object | None = sync_sess.get_nested_transaction() or sync_sess.get_transaction()
+    if current_tx is None:
+        _purge_deleted_tenant_dirs_best_effort(storage_root=storage_root, tenant_id=tenant_id)
+        return
+
+    chain: list[object] = []
+    cursor: object | None = current_tx
+    while cursor is not None:
+        chain.append(cursor)
+        cursor = getattr(cursor, "parent", None)
+
+    queue: list[_ScheduledTenantStorageCleanup] = sync_sess.info.setdefault(
+        _PENDING_TENANT_STORAGE_CLEANUPS_KEY,
+        [],
+    )
+    queue.append(
+        _ScheduledTenantStorageCleanup(
+            tenant_id=tenant_id,
+            storage_root=storage_root,
+            tx_chain=tuple(chain),
+        )
+    )
+
+
 # 不注册为 AI 工具：高危审批“删除已就绪租户”执行器，涉及物理删库与全量平台清理，严禁开放给 AI。
 async def delete_tenant_execute(
     platform_session: AsyncSession,
@@ -3113,6 +3222,7 @@ async def delete_tenant_execute(
     engine_pool: TenantEnginePool | None = None,
     actor_description: str | None = None,
     migration_database_url: str | URL | None = None,
+    storage_root: Path | None = None,
 ) -> dict[str, object]:
     """删除已开通且停用租户的高危执行器（预检全部约束与库身份、解绑会话、物理删库或派发具权 Worker、记录审计）。"""
     async with platform_session.begin_nested():
@@ -3306,7 +3416,7 @@ async def delete_tenant_execute(
                 "database_dropped": database_dropped,
             },
         )
-        return {
+        result_payload: dict[str, object] = {
             "tenant_id": str(tenant_id),
             "tenant_code": tenant_code,
             "revoked_session_count": revoked_session_count,
@@ -3314,6 +3424,15 @@ async def delete_tenant_execute(
             "archived_restore_run_count": len(archived_restore_run_ids),
             "database_drop_mode": database_drop_mode,
         }
+
+    resolved_root = _resolve_optional_storage_root(storage_root)
+    if database_drop_mode == "immediate" and resolved_root is not None:
+        _schedule_tenant_storage_cleanup_after_commit(
+            platform_session,
+            tenant_id=tenant_id,
+            storage_root=resolved_root,
+        )
+    return result_payload
 
 
 # 不注册为 AI 工具：供平台队列 Worker 执行已删租户物理数据库清理的系统编排函数，严禁开放给 AI。
@@ -3323,8 +3442,9 @@ async def execute_tenant_database_drop(
     platform_session_factory: async_sessionmaker[AsyncSession],
     engine_pool: TenantEnginePool | None = None,
     migration_database_url: str | URL | None = None,
+    storage_root: Path | None = None,
 ) -> DropTenantDatabaseOutcome:
-    """由具备迁移账号凭据的 Worker 核验库身份注释并删除已下线租户的物理数据库。"""
+    """由具备迁移账号凭据的 Worker 核验库身份注释并删除已下线租户的物理数据库与磁盘文件目录。"""
     async with platform_session_factory() as p_sess:
         platform_url = _resolve_platform_url_from_session(p_sess)
 
@@ -3346,6 +3466,19 @@ async def execute_tenant_database_drop(
                 retryable=False,
             )
         return drop_res.outcome
+
+    resolved_root = _resolve_optional_storage_root(storage_root)
+    if resolved_root is not None:
+        try:
+            files_service.purge_deleted_tenant_storage_dirs(
+                resolved_root,
+                tenant_id=payload.target_tenant_id,
+            )
+        except AppError, OSError:
+            logger.error(
+                "Worker 删除租户数据库后清理物理文件目录失败，将由平台孤儿目录留存任务兜底处理",
+                extra={"tenant_id": str(payload.target_tenant_id)},
+            )
 
     async with platform_session_factory() as tc_sess, tc_sess.begin():
         await mark_succeeded(

@@ -8,7 +8,6 @@ from pathlib import Path
 
 import psycopg
 from alembic import command
-from alembic.config import Config
 from psycopg import sql
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, make_url
@@ -154,7 +153,9 @@ def temporary_tenant_database(
                     target_conn.commit()
                     if actual_db != db_name:
                         raise RuntimeError(f"当前连接数据库为 {actual_db!r}，与临时租户库 {db_name!r} 不一致，已中止")
-                    cfg = Config(str(_ALEMBIC_INI), ini_section="tenant")
+                    from app.tenancy.schema_version import load_alembic_config
+
+                    cfg = load_alembic_config(_ALEMBIC_INI, ini_section="tenant")
                     cfg.attributes["connection"] = target_conn
                     command.upgrade(cfg, "head")
             finally:

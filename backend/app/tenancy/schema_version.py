@@ -1,6 +1,7 @@
 """平台库与租户库 Alembic 迁移树 head 读取及平台库启动版本核对（ADR 0006）。"""
 
 import logging
+from configparser import ConfigParser
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -21,9 +22,26 @@ class PlatformSchemaVersionError(RuntimeError):
     """平台库当前迁移版本与代码迁移树 head 不一致时抛出的启动失败错误。"""
 
 
+def load_alembic_config(
+    ini_path: Path | str | None = None,
+    *,
+    ini_section: str = "alembic",
+) -> Config:
+    """以显式 UTF-8 编码加载 Alembic 配置文件，避免 LC_ALL=C 下 Alembic encoding='locale' 触发 ASCII 解码异常。"""
+    resolved_path = DEFAULT_ALEMBIC_INI if ini_path is None else Path(ini_path)
+    if not resolved_path.is_file():
+        raise RuntimeError(f"未找到 Alembic 配置文件：{resolved_path}")
+    cfg = Config(str(resolved_path), ini_section=ini_section)
+    cfg.config_args["here"] = resolved_path.absolute().parent.as_posix()
+    file_config = ConfigParser(cfg.config_args)
+    file_config.read([resolved_path], encoding="utf-8")
+    cfg.file_config = file_config
+    return cfg
+
+
 @lru_cache(maxsize=8)
 def _load_single_head_cached(section: Literal["platform", "tenant"], ini_path_str: str) -> str:
-    cfg = Config(ini_path_str, ini_section=section)
+    cfg = load_alembic_config(ini_path_str, ini_section=section)
     heads = ScriptDirectory.from_config(cfg).get_heads()
     if len(heads) != 1:
         raise RuntimeError(f"迁移树 {section} 必须有且仅有一个 head，当前为：{', '.join(heads) or '无'}")
@@ -41,7 +59,7 @@ def get_migration_head(
         raise RuntimeError(f"未找到 Alembic 配置文件：{ini_path}")
     if alembic_ini is None:
         return _load_single_head_cached(section, str(ini_path.resolve()))
-    cfg = Config(str(ini_path), ini_section=section)
+    cfg = load_alembic_config(ini_path, ini_section=section)
     heads = ScriptDirectory.from_config(cfg).get_heads()
     if len(heads) != 1:
         raise RuntimeError(f"迁移树 {section} 必须有且仅有一个 head，当前为：{', '.join(heads) or '无'}")

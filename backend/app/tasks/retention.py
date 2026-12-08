@@ -58,6 +58,7 @@ async def run_platform_audit_retention_task(payload: PeriodicRetentionPayload) -
         + result.staged_files_purged
         + result.deleted_files_purged
         + result.orphan_files_deleted
+        + result.orphan_tenant_dirs_deleted
     )
 
 

@@ -62,6 +62,7 @@ const PLATFORM_ROUTES: readonly string[] = [
   '/platform/announcements',
   '/platform/announcements/new',
   '/platform/ai-providers',
+  '/platform/ops',
   '/platform/settings',
   '/platform/audit',
   '/platform/messages',
@@ -513,7 +514,7 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
   let seeded = false
   let adminUsername = ''
 
-  test('1. 公共页面与全站 14 个平台管理路由在 4 档视口下零溢出、零挤压、零报错', async ({ browser, fullstack }) => {
+  test('1. 公共页面与全站 15 个平台管理路由在 4 档视口下零溢出、零挤压、零报错', async ({ browser, fullstack }) => {
     test.setTimeout(180_000)
 
     const seed = await fullstack.seedSlice3aGoldenSample({
@@ -568,6 +569,7 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
         '/platform/admins',
         '/platform/accounts',
         '/platform/audit',
+        '/platform/ops',
       ])
 
       for (const route of PLATFORM_ROUTES) {
@@ -579,7 +581,9 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
           await assertCleanLayout(page, route, vp.label)
           await inspectAndAssertTableActions(page, route, vp.label, {
             expectRows: SEEDED_PLATFORM_TABLE_ROUTES.has(route),
-            expectStickyOverflow: (route === '/platform/tenants' || route === '/platform/plans') && vp.width <= 1024,
+            expectStickyOverflow:
+              ((route === '/platform/tenants' || route === '/platform/plans') && vp.width <= 1024) ||
+              (route === '/platform/ops' && vp.width <= 768),
           })
         }
       }
@@ -613,6 +617,17 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
           await assertDialogCenteredAndBounded(page, '新增平台模型弹窗', vp)
           await closeTopDialog(page)
         }
+      }
+
+      await page.goto('/platform/ops')
+      await waitForPageSettled(page)
+      const inspectMetricBtn = page.getByRole('button', { name: '查看指标' }).first()
+      await expect(inspectMetricBtn).toBeVisible({ timeout: 10_000 })
+      for (const vp of MODAL_VIEWPORTS) {
+        await page.setViewportSize({ width: vp.width, height: vp.height })
+        await inspectMetricBtn.click()
+        await assertDialogCenteredAndBounded(page, '运维组件指标详情弹窗', vp)
+        await closeTopDialog(page)
       }
 
       expect(runtimeErrors, '平台侧存在未捕获运行时异常').toEqual([])

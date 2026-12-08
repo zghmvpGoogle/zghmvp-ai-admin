@@ -26,7 +26,6 @@ from typing import Final
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from alembic.config import Config
 from sqlalchemy import select, text
 
 from app.core.config_registry import MIN_RETENTION_BACKUP_DAYS, RETENTION_BACKUP_DAYS_KEY
@@ -67,6 +66,7 @@ from app.tenancy.schema_version import (
     DEFAULT_ALEMBIC_INI,
     TENANT_ALEMBIC_SECTION,
     get_platform_schema_head,
+    load_alembic_config,
 )
 
 logger = logging.getLogger(__name__)
@@ -464,8 +464,8 @@ async def run_maintenance_upgrade(
 
             # Step 3: migrate_tenants (复用逐库迁移执行器，单租户失败置维护中且不阻断其余)
             step3_start = time.monotonic()
-            tenant_cfg = Config(
-                str(DEFAULT_ALEMBIC_INI if alembic_ini is None else alembic_ini),
+            tenant_cfg = load_alembic_config(
+                DEFAULT_ALEMBIC_INI if alembic_ini is None else alembic_ini,
                 ini_section=TENANT_ALEMBIC_SECTION,
             )
             tenant_platform_engine = create_platform_engine(platform_database_url)

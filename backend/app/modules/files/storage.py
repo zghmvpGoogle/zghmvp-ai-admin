@@ -429,3 +429,187 @@ def find_orphan_paths(
             if rel_key not in known_storage_keys:
                 orphans.append(candidate)
     return sorted(orphans)
+
+
+_UUID_FULL_RE: Final[re.Pattern[str]] = re.compile(rf"^{_UUID_PATTERN}$")
+
+
+def remove_tenant_storage_tree(
+    storage_root: Path,
+    rel_parts: tuple[str, ...],
+    *,
+    tenant_id: UUID,
+) -> bool:
+    """安全删除单个已销毁租户的物理存储目录树（拒绝任意层级符号链接，强制路径位于 storage_root 内）。"""
+    tid_str = str(tenant_id)
+    if _UUID_FULL_RE.fullmatch(tid_str) is None:
+        raise AppError(ErrorCode.INTERNAL_ERROR, "租户编号格式异常", detail={"reason": "invalid_tenant_id"})
+    allowed_prefixes = (
+        ("tenants", tid_str),
+        ("pending_cleanup", "tenants", tid_str),
+    )
+    if rel_parts not in allowed_prefixes:
+        raise AppError(ErrorCode.INTERNAL_ERROR, "非法租户存储清理路径", detail={"reason": "namespace_mismatch"})
+
+    try:
+        if storage_root.is_symlink():
+            logger.error("拒绝在符号链接存储根目录上清理租户目录", extra={"tenant_id": tid_str})
+            raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "symlink_detected"})
+    except OSError:
+        raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "path_stat_error"}) from None
+
+    root_resolved = storage_root.resolve()
+    cur = root_resolved
+    for part in rel_parts:
+        cur = cur / part
+        try:
+            if cur.is_symlink():
+                logger.error(
+                    "拒绝删除包含符号链接的租户存储路径",
+                    extra={"tenant_id": tid_str, "segment": part},
+                )
+                raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "symlink_detected"})
+            if not cur.exists():
+                return False
+        except OSError:
+            logger.error("检查租户存储路径属性失败", extra={"tenant_id": tid_str})
+            raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "path_stat_error"}) from None
+
+    parent_resolved = (root_resolved / Path(*rel_parts[:-1])).resolve()
+    target_dir = root_resolved / Path(*rel_parts)
+    target_resolved = target_dir.resolve()
+    if (
+        not parent_resolved.is_relative_to(root_resolved)
+        or parent_resolved == root_resolved
+        or not target_resolved.is_relative_to(parent_resolved)
+        or target_resolved == parent_resolved
+        or not target_resolved.is_relative_to(root_resolved)
+    ):
+        logger.error("租户存储目录解析结果越出根目录边界", extra={"tenant_id": tid_str})
+        raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "path_escape"})
+
+    if not target_dir.is_dir():
+        logger.error("目标租户存储路径不是目录", extra={"tenant_id": tid_str})
+        raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "not_a_directory"})
+
+    files_to_unlink: list[Path] = []
+    dirs_bottom_up: list[Path] = []
+
+    def _scan_dir(dir_path: Path) -> None:
+        with os.scandir(dir_path) as it:
+            entries = sorted(it, key=lambda e: e.name)
+        for entry in entries:
+            entry_path = Path(entry.path)
+            if entry.is_symlink():
+                logger.error(
+                    "租户存储目录树内检测到符号链接，已中止删除",
+                    extra={"tenant_id": tid_str},
+                )
+                raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "symlink_detected"})
+            entry_resolved = entry_path.resolve()
+            if not entry_resolved.is_relative_to(target_resolved) or entry_resolved == target_resolved:
+                logger.error("租户存储子项越出租户目录根", extra={"tenant_id": tid_str})
+                raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "path_escape"})
+            if entry.is_dir(follow_symlinks=False):
+                _scan_dir(entry_path)
+                dirs_bottom_up.append(entry_path)
+            else:
+                files_to_unlink.append(entry_path)
+
+    _scan_dir(target_dir)
+
+    for file_path in files_to_unlink:
+        if file_path.is_symlink():
+            raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "symlink_detected"})
+        if not file_path.resolve().is_relative_to(target_resolved):
+            raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "path_escape"})
+        file_path.unlink(missing_ok=True)
+
+    for sub_dir in dirs_bottom_up:
+        if sub_dir.is_symlink():
+            raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "symlink_detected"})
+        if not sub_dir.resolve().is_relative_to(target_resolved):
+            raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "path_escape"})
+        with contextlib.suppress(FileNotFoundError):
+            sub_dir.rmdir()
+
+    if target_dir.is_symlink():
+        raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "symlink_detected"})
+    if target_dir.resolve() != target_resolved or not target_resolved.is_relative_to(parent_resolved):
+        raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "path_escape"})
+    with contextlib.suppress(FileNotFoundError):
+        target_dir.rmdir()
+    return True
+
+
+def purge_tenant_storage_dirs(storage_root: Path, *, tenant_id: UUID) -> tuple[bool, bool]:
+    """安全移除已删租户的 tenants/<tenant_id> 与 pending_cleanup/tenants/<tenant_id> 两个目录。"""
+    tid_str = str(tenant_id)
+    removed_main = remove_tenant_storage_tree(storage_root, ("tenants", tid_str), tenant_id=tenant_id)
+    removed_pending = remove_tenant_storage_tree(
+        storage_root,
+        ("pending_cleanup", "tenants", tid_str),
+        tenant_id=tenant_id,
+    )
+    return removed_main, removed_pending
+
+
+def scan_stale_tenant_storage_candidates(
+    storage_root: Path,
+    *,
+    min_age_seconds: float,
+    now_ts: float,
+) -> list[tuple[UUID, tuple[str, ...]]]:
+    """扫描 tenants/ 与 pending_cleanup/tenants/ 下修改时间超过 min_age_seconds 的非符号链接租户目录候选。"""
+    try:
+        if not storage_root.exists() or storage_root.is_symlink() or not storage_root.is_dir():
+            return []
+    except OSError:
+        return []
+
+    root_resolved = storage_root.resolve()
+    cutoff_ts = now_ts - min_age_seconds
+    candidates: list[tuple[UUID, tuple[str, ...]]] = []
+
+    for prefix_parts in (("tenants",), ("pending_cleanup", "tenants")):
+        cur = root_resolved
+        valid_prefix = True
+        for part in prefix_parts:
+            cur = cur / part
+            try:
+                if not cur.exists() or cur.is_symlink() or not cur.is_dir():
+                    valid_prefix = False
+                    break
+            except OSError:
+                valid_prefix = False
+                break
+        if not valid_prefix:
+            continue
+
+        parent_resolved = cur.resolve()
+        if not parent_resolved.is_relative_to(root_resolved) or parent_resolved == root_resolved:
+            continue
+
+        try:
+            with os.scandir(cur) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError:
+            continue
+
+        for entry in entries:
+            if entry.is_symlink():
+                logger.warning("跳过符号链接租户目录候选", extra={"dir_name": entry.name})
+                continue
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            if _UUID_FULL_RE.fullmatch(entry.name) is None:
+                continue
+            try:
+                st = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if st.st_mtime >= cutoff_ts:
+                continue
+            candidates.append((UUID(entry.name), (*prefix_parts, entry.name)))
+
+    return candidates

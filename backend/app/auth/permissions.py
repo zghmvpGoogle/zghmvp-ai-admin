@@ -1026,6 +1026,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         order=50,
     ),
     MenuDescriptor(
+        key="platform.ops",
+        title="运维监控",
+        path="/platform/ops",
+        session_type=SessionType.PLATFORM,
+        permission=PLATFORM_OPS_READ,
+        order=55,
+    ),
+    MenuDescriptor(
         key="tenant.org.departments",
         title="部门管理",
         path="/system/departments",

@@ -56,6 +56,7 @@ from app.notifications.sse import SseHub, merge_sse_event_into_openapi
 from app.tenancy import (
     bind_migration_database_url,
     dispose_all_tenant_engines,
+    get_default_tenant_engine_pool,
     open_tenant_session,
     verify_platform_schema_head,
 )
@@ -226,8 +227,13 @@ def create_app(
         configure_logging()
         resolved = settings if settings is not None else load_settings(env_file=env_file)
         engine = create_platform_engine(resolved.platform_database_url.get_secret_value())
+        tenant_engine_pool = get_default_tenant_engine_pool()
         secret_box = SecretBox(resolved.config_encryption_key.get_secret_value())
-        config_store = ConfigStore(platform_engine=engine, secret_box=secret_box, engine_pool=None)
+        config_store = ConfigStore(
+            platform_engine=engine,
+            secret_box=secret_box,
+            engine_pool=tenant_engine_pool,
+        )
         platform_session_factory = create_platform_session_factory(engine)
         try:
             await verify_platform_schema_head(engine)
@@ -244,11 +250,11 @@ def create_app(
             release=resolved.app_release,
         )
         with bind_config_store(config_store):
-            policy_runtime = PolicyRuntime(platform_engine=engine, engine_pool=None)
+            policy_runtime = PolicyRuntime(platform_engine=engine, engine_pool=tenant_engine_pool)
             config_store.register_on_listener(policy_runtime.listener)
             sse_hub = SseHub(
                 platform_engine=engine,
-                engine_pool=None,
+                engine_pool=tenant_engine_pool,
                 grants_cache=policy_runtime.cache,
             )
             sse_hub.register_on_listener(policy_runtime.listener)
@@ -261,6 +267,7 @@ def create_app(
         )
         application.state.secret_box = secret_box
         application.state.platform_engine = engine
+        application.state.tenant_engine_pool = tenant_engine_pool
         application.state.platform_session_factory = platform_session_factory
         application.state.platform_listener = policy_runtime.listener
         application.state.config_store = config_store
@@ -279,7 +286,7 @@ def create_app(
                         await policy_runtime.aclose()
                     finally:
                         try:
-                            await dispose_all_tenant_engines()
+                            await dispose_all_tenant_engines(engine_pool=tenant_engine_pool)
                         finally:
                             await engine.dispose()
 

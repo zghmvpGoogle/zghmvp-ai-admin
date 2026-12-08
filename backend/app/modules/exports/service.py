@@ -882,6 +882,8 @@ async def download_export_file[Q](
     clock: UtcClock = utc_now,
 ) -> Response:
     """按固定顺序执行下载对称复核：归属 -> ready -> 未过期 -> 实时批量逐行复核 -> 经 files.deliver 返回。"""
+    if ctx.is_support_session:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "排障只读会话不可下载个人导出文件")
     committed_denial = False
     try:
         job = (

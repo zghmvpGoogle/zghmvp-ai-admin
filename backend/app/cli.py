@@ -636,6 +636,7 @@ async def _dispatch_command(
                             reason=args.reason,
                             os_user=os_user,
                             hostname=hostname,
+                            storage_root=settings.file_storage_root,
                         )
                     logger.info(
                         "服务器命令已复核平台高危审批单：approval_id=%s action=%s status=%s os_user=%s operator=%s",
@@ -677,6 +678,14 @@ def main(
     """服务器运维命令入口，返回标准进程退出码（0 成功，非 0 失败）。"""
     out = sys.stdout if stdout is None else stdout
     err = sys.stderr if stderr is None else stderr
+    if stdout is None:
+        reconfigure_out = getattr(out, "reconfigure", None)
+        if callable(reconfigure_out):
+            reconfigure_out(encoding="utf-8", errors="replace")
+    if stderr is None:
+        reconfigure_err = getattr(err, "reconfigure", None)
+        if callable(reconfigure_err):
+            reconfigure_err(encoding="utf-8", errors="replace")
     configure_logging()
 
     parser = build_parser()

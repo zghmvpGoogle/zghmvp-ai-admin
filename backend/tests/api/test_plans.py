@@ -149,6 +149,7 @@ def test_platform_session_exposes_plans_menu_and_all_eight_platform_permissions(
         {"key": "platform.ai_providers", "title": "AI 供应商", "path": "/platform/ai-providers"},
         {"key": "platform.announcements", "title": "平台公告", "path": "/platform/announcements"},
         {"key": "platform.audit", "title": "审计日志", "path": "/platform/audit"},
+        {"key": "platform.ops", "title": "运维监控", "path": "/platform/ops"},
     ]
     assert body["permissions"] == sorted(
         [

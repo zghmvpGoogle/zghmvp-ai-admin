@@ -28,6 +28,7 @@ import { Route as PlatformPlatformAiProvidersRouteImport } from './routes/_platf
 import { Route as PlatformPlatformApprovalsRouteImport } from './routes/_platform/platform/approvals'
 import { Route as PlatformPlatformAuditRouteImport } from './routes/_platform/platform/audit'
 import { Route as PlatformPlatformMessagesRouteImport } from './routes/_platform/platform/messages'
+import { Route as PlatformPlatformOpsRouteImport } from './routes/_platform/platform/ops'
 import { Route as PlatformPlatformPlansRouteImport } from './routes/_platform/platform/plans'
 import { Route as PlatformPlatformProfileRouteImport } from './routes/_platform/platform/profile'
 import { Route as PlatformPlatformSettingsRouteImport } from './routes/_platform/platform/settings'
@@ -156,6 +157,11 @@ const PlatformPlatformMessagesRoute =
     path: '/platform/messages',
     getParentRoute: () => PlatformRouteRoute,
   } as any)
+const PlatformPlatformOpsRoute = PlatformPlatformOpsRouteImport.update({
+  id: '/platform/ops',
+  path: '/platform/ops',
+  getParentRoute: () => PlatformRouteRoute,
+} as any)
 const PlatformPlatformPlansRoute = PlatformPlatformPlansRouteImport.update({
   id: '/platform/plans',
   path: '/platform/plans',
@@ -344,6 +350,7 @@ export interface FileRoutesByFullPath {
   '/platform/approvals': typeof PlatformPlatformApprovalsRoute
   '/platform/audit': typeof PlatformPlatformAuditRoute
   '/platform/messages': typeof PlatformPlatformMessagesRoute
+  '/platform/ops': typeof PlatformPlatformOpsRoute
   '/platform/plans': typeof PlatformPlatformPlansRoute
   '/platform/profile': typeof PlatformPlatformProfileRoute
   '/platform/settings': typeof PlatformPlatformSettingsRoute
@@ -393,6 +400,7 @@ export interface FileRoutesByTo {
   '/platform/approvals': typeof PlatformPlatformApprovalsRoute
   '/platform/audit': typeof PlatformPlatformAuditRoute
   '/platform/messages': typeof PlatformPlatformMessagesRoute
+  '/platform/ops': typeof PlatformPlatformOpsRoute
   '/platform/plans': typeof PlatformPlatformPlansRoute
   '/platform/profile': typeof PlatformPlatformProfileRoute
   '/platform/settings': typeof PlatformPlatformSettingsRoute
@@ -446,6 +454,7 @@ export interface FileRoutesById {
   '/_platform/platform/approvals': typeof PlatformPlatformApprovalsRoute
   '/_platform/platform/audit': typeof PlatformPlatformAuditRoute
   '/_platform/platform/messages': typeof PlatformPlatformMessagesRoute
+  '/_platform/platform/ops': typeof PlatformPlatformOpsRoute
   '/_platform/platform/plans': typeof PlatformPlatformPlansRoute
   '/_platform/platform/profile': typeof PlatformPlatformProfileRoute
   '/_platform/platform/settings': typeof PlatformPlatformSettingsRoute
@@ -497,6 +506,7 @@ export interface FileRouteTypes {
     | '/platform/approvals'
     | '/platform/audit'
     | '/platform/messages'
+    | '/platform/ops'
     | '/platform/plans'
     | '/platform/profile'
     | '/platform/settings'
@@ -546,6 +556,7 @@ export interface FileRouteTypes {
     | '/platform/approvals'
     | '/platform/audit'
     | '/platform/messages'
+    | '/platform/ops'
     | '/platform/plans'
     | '/platform/profile'
     | '/platform/settings'
@@ -598,6 +609,7 @@ export interface FileRouteTypes {
     | '/_platform/platform/approvals'
     | '/_platform/platform/audit'
     | '/_platform/platform/messages'
+    | '/_platform/platform/ops'
     | '/_platform/platform/plans'
     | '/_platform/platform/profile'
     | '/_platform/platform/settings'
@@ -771,6 +783,13 @@ declare module '@tanstack/react-router' {
       path: '/platform/messages'
       fullPath: '/platform/messages'
       preLoaderRoute: typeof PlatformPlatformMessagesRouteImport
+      parentRoute: typeof PlatformRouteRoute
+    }
+    '/_platform/platform/ops': {
+      id: '/_platform/platform/ops'
+      path: '/platform/ops'
+      fullPath: '/platform/ops'
+      preLoaderRoute: typeof PlatformPlatformOpsRouteImport
       parentRoute: typeof PlatformRouteRoute
     }
     '/_platform/platform/plans': {
@@ -1000,6 +1019,7 @@ interface PlatformRouteRouteChildren {
   PlatformPlatformApprovalsRoute: typeof PlatformPlatformApprovalsRoute
   PlatformPlatformAuditRoute: typeof PlatformPlatformAuditRoute
   PlatformPlatformMessagesRoute: typeof PlatformPlatformMessagesRoute
+  PlatformPlatformOpsRoute: typeof PlatformPlatformOpsRoute
   PlatformPlatformPlansRoute: typeof PlatformPlatformPlansRoute
   PlatformPlatformProfileRoute: typeof PlatformPlatformProfileRoute
   PlatformPlatformSettingsRoute: typeof PlatformPlatformSettingsRoute
@@ -1020,6 +1040,7 @@ const PlatformRouteRouteChildren: PlatformRouteRouteChildren = {
   PlatformPlatformApprovalsRoute: PlatformPlatformApprovalsRoute,
   PlatformPlatformAuditRoute: PlatformPlatformAuditRoute,
   PlatformPlatformMessagesRoute: PlatformPlatformMessagesRoute,
+  PlatformPlatformOpsRoute: PlatformPlatformOpsRoute,
   PlatformPlatformPlansRoute: PlatformPlatformPlansRoute,
   PlatformPlatformProfileRoute: PlatformPlatformProfileRoute,
   PlatformPlatformSettingsRoute: PlatformPlatformSettingsRoute,
