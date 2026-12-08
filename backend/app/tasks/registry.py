@@ -291,7 +291,7 @@ class TaskRegistry:
                 raise ValueError(
                     f"任务 {normalized_name} 契约队列与已登记任务不一致：{validated_queue!r} vs {existing_task.queue!r}"
                 )
-            if set(existing_task.payload_models) != set(validated_models):
+            if not set(validated_models).issubset(set(existing_task.payload_models)):
                 raise ValueError(f"任务 {normalized_name} 契约参数版本集合与已登记任务不一致")
             for ver, contract_model in validated_models.items():
                 if existing_task.payload_models.get(ver) is not contract_model:

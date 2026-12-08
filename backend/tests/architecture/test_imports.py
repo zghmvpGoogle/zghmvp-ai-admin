@@ -8,6 +8,7 @@ from tests.architecture.import_rules import (
     collect_dispatch_facade_violations,
     collect_forbidden_table_string_violations,
     collect_imports,
+    cross_db_import_violations,
     import_violations,
 )
 
@@ -24,6 +25,51 @@ def test_app_imports_follow_layering() -> None:
 def test_scripts_imports_follow_layering() -> None:
     assert import_violations(collect_imports(BACKEND_DIR / "scripts", "scripts")) == []
     assert collect_dispatch_facade_violations(BACKEND_DIR / "scripts", "scripts") == []
+
+
+def test_db_and_migrations_env_have_no_cross_db_imports() -> None:
+    db_edges = collect_imports(BACKEND_DIR / "app" / "db", "app.db")
+    migration_edges = collect_imports(BACKEND_DIR / "migrations", "migrations")
+    assert cross_db_import_violations(db_edges) == []
+    assert cross_db_import_violations(migration_edges) == []
+    migration_importers = {edge.importer for edge in migration_edges}
+    assert "migrations.platform.env" in migration_importers
+    assert "migrations.tenant.env" in migration_importers
+
+
+def test_cross_db_import_guard_catches_package_level_relative_and_migration_env_imports(tmp_path: Path) -> None:
+    app_root = _write_tree(
+        tmp_path,
+        {
+            "__init__.py": "",
+            "db/__init__.py": "",
+            "db/platform/__init__.py": "",
+            "db/platform/bad_pkg.py": "from app.db import tenant\n",
+            "db/platform/bad_rel.py": "from .. import tenant\n",
+            "db/tenant/__init__.py": "",
+            "db/tenant/bad_pkg.py": "from app.db import platform\n",
+            "db/tenant/bad_rel.py": "from .. import platform\n",
+            "db/tenant/ok_same.py": "from . import base\n",
+        },
+    )
+    mig_root = _write_tree(
+        tmp_path,
+        {
+            "platform/env.py": "from app.db import tenant\n",
+            "tenant/env.py": "from app.db import platform\n",
+        },
+        package_dir="migrations",
+    )
+    db_violations = cross_db_import_violations(collect_imports(app_root / "db", "app.db"))
+    mig_violations = cross_db_import_violations(collect_imports(mig_root, "migrations"))
+
+    assert any("[R1]" in v and "app.db.platform.bad_pkg" in v and "app.db.tenant" in v for v in db_violations)
+    assert any("[R1]" in v and "app.db.platform.bad_rel" in v and "app.db.tenant" in v for v in db_violations)
+    assert any("[R1]" in v and "app.db.tenant.bad_pkg" in v and "app.db.platform" in v for v in db_violations)
+    assert any("[R1]" in v and "app.db.tenant.bad_rel" in v and "app.db.platform" in v for v in db_violations)
+    assert not any("app.db.tenant.ok_same" in v for v in db_violations)
+    assert any("[R1]" in v and "migrations.platform.env" in v and "app.db.tenant" in v for v in mig_violations)
+    assert any("[R1]" in v and "migrations.tenant.env" in v and "app.db.platform" in v for v in mig_violations)
 
 
 def test_tasks_package_init_does_not_import_task_modules() -> None:

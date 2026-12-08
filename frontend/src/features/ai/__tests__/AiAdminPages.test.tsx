@@ -659,4 +659,80 @@ describe('TenantAiSettingsPage (F1 租户 AI 管理页)', () => {
     expect(screen.queryByRole('tab', { name: '自有密钥' })).not.toBeInTheDocument()
     expect(settingsRequested).toBe(false)
   })
+
+  it('平台与租户提交 AI 密钥后立即清理 MutationCache，不残留明文密钥', async () => {
+    const user = userEvent.setup()
+    const platformSecret = 'sk-platform-secret-hygiene-998877'
+    const tenantSecret = 'sk-tenant-secret-hygiene-665544'
+
+    server.use(
+      http.get('/api/v1/platform/ai/providers', () => HttpResponse.json(SAMPLE_PROVIDERS)),
+      http.put('/api/v1/platform/ai/providers/:providerCode', () =>
+        HttpResponse.json({
+          ...SAMPLE_PROVIDERS.items[0],
+          version: 3,
+          key: { configured: true, last4: '8877' },
+        }),
+      ),
+      http.get('/api/v1/tenant/ai/settings', () => HttpResponse.json(SAMPLE_TENANT_SETTINGS)),
+      http.put('/api/v1/tenant/ai/keys/:providerCode', () =>
+        HttpResponse.json({
+          ...SAMPLE_TENANT_SETTINGS.keys[0],
+          configured: true,
+          last4: '5544',
+          version: 2,
+        }),
+      ),
+    )
+
+    // 1. 平台 AI 供应商密钥提交后 MutationCache 不残留明文
+    const plat = buildTestManager(makePlatformSession([AI_PERMISSIONS.platformRead, AI_PERMISSIONS.platformEdit]))
+    const platRender = render(
+      <QueryClientProvider client={plat.queryClient}>
+        <PlatformAiProvidersPage sessionManager={plat.manager} />
+      </QueryClientProvider>,
+    )
+    try {
+      const keyInput = await screen.findByTestId('provider-key-input-deepseek')
+      await user.type(keyInput, platformSecret)
+      await user.click(screen.getByTestId('provider-save-btn-deepseek'))
+      await screen.findByText('已保存供应商配置')
+
+      const serializedPlatformCache = JSON.stringify(
+        plat.queryClient
+          .getMutationCache()
+          .getAll()
+          .map((m) => m.state.variables),
+      )
+      expect(serializedPlatformCache).not.toContain(platformSecret)
+    } finally {
+      platRender.unmount()
+      plat.manager.dispose()
+    }
+
+    // 2. 租户自有 AI 密钥提交后 MutationCache 不残留明文
+    const tenant = buildTestManager(makeTenantSession([AI_PERMISSIONS.settingRead, AI_PERMISSIONS.settingEdit]))
+    const tenantRender = render(
+      <QueryClientProvider client={tenant.queryClient}>
+        <TenantAiSettingsPage sessionManager={tenant.manager} />
+      </QueryClientProvider>,
+    )
+    try {
+      const tenantKeyInput = await screen.findByTestId('tenant-key-input-deepseek')
+      await user.type(tenantKeyInput, tenantSecret)
+      await user.click(screen.getByTestId('tenant-key-save-deepseek'))
+      await screen.findByText('已保存本租户自有密钥')
+
+      const serializedTenantCache = JSON.stringify(
+        tenant.queryClient
+          .getMutationCache()
+          .getAll()
+          .map((m) => m.state.variables),
+      )
+      expect(serializedTenantCache).not.toContain(tenantSecret)
+    } finally {
+      tenantRender.unmount()
+      tenant.manager.dispose()
+    }
+  })
 })

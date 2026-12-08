@@ -42,7 +42,7 @@ function formatDateParts(date: Date, timeZone: string, mode: 'date' | 'datetime'
     parts.set(part.type, part.value)
   }
 
-  const year = parts.get('year') ?? ''
+  const year = (parts.get('year') ?? '').padStart(4, '0')
   const month = parts.get('month') ?? ''
   const day = parts.get('day') ?? ''
   const dateText = `${year}-${month}-${day}`

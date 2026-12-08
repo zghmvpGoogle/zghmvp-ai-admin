@@ -504,7 +504,9 @@ function PlanFormModalContent({
   const planId = target.mode === 'edit' ? target.planId : ''
 
   const [conflictNotice, setConflictNotice] = useState<string | null>(null)
-  const [conflictRefreshFailed, setConflictRefreshFailed] = useState(false)
+  const [conflictRefreshState, setConflictRefreshState] = useState<'idle' | 'refreshing' | 'refreshed' | 'failed'>(
+    'idle',
+  )
   const [formSyncEpoch, setFormSyncEpoch] = useState(0)
   const [submitNotFoundMessage, setSubmitNotFoundMessage] = useState<string | null>(null)
 
@@ -529,18 +531,22 @@ function PlanFormModalContent({
 
   const handleVersionConflict = async (message: string) => {
     setConflictNotice(message)
-    setConflictRefreshFailed(false)
+    setConflictRefreshState('refreshing')
     onListStale()
     const refetched = await detailQuery.refetch()
-    if (refetched.data?.status === 200) {
+    if (!refetched.isError && refetched.isSuccess && refetched.data.status === 200) {
+      setConflictRefreshState('refreshed')
       setFormSyncEpoch((prev) => prev + 1)
     } else if (refetched.error !== null) {
       const detailErr = resolvePlanDetailError(refetched.error)
       if (detailErr.isNotFound) {
+        setConflictRefreshState('idle')
         setSubmitNotFoundMessage(detailErr.message)
       } else {
-        setConflictRefreshFailed(true)
+        setConflictRefreshState('failed')
       }
+    } else {
+      setConflictRefreshState('failed')
     }
   }
 
@@ -563,16 +569,18 @@ function PlanFormModalContent({
             <Alert.Content>
               <Alert.Title>{conflictNotice}</Alert.Title>
               <Alert.Description>
-                {conflictRefreshFailed
+                {conflictRefreshState === 'failed'
                   ? '刷新最新详情失败，请关闭弹窗后重试。'
-                  : '已自动重新拉取最新套餐详情并更新表单内容，请核对后重新保存。'}
+                  : conflictRefreshState === 'refreshed'
+                    ? '已自动重新拉取最新套餐详情并更新表单内容，请核对后重新保存。'
+                    : '正在重新拉取最新套餐详情…'}
               </Alert.Description>
             </Alert.Content>
             <CloseButton
               aria-label="关闭冲突提示"
               onPress={() => {
                 setConflictNotice(null)
-                setConflictRefreshFailed(false)
+                setConflictRefreshState('idle')
               }}
             />
           </Alert>
@@ -658,7 +666,7 @@ function PlanFormModalContent({
           }
           onDismissConflictNotice={() => {
             setConflictNotice(null)
-            setConflictRefreshFailed(false)
+            setConflictRefreshState('idle')
           }}
           onRetryPermissionOptions={() => {
             void permissionOptionsQuery.refetch()

@@ -1,7 +1,7 @@
 import { Alert, Button, Card, Spinner } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { RefreshCw, SlidersHorizontal } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 
 import { ErrorCode, type UpdatePlatformSettingsRequest } from '@/api/generated/model'
@@ -29,6 +29,13 @@ export function PlatformSettingsPage({ sessionManager = defaultSessionManager }:
 
   const settingsQuery = usePlatformSettingsQuery(sessionManager)
   const updateMutation = useUpdatePlatformSettingsMutation(sessionManager)
+  const resetUpdateMutation = updateMutation.reset
+
+  useEffect(() => {
+    return () => {
+      resetUpdateMutation()
+    }
+  }, [resetUpdateMutation])
 
   const [serverFieldErrors, setServerFieldErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
@@ -93,6 +100,8 @@ export function PlatformSettingsPage({ sessionManager = defaultSessionManager }:
       }
       setFormError('网络连接异常，保存平台系统参数失败')
       return false
+    } finally {
+      updateMutation.reset()
     }
   }
 

@@ -13,7 +13,7 @@ import {
 } from '@/api/generated/model'
 import { Can, hasPermission } from '@/components/common/Can'
 import { ProChip } from '@/components/common/ProChip'
-import { ProDateTimePicker } from '@/components/common/ProDateTimePicker'
+import { INCOMPLETE_DATETIME_ERROR, ProDateTimePicker } from '@/components/common/ProDateTimePicker'
 import { ProSelect } from '@/components/common/ProSelect'
 import { GRANT_FIELD_DENY_LABELS, GRANT_FIELD_LEVEL_LABELS, GRANT_PERMISSIONS } from '@/features/grants/constants'
 import {
@@ -65,6 +65,8 @@ export function EmployeeGrantRulesTab({
   const [dgFieldKey, setDgFieldKey] = useState('')
   const [dgFieldLevel, setDgFieldLevel] = useState<FieldPolicyLevel>(FieldPolicyLevel.plain)
   const [dgExpiresLocal, setDgExpiresLocal] = useState('')
+  const [dgExpiresIncomplete, setDgExpiresIncomplete] = useState(false)
+  const [dgExpiresError, setDgExpiresError] = useState<string | null>(null)
 
   // Deny rule form state
   const [drDeptId, setDrDeptId] = useState('')
@@ -132,14 +134,21 @@ export function EmployeeGrantRulesTab({
       setFeedback({ status: 'danger', message: '请选择要直接授予的敏感字段' })
       return
     }
+    if (dgExpiresIncomplete) {
+      setDgExpiresError(INCOMPLETE_DATETIME_ERROR)
+      setFeedback({ status: 'danger', message: INCOMPLETE_DATETIME_ERROR })
+      return
+    }
     let expiresAtIso: string | null = null
     if (dgExpiresLocal.trim()) {
       expiresAtIso = parseShanghaiDateTimeLocalToIso(dgExpiresLocal)
       if (expiresAtIso === null) {
+        setDgExpiresError('到期时间格式无效')
         setFeedback({ status: 'danger', message: '到期时间格式无效' })
         return
       }
     }
+    setDgExpiresError(null)
     setFeedback(null)
     try {
       const res = await createDirectMutation.mutateAsync({
@@ -156,6 +165,8 @@ export function EmployeeGrantRulesTab({
       if (res.status === 201) {
         setDgPermCode('')
         setDgExpiresLocal('')
+        setDgExpiresIncomplete(false)
+        setDgExpiresError(null)
         setFeedback({ status: 'success', message: '已新增直接授权（非角色来源）' })
         void refreshRules()
       }
@@ -426,8 +437,20 @@ export function EmployeeGrantRulesTab({
                   aria-label="可选到期时间"
                   value={dgExpiresLocal}
                   disabled={isMutating}
+                  isInvalid={Boolean(dgExpiresError)}
+                  error={dgExpiresError}
                   onChange={(nextValue) => {
                     setDgExpiresLocal(nextValue)
+                    setDgExpiresIncomplete(false)
+                    setDgExpiresError(null)
+                    setFeedback((prev) => (prev?.message === INCOMPLETE_DATETIME_ERROR ? null : prev))
+                  }}
+                  onIncompleteChange={(incomplete) => {
+                    setDgExpiresIncomplete(incomplete)
+                    if (!incomplete) {
+                      setDgExpiresError(null)
+                      setFeedback((prev) => (prev?.message === INCOMPLETE_DATETIME_ERROR ? null : prev))
+                    }
                   }}
                   fullWidth={false}
                   className="w-56"

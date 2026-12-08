@@ -286,7 +286,7 @@ function mountSettingsApp(initialPath: string) {
     </QueryClientProvider>,
   )
 
-  return { manager, router }
+  return { manager, router, queryClient }
 }
 
 describe('SettingsAutoForm 与 PageWatermark（G1 / G2）', () => {
@@ -347,7 +347,7 @@ describe('SettingsAutoForm 与 PageWatermark（G1 / G2）', () => {
       }),
     )
 
-    const { manager } = mountSettingsApp('/platform/settings')
+    const { manager, queryClient } = mountSettingsApp('/platform/settings')
     try {
       // 等待元数据渲染（包含非立即生效提示与动态追加的新声明）
       await screen.findByText('动态扩展说明项')
@@ -396,11 +396,18 @@ describe('SettingsAutoForm 与 PageWatermark（G1 / G2）', () => {
         ]),
       )
 
-      // 保存后只显示新末四位，且本标签页水印立即关闭
+      // 保存后只显示新末四位，且本标签页水印立即关闭，且 MutationCache 不残留明文密钥载荷
       await waitFor(() => {
         expect(screen.getByTestId('secret-status-monitoring.server_dsn')).toHaveTextContent('已配置 ••••id/9')
         expect(screen.queryByTestId('page-watermark')).not.toBeInTheDocument()
       })
+      const cachedPayloads = JSON.stringify(
+        queryClient
+          .getMutationCache()
+          .getAll()
+          .map((m) => m.state.variables),
+      )
+      expect(cachedPayloads).not.toContain('abcdef0123456789')
     } finally {
       manager.dispose()
     }

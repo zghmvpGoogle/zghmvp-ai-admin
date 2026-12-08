@@ -26,7 +26,7 @@ import {
 import { parseValidationDetail } from '@/components/common/form-validation'
 import { FormField } from '@/components/common/FormField'
 import { ProChip, ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
-import { ProDateTimePicker } from '@/components/common/ProDateTimePicker'
+import { INCOMPLETE_DATETIME_ERROR, ProDateTimePicker } from '@/components/common/ProDateTimePicker'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { DELEGATION_STATUS_META, GRANTS_DEFAULT_PAGE, GRANTS_PAGE_SIZE_OPTIONS } from '@/features/grants/constants'
@@ -77,12 +77,15 @@ export function MyDelegationsPage({
   const [selectedCodes, setSelectedCodes] = useState<string[]>([])
   const [selectedDeptIds, setSelectedDeptIds] = useState<string[]>([])
   const [startsAtLocal, setStartsAtLocal] = useState('')
+  const [startsAtIncomplete, setStartsAtIncomplete] = useState(false)
   const [endsAtLocal, setEndsAtLocal] = useState<string>(() => defaultEndLocalValue(24))
+  const [endsAtIncomplete, setEndsAtIncomplete] = useState(false)
   const [reason, setReason] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<{
     delegatee_employee_id?: string
     permission_codes?: string
+    starts_at?: string
     ends_at?: string
     reason?: string
   }>({})
@@ -148,7 +151,9 @@ export function MyDelegationsPage({
     setSelectedCodes([])
     setSelectedDeptIds([])
     setStartsAtLocal('')
+    setStartsAtIncomplete(false)
     setEndsAtLocal(defaultEndLocalValue(24))
+    setEndsAtIncomplete(false)
     setReason('')
     setFormError(null)
     setFieldErrors({})
@@ -162,13 +167,21 @@ export function MyDelegationsPage({
     if (selectedCodes.length === 0) {
       nextFieldErrors.permission_codes = '请至少选择 1 项要委托的权限码'
     }
-    const endsIso = parseShanghaiDateTimeLocalToIso(endsAtLocal)
-    if (endsIso === null) {
+    const endsIso = endsAtIncomplete ? null : parseShanghaiDateTimeLocalToIso(endsAtLocal)
+    if (endsAtIncomplete) {
+      nextFieldErrors.ends_at = INCOMPLETE_DATETIME_ERROR
+    } else if (endsIso === null) {
       nextFieldErrors.ends_at = '请选择有效的结束时间'
     }
-    const startsIso = startsAtLocal.trim() ? parseShanghaiDateTimeLocalToIso(startsAtLocal) : null
-    if (startsAtLocal.trim() && startsIso === null) {
-      nextFieldErrors.ends_at = '开始时间格式无效'
+    const startsIso = startsAtIncomplete
+      ? null
+      : startsAtLocal.trim()
+        ? parseShanghaiDateTimeLocalToIso(startsAtLocal)
+        : null
+    if (startsAtIncomplete) {
+      nextFieldErrors.starts_at = INCOMPLETE_DATETIME_ERROR
+    } else if (startsAtLocal.trim() && startsIso === null) {
+      nextFieldErrors.starts_at = '开始时间格式无效'
     }
     if (endsIso && startsIso && new Date(endsIso).getTime() <= new Date(startsIso).getTime()) {
       nextFieldErrors.ends_at = '结束时间必须晚于开始时间'
@@ -215,6 +228,7 @@ export function MyDelegationsPage({
           if (
             fieldName === 'delegatee_employee_id' ||
             fieldName === 'permission_codes' ||
+            fieldName === 'starts_at' ||
             fieldName === 'ends_at' ||
             fieldName === 'reason'
           ) {
@@ -642,15 +656,28 @@ export function MyDelegationsPage({
               ) : null}
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <FormField label="开始时间（选填，留空立即生效）" htmlFor="delegation-starts-at">
+                <FormField
+                  label="开始时间（选填，留空立即生效）"
+                  htmlFor="delegation-starts-at"
+                  error={fieldErrors.starts_at}
+                >
                   <ProDateTimePicker
                     id="delegation-starts-at"
                     aria-label="开始时间（选填，留空立即生效）"
                     granularity="second"
+                    isInvalid={Boolean(fieldErrors.starts_at)}
                     value={startsAtLocal}
                     disabled={createMutation.isPending}
                     onChange={(nextValue) => {
                       setStartsAtLocal(nextValue)
+                      setStartsAtIncomplete(false)
+                      setFieldErrors((prev) => ({ ...prev, starts_at: undefined }))
+                    }}
+                    onIncompleteChange={(incomplete) => {
+                      setStartsAtIncomplete(incomplete)
+                      if (!incomplete) {
+                        setFieldErrors((prev) => ({ ...prev, starts_at: undefined }))
+                      }
                     }}
                   />
                 </FormField>
@@ -671,7 +698,14 @@ export function MyDelegationsPage({
                     disabled={createMutation.isPending}
                     onChange={(nextValue) => {
                       setEndsAtLocal(nextValue)
+                      setEndsAtIncomplete(false)
                       setFieldErrors((prev) => ({ ...prev, ends_at: undefined }))
+                    }}
+                    onIncompleteChange={(incomplete) => {
+                      setEndsAtIncomplete(incomplete)
+                      if (!incomplete) {
+                        setFieldErrors((prev) => ({ ...prev, ends_at: undefined }))
+                      }
                     }}
                   />
                 </FormField>

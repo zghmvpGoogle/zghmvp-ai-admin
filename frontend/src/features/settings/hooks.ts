@@ -42,6 +42,7 @@ export function usePlatformSettingsQuery(sessionManager: SessionManager = defaul
 export function useUpdatePlatformSettingsMutation(sessionManager: SessionManager = defaultSessionManager) {
   return useMutation({
     mutationKey: getUpdatePlatformSettingsMutationKey(),
+    gcTime: 0,
     mutationFn: ({ data }: UpdatePlatformSettingsMutationVariables) =>
       sessionManager.apiFetch<updatePlatformSettingsResponseSuccess>(getUpdatePlatformSettingsUrl(), {
         method: 'PUT',
@@ -70,6 +71,7 @@ export function useTenantSettingsQuery(sessionManager: SessionManager = defaultS
 export function useUpdateTenantSettingsMutation(sessionManager: SessionManager = defaultSessionManager) {
   return useMutation({
     mutationKey: getUpdateTenantSettingsMutationKey(),
+    gcTime: 0,
     mutationFn: ({ data }: UpdateTenantSettingsMutationVariables) =>
       sessionManager.apiFetch<updateTenantSettingsResponseSuccess>(getUpdateTenantSettingsUrl(), {
         method: 'PUT',

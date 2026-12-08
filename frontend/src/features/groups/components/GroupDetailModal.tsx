@@ -6,7 +6,7 @@ import { useStore } from 'zustand'
 import type { GroupRoleAssignmentItem } from '@/api/generated/model'
 import { Can, hasPermission } from '@/components/common/Can'
 import { ProChip } from '@/components/common/ProChip'
-import { ProDateTimePicker } from '@/components/common/ProDateTimePicker'
+import { INCOMPLETE_DATETIME_ERROR, ProDateTimePicker } from '@/components/common/ProDateTimePicker'
 import { ProSelect } from '@/components/common/ProSelect'
 import { GROUP_PERMISSIONS } from '@/features/groups/constants'
 import {
@@ -63,6 +63,8 @@ export function GroupDetailModal({
   const [selectedRoleId, setSelectedRoleId] = useState('')
   const [selectedDepartmentId, setSelectedDepartmentId] = useState('')
   const [expiresAtLocal, setExpiresAtLocal] = useState('')
+  const [expiresAtIncomplete, setExpiresAtIncomplete] = useState(false)
+  const [expiresAtError, setExpiresAtError] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<{ status: 'success' | 'danger'; message: string } | null>(null)
 
   const detail = detailQuery.data?.status === 200 ? detailQuery.data.data : null
@@ -146,14 +148,21 @@ export function GroupDetailModal({
       setFeedback({ status: 'danger', message: '请先选择授予角色与生效部门域' })
       return
     }
+    if (expiresAtIncomplete) {
+      setExpiresAtError(INCOMPLETE_DATETIME_ERROR)
+      setFeedback({ status: 'danger', message: INCOMPLETE_DATETIME_ERROR })
+      return
+    }
     let expiresAtIso: string | null = null
     if (expiresAtLocal.trim()) {
       expiresAtIso = parseShanghaiDateTimeLocalToIso(expiresAtLocal)
       if (expiresAtIso === null) {
+        setExpiresAtError('到期时间格式无效')
         setFeedback({ status: 'danger', message: '到期时间格式无效' })
         return
       }
     }
+    setExpiresAtError(null)
     setFeedback(null)
     try {
       const res = await createAssignMutation.mutateAsync({
@@ -167,6 +176,8 @@ export function GroupDetailModal({
       if (res.status === 201) {
         setSelectedRoleId('')
         setExpiresAtLocal('')
+        setExpiresAtIncomplete(false)
+        setExpiresAtError(null)
         setFeedback({
           status: 'success',
           message: `已为用户组授予角色「${res.data.role.name}」（生效域：${res.data.department.name}）`,
@@ -214,6 +225,8 @@ export function GroupDetailModal({
       onOpenChange={(open) => {
         if (!open && !isMutating) {
           setFeedback(null)
+          setExpiresAtIncomplete(false)
+          setExpiresAtError(null)
           onClose()
         }
       }}
@@ -455,8 +468,20 @@ export function GroupDetailModal({
                             aria-label="可选到期时间"
                             value={expiresAtLocal}
                             disabled={isMutating}
+                            isInvalid={Boolean(expiresAtError)}
+                            error={expiresAtError}
                             onChange={(nextValue) => {
                               setExpiresAtLocal(nextValue)
+                              setExpiresAtIncomplete(false)
+                              setExpiresAtError(null)
+                              setFeedback((prev) => (prev?.message === INCOMPLETE_DATETIME_ERROR ? null : prev))
+                            }}
+                            onIncompleteChange={(incomplete) => {
+                              setExpiresAtIncomplete(incomplete)
+                              if (!incomplete) {
+                                setExpiresAtError(null)
+                                setFeedback((prev) => (prev?.message === INCOMPLETE_DATETIME_ERROR ? null : prev))
+                              }
                             }}
                             fullWidth={false}
                             className="w-full sm:w-56"

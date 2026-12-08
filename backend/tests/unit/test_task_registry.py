@@ -321,3 +321,34 @@ def test_task_contract_registration_and_tenant_provision_contract_validation() -
         handler=_handler,
     )
     assert same_ver_registry.get_contract("demo.same") is c_first
+
+    # 双向顺序对称性（#86）：任务体覆盖契约全部版本时，先 register 后 register_contract 同样放行并保留权威契约
+    superset_reverse = TaskRegistry()
+    superset_reverse.register(
+        name="demo.superset",
+        payload_models={1: _SamplePayloadV1, 2: _SamplePayloadV2},
+        retry_policy=NO_RETRY,
+        handler=_handler,
+    )
+    superset_before = superset_reverse.get_contract("demo.superset")
+    assert superset_before is not None
+    superset_after = superset_reverse.register_contract(
+        name="demo.superset",
+        payload_models={1: _SamplePayloadV1},
+    )
+    assert superset_after is superset_before
+    assert set(superset_after.payload_models) == {1, 2}
+
+    # 反方向（契约声明了任务体不支持的版本）两种顺序均必须 Fail-Fast 抛 ValueError
+    missing_ver_forward = TaskRegistry()
+    missing_ver_forward.register_contract(
+        name="demo.missing",
+        payload_models={1: _SamplePayloadV1, 2: _SamplePayloadV2},
+    )
+    with pytest.raises(ValueError, match="参数版本 v2 与已登记契约不一致"):
+        missing_ver_forward.register(
+            name="demo.missing",
+            payload_models={1: _SamplePayloadV1},
+            retry_policy=NO_RETRY,
+            handler=_handler,
+        )

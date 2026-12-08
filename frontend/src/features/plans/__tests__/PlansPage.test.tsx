@@ -819,4 +819,64 @@ describe('PlansPage 功能套餐管理页', () => {
       third.manager.dispose()
     }
   })
+
+  test('编辑弹窗：409 OBJECT_VERSION_CONFLICT 后重拉详情返回 500 时提示刷新失败且不误报已刷新', async () => {
+    const user = userEvent.setup()
+    let getPlanCalls = 0
+    const detailV1: PlanDetailResponse = {
+      ...PLAN_BASIC,
+      permission_codes: ['tenant:user:read'],
+      permission_count: 1,
+      version: 1,
+    }
+
+    server.use(
+      http.get('*/api/v1/platform/plans', () =>
+        HttpResponse.json({ items: [PLAN_BASIC], total: 1, page: 1, page_size: 20 }, { status: 200 }),
+      ),
+      http.get('*/api/v1/platform/plans/permission-options', () =>
+        HttpResponse.json(SAMPLE_PERMISSION_GROUPS, { status: 200 }),
+      ),
+      http.get('*/api/v1/platform/plans/:plan_id', () => {
+        getPlanCalls += 1
+        if (getPlanCalls === 1) {
+          return HttpResponse.json(detailV1, { status: 200 })
+        }
+        return HttpResponse.json(
+          { code: ErrorCode.INTERNAL_ERROR, message: '服务端临时异常', detail: null },
+          { status: 500 },
+        )
+      }),
+      http.put('*/api/v1/platform/plans/:plan_id', () =>
+        HttpResponse.json(
+          {
+            code: ErrorCode.OBJECT_VERSION_CONFLICT,
+            message: '版本冲突',
+            detail: { current_version: 2 },
+          },
+          { status: 409 },
+        ),
+      ),
+    )
+
+    const { manager } = mountPlansApp()
+    try {
+      const table = await screen.findByRole('grid', { name: '功能套餐列表' })
+      const basicRow = within(table).getByRole('row', { name: 'basic' })
+      await user.click(within(basicRow).getByRole('button', { name: '编辑' }))
+
+      const modal = await screen.findByRole('dialog')
+      expect(await within(modal).findByText('版本号 v1')).toBeInTheDocument()
+
+      await user.click(within(modal).getByRole('button', { name: '保存修改' }))
+
+      expect(await within(modal).findByText('刷新最新详情失败，请关闭弹窗后重试。')).toBeInTheDocument()
+      expect(
+        within(modal).queryByText('已自动重新拉取最新套餐详情并更新表单内容，请核对后重新保存。'),
+      ).not.toBeInTheDocument()
+      expect(getPlanCalls).toBe(2)
+    } finally {
+      manager.dispose()
+    }
+  })
 })

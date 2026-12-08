@@ -23,7 +23,7 @@ from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.meta import TenantMeta
 from app.db.tenant.models import load_tenant_models
 from app.db.tenant.outbox import TenantOutbox
-from tests.architecture.import_rules import collect_imports
+from tests.architecture.import_rules import collect_imports, cross_db_import_violations
 from tests.conftest import ALEMBIC_INI, BACKEND_DIR, temporary_tenant_database
 
 
@@ -138,15 +138,9 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
     assert set(TenantBase.metadata.tables).isdisjoint(set(PlatformBase.metadata.tables))
 
     edges = collect_imports(BACKEND_DIR / "app" / "db", "app.db")
-    cross_imports = [
-        edge
-        for edge in edges
-        if (
-            (edge.importer.startswith("app.db.tenant") and edge.imported.startswith("app.db.platform"))
-            or (edge.importer.startswith("app.db.platform") and edge.imported.startswith("app.db.tenant"))
-        )
-    ]
-    assert cross_imports == []
+    migration_edges = collect_imports(BACKEND_DIR / "migrations", "migrations")
+    assert cross_db_import_violations(edges) == []
+    assert cross_db_import_violations(migration_edges) == []
 
 
 def test_tenant_schema_contains_expected_s3a_columns(tenant_engine_url: str) -> None:

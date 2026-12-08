@@ -16,6 +16,9 @@ import { DateFieldStateContext, DatePickerStateContext, I18nProvider } from 'rea
 import { DEFAULT_TIME_ZONE } from '@/lib/format'
 
 const HOURS = Array.from({ length: 24 }, (_, idx) => idx)
+
+/** 可选日期时间字段分段未填完整时的统一中文校验提示 */
+export const INCOMPLETE_DATETIME_ERROR = '请填写完整的日期和时间，或清空该项'
 const MINUTES = Array.from({ length: 60 }, (_, idx) => idx)
 const SECONDS = Array.from({ length: 60 }, (_, idx) => idx)
 const MONTHS = Array.from({ length: 12 }, (_, idx) => idx + 1)

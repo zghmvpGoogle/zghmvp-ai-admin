@@ -1271,6 +1271,8 @@ async def update_tenant_expiry(
         if tenant is None:
             raise AppError(ErrorCode.NOT_FOUND, "租户不存在")
 
+        # 取得租户行锁后再读取 UTC 时钟，避免等锁期间传入的到期时间滑落至当前时刻之前
+        now = read_clock(clock)
         new_expires_at = _validate_future_expires_at(payload.expires_at, now=now)
 
         plan = await _load_tenant_plan_or_fail(session, tenant.plan_id)
