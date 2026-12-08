@@ -128,8 +128,9 @@ export function ProfilePage({ sessionManager = defaultSessionManager }: ProfileP
         id: 'device',
         header: '设备',
         isRowHeader: true,
+        cellClassName: 'whitespace-nowrap',
         cell: (row) => (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex flex-nowrap items-center gap-2 whitespace-nowrap">
             <Laptop className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
             <span className="font-medium text-foreground" title={row.user_agent ?? undefined}>
               {parseUserAgentSummary(row.user_agent)}
@@ -141,12 +142,13 @@ export function ProfilePage({ sessionManager = defaultSessionManager }: ProfileP
       {
         id: 'client_ip',
         header: '来源 IP',
-        cellClassName: 'font-mono text-muted tabular-nums',
+        cellClassName: 'font-mono whitespace-nowrap text-muted tabular-nums',
         cell: (row) => row.client_ip ?? EMPTY_DISPLAY,
       },
       {
         id: 'workspace',
         header: '所在工作区',
+        cellClassName: 'whitespace-nowrap',
         cell: (row) => (
           <ProChip tone={row.session_type === SessionType.platform ? 'accent' : 'default'}>
             {formatWorkspaceLabel(row)}
@@ -156,27 +158,28 @@ export function ProfilePage({ sessionManager = defaultSessionManager }: ProfileP
       {
         id: 'created_at',
         header: '登录时间',
-        cellClassName: 'text-muted tabular-nums',
+        cellClassName: 'whitespace-nowrap text-muted tabular-nums',
         cell: (row) => formatDateTime(row.created_at),
       },
       {
         id: 'last_refreshed_at',
         header: '最近活动',
-        cellClassName: 'text-muted tabular-nums',
+        cellClassName: 'whitespace-nowrap text-muted tabular-nums',
         cell: (row) => formatDateTime(row.last_refreshed_at),
       },
       {
         id: 'idle_expires_at',
         header: '空闲到期',
-        cellClassName: 'text-muted tabular-nums',
+        cellClassName: 'whitespace-nowrap text-muted tabular-nums',
         cell: (row) => formatDateTime(row.idle_expires_at),
       },
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         cell: (row) => {
           if (row.is_current) {
-            return <span className="text-xs text-muted">请使用退出登录</span>
+            return <span className="text-xs whitespace-nowrap text-muted">请使用退出登录</span>
           }
           return (
             <ProRowActions

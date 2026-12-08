@@ -104,3 +104,57 @@
     background-color: var(--accent-soft-hover);
   }
 }
+
+/* 表格固定列（Sticky Left / Sticky Right）—— 对齐 Ant Design 5 固定列分隔线与方向阴影 */
+[data-table-scroll='true'] {
+  position: relative;
+}
+
+[data-sticky-edge='right'],
+[data-sticky-edge='left'] {
+  background-clip: padding-box;
+}
+
+[data-sticky-edge='right']::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 30px;
+  transform: translateX(-100%);
+  pointer-events: none;
+  box-shadow: 0 0 0 0 transparent;
+  transition: box-shadow 150ms ease;
+  @apply motion-reduce:transition-none;
+}
+
+[data-table-scroll='true'][data-ping-right='true'] [data-sticky-edge='right'] {
+  box-shadow: inset 1px 0 0 var(--separator);
+}
+
+[data-table-scroll='true'][data-ping-right='true'] [data-sticky-edge='right']::before {
+  box-shadow: inset -10px 0 8px -8px var(--brand-table-sticky-shadow);
+}
+
+[data-sticky-edge='left']::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 30px;
+  transform: translateX(100%);
+  pointer-events: none;
+  box-shadow: 0 0 0 0 transparent;
+  transition: box-shadow 150ms ease;
+  @apply motion-reduce:transition-none;
+}
+
+[data-table-scroll='true'][data-ping-left='true'] [data-sticky-edge='left'] {
+  box-shadow: inset -1px 0 0 var(--separator);
+}
+
+[data-table-scroll='true'][data-ping-left='true'] [data-sticky-edge='left']::after {
+  box-shadow: inset 10px 0 8px -8px var(--brand-table-sticky-shadow);
+}

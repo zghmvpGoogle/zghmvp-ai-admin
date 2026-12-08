@@ -366,9 +366,10 @@ export function DictionariesPage({
         id: 'name',
         header: '名称 / 编码',
         isRowHeader: true,
+        cellClassName: 'min-w-[160px] whitespace-nowrap',
         cell: (row) => (
           <div className="flex flex-col gap-0.5">
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
               <span
                 className={`font-medium ${row.status === DictionaryStatus.disabled ? 'text-muted' : 'text-foreground'}`}
               >
@@ -383,6 +384,7 @@ export function DictionariesPage({
       {
         id: 'status',
         header: '状态',
+        cellClassName: 'whitespace-nowrap',
         cell: (row) => (
           <ProStatusDot
             tone={row.status === DictionaryStatus.enabled ? 'success' : 'muted'}
@@ -393,13 +395,13 @@ export function DictionariesPage({
       {
         id: 'item_count',
         header: '项数',
-        cellClassName: 'tabular-nums',
+        cellClassName: 'whitespace-nowrap tabular-nums',
         cell: (row) => formatNumber(row.item_count),
       },
       {
         id: 'updated_at',
         header: '更新时间',
-        cellClassName: 'text-xs text-muted tabular-nums',
+        cellClassName: 'text-xs whitespace-nowrap text-muted tabular-nums',
         cell: (row) => formatDateTime(row.updated_at),
       },
     ],

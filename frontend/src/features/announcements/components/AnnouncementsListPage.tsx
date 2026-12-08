@@ -216,9 +216,10 @@ export function AnnouncementsListPage({
         id: 'title',
         header: '标题',
         isRowHeader: true,
+        cellClassName: 'min-w-[220px] max-w-[300px]',
         cell: (row) => (
           <div className="flex max-w-[280px] flex-col gap-0.5 py-0.5">
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex items-center gap-1.5">
               {row.pinned ? (
                 <ProChip tone="accent">
                   <span className="inline-flex items-center gap-0.5">
@@ -232,7 +233,7 @@ export function AnnouncementsListPage({
                 onClick={() => {
                   void router.navigate({ href: getAnnouncementEditHref(workspace, row.id) })
                 }}
-                className="truncate rounded-sm text-left font-medium text-foreground hover:text-link hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+                className="min-w-0 truncate rounded-sm text-left font-medium text-foreground hover:text-link hover:underline focus-visible:outline-2 focus-visible:outline-accent"
                 title={row.title}
               >
                 {row.title}
@@ -362,6 +363,7 @@ export function AnnouncementsListPage({
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         cell: (row) => {
           const actions: ProRowActionItem[] = [
             {

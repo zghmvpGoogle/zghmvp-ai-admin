@@ -123,8 +123,252 @@ async function loginAndCompleteFirstPasswordChange(
 
 async function waitForPageSettled(page: Page): Promise<void> {
   await page.waitForLoadState('domcontentloaded')
-  // 等待首屏异步数据与动画稳定，避免在加载中采样几何尺寸
+  // 等待首屏异步加载遮罩/骨架消失后再采样几何尺寸，避免提前跳过表格校验
+  const loadingText = page.getByText(/正在加载/).first()
+  if (await loadingText.isVisible().catch(() => false)) {
+    await loadingText.waitFor({ state: 'hidden', timeout: 15_000 }).catch(() => undefined)
+  }
   await page.waitForTimeout(160)
+}
+
+interface TableActionsAuditReport {
+  readonly tablesWithActionColumn: number
+  readonly tablesWithDataRows: number
+  readonly stickyOverflowVerified: number
+  readonly violations: readonly string[]
+}
+
+async function inspectAndAssertTableActions(
+  page: Page,
+  routeLabel: string,
+  viewportLabel: string,
+  options?: { expectRows?: boolean; expectStickyOverflow?: boolean },
+): Promise<TableActionsAuditReport> {
+  const report = await page.evaluate(async () => {
+    const waitFrames = async () => {
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            resolve()
+          })
+        })
+      })
+    }
+
+    const isOpaqueColor = (colorStr: string): boolean => {
+      const normalized = colorStr.trim().toLowerCase()
+      if (!normalized || normalized === 'transparent') {
+        return false
+      }
+      // rgba(r, g, b, a)
+      const rgbaMatch = /^rgba\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+\s*,\s*([\d.]+)\s*\)$/.exec(normalized)
+      if (rgbaMatch) {
+        return Number.parseFloat(rgbaMatch[1]) >= 0.99
+      }
+      // rgb(r, g, b) or rgb(r g b / a) or oklch(... / a) or color(... / a)
+      const slashMatch = /\/\s*([\d.]+)(%?)\s*\)$/.exec(normalized)
+      if (slashMatch) {
+        const raw = Number.parseFloat(slashMatch[1])
+        const alpha = slashMatch[2] === '%' ? raw / 100 : raw
+        return alpha >= 0.99
+      }
+      return true
+    }
+
+    const tables = Array.from(document.querySelectorAll('table'))
+    let tablesWithActionColumn = 0
+    let tablesWithDataRows = 0
+    let stickyOverflowVerified = 0
+    const violations: string[] = []
+
+    for (const [tableIdx, tableEl] of tables.entries()) {
+      const tableStyle = window.getComputedStyle(tableEl)
+      if (tableStyle.display === 'none' || tableStyle.visibility === 'hidden') {
+        continue
+      }
+      const tableRect = tableEl.getBoundingClientRect()
+      if (tableRect.width === 0 || tableRect.height === 0) {
+        continue
+      }
+
+      const headerRow = tableEl.querySelector('thead tr')
+      if (!headerRow) {
+        continue
+      }
+      const headerCells = Array.from(headerRow.children).filter(
+        (el): el is HTMLTableCellElement => el.tagName === 'TH' || el.tagName === 'TD',
+      )
+      const actionColIdx = headerCells.findIndex((cell) => cell.textContent.trim() === '操作')
+      if (actionColIdx === -1) {
+        continue
+      }
+      tablesWithActionColumn += 1
+
+      const actionTh = headerCells[actionColIdx]
+      const tbody = tableEl.querySelector('tbody')
+      if (!tbody) {
+        continue
+      }
+      const bodyRows = Array.from(tbody.children).filter((tr): tr is HTMLTableRowElement => {
+        if (tr.tagName !== 'TR') return false
+        if (tr.getAttribute('role') === 'presentation') return false
+        const cells = Array.from(tr.children)
+        if (cells.length <= 1 && cells[0]?.getAttribute('colspan')) return false
+        return cells.length > actionColIdx
+      })
+      if (bodyRows.length === 0) {
+        continue
+      }
+      tablesWithDataRows += 1
+
+      const tableTag = `table#${String(tableIdx)}(${tableEl.getAttribute('aria-label') || 'unnamed'})`
+
+      // 1) 单行操作按钮与紧凑表行高度校验
+      for (const [rowIdx, tr] of bodyRows.slice(0, 8).entries()) {
+        const trRect = tr.getBoundingClientRect()
+        const hasExpandedError = tr.querySelector('[data-testid^="task-error-"]') !== null
+        if (!hasExpandedError && trRect.height > 76) {
+          violations.push(`${tableTag} row#${String(rowIdx)} 高度过大: ${String(Math.round(trRect.height))}px > 76px`)
+        }
+
+        const actionTd = tr.children[actionColIdx] as HTMLTableCellElement | undefined
+        if (!actionTd) continue
+        const tdRect = actionTd.getBoundingClientRect()
+        const controls = Array.from(actionTd.querySelectorAll('button, a')).filter((el) => {
+          const st = window.getComputedStyle(el)
+          const r = el.getBoundingClientRect()
+          return st.display !== 'none' && st.visibility !== 'hidden' && r.width > 0 && r.height > 0
+        })
+
+        if (controls.length >= 2) {
+          const centersY = controls.map((el) => {
+            const r = el.getBoundingClientRect()
+            return r.top + r.height / 2
+          })
+          const spreadY = Math.max(...centersY) - Math.min(...centersY)
+          if (spreadY > 4) {
+            violations.push(
+              `${tableTag} row#${String(rowIdx)} 操作按钮发生换行: centerY 偏差 ${String(Math.round(spreadY))}px`,
+            )
+          }
+        }
+
+        for (const ctrl of controls) {
+          const btnRect = ctrl.getBoundingClientRect()
+          if (btnRect.left < tdRect.left - 1 || btnRect.right > tdRect.right + 1) {
+            violations.push(`${tableTag} row#${String(rowIdx)} 操作按钮 "${ctrl.textContent.trim()}" 溢出单元格边界`)
+          }
+        }
+      }
+
+      // 2) sticky 定位与 100% 不透明背景色校验
+      const firstBodyRow = bodyRows[0]
+      const firstActionTd = firstBodyRow.children[actionColIdx] as HTMLTableCellElement
+      const thStyle = window.getComputedStyle(actionTh)
+      const tdStyle = window.getComputedStyle(firstActionTd)
+
+      if (thStyle.position !== 'sticky') {
+        violations.push(`${tableTag} 操作列表头 position=${thStyle.position}（应为 sticky）`)
+      }
+      if (tdStyle.position !== 'sticky') {
+        violations.push(`${tableTag} 操作列单元格 position=${tdStyle.position}（应为 sticky）`)
+      }
+      if (!isOpaqueColor(thStyle.backgroundColor)) {
+        violations.push(`${tableTag} 操作列表头背景非不透明: ${thStyle.backgroundColor}`)
+      }
+      if (!isOpaqueColor(tdStyle.backgroundColor)) {
+        violations.push(`${tableTag} 操作列单元格背景非不透明: ${tdStyle.backgroundColor}`)
+      }
+
+      // 3) 横向滚动容器下的右侧贴边锁定与阴影开关校验
+      const scrollWrapper = tableEl.closest<HTMLElement>('[data-table-scroll="true"], [class*="overflow-x-auto"]')
+      if (scrollWrapper && scrollWrapper.scrollWidth > scrollWrapper.clientWidth + 4) {
+        const hasPingAttr = scrollWrapper.hasAttribute('data-ping-right')
+        const firstDataTd = firstBodyRow.children[0] as HTMLTableCellElement
+        const maxScroll = Math.max(0, scrollWrapper.scrollWidth - scrollWrapper.clientWidth)
+
+        scrollWrapper.scrollLeft = 0
+        await waitFrames()
+
+        const wrapperRect0 = scrollWrapper.getBoundingClientRect()
+        const thRect0 = actionTh.getBoundingClientRect()
+        const tdRect0 = firstActionTd.getBoundingClientRect()
+        const firstDataLeft0 = firstDataTd.getBoundingClientRect().left
+
+        if (Math.abs(thRect0.right - wrapperRect0.right) > 2) {
+          violations.push(
+            `${tableTag} scrollLeft=0 表头未紧贴右边界: th.right=${String(Math.round(thRect0.right))} vs wrapper.right=${String(Math.round(wrapperRect0.right))}`,
+          )
+        }
+        if (Math.abs(tdRect0.right - wrapperRect0.right) > 2) {
+          violations.push(
+            `${tableTag} scrollLeft=0 操作格未紧贴右边界: td.right=${String(Math.round(tdRect0.right))} vs wrapper.right=${String(Math.round(wrapperRect0.right))}`,
+          )
+        }
+        if (hasPingAttr && scrollWrapper.getAttribute('data-ping-right') !== 'true') {
+          violations.push(`${tableTag} scrollLeft=0 且存在横向溢出时 data-ping-right 应为 true`)
+        }
+
+        // 中段滚动校验：数据列左移，操作列稳固贴右
+        const midScroll = Math.min(160, Math.max(12, Math.floor(maxScroll / 2)))
+        scrollWrapper.scrollLeft = midScroll
+        await waitFrames()
+
+        const wrapperRectMid = scrollWrapper.getBoundingClientRect()
+        const thRectMid = actionTh.getBoundingClientRect()
+        const tdRectMid = firstActionTd.getBoundingClientRect()
+        const firstDataLeftMid = firstDataTd.getBoundingClientRect().left
+
+        if (Math.abs(thRectMid.right - wrapperRectMid.right) > 2) {
+          violations.push(`${tableTag} scrollLeft=${String(midScroll)} 表头未保持固定右贴边`)
+        }
+        if (Math.abs(tdRectMid.right - wrapperRectMid.right) > 2) {
+          violations.push(`${tableTag} scrollLeft=${String(midScroll)} 操作格未保持固定右贴边`)
+        }
+        if (firstDataLeftMid >= firstDataLeft0 - 4) {
+          violations.push(`${tableTag} 横向滚动未带动首列数据左移`)
+        }
+
+        // 滚至最右校验：操作列贴右且右侧阴影关闭
+        scrollWrapper.scrollLeft = maxScroll
+        await waitFrames()
+
+        const wrapperRectEnd = scrollWrapper.getBoundingClientRect()
+        const thRectEnd = actionTh.getBoundingClientRect()
+        const tdRectEnd = firstActionTd.getBoundingClientRect()
+        if (Math.abs(thRectEnd.right - wrapperRectEnd.right) > 2) {
+          violations.push(`${tableTag} scrollLeft=max 表头未保持固定右贴边`)
+        }
+        if (Math.abs(tdRectEnd.right - wrapperRectEnd.right) > 2) {
+          violations.push(`${tableTag} scrollLeft=max 操作格未保持固定右贴边`)
+        }
+        if (hasPingAttr && scrollWrapper.getAttribute('data-ping-right') !== 'false') {
+          violations.push(`${tableTag} scrollLeft=max 时 data-ping-right 应切换为 false`)
+        }
+
+        scrollWrapper.scrollLeft = 0
+        await waitFrames()
+        stickyOverflowVerified += 1
+      }
+    }
+
+    return {
+      tablesWithActionColumn,
+      tablesWithDataRows,
+      stickyOverflowVerified,
+      violations,
+    }
+  })
+
+  const ctx = `[${routeLabel} @ ${viewportLabel}]`
+  expect(report.violations, `${ctx} 表格操作列/紧凑行高/右侧固定校验失败`).toEqual([])
+  if (options?.expectRows) {
+    expect(report.tablesWithDataRows, `${ctx} 应至少包含 1 个带真实数据行的操作列表格`).toBeGreaterThan(0)
+  }
+  if (options?.expectStickyOverflow) {
+    expect(report.stickyOverflowVerified, `${ctx} 窄视口下应触发并校验横向滚动右侧固定`).toBeGreaterThan(0)
+  }
+  return report
 }
 
 interface LayoutGeometryReport {
@@ -318,6 +562,14 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
       await page.getByRole('button', { name: /进入平台管理/ }).click()
       await expect(page).toHaveURL(/\/platform\//, { timeout: 15_000 })
 
+      const SEEDED_PLATFORM_TABLE_ROUTES = new Set([
+        '/platform/tenants',
+        '/platform/plans',
+        '/platform/admins',
+        '/platform/accounts',
+        '/platform/audit',
+      ])
+
       for (const route of PLATFORM_ROUTES) {
         await page.goto(route)
         await waitForPageSettled(page)
@@ -325,6 +577,10 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
           await page.setViewportSize({ width: vp.width, height: vp.height })
           await page.waitForTimeout(120)
           await assertCleanLayout(page, route, vp.label)
+          await inspectAndAssertTableActions(page, route, vp.label, {
+            expectRows: SEEDED_PLATFORM_TABLE_ROUTES.has(route),
+            expectStickyOverflow: (route === '/platform/tenants' || route === '/platform/plans') && vp.width <= 1024,
+          })
         }
       }
 
@@ -394,6 +650,8 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
       const aiToggle = page.getByTestId('ai-assistant-toggle-btn')
       const hasAiToggle = await aiToggle.isVisible().catch(() => false)
 
+      const SEEDED_TENANT_TABLE_ROUTES = new Set(['/system/users', '/system/roles', '/system/audit', '/profile'])
+
       for (const route of TENANT_ROUTES) {
         await page.goto(route)
         await waitForPageSettled(page)
@@ -419,6 +677,12 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
 
           await page.waitForTimeout(120)
           await assertCleanLayout(page, route, vp.label)
+          await inspectAndAssertTableActions(page, route, vp.label, {
+            expectRows: SEEDED_TENANT_TABLE_ROUTES.has(route),
+            expectStickyOverflow:
+              (route === '/system/users' || route === '/system/roles') &&
+              (vp.width <= 1024 || Boolean(vp.openAiSidebar)),
+          })
         }
       }
 
@@ -526,11 +790,34 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
       await assertDialogCenteredAndBounded(page, '编辑资料弹窗', MODAL_VIEWPORTS[3])
       await closeTopDialog(page)
 
-      // 切换至暗色模式验证编辑资料与修改密码弹窗
+      // 切换至暗色模式验证编辑资料与修改密码弹窗，并验证暗色模式下表格操作列右侧固定与不透明背景
       await page.getByRole('button', { name: /切换至暗色模式/ }).click()
       await page.getByRole('button', { name: '修改密码' }).click()
       await assertDialogCenteredAndBounded(page, '修改密码弹窗（暗色）', MODAL_VIEWPORTS[3])
       await closeTopDialog(page)
+
+      await page.goto('/system/users')
+      await waitForPageSettled(page)
+      await page.setViewportSize({ width: 1024, height: 768 })
+      await page.waitForTimeout(120)
+      await inspectAndAssertTableActions(page, '/system/users (dark)', '1024x768', {
+        expectRows: true,
+        expectStickyOverflow: true,
+      })
+      // 悬停首行验证暗色模式悬停态操作列背景同样 100% 不透明
+      const firstUserRow = page.locator('table tbody tr').first()
+      await firstUserRow.hover()
+      await page.waitForTimeout(120)
+      const hoverOpaque = await firstUserRow.evaluate((tr) => {
+        const lastCell = tr.lastElementChild as HTMLElement | null
+        if (!lastCell) return false
+        const bg = window.getComputedStyle(lastCell).backgroundColor.trim().toLowerCase()
+        if (!bg || bg === 'transparent') return false
+        const rgba = /^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\s*\)$/.exec(bg)
+        if (rgba) return Number.parseFloat(rgba[1]) >= 0.99
+        return true
+      })
+      expect(hoverOpaque, '暗色模式悬停表行时操作列背景必须 100% 不透明').toBe(true)
 
       expect(runtimeErrors, '租户侧存在未捕获运行时异常').toEqual([])
     } finally {

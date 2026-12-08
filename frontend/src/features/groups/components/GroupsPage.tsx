@@ -118,12 +118,13 @@ export function GroupsPage({ search, sessionManager = defaultSessionManager, onS
         id: 'code',
         header: '用户组编码',
         isRowHeader: true,
-        cellClassName: 'font-mono font-medium text-foreground',
+        cellClassName: 'font-mono font-medium whitespace-nowrap text-foreground',
         cell: (group) => group.code,
       },
       {
         id: 'name',
         header: '用户组名称',
+        cellClassName: 'whitespace-nowrap',
         cell: (group) => (
           <button
             type="button"
@@ -140,24 +141,25 @@ export function GroupsPage({ search, sessionManager = defaultSessionManager, onS
       {
         id: 'member_count',
         header: '成员数',
-        cellClassName: 'tabular-nums',
+        cellClassName: 'whitespace-nowrap tabular-nums',
         cell: (group) => formatNumber(group.member_count),
       },
       {
         id: 'role_assignment_count',
         header: '组角色授权数',
-        cellClassName: 'tabular-nums',
+        cellClassName: 'whitespace-nowrap tabular-nums',
         cell: (group) => formatNumber(group.role_assignment_count),
       },
       {
         id: 'updated_at',
         header: '更新时间',
-        cellClassName: 'text-xs text-muted tabular-nums',
+        cellClassName: 'text-xs whitespace-nowrap text-muted tabular-nums',
         cell: (group) => formatDateTime(group.updated_at),
       },
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         cell: (group) => {
           const actions: ProRowActionItem[] = [
             {

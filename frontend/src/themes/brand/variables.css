@@ -128,6 +128,7 @@
   --brand-ai-user-bg: oklch(0.9708 0.0137 272.69); /* #F2F5FF */
   --brand-ai-user-border: oklch(0.9167 0.0399 263.66); /* #D6E4FF */
   --brand-button-primary-shadow: 0 2px 0 color-mix(in oklch, var(--accent) 16%, transparent);
+  --brand-table-sticky-shadow: oklch(0 0 0 / 0.08);
 
   /* 图表专用 8 分类色板（与极客蓝主色协调，供 ECharts / AntV S2 / React Flow 读取） */
   --chart-1: oklch(0.5218 0.2301 266.85); /* #2F54EB 极客蓝 */
@@ -269,6 +270,7 @@
   --brand-ai-user-bg: oklch(0.2295 0.0544 273.73); /* #151A36 */
   --brand-ai-user-border: oklch(0.3414 0.1053 270.1); /* #24326E */
   --brand-button-primary-shadow: 0 2px 0 color-mix(in oklch, var(--accent) 28%, transparent);
+  --brand-table-sticky-shadow: oklch(0 0 0 / 0.45);
 
   /* 图表专用 8 分类色板（暗色提亮） */
   --chart-1: oklch(0.6282 0.1852 267.96); /* #597EF7 */

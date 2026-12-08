@@ -117,9 +117,9 @@ export function TenantSupportAccessPage({
       {
         id: 'permissions',
         header: '只读权限码',
-        cellClassName: 'min-w-[200px]',
+        cellClassName: 'whitespace-nowrap',
         cell: (item) => (
-          <div className="flex flex-wrap gap-1">
+          <div className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap">
             {item.permission_codes.map((perm) => (
               <ProChip key={perm.code} tone="accent">
                 {perm.title}
@@ -131,12 +131,12 @@ export function TenantSupportAccessPage({
       {
         id: 'departments',
         header: '部门范围',
-        cellClassName: 'min-w-[140px]',
+        cellClassName: 'whitespace-nowrap',
         cell: (item) =>
           item.departments.length === 0 ? (
-            <span className="text-xs text-muted">授权人全部生效域</span>
+            <span className="text-xs whitespace-nowrap text-muted">授权人全部生效域</span>
           ) : (
-            <div className="flex flex-wrap gap-1">
+            <div className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap">
               {item.departments.map((dept) => (
                 <ProChip key={dept.department_id}>{dept.name}</ProChip>
               ))}
@@ -176,11 +176,11 @@ export function TenantSupportAccessPage({
       {
         id: 'grantor',
         header: '授权人 / 原因',
-        cellClassName: 'min-w-[180px]',
+        cellClassName: 'min-w-[180px] max-w-[260px]',
         cell: (item) => (
           <div className="flex flex-col gap-0.5 text-xs">
-            <span className="font-medium text-foreground">{item.grantor.display_name}</span>
-            <span className="line-clamp-2 text-muted" title={item.reason}>
+            <span className="truncate font-medium text-foreground">{item.grantor.display_name}</span>
+            <span className="truncate text-muted" title={item.reason}>
               {item.reason}
             </span>
           </div>
@@ -196,6 +196,7 @@ export function TenantSupportAccessPage({
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         headerClassName: 'whitespace-nowrap',
         cellClassName: 'whitespace-nowrap',
         cell: (item) => {

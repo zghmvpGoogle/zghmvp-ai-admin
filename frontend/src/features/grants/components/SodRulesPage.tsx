@@ -192,14 +192,15 @@ export function SodRulesPage({ search, sessionManager = defaultSessionManager, o
         id: 'name',
         header: '规则名称',
         isRowHeader: true,
-        cellClassName: 'font-medium text-foreground',
+        cellClassName: 'font-medium whitespace-nowrap text-foreground',
         cell: (rule) => rule.name,
       },
       {
         id: 'pair',
         header: '互斥权限码',
+        cellClassName: 'whitespace-nowrap',
         cell: (rule) => (
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <div className="inline-flex flex-nowrap items-center gap-1.5 text-xs whitespace-nowrap">
             <ProChip tone="danger">
               {rule.permission_a.title}（{rule.permission_a.code}）
             </ProChip>
@@ -213,18 +214,26 @@ export function SodRulesPage({ search, sessionManager = defaultSessionManager, o
       {
         id: 'description',
         header: '说明',
-        cellClassName: 'text-xs text-muted',
-        cell: (rule) => rule.description ?? EMPTY_DISPLAY,
+        cellClassName: 'min-w-[180px] max-w-[280px] text-xs text-muted',
+        cell: (rule) =>
+          rule.description ? (
+            <span className="block truncate" title={rule.description}>
+              {rule.description}
+            </span>
+          ) : (
+            EMPTY_DISPLAY
+          ),
       },
       {
         id: 'updated_at',
         header: '更新时间',
-        cellClassName: 'text-xs text-muted tabular-nums',
+        cellClassName: 'text-xs whitespace-nowrap text-muted tabular-nums',
         cell: (rule) => formatDateTime(rule.updated_at),
       },
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         cell: (rule) => {
           const actions: ProRowActionItem[] = []
           if (canUpdate) {

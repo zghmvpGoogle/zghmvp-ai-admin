@@ -658,6 +658,7 @@ export function TenantsPage({
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         headerClassName: 'whitespace-nowrap',
         cellClassName: 'whitespace-nowrap',
         cell: (tenant) => {
@@ -796,7 +797,7 @@ export function TenantsPage({
         title="租户管理"
         description="管理平台已登记租户的运行状态、绑定功能套餐与到期时间"
         ariaLabel="租户列表"
-        minTableWidthClassName="min-w-[960px]"
+        minTableWidthClassName="min-w-[1080px]"
         columns={columns}
         data={items}
         getRowId={(tenant) => tenant.tenant_id}

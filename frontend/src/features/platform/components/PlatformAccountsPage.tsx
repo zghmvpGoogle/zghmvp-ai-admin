@@ -241,6 +241,7 @@ export function PlatformAccountsPage({
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         headerClassName: 'whitespace-nowrap',
         cellClassName: 'whitespace-nowrap',
         cell: (account) => {

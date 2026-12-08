@@ -230,7 +230,7 @@ export function FilesPage({ search, sessionManager = defaultSessionManager, onSe
         header: '文件名',
         isRowHeader: true,
         headerClassName: 'whitespace-nowrap min-w-[220px]',
-        cellClassName: 'min-w-[220px]',
+        cellClassName: 'min-w-[220px] max-w-[300px]',
         cell: (file) => (
           <div className="flex items-center gap-2">
             <span className="truncate font-medium text-foreground" title={file.original_name}>

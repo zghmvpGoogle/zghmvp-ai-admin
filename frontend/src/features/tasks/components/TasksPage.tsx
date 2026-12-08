@@ -294,7 +294,7 @@ export function TasksPage({
         header: '任务名称',
         isRowHeader: true,
         headerClassName: 'whitespace-nowrap min-w-[260px]',
-        cellClassName: 'min-w-[260px]',
+        cellClassName: 'min-w-[260px] max-w-[340px]',
         cell: (task) => {
           const hasFailureReason = task.status === TaskStatus.failed && Boolean(task.error_message?.trim())
           const isErrorExpanded = hasFailureReason && !collapsedErrorIds.has(task.task_id)
@@ -318,9 +318,15 @@ export function TasksPage({
                     )}
                   </button>
                 ) : null}
-                <span className="font-medium text-foreground">{task.title}</span>
+                <span className="truncate font-medium text-foreground" title={task.title}>
+                  {task.title}
+                </span>
               </div>
-              {task.stage_label ? <span className="text-xs text-muted">{task.stage_label}</span> : null}
+              {task.stage_label ? (
+                <span className="truncate text-xs text-muted" title={task.stage_label}>
+                  {task.stage_label}
+                </span>
+              ) : null}
               {isErrorExpanded && task.error_message ? (
                 <div
                   role="alert"
@@ -415,6 +421,7 @@ export function TasksPage({
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         headerClassName: 'whitespace-nowrap',
         cellClassName: 'whitespace-nowrap',
         cell: (task) => {

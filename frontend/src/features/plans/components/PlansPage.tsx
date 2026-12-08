@@ -112,17 +112,19 @@ export function PlansPage({
         id: 'code',
         header: '编码',
         isRowHeader: true,
-        cellClassName: 'font-mono font-medium text-foreground',
+        cellClassName: 'font-mono font-medium whitespace-nowrap text-foreground',
         cell: (plan) => plan.code,
       },
       {
         id: 'name',
         header: '名称',
+        cellClassName: 'whitespace-nowrap text-foreground',
         cell: (plan) => plan.name,
       },
       {
         id: 'status',
         header: '状态',
+        cellClassName: 'whitespace-nowrap',
         cell: (plan) => {
           const isEnabled = plan.status === PlanStatus.enabled
           return <ProStatusDot tone={isEnabled ? 'success' : 'danger'} label={isEnabled ? '启用' : '停用'} />
@@ -131,53 +133,55 @@ export function PlansPage({
       {
         id: 'permission_count',
         header: '功能权限数',
-        cellClassName: 'tabular-nums',
+        cellClassName: 'whitespace-nowrap tabular-nums',
         cell: (plan) => formatNumber(plan.permission_count),
       },
       {
         id: 'max_users',
         header: '最大用户数',
-        cellClassName: 'tabular-nums',
+        cellClassName: 'whitespace-nowrap tabular-nums',
         cell: (plan) => formatNumber(plan.quotas.max_users),
       },
       {
         id: 'storage_quota_gb',
         header: '存储配额',
-        cellClassName: 'tabular-nums',
+        cellClassName: 'whitespace-nowrap tabular-nums',
         cell: (plan) => `${formatNumber(plan.quotas.storage_quota_gb)} GB`,
       },
       {
         id: 'max_concurrent_tasks',
         header: '并发任务数',
-        cellClassName: 'tabular-nums',
+        cellClassName: 'whitespace-nowrap tabular-nums',
         cell: (plan) => formatNumber(plan.quotas.max_concurrent_tasks),
       },
       {
         id: 'ai_monthly_token_quota',
         header: 'AI 月度 Token',
-        cellClassName: 'tabular-nums',
+        cellClassName: 'whitespace-nowrap tabular-nums',
         cell: (plan) => formatNumber(plan.quotas.ai_monthly_token_quota),
       },
       {
         id: 'ai_requests_per_user_per_minute',
         header: 'AI 频率上限',
-        cellClassName: 'tabular-nums',
+        cellClassName: 'whitespace-nowrap tabular-nums',
         cell: (plan) => `${formatNumber(plan.quotas.ai_requests_per_user_per_minute)} 次/分`,
       },
       {
         id: 'tenant_count',
         header: '绑定租户数',
-        cellClassName: 'tabular-nums',
+        cellClassName: 'whitespace-nowrap tabular-nums',
         cell: (plan) => formatNumber(plan.tenant_count),
       },
       {
         id: 'updated_at',
         header: '更新时间',
+        cellClassName: 'whitespace-nowrap',
         cell: (plan) => <span className="text-muted tabular-nums">{formatDateTime(plan.updated_at)}</span>,
       },
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         cell: (plan) => {
           const isEnabled = plan.status === PlanStatus.enabled
           const actions: ProRowActionItem[] = []

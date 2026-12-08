@@ -454,9 +454,10 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
         id: 'part_time_departments',
         header: '兼职部门',
         headerClassName: 'whitespace-nowrap',
+        cellClassName: 'whitespace-nowrap',
         cell: (emp) =>
           emp.part_time_departments.length > 0 ? (
-            <div className="flex flex-wrap gap-1">
+            <div className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap">
               {emp.part_time_departments.map((dept) => (
                 <ProChip key={dept.department_id}>{dept.name}</ProChip>
               ))}
@@ -476,9 +477,10 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
         id: 'roles',
         header: '角色',
         headerClassName: 'whitespace-nowrap',
+        cellClassName: 'whitespace-nowrap',
         cell: (emp) =>
           emp.roles.length > 0 ? (
-            <div className="flex flex-wrap gap-1">
+            <div className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap">
               {emp.roles.map((role) => (
                 <ProChip key={role.role_id} tone="accent">
                   {role.name}
@@ -515,6 +517,7 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         headerClassName: 'whitespace-nowrap',
         cellClassName: 'whitespace-nowrap',
         cell: (emp) => {

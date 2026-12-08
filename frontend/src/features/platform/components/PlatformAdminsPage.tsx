@@ -290,23 +290,25 @@ export function PlatformAdminsPage({
         id: 'username',
         header: '账号',
         isRowHeader: true,
-        cellClassName: 'font-medium text-foreground',
+        cellClassName: 'font-medium whitespace-nowrap text-foreground',
         cell: (admin) => admin.username,
       },
       {
         id: 'display_name',
         header: '姓名',
+        cellClassName: 'whitespace-nowrap text-foreground',
         cell: (admin) => admin.display_name,
       },
       {
         id: 'email',
         header: '邮箱',
-        cellClassName: 'text-muted',
+        cellClassName: 'whitespace-nowrap text-muted',
         cell: (admin) => admin.email,
       },
       {
         id: 'status',
         header: '状态',
+        cellClassName: 'whitespace-nowrap',
         cell: (admin) => {
           const isEnabled = admin.status === PlatformAdminStatus.enabled
           return <ProStatusDot tone={isEnabled ? 'success' : 'danger'} label={isEnabled ? '启用' : '禁用'} />
@@ -315,6 +317,7 @@ export function PlatformAdminsPage({
       {
         id: 'last_login_at',
         header: '最后登录时间',
+        cellClassName: 'whitespace-nowrap',
         cell: (admin) => (
           <span className="text-muted tabular-nums">
             {formatDateTime(admin.last_login_at, { emptyText: '从未登录' })}
@@ -324,6 +327,7 @@ export function PlatformAdminsPage({
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         cell: (admin) => {
           const isEnabled = admin.status === PlatformAdminStatus.enabled
           const actions: ProRowActionItem[] = []

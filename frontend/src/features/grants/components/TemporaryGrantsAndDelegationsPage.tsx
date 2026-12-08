@@ -149,6 +149,7 @@ export function TemporaryGrantsAndDelegationsPage({
         id: 'target',
         header: '授权对象',
         isRowHeader: true,
+        cellClassName: 'whitespace-nowrap',
         cell: (item) =>
           item.target_employee ? (
             <div className="flex flex-col gap-0.5 text-xs">
@@ -167,6 +168,7 @@ export function TemporaryGrantsAndDelegationsPage({
       {
         id: 'source_type',
         header: '来源类型',
+        cellClassName: 'whitespace-nowrap',
         cell: (item) => (
           <ProChip tone={item.source_type === TemporaryGrantSourceType.direct_grant ? 'warning' : 'accent'}>
             {TEMP_GRANT_SOURCE_LABELS[item.source_type]}
@@ -176,6 +178,7 @@ export function TemporaryGrantsAndDelegationsPage({
       {
         id: 'content',
         header: '授予内容',
+        cellClassName: 'whitespace-nowrap',
         cell: (item) =>
           item.role ? (
             <span className="text-xs font-medium text-foreground">角色：{item.role.name}</span>
@@ -195,11 +198,13 @@ export function TemporaryGrantsAndDelegationsPage({
       {
         id: 'department',
         header: '部门域',
+        cellClassName: 'whitespace-nowrap',
         cell: (item) => <ProChip>{item.department.name}</ProChip>,
       },
       {
         id: 'status',
         header: '状态',
+        cellClassName: 'whitespace-nowrap',
         cell: (item) => (
           <ProChip tone={TEMP_GRANT_STATUS_META[item.status].tone}>{TEMP_GRANT_STATUS_META[item.status].label}</ProChip>
         ),
@@ -218,6 +223,7 @@ export function TemporaryGrantsAndDelegationsPage({
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         cell: (item) => {
           const actions: ProRowActionItem[] = []
           if (canRevokeTemp) {
@@ -244,6 +250,7 @@ export function TemporaryGrantsAndDelegationsPage({
         id: 'parties',
         header: '委托人 → 被委托人',
         isRowHeader: true,
+        cellClassName: 'whitespace-nowrap',
         cell: (item) => (
           <span className="text-xs font-medium text-foreground">
             {item.delegator.display_name} → {item.delegatee.display_name}
@@ -253,8 +260,9 @@ export function TemporaryGrantsAndDelegationsPage({
       {
         id: 'permissions',
         header: '委托权限码',
+        cellClassName: 'whitespace-nowrap',
         cell: (item) => (
-          <div className="flex flex-wrap gap-1">
+          <div className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap">
             {item.permission_codes.map((p) => (
               <ProChip key={p.code} tone="accent">
                 {p.title}
@@ -266,11 +274,12 @@ export function TemporaryGrantsAndDelegationsPage({
       {
         id: 'departments',
         header: '部门范围',
+        cellClassName: 'whitespace-nowrap',
         cell: (item) =>
           item.departments.length === 0 ? (
-            <span className="text-xs text-muted">委托人全部生效域</span>
+            <span className="text-xs whitespace-nowrap text-muted">委托人全部生效域</span>
           ) : (
-            <div className="flex flex-wrap gap-1">
+            <div className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap">
               {item.departments.map((d) => (
                 <ProChip key={d.department_id}>{d.name}</ProChip>
               ))}
@@ -280,6 +289,7 @@ export function TemporaryGrantsAndDelegationsPage({
       {
         id: 'status',
         header: '状态',
+        cellClassName: 'whitespace-nowrap',
         cell: (item) => (
           <ProChip tone={DELEGATION_STATUS_META[item.status].tone}>{DELEGATION_STATUS_META[item.status].label}</ProChip>
         ),
@@ -302,12 +312,17 @@ export function TemporaryGrantsAndDelegationsPage({
       {
         id: 'reason',
         header: '原因',
-        cellClassName: 'text-xs text-muted',
-        cell: (item) => item.reason,
+        cellClassName: 'min-w-[180px] max-w-[280px] text-xs text-muted',
+        cell: (item) => (
+          <span className="block truncate" title={item.reason}>
+            {item.reason}
+          </span>
+        ),
       },
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         cell: (item) => {
           const actions: ProRowActionItem[] = []
           if (

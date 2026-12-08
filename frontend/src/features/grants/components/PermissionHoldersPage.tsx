@@ -121,6 +121,7 @@ export function PermissionHoldersPage({
         id: 'employee',
         header: '员工',
         isRowHeader: true,
+        cellClassName: 'whitespace-nowrap',
         cell: (item) => (
           <div className="flex flex-col gap-0.5 text-xs">
             <span className="font-medium text-foreground">{item.employee.display_name}</span>
@@ -133,8 +134,9 @@ export function PermissionHoldersPage({
       {
         id: 'domains',
         header: '持有部门域',
+        cellClassName: 'whitespace-nowrap',
         cell: (item) => (
-          <div className="flex flex-wrap gap-1">
+          <div className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap">
             {item.domains.map((d) => (
               <ProChip key={d.department_id} tone="accent">
                 {d.name}
@@ -146,8 +148,9 @@ export function PermissionHoldersPage({
       {
         id: 'source_types',
         header: '授权来源',
+        cellClassName: 'whitespace-nowrap',
         cell: (item) => (
-          <div className="flex flex-wrap gap-1">
+          <div className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap">
             {item.source_types.map((src) => (
               <ProChip key={src} tone={EFFECTIVE_SOURCE_TYPE_META[src]?.tone ?? 'default'}>
                 {EFFECTIVE_SOURCE_TYPE_META[src]?.label ?? src}
@@ -173,6 +176,7 @@ export function PermissionHoldersPage({
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         cell: (item) => (
           <ProRowActions
             items={[

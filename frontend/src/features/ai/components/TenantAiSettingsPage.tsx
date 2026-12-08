@@ -1117,11 +1117,11 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
                       <table className="w-full min-w-[540px] border-collapse text-left text-xs">
                         <thead>
                           <tr className="border-b border-separator bg-surface-secondary text-foreground">
-                            <th className="px-2 py-1.5 font-semibold">日期</th>
-                            <th className="px-2 py-1.5 font-semibold">密钥口径</th>
-                            <th className="px-2 py-1.5 font-semibold">Token</th>
-                            <th className="px-2 py-1.5 font-semibold">调用 / 备切 / 失败</th>
-                            <th className="px-2 py-1.5 font-semibold">费用</th>
+                            <th className="px-2 py-1.5 font-semibold whitespace-nowrap">日期</th>
+                            <th className="px-2 py-1.5 font-semibold whitespace-nowrap">密钥口径</th>
+                            <th className="px-2 py-1.5 font-semibold whitespace-nowrap">Token</th>
+                            <th className="px-2 py-1.5 font-semibold whitespace-nowrap">调用 / 备切 / 失败</th>
+                            <th className="px-2 py-1.5 font-semibold whitespace-nowrap">费用</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1130,18 +1130,22 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
                               key={`${item.day}:${item.key_source}`}
                               className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
                             >
-                              <td className="px-2 py-1.5 tabular-nums">{item.day}</td>
-                              <td className="px-2 py-1.5">
+                              <td className="px-2 py-1.5 whitespace-nowrap tabular-nums">{item.day}</td>
+                              <td className="px-2 py-1.5 whitespace-nowrap">
                                 <ProChip tone={item.key_source === AiKeySource.tenant ? 'success' : 'accent'}>
                                   {item.key_source === AiKeySource.tenant ? '本租户密钥' : '平台额度'}
                                 </ProChip>
                               </td>
-                              <td className="px-2 py-1.5 tabular-nums">{formatNumber(item.total_tokens)}</td>
-                              <td className="px-2 py-1.5 tabular-nums">
+                              <td className="px-2 py-1.5 whitespace-nowrap tabular-nums">
+                                {formatNumber(item.total_tokens)}
+                              </td>
+                              <td className="px-2 py-1.5 whitespace-nowrap tabular-nums">
                                 {formatNumber(item.call_count)} / {formatNumber(item.fallback_count)} /{' '}
                                 {formatNumber(item.failed_count)}
                               </td>
-                              <td className="px-2 py-1.5 tabular-nums">{formatCnyAmount(item.cost_cny)}</td>
+                              <td className="px-2 py-1.5 whitespace-nowrap tabular-nums">
+                                {formatCnyAmount(item.cost_cny)}
+                              </td>
                             </tr>
                           ))}
                         </tbody>

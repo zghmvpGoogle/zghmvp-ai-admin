@@ -41,10 +41,12 @@ export {
   type ProRowActionItem,
   type ProStatusTone,
   type ProTableColumn,
+  type ProTableColumnFixed,
   type ProTableDensity,
   type ProTablePaginationProps,
   type ProTableProps,
 } from '@/components/common/ProTable'
+export { useTableScrollPing, type TableScrollPingState } from '@/components/common/useTableScrollPing'
 export { QueryFilter, type QueryFilterItem, type QueryFilterProps } from '@/components/common/QueryFilter'
 export {
   ALLOWED_LINK_PROTOCOLS,

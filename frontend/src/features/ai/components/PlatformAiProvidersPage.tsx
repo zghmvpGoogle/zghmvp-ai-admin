@@ -795,23 +795,26 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
       {
         id: 'provider_code',
         header: '核准供应商',
+        cellClassName: 'whitespace-nowrap',
         cell: (row) => <span className="text-xs text-foreground">{AI_PROVIDER_LABELS[row.provider_code]}</span>,
       },
       {
         id: 'model_name',
         header: '模型标识名',
         isRowHeader: true,
+        cellClassName: 'whitespace-nowrap',
         cell: (row) => <span className="font-mono text-xs text-foreground">{row.model_name}</span>,
       },
       {
         id: 'display_name',
         header: '中文名称',
+        cellClassName: 'whitespace-nowrap',
         cell: (row) => <span className="text-xs font-medium text-foreground">{row.display_name}</span>,
       },
       {
         id: 'input_price_per_million',
         header: '输入单价（/百万 Token）',
-        cellClassName: 'tabular-nums',
+        cellClassName: 'whitespace-nowrap tabular-nums',
         cell: (row) => (
           <span className="text-xs tabular-nums">{formatPricePerMillion(row.input_price_per_million)}</span>
         ),
@@ -819,7 +822,7 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
       {
         id: 'output_price_per_million',
         header: '输出单价（/百万 Token）',
-        cellClassName: 'tabular-nums',
+        cellClassName: 'whitespace-nowrap tabular-nums',
         cell: (row) => (
           <span className="text-xs tabular-nums">{formatPricePerMillion(row.output_price_per_million)}</span>
         ),
@@ -827,6 +830,7 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
       {
         id: 'enabled',
         header: '状态',
+        cellClassName: 'whitespace-nowrap',
         cell: (row) => (
           <ProStatusDot tone={row.enabled ? 'success' : 'muted'} label={row.enabled ? '已启用' : '已停用'} />
         ),
@@ -834,12 +838,13 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
       {
         id: 'updated_at',
         header: '更新时间',
-        cellClassName: 'tabular-nums',
+        cellClassName: 'whitespace-nowrap tabular-nums',
         cell: (row) => <span className="text-xs text-muted tabular-nums">{formatDateTimeMinute(row.updated_at)}</span>,
       },
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         cell: (row) =>
           canEdit ? (
             <ProRowActions
@@ -854,7 +859,7 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
               ]}
             />
           ) : (
-            <span className="text-xs text-muted">只读</span>
+            <span className="text-xs whitespace-nowrap text-muted">只读</span>
           ),
       },
     ],
@@ -1100,13 +1105,13 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                     <table className="w-full min-w-[680px] border-collapse text-left text-xs">
                       <thead>
                         <tr className="border-b border-separator bg-surface-secondary text-muted">
-                          <th className="px-2.5 py-2 font-semibold text-foreground">租户名称</th>
-                          <th className="px-2.5 py-2 font-semibold text-foreground">月度额度</th>
-                          <th className="px-2.5 py-2 font-semibold text-foreground">已用平台额度</th>
-                          <th className="px-2.5 py-2 font-semibold text-foreground">预留中</th>
-                          <th className="px-2.5 py-2 font-semibold text-foreground">租户自有密钥</th>
-                          <th className="px-2.5 py-2 font-semibold text-foreground">调用 / 备切</th>
-                          <th className="px-2.5 py-2 font-semibold text-foreground">平台费用</th>
+                          <th className="px-2.5 py-2 font-semibold whitespace-nowrap text-foreground">租户名称</th>
+                          <th className="px-2.5 py-2 font-semibold whitespace-nowrap text-foreground">月度额度</th>
+                          <th className="px-2.5 py-2 font-semibold whitespace-nowrap text-foreground">已用平台额度</th>
+                          <th className="px-2.5 py-2 font-semibold whitespace-nowrap text-foreground">预留中</th>
+                          <th className="px-2.5 py-2 font-semibold whitespace-nowrap text-foreground">租户自有密钥</th>
+                          <th className="px-2.5 py-2 font-semibold whitespace-nowrap text-foreground">调用 / 备切</th>
+                          <th className="px-2.5 py-2 font-semibold whitespace-nowrap text-foreground">平台费用</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1115,17 +1120,27 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                             key={t.tenant_id}
                             className="border-b border-separator transition-colors last:border-b-0 hover:bg-surface-secondary motion-reduce:transition-none"
                           >
-                            <td className="px-2.5 py-2 font-medium text-foreground">
+                            <td className="px-2.5 py-2 font-medium whitespace-nowrap text-foreground">
                               {t.tenant_name} <span className="font-mono text-muted">({t.tenant_code})</span>
                             </td>
-                            <td className="px-2.5 py-2 tabular-nums">{formatNumber(t.quota_tokens)}</td>
-                            <td className="px-2.5 py-2 tabular-nums">{formatNumber(t.used_tokens)}</td>
-                            <td className="px-2.5 py-2 tabular-nums">{formatNumber(t.reserved_tokens)}</td>
-                            <td className="px-2.5 py-2 tabular-nums">{formatNumber(t.tenant_key_tokens)}</td>
-                            <td className="px-2.5 py-2 tabular-nums">
+                            <td className="px-2.5 py-2 whitespace-nowrap tabular-nums">
+                              {formatNumber(t.quota_tokens)}
+                            </td>
+                            <td className="px-2.5 py-2 whitespace-nowrap tabular-nums">
+                              {formatNumber(t.used_tokens)}
+                            </td>
+                            <td className="px-2.5 py-2 whitespace-nowrap tabular-nums">
+                              {formatNumber(t.reserved_tokens)}
+                            </td>
+                            <td className="px-2.5 py-2 whitespace-nowrap tabular-nums">
+                              {formatNumber(t.tenant_key_tokens)}
+                            </td>
+                            <td className="px-2.5 py-2 whitespace-nowrap tabular-nums">
                               {formatNumber(t.call_count)} / {formatNumber(t.fallback_count)}
                             </td>
-                            <td className="px-2.5 py-2 tabular-nums">{formatCnyAmount(t.used_cost_cny)}</td>
+                            <td className="px-2.5 py-2 whitespace-nowrap tabular-nums">
+                              {formatCnyAmount(t.used_cost_cny)}
+                            </td>
                           </tr>
                         ))}
                       </tbody>

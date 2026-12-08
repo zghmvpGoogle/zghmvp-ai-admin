@@ -136,17 +136,25 @@ export function ApprovalsCenterPage({
         id: 'target',
         header: '操作目标',
         headerClassName: 'whitespace-nowrap',
-        cellClassName: 'min-w-[180px]',
-        cell: (item) => (
-          <div className="flex flex-col gap-0.5">
-            <span className="text-foreground">{formatApprovalTargetSummary(item)}</span>
-            {surface === 'platform' && item.tenant_name ? (
-              <span className="text-[11px] text-muted">
-                租户：{item.tenant_name}（<span className="font-mono">{item.tenant_code}</span>）
+        cellClassName: 'min-w-[180px] max-w-[280px]',
+        cell: (item) => {
+          const targetSummary = formatApprovalTargetSummary(item)
+          return (
+            <div className="flex flex-col gap-0.5">
+              <span className="truncate text-foreground" title={targetSummary}>
+                {targetSummary}
               </span>
-            ) : null}
-          </div>
-        ),
+              {surface === 'platform' && item.tenant_name ? (
+                <span
+                  className="truncate text-[11px] text-muted"
+                  title={`${item.tenant_name}（${item.tenant_code ?? ''}）`}
+                >
+                  租户：{item.tenant_name}（<span className="font-mono">{item.tenant_code}</span>）
+                </span>
+              ) : null}
+            </div>
+          )
+        },
       },
       {
         id: 'mode',
@@ -206,6 +214,7 @@ export function ApprovalsCenterPage({
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         headerClassName: 'whitespace-nowrap',
         cellClassName: 'whitespace-nowrap',
         cell: (item) => {
