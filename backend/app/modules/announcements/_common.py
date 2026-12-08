@@ -27,7 +27,6 @@ from app.core.config_registry import (
     DEFAULT_ANNOUNCEMENT_MAX_MIN_READ_SECONDS,
     DEFAULT_ANNOUNCEMENT_REMIND_MIN_INTERVAL_MINUTES,
     DEFAULT_RETENTION_ANNOUNCEMENT_ACK_DAYS,
-    PAGE_SIZE_MAX_KEY,
     RETENTION_ANNOUNCEMENT_ACK_DAYS_KEY,
 )
 from app.core.config_store import get_config_value, get_tenant_config_value
@@ -76,12 +75,6 @@ def raise_state_conflict(*, status: str, reason: str, message: str) -> NoReturn:
         message,
         detail={"status": status, "reason": reason},
     )
-
-
-def clamp_page_size(requested: int) -> int:
-    raw = get_config_value(PAGE_SIZE_MAX_KEY)
-    max_size = raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 100
-    return min(max(1, requested), max_size)
 
 
 def escape_like(raw: str) -> str:

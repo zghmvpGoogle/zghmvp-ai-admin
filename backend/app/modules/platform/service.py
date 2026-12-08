@@ -31,9 +31,9 @@ from app.auth.permissions import (
     is_available_platform_admin,
 )
 from app.auth.sessions import CLI_PASSWORD_RESET_REASON, revoke_account_sessions, revoke_platform_admin_sessions
-from app.core.config_registry import PAGE_SIZE_MAX_KEY
 from app.core.config_store import get_config_value
 from app.core.errors import AppError, ErrorCode
+from app.core.pagination import clamp_page_size
 from app.core.security import (
     PASSWORD_FORBID_SAME_AS_CURRENT,
     generate_temporary_password,
@@ -666,8 +666,7 @@ async def list_platform_admins(
     if page_size < 1:
         raise ValueError("每页条数 page_size 必须大于或等于 1")
 
-    page_size_max = _get_positive_int_config(PAGE_SIZE_MAX_KEY)
-    effective_page_size = min(page_size, page_size_max)
+    effective_page_size = clamp_page_size(page_size)
 
     total = int(
         (
@@ -1104,9 +1103,7 @@ async def list_platform_accounts(
     clock: UtcClock = utc_now,
 ) -> PlatformAccountListResponse:
     """分页查询全局平台账号列表（含平台管理员标识、所属租户数、封禁时间与待审封禁单编号）。"""
-    raw_max = get_config_value(PAGE_SIZE_MAX_KEY)
-    max_size = raw_max if isinstance(raw_max, int) and not isinstance(raw_max, bool) and raw_max > 0 else 100
-    page_size = min(query.page_size, max_size)
+    page_size = clamp_page_size(query.page_size)
     now = read_clock(clock)
 
     stmt = select(PlatformAccount)

@@ -12,6 +12,7 @@ const FORBIDDEN_INPUT_TYPES = new Set([
   'checkbox',
   'radio',
   'number',
+  'file',
 ])
 
 function collectTsxSourceFiles(dir: string): string[] {
@@ -41,7 +42,7 @@ function getLineNumber(text: string, index: number): number {
 }
 
 describe('机器防线：禁止在业务与通用 TSX 源码中引入原生浏览器表单控件', () => {
-  test('frontend/src/**/*.tsx（排除 __tests__）中零原生 <select>/<option> 及禁止类型的 <input>/<Input>', () => {
+  test('frontend/src/**/*.tsx（排除 __tests__）中零原生 <select>/<option>/<textarea> 及禁止类型的 <input>/<Input>', () => {
     const files = collectTsxSourceFiles(SRC_ROOT)
     expect(files.length).toBeGreaterThan(0)
 
@@ -52,7 +53,8 @@ describe('机器防线：禁止在业务与通用 TSX 源码中引入原生浏�
       const cleaned = stripComments(raw)
       const relPath = path.relative(SRC_ROOT, filePath)
 
-      for (const match of cleaned.matchAll(/<(select|option)(?=[\s>/])/g)) {
+      // 多行输入用 HeroUI TextArea，文件选择用 react-aria FileTrigger / DropZone
+      for (const match of cleaned.matchAll(/<(select|option|textarea)(?=[\s>/])/g)) {
         const line = getLineNumber(cleaned, match.index)
         violations.push(`${relPath}:${String(line)} 发现原生 <${match[1] ?? 'select'}>`)
       }

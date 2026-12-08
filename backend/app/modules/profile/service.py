@@ -3,25 +3,16 @@
 通知偏好接口与页面随 S5B 交付；本模块全部服务函数签定为禁止 AI 调用。
 """
 
-from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.modules.session.service as session_service
 import app.modules.users.service as users_service
 from app.auth.guard import AuthenticatedSession, UtcClock, read_clock, utc_now
-from app.auth.permissions import is_available_platform_admin
+from app.auth.workspace_access import verify_personal_workspace_access
 from app.core.errors import AppError, ErrorCode
-from app.db.platform.accounts import (
-    PlatformAccount,
-    PlatformAccountStatus,
-    PlatformAdmin,
-)
 from app.db.platform.auth_sessions import SessionType
-from app.db.platform.support_access import SupportAccessGrant
-from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
 from app.modules.profile.schemas import (
     MyProfileResponse,
     MySessionItem,
@@ -35,119 +26,7 @@ from app.modules.profile.schemas import (
     RevokeOtherSessionsResponse,
     UpdateMyProfileRequest,
 )
-from app.tenancy import TenantUnavailableReason, open_tenant_session
-
-
-async def _verify_profile_workspace_access(
-    platform_session: AsyncSession,
-    auth_session: AuthenticatedSession,
-    *,
-    now: datetime,
-    allow_write: bool,
-) -> None:
-    """核对个人中心当前工作区身份边界：排障会话严格只读，非排障租户工作会话须核对成员关系正常。"""
-    if auth_session.support_grant_id is not None:
-        if allow_write:
-            raise AppError(ErrorCode.PERMISSION_DENIED, "排障会话仅允许只读操作，禁止修改个人资料")
-        caller_row = (
-            await platform_session.execute(
-                select(PlatformAccount, PlatformAdmin)
-                .outerjoin(PlatformAdmin, PlatformAdmin.account_id == PlatformAccount.id)
-                .where(PlatformAccount.id == auth_session.account_id)
-            )
-        ).one_or_none()
-        caller_acc, caller_admin = caller_row if caller_row is not None else (None, None)
-        support_row = (
-            await platform_session.execute(
-                select(SupportAccessGrant, Tenant, PlatformAccount, TenantMembership)
-                .outerjoin(Tenant, Tenant.id == SupportAccessGrant.tenant_id)
-                .outerjoin(PlatformAccount, PlatformAccount.id == SupportAccessGrant.grantor_account_id)
-                .outerjoin(
-                    TenantMembership,
-                    (TenantMembership.tenant_id == SupportAccessGrant.tenant_id)
-                    & (TenantMembership.account_id == SupportAccessGrant.grantor_account_id),
-                )
-                .where(SupportAccessGrant.id == auth_session.support_grant_id)
-            )
-        ).one_or_none()
-        if support_row is None:
-            raise AppError(
-                ErrorCode.TENANT_UNAVAILABLE,
-                "排障授权已到期或已失效，请重新选择工作区",
-                detail={"reason": TenantUnavailableReason.SUPPORT_ACCESS_ENDED.value},
-            )
-        s_grant, s_tenant, grantor_acc, grantor_mem = support_row
-        if (
-            not is_available_platform_admin(caller_acc, caller_admin)
-            or auth_session.tenant_id is None
-            or s_grant.tenant_id != auth_session.tenant_id
-            or s_grant.platform_admin_account_id != auth_session.account_id
-            or s_grant.revoked_at is not None
-            or now >= s_grant.expires_at
-            or grantor_acc is None
-            or grantor_acc.status is not PlatformAccountStatus.ACTIVE
-            or grantor_mem is None
-            or grantor_mem.status is not TenantMembershipStatus.ACTIVE
-        ):
-            raise AppError(
-                ErrorCode.TENANT_UNAVAILABLE,
-                "排障授权已到期或已失效，请重新选择工作区",
-                detail={"reason": TenantUnavailableReason.SUPPORT_ACCESS_ENDED.value},
-            )
-        if s_tenant is None:
-            raise AppError(
-                ErrorCode.TENANT_UNAVAILABLE,
-                "租户不存在或不可用",
-                detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
-            )
-        return
-
-    if auth_session.session_type is SessionType.PLATFORM:
-        caller_row = (
-            await platform_session.execute(
-                select(PlatformAccount, PlatformAdmin)
-                .outerjoin(PlatformAdmin, PlatformAdmin.account_id == PlatformAccount.id)
-                .where(PlatformAccount.id == auth_session.account_id)
-            )
-        ).one_or_none()
-        caller_acc, caller_admin = caller_row if caller_row is not None else (None, None)
-        if not is_available_platform_admin(caller_acc, caller_admin):
-            raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "平台管理员身份已失效，请重新登录")
-        return
-
-    if auth_session.session_type is SessionType.TENANT:
-        if auth_session.tenant_id is None:
-            raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先选择租户")
-        tenant_row = (
-            await platform_session.execute(
-                select(Tenant, TenantMembership)
-                .outerjoin(
-                    TenantMembership,
-                    (TenantMembership.tenant_id == Tenant.id)
-                    & (TenantMembership.account_id == auth_session.account_id),
-                )
-                .where(Tenant.id == auth_session.tenant_id)
-            )
-        ).one_or_none()
-        if tenant_row is None:
-            raise AppError(
-                ErrorCode.TENANT_UNAVAILABLE,
-                "租户不存在或不可用",
-                detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
-            )
-        _tenant, membership = tenant_row
-        if membership is None:
-            raise AppError(
-                ErrorCode.TENANT_UNAVAILABLE,
-                "您不是该租户的成员",
-                detail={"reason": TenantUnavailableReason.NOT_MEMBER.value},
-            )
-        if membership.status is not TenantMembershipStatus.ACTIVE:
-            raise AppError(
-                ErrorCode.TENANT_UNAVAILABLE,
-                "您在该租户的成员资格已停用",
-                detail={"reason": TenantUnavailableReason.MEMBERSHIP_DISABLED.value},
-            )
+from app.tenancy import open_tenant_session
 
 
 async def _build_profile_response(
@@ -248,12 +127,7 @@ async def get_my_profile(
     clock: UtcClock = utc_now,
 ) -> MyProfileResponse:
     """获取当前登录用户的个人中心完整资料（租户工作会话附只读本人员工资料与本人手机号原文，排障会话恒为空）。"""
-    await _verify_profile_workspace_access(
-        platform_session,
-        auth_session,
-        now=read_clock(clock),
-        allow_write=False,
-    )
+    await verify_personal_workspace_access(platform_session, auth_session, now=read_clock(clock))
     account_snapshot = await session_service.get_my_account_profile(platform_session, auth_session)
     return await _build_profile_response(platform_session, auth_session, account_snapshot, clock=clock)
 
@@ -267,12 +141,9 @@ async def update_my_profile(
     clock: UtcClock = utc_now,
 ) -> MyProfileResponse:
     """修改当前平台账号姓名与邮箱（邮箱变化须校验当前密码，排障会话与已停用租户成员一律拒绝），返回最新个人中心资料。"""
-    await _verify_profile_workspace_access(
-        platform_session,
-        auth_session,
-        now=read_clock(clock),
-        allow_write=True,
-    )
+    if auth_session.support_grant_id is not None:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "排障会话仅允许只读操作，禁止修改个人资料")
+    await verify_personal_workspace_access(platform_session, auth_session, now=read_clock(clock))
     current_password = payload.current_password.get_secret_value() if payload.current_password is not None else None
     account_snapshot = await session_service.update_my_account_profile(
         platform_session,

@@ -38,6 +38,7 @@ from app.auth.tenant_audit import (
     write_tenant_audit,
 )
 from app.core.errors import AppError, ErrorCode
+from app.core.pagination import clamp_page_size
 from app.core.settings import FileDeliveryMode
 from app.db.platform.accounts import PlatformAccount
 from app.db.platform.announcements import (
@@ -62,7 +63,6 @@ from app.modules.announcements._common import (
     ANNOUNCEMENT_OBJECT_TYPE,
     PLATFORM_ANNOUNCEMENT_OBJECT_TYPE,
     check_tenant_announcement_access,
-    clamp_page_size,
     escape_like,
     iter_upload_chunks,
     parse_single_asset_upload,

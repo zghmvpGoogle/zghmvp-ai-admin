@@ -29,9 +29,8 @@ from app.auth.tenant_audit import (
     TenantAuditOutcome,
     write_tenant_audit,
 )
-from app.core.config_registry import PAGE_SIZE_MAX_KEY
-from app.core.config_store import get_config_value
 from app.core.errors import AppError, ErrorCode
+from app.core.pagination import clamp_page_size
 from app.db.tenant.dictionaries import (
     DictionaryItem,
     DictionaryItemColor,
@@ -253,10 +252,7 @@ async def list_dictionary_types(
     status_filter: DictionaryStatus | None = None,
 ) -> DictionaryTypeListResponse:
     """分页筛选查询当前租户的字典类型列表及各自字典项计数。"""
-    raw_max_page_size = get_config_value(PAGE_SIZE_MAX_KEY)
-    if isinstance(raw_max_page_size, bool) or not isinstance(raw_max_page_size, int) or raw_max_page_size < 1:
-        raise RuntimeError(f"配置项 {PAGE_SIZE_MAX_KEY} 必须为正整数")
-    effective_page_size = min(page_size, raw_max_page_size)
+    effective_page_size = clamp_page_size(page_size)
 
     filters = []
     if status_filter is not None:

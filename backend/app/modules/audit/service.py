@@ -25,10 +25,10 @@ from app.auth.tenant_audit import (
 from app.core.config_registry import (
     AUDIT_EXPORT_MAX_ROWS_KEY,
     DEFAULT_AUDIT_EXPORT_MAX_ROWS,
-    PAGE_SIZE_MAX_KEY,
 )
 from app.core.config_store import get_config_value, get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
+from app.core.pagination import clamp_page_size
 from app.db.audit_partitioning import SHANGHAI_TZ
 from app.db.platform.accounts import PlatformAccount
 from app.db.platform.audit import (
@@ -95,12 +95,6 @@ _CATEGORY_LABELS: Final[dict[str, str]] = {
     "authorization": "授权审计",
     "data_access": "数据访问审计",
 }
-
-
-def _clamp_page_size(requested: int) -> int:
-    raw = get_config_value(PAGE_SIZE_MAX_KEY)
-    max_size = raw if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1 else 100
-    return max(1, min(requested, max_size))
 
 
 def _get_audit_export_max_rows(*, tenant_id: UUID | None = None) -> int:
@@ -303,7 +297,7 @@ async def list_platform_audit_logs(
     page_size: int = 20,
 ) -> PlatformAuditLogListResponse:
     start_utc, end_utc = _validate_audit_time_range(occurred_from, occurred_to, location_prefix="query")
-    effective_page_size = _clamp_page_size(page_size)
+    effective_page_size = clamp_page_size(page_size)
     conds = _build_platform_audit_filters(
         start_utc=start_utc,
         end_utc=end_utc,
@@ -605,7 +599,7 @@ async def list_tenant_audit_events(
     page_size: int = 20,
 ) -> TenantAuditEventListResponse:
     start_utc, end_utc = _validate_audit_time_range(occurred_from, occurred_to, location_prefix="query")
-    effective_page_size = _clamp_page_size(page_size)
+    effective_page_size = clamp_page_size(page_size)
     conds = _build_tenant_audit_filters(
         start_utc=start_utc,
         end_utc=end_utc,

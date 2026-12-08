@@ -29,6 +29,7 @@ from app.auth.permissions import (
 from app.auth.policy_cache import GrantsCache
 from app.auth.policy_version import AUTH_POLICY_CHANNEL, parse_policy_changed_notify
 from app.auth.sessions import SESSION_CHANGED_CHANNEL, SessionCloseReason
+from app.auth.workspace_access import load_support_grants_by_ids, support_grant_denial
 from app.core.config_registry import (
     DEFAULT_SSE_HEARTBEAT_SECONDS,
     DEFAULT_SSE_MAX_CONNECTIONS_PER_ACCOUNT,
@@ -47,7 +48,6 @@ from app.db.platform.accounts import PlatformAccount, PlatformAdmin
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
 from app.db.platform.plans import Plan
 from app.db.platform.session import create_platform_session_factory
-from app.db.platform.support_access import SupportAccessGrant
 from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
 from app.db.tenant.notification_preferences import NotificationLevel
 from app.tenancy import (
@@ -1193,6 +1193,7 @@ class SseHub:
             stmt = (
                 select(
                     ServerSession.id,
+                    ServerSession.account_id,
                     ServerSession.status,
                     ServerSession.session_version,
                     ServerSession.session_type,
@@ -1204,8 +1205,6 @@ class SseHub:
                     Tenant.schema_revision,
                     Tenant.expires_at,
                     TenantMembership.status.label("membership_status"),
-                    SupportAccessGrant.revoked_at.label("support_revoked_at"),
-                    SupportAccessGrant.expires_at.label("support_expires_at"),
                 )
                 .select_from(ServerSession)
                 .outerjoin(Tenant, Tenant.id == ServerSession.current_tenant_id)
@@ -1214,10 +1213,12 @@ class SseHub:
                     (TenantMembership.tenant_id == ServerSession.current_tenant_id)
                     & (TenantMembership.account_id == ServerSession.account_id),
                 )
-                .outerjoin(SupportAccessGrant, SupportAccessGrant.id == ServerSession.support_grant_id)
                 .where(ServerSession.id.in_(session_ids))
             )
             rows = (await p_sess.execute(stmt)).all()
+            support_grants = await load_support_grants_by_ids(
+                p_sess, {row.support_grant_id for row in rows if row.support_grant_id is not None}
+            )
 
         by_session_id = {row.id: row for row in rows}
         for conn in active_conns:
@@ -1238,14 +1239,16 @@ class SseHub:
                     self.close_connection_with_reason(conn, "stale")
                     continue
                 if row.support_grant_id is not None:
-                    if (
-                        row.support_expires_at is None
-                        or row.support_revoked_at is not None
-                        or now >= row.support_expires_at
-                    ):
+                    denial = support_grant_denial(
+                        support_grants.get(row.support_grant_id),
+                        tenant_id=row.current_tenant_id,
+                        platform_admin_account_id=row.account_id,
+                        now=now,
+                    )
+                    if denial is not None:
                         self.close_connection_with_reason(conn, "tenant_unavailable")
-                        continue
-                elif row.membership_status != TenantMembershipStatus.ACTIVE:
+                    continue
+                if row.membership_status != TenantMembershipStatus.ACTIVE:
                     self.close_connection_with_reason(conn, "revoked")
                     continue
                 decision = evaluate_tenant_access(

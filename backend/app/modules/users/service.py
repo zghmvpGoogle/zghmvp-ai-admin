@@ -67,11 +67,11 @@ from app.auth.permissions import (
 from app.auth.sessions import revoke_grantor_support_sessions
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.config_registry import (
-    PAGE_SIZE_MAX_KEY,
     USERS_TRANSFER_REVOKE_OLD_ROLES_KEY,
 )
-from app.core.config_store import get_config_value, get_tenant_config_value
+from app.core.config_store import get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
+from app.core.pagination import clamp_page_size
 from app.core.security import generate_temporary_password, hash_password_async
 from app.core.settings import FileDeliveryMode
 from app.db.platform.accounts import PlatformAccountStatus
@@ -159,13 +159,6 @@ class EmployeeRowEnrichment:
     part_time_departments: tuple[EmployeeDepartmentSummary, ...]
     roles: tuple[EmployeeRoleSummary, ...]
     role_assignments: tuple[EmployeeRoleAssignmentItem, ...] = ()
-
-
-def _get_page_size_max() -> int:
-    value = get_config_value(PAGE_SIZE_MAX_KEY)
-    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
-        raise TypeError(f"配置项 {PAGE_SIZE_MAX_KEY} 必须为正整数")
-    return value
 
 
 def _escape_like_pattern(value: str) -> str:
@@ -534,7 +527,7 @@ async def _fetch_employee_page_in_snapshot(
     *,
     permission_codes: Sequence[str] = (USER_EMPLOYEE_READ,),
 ) -> EmployeeListResponse:
-    effective_page_size = min(query.page_size, _get_page_size_max())
+    effective_page_size = clamp_page_size(query.page_size)
     offset = (query.page - 1) * effective_page_size
 
     platform_hits = await _load_platform_filter_hits(

@@ -40,7 +40,11 @@ from app.main import create_app
 from app.modules.audit.retention import run_platform_audit_retention
 from app.modules.files import service as files_service
 from app.modules.tenants.schemas import TenantDropDatabasePayload
-from app.modules.tenants.service import delete_tenant_execute, execute_tenant_database_drop
+from app.modules.tenants.service import (
+    delete_tenant_execute,
+    execute_tenant_database_drop,
+    purge_deleted_tenant_storage,
+)
 from app.tasks.app import import_task_modules
 from app.tenancy import (
     TenantEnginePool,
@@ -360,7 +364,6 @@ def test_items_7_and_9_orphan_sweep_skips_inflight_drop_and_deletions_run_off_ev
                             actor_type=AuditActorType.ACCOUNT,
                             actor_account_id=actor_id,
                             now=now,
-                            storage_root=storage_root,
                             migration_database_url=None,
                         )
                         assert res_def["database_drop_mode"] == "deferred_worker"
@@ -394,7 +397,7 @@ def test_items_7_and_9_orphan_sweep_skips_inflight_drop_and_deletions_run_off_ev
                 assert not def_main.exists()
                 assert not def_pend.exists()
 
-                # 3) 同步模式 delete_tenant_execute -> after_commit 钩子同样在工作线程递归删目录，不阻塞事件循环线程
+                # 3) 同步删库提交后显式调用 purge_deleted_tenant_storage，同样在工作线程递归删目录
                 async with factory() as s, s.begin():
                     res_sync = await delete_tenant_execute(
                         s,
@@ -403,10 +406,11 @@ def test_items_7_and_9_orphan_sweep_skips_inflight_drop_and_deletions_run_off_ev
                         actor_type=AuditActorType.ACCOUNT,
                         actor_account_id=actor_id,
                         now=now,
-                        storage_root=storage_root,
                         migration_database_url=db_url,
                     )
                     assert res_sync["database_drop_mode"] == "immediate"
+                assert sync_main.exists()
+                await purge_deleted_tenant_storage(storage_root=storage_root, tenant_id=t_sync_id)
                 assert not sync_main.exists()
                 assert not sync_pend.exists()
 

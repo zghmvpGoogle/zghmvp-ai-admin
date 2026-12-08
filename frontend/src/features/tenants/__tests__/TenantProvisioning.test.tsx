@@ -22,6 +22,7 @@ import {
 } from '@/api/generated/model'
 import { handlers, responseExamples } from '@/api/generated/msw/handlers'
 import { createAppRouter } from '@/app/router'
+import { PROVISIONING_FALLBACK_POLL_MS } from '@/features/tenants/constants'
 import { setDefaultApiRuntime } from '@/lib/api-client'
 import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'
@@ -679,7 +680,7 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
     }
   })
 
-  test('6 步进度抽屉 SSE 实时同步（假定时器下零周期轮询）：收到 task.updated 才刷新，变为 ready 后刷新列表', async () => {
+  test('6 步进度抽屉 SSE 实时同步与进行中 5 秒低频兜底轮询：收到 task.updated 立即刷新，变为 ready 后刷新列表并停止轮询', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false })
 
     let provisioningCalls = 0
@@ -819,32 +820,18 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       expect(within(modal).getByText('创建租户数据库')).toBeInTheDocument()
       expect(within(modal).getByText('耗时：2.5 秒')).toBeInTheDocument()
 
-      // 假定时器推进 15 秒 → 零周期轮询，请求数仍为 1
+      // 兜底轮询间隔内不额外请求
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(15_000)
+        await vi.advanceTimersByTimeAsync(PROVISIONING_FALLBACK_POLL_MS - 100)
       })
       expect(provisioningCalls).toBe(1)
 
-      // 收到对应租户的 SSE task.updated 事件 → 触发第 2 次刷新
+      // 进行中满一个兜底间隔 → 第 2 次读取（即使漏掉 SSE 事件也能推进）
       await act(async () => {
-        sseStream.pushEvent({
-          type: 'task.updated',
-          tenant_id: null,
-          session_version: 2,
-          emitted_at: '2026-12-04T09:00:05Z',
-          data: {
-            task_id: '00000000-0000-4000-8000-000000000401',
-            kind: 'tenants.provision',
-            status: TaskStatus.running,
-            state_version: 2,
-            progress_percent: 33,
-            subject_type: 'tenant',
-            subject_id: TENANT_PROVISIONING.tenant_id,
-          },
-        })
-        await vi.advanceTimersByTimeAsync(50)
+        await vi.advanceTimersByTimeAsync(100)
       })
       expect(provisioningCalls).toBe(2)
+      expect(within(modal).getByText('初始化租户数据')).toBeInTheDocument()
 
       // 收到完成事件 → 触发第 3 次刷新，状态跳变为 ready
       await act(async () => {
@@ -872,9 +859,9 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       // 状态跳变后同步刷新租户列表行
       expect(listCalls).toBeGreaterThanOrEqual(2)
 
-      // 继续推进 10 秒 → 无额外请求
+      // 终态后停止兜底轮询：继续推进多个间隔也无额外请求
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(10_000)
+        await vi.advanceTimersByTimeAsync(PROVISIONING_FALLBACK_POLL_MS * 3)
       })
       expect(provisioningCalls).toBe(3)
     } finally {
@@ -992,6 +979,89 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
         await vi.advanceTimersByTimeAsync(10_000)
       })
       expect(provisioningCalls).toBe(1)
+    } finally {
+      manager.dispose()
+    }
+  })
+
+  test('首次读取在途且尚无缓存时收到终态 SSE 事件：事件之后必须重新读取，不得复用在途的旧响应', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false })
+
+    let provisioningCalls = 0
+    let releaseFirstRead: (() => void) | null = null
+    const firstReadGate = new Promise<void>((resolve) => {
+      releaseFirstRead = resolve
+    })
+
+    server.use(
+      http.get('*/api/v1/platform/tenants', () =>
+        HttpResponse.json({ items: [TENANT_PROVISIONING], total: 1, page: 1, page_size: 20 }, { status: 200 }),
+      ),
+      http.get('*/api/v1/platform/tenants/:tenant_id/provisioning', async () => {
+        provisioningCalls += 1
+        if (provisioningCalls === 1) {
+          // 首次读取在服务端读到“执行中”快照，但响应在终态事件之后才到达浏览器
+          await firstReadGate
+          return HttpResponse.json(makeProvisioningResponse(TenantDisplayStatus.provisioning), { status: 200 })
+        }
+        return HttpResponse.json(
+          makeProvisioningResponse(TenantDisplayStatus.failed, {
+            1: {
+              status: ProvisioningStepStatus.failed,
+              attempts: 1,
+              started_at: '2026-12-04T09:00:00Z',
+              finished_at: '2026-12-04T09:00:01Z',
+              error_message: '建立租户成员关系失败',
+            },
+          }),
+          { status: 200 },
+        )
+      }),
+    )
+
+    const { manager, sseStream } = mountTenantsApp()
+
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50)
+      })
+      const table = screen.getByRole('grid', { name: '租户列表' })
+      fireEvent.click(
+        within(within(table).getByRole('row', { name: 'beta' })).getByRole('button', { name: '查看进度' }),
+      )
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50)
+      })
+      expect(provisioningCalls).toBe(1)
+
+      await act(async () => {
+        sseStream.pushEvent({
+          type: 'task.updated',
+          tenant_id: null,
+          session_version: 2,
+          emitted_at: '2026-12-04T09:00:02Z',
+          data: {
+            task_id: '00000000-0000-4000-8000-000000000401',
+            kind: 'tenants.provision',
+            status: TaskStatus.failed,
+            state_version: 7,
+            progress_percent: 66,
+            subject_type: 'tenant',
+            subject_id: TENANT_PROVISIONING.tenant_id,
+          },
+        })
+        await vi.advanceTimersByTimeAsync(50)
+      })
+
+      await act(async () => {
+        releaseFirstRead?.()
+        await vi.advanceTimersByTimeAsync(50)
+      })
+
+      expect(provisioningCalls).toBe(2)
+      const modal = screen.getByRole('dialog')
+      expect(within(modal).getByText(/建立租户成员关系失败/)).toBeInTheDocument()
+      expect(within(modal).getByRole('button', { name: '放弃开通' })).toBeInTheDocument()
     } finally {
       manager.dispose()
     }
@@ -1282,9 +1352,9 @@ describe('TenantsPage 开通向导、一次性密码、6 步进度轮询与续�
       expect(screen.getByRole('heading', { name: '租户开通进度' })).toBeInTheDocument()
       expect(provisioningCalls).toBe(1)
 
-      // 假定时器推进 10 秒不会产生周期轮询
+      // 兜底轮询间隔内不额外请求，后续刷新由 SSE 事件驱动
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(10_000)
+        await vi.advanceTimersByTimeAsync(PROVISIONING_FALLBACK_POLL_MS - 100)
       })
       expect(provisioningCalls).toBe(1)
 

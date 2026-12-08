@@ -1381,7 +1381,8 @@ async def stream_ai_chat(
         def _on_session_changed_notify(raw_payload: str) -> None:
             try:
                 parsed = json.loads(raw_payload)
-            except Exception:
+            except json.JSONDecodeError:
+                logger.warning("忽略无法解析的 session_changed 通知", extra={"session_id": str(session_id)})
                 return
             if not isinstance(parsed, dict) or parsed.get("session_id") != str(session_id):
                 return
@@ -1410,7 +1411,11 @@ async def stream_ai_chat(
                     _trigger_session_invalidation(exc)
                     return
                 except Exception:
-                    pass
+                    # 看门狗只是 LISTEN 主通道的兜底校准：单次校准失败记录后继续下一轮，不中断正在生成的对话
+                    logger.exception(
+                        "AI 对话会话看门狗校准失败",
+                        extra={"tenant_id": str(deps.tenant_id), "run_id": str(run_id), "session_id": str(session_id)},
+                    )
                 try:
                     await asyncio.wait_for(stream_done.wait(), timeout=watchdog_poll_seconds)
                     return
@@ -1755,7 +1760,11 @@ async def _finish_page_run(
                 run_row.finish_reason = finish_reason
                 run_row.finished_at = now
     except Exception:
-        pass
+        # 回写失败不覆盖调用方已确定的结果，但必须留痕：运行行会停留在进行中，需运维排查（不记录对话内容）
+        logger.exception(
+            "回写页面 AI 运行终止状态失败",
+            extra={"tenant_id": str(tenant_id), "run_id": str(run_id), "status": status.value},
+        )
 
 
 async def _build_prepare_deps(

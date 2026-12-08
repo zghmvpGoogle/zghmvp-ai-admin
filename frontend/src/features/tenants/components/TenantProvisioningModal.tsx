@@ -13,11 +13,15 @@ import {
   getGetTenantProvisioningQueryKey,
   getTenantProvisioning,
   useGetTenantProvisioning,
-  type getTenantProvisioningResponse,
 } from '@/api/generated/react-query/tenants/tenants'
 import { Can } from '@/components/common/Can'
 import { TenantStatusBadge } from '@/features/tenants/components/TenantStatusBadge'
-import { PROVISIONING_TOTAL_STEPS, TENANT_PERMISSIONS } from '@/features/tenants/constants'
+import {
+  PROVISIONING_FALLBACK_POLL_MS,
+  PROVISIONING_STALE_READ_MAX_ATTEMPTS,
+  PROVISIONING_TOTAL_STEPS,
+  TENANT_PERMISSIONS,
+} from '@/features/tenants/constants'
 import {
   countCompletedProvisioningSteps,
   formatProvisioningDuration,
@@ -132,25 +136,31 @@ function TenantProvisioningModalContent({
   const provisioningQuery = useGetTenantProvisioning(tenant.tenant_id, {
     query: {
       queryFn: async ({ signal }) => {
-        const requestGeneration = getRequestGeneration?.(tenant.tenant_id) ?? 0
-        const response = await getTenantProvisioning(tenant.tenant_id, { signal })
-        if (signal.aborted) {
-          throw new DOMException('请求已取消', 'AbortError')
-        }
-        const isStaleGeneration = (getRequestGeneration?.(tenant.tenant_id) ?? 0) !== requestGeneration
-        const isSupersededBatch =
-          response.status === 200 && isTaskSuperseded?.(tenant.tenant_id, response.data.task_id) === true
-        if (isStaleGeneration || isSupersededBatch) {
-          const latestCached = queryClient.getQueryData<getTenantProvisioningResponse>(provisioningQueryKey)
-          if (latestCached !== undefined) {
-            return latestCached
+        // 读到过期代次（期间发生续跑 / 关闭）或已被取代批次的响应时直接重读，绝不回退为旧缓存
+        for (let attempt = 1; attempt <= PROVISIONING_STALE_READ_MAX_ATTEMPTS; attempt += 1) {
+          const requestGeneration = getRequestGeneration?.(tenant.tenant_id) ?? 0
+          const response = await getTenantProvisioning(tenant.tenant_id, { signal })
+          if (signal.aborted) {
+            throw new DOMException('请求已取消', 'AbortError')
+          }
+          const isStaleGeneration = (getRequestGeneration?.(tenant.tenant_id) ?? 0) !== requestGeneration
+          const isSupersededBatch =
+            response.status === 200 && isTaskSuperseded?.(tenant.tenant_id, response.data.task_id) === true
+          if (!isStaleGeneration && !isSupersededBatch) {
+            return response
           }
         }
-        return response
+        throw new Error('开通进度在读取期间被并发操作反复取代，请稍后点击“刷新进度”重试')
       },
       staleTime: 0,
       gcTime: 0,
       refetchOnWindowFocus: false,
+      refetchInterval: (query) => {
+        const latest = query.state.data
+        return latest?.status === 200 && isProvisioningInProgress(latest.data.status)
+          ? PROVISIONING_FALLBACK_POLL_MS
+          : false
+      },
     },
   })
 
@@ -167,6 +177,13 @@ function TenantProvisioningModalContent({
 
   const lastSseStateVersionRef = useRef(0)
 
+  // 事件之后必须发起一次新读取：TanStack Query 在查询尚无数据时 refetch 会复用在途请求（不取消），
+  // 在途请求读到的是事件之前的快照，故先取消在途读取再重取，保证终态事件后至少一次读到已提交状态。
+  const readAfterEvent = async () => {
+    await queryClient.cancelQueries({ queryKey: provisioningQueryKey })
+    await provisioningQuery.refetch()
+  }
+
   useSseEvent(
     'task.updated',
     (event) => {
@@ -177,7 +194,7 @@ function TenantProvisioningModalContent({
         return
       }
       lastSseStateVersionRef.current = event.data.state_version
-      void provisioningQuery.refetch()
+      void readAfterEvent()
     },
     { client: sseClient },
   )
@@ -185,7 +202,7 @@ function TenantProvisioningModalContent({
   useSseResync(
     () => {
       if (isProvisioningInProgress(displayStatus)) {
-        void provisioningQuery.refetch()
+        void readAfterEvent()
       }
     },
     { client: sseClient },

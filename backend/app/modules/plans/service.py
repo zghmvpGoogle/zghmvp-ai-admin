@@ -20,9 +20,8 @@ from app.auth.permissions import (
     find_permission_descriptor,
     list_grouped_permission_options,
 )
-from app.core.config_registry import PAGE_SIZE_MAX_KEY
-from app.core.config_store import get_config_value
 from app.core.errors import AppError, ErrorCode
+from app.core.pagination import clamp_page_size
 from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, record_platform_audit
 from app.db.platform.plans import Plan, PlanStatus
 from app.db.platform.tenants import Tenant
@@ -36,13 +35,6 @@ from app.modules.plans.schemas import (
     PlanQuotas,
     UpdatePlanRequest,
 )
-
-
-def _get_page_size_max() -> int:
-    value = get_config_value(PAGE_SIZE_MAX_KEY)
-    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
-        raise TypeError(f"配置项 {PAGE_SIZE_MAX_KEY} 必须为正整数")
-    return value
 
 
 def _to_plan_quotas(plan: Plan) -> PlanQuotas:
@@ -188,7 +180,7 @@ async def list_plans(
     if page_size < 1:
         raise ValueError("page_size 必须为大于等于 1 的整数")
 
-    effective_page_size = min(page_size, _get_page_size_max())
+    effective_page_size = clamp_page_size(page_size)
     filters = [Plan.status == status] if status is not None else []
 
     total = int((await session.execute(select(func.count(Plan.id)).where(*filters))).scalar_one())

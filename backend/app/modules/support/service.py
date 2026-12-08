@@ -36,17 +36,18 @@ from app.auth.tenant_audit import (
     TenantAuditOutcome,
     write_tenant_audit,
 )
+from app.auth.workspace_access import list_live_support_grants
 from app.core.config_registry import (
     DEFAULT_SUPPORT_ACCESS_MAX_HOURS,
-    PAGE_SIZE_MAX_KEY,
     SUPPORT_ACCESS_MAX_HOURS_KEY,
 )
-from app.core.config_store import get_config_value, get_tenant_config_value
+from app.core.config_store import get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
+from app.core.pagination import clamp_page_size
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin
 from app.db.platform.auth_sessions import ServerSession, SessionStatus
 from app.db.platform.support_access import SupportAccessGrant, SupportMaxFieldLevel
-from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
+from app.db.platform.tenants import TenantMembership, TenantMembershipStatus
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee
 from app.modules.support.schemas import (
@@ -65,7 +66,6 @@ from app.modules.support.schemas import (
     SupportGrantorSummary,
     SupportPermissionItem,
 )
-from app.tenancy import TenantDisplayStatus, evaluate_tenant_access, get_tenant_schema_head
 
 _GRANT_NOT_FOUND_MSG = "排障授权记录不存在"
 
@@ -76,16 +76,6 @@ def _raise_field_validation_error(*, loc: tuple[str | int, ...], code: str, mess
         message,
         detail={"fields": [{"loc": list(loc), "code": code, "message": message}]},
     )
-
-
-def _clamp_page_size(requested: int, *, tenant_id: UUID | None = None) -> int:
-    raw = (
-        get_tenant_config_value(PAGE_SIZE_MAX_KEY, tenant_id)
-        if tenant_id is not None
-        else get_config_value(PAGE_SIZE_MAX_KEY)
-    )
-    max_size = raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 100
-    return min(requested, max_size)
 
 
 def _support_access_max_hours(*, tenant_id: UUID) -> int:
@@ -243,7 +233,7 @@ async def list_support_access_grants(
 ) -> SupportAccessGrantListResponse:
     """分页列出当前租户的平台排障授权记录。"""
     now = read_clock(clock)
-    page_size = _clamp_page_size(query.page_size, tenant_id=ctx.tenant_id)
+    page_size = clamp_page_size(query.page_size)
     rows = list(
         (
             await platform_session.execute(
@@ -595,56 +585,20 @@ async def list_my_support_access_grants(
         raise AppError(ErrorCode.PERMISSION_DENIED, "仅可用平台管理员可查看排障授权列表")
 
     now = read_clock(clock)
-    expected_head = get_tenant_schema_head()
-    rows = (
-        await platform_session.execute(
-            select(SupportAccessGrant, Tenant, PlatformAccount, TenantMembership)
-            .join(Tenant, Tenant.id == SupportAccessGrant.tenant_id)
-            .outerjoin(PlatformAccount, PlatformAccount.id == SupportAccessGrant.grantor_account_id)
-            .outerjoin(
-                TenantMembership,
-                (TenantMembership.tenant_id == SupportAccessGrant.tenant_id)
-                & (TenantMembership.account_id == SupportAccessGrant.grantor_account_id),
-            )
-            .where(
-                SupportAccessGrant.platform_admin_account_id == auth_session.account_id,
-                SupportAccessGrant.revoked_at.is_(None),
-                SupportAccessGrant.expires_at > now,
-            )
-            .order_by(SupportAccessGrant.expires_at.asc(), SupportAccessGrant.created_at.desc())
+    items = [
+        MySupportAccessGrantItem(
+            grant_id=live.grant.id,
+            tenant_id=live.tenant.id,
+            tenant_code=live.tenant.code,
+            tenant_name=live.tenant.name,
+            grantor_display_name=live.grantor_account.display_name,
+            permission_count=len(live.grant.permission_codes),
+            max_field_level=SupportMaxFieldLevel(live.grant.max_field_level),
+            expires_at=live.grant.expires_at,
+            reason=live.grant.reason,
         )
-    ).all()
-
-    items: list[MySupportAccessGrantItem] = []
-    for grant, tenant, grantor_acc, grantor_mem in rows:
-        if (
-            grantor_acc is None
-            or grantor_acc.status is not PlatformAccountStatus.ACTIVE
-            or grantor_mem is None
-            or grantor_mem.status is not TenantMembershipStatus.ACTIVE
-        ):
-            continue
-        decision = evaluate_tenant_access(
-            exists=True,
-            lifecycle_status=tenant.lifecycle_status,
-            schema_revision=tenant.schema_revision,
-            expected_schema_head=expected_head,
-            expires_at=tenant.expires_at,
-            now=now,
+        for live in await list_live_support_grants(
+            platform_session, platform_admin_account_id=auth_session.account_id, now=now
         )
-        if decision.display_status is not TenantDisplayStatus.READY:
-            continue
-        items.append(
-            MySupportAccessGrantItem(
-                grant_id=grant.id,
-                tenant_id=tenant.id,
-                tenant_code=tenant.code,
-                tenant_name=tenant.name,
-                grantor_display_name=grantor_acc.display_name,
-                permission_count=len(grant.permission_codes),
-                max_field_level=SupportMaxFieldLevel(grant.max_field_level),
-                expires_at=grant.expires_at,
-                reason=grant.reason,
-            )
-        )
+    ]
     return MySupportAccessGrantListResponse(items=items)

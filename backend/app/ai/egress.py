@@ -11,16 +11,20 @@ from typing import Any, Final
 
 from pydantic import BaseModel
 from pydantic_ai.messages import (
+    InstructionDeltaPart,
     ModelMessage,
     ModelRequest,
     ModelRequestPart,
     ModelResponse,
     ModelResponsePart,
+    ModelSettingsDeltaPart,
     NativeToolCallPart,
+    NativeToolReturnPart,
     RetryFeedbackPart,
     SystemPromptPart,
     TextPart,
     ThinkingPart,
+    ToolAvailabilityDeltaPart,
     ToolCallPart,
     ToolReturnPart,
     UserContent,
@@ -381,7 +385,33 @@ def _scrub_tool_call_args(args: str | dict[str, Any] | None) -> str | dict[str, 
     return args
 
 
+class UnsupportedEgressPartError(ValueError):
+    """外发网关遇到未登记的消息部件：直接拒绝外发（fail-closed），新增部件类型须先登记脱敏规则。"""
+
+    def __init__(self, part: object) -> None:
+        super().__init__(f"AI 外发网关拒绝未登记的消息部件：{type(part).__module__}.{type(part).__qualname__}")
+
+
+# 外发白名单按“精确类型”登记：子类（如工具检索、能力加载的回执部件）可能携带额外字段，必须单独登记脱敏规则
+ALLOWED_EGRESS_REQUEST_PARTS: Final[frozenset[type]] = frozenset(
+    {
+        UserPromptPart,
+        SystemPromptPart,
+        ToolReturnPart,
+        RetryFeedbackPart,
+        InstructionDeltaPart,
+        ModelSettingsDeltaPart,  # 仅模型参数，无自由文本，原样外发
+        ToolAvailabilityDeltaPart,  # 仅工具名，无自由文本，原样外发
+    }
+)
+ALLOWED_EGRESS_RESPONSE_PARTS: Final[frozenset[type]] = frozenset(
+    {TextPart, ThinkingPart, ToolCallPart, NativeToolCallPart, NativeToolReturnPart}
+)
+
+
 def _scrub_request_part(scene: AiScene, part: ModelRequestPart) -> ModelRequestPart:
+    if type(part) not in ALLOWED_EGRESS_REQUEST_PARTS:
+        raise UnsupportedEgressPartError(part)
     if isinstance(part, UserPromptPart):
         return replace(part, content=_scrub_user_content(scene, part.content))
     if isinstance(part, SystemPromptPart):
@@ -397,20 +427,22 @@ def _scrub_request_part(scene: AiScene, part: ModelRequestPart) -> ModelRequestP
     if isinstance(part, RetryFeedbackPart):
         scrubbed_retry: Any = _scrub_retry_content(part.content)
         return replace(part, content=scrubbed_retry)
-    if getattr(part, "part_kind", None) == "retry-prompt":
-        scrubbed_legacy_retry: Any = _scrub_retry_content(getattr(part, "content", None))
-        return replace(part, content=scrubbed_legacy_retry)
+    if isinstance(part, InstructionDeltaPart):
+        return replace(part, content=scrub_pii_text(part.content) if part.content is not None else None)
     return part
 
 
 def _scrub_response_part(part: ModelResponsePart) -> ModelResponsePart:
-    if isinstance(part, TextPart):
+    if type(part) not in ALLOWED_EGRESS_RESPONSE_PARTS:
+        raise UnsupportedEgressPartError(part)
+    if isinstance(part, TextPart | ThinkingPart):
         return replace(part, content=scrub_pii_text(part.content))
-    if isinstance(part, ThinkingPart):
-        return replace(part, content=scrub_pii_text(part.content))
-    if isinstance(part, (ToolCallPart, NativeToolCallPart)):
+    if isinstance(part, ToolCallPart | NativeToolCallPart):
         return replace(part, args=_scrub_tool_call_args(part.args))
-    return part
+    if isinstance(part, NativeToolReturnPart):
+        scrubbed_native: Any = _scrub_retry_content(part.content)
+        return replace(part, content=scrubbed_native)
+    raise UnsupportedEgressPartError(part)
 
 
 def filter_for_egress(scene: AiScene, messages: Sequence[ModelMessage]) -> list[ModelMessage]:
@@ -427,7 +459,7 @@ def filter_for_egress(scene: AiScene, messages: Sequence[ModelMessage]) -> list[
             new_parts = [_scrub_response_part(part) for part in msg.parts]
             filtered.append(replace(msg, parts=new_parts))
         else:
-            filtered.append(msg)
+            raise UnsupportedEgressPartError(msg)
     return filtered
 
 

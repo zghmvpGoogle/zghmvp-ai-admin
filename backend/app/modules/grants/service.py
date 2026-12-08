@@ -80,10 +80,10 @@ from app.core.config_registry import (
     AUTH_TEMPORARY_GRANT_MAX_DAYS_KEY,
     DEFAULT_AUTH_DELEGATION_MAX_DAYS,
     DEFAULT_AUTH_TEMPORARY_GRANT_MAX_DAYS,
-    PAGE_SIZE_MAX_KEY,
 )
-from app.core.config_store import get_config_value, get_tenant_config_value
+from app.core.config_store import get_tenant_config_value
 from app.core.errors import AppError, ErrorCode, JsonValue
+from app.core.pagination import clamp_page_size
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
 from app.db.platform.auth_sessions import SessionType
 from app.db.platform.plans import Plan
@@ -205,12 +205,6 @@ async def _rollback_write_sessions(tenant_session: AsyncSession, platform_sessio
     if platform_session.in_transaction():
         with contextlib.suppress(Exception):
             await platform_session.rollback()
-
-
-def _clamp_page_size(requested: int) -> int:
-    raw = get_config_value(PAGE_SIZE_MAX_KEY)
-    max_size = raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 100
-    return min(requested, max_size)
 
 
 def _permission_title(code: str, catalog_titles: Mapping[str, str] | None = None) -> str:
@@ -1167,7 +1161,7 @@ async def list_temporary_grants(
     """分页查询全租户三类临时授权总览，按到期时间升序，员工行按操作人读范围过滤。"""
     read_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
     now = read_clock(clock)
-    page_size = _clamp_page_size(query.page_size)
+    page_size = clamp_page_size(query.page_size)
 
     items: list[TemporaryGrantItem] = []
 
@@ -1527,7 +1521,7 @@ async def list_my_delegations(
     tenant_id, _t_code, _t_name, _plan_perms, account_id = await _resolve_my_delegation_actor(
         auth_session, platform_session, now=now
     )
-    page_size = _clamp_page_size(query.page_size)
+    page_size = clamp_page_size(query.page_size)
 
     async with open_tenant_session(tenant_id, platform_session=platform_session, now=now) as tenant_session:
         await platform_session.rollback()
@@ -2101,7 +2095,7 @@ async def list_delegations(
     """管理员查询委托列表（仅返回委托人或被委托人在操作人读范围内的委托）。"""
     read_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
     now = read_clock(clock)
-    page_size = _clamp_page_size(query.page_size)
+    page_size = clamp_page_size(query.page_size)
 
     stmt = select(Delegation).order_by(Delegation.created_at.desc(), Delegation.id.asc())
     if query.employee_id is not None:
@@ -2247,7 +2241,7 @@ async def list_sod_rules(
 ) -> SodRuleListResponse:
     """分页查询职责分离（SoD）规则列表。"""
     await align_read_grants_to_snapshot(ctx, tenant_session)
-    page_size = _clamp_page_size(query.page_size)
+    page_size = clamp_page_size(query.page_size)
     total = int((await tenant_session.execute(select(func.count(SodRule.id)))).scalar_one())
     rows = list(
         (
@@ -2810,7 +2804,7 @@ async def list_permission_templates(
 ) -> PermissionTemplateListResponse:
     """分页查询权限模板列表。"""
     await align_read_grants_to_snapshot(ctx, tenant_session)
-    page_size = _clamp_page_size(query.page_size)
+    page_size = clamp_page_size(query.page_size)
     total = int((await tenant_session.execute(select(func.count(PermissionTemplate.id)))).scalar_one())
     rows = list(
         (
@@ -4117,7 +4111,7 @@ async def list_permission_holders(
     """按权限码反查当前有效持有人（fresh=True，仅返回操作人 user:employee:read 范围内员工）。"""
     read_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
     now = read_clock(clock)
-    page_size = _clamp_page_size(query.page_size)
+    page_size = clamp_page_size(query.page_size)
 
     code = query.permission_code.strip()
     catalog_exists = (
