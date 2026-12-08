@@ -12,10 +12,11 @@ import {
   type MySupportAccessGrantItem,
   type MyTenantItem,
 } from '@/api/generated/model'
-import { ProChip, type ProChipColor } from '@/components/common'
-import { EnforcedAnnouncementGateHost } from '@/features/notifications'
+import { ProChip, type ProChipColor } from '@/components/common/ProChip'
+import { EnforcedAnnouncementGateHost } from '@/features/notifications/components/EnforcedAnnouncementGateHost'
 import { useListMyTenantsQuery, useLogoutMutation } from '@/features/session/hooks'
-import { SUPPORT_MAX_FIELD_LEVEL_SHORT_LABELS, useMySupportAccessGrantsQuery } from '@/features/support'
+import { SUPPORT_MAX_FIELD_LEVEL_SHORT_LABELS } from '@/features/support/constants'
+import { useMySupportAccessGrantsQuery } from '@/features/support/hooks'
 import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
 import { formatDateTime, formatRemainingDuration } from '@/lib/format'
 import { resolveDefaultRouteForSession, type SessionManager } from '@/lib/session-manager'

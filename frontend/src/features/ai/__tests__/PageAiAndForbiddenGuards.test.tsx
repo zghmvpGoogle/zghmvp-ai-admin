@@ -16,20 +16,20 @@ import {
   type CurrentSessionResponse,
 } from '@/api/generated/model'
 import { handlers } from '@/api/generated/msw/handlers'
+import { AiFill } from '@/features/ai/components/AiFill'
+import { AiFilter } from '@/features/ai/components/AiFilter'
+import { AiSummary } from '@/features/ai/components/AiSummary'
+import { AiWritingAssist } from '@/features/ai/components/AiWritingAssist'
+import { AI_PERMISSIONS } from '@/features/ai/constants'
 import {
-  AI_PERMISSIONS,
-  AiFill,
-  AiFilter,
-  AiSummary,
-  AiWritingAssist,
   GLOBAL_AI_SIDEBAR_ALLOWED_IMPORTERS,
   GLOBAL_AI_SIDEBAR_COMPONENT_NAMES,
   PAGE_AI_ALLOWED_IMPORTERS,
   PAGE_AI_COMPONENT_NAMES,
-} from '@/features/ai'
-import { AnnouncementEditorPage } from '@/features/announcements'
-import { PlatformLayout } from '@/features/platform'
-import { TenantLayout } from '@/features/session'
+} from '@/features/ai/page-ai-allowlist'
+import { AnnouncementEditorPage } from '@/features/announcements/components/AnnouncementEditorPage'
+import { PlatformLayout } from '@/features/platform/components/PlatformLayout'
+import { TenantLayout } from '@/features/session/components/TenantLayout'
 import { setDefaultApiRuntime } from '@/lib/api-client'
 import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'

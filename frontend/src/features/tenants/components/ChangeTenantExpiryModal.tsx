@@ -3,7 +3,7 @@ import { CalendarClock, X } from 'lucide-react'
 import { useState } from 'react'
 
 import type { TenantListItem } from '@/api/generated/model'
-import { ProDateTimePicker } from '@/components/common'
+import { ProDateTimePicker } from '@/components/common/ProDateTimePicker'
 import { formatIsoToShanghaiDateTimeLocal, validateTenantExpiryInput } from '@/features/tenants/utils/expiry-datetime'
 import {
   extractTenantValidationErrors,

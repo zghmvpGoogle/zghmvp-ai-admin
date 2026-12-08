@@ -1,7 +1,7 @@
 import { Button, Modal } from '@heroui/react'
 import { KeyRound } from 'lucide-react'
 
-import { ChangePasswordForm } from '@/features/session'
+import { ChangePasswordForm } from '@/features/session/components/ChangePasswordForm'
 import { setPendingProfileNotice } from '@/features/profile/utils/flash'
 import type { SessionManager } from '@/lib/session-manager'
 

@@ -5,18 +5,11 @@ import { useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import { AnnouncementStatus, NotificationLevel, type AnnouncementListItem } from '@/api/generated/model'
-import {
-  Can,
-  hasPermission,
-  ProChip,
-  ProRowActions,
-  ProSelect,
-  ProTable,
-  QueryFilter,
-  type ProRowActionItem,
-  type ProTableColumn,
-  type QueryFilterItem,
-} from '@/components/common'
+import { Can, hasPermission } from '@/components/common/Can'
+import { ProChip, ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
+import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
 import {
   ANNOUNCEMENT_LEVEL_OPTIONS,
   ANNOUNCEMENT_PERMISSIONS,
@@ -38,7 +31,7 @@ import {
   useCopyAnnouncementMutation,
   useDeleteAnnouncementDraftMutation,
 } from '@/features/announcements/hooks'
-import { NOTIFICATION_LEVEL_META } from '@/features/notifications'
+import { NOTIFICATION_LEVEL_META } from '@/features/notifications/constants'
 import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
 import { EMPTY_DISPLAY, formatDateTime, formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'

@@ -23,7 +23,6 @@ import {
   type SseSessionClosedEvent,
   type SseTaskUpdatedEvent,
 } from '@/api/generated/model'
-import { getOpenEventStreamUrl } from '@/api/generated/react-query/notifications/notifications'
 import {
   ApiError,
   CSRF_HEADER_NAME,
@@ -31,6 +30,8 @@ import {
   isStaleSessionResponseError,
   resolveTrustedApiUrl,
 } from '@/lib/api-client'
+
+export const SSE_STREAM_ENDPOINT = '/api/v1/events/stream'
 
 export type SseEventType = SseEvent['type']
 
@@ -443,7 +444,7 @@ type ListenerMap = {
 }
 
 export function createSseClient(options: CreateSseClientOptions): SseClient {
-  const streamUrl = options.url ?? getOpenEventStreamUrl()
+  const streamUrl = options.url ?? SSE_STREAM_ENDPOINT
   const fetchFn = options.fetchImpl ?? ((...args: Parameters<typeof fetch>) => globalThis.fetch(...args))
   const setTimer = options.setTimeoutImpl ?? ((cb: () => void, ms: number) => globalThis.setTimeout(cb, ms))
   const clearTimer =

@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { ChangePasswordPage, guardChangePasswordRoute } from '@/features/session'
+import { ChangePasswordPage } from '@/features/session/components/ChangePasswordPage'
+import { guardChangePasswordRoute } from '@/features/session/guards'
 
 function ChangePasswordRoutePage() {
   const { session, sessionManager } = Route.useRouteContext()

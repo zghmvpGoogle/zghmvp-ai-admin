@@ -4,7 +4,8 @@ import { useState } from 'react'
 import { useStore } from 'zustand'
 
 import { ApprovalAction, ApprovalMode, ApprovalStatus, type ApprovalDetail } from '@/api/generated/model'
-import { FormField, ProChip } from '@/components/common'
+import { FormField } from '@/components/common/FormField'
+import { ProChip } from '@/components/common/ProChip'
 import {
   APPROVAL_ACTION_LABELS,
   APPROVAL_CHANNEL_LABELS,

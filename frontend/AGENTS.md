@@ -21,7 +21,7 @@ Before editing files for a substantial task:
 - `pnpm install`
 - `pnpm lint` / `pnpm typecheck` / `pnpm format:check`
 - `pnpm test`（Vitest）/ `pnpm test:e2e`（Playwright）
-- `pnpm dev` / `pnpm build`
+- `pnpm dev` / `pnpm build`（含 `pnpm check:bundle` 首屏体积与代码分割门禁）
 - `pnpm api:generate`（导出后端 OpenAPI → Orval 生成 → 样例 MSW，需本机有 uv）
 
 ## UI 开发规则

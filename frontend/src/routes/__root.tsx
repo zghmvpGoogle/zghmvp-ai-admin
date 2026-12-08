@@ -1,8 +1,10 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { createRootRouteWithContext, Outlet } from '@tanstack/react-router'
 
-import { SessionNotificationHost, SystemMaintenanceOverlay } from '@/components/common'
-import { RootErrorFallback, RootNotFoundFallback, useSessionAutoRefresh } from '@/features/session'
+import { SessionNotificationHost } from '@/components/common/SessionNotificationHost'
+import { SystemMaintenanceOverlay } from '@/components/common/SystemMaintenanceOverlay'
+import { RootErrorFallback, RootNotFoundFallback } from '@/features/session/components/RootErrorFallback'
+import { useSessionAutoRefresh } from '@/features/session/hooks'
 import type { SessionManager } from '@/lib/session-manager'
 
 export interface AppRouterContext {

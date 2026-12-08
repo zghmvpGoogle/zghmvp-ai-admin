@@ -21,7 +21,9 @@ import {
   type TenantAiUsageResponse,
 } from '@/api/generated/model'
 import { handlers } from '@/api/generated/msw/handlers'
-import { AI_PERMISSIONS, PlatformAiProvidersPage, TenantAiSettingsPage } from '@/features/ai'
+import { PlatformAiProvidersPage } from '@/features/ai/components/PlatformAiProvidersPage'
+import { TenantAiSettingsPage } from '@/features/ai/components/TenantAiSettingsPage'
+import { AI_PERMISSIONS } from '@/features/ai/constants'
 import { setDefaultApiRuntime } from '@/lib/api-client'
 import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'

@@ -18,7 +18,7 @@ import {
 } from '@/api/generated/model'
 import { handlers } from '@/api/generated/msw/handlers'
 import { createAppRouter } from '@/app/router'
-import { computeReorderedItems } from '@/features/dictionaries'
+import { computeReorderedItems } from '@/features/dictionaries/utils/reorder'
 import { setDefaultApiRuntime } from '@/lib/api-client'
 import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'

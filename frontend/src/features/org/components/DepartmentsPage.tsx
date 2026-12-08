@@ -4,7 +4,8 @@ import { Building2, ChevronDown, ChevronRight, FolderSync, Pencil, Plus, Refresh
 import { useMemo, useState } from 'react'
 
 import type { DepartmentTreeNode } from '@/api/generated/model'
-import { Can, ProChip } from '@/components/common'
+import { Can } from '@/components/common/Can'
+import { ProChip } from '@/components/common/ProChip'
 import {
   DeleteDepartmentDialog,
   DepartmentFormDrawer,

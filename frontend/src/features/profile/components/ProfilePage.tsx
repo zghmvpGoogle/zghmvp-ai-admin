@@ -5,8 +5,9 @@ import { useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import { ErrorCode, SessionType, type MySessionItem } from '@/api/generated/model'
-import { ProChip, ProRowActions, ProTable, type ProTableColumn } from '@/components/common'
-import { NotificationPreferencesCard } from '@/features/notifications'
+import { ProChip, ProRowActions } from '@/components/common/ProChip'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
+import { NotificationPreferencesCard } from '@/features/notifications/components/NotificationPreferencesCard'
 import { ChangePasswordDialog } from '@/features/profile/components/ChangePasswordDialog'
 import { EditProfileDrawer } from '@/features/profile/components/EditProfileDrawer'
 import {

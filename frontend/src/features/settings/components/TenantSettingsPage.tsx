@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { useStore } from 'zustand'
 
 import { ErrorCode, type UpdateTenantSettingsRequest } from '@/api/generated/model'
-import { hasPermission } from '@/components/common'
+import { hasPermission } from '@/components/common/Can'
 import { SettingsAutoForm } from '@/features/settings/components/SettingsAutoForm'
 import { SETTINGS_PERMISSIONS } from '@/features/settings/constants'
 import {

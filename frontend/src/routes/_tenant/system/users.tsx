@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { UsersPage, validateUsersSearchParams } from '@/features/users'
+import { UsersPage } from '@/features/users/components/UsersPage'
+import { validateUsersSearchParams } from '@/features/users/utils/search-params'
 
 function UsersRoutePage() {
   const search = Route.useSearch()

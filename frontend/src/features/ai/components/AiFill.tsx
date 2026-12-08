@@ -4,7 +4,7 @@ import { type KeyboardEvent, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { AiFormFillResponse } from '@/api/generated/model'
-import { hasPermission } from '@/components/common'
+import { hasPermission } from '@/components/common/Can'
 import { AI_PERMISSIONS, formatAiErrorMessage } from '@/features/ai/constants'
 import { useRunAiFormFill } from '@/features/ai/hooks'
 import { isStaleSessionResponseError } from '@/lib/api-client'

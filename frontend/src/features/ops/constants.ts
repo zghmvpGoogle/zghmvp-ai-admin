@@ -6,7 +6,8 @@ import {
   type OpsHealthComponentReadMetrics,
   type OpsMetricScalar,
 } from '@/api/generated/model'
-import type { ProChipColor, ProSelectOption, ProStatusTone } from '@/components/common'
+import type { ProChipColor, ProStatusTone } from '@/components/common/ProChip'
+import type { ProSelectOption } from '@/components/common/ProSelect'
 import { ApiError } from '@/lib/api-client'
 import { EMPTY_DISPLAY, formatNumber } from '@/lib/format'
 

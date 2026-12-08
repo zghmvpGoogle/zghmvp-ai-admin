@@ -2,7 +2,7 @@ import { Alert, Button, Spinner } from '@heroui/react'
 import { Clock, ShieldAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-import { ProChip } from '@/components/common'
+import { ProChip } from '@/components/common/ProChip'
 import type { ManagedConfirmationCard } from '@/features/ai/confirmation-state'
 import { formatVoidReason, type AiChipTone } from '@/features/ai/constants'
 import { formatRemainingDuration } from '@/lib/format'

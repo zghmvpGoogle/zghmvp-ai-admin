@@ -1,5 +1,5 @@
 import { ConfigEffect, ConfigUnit, StricterDirection } from '@/api/generated/model'
-import type { ProChipColor } from '@/components/common'
+import type { ProChipColor } from '@/components/common/ProChip'
 
 export const SETTINGS_PERMISSIONS = {
   platformRead: 'platform:setting:read',

@@ -1,5 +1,5 @@
 import { AnnouncementSource, NotificationLevel } from '@/api/generated/model'
-import type { ProChipColor } from '@/components/common'
+import type { ProChipColor } from '@/components/common/ProChip'
 
 export type NotificationsWorkspace = 'tenant' | 'platform'
 

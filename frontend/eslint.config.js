@@ -1,5 +1,3 @@
-import { readdirSync } from 'node:fs'
-
 import js from '@eslint/js'
 import prettier from 'eslint-config-prettier'
 import betterTailwindcss from 'eslint-plugin-better-tailwindcss'
@@ -8,36 +6,39 @@ import { defineConfig, globalIgnores } from 'eslint/config'
 import globals from 'globals'
 import tseslint from 'typescript-eslint'
 
-const featureNames = readdirSync(new URL('./src/features', import.meta.url), { withFileTypes: true })
-  .filter((entry) => entry.isDirectory())
-  .map((entry) => entry.name)
-
 const parentImport = { regex: '^\\.\\./', message: '跨目录导入改用 @/ 别名，不写 ../ 相对路径。' }
 
-const featureDeepImport = (self) => ({
-  regex: self ? `^@/features/(?!${self}/)[^/]+/` : '^@/features/[^/]+/',
-  message: '只能从 @/features/<模块> 的 index.ts 导入，不得深导入其他模块的内部文件。',
-})
-
 const routeBusinessImports = {
-  group: ['@/api/generated/**', 'react-hook-form', '@tanstack/react-table', 'echarts', 'echarts/**'],
-  message: 'routes/ 只组装页面：数据请求、表单、表格和图表写在 features/ 中。',
+  group: ['@/api/generated/**', '@tiptap/*', '@ai-sdk/*', 'echarts/**'],
+  message: 'routes/ 只组装页面：数据请求、表单、表格、富文本、AI SDK 和图表写在 features/ 或 components/ 中。',
 }
+
+const routeBusinessPaths = ['react-hook-form', '@tanstack/react-table', 'ai', 'streamdown', 'echarts'].map((name) => ({
+  name,
+  message: 'routes/ 只组装页面：数据请求、表单、表格、富文本、AI SDK 和图表写在 features/ 或 components/ 中。',
+}))
 
 // 机器防线：页面级 AI 组件仅允许接入已签定业务页（users 与 announcements 草稿编辑页）
-const pageAiRestrictedPath = {
-  name: '@/features/ai',
-  importNames: ['AiFilter', 'AiSummary', 'AiFill', 'AiWritingAssist'],
+const pageAiRestrictedPaths = [
+  '@/features/ai/components/AiFilter',
+  '@/features/ai/components/AiSummary',
+  '@/features/ai/components/AiFill',
+  '@/features/ai/components/AiWritingAssist',
+].map((name) => ({
+  name,
   message:
     '页面级 AI 组件（AiFilter / AiSummary / AiFill / AiWritingAssist）仅允许已签定的业务页导入，禁止在禁止页面或平台端接入。',
-}
+}))
 
 // 机器防线：全局 AI 助手侧栏仅允许在 _tenant 租户布局挂载，严禁出现在 _platform 与 _public
-const globalSidebarRestrictedPath = {
-  name: '@/features/ai',
-  importNames: ['AiAssistantSidebar', 'AiAssistantToggleButton'],
+const globalSidebarRestrictedPaths = [
+  '@/features/ai/components/AiAssistantSidebar',
+  '@/features/ai/components/AiAssistantSidebarPanel',
+  '@/features/ai/components/AiAssistantToggleButton',
+].map((name) => ({
+  name,
   message: '全局 AI 助手侧栏仅允许在 TenantLayout（_tenant 工作区）挂载，严禁在其他页面或平台端导入。',
-}
+}))
 
 const PAGE_AI_ALLOWED_FILES = [
   'src/features/users/components/UsersPage.tsx',
@@ -97,66 +98,60 @@ export default defineConfig([
       'no-restricted-imports': [
         'error',
         {
-          paths: [pageAiRestrictedPath, globalSidebarRestrictedPath],
-          patterns: [parentImport, featureDeepImport()],
+          paths: [...pageAiRestrictedPaths, ...globalSidebarRestrictedPaths],
+          patterns: [parentImport],
         },
       ],
     },
   },
-  ...featureNames.map((name) => ({
-    files: [`src/features/${name}/**/*.{ts,tsx}`],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          paths: name === 'ai' ? [] : [pageAiRestrictedPath, globalSidebarRestrictedPath],
-          patterns: [parentImport, featureDeepImport(name)],
-        },
-      ],
-    },
-  })),
-  ...PAGE_AI_ALLOWED_FILES.map((filePath) => {
-    const ownerFeature = filePath.split('/')[2]
-    return {
-      files: [filePath],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            paths: [globalSidebarRestrictedPath],
-            patterns: [parentImport, featureDeepImport(ownerFeature)],
-          },
-        ],
-      },
-    }
-  }),
-  ...GLOBAL_SIDEBAR_ALLOWED_FILES.map((filePath) => {
-    const ownerFeature = filePath.split('/')[2]
-    return {
-      files: [filePath],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            paths: [pageAiRestrictedPath],
-            patterns: [parentImport, featureDeepImport(ownerFeature)],
-          },
-        ],
-      },
-    }
-  }),
-  ...featureNames.map((name) => ({
-    files: [`src/features/${name}/**/*.test.{ts,tsx}`],
+  {
+    files: ['src/features/ai/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': [
         'error',
         {
           paths: [],
-          patterns: [parentImport, featureDeepImport(name)],
+          patterns: [parentImport],
+        },
+      ],
+    },
+  },
+  ...PAGE_AI_ALLOWED_FILES.map((filePath) => ({
+    files: [filePath],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: globalSidebarRestrictedPaths,
+          patterns: [parentImport],
         },
       ],
     },
   })),
+  ...GLOBAL_SIDEBAR_ALLOWED_FILES.map((filePath) => ({
+    files: [filePath],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: pageAiRestrictedPaths,
+          patterns: [parentImport],
+        },
+      ],
+    },
+  })),
+  {
+    files: ['src/features/**/*.test.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [],
+          patterns: [parentImport],
+        },
+      ],
+    },
+  },
   {
     files: ['src/routes/**/*.{ts,tsx}'],
     ignores: ['src/routes/**/*.test.ts'],
@@ -164,8 +159,8 @@ export default defineConfig([
       'no-restricted-imports': [
         'error',
         {
-          paths: [pageAiRestrictedPath, globalSidebarRestrictedPath],
-          patterns: [parentImport, featureDeepImport(), routeBusinessImports],
+          paths: [...pageAiRestrictedPaths, ...globalSidebarRestrictedPaths, ...routeBusinessPaths],
+          patterns: [parentImport, routeBusinessImports],
         },
       ],
       'max-lines': ['error', { max: 80, skipBlankLines: true, skipComments: true }],

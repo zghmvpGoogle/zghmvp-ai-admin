@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { RolesPage, validateRolesSearchParams } from '@/features/roles'
+import { RolesPage } from '@/features/roles/components/RolesPage'
+import { validateRolesSearchParams } from '@/features/roles/utils/search-params'
 
 function RolesRoutePage() {
   const { page, page_size } = Route.useSearch()

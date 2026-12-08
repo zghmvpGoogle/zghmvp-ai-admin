@@ -15,7 +15,7 @@ import {
   type UpdatePlatformSettingsRequest,
   type UpdateTenantSettingsRequest,
 } from '@/api/generated/model'
-import { ProChip } from '@/components/common'
+import { ProChip } from '@/components/common/ProChip'
 import { CONFIG_EFFECT_META, CONFIG_UNIT_LABELS, STRICTER_DIRECTION_LABELS } from '@/features/settings/constants'
 import {
   formatSettingValueDisplay,

@@ -11,18 +11,11 @@ import {
   getListPlatformTasksQueryKey,
   getListTenantTasksQueryKey,
 } from '@/api/generated/react-query/tasks/tasks'
-import {
-  hasPermission,
-  ProChip,
-  ProRowActions,
-  ProSelect,
-  ProStatusDot,
-  ProTable,
-  QueryFilter,
-  type ProRowActionItem,
-  type ProTableColumn,
-  type QueryFilterItem,
-} from '@/components/common'
+import { hasPermission } from '@/components/common/Can'
+import { ProChip, ProRowActions, ProStatusDot, type ProRowActionItem } from '@/components/common/ProChip'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
+import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
 import {
   TASK_KIND_OPTIONS,
   TASK_PERMISSIONS,

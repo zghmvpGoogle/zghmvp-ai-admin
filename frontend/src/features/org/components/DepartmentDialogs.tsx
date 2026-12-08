@@ -4,7 +4,8 @@ import { useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 
 import { ErrorCode, type DepartmentNode, type DepartmentTreeNode } from '@/api/generated/model'
-import { applyServerValidationErrors, FormField } from '@/components/common'
+import { applyServerValidationErrors } from '@/components/common/form-validation'
+import { FormField } from '@/components/common/FormField'
 import { useCreateDepartment, useDeleteDepartment, useMoveDepartment, useUpdateDepartment } from '@/features/org/hooks'
 import {
   collectSelfAndDescendantIds,

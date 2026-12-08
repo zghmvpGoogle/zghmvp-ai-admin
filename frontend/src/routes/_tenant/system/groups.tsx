@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { GroupsPage, validateGroupsSearchParams } from '@/features/groups'
+import { GroupsPage } from '@/features/groups/components/GroupsPage'
+import { validateGroupsSearchParams } from '@/features/groups/utils/group-helpers'
 
 function GroupsRoutePage() {
   const { sessionManager } = Route.useRouteContext()

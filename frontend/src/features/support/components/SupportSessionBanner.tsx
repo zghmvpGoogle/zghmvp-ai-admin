@@ -4,7 +4,7 @@ import { Clock, LogOut, ShieldAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 
-import { ProChip } from '@/components/common'
+import { ProChip } from '@/components/common/ProChip'
 import { isStaleSessionResponseError } from '@/lib/api-client'
 import { formatDateTime, formatRemainingDuration } from '@/lib/format'
 import { SESSION_ROUTES, sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'

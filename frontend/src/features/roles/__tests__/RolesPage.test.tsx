@@ -17,7 +17,7 @@ import {
 } from '@/api/generated/model'
 import { handlers } from '@/api/generated/msw/handlers'
 import { createAppRouter } from '@/app/router'
-import { EmployeeRoleAssignmentsSection } from '@/features/roles'
+import { EmployeeRoleAssignmentsSection } from '@/features/roles/components/EmployeeRoleAssignmentsSection'
 import { setDefaultApiRuntime } from '@/lib/api-client'
 import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'

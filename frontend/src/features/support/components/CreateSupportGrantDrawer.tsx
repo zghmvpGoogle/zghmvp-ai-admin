@@ -3,8 +3,12 @@ import { ShieldCheck } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import { ErrorCode, SupportMaxFieldLevel, type SupportAccessGrantItem } from '@/api/generated/model'
-import { FormField, parseValidationDetail, ProDateTimePicker, ProRadioGroup, ProSelect } from '@/components/common'
-import { flattenDepartmentTree } from '@/features/org'
+import { parseValidationDetail } from '@/components/common/form-validation'
+import { FormField } from '@/components/common/FormField'
+import { ProDateTimePicker } from '@/components/common/ProDateTimePicker'
+import { ProRadioGroup } from '@/components/common/ProRadioGroup'
+import { ProSelect } from '@/components/common/ProSelect'
+import { flattenDepartmentTree } from '@/features/org/utils/department-tree'
 import { SUPPORT_DEFAULT_MAX_HOURS, SUPPORT_MAX_FIELD_LEVEL_LABELS } from '@/features/support/constants'
 import {
   useCreateSupportAccessGrant,

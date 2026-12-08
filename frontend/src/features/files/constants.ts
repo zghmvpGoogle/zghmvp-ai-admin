@@ -1,5 +1,5 @@
 import { FileCategory, FileListSort, FileStatus } from '@/api/generated/model'
-import type { ProChipColor, ProStatusTone } from '@/components/common'
+import type { ProChipColor, ProStatusTone } from '@/components/common/ProChip'
 
 export const FILE_PERMISSIONS = {
   read: 'file:item:read',

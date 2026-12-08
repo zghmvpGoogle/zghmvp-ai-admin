@@ -1,5 +1,5 @@
 import { ApprovalAction, ApprovalChannel, ApprovalMode, ApprovalScope, ApprovalStatus } from '@/api/generated/model'
-import type { ProChipColor } from '@/components/common'
+import type { ProChipColor } from '@/components/common/ProChip'
 
 export const APPROVAL_PERMISSIONS = {
   platformRead: 'platform:approval:read',

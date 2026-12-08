@@ -15,7 +15,7 @@ import {
   useGetTenantProvisioning,
   type getTenantProvisioningResponse,
 } from '@/api/generated/react-query/tenants/tenants'
-import { Can } from '@/components/common'
+import { Can } from '@/components/common/Can'
 import { TenantStatusBadge } from '@/features/tenants/components/TenantStatusBadge'
 import { PROVISIONING_TOTAL_STEPS, TENANT_PERMISSIONS } from '@/features/tenants/constants'
 import {

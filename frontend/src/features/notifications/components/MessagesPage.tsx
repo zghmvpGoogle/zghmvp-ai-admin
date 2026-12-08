@@ -10,7 +10,9 @@ import {
   type MyAnnouncementItem,
   type NotificationItem,
 } from '@/api/generated/model'
-import { ProChip, ProRowActions, ProSelect, ProTable, type ProTableColumn } from '@/components/common'
+import { ProChip, ProRowActions } from '@/components/common/ProChip'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import {
   ANNOUNCEMENT_SOURCE_LABELS,
   MESSAGES_DEFAULT_PAGE,
@@ -26,21 +28,10 @@ import {
   useNotificationSummaryQuery,
 } from '@/features/notifications/hooks'
 import { getAnnouncementReadHref, resolveNotificationLinkHref } from '@/features/notifications/link-targets'
+import type { MessagesTab } from '@/features/notifications/utils/search-params'
 import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
 import { EMPTY_DISPLAY, formatDateTime, formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
-
-export type MessagesTab = 'notifications' | 'announcements'
-
-export interface MessagesSearchParams {
-  tab: MessagesTab
-}
-
-export function validateMessagesSearchParams(search: Record<string, unknown>): MessagesSearchParams {
-  return {
-    tab: search.tab === 'announcements' ? 'announcements' : 'notifications',
-  }
-}
 
 export interface MessagesPageProps {
   workspace: NotificationsWorkspace

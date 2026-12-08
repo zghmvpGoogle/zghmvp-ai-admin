@@ -16,7 +16,10 @@ import {
   type TenantAvailableAiModelItem,
   type TestAiConnectionResponse,
 } from '@/api/generated/model'
-import { hasPermission, ProChip, ProMonthPicker, ProSelect } from '@/components/common'
+import { hasPermission } from '@/components/common/Can'
+import { ProChip } from '@/components/common/ProChip'
+import { ProMonthPicker } from '@/components/common/ProDateTimePicker'
+import { ProSelect } from '@/components/common/ProSelect'
 import {
   AI_PERMISSIONS,
   AI_PROVIDER_LABELS,

@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { guardMaintenanceRoute, MaintenancePage } from '@/features/session'
+import { MaintenancePage } from '@/features/session/components/MaintenancePage'
+import { guardMaintenanceRoute } from '@/features/session/guards'
 
 function MaintenanceRoutePage() {
   const { session, sessionManager } = Route.useRouteContext()

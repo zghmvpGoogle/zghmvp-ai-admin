@@ -18,6 +18,8 @@ export interface AiPageContextState {
   ownerToken: string | null
   /** 全局 AI 助手侧栏开合状态（默认收起，避免遮挡小屏工作区，点击顶栏按钮展开） */
   sidebarOpen: boolean
+  /** 侧栏是否已在本会话内被打开过（用于按需懒加载 AI SDK 面板并在收起时保留对话状态） */
+  sidebarActivated: boolean
   /** 最近一次工作区切换通知提示（切租户后短时提示原会话待确认卡片已失效） */
   sessionResetNotice: string | null
 }
@@ -39,6 +41,7 @@ export function createAiPageContextStore(): AiPageContextStore {
     pageContext: null,
     ownerToken: null,
     sidebarOpen: false,
+    sidebarActivated: false,
     sessionResetNotice: null,
 
     setPageContext(ownerToken, context) {
@@ -73,11 +76,20 @@ export function createAiPageContextStore(): AiPageContextStore {
     },
 
     setSidebarOpen(open) {
-      set({ sidebarOpen: open })
+      set((state) => ({
+        sidebarOpen: open,
+        sidebarActivated: state.sidebarActivated || open,
+      }))
     },
 
     toggleSidebar() {
-      set((state) => ({ sidebarOpen: !state.sidebarOpen }))
+      set((state) => {
+        const nextOpen = !state.sidebarOpen
+        return {
+          sidebarOpen: nextOpen,
+          sidebarActivated: state.sidebarActivated || nextOpen,
+        }
+      })
     },
 
     setSessionResetNotice(notice) {
@@ -85,11 +97,12 @@ export function createAiPageContextStore(): AiPageContextStore {
     },
 
     resetForSessionChange(notice = null) {
-      set({
+      set((state) => ({
         ownerToken: null,
         pageContext: null,
+        sidebarActivated: state.sidebarOpen,
         sessionResetNotice: notice,
-      })
+      }))
     },
   }))
 }

@@ -1,7 +1,11 @@
 /**
- * 纯 TypeScript 契约代码生成与 OpenAPI 路径具体度比较逻辑（无 Node 运行时依赖）。
- * 供 scripts/gen-msw.ts、src/lib/api-client.ts 与 Vitest 单测共用，保证排序与命名规则单一来源。
+ * 纯 TypeScript 契约代码生成逻辑（无 Node 运行时依赖）。
+ * 供 scripts/gen-msw.ts 与 Vitest 单测共用，保证排序与命名规则单一来源。
  */
+
+import { compareOpenApiPaths } from './openapi-path.ts'
+
+export { compareOpenApiPaths }
 
 export type HttpMethod = 'get' | 'post' | 'put' | 'patch' | 'delete'
 
@@ -24,6 +28,7 @@ export interface ResponseObject {
 
 export interface OperationObject {
   operationId?: string
+  tags?: string[]
   responses?: Record<string, ResponseObject>
 }
 
@@ -33,6 +38,7 @@ export interface OpenApiDocument {
 
 export interface OperationEntry {
   operationId: string
+  tag: string
   method: HttpMethod
   path: string
   successStatus: number
@@ -51,47 +57,6 @@ export interface GeneratedContractResult {
 
 const METHODS: readonly HttpMethod[] = ['get', 'post', 'put', 'patch', 'delete']
 
-function splitPathSegments(openApiPath: string): string[] {
-  return openApiPath.split('/').filter((segment) => segment.length > 0)
-}
-
-function isParamSegment(segment: string): boolean {
-  return segment.startsWith('{') && segment.endsWith('}') && segment.length > 2
-}
-
-/**
- * 按 OpenAPI 具体度对路径模板排序（返回值 < 0 表示 pathA 更具体，应优先匹配）：
- * 1. 从左到右逐段比较，静态字面量段严格优先于 `{param}` 参数段；
- * 2. 静态段总数更多者优先；
- * 3. 总段数更多者优先；
- * 4. 字典序兜底保证确定性。
- */
-export function compareOpenApiPaths(pathA: string, pathB: string): number {
-  const segA = splitPathSegments(pathA)
-  const segB = splitPathSegments(pathB)
-  const sharedLen = Math.min(segA.length, segB.length)
-
-  for (let i = 0; i < sharedLen; i += 1) {
-    const aParam = isParamSegment(segA[i] ?? '')
-    const bParam = isParamSegment(segB[i] ?? '')
-    if (aParam !== bParam) {
-      return aParam ? 1 : -1
-    }
-  }
-
-  const staticCountA = segA.filter((segment) => !isParamSegment(segment)).length
-  const staticCountB = segB.filter((segment) => !isParamSegment(segment)).length
-  if (staticCountA !== staticCountB) {
-    return staticCountB - staticCountA
-  }
-
-  if (segA.length !== segB.length) {
-    return segB.length - segA.length
-  }
-
-  return pathA.localeCompare(pathB)
-}
-
 export function toMswPath(openApiPath: string): string {
   return `*${openApiPath.replaceAll(/\{([^}]+)\}/g, ':$1')}`
 }
@@ -103,6 +68,27 @@ export function toZodStatusResponseName(operationId: string, statusCode: string 
     .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`)
     .join('')
   return `${pascalOp}${String(statusCode)}Response`
+}
+
+function toTagSlug(rawTag: string | undefined): string {
+  const trimmed = rawTag?.trim() ?? ''
+  if (!trimmed) {
+    return 'default'
+  }
+  return trimmed
+    .replaceAll(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .replaceAll(/[^a-zA-Z0-9]+/g, '-')
+    .replaceAll(/^-+|-+$/g, '')
+    .toLowerCase()
+}
+
+function toTagLoaderIdentifier(tagSlug: string): string {
+  const pascalTag = tagSlug
+    .split(/[^a-zA-Z0-9]+/)
+    .filter((part) => part.length > 0)
+    .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`)
+    .join('')
+  return `load${pascalTag}Zod`
 }
 
 export function toPathnameRegexLiteral(openApiPath: string): string {
@@ -239,6 +225,7 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
 
       entries.push({
         operationId: operation.operationId,
+        tag: toTagSlug(operation.tags?.[0]),
         method,
         path,
         successStatus,
@@ -355,12 +342,13 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
     '',
   ].join('\n')
 
-  const zodImportsSet = new Set<string>()
+  const usedTagsSet = new Set<string>()
   const contractLines = entries.map((entry) => {
     const opId = JSON.stringify(entry.operationId)
     const method = JSON.stringify(entry.method.toUpperCase())
     const pathTemplate = JSON.stringify(entry.path)
     const pattern = toPathnameRegexLiteral(entry.path)
+    const loaderId = toTagLoaderIdentifier(entry.tag)
     const statusEntries = Object.entries(entry.declaredSuccessStatuses)
       .sort(([a], [b]) => Number(a) - Number(b))
       .map(([code, kind]) => {
@@ -374,21 +362,72 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
           return `${code}: 'event-stream'`
         }
         const schemaName = toZodStatusResponseName(entry.operationId, code)
-        zodImportsSet.add(schemaName)
-        return `${code}: ${schemaName}`
+        usedTagsSet.add(entry.tag)
+        return `${code}: s(${JSON.stringify(entry.tag)}, ${JSON.stringify(schemaName)}, ${loaderId})`
       })
       .join(', ')
     return `  { operationId: ${opId}, method: ${method}, pathTemplate: ${pathTemplate}, pattern: ${pattern}, statuses: { ${statusEntries} } },`
   })
 
-  const zodImports = [...zodImportsSet].sort((a, b) => a.localeCompare(b))
+  const usedTags = [...usedTagsSet].sort((a, b) => a.localeCompare(b))
+  const tagLoaderLines = usedTags.map(
+    (tag) =>
+      `const ${toTagLoaderIdentifier(tag)} = (): Promise<Record<string, unknown>> => import('./zod/${tag}/${tag}.zod')`,
+  )
+
+  const lazyLoaderBlock =
+    usedTags.length > 0
+      ? [
+          'const zodTagLoaded: Record<string, Record<string, unknown> | undefined> = {}',
+          'const zodTagModules: Record<string, Promise<Record<string, unknown>> | undefined> = {}',
+          '',
+          'function resolveExportedSchema(tag: string, exportName: string, mod: Record<string, unknown>): ZodType {',
+          '  const schema = mod[exportName]',
+          "  if (!schema || typeof (schema as ZodType).safeParse !== 'function') {",
+          '    throw new Error(`契约校验模块 ${tag} 缺少导出 ${exportName}`)',
+          '  }',
+          '  return schema as ZodType',
+          '}',
+          '',
+          'function loadZodSchema(',
+          '  tag: string,',
+          '  exportName: string,',
+          '  importer: () => Promise<Record<string, unknown>>,',
+          '): ZodType | Promise<ZodType> {',
+          '  const loaded = zodTagLoaded[tag]',
+          '  if (loaded) {',
+          '    return resolveExportedSchema(tag, exportName, loaded)',
+          '  }',
+          '  let modPromise = zodTagModules[tag]',
+          '  if (!modPromise) {',
+          '    modPromise = importer()',
+          '      .then((mod) => {',
+          '        zodTagLoaded[tag] = mod',
+          '        return mod',
+          '      })',
+          '      .catch((error: unknown) => {',
+          '        delete zodTagModules[tag]',
+          '        throw error',
+          '      })',
+          '    zodTagModules[tag] = modPromise',
+          '  }',
+          '  return modPromise.then((mod) => resolveExportedSchema(tag, exportName, mod))',
+          '}',
+          '',
+          'const s = (tag: string, exportName: string, importer: () => Promise<Record<string, unknown>>): LazyZodSchema => () =>',
+          '  loadZodSchema(tag, exportName, importer)',
+          '',
+          ...tagLoaderLines,
+          '',
+        ]
+      : []
 
   const responseSchemasSource = [
     '// 由 scripts/gen-msw.ts 从 backend/openapi.json 生成，禁止手改',
     "import type { ZodType } from 'zod'",
     '',
-    ...(zodImports.length > 0 ? [`import { ${zodImports.join(', ')} } from './zod/index.zod'`, ''] : []),
-    "export type SuccessContract = 'no-content' | 'binary' | 'event-stream' | ZodType",
+    'export type LazyZodSchema = () => ZodType | Promise<ZodType>',
+    "export type SuccessContract = 'no-content' | 'binary' | 'event-stream' | ZodType | LazyZodSchema",
     '',
     'export interface OperationContract {',
     '  readonly operationId: string',
@@ -398,6 +437,7 @@ export function buildContractFiles(doc: OpenApiDocument): GeneratedContractResul
     '  readonly statuses: Readonly<Record<number, SuccessContract>>',
     '}',
     '',
+    ...lazyLoaderBlock,
     'export const operationContracts: readonly OperationContract[] = [',
     ...contractLines,
     ']',

@@ -17,8 +17,8 @@ import {
   useListRoles,
   useUpdateRole,
 } from '@/api/generated/react-query/roles/roles'
-import { hasPermission } from '@/components/common'
-import { ORG_PERMISSIONS } from '@/features/org'
+import { hasPermission } from '@/components/common/Can'
+import { ORG_PERMISSIONS } from '@/features/org/constants'
 import { ROLE_PERMISSIONS } from '@/features/roles/constants'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'

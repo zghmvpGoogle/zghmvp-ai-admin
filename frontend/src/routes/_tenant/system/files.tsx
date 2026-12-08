@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { FilesPage, validateFilesSearchParams } from '@/features/files'
+import { FilesPage } from '@/features/files/components/FilesPage'
+import { validateFilesSearchParams } from '@/features/files/utils/search-params'
 
 function TenantFilesRoutePage() {
   const search = Route.useSearch()

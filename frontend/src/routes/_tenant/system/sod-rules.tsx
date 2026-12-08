@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { SodRulesPage, validateGrantsPagedSearchParams } from '@/features/grants'
+import { SodRulesPage } from '@/features/grants/components/SodRulesPage'
+import { validateGrantsPagedSearchParams } from '@/features/grants/utils/grant-helpers'
 
 function SodRulesRoutePage() {
   const { sessionManager } = Route.useRouteContext()

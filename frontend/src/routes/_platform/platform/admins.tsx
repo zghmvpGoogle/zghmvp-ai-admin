@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { parsePlatformAdminsSearch, PlatformAdminsPage } from '@/features/platform'
+import { PlatformAdminsPage } from '@/features/platform/components/PlatformAdminsPage'
+import { parsePlatformAdminsSearch } from '@/features/platform/utils/search-params'
 
 function PlatformAdminsRoute() {
   const { sessionManager } = Route.useRouteContext()

@@ -22,11 +22,8 @@ import {
 import { handlers } from '@/api/generated/msw/handlers'
 import { operationContracts } from '@/api/generated/response-schemas'
 import { createAppRouter } from '@/app/router'
-import {
-  NOTIFICATION_LINK_TARGET_REGISTRY,
-  NotificationPreferencesCard,
-  resolveNotificationLinkHref,
-} from '@/features/notifications'
+import { NotificationPreferencesCard } from '@/features/notifications/components/NotificationPreferencesCard'
+import { NOTIFICATION_LINK_TARGET_REGISTRY, resolveNotificationLinkHref } from '@/features/notifications/link-targets'
 import { ApiError, createApiFetch, setDefaultApiRuntime } from '@/lib/api-client'
 import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'

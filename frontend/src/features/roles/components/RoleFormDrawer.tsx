@@ -12,15 +12,13 @@ import {
   type RoleFieldDenyItem,
   type RoleFieldPolicyItem,
 } from '@/api/generated/model'
-import {
-  applyServerValidationErrors,
-  FormField,
-  hasPermission,
-  ProChip,
-  ProRadioGroup,
-  ProSelect,
-} from '@/components/common'
-import { flattenDepartmentTree } from '@/features/org'
+import { hasPermission } from '@/components/common/Can'
+import { applyServerValidationErrors } from '@/components/common/form-validation'
+import { FormField } from '@/components/common/FormField'
+import { ProChip } from '@/components/common/ProChip'
+import { ProRadioGroup } from '@/components/common/ProRadioGroup'
+import { ProSelect } from '@/components/common/ProSelect'
+import { flattenDepartmentTree } from '@/features/org/utils/department-tree'
 import { DATA_SCOPE_OPTIONS, FIELD_POLICY_LEVEL_LABELS, ROLE_PERMISSIONS } from '@/features/roles/constants'
 import {
   useAssignableRolesQuery,

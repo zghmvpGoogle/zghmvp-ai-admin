@@ -5,7 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { AnnouncementSource, ErrorCode, type MyAnnouncementItem, type NotificationItem } from '@/api/generated/model'
 import { recordMyAnnouncementView } from '@/api/generated/react-query/announcements/announcements'
-import { ProChip, RichTextView } from '@/components/common'
+import { ProChip } from '@/components/common/ProChip'
+import { RichTextView } from '@/components/common/rich-text/RichTextView'
 import { ANNOUNCEMENT_SOURCE_LABELS, type NotificationsWorkspace } from '@/features/notifications/constants'
 import {
   fetchMyAnnouncementAssetBlob,

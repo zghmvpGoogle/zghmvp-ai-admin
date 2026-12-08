@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { parseTenantsSearch, TenantsPage } from '@/features/tenants'
+import { TenantsPage } from '@/features/tenants/components/TenantsPage'
+import { parseTenantsSearch } from '@/features/tenants/utils/search-params'
 
 function PlatformTenantsRoute() {
   const { sessionManager } = Route.useRouteContext()

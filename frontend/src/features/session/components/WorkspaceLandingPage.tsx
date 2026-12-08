@@ -2,8 +2,9 @@ import { Alert, Button, Spinner } from '@heroui/react'
 import { useRouter } from '@tanstack/react-router'
 import { LogOut, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useStore } from 'zustand'
 
-import { ErrorCode, MyTenantStatus, type CurrentSessionResponse } from '@/api/generated/model'
+import { ErrorCode, MyTenantStatus, SessionType, type CurrentSessionResponse } from '@/api/generated/model'
 import { AuthPageShell } from '@/features/session/components/AuthPageShell'
 import { useListMyTenantsQuery, useLogoutMutation } from '@/features/session/hooks'
 import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
@@ -16,18 +17,26 @@ export interface WorkspaceLandingPageProps {
 
 export function WorkspaceLandingPage({ session, sessionManager }: WorkspaceLandingPageProps) {
   const router = useRouter()
+  const liveSession = useStore(sessionManager.store, (state) => state.session) ?? session
   const [enterError, setEnterError] = useState<string | null>(null)
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const [isSwitching, setIsSwitching] = useState(false)
+  const [hasCompletedDispatch, setHasCompletedDispatch] = useState(false)
 
   const handledKeyRef = useRef<string | null>(null)
   const inFlightEnterRef = useRef(false)
+  const completedRef = useRef(false)
 
-  const tenantsQuery = useListMyTenantsQuery(sessionManager, { page: 1, page_size: 100 })
+  const isPendingTenant = liveSession.session_type === SessionType.pending_tenant
+  const tenantsQuery = useListMyTenantsQuery(
+    sessionManager,
+    { page: 1, page_size: 100 },
+    { enabled: isPendingTenant && !hasCompletedDispatch },
+  )
   const logoutMutation = useLogoutMutation(sessionManager)
 
   const runAutoDispatch = useCallback(async () => {
-    if (inFlightEnterRef.current || !tenantsQuery.data) {
+    if (inFlightEnterRef.current || completedRef.current || !isPendingTenant || !tenantsQuery.data) {
       return
     }
 
@@ -36,13 +45,15 @@ export function WorkspaceLandingPage({ session, sessionManager }: WorkspaceLandi
     const singleReadyTenant = readyTenants[0]
 
     // 规则 1：仅 1 个可进入租户且非平台管理员 -> 直接进入该租户
-    if (!session.can_enter_platform && readyTenants.length === 1 && singleReadyTenant !== undefined) {
+    if (!liveSession.can_enter_platform && readyTenants.length === 1 && singleReadyTenant !== undefined) {
       inFlightEnterRef.current = true
       setEnterError(null)
       setLogoutError(null)
       setIsSwitching(true)
       try {
         await sessionManager.enterTenantWorkspace(singleReadyTenant.tenant_id)
+        completedRef.current = true
+        setHasCompletedDispatch(true)
       } catch (error) {
         if (isStaleSessionResponseError(error)) {
           return
@@ -70,13 +81,15 @@ export function WorkspaceLandingPage({ session, sessionManager }: WorkspaceLandi
     }
 
     // 规则 2：平台管理员且无任何租户卡片 -> 直接进入平台管理
-    if (session.can_enter_platform && total === 0 && items.length === 0) {
+    if (liveSession.can_enter_platform && total === 0 && items.length === 0) {
       inFlightEnterRef.current = true
       setEnterError(null)
       setLogoutError(null)
       setIsSwitching(true)
       try {
         await sessionManager.enterPlatformWorkspace()
+        completedRef.current = true
+        setHasCompletedDispatch(true)
       } catch (error) {
         if (isStaleSessionResponseError(error)) {
           return
@@ -105,20 +118,22 @@ export function WorkspaceLandingPage({ session, sessionManager }: WorkspaceLandi
     }
 
     // 规则 3：其余情形 -> 进入选择工作区页
+    completedRef.current = true
+    setHasCompletedDispatch(true)
     await router.navigate({ href: SESSION_ROUTES.selectTenant, replace: true })
-  }, [router, session.can_enter_platform, sessionManager, tenantsQuery.data])
+  }, [isPendingTenant, liveSession.can_enter_platform, router, sessionManager, tenantsQuery.data])
 
   useEffect(() => {
-    if (!tenantsQuery.data) {
+    if (!isPendingTenant || completedRef.current || !tenantsQuery.data) {
       return
     }
-    const dispatchKey = `${String(session.session_version)}:${String(tenantsQuery.dataUpdatedAt)}`
+    const dispatchKey = `${String(liveSession.session_version)}:${String(tenantsQuery.dataUpdatedAt)}`
     if (handledKeyRef.current === dispatchKey) {
       return
     }
     handledKeyRef.current = dispatchKey
     void runAutoDispatch()
-  }, [runAutoDispatch, session.session_version, tenantsQuery.data, tenantsQuery.dataUpdatedAt])
+  }, [isPendingTenant, liveSession.session_version, runAutoDispatch, tenantsQuery.data, tenantsQuery.dataUpdatedAt])
 
   const handleRetry = async () => {
     setEnterError(null)

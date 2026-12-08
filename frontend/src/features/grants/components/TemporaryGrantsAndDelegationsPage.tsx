@@ -12,16 +12,11 @@ import {
   type DelegationItem,
   type TemporaryGrantItem,
 } from '@/api/generated/model'
-import {
-  FormField,
-  hasPermission,
-  ProChip,
-  ProRowActions,
-  ProSelect,
-  ProTable,
-  type ProRowActionItem,
-  type ProTableColumn,
-} from '@/components/common'
+import { hasPermission } from '@/components/common/Can'
+import { FormField } from '@/components/common/FormField'
+import { ProChip, ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import {
   DELEGATION_STATUS_META,
   GRANT_FIELD_LEVEL_LABELS,

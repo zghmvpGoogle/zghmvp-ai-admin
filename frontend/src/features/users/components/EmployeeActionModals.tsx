@@ -8,7 +8,8 @@ import {
   type EmployeeListItem,
   type EmployeeRoleAssignmentItem,
 } from '@/api/generated/model'
-import { ProChip, ProSelect } from '@/components/common'
+import { ProChip } from '@/components/common/ProChip'
+import { ProSelect } from '@/components/common/ProSelect'
 import {
   useDisableEmployee,
   useEmployeeDetailQuery,

@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 import { ErrorCode, type ErrorResponse, type SessionTokenResponse, type SessionType } from '@/api/generated/model'
 import { operationContracts, type OperationContract } from '@/api/generated/response-schemas'
-import { compareOpenApiPaths } from '@/lib/contract-codegen'
+import { compareOpenApiPaths } from '@/lib/openapi-path'
 import { recordLastFailedRequestId } from '@/lib/monitoring'
 import { enterSystemMaintenance } from '@/lib/system-maintenance'
 
@@ -394,7 +394,12 @@ export function createApiFetch(contracts: readonly OperationContract[], options?
           throw new ContractError(response.status, rawText, '响应体不是合法 JSON')
         }
 
-        const checked = expected.safeParse(data)
+        const resolvedSchema = typeof expected === 'function' ? expected() : expected
+        const schema = resolvedSchema instanceof Promise ? await resolvedSchema : resolvedSchema
+        if (resolvedSchema instanceof Promise && isRequestStale()) {
+          throw createStaleError()
+        }
+        const checked = schema.safeParse(data)
         if (!checked.success) {
           throw new ContractError(response.status, rawText, checked.error.message)
         }

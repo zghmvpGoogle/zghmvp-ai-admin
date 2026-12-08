@@ -6,7 +6,7 @@ import {
   TemporaryGrantSourceType,
   TemporaryGrantStatus,
 } from '@/api/generated/model'
-import type { ProChipColor } from '@/components/common'
+import type { ProChipColor } from '@/components/common/ProChip'
 
 export const GRANT_PERMISSIONS = {
   ruleRead: 'grant:rule:read',

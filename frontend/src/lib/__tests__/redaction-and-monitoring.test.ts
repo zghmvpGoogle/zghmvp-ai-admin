@@ -93,16 +93,16 @@ describe('前端错误监控初始化与 Sentry 事件脱敏（A3）', () => {
     vi.clearAllMocks()
   })
 
-  it('VITE_SENTRY_DSN 为空或占位符时不初始化 Sentry', () => {
+  it('VITE_SENTRY_DSN 为空或占位符时不初始化 Sentry', async () => {
     const initMock = vi.mocked(Sentry.init)
-    expect(initFrontendMonitoring({ dsn: '' })).toBe(false)
-    expect(initFrontendMonitoring({ dsn: 'CHANGE_ME' })).toBe(false)
+    expect(await initFrontendMonitoring({ dsn: '' })).toBe(false)
+    expect(await initFrontendMonitoring({ dsn: 'CHANGE_ME' })).toBe(false)
     expect(initMock).not.toHaveBeenCalled()
   })
 
-  it('提供有效 DSN 时启用同源隧道、关闭默认 PII 与 Replay 并开启 0.1 采样率', () => {
+  it('提供有效 DSN 时启用同源隧道、关闭默认 PII 与 Replay 并开启 0.1 采样率', async () => {
     const initMock = vi.mocked(Sentry.init)
-    const ok = initFrontendMonitoring({
+    const ok = await initFrontendMonitoring({
       dsn: 'https://publickey@glitchtip.local/1',
       release: 'v1.0.0',
       environment: 'production',

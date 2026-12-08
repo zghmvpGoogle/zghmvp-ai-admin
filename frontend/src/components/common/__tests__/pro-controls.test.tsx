@@ -2,14 +2,11 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 
-import {
-  ProCheckbox,
-  ProDateTimePicker,
-  ProMonthPicker,
-  ProNumberInput,
-  ProRadioGroup,
-  ProSelect,
-} from '@/components/common'
+import { ProCheckbox } from '@/components/common/ProCheckbox'
+import { ProDateTimePicker, ProMonthPicker } from '@/components/common/ProDateTimePicker'
+import { ProNumberInput } from '@/components/common/ProNumberInput'
+import { ProRadioGroup } from '@/components/common/ProRadioGroup'
+import { ProSelect } from '@/components/common/ProSelect'
 
 describe('Antd 风格通用表单与筛选控件套件', () => {
   test('ProSelect 支持受控选择、空值全选选项、禁用选项与可清空交互', async () => {

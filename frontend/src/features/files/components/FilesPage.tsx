@@ -3,16 +3,11 @@ import { FolderOpen, HardDrive } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import { FileCategory, FileStatus, type StorageCategoryUsageItem, type TenantFileListItem } from '@/api/generated/model'
-import {
-  ProChip,
-  ProDateTimePicker,
-  ProSelect,
-  ProStatusDot,
-  ProTable,
-  QueryFilter,
-  type ProTableColumn,
-  type QueryFilterItem,
-} from '@/components/common'
+import { ProChip, ProStatusDot } from '@/components/common/ProChip'
+import { ProDateTimePicker } from '@/components/common/ProDateTimePicker'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
+import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
 import {
   FILE_CATEGORY_LABELS,
   FILE_STATUS_META,

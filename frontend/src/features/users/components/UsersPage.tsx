@@ -12,23 +12,19 @@ import {
   TenantMembershipStatus,
   type EmployeeListItem,
 } from '@/api/generated/model'
-import {
-  Can,
-  ExportDialog,
-  hasPermission,
-  ProChip,
-  ProRowActions,
-  ProSelect,
-  ProStatusDot,
-  ProTable,
-  QueryFilter,
-  type ProRowActionItem,
-  type ProTableColumn,
-  type QueryFilterItem,
-} from '@/components/common'
-import { AiFilter, AiSummary, useAiPageContext } from '@/features/ai'
-import { APPROVAL_PERMISSIONS, CreateApprovalModal, type CreateApprovalTarget } from '@/features/approvals'
-import { EffectivePermissionsDrawer, GRANT_PERMISSIONS } from '@/features/grants'
+import { Can, hasPermission } from '@/components/common/Can'
+import { ExportDialog } from '@/components/common/ExportDialog'
+import { ProChip, ProRowActions, ProStatusDot, type ProRowActionItem } from '@/components/common/ProChip'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
+import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
+import { AiFilter } from '@/features/ai/components/AiFilter'
+import { AiSummary } from '@/features/ai/components/AiSummary'
+import { useAiPageContext } from '@/features/ai/context-store'
+import { CreateApprovalModal, type CreateApprovalTarget } from '@/features/approvals/components/CreateApprovalModal'
+import { APPROVAL_PERMISSIONS } from '@/features/approvals/constants'
+import { EffectivePermissionsDrawer } from '@/features/grants/components/EffectivePermissionsDrawer'
+import { GRANT_PERMISSIONS } from '@/features/grants/constants'
 import {
   EmployeeInitialPasswordModal,
   EmployeeStatusDialog,

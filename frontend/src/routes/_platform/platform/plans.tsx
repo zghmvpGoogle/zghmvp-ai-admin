@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { parsePlansSearch, PlansPage } from '@/features/plans'
+import { PlansPage } from '@/features/plans/components/PlansPage'
+import { parsePlansSearch } from '@/features/plans/utils/search-params'
 
 function PlansRoute() {
   const { sessionManager } = Route.useRouteContext()

@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 
 import {
@@ -16,7 +16,6 @@ import { getListMyTasksQueryKey } from '@/api/generated/react-query/tasks/tasks'
 import { ImportantDialog } from '@/features/notifications/components/ImportantDialog'
 import { ToastStack, type ToastStackItem } from '@/features/notifications/components/ToastStack'
 import { TopBanner } from '@/features/notifications/components/TopBanner'
-import { UrgentOverlay } from '@/features/notifications/components/UrgentOverlay'
 import { TOAST_AUTO_DISMISS_MS, type NotificationsWorkspace } from '@/features/notifications/constants'
 import {
   getGetMyNotificationSummaryQueryKey,
@@ -43,6 +42,12 @@ function annKey(source: AnnouncementSource, versionId: string): string {
 }
 
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set()
+
+const LazyUrgentOverlay = lazy(() =>
+  import('@/features/notifications/components/UrgentOverlay').then((mod) => ({
+    default: mod.UrgentOverlay,
+  })),
+)
 
 export function ReminderHost({ workspace, sessionManager = defaultSessionManager }: ReminderHostProps) {
   const queryClient = useQueryClient()
@@ -482,17 +487,21 @@ export function ReminderHost({ workspace, sessionManager = defaultSessionManager
         onDismissNotification={handleDismissBannerNotification}
       />
 
-      <UrgentOverlay
-        workspace={workspace}
-        announcements={visibleUrgentAnnouncements}
-        notifications={visibleUrgentNotifications}
-        serverNow={pendingServerNow}
-        sessionManager={sessionManager}
-        overlayGeneration={announcementAckTriggerCount}
-        onAnnouncementAcknowledged={handleAnnouncementAcknowledged}
-        onAnnouncementStateGone={handleAnnouncementStateGone}
-        onNotificationAcknowledged={handleNotificationAcknowledged}
-      />
+      {hasUrgentOverlay ? (
+        <Suspense fallback={null}>
+          <LazyUrgentOverlay
+            workspace={workspace}
+            announcements={visibleUrgentAnnouncements}
+            notifications={visibleUrgentNotifications}
+            serverNow={pendingServerNow}
+            sessionManager={sessionManager}
+            overlayGeneration={announcementAckTriggerCount}
+            onAnnouncementAcknowledged={handleAnnouncementAcknowledged}
+            onAnnouncementStateGone={handleAnnouncementStateGone}
+            onNotificationAcknowledged={handleNotificationAcknowledged}
+          />
+        </Suspense>
+      ) : null}
 
       <ImportantDialog
         workspace={workspace}

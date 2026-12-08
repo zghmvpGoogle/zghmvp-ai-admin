@@ -1,6 +1,6 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
-import { DEFAULT_PLATFORM_ADMINS_PAGE, DEFAULT_PLATFORM_ADMINS_PAGE_SIZE } from '@/features/platform'
+import { DEFAULT_PLATFORM_ADMINS_PAGE, DEFAULT_PLATFORM_ADMINS_PAGE_SIZE } from '@/features/platform/constants'
 
 export const Route = createFileRoute('/_platform/platform/')({
   beforeLoad: () => {

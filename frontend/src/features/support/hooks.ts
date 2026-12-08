@@ -13,8 +13,8 @@ import {
   useListSupportAccessGrants,
   useRevokeSupportAccessGrant,
 } from '@/api/generated/react-query/support/support'
-import { hasPermission } from '@/components/common'
-import { ORG_PERMISSIONS } from '@/features/org'
+import { hasPermission } from '@/components/common/Can'
+import { ORG_PERMISSIONS } from '@/features/org/constants'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 

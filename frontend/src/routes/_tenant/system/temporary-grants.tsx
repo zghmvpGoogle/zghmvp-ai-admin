@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { TemporaryGrantsAndDelegationsPage, validateTemporaryGrantsSearchParams } from '@/features/grants'
+import { TemporaryGrantsAndDelegationsPage } from '@/features/grants/components/TemporaryGrantsAndDelegationsPage'
+import { validateTemporaryGrantsSearchParams } from '@/features/grants/utils/grant-helpers'
 
 function TemporaryGrantsRoutePage() {
   const { sessionManager } = Route.useRouteContext()

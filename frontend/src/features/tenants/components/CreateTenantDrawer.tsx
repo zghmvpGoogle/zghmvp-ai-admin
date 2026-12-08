@@ -11,7 +11,9 @@ import {
   type TenantProvisioningResponse,
 } from '@/api/generated/model'
 import { createTenant, listTenantAdminCandidates } from '@/api/generated/react-query/tenants/tenants'
-import { ProDateTimePicker, ProRadioGroup, ProSelect } from '@/components/common'
+import { ProDateTimePicker } from '@/components/common/ProDateTimePicker'
+import { ProRadioGroup } from '@/components/common/ProRadioGroup'
+import { ProSelect } from '@/components/common/ProSelect'
 import {
   ADMIN_CANDIDATE_KEYWORD_MAX_LENGTH,
   ADMIN_CANDIDATE_KEYWORD_MIN_LENGTH,

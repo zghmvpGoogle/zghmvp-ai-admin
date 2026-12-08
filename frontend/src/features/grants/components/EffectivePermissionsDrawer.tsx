@@ -7,7 +7,7 @@ import type {
   EffectiveGrantSourceItem,
   EffectiveGrantSuppressionItem,
 } from '@/api/generated/model'
-import { ProChip } from '@/components/common'
+import { ProChip } from '@/components/common/ProChip'
 import {
   EFFECTIVE_SOURCE_TYPE_META,
   GRANT_FIELD_LEVEL_LABELS,

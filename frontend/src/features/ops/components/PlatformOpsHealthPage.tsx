@@ -10,15 +10,10 @@ import {
   type OpsHealthComponentRead,
   type OpsOpenAlertRead,
 } from '@/api/generated/model'
-import {
-  hasPermission,
-  ProChip,
-  ProRowActions,
-  ProSelect,
-  ProStatusDot,
-  ProTable,
-  type ProTableColumn,
-} from '@/components/common'
+import { hasPermission } from '@/components/common/Can'
+import { ProChip, ProRowActions, ProStatusDot } from '@/components/common/ProChip'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { OpsDetailModal, type OpsDetailTarget } from '@/features/ops/components/OpsDetailModal'
 import {
   OPS_ALERT_SEVERITY_META,

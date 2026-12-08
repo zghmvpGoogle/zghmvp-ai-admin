@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { NotificationItem } from '@/api/generated/model'
-import { ProChip } from '@/components/common'
+import { ProChip } from '@/components/common/ProChip'
 import { NOTIFICATION_LEVEL_META, type NotificationsWorkspace } from '@/features/notifications/constants'
 import {
   useMarkNotificationsReadMutation,

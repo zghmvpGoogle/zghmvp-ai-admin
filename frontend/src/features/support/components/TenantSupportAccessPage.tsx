@@ -5,16 +5,10 @@ import { useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import { SupportAccessFilterStatus, SupportAccessStatus, type SupportAccessGrantItem } from '@/api/generated/model'
-import {
-  Can,
-  FormField,
-  hasPermission,
-  ProChip,
-  ProRowActions,
-  ProTable,
-  type ProRowActionItem,
-  type ProTableColumn,
-} from '@/components/common'
+import { Can, hasPermission } from '@/components/common/Can'
+import { FormField } from '@/components/common/FormField'
+import { ProChip, ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { CreateSupportGrantDrawer } from '@/features/support/components/CreateSupportGrantDrawer'
 import {
   SUPPORT_DEFAULT_PAGE,

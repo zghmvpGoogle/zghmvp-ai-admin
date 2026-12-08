@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { useStore } from 'zustand'
 
 import { TaskStatus, type TaskItem } from '@/api/generated/model'
-import { ProChip, ProStatusDot } from '@/components/common'
+import { ProChip, ProStatusDot } from '@/components/common/ProChip'
 import {
   TASK_INDICATOR_FETCH_SIZE,
   TASK_INDICATOR_PREVIEW_LIMIT,

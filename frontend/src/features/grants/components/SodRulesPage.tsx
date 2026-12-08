@@ -5,17 +5,11 @@ import { useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { SodRuleItem } from '@/api/generated/model'
-import {
-  Can,
-  FormField,
-  hasPermission,
-  ProChip,
-  ProRowActions,
-  ProSelect,
-  ProTable,
-  type ProRowActionItem,
-  type ProTableColumn,
-} from '@/components/common'
+import { Can, hasPermission } from '@/components/common/Can'
+import { FormField } from '@/components/common/FormField'
+import { ProChip, ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { GRANT_PERMISSIONS, GRANTS_PAGE_SIZE_OPTIONS } from '@/features/grants/constants'
 import {
   getListSodRulesQueryKey,

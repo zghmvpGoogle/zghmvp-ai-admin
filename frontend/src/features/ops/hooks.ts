@@ -2,7 +2,7 @@ import { useStore } from 'zustand'
 
 import { SessionType } from '@/api/generated/model'
 import { getGetPlatformOpsHealthQueryKey, useGetPlatformOpsHealth } from '@/api/generated/react-query/ops/ops'
-import { hasPermission } from '@/components/common'
+import { hasPermission } from '@/components/common/Can'
 import { PLATFORM_OPS_PERMISSIONS } from '@/features/ops/constants'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'

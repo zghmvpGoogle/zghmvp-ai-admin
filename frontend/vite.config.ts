@@ -28,10 +28,10 @@ export default defineConfig({
     proxy: apiProxy,
   },
   plugins: [
-    // TanStack Router 插件必须放在 React 插件之前
+    // TanStack Router 插件必须放在 React 插件之前；Vitest 单测关闭虚拟分包转换以避免并发冷启动超时
     tanstackRouter({
       target: 'react',
-      autoCodeSplitting: true,
+      autoCodeSplitting: !process.env.VITEST,
       routeFileIgnorePattern: '\\.test\\.tsx?$',
     }),
     react(),

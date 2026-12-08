@@ -1,7 +1,7 @@
 import { Button, Modal } from '@heroui/react'
 
 import type { AuditDetailItem, AuditOutcome, TenantAuditCategory } from '@/api/generated/model'
-import { ProChip } from '@/components/common'
+import { ProChip } from '@/components/common/ProChip'
 import { AUDIT_OUTCOME_META, TENANT_AUDIT_CATEGORY_LABELS } from '@/features/audit/constants'
 import { EMPTY_DISPLAY, formatDateTime } from '@/lib/format'
 
