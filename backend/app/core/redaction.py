@@ -24,6 +24,8 @@ SENSITIVE_KEY_DENYLIST: Final[frozenset[str]] = frozenset(
         "password",
         "passwd",
         "password_hash",
+        "encrypted_password",
+        "password_ciphertext",
         "initial_password",
         "current_password",
         "new_password",

@@ -9,6 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.auth.guard import TenantContextDep
+from app.core.secret_box import SecretBox
 from app.core.settings import Settings
 from app.db.platform.session import get_platform_session
 from app.tenancy.routing import TenantEnginePool, open_tenant_session
@@ -19,6 +20,13 @@ def get_settings(request: Request) -> Settings:
     if settings is None:
         raise RuntimeError("应用启动配置未初始化，请先启动应用生命周期")
     return settings
+
+
+def get_secret_box(request: Request) -> SecretBox:
+    box: object = getattr(request.app.state, "secret_box", None)
+    if isinstance(box, SecretBox):
+        return box
+    raise RuntimeError("配置加密主密钥盒子未初始化，请先启动应用生命周期")
 
 
 def _get_request_now(request: Request) -> datetime | None:
@@ -120,11 +128,13 @@ TenantCrossDbReadSessions = Annotated[
 TenantEnginePoolDep = Annotated[TenantEnginePool, Depends(get_tenant_engine_pool)]
 TenantReadSession = Annotated[AsyncSession, Depends(get_tenant_read_session)]
 TenantWriteSession = Annotated[AsyncSession, Depends(get_tenant_write_session)]
+SecretBoxDep = Annotated[SecretBox, Depends(get_secret_box)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 __all__ = [
     "PlatformEngineDep",
     "PlatformSessionDep",
+    "SecretBoxDep",
     "SettingsDep",
     "TenantCrossDbReadSessions",
     "TenantEnginePoolDep",
@@ -132,6 +142,7 @@ __all__ = [
     "TenantWriteSession",
     "get_platform_engine",
     "get_platform_session",
+    "get_secret_box",
     "get_settings",
     "get_tenant_cross_db_read_sessions",
     "get_tenant_engine_pool",

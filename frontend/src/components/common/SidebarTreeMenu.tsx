@@ -1,11 +1,13 @@
 import { Button, Popover } from '@heroui/react'
 import {
   Activity,
+  BarChart3,
   BookOpen,
   Building2,
   ChevronRight,
   ClipboardCheck,
   Clock,
+  Database,
   FileClock,
   FileSpreadsheet,
   FolderOpen,
@@ -44,6 +46,12 @@ export interface ResolvedSidebarGroup {
 }
 
 export const TENANT_SIDEBAR_GROUPS: readonly SidebarGroupDefinition[] = [
+  {
+    key: 'tenant.assessment_analytics',
+    title: '考核与分析',
+    icon: BarChart3,
+    menuKeys: ['tenant.assessment.data_sources'],
+  },
   {
     key: 'tenant.org_people',
     title: '组织与人员',
@@ -171,6 +179,9 @@ export function buildSidebarGroups(
 }
 
 function renderChildMenuIcon(menuKey: string) {
+  if (menuKey.includes('data_source')) {
+    return <Database className="size-4 shrink-0" aria-hidden="true" />
+  }
   if (menuKey.includes('department') || menuKey.includes('org') || menuKey === 'platform.tenants') {
     return <Building2 className="size-4 shrink-0" aria-hidden="true" />
   }

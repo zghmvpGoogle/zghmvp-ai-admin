@@ -1,0 +1,203 @@
+{
+  "formula_code": "monthly_sales_kpi",
+  "formula_version": 2,
+  "effective_month": "2026-11",
+  "row_count": 5,
+  "records": [
+    {
+      "employee_no": "E101",
+      "department_code": "SALES_NORTH",
+      "total_score": 107.5,
+      "overall_rank": 1,
+      "department_rank": 1,
+      "metrics": [
+        {
+          "metric_code": "sales_achievement",
+          "metric_name": "销售业绩达成",
+          "raw_values": {"sales_actual": 130000.0, "sales_target": 100000.0, "bonus_points": 5.0},
+          "achievement_rate": 1.3,
+          "unclamped_score": 120.0,
+          "final_metric_score": 115.0,
+          "weight": 0.5,
+          "weighted_score": 57.5
+        },
+        {
+          "metric_code": "collection_ratio",
+          "metric_name": "回款占比得分",
+          "raw_values": {"collected_amount": 96000.0, "billed_amount": 100000.0},
+          "achievement_rate": 0.96,
+          "unclamped_score": 100.0,
+          "final_metric_score": 100.0,
+          "weight": 0.3,
+          "weighted_score": 30.0
+        },
+        {
+          "metric_code": "defect_control",
+          "metric_name": "客诉缺陷控制",
+          "raw_values": {"defect_actual": 0.0, "defect_target": 2.0},
+          "achievement_rate": 1.5,
+          "unclamped_score": 100.0,
+          "final_metric_score": 100.0,
+          "weight": 0.2,
+          "weighted_score": 20.0
+        }
+      ]
+    },
+    {
+      "employee_no": "E203",
+      "department_code": "SALES_SOUTH",
+      "total_score": 97.75,
+      "overall_rank": 2,
+      "department_rank": 1,
+      "metrics": [
+        {
+          "metric_code": "sales_achievement",
+          "metric_name": "销售业绩达成",
+          "raw_values": {"sales_actual": 115000.0, "sales_target": 100000.0, "bonus_points": 0.0},
+          "achievement_rate": 1.15,
+          "unclamped_score": 107.5,
+          "final_metric_score": 107.5,
+          "weight": 0.5,
+          "weighted_score": 53.75
+        },
+        {
+          "metric_code": "collection_ratio",
+          "metric_name": "回款占比得分",
+          "raw_values": {"collected_amount": 98000.0, "billed_amount": 100000.0},
+          "achievement_rate": 0.98,
+          "unclamped_score": 100.0,
+          "final_metric_score": 100.0,
+          "weight": 0.3,
+          "weighted_score": 30.0
+        },
+        {
+          "metric_code": "defect_control",
+          "metric_name": "客诉缺陷控制",
+          "raw_values": {"defect_actual": 2.5, "defect_target": 2.0},
+          "achievement_rate": 0.8,
+          "unclamped_score": 70.0,
+          "final_metric_score": 70.0,
+          "weight": 0.2,
+          "weighted_score": 14.0
+        }
+      ]
+    },
+    {
+      "employee_no": "E102",
+      "department_code": "SALES_NORTH",
+      "total_score": 79.5,
+      "overall_rank": 3,
+      "department_rank": 2,
+      "metrics": [
+        {
+          "metric_code": "sales_achievement",
+          "metric_name": "销售业绩达成",
+          "raw_values": {"sales_actual": 90000.0, "sales_target": 100000.0, "bonus_points": 0.0},
+          "achievement_rate": 0.9,
+          "unclamped_score": 75.0,
+          "final_metric_score": 75.0,
+          "weight": 0.5,
+          "weighted_score": 37.5
+        },
+        {
+          "metric_code": "collection_ratio",
+          "metric_name": "回款占比得分",
+          "raw_values": {"collected_amount": 85000.0, "billed_amount": 100000.0},
+          "achievement_rate": 0.85,
+          "unclamped_score": 80.0,
+          "final_metric_score": 80.0,
+          "weight": 0.3,
+          "weighted_score": 24.0
+        },
+        {
+          "metric_code": "defect_control",
+          "metric_name": "客诉缺陷控制",
+          "raw_values": {"defect_actual": 2.0, "defect_target": 2.0},
+          "achievement_rate": 1.0,
+          "unclamped_score": 90.0,
+          "final_metric_score": 90.0,
+          "weight": 0.2,
+          "weighted_score": 18.0
+        }
+      ]
+    },
+    {
+      "employee_no": "E201",
+      "department_code": "SALES_SOUTH",
+      "total_score": 79.5,
+      "overall_rank": 3,
+      "department_rank": 2,
+      "metrics": [
+        {
+          "metric_code": "sales_achievement",
+          "metric_name": "销售业绩达成",
+          "raw_values": {"sales_actual": 90000.0, "sales_target": 100000.0, "bonus_points": 0.0},
+          "achievement_rate": 0.9,
+          "unclamped_score": 75.0,
+          "final_metric_score": 75.0,
+          "weight": 0.5,
+          "weighted_score": 37.5
+        },
+        {
+          "metric_code": "collection_ratio",
+          "metric_name": "回款占比得分",
+          "raw_values": {"collected_amount": 90000.0, "billed_amount": 100000.0},
+          "achievement_rate": 0.9,
+          "unclamped_score": 80.0,
+          "final_metric_score": 80.0,
+          "weight": 0.3,
+          "weighted_score": 24.0
+        },
+        {
+          "metric_code": "defect_control",
+          "metric_name": "客诉缺陷控制",
+          "raw_values": {"defect_actual": 2.0, "defect_target": 2.0},
+          "achievement_rate": 1.0,
+          "unclamped_score": 90.0,
+          "final_metric_score": 90.0,
+          "weight": 0.2,
+          "weighted_score": 18.0
+        }
+      ]
+    },
+    {
+      "employee_no": "E202",
+      "department_code": "SALES_SOUTH",
+      "total_score": 20.0,
+      "overall_rank": 4,
+      "department_rank": 3,
+      "metrics": [
+        {
+          "metric_code": "sales_achievement",
+          "metric_name": "销售业绩达成",
+          "raw_values": {"sales_actual": 50000.0, "sales_target": 0.0, "bonus_points": 0.0},
+          "achievement_rate": 0.0,
+          "unclamped_score": 0.0,
+          "final_metric_score": 0.0,
+          "weight": 0.5,
+          "weighted_score": 0.0
+        },
+        {
+          "metric_code": "collection_ratio",
+          "metric_name": "回款占比得分",
+          "raw_values": {"collected_amount": 0.0, "billed_amount": 0.0},
+          "achievement_rate": 0.0,
+          "unclamped_score": 40.0,
+          "final_metric_score": 40.0,
+          "weight": 0.3,
+          "weighted_score": 12.0
+        },
+        {
+          "metric_code": "defect_control",
+          "metric_name": "客诉缺陷控制",
+          "raw_values": {"defect_actual": 4.0, "defect_target": 2.0},
+          "achievement_rate": 0.5,
+          "unclamped_score": 40.0,
+          "final_metric_score": 40.0,
+          "weight": 0.2,
+          "weighted_score": 8.0
+        }
+      ]
+    }
+  ]
+}

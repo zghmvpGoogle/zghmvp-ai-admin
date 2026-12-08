@@ -400,8 +400,63 @@ def cross_db_import_violations(edges: list[ImportEdge]) -> list[str]:
     return violations
 
 
+FORBIDDEN_ENGINE_IMPORT_PREFIXES: tuple[str, ...] = (
+    "fastapi",
+    "starlette",
+    "sqlalchemy",
+    "app.modules",
+    "app.auth",
+    "app.tenancy",
+    "app.db",
+    "app.tasks",
+    "app.notifications",
+    "app.ai",
+    "app.ops",
+)
+FORBIDDEN_ENGINE_ROW_LOOP_ATTRS: frozenset[str] = frozenset(
+    {
+        "map_elements",
+        "map_rows",
+        "iter_rows",
+    }
+)
+
+
+def engine_purity_violations(edges: list[ImportEdge]) -> list[str]:
+    """R9: 计算引擎 app.engine 必须保持纯计算隔离，禁止导入 Web/ORM/鉴权/多租户/业务模块/任务/通知。"""
+    violations: list[str] = []
+    for edge in edges:
+        if not _matches_prefix(edge.importer, "app.engine"):
+            continue
+        loc = f"{edge.importer}:{edge.lineno}"
+        for forbidden in FORBIDDEN_ENGINE_IMPORT_PREFIXES:
+            if _matches_prefix(edge.imported, forbidden):
+                violations.append(f"[R9] {loc} 计算引擎 app.engine 禁止导入外层框架或业务依赖 {edge.imported}")
+                break
+    return violations
+
+
+def collect_engine_row_loop_violations(package_root: Path, package: str = "app.engine") -> list[str]:
+    """R10: 计算引擎 app.engine 禁止调用 Polars 逐行低效方法 .map_elements / .map_rows / .iter_rows。"""
+    if not package_root.exists():
+        return []
+    violations: list[str] = []
+    for file_path in sorted(package_root.rglob("*.py")):
+        module_name, _is_pkg = _module_name_for_file(package_root, package, file_path)
+        tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+        violations.extend(
+            f"[R10] {module_name}:{node.lineno} 计算引擎禁止使用逐行方法 "
+            f".{node.func.attr}()，必须改用 Polars 向量化表达式"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in FORBIDDEN_ENGINE_ROW_LOOP_ATTRS
+        )
+    return violations
+
+
 def import_violations(edges: list[ImportEdge]) -> list[str]:
-    violations: list[str] = cross_db_import_violations(edges)
+    violations: list[str] = cross_db_import_violations(edges) + engine_purity_violations(edges)
     for edge in edges:
         src = edge.importer
         dst = edge.imported

@@ -1,6 +1,7 @@
 """租户编码校验、库名唯一生成处、库身份标记与租户库连接地址构造。"""
 
 import re
+from collections.abc import Collection
 from uuid import UUID
 
 from sqlalchemy.engine import URL, make_url
@@ -15,6 +16,19 @@ RESTORE_STAGING_COMMENT_PREFIX = "zghmvp-restore-stage:"
 RESTORE_PRESERVED_COMMENT_PREFIX = "zghmvp-restore-prev:"
 _PG_MAX_IDENTIFIER_BYTES = 63
 _FORBIDDEN_QUERY_PARAMS = frozenset({"dbname", "database", "service", "password", "sslpassword"})
+_INTERNAL_SENTINEL_TABLES = frozenset(
+    {
+        "platform_accounts",
+        "platform_admins",
+        "tenant_meta",
+        "tenant_data_sources",
+    }
+)
+# 受 [R7] 保护的受控表名以（前缀, 后缀）精确拼接校验，避免在业务模块外写入受控表字面量
+_CONTROLLED_SENTINEL_TABLE_PARTS: tuple[tuple[str, str], ...] = (
+    ("tenant_config", "_state"),
+    ("policy", "_version"),
+)
 
 
 def validate_tenant_code(code: str) -> str:
@@ -106,3 +120,53 @@ def build_tenant_database_url(platform_database_url: str | URL, database_name: s
     validated_db = validate_tenant_database_name(database_name)
     parsed = parse_platform_database_url(platform_database_url)
     return parsed.set(database=validated_db)
+
+
+def is_reserved_internal_database_name(
+    database_name: str,
+    *,
+    platform_database_name: str | None = None,
+) -> bool:
+    """判断库名是否属于系统内部平台库、租户库或恢复暂存/保留库（禁止配置为业务数据源）。"""
+    normalized = database_name.strip().lower()
+    if not normalized:
+        return False
+    if (
+        normalized.startswith(_TENANT_DATABASE_PREFIX)
+        or normalized.startswith(RESTORE_STAGING_DATABASE_PREFIX)
+        or normalized.startswith(RESTORE_PRESERVED_DATABASE_PREFIX)
+    ):
+        return True
+    if platform_database_name is not None:
+        clean_platform_db = platform_database_name.strip().lower()
+        if clean_platform_db and normalized == clean_platform_db:
+            return True
+    return False
+
+
+def is_reserved_internal_database_comment(comment: str | None) -> bool:
+    """判断数据库注释是否包含系统内部租户库或恢复库身份标记。"""
+    if not comment:
+        return False
+    lowered = comment.lower()
+    return (
+        TENANT_IDENTITY_COMMENT_PREFIX in lowered
+        or RESTORE_STAGING_COMMENT_PREFIX in lowered
+        or RESTORE_PRESERVED_COMMENT_PREFIX in lowered
+    )
+
+
+def has_internal_sentinel_tables(table_names: Collection[str]) -> bool:
+    """判断远端数据库表清单是否命中系统内部平台库/租户库哨兵表。"""
+    for raw_name in table_names:
+        name = raw_name.strip().lower()
+        if name in _INTERNAL_SENTINEL_TABLES:
+            return True
+        if name.startswith("procrastinate") and name.endswith("_jobs"):
+            return True
+        if any(
+            name.startswith(prefix) and name.endswith(suffix) and len(name) == len(prefix) + len(suffix)
+            for prefix, suffix in _CONTROLLED_SENTINEL_TABLE_PARTS
+        ):
+            return True
+    return False

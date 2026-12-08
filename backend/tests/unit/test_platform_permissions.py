@@ -19,6 +19,8 @@ from app.auth.permissions import (
     ANNOUNCEMENT_ITEM_READ,
     ANNOUNCEMENT_ITEM_REVOKE,
     APPROVAL_REQUEST_READ,
+    ASSESSMENT_DATA_SOURCE_MANAGE,
+    ASSESSMENT_DATA_SOURCE_READ,
     AUDIT_LOG_EXPORT,
     AUDIT_LOG_READ,
     AUTH_ACCESS_REVIEW_DECIDE,
@@ -251,6 +253,8 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         ANNOUNCEMENT_ITEM_READ,
         ANNOUNCEMENT_ITEM_REVOKE,
         APPROVAL_REQUEST_READ,
+        ASSESSMENT_DATA_SOURCE_READ,
+        ASSESSMENT_DATA_SOURCE_MANAGE,
         AUDIT_LOG_READ,
         AUDIT_LOG_EXPORT,
         ORG_DEPARTMENT_READ,
@@ -315,6 +319,8 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         "announcement:item:read",
         "announcement:item:revoke",
         "approval:request:read",
+        "assessment:data_source:read",
+        "assessment:data_source:manage",
         "audit:log:read",
         "audit:log:export",
         "org:department:read",
@@ -483,6 +489,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         ("tenant.ai_settings", "AI 管理", "/system/ai-settings"),
         ("tenant.files", "文件管理", "/system/files"),
         ("tenant.audit", "审计日志", "/system/audit"),
+        ("tenant.assessment.data_sources", "数据源管理", "/assessment/data-sources"),
     ]
     assert [(m.key, m.title, m.path) for m in filter_menus_for_session(SessionType.TENANT, {USER_EMPLOYEE_READ})] == [
         ("tenant.users.employees", "用户管理", "/system/users"),
@@ -552,6 +559,14 @@ def test_list_grouped_permission_options_filters_tenant_scope_and_sorts_determin
             permissions=(
                 PermissionOptionItem(code="audit:log:export", title="导出租户审计日志"),
                 PermissionOptionItem(code="audit:log:read", title="查看租户审计日志"),
+            ),
+        ),
+        PermissionOptionGroup(
+            module="data_sources",
+            module_title="数据源管理",
+            permissions=(
+                PermissionOptionItem(code="assessment:data_source:manage", title="管理业务数据源与测试连接"),
+                PermissionOptionItem(code="assessment:data_source:read", title="查看业务数据源与白名单表结构"),
             ),
         ),
         PermissionOptionGroup(

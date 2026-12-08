@@ -1,0 +1,8 @@
+[
+  {"employee_no": "E101", "department_code": "SALES_NORTH", "sales_actual": 125000.0, "sales_target": 100000.0, "bonus_points": 5.0, "collected_amount": 96000.0, "billed_amount": 100000.0},
+  {"employee_no": "E102", "department_code": "SALES_NORTH", "sales_actual": 145000.0, "sales_target": 100000.0, "bonus_points": 10.0, "collected_amount": 90000.0, "billed_amount": 100000.0},
+  {"employee_no": "E103", "department_code": "SALES_NORTH", "sales_actual": 90000.0, "sales_target": 100000.0, "bonus_points": 0.0, "collected_amount": 95000.0, "billed_amount": 100000.0},
+  {"employee_no": "E201", "department_code": "SALES_SOUTH", "sales_actual": 125000.0, "sales_target": 100000.0, "bonus_points": 5.0, "collected_amount": 98000.0, "billed_amount": 100000.0},
+  {"employee_no": "E202", "department_code": "SALES_SOUTH", "sales_actual": 60000.0, "sales_target": 100000.0, "bonus_points": -5.0, "collected_amount": 75000.0, "billed_amount": 100000.0},
+  {"employee_no": "E203", "department_code": "SALES_SOUTH", "sales_actual": 10000.0, "sales_target": 100000.0, "bonus_points": -15.0, "collected_amount": 50000.0, "billed_amount": 100000.0}
+]

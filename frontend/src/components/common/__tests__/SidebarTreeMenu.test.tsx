@@ -6,6 +6,7 @@ import type { SessionMenuItem } from '@/api/generated/model'
 import { SidebarTreeMenu } from '@/components/common/SidebarTreeMenu'
 
 const FULL_TENANT_MENUS: readonly SessionMenuItem[] = [
+  { key: 'tenant.assessment.data_sources', title: '数据源管理', path: '/assessment/data-sources' },
   { key: 'tenant.org.departments', title: '部门管理', path: '/system/departments' },
   { key: 'tenant.users.employees', title: '用户管理', path: '/system/users' },
   { key: 'tenant.groups', title: '用户组', path: '/system/groups' },
@@ -45,7 +46,7 @@ describe('SidebarTreeMenu 二级可折叠树形侧栏菜单', () => {
     window.localStorage.clear()
   })
 
-  test('租户工作区严格呈现 5 个一级分组，默认仅展开当前路由所在分组，支持切换展开并持久化到 localStorage', async () => {
+  test('租户工作区严格呈现 6 个一级分组，默认仅展开当前路由所在分组，支持切换展开并持久化到 localStorage', async () => {
     const user = userEvent.setup()
     const navigated: string[] = []
 
@@ -65,6 +66,7 @@ describe('SidebarTreeMenu 二级可折叠树形侧栏菜单', () => {
     const nav = screen.getByRole('navigation', { name: '租户工作区导航' })
     const groupButtons = within(nav).getAllByRole('button')
     expect(groupButtons.map((btn) => btn.textContent)).toEqual([
+      '考核与分析',
       '组织与人员',
       '权限与访问治理',
       '安全与审计',

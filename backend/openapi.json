@@ -2139,6 +2139,20 @@
                     ]
                   },
                   {
+                    "module": "data_sources",
+                    "module_title": "数据源管理",
+                    "permissions": [
+                      {
+                        "code": "assessment:data_source:manage",
+                        "title": "管理业务数据源与测试连接"
+                      },
+                      {
+                        "code": "assessment:data_source:read",
+                        "title": "查看业务数据源与白名单表结构"
+                      }
+                    ]
+                  },
+                  {
                     "module": "dictionaries",
                     "module_title": "数据字典",
                     "permissions": [
@@ -28818,6 +28832,987 @@
         "x-permission": "audit:log:read"
       }
     },
+    "/api/v1/tenant/data-sources": {
+      "get": {
+        "tags": [
+          "data_sources"
+        ],
+        "summary": "分页查询本租户业务数据源列表",
+        "operationId": "listDataSources",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按编码、名称、主机或库名模糊检索",
+              "title": "Keyword"
+            },
+            "description": "按编码、名称、主机或库名模糊检索"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/DataSourceStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "状态筛选：enabled / disabled",
+              "title": "Status"
+            },
+            "description": "状态筛选：enabled / disabled"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "每页条数",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataSourceListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000901",
+                      "code": "sales_dw",
+                      "name": "销售业务数仓（只读）",
+                      "description": "用于月度业绩考核读取清洗后的订单与回款宽表",
+                      "db_kind": "postgresql",
+                      "host": "10.0.10.21",
+                      "port": 5432,
+                      "database_name": "sales_analytics",
+                      "schema_name": "public",
+                      "username": "assessment_ro",
+                      "password_masked": "••••••••9012",
+                      "password_last4": "9012",
+                      "ssl_mode": "prefer",
+                      "allowed_tables": [
+                        "monthly_sales_metrics",
+                        "employee_targets"
+                      ],
+                      "status": "enabled",
+                      "last_tested_at": "2026-12-10T10:00:00Z",
+                      "last_test_ok": true,
+                      "last_test_message": "只读连接测试成功（PostgreSQL 18.6）",
+                      "version": 1,
+                      "created_by_employee_id": "00000000-0000-4000-8000-000000000902",
+                      "created_at": "2026-12-10T10:00:00Z",
+                      "updated_at": "2026-12-10T10:00:00Z"
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:data_source:read"
+      },
+      "post": {
+        "tags": [
+          "data_sources"
+        ],
+        "summary": "新建本租户只读业务数据源",
+        "operationId": "createDataSource",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDataSourceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataSourceItem"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000901",
+                  "code": "sales_dw",
+                  "name": "销售业务数仓（只读）",
+                  "description": "用于月度业绩考核读取清洗后的订单与回款宽表",
+                  "db_kind": "postgresql",
+                  "host": "10.0.10.21",
+                  "port": 5432,
+                  "database_name": "sales_analytics",
+                  "schema_name": "public",
+                  "username": "assessment_ro",
+                  "password_masked": "••••••••9012",
+                  "password_last4": "9012",
+                  "ssl_mode": "prefer",
+                  "allowed_tables": [
+                    "monthly_sales_metrics",
+                    "employee_targets"
+                  ],
+                  "status": "enabled",
+                  "last_tested_at": "2026-12-10T10:00:00Z",
+                  "last_test_ok": true,
+                  "last_test_message": "只读连接测试成功（PostgreSQL 18.6）",
+                  "version": 1,
+                  "created_by_employee_id": "00000000-0000-4000-8000-000000000902",
+                  "created_at": "2026-12-10T10:00:00Z",
+                  "updated_at": "2026-12-10T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "禁止将系统内部平台库或租户库配置为业务数据源",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:data_source:manage"
+      }
+    },
+    "/api/v1/tenant/data-sources/preview-connection": {
+      "post": {
+        "tags": [
+          "data_sources"
+        ],
+        "summary": "预检未保存业务数据源的只读连通性（不落库）",
+        "operationId": "previewDataSourceConnection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewDataSourceConnectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataSourceConnectionTestResponse"
+                },
+                "example": {
+                  "ok": true,
+                  "latency_ms": 18,
+                  "server_version": "18.6",
+                  "message": "只读连接测试成功（PostgreSQL 18.6）",
+                  "tested_at": "2026-12-10T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "禁止将系统内部平台库或租户库配置为业务数据源",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "业务数据源不存在",
+                  "detail": null
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "assessment:data_source:manage"
+      }
+    },
+    "/api/v1/tenant/data-sources/{data_source_id}": {
+      "get": {
+        "tags": [
+          "data_sources"
+        ],
+        "summary": "查看单个业务数据源配置详情",
+        "operationId": "getDataSource",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "data_source_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "业务数据源编号",
+              "title": "Data Source Id"
+            },
+            "description": "业务数据源编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataSourceItem"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000901",
+                  "code": "sales_dw",
+                  "name": "销售业务数仓（只读）",
+                  "description": "用于月度业绩考核读取清洗后的订单与回款宽表",
+                  "db_kind": "postgresql",
+                  "host": "10.0.10.21",
+                  "port": 5432,
+                  "database_name": "sales_analytics",
+                  "schema_name": "public",
+                  "username": "assessment_ro",
+                  "password_masked": "••••••••9012",
+                  "password_last4": "9012",
+                  "ssl_mode": "prefer",
+                  "allowed_tables": [
+                    "monthly_sales_metrics",
+                    "employee_targets"
+                  ],
+                  "status": "enabled",
+                  "last_tested_at": "2026-12-10T10:00:00Z",
+                  "last_test_ok": true,
+                  "last_test_message": "只读连接测试成功（PostgreSQL 18.6）",
+                  "version": 1,
+                  "created_by_employee_id": "00000000-0000-4000-8000-000000000902",
+                  "created_at": "2026-12-10T10:00:00Z",
+                  "updated_at": "2026-12-10T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "业务数据源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:data_source:read"
+      },
+      "patch": {
+        "tags": [
+          "data_sources"
+        ],
+        "summary": "编辑业务数据源配置（支持乐观锁与按需轮换密码）",
+        "operationId": "updateDataSource",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "data_source_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "业务数据源编号",
+              "title": "Data Source Id"
+            },
+            "description": "业务数据源编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDataSourceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataSourceItem"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000901",
+                  "code": "sales_dw",
+                  "name": "销售业务数仓（只读）",
+                  "description": "用于月度业绩考核读取清洗后的订单与回款宽表",
+                  "db_kind": "postgresql",
+                  "host": "10.0.10.21",
+                  "port": 5432,
+                  "database_name": "sales_analytics",
+                  "schema_name": "public",
+                  "username": "assessment_ro",
+                  "password_masked": "••••••••9012",
+                  "password_last4": "9012",
+                  "ssl_mode": "prefer",
+                  "allowed_tables": [
+                    "monthly_sales_metrics",
+                    "employee_targets"
+                  ],
+                  "status": "enabled",
+                  "last_tested_at": "2026-12-10T10:00:00Z",
+                  "last_test_ok": true,
+                  "last_test_message": "只读连接测试成功（PostgreSQL 18.6）",
+                  "version": 1,
+                  "created_by_employee_id": "00000000-0000-4000-8000-000000000902",
+                  "created_at": "2026-12-10T10:00:00Z",
+                  "updated_at": "2026-12-10T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "禁止将系统内部平台库或租户库配置为业务数据源",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "业务数据源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "业务数据源已被他人修改，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:data_source:manage"
+      }
+    },
+    "/api/v1/tenant/data-sources/{data_source_id}/enable": {
+      "post": {
+        "tags": [
+          "data_sources"
+        ],
+        "summary": "启用业务数据源",
+        "operationId": "enableDataSource",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "data_source_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "业务数据源编号",
+              "title": "Data Source Id"
+            },
+            "description": "业务数据源编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataSourceVersionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataSourceItem"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000901",
+                  "code": "sales_dw",
+                  "name": "销售业务数仓（只读）",
+                  "description": "用于月度业绩考核读取清洗后的订单与回款宽表",
+                  "db_kind": "postgresql",
+                  "host": "10.0.10.21",
+                  "port": 5432,
+                  "database_name": "sales_analytics",
+                  "schema_name": "public",
+                  "username": "assessment_ro",
+                  "password_masked": "••••••••9012",
+                  "password_last4": "9012",
+                  "ssl_mode": "prefer",
+                  "allowed_tables": [
+                    "monthly_sales_metrics",
+                    "employee_targets"
+                  ],
+                  "status": "enabled",
+                  "last_tested_at": "2026-12-10T10:00:00Z",
+                  "last_test_ok": true,
+                  "last_test_message": "只读连接测试成功（PostgreSQL 18.6）",
+                  "version": 1,
+                  "created_by_employee_id": "00000000-0000-4000-8000-000000000902",
+                  "created_at": "2026-12-10T10:00:00Z",
+                  "updated_at": "2026-12-10T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "业务数据源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "业务数据源已被他人修改，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:data_source:manage"
+      }
+    },
+    "/api/v1/tenant/data-sources/{data_source_id}/disable": {
+      "post": {
+        "tags": [
+          "data_sources"
+        ],
+        "summary": "停用业务数据源",
+        "operationId": "disableDataSource",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "data_source_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "业务数据源编号",
+              "title": "Data Source Id"
+            },
+            "description": "业务数据源编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataSourceVersionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataSourceItem"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000901",
+                  "code": "sales_dw",
+                  "name": "销售业务数仓（只读）",
+                  "description": "用于月度业绩考核读取清洗后的订单与回款宽表",
+                  "db_kind": "postgresql",
+                  "host": "10.0.10.21",
+                  "port": 5432,
+                  "database_name": "sales_analytics",
+                  "schema_name": "public",
+                  "username": "assessment_ro",
+                  "password_masked": "••••••••9012",
+                  "password_last4": "9012",
+                  "ssl_mode": "prefer",
+                  "allowed_tables": [
+                    "monthly_sales_metrics",
+                    "employee_targets"
+                  ],
+                  "status": "enabled",
+                  "last_tested_at": "2026-12-10T10:00:00Z",
+                  "last_test_ok": true,
+                  "last_test_message": "只读连接测试成功（PostgreSQL 18.6）",
+                  "version": 1,
+                  "created_by_employee_id": "00000000-0000-4000-8000-000000000902",
+                  "created_at": "2026-12-10T10:00:00Z",
+                  "updated_at": "2026-12-10T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "业务数据源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "业务数据源已被他人修改，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:data_source:manage"
+      }
+    },
+    "/api/v1/tenant/data-sources/{data_source_id}/test-connection": {
+      "post": {
+        "tags": [
+          "data_sources"
+        ],
+        "summary": "测试已保存业务数据源的只读连通性",
+        "operationId": "testDataSourceConnection",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "data_source_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "业务数据源编号",
+              "title": "Data Source Id"
+            },
+            "description": "业务数据源编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataSourceConnectionTestResponse"
+                },
+                "example": {
+                  "ok": true,
+                  "latency_ms": 18,
+                  "server_version": "18.6",
+                  "message": "只读连接测试成功（PostgreSQL 18.6）",
+                  "tested_at": "2026-12-10T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "禁止将系统内部平台库或租户库配置为业务数据源",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "业务数据源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:data_source:manage"
+      }
+    },
+    "/api/v1/tenant/data-sources/{data_source_id}/tables": {
+      "get": {
+        "tags": [
+          "data_sources"
+        ],
+        "summary": "探测业务数据源白名单内的表与列结构",
+        "operationId": "inspectDataSourceTables",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "data_source_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "业务数据源编号",
+              "title": "Data Source Id"
+            },
+            "description": "业务数据源编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataSourceTablesResponse"
+                },
+                "example": {
+                  "data_source_id": "00000000-0000-4000-8000-000000000901",
+                  "schema_name": "public",
+                  "allowed_tables": [
+                    "monthly_sales_metrics"
+                  ],
+                  "tables": [
+                    {
+                      "table_name": "monthly_sales_metrics",
+                      "exists_in_schema": true,
+                      "columns": [
+                        {
+                          "column_name": "employee_no",
+                          "data_type": "character varying",
+                          "udt_name": "varchar",
+                          "is_nullable": false,
+                          "ordinal_position": 1
+                        },
+                        {
+                          "column_name": "sales_amount",
+                          "data_type": "numeric",
+                          "udt_name": "numeric",
+                          "is_nullable": false,
+                          "ordinal_position": 2
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "禁止将系统内部平台库或租户库配置为业务数据源",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "业务数据源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:data_source:read"
+      }
+    },
     "/api/v1/platform/ai/providers": {
       "get": {
         "tags": [
@@ -35798,6 +36793,109 @@
         "title": "CreateAnnouncementDraftRequest",
         "description": "新建租户公告草稿请求。"
       },
+      "CreateDataSourceRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{1,31}$",
+            "title": "Code",
+            "description": "租户内唯一数据源编码（创建后不可修改）"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "description": "数据源名称"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "用途说明（可选）"
+          },
+          "db_kind": {
+            "$ref": "#/components/schemas/DataSourceDbKind",
+            "description": "数据库类型（postgresql）",
+            "default": "postgresql"
+          },
+          "host": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Host",
+            "description": "数据库主机地址"
+          },
+          "port": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "description": "数据库端口号",
+            "default": 5432
+          },
+          "database_name": {
+            "type": "string",
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Database Name",
+            "description": "业务数据库名"
+          },
+          "schema_name": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$",
+            "title": "Schema Name",
+            "description": "默认 Schema 名称（默认 public）",
+            "default": "public"
+          },
+          "username": {
+            "type": "string",
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Username",
+            "description": "只读数据库账号"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Password",
+            "description": "只读数据库密码（服务端 AES-256-GCM 加密落库）"
+          },
+          "ssl_mode": {
+            "$ref": "#/components/schemas/DataSourceSslMode",
+            "description": "SSL 连接模式",
+            "default": "prefer"
+          },
+          "allowed_tables": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Tables",
+            "description": "允许访问的业务表名白名单"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "host",
+          "database_name",
+          "username",
+          "password"
+        ],
+        "title": "CreateDataSourceRequest",
+        "description": "新建租户只读业务数据源入参。"
+      },
       "CreateDenyRuleRequest": {
         "properties": {
           "employee_id": {
@@ -37156,6 +38254,431 @@
           "permissions"
         ],
         "title": "CurrentSessionResponse"
+      },
+      "DataSourceColumnSchema": {
+        "properties": {
+          "column_name": {
+            "type": "string",
+            "title": "Column Name",
+            "description": "列名"
+          },
+          "data_type": {
+            "type": "string",
+            "title": "Data Type",
+            "description": "SQL 标准数据类型"
+          },
+          "udt_name": {
+            "type": "string",
+            "title": "Udt Name",
+            "description": "PostgreSQL 底层类型名"
+          },
+          "is_nullable": {
+            "type": "boolean",
+            "title": "Is Nullable",
+            "description": "是否允许为空"
+          },
+          "ordinal_position": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Ordinal Position",
+            "description": "列序号"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "column_name",
+          "data_type",
+          "udt_name",
+          "is_nullable",
+          "ordinal_position"
+        ],
+        "title": "DataSourceColumnSchema",
+        "description": "白名单表内单个字段结构信息。"
+      },
+      "DataSourceConnectionTestResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "description": "只读连接测试是否成功"
+          },
+          "latency_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "description": "连接测试耗时（毫秒）"
+          },
+          "server_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Version",
+            "description": "目标 PostgreSQL 服务版本摘要"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "中文结果说明（已脱敏，不含凭据）"
+          },
+          "tested_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Tested At",
+            "description": "本次测试执行时间"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ok",
+          "latency_ms",
+          "message",
+          "tested_at"
+        ],
+        "title": "DataSourceConnectionTestResponse",
+        "description": "只读连接测试结果响应。"
+      },
+      "DataSourceDbKind": {
+        "type": "string",
+        "enum": [
+          "postgresql"
+        ],
+        "title": "DataSourceDbKind",
+        "description": "业务数据源数据库类型（v2 支持只读 PostgreSQL）。"
+      },
+      "DataSourceItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "数据源唯一编号"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "租户内唯一不可变编码"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "数据源名称"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "用途说明"
+          },
+          "db_kind": {
+            "$ref": "#/components/schemas/DataSourceDbKind",
+            "description": "数据库类型（固定 postgresql）"
+          },
+          "host": {
+            "type": "string",
+            "title": "Host",
+            "description": "数据库主机地址"
+          },
+          "port": {
+            "type": "integer",
+            "title": "Port",
+            "description": "数据库端口号"
+          },
+          "database_name": {
+            "type": "string",
+            "title": "Database Name",
+            "description": "业务数据库名"
+          },
+          "schema_name": {
+            "type": "string",
+            "title": "Schema Name",
+            "description": "默认 Schema 名称"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username",
+            "description": "只读数据库账号"
+          },
+          "password_masked": {
+            "type": "string",
+            "title": "Password Masked",
+            "description": "脱敏展示的密码掩码（不暴露明文）"
+          },
+          "password_last4": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Last4",
+            "description": "密码末四位（不足四位时为空）"
+          },
+          "ssl_mode": {
+            "$ref": "#/components/schemas/DataSourceSslMode",
+            "description": "SSL 连接模式"
+          },
+          "allowed_tables": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Tables",
+            "description": "允许查询与结构探测的白名单表名清单"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DataSourceStatus",
+            "description": "数据源状态：enabled / disabled"
+          },
+          "last_tested_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Tested At",
+            "description": "最近一次连接测试时间"
+          },
+          "last_test_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Test Ok",
+            "description": "最近一次连接测试是否成功"
+          },
+          "last_test_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Test Message",
+            "description": "最近一次连接测试结果摘要"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "乐观锁版本号"
+          },
+          "created_by_employee_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Employee Id",
+            "description": "创建人租户员工编号"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "创建时间"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "最近更新时间"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name",
+          "db_kind",
+          "host",
+          "port",
+          "database_name",
+          "schema_name",
+          "username",
+          "password_masked",
+          "ssl_mode",
+          "status",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "DataSourceItem",
+        "description": "业务数据源展示模型（仅返回脱敏掩码与末四位，绝不暴露明文或密文密码）。"
+      },
+      "DataSourceListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DataSourceItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前页业务数据源清单"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "总记录数"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "当前页码"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "每页条数"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "DataSourceListResponse",
+        "description": "分页查询业务数据源列表响应。"
+      },
+      "DataSourceSslMode": {
+        "type": "string",
+        "enum": [
+          "disable",
+          "prefer",
+          "require"
+        ],
+        "title": "DataSourceSslMode",
+        "description": "PostgreSQL SSL 连接模式。"
+      },
+      "DataSourceStatus": {
+        "type": "string",
+        "enum": [
+          "enabled",
+          "disabled"
+        ],
+        "title": "DataSourceStatus",
+        "description": "业务数据源启停状态。"
+      },
+      "DataSourceTableSchema": {
+        "properties": {
+          "table_name": {
+            "type": "string",
+            "title": "Table Name",
+            "description": "白名单表名"
+          },
+          "exists_in_schema": {
+            "type": "boolean",
+            "title": "Exists In Schema",
+            "description": "该表在目标 Schema 中是否存在"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/DataSourceColumnSchema"
+            },
+            "type": "array",
+            "title": "Columns",
+            "description": "字段清单"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "table_name",
+          "exists_in_schema"
+        ],
+        "title": "DataSourceTableSchema",
+        "description": "白名单表结构探测结果。"
+      },
+      "DataSourceTablesResponse": {
+        "properties": {
+          "data_source_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Data Source Id",
+            "description": "数据源唯一编号"
+          },
+          "schema_name": {
+            "type": "string",
+            "title": "Schema Name",
+            "description": "探测目标 Schema 名称"
+          },
+          "allowed_tables": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Tables",
+            "description": "当前配置的白名单表清单"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/DataSourceTableSchema"
+            },
+            "type": "array",
+            "title": "Tables",
+            "description": "白名单表结构明细"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "data_source_id",
+          "schema_name"
+        ],
+        "title": "DataSourceTablesResponse",
+        "description": "数据源白名单表/列结构探测响应（严格限制于 schema_name 与 allowed_tables）。"
+      },
+      "DataSourceVersionRequest": {
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "description": "预期乐观锁版本号"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_version"
+        ],
+        "title": "DataSourceVersionRequest",
+        "description": "数据源启停状态切换入参（携带乐观锁版本号）。"
       },
       "DecideAccessReviewItemRequest": {
         "properties": {
@@ -43937,6 +45460,86 @@
         ],
         "title": "PlatformSettingsResponse"
       },
+      "PreviewDataSourceConnectionRequest": {
+        "properties": {
+          "data_source_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Source Id",
+            "description": "编辑已有数据源且未重填密码时传入，用于复用已加密存储的密码进行连通性预检"
+          },
+          "host": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Host",
+            "description": "数据库主机地址"
+          },
+          "port": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "description": "数据库端口号",
+            "default": 5432
+          },
+          "database_name": {
+            "type": "string",
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Database Name",
+            "description": "业务数据库名"
+          },
+          "schema_name": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$",
+            "title": "Schema Name",
+            "description": "默认 Schema 名称",
+            "default": "public"
+          },
+          "username": {
+            "type": "string",
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Username",
+            "description": "只读数据库账号"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password",
+            "description": "待测连接密码（编辑态复用已有密码时可留空）"
+          },
+          "ssl_mode": {
+            "$ref": "#/components/schemas/DataSourceSslMode",
+            "description": "SSL 连接模式",
+            "default": "prefer"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "host",
+          "database_name",
+          "username"
+        ],
+        "title": "PreviewDataSourceConnectionRequest",
+        "description": "未保存表单的临时只读连接测试入参（不落库、不记录明文凭据）。"
+      },
       "PreviewEmployeeTransferRequest": {
         "properties": {
           "to_department_id": {
@@ -48852,6 +50455,109 @@
         ],
         "title": "UpdateAnnouncementDraftRequest",
         "description": "保存租户公告草稿请求（携带乐观锁版本号）。"
+      },
+      "UpdateDataSourceRequest": {
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "description": "预期乐观锁版本号"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "description": "数据源名称"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "用途说明（可选）"
+          },
+          "host": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Host",
+            "description": "数据库主机地址"
+          },
+          "port": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "description": "数据库端口号"
+          },
+          "database_name": {
+            "type": "string",
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Database Name",
+            "description": "业务数据库名"
+          },
+          "schema_name": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$",
+            "title": "Schema Name",
+            "description": "默认 Schema 名称"
+          },
+          "username": {
+            "type": "string",
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Username",
+            "description": "只读数据库账号"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password",
+            "description": "新只读数据库密码（留空或不传表示保留原加密密码）"
+          },
+          "ssl_mode": {
+            "$ref": "#/components/schemas/DataSourceSslMode",
+            "description": "SSL 连接模式"
+          },
+          "allowed_tables": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Tables",
+            "description": "允许访问的业务表名白名单"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_version",
+          "name",
+          "host",
+          "port",
+          "database_name",
+          "schema_name",
+          "username",
+          "ssl_mode"
+        ],
+        "title": "UpdateDataSourceRequest",
+        "description": "编辑租户只读业务数据源入参（支持乐观锁；省略或空白密码时保留原加密密码）。"
       },
       "UpdateDepartmentRequest": {
         "properties": {

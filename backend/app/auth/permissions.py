@@ -215,6 +215,10 @@ AUTH_ACCESS_REVIEW_READ: Final[str] = "auth:access_review:read"
 AUTH_ACCESS_REVIEW_MANAGE: Final[str] = "auth:access_review:manage"
 AUTH_ACCESS_REVIEW_DECIDE: Final[str] = "auth:access_review:decide"
 
+# 租户考核业务数据源管理模块权限码（v2 Pack 4）
+ASSESSMENT_DATA_SOURCE_READ: Final[str] = "assessment:data_source:read"
+ASSESSMENT_DATA_SOURCE_MANAGE: Final[str] = "assessment:data_source:manage"
+
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
         code=PLATFORM_ADMIN_READ,
@@ -984,6 +988,22 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         name="确认保留或收回权限复核条目",
         description="在所属部门范围内对他人权限复核条目做出保留或收回决定并生效",
     ),
+    PermissionDescriptor(
+        code=ASSESSMENT_DATA_SOURCE_READ,
+        scope=PermissionScope.TENANT,
+        module="data_sources",
+        module_title="数据源管理",
+        name="查看业务数据源与白名单表结构",
+        description="查看本租户只读业务数据源配置元信息及白名单内表/列结构（不含明文密码）",
+    ),
+    PermissionDescriptor(
+        code=ASSESSMENT_DATA_SOURCE_MANAGE,
+        scope=PermissionScope.TENANT,
+        module="data_sources",
+        module_title="数据源管理",
+        name="管理业务数据源与测试连接",
+        description="新建、编辑、启停本租户只读业务数据源配置及执行只读连接测试",
+    ),
 )
 
 
@@ -1253,6 +1273,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         permission=AUDIT_LOG_READ,
         order=70,
     ),
+    MenuDescriptor(
+        key="tenant.assessment.data_sources",
+        title="数据源管理",
+        path="/assessment/data-sources",
+        session_type=SessionType.TENANT,
+        permission=ASSESSMENT_DATA_SOURCE_READ,
+        order=80,
+    ),
 )
 
 
@@ -1437,6 +1465,8 @@ __all__ = [
     "ANNOUNCEMENT_ITEM_READ",
     "ANNOUNCEMENT_ITEM_REVOKE",
     "APPROVAL_REQUEST_READ",
+    "ASSESSMENT_DATA_SOURCE_MANAGE",
+    "ASSESSMENT_DATA_SOURCE_READ",
     "AUTH_ACCESS_REVIEW_DECIDE",
     "AUTH_ACCESS_REVIEW_MANAGE",
     "AUTH_ACCESS_REVIEW_READ",

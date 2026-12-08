@@ -161,8 +161,9 @@ test.describe.serial('V2-Pack 2 服务账号与 API 密钥全栈 E2E 闭环', ()
       await selectProOptionByText(page, createDialog.getByRole('button', { name: '选择生效部门域 1' }), '销售一部')
       await createDialog.getByRole('button', { name: '创建服务账号' }).click()
 
-      await expect(page.getByText('bi_e2e_sync')).toBeVisible({ timeout: 15_000 })
-      await expect(page.getByText('BI E2E 同步服务')).toBeVisible()
+      const createdRow = page.getByRole('row', { name: /bi_e2e_sync/ })
+      await expect(createdRow).toBeVisible({ timeout: 15_000 })
+      await expect(createdRow.getByRole('button', { name: 'BI E2E 同步服务' })).toBeVisible()
 
       // 4. 确认服务账号零泄露：不会出现在普通人类员工列表 /system/users 中
       await clickSidebarMenuLink(page, '租户工作区导航', '组织与人员', '用户管理')

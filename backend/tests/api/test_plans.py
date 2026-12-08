@@ -571,6 +571,14 @@ def test_list_get_and_permission_options_with_real_tenant_count_and_pagination(
             ],
         },
         {
+            "module": "data_sources",
+            "module_title": "数据源管理",
+            "permissions": [
+                {"code": "assessment:data_source:manage", "title": "管理业务数据源与测试连接"},
+                {"code": "assessment:data_source:read", "title": "查看业务数据源与白名单表结构"},
+            ],
+        },
+        {
             "module": "dictionaries",
             "module_title": "数据字典",
             "permissions": [
@@ -1272,7 +1280,7 @@ def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
     assert status_param["required"] is False
     assert status_param["schema"] == {"$ref": "#/components/schemas/PlanStatus"}
 
-    # OpenAPI 样例核对：listPlanPermissionOptions 与真实 TENANT 目录（16 组 62 项）一致，createPlan(201) tenant_count=0
+    # OpenAPI 样例核对：listPlanPermissionOptions 与真实 TENANT 目录（17 组 64 项）一致，createPlan(201) tenant_count=0
     perm_opts_example = openapi["paths"]["/api/v1/platform/plans/permission-options"]["get"]["responses"]["200"][
         "content"
     ]["application/json"]["example"]
@@ -1283,6 +1291,7 @@ def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
         "announcements",
         "approvals",
         "audit",
+        "data_sources",
         "dictionaries",
         "files",
         "grants",
@@ -1295,7 +1304,7 @@ def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
         "tasks",
         "users",
     ]
-    assert sum(len(group["permissions"]) for group in perm_opts_example) == 62
+    assert sum(len(group["permissions"]) for group in perm_opts_example) == 64
 
     create_example = openapi["paths"]["/api/v1/platform/plans"]["post"]["responses"]["201"]["content"][
         "application/json"

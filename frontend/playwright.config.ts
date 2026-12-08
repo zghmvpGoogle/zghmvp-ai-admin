@@ -20,7 +20,7 @@ export default defineConfig({
     {
       name: 'chromium',
       testIgnore: [
-        /\/(?:slice(?:1|2|3a)|s3b|s4|s5a|s5b|s6|v2-pack2|v2-pack3)-[^/]+\.spec\.ts$/,
+        /\/(?:slice(?:1|2|3a)|s3b|s4|s5a|s5b|s6|v2-pack2|v2-pack3|v2-pack4)-[^/]+\.spec\.ts$/,
         /\/modal-centering-and-responsive\.spec\.ts$/,
         /\/prod-stack\//,
       ],
@@ -105,6 +105,14 @@ export default defineConfig({
     {
       name: 'v2-pack3-e2e',
       testMatch: /\/v2-pack3-[^/]+\.spec\.ts$/,
+      use: {
+        ...devices['Desktop Chrome'],
+        ...(channel ? { channel } : {}),
+      },
+    },
+    {
+      name: 'v2-pack4-e2e',
+      testMatch: /\/v2-pack4-[^/]+\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),

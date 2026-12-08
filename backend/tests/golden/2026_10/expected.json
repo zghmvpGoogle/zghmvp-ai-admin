@@ -1,0 +1,182 @@
+{
+  "formula_code": "monthly_sales_kpi",
+  "formula_version": 1,
+  "effective_month": "2026-10",
+  "row_count": 6,
+  "records": [
+    {
+      "employee_no": "E101",
+      "department_code": "SALES_NORTH",
+      "total_score": 109.0,
+      "overall_rank": 1,
+      "department_rank": 1,
+      "metrics": [
+        {
+          "metric_code": "sales_achievement",
+          "metric_name": "销售业绩达成",
+          "raw_values": {"sales_actual": 125000.0, "sales_target": 100000.0, "bonus_points": 5.0},
+          "achievement_rate": 1.25,
+          "unclamped_score": 115.0,
+          "final_metric_score": 115.0,
+          "weight": 0.6,
+          "weighted_score": 69.0
+        },
+        {
+          "metric_code": "collection_ratio",
+          "metric_name": "回款占比得分",
+          "raw_values": {"collected_amount": 96000.0, "billed_amount": 100000.0},
+          "achievement_rate": 0.96,
+          "unclamped_score": 100.0,
+          "final_metric_score": 100.0,
+          "weight": 0.4,
+          "weighted_score": 40.0
+        }
+      ]
+    },
+    {
+      "employee_no": "E201",
+      "department_code": "SALES_SOUTH",
+      "total_score": 109.0,
+      "overall_rank": 1,
+      "department_rank": 1,
+      "metrics": [
+        {
+          "metric_code": "sales_achievement",
+          "metric_name": "销售业绩达成",
+          "raw_values": {"sales_actual": 125000.0, "sales_target": 100000.0, "bonus_points": 5.0},
+          "achievement_rate": 1.25,
+          "unclamped_score": 115.0,
+          "final_metric_score": 115.0,
+          "weight": 0.6,
+          "weighted_score": 69.0
+        },
+        {
+          "metric_code": "collection_ratio",
+          "metric_name": "回款占比得分",
+          "raw_values": {"collected_amount": 98000.0, "billed_amount": 100000.0},
+          "achievement_rate": 0.98,
+          "unclamped_score": 100.0,
+          "final_metric_score": 100.0,
+          "weight": 0.4,
+          "weighted_score": 40.0
+        }
+      ]
+    },
+    {
+      "employee_no": "E102",
+      "department_code": "SALES_NORTH",
+      "total_score": 106.0,
+      "overall_rank": 3,
+      "department_rank": 2,
+      "metrics": [
+        {
+          "metric_code": "sales_achievement",
+          "metric_name": "销售业绩达成",
+          "raw_values": {"sales_actual": 145000.0, "sales_target": 100000.0, "bonus_points": 10.0},
+          "achievement_rate": 1.45,
+          "unclamped_score": 128.0,
+          "final_metric_score": 120.0,
+          "weight": 0.6,
+          "weighted_score": 72.0
+        },
+        {
+          "metric_code": "collection_ratio",
+          "metric_name": "回款占比得分",
+          "raw_values": {"collected_amount": 90000.0, "billed_amount": 100000.0},
+          "achievement_rate": 0.9,
+          "unclamped_score": 85.0,
+          "final_metric_score": 85.0,
+          "weight": 0.4,
+          "weighted_score": 34.0
+        }
+      ]
+    },
+    {
+      "employee_no": "E103",
+      "department_code": "SALES_NORTH",
+      "total_score": 88.0,
+      "overall_rank": 4,
+      "department_rank": 3,
+      "metrics": [
+        {
+          "metric_code": "sales_achievement",
+          "metric_name": "销售业绩达成",
+          "raw_values": {"sales_actual": 90000.0, "sales_target": 100000.0, "bonus_points": 0.0},
+          "achievement_rate": 0.9,
+          "unclamped_score": 80.0,
+          "final_metric_score": 80.0,
+          "weight": 0.6,
+          "weighted_score": 48.0
+        },
+        {
+          "metric_code": "collection_ratio",
+          "metric_name": "回款占比得分",
+          "raw_values": {"collected_amount": 95000.0, "billed_amount": 100000.0},
+          "achievement_rate": 0.95,
+          "unclamped_score": 100.0,
+          "final_metric_score": 100.0,
+          "weight": 0.4,
+          "weighted_score": 40.0
+        }
+      ]
+    },
+    {
+      "employee_no": "E202",
+      "department_code": "SALES_SOUTH",
+      "total_score": 52.0,
+      "overall_rank": 5,
+      "department_rank": 2,
+      "metrics": [
+        {
+          "metric_code": "sales_achievement",
+          "metric_name": "销售业绩达成",
+          "raw_values": {"sales_actual": 60000.0, "sales_target": 100000.0, "bonus_points": -5.0},
+          "achievement_rate": 0.6,
+          "unclamped_score": 40.0,
+          "final_metric_score": 40.0,
+          "weight": 0.6,
+          "weighted_score": 24.0
+        },
+        {
+          "metric_code": "collection_ratio",
+          "metric_name": "回款占比得分",
+          "raw_values": {"collected_amount": 75000.0, "billed_amount": 100000.0},
+          "achievement_rate": 0.75,
+          "unclamped_score": 70.0,
+          "final_metric_score": 70.0,
+          "weight": 0.4,
+          "weighted_score": 28.0
+        }
+      ]
+    },
+    {
+      "employee_no": "E203",
+      "department_code": "SALES_SOUTH",
+      "total_score": 20.0,
+      "overall_rank": 6,
+      "department_rank": 3,
+      "metrics": [
+        {
+          "metric_code": "sales_achievement",
+          "metric_name": "销售业绩达成",
+          "raw_values": {"sales_actual": 10000.0, "sales_target": 100000.0, "bonus_points": -15.0},
+          "achievement_rate": 0.1,
+          "unclamped_score": -7.5,
+          "final_metric_score": 0.0,
+          "weight": 0.6,
+          "weighted_score": 0.0
+        },
+        {
+          "metric_code": "collection_ratio",
+          "metric_name": "回款占比得分",
+          "raw_values": {"collected_amount": 50000.0, "billed_amount": 100000.0},
+          "achievement_rate": 0.5,
+          "unclamped_score": 50.0,
+          "final_metric_score": 50.0,
+          "weight": 0.4,
+          "weighted_score": 20.0
+        }
+      ]
+    }
+  ]
+}
