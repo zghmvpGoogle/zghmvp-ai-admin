@@ -1076,9 +1076,13 @@ async def enforce_route_policy(
 def get_current_session(
     _bearer: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_security)],
     auth_session: Annotated[AuthenticatedSession | None, Depends(enforce_route_policy)],
+    request: Request,
 ) -> AuthenticatedSession:
     """获取当前已核对的会话上下文并向 OpenAPI 声明 BearerAuth；严禁在公开路由上注入。"""
     if auth_session is None:
+        tenant_context: object = getattr(request.state, "tenant_context", None)
+        if isinstance(tenant_context, TenantContext) and tenant_context.is_service_account:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "服务账号不支持依赖人工登录会话的操作")
         raise RuntimeError("公开路由不能注入 CurrentSessionDep")
     return auth_session
 

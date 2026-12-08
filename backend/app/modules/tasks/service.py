@@ -167,7 +167,7 @@ async def list_tenant_tasks(
     if not covers_all_departments:
         include_unowned = root_dept_id is not None and root_dept_id in readable_domains
         member_scope_clause = and_(
-            Employee.employee_type == EmployeeType.MEMBER.value,
+            Employee.employee_type.in_((EmployeeType.MEMBER.value, EmployeeType.SERVICE.value)),
             scope_filter(
                 aligned_ctx,
                 TASK_ITEM_READ,

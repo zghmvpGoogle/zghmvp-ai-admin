@@ -512,6 +512,7 @@ async def create_export[Q](
     clock: UtcClock = utc_now,
 ) -> tuple[int, ExportJobResponse]:
     """创建正式导出任务：按实时资格过滤分流 empty(201) / 同步 ready(201) / 异步 queued(202) / 超限(422)。"""
+    ctx.require_human_account_id("服务账号不支持发起或下载个人正式导出文件")
     written_file: Path | None = None
     if scope is ExportScope.TENANT_ARCHIVE:
         raise AppError(
@@ -719,6 +720,7 @@ async def get_export_job(
     export_id: UUID,
 ) -> ExportJobResponse:
     """查询本人发起的导出任务状态（不存在或非本人发起一律返回 404 NOT_FOUND）。"""
+    actor_account_id = ctx.require_human_account_id("服务账号不支持发起或下载个人正式导出文件")
     job = (
         await tenant_session.execute(
             select(ExportJob).where(
@@ -727,7 +729,7 @@ async def get_export_job(
             )
         )
     ).scalar_one_or_none()
-    if job is None or job.initiator_account_id != ctx.account_id:
+    if job is None or job.initiator_account_id != actor_account_id:
         raise AppError(ErrorCode.NOT_FOUND, _EXPORT_NOT_FOUND_MESSAGE)
     return _to_export_job_response(job)
 
@@ -743,6 +745,7 @@ async def retry_export_job(
     clock: UtcClock = utc_now,
 ) -> ExportJobResponse:
     """手动重试失败且可重试的异步导出任务：严格按 P -> T 锁序复核权限与平台任务行锁，再更新租户任务与发件箱。"""
+    ctx.require_human_account_id("服务账号不支持发起或下载个人正式导出文件")
     if tenant_session.in_transaction():
         raise RuntimeError("重试导出任务必须在租户库事务起点调用：禁止先持租户库锁再取平台库锁")
     source = get_export_data_source(source_key)
@@ -892,6 +895,7 @@ async def download_export_file[Q](
     """按固定顺序执行下载对称复核：归属 -> ready -> 未过期 -> 实时批量逐行复核 -> 经 files.deliver 返回。"""
     if ctx.is_support_session:
         raise AppError(ErrorCode.PERMISSION_DENIED, "排障只读会话不可下载个人导出文件")
+    actor_account_id = ctx.require_human_account_id("服务账号不支持发起或下载个人正式导出文件")
     committed_denial = False
     try:
         job = (
@@ -905,7 +909,7 @@ async def download_export_file[Q](
             )
         ).scalar_one_or_none()
         # 1. 任务存在且发起人为当前账号、当前租户（否则 NOT_FOUND）
-        if job is None or job.initiator_account_id != ctx.account_id:
+        if job is None or job.initiator_account_id != actor_account_id:
             raise AppError(ErrorCode.NOT_FOUND, _EXPORT_NOT_FOUND_MESSAGE)
 
         # 2. 状态必须为 ready（否则 EXPORT_NOT_READY，detail.status）

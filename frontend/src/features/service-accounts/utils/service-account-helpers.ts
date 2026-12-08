@@ -1,65 +1,12 @@
-import {
-  ErrorCode,
-  ServiceAccountStatus,
-  type FilterDepartmentNode,
-  type ListServiceAccountsParams,
-} from '@/api/generated/model'
+import { ErrorCode, type FilterDepartmentNode } from '@/api/generated/model'
 import { parseValidationDetail } from '@/components/common/form-validation'
-import { SERVICE_ACCOUNT_DEFAULT_PAGE, SERVICE_ACCOUNT_DEFAULT_PAGE_SIZE } from '@/features/service-accounts/constants'
 import { ApiError } from '@/lib/api-client'
-
-export interface ServiceAccountsSearchParams {
-  keyword?: string
-  status?: ServiceAccountStatus
-  department_id?: string
-  page: number
-  page_size: number
-}
 
 export interface FlatServiceDepartmentOption {
   department_id: string
   name: string
   label: string
   selectable: boolean
-}
-
-function parsePositiveInt(value: unknown, fallback: number): number {
-  if (typeof value === 'number' && Number.isInteger(value) && value >= 1) {
-    return value
-  }
-  if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
-    const parsed = Number.parseInt(value.trim(), 10)
-    if (parsed >= 1) {
-      return parsed
-    }
-  }
-  return fallback
-}
-
-export function validateServiceAccountsSearchParams(raw: Record<string, unknown>): ServiceAccountsSearchParams {
-  const keyword = typeof raw.keyword === 'string' && raw.keyword.trim() ? raw.keyword.trim().slice(0, 64) : undefined
-  const status =
-    raw.status === ServiceAccountStatus.enabled || raw.status === ServiceAccountStatus.disabled ? raw.status : undefined
-  const departmentId =
-    typeof raw.department_id === 'string' && raw.department_id.trim() ? raw.department_id.trim() : undefined
-
-  return {
-    ...(keyword ? { keyword } : {}),
-    ...(status ? { status } : {}),
-    ...(departmentId ? { department_id: departmentId } : {}),
-    page: parsePositiveInt(raw.page, SERVICE_ACCOUNT_DEFAULT_PAGE),
-    page_size: parsePositiveInt(raw.page_size, SERVICE_ACCOUNT_DEFAULT_PAGE_SIZE),
-  }
-}
-
-export function toListServiceAccountsApiParams(search: ServiceAccountsSearchParams): ListServiceAccountsParams {
-  return {
-    ...(search.keyword ? { keyword: search.keyword } : {}),
-    ...(search.status ? { status: search.status } : {}),
-    ...(search.department_id ? { department_id: search.department_id } : {}),
-    page: search.page,
-    page_size: search.page_size,
-  }
 }
 
 export function flattenServiceAccountDepartments(

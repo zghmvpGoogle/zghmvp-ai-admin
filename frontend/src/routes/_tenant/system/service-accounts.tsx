@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
 import { ServiceAccountsPage } from '@/features/service-accounts/components/ServiceAccountsPage'
-import { validateServiceAccountsSearchParams } from '@/features/service-accounts/utils/service-account-helpers'
+import { validateServiceAccountsSearchParams } from '@/features/service-accounts/utils/search-params'
 
 function ServiceAccountsRoutePage() {
   const { sessionManager } = Route.useRouteContext()

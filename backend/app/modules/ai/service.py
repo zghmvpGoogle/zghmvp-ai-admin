@@ -169,6 +169,7 @@ async def create_ai_conversation(
     now: datetime | None = None,
 ) -> CreateAiConversationResponse:
     """新建属于当前员工的 AI 会话（编号由服务端生成）。"""
+    ctx.require_human_account_id("服务账号不支持调用 AI 助手对话")
     _require_employee_id(ctx)
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
     guard = await enter_tenant_write_guard(
@@ -179,9 +180,10 @@ async def create_ai_conversation(
         clock=lambda: effective_now,
     )
     fresh_ctx = guard.ctx
+    account_id = fresh_ctx.require_human_account_id("服务账号不支持调用 AI 助手对话")
     employee_id = _require_employee_id(fresh_ctx)
     row = AiConversation(
-        account_id=fresh_ctx.account_id,
+        account_id=account_id,
         employee_id=employee_id,
         title=None,
         created_at=effective_now,
@@ -201,13 +203,14 @@ async def list_ai_conversations(
     now: datetime | None = None,
 ) -> AiConversationListResponse:
     """分页列出当前账号本人未删除的 AI 会话。"""
+    account_id = ctx.require_human_account_id("服务账号不支持调用 AI 助手对话")
     employee_id = _require_employee_id(ctx)
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
     clamped_page = max(1, page)
     clamped_size = max(1, min(page_size, _MAX_PAGE_SIZE))
 
     base_filter = (
-        AiConversation.account_id == ctx.account_id,
+        AiConversation.account_id == account_id,
         AiConversation.employee_id == employee_id,
         AiConversation.deleted_at.is_(None),
     )
@@ -260,15 +263,11 @@ async def get_ai_conversation(
     now: datetime | None = None,
 ) -> AiConversationDetailResponse:
     """获取本人单条 AI 会话详情（自动收敛跨会话/已过期/丢失续跑租约的悬挂批次，返回最新 UI 消息与待确认卡片）。"""
+    account_id = ctx.require_human_account_id("服务账号不支持调用 AI 助手对话")
     employee_id = _require_employee_id(ctx)
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
     conv = await tenant_session.get(AiConversation, conversation_id)
-    if (
-        conv is None
-        or conv.account_id != ctx.account_id
-        or conv.employee_id != employee_id
-        or conv.deleted_at is not None
-    ):
+    if conv is None or conv.account_id != account_id or conv.employee_id != employee_id or conv.deleted_at is not None:
         raise AppError(ErrorCode.NOT_FOUND, "AI 会话不存在")
 
     msg_rows = list(
@@ -443,6 +442,7 @@ async def delete_ai_conversation(
     now: datetime | None = None,
 ) -> None:
     """删除本人 AI 会话：运行中拒绝（AI_CONVERSATION_BUSY），否则物理删正文并保留审计与计量元数据。"""
+    ctx.require_human_account_id("服务账号不支持调用 AI 助手对话")
     _require_employee_id(ctx)
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
     guard = await enter_tenant_write_guard(
@@ -583,6 +583,7 @@ async def save_ai_confirmation_decision(
     now: datetime | None = None,
 ) -> SaveAiConfirmationDecisionResponse:
     """逐卡保存一次性确认凭证决定（不消费、不执行）。"""
+    ctx.require_human_account_id("服务账号不支持调用 AI 助手对话")
     _require_employee_id(ctx)
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
     guard = await enter_tenant_write_guard(

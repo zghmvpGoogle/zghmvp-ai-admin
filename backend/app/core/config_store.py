@@ -1238,7 +1238,7 @@ class ConfigStore:
         tenant_session: AsyncSession,
         *,
         tenant_id: UUID,
-        actor_account_id: UUID | None,
+        actor_account_id: UUID,
         actor_employee_id: UUID,
         expected_version: int,
         changes: Sequence[ConfigChangeInput],

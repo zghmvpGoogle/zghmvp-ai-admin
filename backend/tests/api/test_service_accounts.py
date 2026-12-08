@@ -784,5 +784,98 @@ def test_service_accounts_full_lifecycle_scope_field_policy_cidr_and_isolation(p
                 )
                 assert r_list_other_dept.status_code == 200
                 assert r_list_other_dept.json()["total"] == 0
+
+                # 15) R1 回归测试：服务账号即使被授予 ai:assistant:use / setting:config:update / user:employee:export，
+                # 调用依赖人工会话或 NOT NULL account_id 的接口也必须稳定返回 403 PERMISSION_DENIED（严禁 500）
+                r_human_dep_role = client.post(
+                    "/api/v1/tenant/roles",
+                    headers=_auth(tok_admin_a),
+                    json={
+                        "code": "sa_human_dep_probe",
+                        "name": "服务账号人机边界探针角色",
+                        "data_scope": {"type": "all"},
+                        "permission_codes": [
+                            "ai:assistant:use",
+                            "setting:config:update",
+                            "user:employee:read",
+                            "user:employee:export",
+                        ],
+                    },
+                )
+                assert r_human_dep_role.status_code == 201, r_human_dep_role.text
+                human_dep_role_id = r_human_dep_role.json()["role_id"]
+
+                r_probe_sa = client.post(
+                    "/api/v1/tenant/service-accounts",
+                    headers=_auth(tok_admin_a),
+                    json={
+                        "code": "human_dep_probe",
+                        "name": "人机边界探针服务账号",
+                        "primary_department_id": root_a,
+                        "role_assignments": [{"role_id": human_dep_role_id, "department_id": root_a}],
+                    },
+                )
+                assert r_probe_sa.status_code == 201, r_probe_sa.text
+                probe_sa_id = r_probe_sa.json()["id"]
+
+                r_probe_key = client.post(
+                    f"/api/v1/tenant/service-accounts/{probe_sa_id}/keys",
+                    headers=_auth(tok_admin_a),
+                    json={"name": "边界探针密钥"},
+                )
+                assert r_probe_key.status_code == 201, r_probe_key.text
+                probe_raw_key = r_probe_key.json()["raw_key"]
+
+                # Blocker 1: AI 会话创建/列表/详情及依赖 CurrentSessionDep 的页面级 AI 筛选
+                r_ai_create = client.post("/api/v1/tenant/ai/conversations", headers=_auth(probe_raw_key))
+                assert r_ai_create.status_code == 403, r_ai_create.text
+                assert r_ai_create.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+                r_ai_list = client.get("/api/v1/tenant/ai/conversations", headers=_auth(probe_raw_key))
+                assert r_ai_list.status_code == 403, r_ai_list.text
+                assert r_ai_list.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+                r_ai_detail = client.get(
+                    f"/api/v1/tenant/ai/conversations/{uuid4()}",
+                    headers=_auth(probe_raw_key),
+                )
+                assert r_ai_detail.status_code == 403, r_ai_detail.text
+                assert r_ai_detail.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+                r_ai_filter = client.post(
+                    "/api/v1/tenant/ai/list-filter",
+                    headers=_auth(probe_raw_key),
+                    json={"page_key": "users.employees", "query": "在职员工", "current_filter": {}},
+                )
+                assert r_ai_filter.status_code == 403, r_ai_filter.text
+                assert r_ai_filter.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+                # Blocker 2: PUT /api/v1/tenant/settings
+                r_settings_put = client.put(
+                    "/api/v1/tenant/settings",
+                    headers=_auth(probe_raw_key),
+                    json={
+                        "expected_version": 1,
+                        "changes": [{"key": "ui.watermark.enabled", "action": "set", "value": True}],
+                    },
+                )
+                assert r_settings_put.status_code == 403, r_settings_put.text
+                assert r_settings_put.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+                # Blocker 3: 正式导出创建与查询
+                r_export_create = client.post(
+                    "/api/v1/tenant/users/exports",
+                    headers=_auth(probe_raw_key),
+                    json={"scope": "current_page", "query": {}},
+                )
+                assert r_export_create.status_code == 403, r_export_create.text
+                assert r_export_create.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+                r_export_get = client.get(
+                    f"/api/v1/tenant/users/exports/{uuid4()}",
+                    headers=_auth(probe_raw_key),
+                )
+                assert r_export_get.status_code == 403, r_export_get.text
+                assert r_export_get.json()["code"] == ErrorCode.PERMISSION_DENIED
         finally:
             asyncio.run(cleanup_golden_sample(sample))

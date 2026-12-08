@@ -33,11 +33,13 @@ import {
   useServiceAccountsListQuery,
 } from '@/features/service-accounts/hooks'
 import {
+  toListServiceAccountsApiParams,
+  type ServiceAccountsSearchParams,
+} from '@/features/service-accounts/utils/search-params'
+import {
   flattenServiceAccountDepartments,
   resolveServiceAccountActionError,
-  toListServiceAccountsApiParams,
   type FlatServiceDepartmentOption,
-  type ServiceAccountsSearchParams,
 } from '@/features/service-accounts/utils/service-account-helpers'
 import { formatDateTime, formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
@@ -330,7 +332,8 @@ export function ServiceAccountsPage({
             return <span className="text-xs text-muted">未授权</span>
           }
           const visible = account.role_assignments.slice(0, 2)
-          const overflowCount = account.role_assignments.length - visible.length
+          const hidden = account.role_assignments.slice(2)
+          const overflowTitle = hidden.map((role) => `${role.role_name} · ${role.department_name}`).join('、')
           return (
             <div className="flex flex-wrap items-center gap-1">
               {visible.map((role) => (
@@ -338,7 +341,11 @@ export function ServiceAccountsPage({
                   {role.role_name} · {role.department_name}
                 </ProChip>
               ))}
-              {overflowCount > 0 ? <ProChip tone="accent">+{overflowCount}</ProChip> : null}
+              {hidden.length > 0 ? (
+                <span title={overflowTitle} className="inline-flex">
+                  <ProChip tone="accent">+{hidden.length}</ProChip>
+                </span>
+              ) : null}
             </div>
           )
         },
