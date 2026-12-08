@@ -524,6 +524,7 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
 
   let seeded = false
   let adminUsername = ''
+  let adminPasswordChanged = false
 
   test('1. 公共页面与全站 15 个平台管理路由在 4 档视口下零溢出、零挤压、零报错', async ({ browser, fullstack }) => {
     test.setTimeout(180_000)
@@ -561,6 +562,7 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
         initialPassword: platformInitialPassword,
         newPassword: PLATFORM_ADMIN_PASSWORD,
       })
+      adminPasswordChanged = true
 
       await expect(page).toHaveURL(/\/select-tenant$/)
       for (const vp of MODAL_VIEWPORTS) {
@@ -848,6 +850,194 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
       expect(hoverOpaque, '暗色模式悬停表行时操作列背景必须 100% 不透明').toBe(true)
 
       expect(runtimeErrors, '租户侧存在未捕获运行时异常').toEqual([])
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  test('3. 业务弹窗打开期间触发分片加载失败与全局维护门禁：顶层阻断遮罩位于业务弹窗之上、居中可见、可获焦且阻断底层操作', async ({
+    browser,
+    fullstack,
+  }) => {
+    test.setTimeout(120_000)
+
+    let initialPassword = ''
+    if (!seeded) {
+      const seed = await fullstack.seedSlice3aGoldenSample({
+        alphaCode: TENANT_ALPHA_CODE,
+        betaCode: TENANT_BETA_CODE,
+      })
+      seeded = true
+      adminUsername = seed.adminUsername
+      initialPassword = seed.initialPasswords[seed.adminUsername] ?? ''
+      expect(initialPassword, '缺少平台管理员初始密码').toBeTruthy()
+    }
+
+    const ctx = await createContext(browser, fullstack.baseURL)
+    try {
+      const page = await ctx.newPage()
+      if (!adminPasswordChanged) {
+        await loginAndCompleteFirstPasswordChange(page, {
+          username: adminUsername,
+          initialPassword,
+          newPassword: PLATFORM_ADMIN_PASSWORD,
+        })
+        adminPasswordChanged = true
+      } else {
+        await page.goto('/login')
+        await expect(page.getByRole('heading', { name: '账号登录' })).toBeVisible()
+        await page.getByPlaceholder('请输入用户名或邮箱').fill(adminUsername)
+        await page.getByPlaceholder('请输入密码').fill(PLATFORM_ADMIN_PASSWORD)
+        await page.getByRole('button', { name: '登录' }).click()
+      }
+      await expect(page).toHaveURL(/\/select-tenant$/, { timeout: 15_000 })
+      await page.getByTestId(`tenant-card-${TENANT_ALPHA_CODE}`).click()
+      await expect(page.getByTestId('tenant-header-name')).toBeVisible({ timeout: 15_000 })
+
+      // 1) 在 /system/users 拦截未加载的 approvals.zod 分片，打开业务弹窗（导出超限 -> 申请全量导出）提交 POST 201 后触发分片失效
+      await page.goto('/system/users')
+      await waitForPageSettled(page, { expectRows: true })
+      await page.route('**/api/v1/tenant/users/exports', (route) => {
+        if (route.request().method() === 'POST') {
+          return route.fulfill({
+            status: 422,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              code: 'EXPORT_ROW_LIMIT_EXCEEDED',
+              message: '导出行数超过上限',
+              detail: { limit: 1000 },
+            }),
+          })
+        }
+        return route.continue()
+      })
+      await page.route('**/api/v1/tenant/approvals', (route) => {
+        if (route.request().method() === 'POST') {
+          return route.fulfill({
+            status: 201,
+            contentType: 'application/json',
+            body: JSON.stringify({ approval_id: 'e2e-chunk-reload-check' }),
+          })
+        }
+        return route.continue()
+      })
+      await page.route(/\/(?:src\/api\/generated\/zod\/approvals\/approvals\.zod|assets\/approvals\.zod)/, (route) =>
+        route.abort('failed'),
+      )
+
+      await page.getByRole('button', { name: '导出' }).click()
+      await page.getByRole('button', { name: '确认导出' }).click()
+      await page.getByTestId('request-archive-export-btn').click()
+      const approvalDialog = page.locator('[role="dialog"]').last()
+      await expect(approvalDialog).toBeVisible({ timeout: 10_000 })
+      await approvalDialog.locator('#create-approval-reason').fill('回归验证：弹窗内 POST 成功后分片失效顶层阻断提示')
+      await approvalDialog.getByRole('button', { name: '提交全量导出审批' }).click()
+
+      const chunkPrompt = page.getByTestId('chunk-reload-prompt-modal')
+      await expect(chunkPrompt).toBeVisible({ timeout: 10_000 })
+      await expect(chunkPrompt.getByText('页面已更新，请刷新')).toBeVisible()
+      await expect(chunkPrompt.getByText('刚才提交的操作已在服务端执行成功')).toBeVisible()
+      await expect(chunkPrompt.getByText(/请勿重复提交/)).toBeVisible()
+      await assertDialogCenteredAndBounded(page, '分片失效刷新提示弹窗', MODAL_VIEWPORTS[0])
+
+      const reloadBtn = page.getByTestId('chunk-reload-action-btn')
+      await expect(reloadBtn).toBeFocused()
+
+      const chunkStackCheck = await page.evaluate(() => {
+        const promptEl = document.querySelector('[data-testid="chunk-reload-prompt-modal"]')
+        const actionEl = document.querySelector('[data-testid="chunk-reload-action-btn"]')
+        const promptBackdrop = promptEl?.closest<HTMLElement>('[data-slot="modal-backdrop"]') ?? null
+        const allBackdrops = Array.from(document.querySelectorAll<HTMLElement>('[data-slot="modal-backdrop"]'))
+        const businessBackdrop = allBackdrops.find((el) => el !== promptBackdrop) ?? null
+        const btnRect = actionEl?.getBoundingClientRect()
+        const hitEl = btnRect
+          ? document.elementFromPoint(btnRect.left + btnRect.width / 2, btnRect.top + btnRect.height / 2)
+          : null
+        return {
+          promptInsideRoot: Boolean(promptEl && document.getElementById('root')?.contains(promptEl)),
+          promptZIndex: promptBackdrop ? Number.parseInt(window.getComputedStyle(promptBackdrop).zIndex, 10) : 0,
+          businessZIndex: businessBackdrop ? Number.parseInt(window.getComputedStyle(businessBackdrop).zIndex, 10) : 0,
+          businessInert: Boolean(businessBackdrop?.inert),
+          promptInert: Boolean(promptBackdrop?.inert),
+          hitMatchesAction: Boolean(actionEl && hitEl && (hitEl === actionEl || actionEl.contains(hitEl))),
+        }
+      })
+      expect(chunkStackCheck.promptInsideRoot).toBe(false)
+      expect(chunkStackCheck.promptZIndex).toBeGreaterThan(chunkStackCheck.businessZIndex)
+      expect(chunkStackCheck.businessInert).toBe(true)
+      expect(chunkStackCheck.promptInert).toBe(false)
+      expect(chunkStackCheck.hitMatchesAction).toBe(true)
+
+      await page.keyboard.press('Tab')
+      await expect(reloadBtn).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(chunkPrompt).toBeVisible()
+
+      // 2) 新开页面在字典类型弹窗打开期间触发 503 SYSTEM_MAINTENANCE，验证维护门禁同样位于业务弹窗之上、可见且获焦
+      const maintPage = await ctx.newPage()
+      await maintPage.goto('/system/dictionaries')
+      await waitForPageSettled(maintPage)
+      await maintPage.getByRole('button', { name: '新建类型' }).click()
+      const dictDialog = maintPage.locator('[role="dialog"]').last()
+      await expect(dictDialog).toBeVisible({ timeout: 10_000 })
+
+      await maintPage.route('**/api/v1/tenant/dictionaries/types', (route) => {
+        if (route.request().method() === 'POST') {
+          return route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              code: 'SYSTEM_MAINTENANCE',
+              message: '系统正在计划维护升级，请稍后再试',
+              detail: null,
+            }),
+          })
+        }
+        return route.continue()
+      })
+
+      await dictDialog.getByPlaceholder('如 customer_level').fill(`maint_check_${RUN_TAG}`)
+      await dictDialog.getByPlaceholder('如 客户等级').fill('维护遮罩回归检查')
+      await dictDialog.getByRole('button', { name: '确认新建' }).click()
+
+      const maintOverlay = maintPage.getByTestId('system-maintenance-overlay')
+      await expect(maintOverlay).toBeVisible({ timeout: 10_000 })
+      await expect(maintOverlay.getByText('系统正在计划维护升级，请稍后再试')).toBeVisible()
+
+      const checkNowBtn = maintOverlay.getByRole('button', { name: '立即检查恢复状态' })
+      await expect(checkNowBtn).toBeFocused()
+
+      const maintStackCheck = await maintPage.evaluate(() => {
+        const overlayEl = document.querySelector('[data-testid="system-maintenance-overlay"]')
+        const actionEl = Array.from(overlayEl?.querySelectorAll('button') ?? []).find((btn) =>
+          btn.textContent.includes('立即检查恢复状态'),
+        )
+        const maintBackdrop = overlayEl?.closest<HTMLElement>('[data-slot="modal-backdrop"]') ?? null
+        const allBackdrops = Array.from(document.querySelectorAll<HTMLElement>('[data-slot="modal-backdrop"]'))
+        const businessBackdrop = allBackdrops.find((el) => el !== maintBackdrop) ?? null
+        const btnRect = actionEl?.getBoundingClientRect()
+        const hitEl = btnRect
+          ? document.elementFromPoint(btnRect.left + btnRect.width / 2, btnRect.top + btnRect.height / 2)
+          : null
+        return {
+          overlayInsideRoot: Boolean(overlayEl && document.getElementById('root')?.contains(overlayEl)),
+          maintZIndex: maintBackdrop ? Number.parseInt(window.getComputedStyle(maintBackdrop).zIndex, 10) : 0,
+          businessZIndex: businessBackdrop ? Number.parseInt(window.getComputedStyle(businessBackdrop).zIndex, 10) : 0,
+          businessInert: Boolean(businessBackdrop?.inert),
+          maintInert: Boolean(maintBackdrop?.inert),
+          hitMatchesAction: Boolean(actionEl && hitEl && (hitEl === actionEl || actionEl.contains(hitEl))),
+        }
+      })
+      expect(maintStackCheck.overlayInsideRoot).toBe(false)
+      expect(maintStackCheck.maintZIndex).toBeGreaterThan(maintStackCheck.businessZIndex)
+      expect(maintStackCheck.businessInert).toBe(true)
+      expect(maintStackCheck.maintInert).toBe(false)
+      expect(maintStackCheck.hitMatchesAction).toBe(true)
+
+      await maintPage.keyboard.press('Tab')
+      await expect(checkNowBtn).toBeFocused()
+      await maintPage.keyboard.press('Escape')
+      await expect(maintOverlay).toBeVisible()
     } finally {
       await ctx.close()
     }

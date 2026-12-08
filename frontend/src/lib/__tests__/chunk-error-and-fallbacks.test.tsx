@@ -1,3 +1,4 @@
+import { Button, Modal } from '@heroui/react'
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -198,6 +199,140 @@ describe('动态分包加载失败识别与路由兜底 UI (E-08 & PR #192 跟�
     expect(within(modalAfterWrite).getByText('页面已更新，请刷新')).toBeInTheDocument()
     expect(within(modalAfterWrite).getByText('刚才提交的操作已在服务端执行成功')).toBeInTheDocument()
     expect(within(modalAfterWrite).getByText(/请勿重复提交/)).toBeInTheDocument()
+  })
+
+  it('业务表单弹窗打开期间发生写操作后分片加载失败：ChunkReloadPromptModal 通过 Portal 渲染于 body 顶层，可见、获焦且阻断底层业务弹窗操作', async () => {
+    const user = userEvent.setup()
+    const onBusinessModalClose = vi.fn()
+    const chunkFailure = new TypeError(
+      'Failed to fetch dynamically imported module: https://app/assets/dictionaries.zod.js',
+    )
+    const contracts: readonly OperationContract[] = [
+      {
+        operationId: 'createDictionaryType',
+        method: 'POST',
+        pathTemplate: '/api/v1/tenant/dictionaries/types',
+        pattern: /^\/api\/v1\/tenant\/dictionaries\/types$/,
+        statuses: {
+          201: () => Promise.reject(chunkFailure),
+        },
+      },
+    ]
+
+    const apiFetch = createApiFetch(contracts, {
+      allowedOrigin: 'https://app.example.com',
+      fetchImpl: () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ ok: true }), {
+            status: 201,
+            headers: { 'content-type': 'application/json' },
+          }),
+        ),
+    })
+
+    const rootContainer = document.createElement('div')
+    rootContainer.id = 'root'
+    document.body.appendChild(rootContainer)
+
+    try {
+      render(
+        <>
+          <Modal.Backdrop
+            isOpen
+            isDismissable
+            onOpenChange={(open) => {
+              if (!open) {
+                onBusinessModalClose()
+              }
+            }}
+          >
+            <Modal.Container placement="center">
+              <Modal.Dialog data-testid="business-form-modal">
+                <Modal.Header>
+                  <Modal.Heading>新建字典类型</Modal.Heading>
+                </Modal.Header>
+                <Modal.Body>
+                  <input aria-label="类型编码" defaultValue="customer_level" />
+                </Modal.Body>
+                <Modal.Footer>
+                  <Button type="button" variant="primary">
+                    确认新建
+                  </Button>
+                </Modal.Footer>
+              </Modal.Dialog>
+            </Modal.Container>
+          </Modal.Backdrop>
+          <ChunkReloadPromptModal />
+        </>,
+        { container: rootContainer },
+      )
+
+      const businessDialog = await screen.findByTestId('business-form-modal')
+      const businessSubmitBtn = within(businessDialog).getByRole('button', { name: '确认新建' })
+      act(() => {
+        businessSubmitBtn.focus()
+      })
+      expect(businessSubmitBtn).toHaveFocus()
+
+      // 模拟业务弹窗内 POST 201 成功后懒加载 Zod 分片失败
+      let writeErr: unknown
+      await act(async () => {
+        try {
+          await apiFetch('https://app.example.com/api/v1/tenant/dictionaries/types', { method: 'POST', body: '{}' })
+        } catch (err) {
+          writeErr = err
+        }
+      })
+      expect(isSchemaChunkLoadError(writeErr)).toBe(true)
+
+      const promptDialog = await screen.findByTestId('chunk-reload-prompt-modal')
+      expect(promptDialog).toBeVisible()
+      expect(promptDialog).toHaveAttribute('role', 'alertdialog')
+      expect(rootContainer.contains(promptDialog)).toBe(false)
+      expect(within(promptDialog).getByText('页面已更新，请刷新')).toBeInTheDocument()
+      expect(within(promptDialog).getByText(/请勿重复提交/)).toBeInTheDocument()
+
+      const businessBackdrop = businessDialog.closest('[data-slot="modal-backdrop"]')
+      const promptBackdrop = promptDialog.closest('[data-slot="modal-backdrop"]')
+      expect(businessBackdrop).not.toBeNull()
+      expect(promptBackdrop).not.toBeNull()
+      expect(promptBackdrop).toHaveAttribute('data-react-aria-top-layer', 'true')
+      expect(promptBackdrop?.className).toContain('z-[calc(var(--z-index-toast)+10)]')
+      expect(
+        businessBackdrop && promptBackdrop
+          ? Boolean(businessBackdrop.compareDocumentPosition(promptBackdrop) & Node.DOCUMENT_POSITION_FOLLOWING)
+          : false,
+      ).toBe(true)
+
+      // 提示弹窗及其所有祖先不得被底层业务弹窗 aria-hidden / inert 隐藏
+      for (let el: HTMLElement | null = promptDialog; el && el !== document.body; el = el.parentElement) {
+        expect(el.getAttribute('aria-hidden')).not.toBe('true')
+        expect(el.inert).not.toBe(true)
+      }
+
+      // 底层业务弹窗须被 React Aria 阻断（inert 或 aria-hidden="true"）
+      await waitFor(() => {
+        const blocked =
+          (businessBackdrop instanceof HTMLElement && businessBackdrop.inert) ||
+          businessBackdrop?.getAttribute('aria-hidden') === 'true'
+        expect(blocked).toBe(true)
+      })
+
+      // “刷新页面”主按钮必须获焦且 Tab 焦点锁定在提示弹窗内，Escape 不可关闭
+      const reloadBtn = within(promptDialog).getByTestId('chunk-reload-action-btn')
+      await waitFor(() => {
+        expect(reloadBtn).toHaveFocus()
+      })
+
+      await user.tab()
+      expect(promptDialog.contains(document.activeElement)).toBe(true)
+
+      await user.keyboard('{Escape}')
+      expect(screen.getByTestId('chunk-reload-prompt-modal')).toBeInTheDocument()
+      expect(onBusinessModalClose).not.toHaveBeenCalled()
+    } finally {
+      rootContainer.remove()
+    }
   })
 
   it('getCurrentSession 发起网络请求前即并行预加载 session.zod 分片，避免与 /api/v1/session/me 串行瀑布', async () => {
