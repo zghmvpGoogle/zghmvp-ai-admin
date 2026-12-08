@@ -400,4 +400,80 @@ describe('ProfilePage 个人中心与设备管理', () => {
       manager.dispose()
     }
   })
+
+  test('排障会话下个人中心隐藏编辑资料按钮并展示排障只读标识且不展示员工资料卡片', async () => {
+    const supportProfile: MyProfileResponse = {
+      account: {
+        account_id: '00000000-0000-4000-8000-000000000001',
+        username: 'ops_admin',
+        display_name: '运维排障员',
+        email: 'ops@example.com',
+        last_login_at: '2026-12-05T08:00:00Z',
+        password_changed_at: '2026-12-01T08:00:00Z',
+        created_at: '2026-11-01T08:00:00Z',
+        is_platform_admin: true,
+      },
+      workspace: {
+        session_type: SessionType.tenant,
+        tenant: { code: 'alpha', name: '开发租户 Alpha' },
+      },
+      employee: null,
+    }
+
+    server.use(
+      http.post('*/api/v1/session/refresh', () =>
+        HttpResponse.json(
+          {
+            access_token: 'tok-support',
+            expires_in: 900,
+            session_type: SessionType.tenant,
+            session_version: 2,
+            tenant_id: TENANT_ID,
+            support_grant_id: '00000000-0000-4000-8000-000000000777',
+          },
+          { status: 200 },
+        ),
+      ),
+      http.get('*/api/v1/session/me', () =>
+        HttpResponse.json<CurrentSessionResponse>(
+          {
+            session_type: SessionType.tenant,
+            session_version: 2,
+            password_change_required: false,
+            can_enter_platform: true,
+            account: {
+              account_id: supportProfile.account.account_id,
+              username: supportProfile.account.username,
+              display_name: supportProfile.account.display_name,
+              email: supportProfile.account.email,
+            },
+            tenant: { tenant_id: TENANT_ID, code: 'alpha', name: '开发租户 Alpha' },
+            employee: null,
+            support: {
+              grant_id: '00000000-0000-4000-8000-000000000777',
+              tenant_name: '开发租户 Alpha',
+              expires_at: '2026-12-08T12:00:00Z',
+              grantor_display_name: '张明',
+            },
+            menus: [{ key: 'tenant.users.employees', title: '用户管理', path: '/system/users' }],
+            permissions: ['user:employee:read'],
+            display: { watermark: { enabled: true, text: '运维排障员 ops_admin' } },
+          },
+          { status: 200 },
+        ),
+      ),
+      http.get('*/api/v1/profile/me', () => HttpResponse.json(supportProfile, { status: 200 })),
+      http.get('*/api/v1/profile/sessions', () => HttpResponse.json(makeSessionsFixture(), { status: 200 })),
+    )
+
+    const { manager } = mountProfileApp('/profile')
+    try {
+      const accountCard = await screen.findByTestId('profile-account-card')
+      expect(within(accountCard).getByText('排障只读')).toBeInTheDocument()
+      expect(within(accountCard).queryByRole('button', { name: '编辑资料' })).not.toBeInTheDocument()
+      expect(screen.queryByTestId('profile-employee-card')).not.toBeInTheDocument()
+    } finally {
+      manager.dispose()
+    }
+  })
 })

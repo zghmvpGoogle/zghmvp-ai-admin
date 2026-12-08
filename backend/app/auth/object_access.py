@@ -91,6 +91,9 @@ async def check_object_access(
     manage_permission: str | None = None,
 ) -> ObjectAccessResult:
     """判定当前租户主体对单个业务对象是否具备读/编辑权（所有者 / 全量管理码 / 员工或部门含下级协作者）。"""
+    if ctx.is_support_session:
+        return ObjectAccessResult(can_read=False, can_edit=False, is_owner=False, via_manage_permission=False)
+
     is_owner = ctx.employee_id == owner_employee_id
     via_manage = bool(manage_permission and ctx.grants.has_permission_anywhere(manage_permission))
     if is_owner or via_manage:
@@ -149,6 +152,8 @@ async def list_granted_object_ids(
     manage_permission: str | None = None,
 ) -> set[UUID] | None:
     """查询当前主体经 object_grants 可见的对象编号集合；若持有 manage_permission 返回 None（全量可见）。"""
+    if ctx.is_support_session:
+        return set()
     if manage_permission and ctx.grants.has_permission_anywhere(manage_permission):
         return None
 

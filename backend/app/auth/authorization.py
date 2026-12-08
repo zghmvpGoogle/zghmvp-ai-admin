@@ -37,6 +37,7 @@ from app.auth.tenant_audit import (
 from app.core.errors import AppError, ErrorCode
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
 from app.db.platform.plans import Plan
+from app.db.platform.support_access import SupportAccessGrant
 from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
 from app.db.tenant.rbac import PolicyVersion
 
@@ -375,6 +376,7 @@ async def refresh_tenant_grants(
     now: datetime | None = None,
 ) -> TenantContext:
     """关键操作实时重算入口（fresh=True）：绝不读写缓存，可选重读平台库实时套餐权限码并返回新上下文。"""
+    effective_now = now if now is not None else datetime.now(UTC)
     live_plan_permissions = ctx.plan_permissions
     if platform_session is not None:
         row = (
@@ -394,6 +396,65 @@ async def refresh_tenant_grants(
             raise RuntimeError(f"租户 {ctx.tenant_id} 绑定的功能套餐不存在")
         live_plan_permissions = frozenset(row[1])
 
+    if ctx.is_support_session and ctx.support_spec is None:
+        raise RuntimeError("排障会话缺少 SupportGrantSpec 边界定义")
+
+    if ctx.support_spec is not None:
+        if effective_now >= ctx.support_spec.expires_at:
+            raise AppError(
+                ErrorCode.TENANT_UNAVAILABLE,
+                "排障授权已到期或已失效，请重新选择工作区",
+                detail={"reason": "support_access_ended"},
+            )
+        if platform_session is not None:
+            support_row = (
+                await platform_session.execute(
+                    select(SupportAccessGrant, PlatformAccount.status, TenantMembership.status)
+                    .outerjoin(PlatformAccount, PlatformAccount.id == SupportAccessGrant.grantor_account_id)
+                    .outerjoin(
+                        TenantMembership,
+                        (TenantMembership.tenant_id == SupportAccessGrant.tenant_id)
+                        & (TenantMembership.account_id == SupportAccessGrant.grantor_account_id),
+                    )
+                    .where(SupportAccessGrant.id == ctx.support_spec.grant_id)
+                )
+            ).one_or_none()
+            if support_row is not None:
+                s_grant, grantor_acc_status, grantor_mem_status = support_row
+                if (
+                    s_grant.revoked_at is not None
+                    or effective_now >= s_grant.expires_at
+                    or grantor_acc_status is not PlatformAccountStatus.ACTIVE
+                    or grantor_mem_status is not TenantMembershipStatus.ACTIVE
+                ):
+                    raise AppError(
+                        ErrorCode.TENANT_UNAVAILABLE,
+                        "排障授权已到期或已失效，请重新选择工作区",
+                        detail={"reason": "support_access_ended"},
+                    )
+        loaded = await load_raw_grants(
+            tenant_session,
+            employee_id=ctx.support_spec.grantor_employee_id,
+            now=effective_now,
+            include_delegations=False,
+        )
+        support_raw = build_support_subject_grants(
+            loaded.raw,
+            support_grant_id=ctx.support_spec.grant_id,
+            departments=loaded.departments,
+            allowed_permission_codes=ctx.support_spec.permission_codes,
+            scope_department_ids=ctx.support_spec.department_ids,
+            max_field_level=ctx.support_spec.max_field_level,
+            expires_at=ctx.support_spec.expires_at,
+            plan_permissions=live_plan_permissions,
+        )
+        fresh_grants = TenantGrants(
+            raw=support_raw,
+            plan_permissions=live_plan_permissions,
+            policy_version=loaded.policy_version,
+        )
+        return replace(ctx, plan_permissions=live_plan_permissions, grants=fresh_grants)
+
     fresh_grants = await load_tenant_grants(
         tenant_session,
         tenant_id=ctx.tenant_id,
@@ -401,7 +462,7 @@ async def refresh_tenant_grants(
         plan_permissions=live_plan_permissions,
         cache=None,
         fresh=True,
-        now=now,
+        now=effective_now,
         platform_session=platform_session,
     )
     return replace(ctx, plan_permissions=live_plan_permissions, grants=fresh_grants)

@@ -4,7 +4,7 @@
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -12,7 +12,7 @@ from typing import Any, Final, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.permissions import PLATFORM_TASK_READ, TASK_ITEM_READ
@@ -1017,10 +1017,12 @@ async def list_tenant_tasks(
     status: TaskStatus | None = None,
     kind: str | None = None,
     initiator_employee_id: UUID | None = None,
+    allowed_initiator_employee_ids: Collection[UUID] | None = None,
+    include_unowned: bool = True,
     page: int = 1,
     page_size: int = 20,
 ) -> tuple[list[TaskRecord], int]:
-    """查询本租户全部 listed 业务任务（严禁混入系统任务或其他租户/平台任务）。"""
+    """查询本租户受控数据范围内的 listed 业务任务（严禁混入系统任务或其他租户/平台任务）。"""
     tenant_kinds = _kinds_for_workspace(TaskWorkspace.TENANT)
     if not tenant_kinds:
         return [], 0
@@ -1028,6 +1030,16 @@ async def list_tenant_tasks(
         TaskDispatch.tenant_id == tenant_id,
         TaskDispatch.kind.in_(tenant_kinds),
     )
+    if allowed_initiator_employee_ids is not None:
+        scope_clauses = []
+        if allowed_initiator_employee_ids:
+            ordered_ids = tuple(sorted(set(allowed_initiator_employee_ids), key=str))
+            scope_clauses.append(TaskDispatch.initiator_employee_id.in_(ordered_ids))
+        if include_unowned:
+            scope_clauses.append(TaskDispatch.initiator_employee_id.is_(None))
+        if not scope_clauses:
+            return [], 0
+        stmt = stmt.where(or_(*scope_clauses))
     if initiator_employee_id is not None:
         stmt = stmt.where(TaskDispatch.initiator_employee_id == initiator_employee_id)
     return await _paginate_task_query(

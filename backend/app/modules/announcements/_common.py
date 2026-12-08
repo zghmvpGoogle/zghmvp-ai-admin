@@ -11,9 +11,14 @@ from uuid import UUID
 from fastapi import Request
 from fastapi.responses import Response
 from pydantic import JsonValue
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException
 
+from app.auth.authorization import TenantContext, allowed_domains
+from app.auth.object_access import ObjectAccessResult, check_object_access
+from app.auth.permissions import ANNOUNCEMENT_ITEM_MANAGE, ANNOUNCEMENT_ITEM_READ
 from app.core.config_registry import (
     ANNOUNCEMENT_EXPORT_MAX_ROWS_KEY,
     ANNOUNCEMENT_MAX_MIN_READ_SECONDS_KEY,
@@ -27,6 +32,10 @@ from app.core.config_registry import (
 )
 from app.core.config_store import get_config_value, get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
+from app.db.announcement_enums import AnnouncementStatus
+from app.db.tenant.announcements import Announcement
+from app.db.tenant.employees import Employee
+from app.db.tenant.object_grants import ObjectGrantObjectType
 from app.modules.announcements.schemas import (
     AnnouncementTargets,
     NotificationLevel,
@@ -418,6 +427,37 @@ async def parse_single_asset_upload(
 
 def iter_upload_chunks(upload: UploadFile) -> AsyncIterator[bytes]:
     return _iter_upload_chunks(upload)
+
+
+async def check_tenant_announcement_access(
+    tenant_session: AsyncSession,
+    *,
+    ctx: TenantContext,
+    ann: Announcement,
+) -> ObjectAccessResult:
+    """判定租户公告读/编辑访问权限：排障会话严格隔离草稿并按创建人主部门域只读放行。"""
+    if ctx.is_support_session:
+        if ann.status == AnnouncementStatus.DRAFT.value:
+            return ObjectAccessResult(can_read=False, can_edit=False, is_owner=False, via_manage_permission=False)
+        readable_domains = allowed_domains(ctx, ANNOUNCEMENT_ITEM_READ)
+        if not readable_domains:
+            return ObjectAccessResult(can_read=False, can_edit=False, is_owner=False, via_manage_permission=False)
+        owner_dept_id = (
+            await tenant_session.execute(
+                select(Employee.primary_department_id).where(Employee.id == ann.owner_employee_id)
+            )
+        ).scalar_one_or_none()
+        can_read = owner_dept_id is not None and owner_dept_id in readable_domains
+        return ObjectAccessResult(can_read=can_read, can_edit=False, is_owner=False, via_manage_permission=False)
+
+    return await check_object_access(
+        tenant_session,
+        ctx=ctx,
+        object_type=ObjectGrantObjectType.ANNOUNCEMENT,
+        object_id=ann.id,
+        owner_employee_id=ann.owner_employee_id,
+        manage_permission=ANNOUNCEMENT_ITEM_MANAGE,
+    )
 
 
 def compute_version_ended_at(

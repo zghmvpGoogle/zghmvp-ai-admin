@@ -2,6 +2,7 @@ import { Alert, AlertDialog, Button, Card, CloseButton, Spinner } from '@heroui/
 import { useQueryClient } from '@tanstack/react-query'
 import { Building2, KeyRound, Laptop, LogOut, Pencil, ShieldCheck, User } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { useStore } from 'zustand'
 
 import { ErrorCode, SessionType, type MySessionItem } from '@/api/generated/model'
 import { ProChip, ProRowActions, ProTable, type ProTableColumn } from '@/components/common'
@@ -40,6 +41,7 @@ function formatWorkspaceLabel(item: MySessionItem): string {
 
 export function ProfilePage({ sessionManager = defaultSessionManager }: ProfilePageProps) {
   const queryClient = useQueryClient()
+  const isSupportSession = useStore(sessionManager.store, (state) => state.session?.support != null)
   const [sessionsPage, setSessionsPage] = useState(1)
   const [sessionsPageSize, setSessionsPageSize] = useState(20)
 
@@ -260,17 +262,21 @@ export function ProfilePage({ sessionManager = defaultSessionManager }: ProfileP
                 <ShieldCheck className="size-4 text-accent" aria-hidden="true" />
                 <Card.Title className="text-sm font-semibold text-foreground">账号信息</Card.Title>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onPress={() => {
-                  setFeedback(null)
-                  setEditDrawerOpen(true)
-                }}
-              >
-                <Pencil className="size-3.5" aria-hidden="true" />
-                编辑资料
-              </Button>
+              {isSupportSession ? (
+                <ProChip tone="default">排障只读</ProChip>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onPress={() => {
+                    setFeedback(null)
+                    setEditDrawerOpen(true)
+                  }}
+                >
+                  <Pencil className="size-3.5" aria-hidden="true" />
+                  编辑资料
+                </Button>
+              )}
             </Card.Header>
             <Card.Content className="p-4">
               <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm @lg:grid-cols-2 @4xl:grid-cols-3">

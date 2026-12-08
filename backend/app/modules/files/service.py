@@ -17,11 +17,12 @@ from uuid import UUID, uuid4
 from weakref import WeakKeyDictionary
 
 from fastapi.responses import Response, StreamingResponse
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.authorization import TenantContext
+from app.auth.authorization import TenantContext, align_read_grants_to_snapshot, allowed_domains, scope_filter
 from app.auth.guard import UtcClock, read_clock, utc_now
+from app.auth.permissions import FILE_ITEM_READ
 from app.core.config_registry import (
     PAGE_SIZE_MAX_KEY,
     RETENTION_DELETED_ATTACHMENT_DAYS_KEY,
@@ -36,7 +37,8 @@ from app.core.settings import FileDeliveryMode
 from app.db.platform.files import PlatformStoredFile
 from app.db.platform.plans import Plan
 from app.db.platform.tenants import Tenant
-from app.db.tenant.employees import Employee
+from app.db.tenant.departments import Department
+from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.files import FileCategory, FileStatus, StoredFile, TenantStorageUsage
 from app.modules.files.schemas import (
     FileBoundObjectSummary,
@@ -1686,8 +1688,7 @@ async def list_tenant_files(
     tenant_session: AsyncSession,
     query: ListTenantFilesQuery,
 ) -> TenantFileListResponse:
-    """分页查询本租户文件元数据清单（不含下载入口、不返回存储键与 SHA-256）。"""
-    _ = ctx
+    """分页查询本租户受控数据范围内的文件元数据清单（不含下载入口、不返回存储键与 SHA-256）。"""
     if query.created_from is not None and query.created_to is not None and query.created_from > query.created_to:
         raise AppError(
             ErrorCode.VALIDATION_FAILED,
@@ -1703,9 +1704,28 @@ async def list_tenant_files(
             },
         )
 
+    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
     effective_page_size = min(query.page_size, _get_page_size_max())
 
-    conditions = []
+    member_scope_clause = scope_filter(
+        aligned_ctx,
+        FILE_ITEM_READ,
+        domain_column=Employee.primary_department_id,
+        owner_column=StoredFile.owner_employee_id,
+    )
+    root_dept_id = (
+        await tenant_session.execute(select(Department.id).where(Department.parent_id.is_(None)))
+    ).scalar_one_or_none()
+    if root_dept_id is not None and root_dept_id in allowed_domains(aligned_ctx, FILE_ITEM_READ):
+        visibility_clause = or_(
+            member_scope_clause,
+            StoredFile.owner_employee_id.is_(None),
+            Employee.employee_type == EmployeeType.SYSTEM.value,
+        )
+    else:
+        visibility_clause = member_scope_clause
+
+    conditions = [visibility_clause]
     if query.category is not None:
         conditions.append(StoredFile.category == query.category.value)
     if query.status is not None:
@@ -1720,7 +1740,16 @@ async def list_tenant_files(
     if query.created_to is not None:
         conditions.append(StoredFile.created_at <= query.created_to)
 
-    total = int((await tenant_session.execute(select(func.count(StoredFile.id)).where(*conditions))).scalar_one())
+    total = int(
+        (
+            await tenant_session.execute(
+                select(func.count(StoredFile.id))
+                .select_from(StoredFile)
+                .outerjoin(Employee, Employee.id == StoredFile.owner_employee_id)
+                .where(*conditions)
+            )
+        ).scalar_one()
+    )
 
     if query.sort is FileListSort.CREATED_AT_ASC:
         order_clauses = (StoredFile.created_at.asc(), StoredFile.id.asc())
@@ -1735,7 +1764,12 @@ async def list_tenant_files(
     rows = list(
         (
             await tenant_session.execute(
-                select(StoredFile).where(*conditions).order_by(*order_clauses).offset(offset).limit(effective_page_size)
+                select(StoredFile)
+                .outerjoin(Employee, Employee.id == StoredFile.owner_employee_id)
+                .where(*conditions)
+                .order_by(*order_clauses)
+                .offset(offset)
+                .limit(effective_page_size)
             )
         )
         .scalars()

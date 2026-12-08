@@ -12,8 +12,9 @@ from fastapi import Request
 from fastapi.responses import Response
 from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from app.auth.authorization import TenantContext, has_permission_anywhere
+from app.auth.authorization import TenantContext, allowed_domains, has_permission_anywhere
 from app.auth.guard import (
     AuthenticatedSession,
     UtcClock,
@@ -29,7 +30,7 @@ from app.auth.object_access import (
     list_object_grants,
     replace_object_grants,
 )
-from app.auth.permissions import ANNOUNCEMENT_DRAFT_EDIT, ANNOUNCEMENT_ITEM_MANAGE
+from app.auth.permissions import ANNOUNCEMENT_DRAFT_EDIT, ANNOUNCEMENT_ITEM_MANAGE, ANNOUNCEMENT_ITEM_READ
 from app.auth.tenant_audit import (
     TenantAuditAction,
     TenantAuditActorType,
@@ -60,6 +61,7 @@ from app.db.tenant.object_grants import ObjectGrantAccessLevel, ObjectGrantGrant
 from app.modules.announcements._common import (
     ANNOUNCEMENT_OBJECT_TYPE,
     PLATFORM_ANNOUNCEMENT_OBJECT_TYPE,
+    check_tenant_announcement_access,
     clamp_page_size,
     escape_like,
     iter_upload_chunks,
@@ -218,6 +220,8 @@ async def download_announcement_staged_asset(
     delivery_mode: FileDeliveryMode,
 ) -> Response:
     """预览/下载本人上传的租户暂存公告素材（他人暂存或非 staged 一律 NOT_FOUND）。"""
+    if ctx.is_support_session:
+        raise AppError(ErrorCode.NOT_FOUND, _ASSET_NOT_FOUND)
     record = await files_service.get_stored_file_by_id(tenant_session, file_id)
     if record is None or record.status != FileStatus.STAGED.value or record.owner_employee_id != ctx.employee_id:
         raise AppError(ErrorCode.NOT_FOUND, _ASSET_NOT_FOUND)
@@ -384,6 +388,37 @@ async def _build_tenant_detail(
         .scalars()
         .all()
     )
+    if ctx.is_support_session:
+        if not versions:
+            raise AppError(ErrorCode.NOT_FOUND, _ANNOUNCEMENT_NOT_FOUND)
+        latest_ver = versions[0]
+        return AnnouncementDetailResponse(
+            id=ann.id,
+            status=AnnouncementStatus(ann.status),
+            version=ann.version,
+            title=latest_ver.title,
+            summary=latest_ver.summary,
+            content=revalidate_stored_tiptap(latest_ver.content),
+            level=NotificationLevel(latest_ver.level),
+            enforced=bool(latest_ver.enforced),
+            min_read_seconds=latest_ver.min_read_seconds,
+            targets=dict(latest_ver.targets or {}),
+            scheduled_at=latest_ver.scheduled_at,
+            expires_at=latest_ver.expires_at,
+            pinned=bool(latest_ver.pinned),
+            current_version_no=ann.current_version_no,
+            owner_id=ann.owner_employee_id,
+            owner_name=owner_name,
+            can_edit=False,
+            can_manage_collaborators=False,
+            revoked_at=ann.revoked_at,
+            revoke_reason=ann.revoke_reason,
+            created_at=ann.created_at,
+            updated_at=ann.updated_at,
+            versions=[_to_version_summary(v) for v in versions],
+            collaborators=[],
+        )
+
     collaborators = await _load_collaborator_views(tenant_session, ann.id)
     has_manage = has_permission_anywhere(ctx, ANNOUNCEMENT_ITEM_MANAGE)
     sanitized_content = revalidate_stored_tiptap(ann.content)
@@ -405,7 +440,9 @@ async def _build_tenant_detail(
         owner_id=ann.owner_employee_id,
         owner_name=owner_name,
         can_edit=can_edit,
-        can_manage_collaborators=(ann.owner_employee_id == ctx.employee_id or has_manage),
+        can_manage_collaborators=(
+            (not ctx.is_support_session) and (ann.owner_employee_id == ctx.employee_id or has_manage)
+        ),
         revoked_at=ann.revoked_at,
         revoke_reason=ann.revoke_reason,
         created_at=ann.created_at,
@@ -593,31 +630,68 @@ async def list_announcements(
     """分页列出当前用户有对象读权的租户公告（持有 announcement:item:manage 时可见全部）。"""
     eff_page = max(1, page)
     eff_size = clamp_page_size(page_size)
-    granted_ids = await list_granted_object_ids(
-        tenant_session,
-        ctx=ctx,
-        object_type=ObjectGrantObjectType.ANNOUNCEMENT,
-        manage_permission=ANNOUNCEMENT_ITEM_MANAGE,
-    )
-    stmt = select(Announcement, Employee.display_name).join(Employee, Employee.id == Announcement.owner_employee_id)
-    if granted_ids is not None:
-        if granted_ids:
-            stmt = stmt.where(
-                or_(
-                    Announcement.owner_employee_id == ctx.employee_id,
-                    Announcement.id.in_(tuple(granted_ids)),
-                )
+    if ctx.is_support_session:
+        if status is AnnouncementStatus.DRAFT:
+            return AnnouncementListResponse(items=[], total=0, page=eff_page, page_size=eff_size)
+        readable_domains = allowed_domains(ctx, ANNOUNCEMENT_ITEM_READ)
+        if not readable_domains:
+            return AnnouncementListResponse(items=[], total=0, page=eff_page, page_size=eff_size)
+        max_ver_subq = (
+            select(
+                AnnouncementVersion.announcement_id.label("ann_id"),
+                func.max(AnnouncementVersion.version_no).label("max_version_no"),
             )
-        else:
-            stmt = stmt.where(Announcement.owner_employee_id == ctx.employee_id)
+            .group_by(AnnouncementVersion.announcement_id)
+            .subquery()
+        )
+        latest_ver_alias = aliased(AnnouncementVersion)
+        stmt = (
+            select(Announcement, Employee.display_name)
+            .join(Employee, Employee.id == Announcement.owner_employee_id)
+            .join(max_ver_subq, max_ver_subq.c.ann_id == Announcement.id)
+            .join(
+                latest_ver_alias,
+                (latest_ver_alias.announcement_id == Announcement.id)
+                & (latest_ver_alias.version_no == max_ver_subq.c.max_version_no),
+            )
+            .where(
+                Announcement.status != AnnouncementStatus.DRAFT.value,
+                Employee.primary_department_id.in_(tuple(readable_domains)),
+            )
+        )
+        if status is not None:
+            stmt = stmt.where(Announcement.status == status.value)
+        if level is not None:
+            stmt = stmt.where(latest_ver_alias.level == level.value)
+        if keyword is not None and keyword.strip():
+            pattern = f"%{escape_like(keyword.strip())}%"
+            stmt = stmt.where(latest_ver_alias.title.ilike(pattern, escape="\\"))
+    else:
+        granted_ids = await list_granted_object_ids(
+            tenant_session,
+            ctx=ctx,
+            object_type=ObjectGrantObjectType.ANNOUNCEMENT,
+            manage_permission=ANNOUNCEMENT_ITEM_MANAGE,
+        )
+        stmt = select(Announcement, Employee.display_name).join(Employee, Employee.id == Announcement.owner_employee_id)
+        if granted_ids is not None:
+            if granted_ids:
+                stmt = stmt.where(
+                    or_(
+                        Announcement.owner_employee_id == ctx.employee_id,
+                        Announcement.id.in_(tuple(granted_ids)),
+                    )
+                )
+            else:
+                stmt = stmt.where(Announcement.owner_employee_id == ctx.employee_id)
 
-    if status is not None:
-        stmt = stmt.where(Announcement.status == status.value)
-    if level is not None:
-        stmt = stmt.where(Announcement.level == level.value)
-    if keyword is not None and keyword.strip():
-        pattern = f"%{escape_like(keyword.strip())}%"
-        stmt = stmt.where(Announcement.title.ilike(pattern, escape="\\"))
+        if status is not None:
+            stmt = stmt.where(Announcement.status == status.value)
+        if level is not None:
+            stmt = stmt.where(Announcement.level == level.value)
+        if keyword is not None and keyword.strip():
+            pattern = f"%{escape_like(keyword.strip())}%"
+            stmt = stmt.where(Announcement.title.ilike(pattern, escape="\\"))
 
     total = int(await tenant_session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
     rows = (
@@ -668,17 +742,20 @@ async def list_announcements(
     for ann, owner_name in rows:
         ver = latest_versions.get(ann.id)
         viewed_cnt, acked_cnt = receipt_stats.get(ver.id, (0, 0)) if ver is not None else (0, 0)
+        use_published_snapshot = ctx.is_support_session and ver is not None
         items.append(
             AnnouncementListItem(
                 id=ann.id,
                 status=AnnouncementStatus(ann.status),
                 version=ann.version,
-                title=ann.title,
-                summary=ann.summary,
-                level=NotificationLevel(ann.level),
-                enforced=bool(ann.enforced),
-                min_read_seconds=ann.min_read_seconds,
-                pinned=bool(ann.pinned),
+                title=ver.title if (use_published_snapshot and ver is not None) else ann.title,
+                summary=ver.summary if (use_published_snapshot and ver is not None) else ann.summary,
+                level=NotificationLevel(ver.level if (use_published_snapshot and ver is not None) else ann.level),
+                enforced=bool(ver.enforced if (use_published_snapshot and ver is not None) else ann.enforced),
+                min_read_seconds=(
+                    ver.min_read_seconds if (use_published_snapshot and ver is not None) else ann.min_read_seconds
+                ),
+                pinned=bool(ver.pinned if (use_published_snapshot and ver is not None) else ann.pinned),
                 current_version_no=ann.current_version_no,
                 current_version_id=ver.id if ver is not None else None,
                 current_version_status=AnnouncementVersionStatus(ver.status) if ver is not None else None,
@@ -704,14 +781,7 @@ async def get_announcement(
     ann = await tenant_session.get(Announcement, announcement_id)
     if ann is None:
         raise AppError(ErrorCode.NOT_FOUND, _ANNOUNCEMENT_NOT_FOUND)
-    access = await check_object_access(
-        tenant_session,
-        ctx=ctx,
-        object_type=ObjectGrantObjectType.ANNOUNCEMENT,
-        object_id=ann.id,
-        owner_employee_id=ann.owner_employee_id,
-        manage_permission=ANNOUNCEMENT_ITEM_MANAGE,
-    )
+    access = await check_tenant_announcement_access(tenant_session, ctx=ctx, ann=ann)
     if not access.can_read:
         raise AppError(ErrorCode.NOT_FOUND, _ANNOUNCEMENT_NOT_FOUND)
     return await _build_tenant_detail(ctx, tenant_session, ann, can_edit=access.can_edit)
@@ -726,14 +796,7 @@ async def get_announcement_version(
     ann = await tenant_session.get(Announcement, announcement_id)
     if ann is None:
         raise AppError(ErrorCode.NOT_FOUND, _ANNOUNCEMENT_NOT_FOUND)
-    access = await check_object_access(
-        tenant_session,
-        ctx=ctx,
-        object_type=ObjectGrantObjectType.ANNOUNCEMENT,
-        object_id=ann.id,
-        owner_employee_id=ann.owner_employee_id,
-        manage_permission=ANNOUNCEMENT_ITEM_MANAGE,
-    )
+    access = await check_tenant_announcement_access(tenant_session, ctx=ctx, ann=ann)
     if not access.can_read:
         raise AppError(ErrorCode.NOT_FOUND, _ANNOUNCEMENT_NOT_FOUND)
     ver = (
@@ -1129,16 +1192,24 @@ async def download_announcement_asset(
     ann = await tenant_session.get(Announcement, announcement_id)
     if ann is None:
         raise AppError(ErrorCode.NOT_FOUND, _ANNOUNCEMENT_NOT_FOUND)
-    access = await check_object_access(
-        tenant_session,
-        ctx=ctx,
-        object_type=ObjectGrantObjectType.ANNOUNCEMENT,
-        object_id=ann.id,
-        owner_employee_id=ann.owner_employee_id,
-        manage_permission=ANNOUNCEMENT_ITEM_MANAGE,
-    )
+    access = await check_tenant_announcement_access(tenant_session, ctx=ctx, ann=ann)
     if not access.can_read:
         raise AppError(ErrorCode.NOT_FOUND, _ANNOUNCEMENT_NOT_FOUND)
+
+    if ctx.is_support_session:
+        published_ref = (
+            await tenant_session.execute(
+                select(AnnouncementVersionFile.file_id)
+                .join(AnnouncementVersion, AnnouncementVersion.id == AnnouncementVersionFile.version_id)
+                .where(
+                    AnnouncementVersion.announcement_id == ann.id,
+                    AnnouncementVersionFile.file_id == file_id,
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if published_ref is None:
+            raise AppError(ErrorCode.NOT_FOUND, _ASSET_NOT_FOUND)
 
     record = await files_service.get_stored_file_by_id(tenant_session, file_id)
     if (

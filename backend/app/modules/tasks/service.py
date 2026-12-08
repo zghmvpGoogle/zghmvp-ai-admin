@@ -2,11 +2,16 @@
 
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.authorization import TenantContext, align_read_grants_to_snapshot, allowed_domains, scope_filter
 from app.auth.guard import AuthenticatedSession
+from app.auth.permissions import TASK_ITEM_READ
 from app.core.config_registry import PAGE_SIZE_MAX_KEY
 from app.core.config_store import get_config_value
+from app.db.tenant.departments import Department
+from app.db.tenant.employees import Employee, EmployeeType
 from app.modules.tasks.schemas import (
     TaskInitiatorSummary,
     TaskItem,
@@ -127,23 +132,63 @@ async def get_my_task(
 
 
 async def list_tenant_tasks(
+    ctx: TenantContext,
     platform_session: AsyncSession,
+    tenant_session: AsyncSession,
     *,
-    tenant_id: UUID,
     status: TaskStatus | None,
     kind: str | None,
     initiator_employee_id: UUID | None,
     page: int,
     page_size: int,
 ) -> TaskListResponse:
-    """查询本租户全部业务任务（仅限当前租户的 listed 租户任务）。"""
+    """查询本租户受控部门/本人数据范围内的业务任务（仅限当前租户的 listed 租户任务）。"""
     effective_page_size = _clamp_page_size(page_size)
+    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
+
+    dept_rows = (await tenant_session.execute(select(Department.id, Department.parent_id))).all()
+    all_dept_ids = {row[0] for row in dept_rows}
+    root_dept_id = next((row[0] for row in dept_rows if row[1] is None), None)
+    readable_domains = allowed_domains(aligned_ctx, TASK_ITEM_READ)
+    covers_all_departments = bool(all_dept_ids) and all_dept_ids.issubset(readable_domains)
+
+    allowed_initiator_ids: set[UUID] | None = None
+    include_unowned = True
+    if not covers_all_departments:
+        include_unowned = root_dept_id is not None and root_dept_id in readable_domains
+        allowed_initiator_ids = set(
+            (
+                await tenant_session.execute(
+                    select(Employee.id).where(
+                        Employee.employee_type == EmployeeType.MEMBER.value,
+                        scope_filter(
+                            aligned_ctx,
+                            TASK_ITEM_READ,
+                            domain_column=Employee.primary_department_id,
+                            owner_column=Employee.id,
+                        ),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if initiator_employee_id is not None and initiator_employee_id not in allowed_initiator_ids:
+            return TaskListResponse(
+                items=[],
+                total=0,
+                page=page,
+                page_size=effective_page_size,
+            )
+
     records, total = await _list_tenant_tasks(
         platform_session,
-        tenant_id=tenant_id,
+        tenant_id=aligned_ctx.tenant_id,
         status=status,
         kind=kind,
         initiator_employee_id=initiator_employee_id,
+        allowed_initiator_employee_ids=allowed_initiator_ids,
+        include_unowned=include_unowned,
         page=page,
         page_size=effective_page_size,
     )
