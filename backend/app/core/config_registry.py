@@ -20,6 +20,7 @@ PASSWORD_MIN_CHAR_CLASSES_KEY: Final[str] = "security.password_min_char_classes"
 LOGIN_MAX_FAILURES_KEY: Final[str] = "security.login_max_failures"
 LOGIN_FAILURE_WINDOW_SECONDS_KEY: Final[str] = "security.login_failure_window_seconds"
 LOGIN_LOCKOUT_SECONDS_KEY: Final[str] = "security.login_lockout_seconds"
+SECURITY_INACTIVE_MEMBER_DISABLE_DAYS_KEY: Final[str] = "security.inactive_member_disable_days"
 SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY: Final[str] = "session.access_token_ttl_seconds"
 SESSION_IDLE_TIMEOUT_SECONDS_KEY: Final[str] = "session.idle_timeout_seconds"
 SESSION_ABSOLUTE_TIMEOUT_SECONDS_KEY: Final[str] = "session.absolute_timeout_seconds"
@@ -39,6 +40,8 @@ WORKER_CONCURRENCY_KEY: Final[str] = "tasks.worker_concurrency"
 OUTBOX_RELAY_INTERVAL_SECONDS_KEY: Final[str] = "tasks.outbox_relay_interval_seconds"
 UPLOAD_MAX_FILE_MB_KEY: Final[str] = "upload.max_file_mb"
 UPLOAD_MAX_INLINE_IMAGE_MB_KEY: Final[str] = "upload.max_inline_image_mb"
+UPLOAD_MULTIPART_SESSION_TTL_HOURS_KEY: Final[str] = "upload.multipart_session_ttl_hours"
+UPLOAD_MULTIPART_MAX_SIZE_MB_KEY: Final[str] = "upload.multipart_max_size_mb"
 UPLOAD_ALLOWED_EXTENSIONS_KEY: Final[str] = "upload.allowed_extensions"
 RETENTION_DELETED_ATTACHMENT_DAYS_KEY: Final[str] = "retention.deleted_attachment_days"
 RETENTION_STAGED_UPLOAD_DAYS_KEY: Final[str] = "retention.staged_upload_days"
@@ -146,6 +149,15 @@ ALLOWED_UPLOAD_EXTENSIONS_UNIVERSE: Final[frozenset[str]] = frozenset(
 DEFAULT_UPLOAD_ALLOWED_EXTENSIONS: Final[str] = ",".join(sorted(ALLOWED_UPLOAD_EXTENSIONS_UNIVERSE))
 DEFAULT_UPLOAD_MAX_FILE_MB: Final[int] = 20
 DEFAULT_UPLOAD_MAX_INLINE_IMAGE_MB: Final[int] = 5
+DEFAULT_UPLOAD_MULTIPART_SESSION_TTL_HOURS: Final[int] = 24
+MIN_UPLOAD_MULTIPART_SESSION_TTL_HOURS: Final[int] = 1
+MAX_UPLOAD_MULTIPART_SESSION_TTL_HOURS: Final[int] = 168
+DEFAULT_UPLOAD_MULTIPART_MAX_SIZE_MB: Final[int] = 200
+MIN_UPLOAD_MULTIPART_MAX_SIZE_MB: Final[int] = 20
+MAX_UPLOAD_MULTIPART_MAX_SIZE_MB: Final[int] = 1024
+DEFAULT_SECURITY_INACTIVE_MEMBER_DISABLE_DAYS: Final[int] = 90
+MIN_SECURITY_INACTIVE_MEMBER_DISABLE_DAYS: Final[int] = 30
+MAX_SECURITY_INACTIVE_MEMBER_DISABLE_DAYS: Final[int] = 365
 DEFAULT_RETENTION_DELETED_ATTACHMENT_DAYS: Final[int] = 30
 DEFAULT_RETENTION_STAGED_UPLOAD_DAYS: Final[int] = 1
 DEFAULT_RETENTION_AUDIT_DAYS: Final[int] = 365
@@ -688,6 +700,20 @@ for _default_declaration in (
         maximum=86400,
     ),
     ConfigDeclaration(
+        name=SECURITY_INACTIVE_MEMBER_DISABLE_DAYS_KEY,
+        title="非活跃成员自动停用天数",
+        description="成员连续未登录达到该天数后自动停用本租户成员关系（天，租户覆盖仅可调短，永不停用最后一名可用租户管理员）",
+        category=ConfigCategory.SECURITY,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_SECURITY_INACTIVE_MEMBER_DISABLE_DAYS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.DAYS,
+        minimum=MIN_SECURITY_INACTIVE_MEMBER_DISABLE_DAYS,
+        maximum=MAX_SECURITY_INACTIVE_MEMBER_DISABLE_DAYS,
+    ),
+    ConfigDeclaration(
         name=SESSION_ACCESS_TOKEN_TTL_SECONDS_KEY,
         title="访问令牌有效期",
         description="短有效期 JWT 访问令牌签发时长（秒，租户覆盖仅可调短不可调长）",
@@ -798,6 +824,34 @@ for _default_declaration in (
         unit=ConfigUnit.MB,
         minimum=1,
         maximum=20,
+    ),
+    ConfigDeclaration(
+        name=UPLOAD_MULTIPART_SESSION_TTL_HOURS_KEY,
+        title="分片上传会话有效期",
+        description="未完成的分片上传会话保留时长（小时，到期由留存清理自动过期并释放预占配额，租户覆盖仅可调短）",
+        category=ConfigCategory.UPLOAD,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_UPLOAD_MULTIPART_SESSION_TTL_HOURS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.HOURS,
+        minimum=MIN_UPLOAD_MULTIPART_SESSION_TTL_HOURS,
+        maximum=MAX_UPLOAD_MULTIPART_SESSION_TTL_HOURS,
+    ),
+    ConfigDeclaration(
+        name=UPLOAD_MULTIPART_MAX_SIZE_MB_KEY,
+        title="分片上传单文件上限",
+        description="分片续传接口允许的单文件最大体积（MB，租户覆盖仅可调小）",
+        category=ConfigCategory.UPLOAD,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_UPLOAD_MULTIPART_MAX_SIZE_MB,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.MB,
+        minimum=MIN_UPLOAD_MULTIPART_MAX_SIZE_MB,
+        maximum=MAX_UPLOAD_MULTIPART_MAX_SIZE_MB,
     ),
     ConfigDeclaration(
         name=UPLOAD_ALLOWED_EXTENSIONS_KEY,

@@ -140,6 +140,8 @@ class TenantRetentionResult:
     announcement_receipts_purged: int = 0
     ai_conversations_purged: int = 0
     ai_model_calls_purged: int = 0
+    expired_multipart_sessions_cleaned: int = 0
+    orphan_multipart_dirs_deleted: int = 0
 
 
 async def _ensure_and_drop_partitions(
@@ -480,9 +482,19 @@ async def run_tenant_retention_sweep(
                     extra={"tenant_id": str(tenant_id), "error_type": type(exc).__name__},
                 )
 
-        # 4) 清理到期公告收件记录、超期 AI 会话正文与调用计量、重算存储用量并在租户库写入 retention.swept 审计
+        # 4) 清理过期未完成分片会话与孤立分片目录、到期公告收件记录、超期 AI 会话正文与调用计量、重算存储用量并写审计
         effective_access_cutoff = compute_effective_audit_cutoff(effective_now, access_days)
         async with t_sess.begin():
+            (
+                expired_multipart_sessions_cleaned,
+                orphan_multipart_dirs_deleted,
+            ) = await files_service.sweep_expired_multipart_uploads(
+                t_sess,
+                tenant_id=tenant_id,
+                storage_root=storage_root,
+                now=effective_now,
+                orphan_min_age_seconds=_ORPHAN_MIN_AGE_SECONDS,
+            )
             announcement_receipts_purged = await announcements_service.purge_expired_announcement_receipts(
                 t_sess,
                 tenant_id=tenant_id,
@@ -514,6 +526,8 @@ async def run_tenant_retention_sweep(
                     "purged_announcement_receipt_count": announcement_receipts_purged,
                     "purged_ai_conversation_count": ai_conversations_purged,
                     "purged_ai_call_count": ai_model_calls_purged,
+                    "expired_multipart_sessions_cleaned": expired_multipart_sessions_cleaned,
+                    "orphan_multipart_dirs_deleted": orphan_multipart_dirs_deleted,
                     "usage_drifted": recalc.drifted,
                 },
             )
@@ -554,6 +568,8 @@ async def run_tenant_retention_sweep(
         announcement_receipts_purged=announcement_receipts_purged,
         ai_conversations_purged=ai_conversations_purged,
         ai_model_calls_purged=ai_model_calls_purged,
+        expired_multipart_sessions_cleaned=expired_multipart_sessions_cleaned,
+        orphan_multipart_dirs_deleted=orphan_multipart_dirs_deleted,
     )
 
 

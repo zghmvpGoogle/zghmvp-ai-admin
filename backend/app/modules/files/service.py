@@ -8,6 +8,7 @@ import contextlib
 import hashlib
 import hmac
 import logging
+import math
 from collections.abc import AsyncIterable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -18,16 +19,22 @@ from weakref import WeakKeyDictionary
 
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import func, or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.authorization import TenantContext, align_read_grants_to_snapshot, allowed_domains, scope_filter
-from app.auth.guard import UtcClock, read_clock, utc_now
-from app.auth.permissions import FILE_ITEM_READ
+from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
+from app.auth.permissions import FILE_ITEM_READ, FILE_ITEM_UPLOAD
+from app.auth.tenant_audit import TenantAuditAction, TenantAuditActorType, TenantAuditOutcome, write_tenant_audit
 from app.core.config_registry import (
+    DEFAULT_UPLOAD_MULTIPART_MAX_SIZE_MB,
+    DEFAULT_UPLOAD_MULTIPART_SESSION_TTL_HOURS,
     RETENTION_DELETED_ATTACHMENT_DAYS_KEY,
     UPLOAD_ALLOWED_EXTENSIONS_KEY,
     UPLOAD_MAX_FILE_MB_KEY,
     UPLOAD_MAX_INLINE_IMAGE_MB_KEY,
+    UPLOAD_MULTIPART_MAX_SIZE_MB_KEY,
+    UPLOAD_MULTIPART_SESSION_TTL_HOURS_KEY,
     parse_upload_extensions,
 )
 from app.core.config_store import get_config_value, get_tenant_config_value
@@ -39,21 +46,38 @@ from app.db.platform.plans import Plan
 from app.db.platform.tenants import Tenant
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
-from app.db.tenant.files import FileCategory, FileStatus, StoredFile, TenantStorageUsage
+from app.db.tenant.files import (
+    FileCategory,
+    FileStatus,
+    MultipartUploadPart,
+    MultipartUploadSession,
+    MultipartUploadStatus,
+    StoredFile,
+    TenantStorageUsage,
+)
 from app.modules.files.schemas import (
+    AbortMultipartUploadResponse,
+    CompleteMultipartUploadResponse,
     FileBoundObjectSummary,
     FileListSort,
     FileOwnerSummary,
+    InitMultipartUploadRequest,
+    InitMultipartUploadResponse,
     ListTenantFilesQuery,
+    MultipartUploadCategory,
+    MultipartUploadedPartItem,
+    MultipartUploadSessionResponse,
     StorageCategoryUsageItem,
     TenantFileListItem,
     TenantFileListResponse,
     TenantStorageUsageResponse,
+    UploadMultipartPartResponse,
 )
 from app.modules.files.storage import (
     STREAM_CHUNK_SIZE,
     FileTooLargeError,
     StorageNamespace,
+    assemble_multipart_to_tmp,
     build_content_disposition,
     build_storage_key,
     build_x_accel_redirect_path,
@@ -61,13 +85,16 @@ from app.modules.files.storage import (
     find_orphan_paths,
     open_file_nofollow,
     purge_tenant_storage_dirs,
+    remove_multipart_session_dir,
     remove_tenant_storage_tree,
     resolve_storage_path,
     sanitize_filename,
+    scan_orphan_multipart_dirs,
     scan_stale_tenant_storage_candidates,
     sniff_file_content,
     write_async_chunks_to_tmp,
     write_bytes_to_tmp,
+    write_multipart_part_bytes,
 )
 from app.tasks.dispatch import find_inflight_tenant_drop_ids
 
@@ -726,7 +753,16 @@ async def recalculate_usage(
             ).where(StoredFile.status != FileStatus.PURGED.value)
         )
     ).one()
-    actual_bytes = int(agg[0])
+    reserved_multipart_bytes = int(
+        (
+            await tenant_session.execute(
+                select(func.coalesce(func.sum(MultipartUploadSession.total_size_bytes), 0)).where(
+                    MultipartUploadSession.status == MultipartUploadStatus.INITIATED.value
+                )
+            )
+        ).scalar_one()
+    )
+    actual_bytes = int(agg[0]) + reserved_multipart_bytes
     actual_count = int(agg[1])
 
     prev_bytes = int(usage.used_bytes)
@@ -1879,24 +1915,836 @@ async def list_tenant_files(
     )
 
 
+# ---------------------------------------------------------------------------
+# 分片续传服务（v2 S7B-3：初始化预占配额、断点续传、流式合并嗅探与过期清理）
+# ---------------------------------------------------------------------------
+
+_MULTIPART_SERVICE_ACCOUNT_FORBIDDEN_MSG: Final[str] = "服务账号不支持发起个人分片上传"
+_MULTIPART_SESSION_NOT_FOUND_MSG: Final[str] = "分片上传会话不存在或无权访问"
+_MULTIPART_MAX_PARTS: Final[int] = 10_000
+_FORBIDDEN_DECLARED_MIMES: Final[frozenset[str]] = frozenset(
+    {
+        "image/svg+xml",
+        "text/html",
+        "application/xhtml+xml",
+        "application/javascript",
+        "text/javascript",
+        "application/x-javascript",
+        "application/x-msdownload",
+        "application/x-dosexec",
+        "application/x-executable",
+    }
+)
+
+
+def _get_tenant_multipart_max_bytes(tenant_id: UUID) -> int:
+    raw = get_tenant_config_value(UPLOAD_MULTIPART_MAX_SIZE_MB_KEY, tenant_id)
+    max_mb = (
+        raw if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1 else DEFAULT_UPLOAD_MULTIPART_MAX_SIZE_MB
+    )
+    return max_mb * _BYTES_PER_MB
+
+
+def _get_tenant_multipart_ttl_hours(tenant_id: UUID) -> int:
+    raw = get_tenant_config_value(UPLOAD_MULTIPART_SESSION_TTL_HOURS_KEY, tenant_id)
+    return (
+        raw
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1
+        else DEFAULT_UPLOAD_MULTIPART_SESSION_TTL_HOURS
+    )
+
+
+async def _rollback_multipart_sessions(*sessions: AsyncSession) -> None:
+    for sess in sessions:
+        if sess.in_transaction():
+            with contextlib.suppress(Exception):
+                await sess.rollback()
+
+
+async def _lock_and_reserve_multipart_quota(
+    tenant_session: AsyncSession,
+    *,
+    quota_bytes: int,
+    required_bytes: int,
+    now: datetime,
+) -> TenantStorageUsage:
+    """在租户库事务内行锁 tenant_storage_usage 单行并原子预占分片上传配额（暂不增加 file_count）。"""
+    usage = (
+        await tenant_session.execute(
+            select(TenantStorageUsage)
+            .where(TenantStorageUsage.id == 1)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if usage is None:
+        raise RuntimeError("租户库缺少 tenant_storage_usage 初始用量行")
+    if int(usage.used_bytes) + required_bytes > quota_bytes:
+        raise AppError(
+            ErrorCode.PLAN_LIMIT_EXCEEDED,
+            "本租户存储空间已达到套餐上限，请清理历史文件或联系平台管理员升级套餐",
+            detail={
+                "quota": "storage",
+                "used_bytes": int(usage.used_bytes),
+                "limit_bytes": int(quota_bytes),
+                "required_bytes": int(required_bytes),
+            },
+        )
+    usage.used_bytes = int(usage.used_bytes) + required_bytes
+    usage.updated_at = now
+    await tenant_session.flush()
+    return usage
+
+
+async def _lock_and_release_multipart_quota(
+    tenant_session: AsyncSession,
+    *,
+    release_bytes: int,
+    now: datetime,
+) -> TenantStorageUsage:
+    """行锁 tenant_storage_usage 并释放取消/失败/过期分片会话预占的字节配额。"""
+    usage = (
+        await tenant_session.execute(
+            select(TenantStorageUsage)
+            .where(TenantStorageUsage.id == 1)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if usage is None:
+        raise RuntimeError("租户库缺少 tenant_storage_usage 初始用量行")
+    usage.used_bytes = max(0, int(usage.used_bytes) - int(release_bytes))
+    usage.updated_at = now
+    await tenant_session.flush()
+    return usage
+
+
+# 不注册为 AI 工具：大文件分片上传初始化涉及存储配额原子预占，仅供前端上传组件调用。
+async def init_multipart_upload(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    payload: InitMultipartUploadRequest,
+    clock: UtcClock = utc_now,
+) -> InitMultipartUploadResponse:
+    """初始化分片续传会话：校验文件名/扩展名/MIME 白名单与体积上限，行锁原子预占租户配额。"""
+    actor_account_id = ctx.require_human_account_id(_MULTIPART_SERVICE_ACCOUNT_FORBIDDEN_MSG)
+    try:
+        guard_res = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=FILE_ITEM_UPLOAD,
+            clock=clock,
+        )
+        fresh_ctx = guard_res.ctx
+        fresh_ctx.require_human_account_id(_MULTIPART_SERVICE_ACCOUNT_FORBIDDEN_MSG)
+        now = read_clock(clock)
+
+        clean_name, ext = sanitize_filename(payload.original_name)
+        allowed_exts = _get_tenant_upload_extensions(fresh_ctx.tenant_id)
+        if ext not in allowed_exts:
+            raise _validation_error("original_name", "file_type_not_allowed", f"不允许上传 .{ext} 类型的文件")
+
+        if payload.declared_mime_type is not None:
+            mime_base = payload.declared_mime_type.split(";", 1)[0].strip().lower()
+            if mime_base in _FORBIDDEN_DECLARED_MIMES:
+                raise _validation_error("declared_mime_type", "file_type_not_allowed", "不允许上传该 MIME 类型的文件")
+
+        max_bytes = _get_tenant_multipart_max_bytes(fresh_ctx.tenant_id)
+        if payload.total_size_bytes > max_bytes:
+            max_mb = max_bytes // _BYTES_PER_MB
+            raise _validation_error(
+                "total_size_bytes",
+                "file_too_large",
+                f"文件大小超过分片上传上限（最大 {max_mb} MB）",
+            )
+
+        total_parts = math.ceil(payload.total_size_bytes / payload.part_size_bytes)
+        if total_parts < 1 or total_parts > _MULTIPART_MAX_PARTS:
+            raise _validation_error(
+                "part_size_bytes",
+                "too_many_parts",
+                f"分片总数必须在 1 至 {_MULTIPART_MAX_PARTS} 之间，请增大单片大小",
+            )
+
+        # P -> T 顺序读取实时套餐配额，再行锁租户用量表原子预占
+        quota_bytes = await _read_tenant_storage_quota_bytes(platform_session, fresh_ctx.tenant_id)
+        await _lock_and_reserve_multipart_quota(
+            tenant_session,
+            quota_bytes=quota_bytes,
+            required_bytes=payload.total_size_bytes,
+            now=now,
+        )
+
+        ttl_hours = _get_tenant_multipart_ttl_hours(fresh_ctx.tenant_id)
+        expires_at = now + timedelta(hours=ttl_hours)
+        session_id = uuid4()
+        session_row = MultipartUploadSession(
+            id=session_id,
+            category=payload.category.value,
+            owner_account_id=actor_account_id,
+            owner_employee_id=fresh_ctx.employee_id,
+            original_name=clean_name,
+            extension=ext,
+            declared_mime_type=payload.declared_mime_type,
+            total_size_bytes=payload.total_size_bytes,
+            part_size_bytes=payload.part_size_bytes,
+            total_parts=total_parts,
+            expected_sha256=payload.expected_sha256,
+            status=MultipartUploadStatus.INITIATED.value,
+            result_file_id=None,
+            expires_at=expires_at,
+            created_at=now,
+            updated_at=now,
+        )
+        tenant_session.add(session_row)
+        await tenant_session.flush()
+
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.MULTIPART_UPLOAD_INITIATED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=actor_account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="multipart_upload_session",
+            target_id=session_id,
+            detail={
+                "category": payload.category.value,
+                "extension": ext,
+                "total_size_bytes": int(payload.total_size_bytes),
+                "total_parts": total_parts,
+            },
+        )
+        await tenant_session.commit()
+        if platform_session.in_transaction():
+            await platform_session.rollback()
+
+        return InitMultipartUploadResponse(
+            session_id=session_id,
+            category=payload.category,
+            original_name=clean_name,
+            extension=ext,
+            total_size_bytes=payload.total_size_bytes,
+            part_size_bytes=payload.part_size_bytes,
+            total_parts=total_parts,
+            status=MultipartUploadStatus.INITIATED,
+            expires_at=expires_at,
+        )
+    except BaseException:
+        await _rollback_multipart_sessions(tenant_session, platform_session)
+        raise
+
+
+# 不注册为 AI 工具：上传单个二进制分片仅供前端分片上传组件流式传输。
+async def upload_multipart_part(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    session_id: UUID,
+    part_number: int,
+    body_stream: AsyncIterable[bytes],
+    storage_root: Path,
+    clock: UtcClock = utc_now,
+) -> UploadMultipartPartResponse:
+    """上传单个分片：核验本人会话、未过期、精确字节长度，受控落盘并幂等登记分片记录。"""
+    actor_account_id = ctx.require_human_account_id(_MULTIPART_SERVICE_ACCOUNT_FORBIDDEN_MSG)
+    try:
+        guard_res = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=FILE_ITEM_UPLOAD,
+            clock=clock,
+        )
+        fresh_ctx = guard_res.ctx
+        fresh_ctx.require_human_account_id(_MULTIPART_SERVICE_ACCOUNT_FORBIDDEN_MSG)
+        now = read_clock(clock)
+
+        session_row = (
+            await tenant_session.execute(
+                select(MultipartUploadSession)
+                .where(MultipartUploadSession.id == session_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if session_row is None or session_row.owner_account_id != actor_account_id:
+            raise AppError(ErrorCode.NOT_FOUND, _MULTIPART_SESSION_NOT_FOUND_MSG)
+        if session_row.status != MultipartUploadStatus.INITIATED.value:
+            raise AppError(ErrorCode.MULTIPART_UPLOAD_STATE_CONFLICT, "该分片上传会话已结束，无法继续上传分片")
+        if session_row.expires_at <= now:
+            raise AppError(ErrorCode.MULTIPART_UPLOAD_STATE_CONFLICT, "该分片上传会话已过期，请重新发起上传")
+
+        if part_number < 1 or part_number > int(session_row.total_parts):
+            raise _validation_error(
+                "part_number",
+                "invalid_part_number",
+                f"分片序号必须在 1 至 {session_row.total_parts} 之间",
+            )
+
+        if part_number < int(session_row.total_parts):
+            expected_len = int(session_row.part_size_bytes)
+        else:
+            expected_len = int(session_row.total_size_bytes) - int(session_row.part_size_bytes) * (
+                int(session_row.total_parts) - 1
+            )
+
+        buf = bytearray()
+        async for chunk in body_stream:
+            if not chunk:
+                continue
+            if len(buf) + len(chunk) > expected_len:
+                raise _validation_error(
+                    "part",
+                    "part_size_mismatch",
+                    f"第 {part_number} 片字节大小超过预期（应为 {expected_len} 字节）",
+                )
+            buf.extend(chunk)
+        if len(buf) != expected_len:
+            raise _validation_error(
+                "part",
+                "part_size_mismatch",
+                f"第 {part_number} 片字节大小不符（期望 {expected_len} 字节，实际 {len(buf)} 字节）",
+            )
+
+        _part_path, written_size, part_sha256 = await asyncio.to_thread(
+            write_multipart_part_bytes,
+            storage_root,
+            fresh_ctx.tenant_id,
+            session_id,
+            part_number,
+            bytes(buf),
+        )
+
+        upsert_stmt = (
+            pg_insert(MultipartUploadPart)
+            .values(
+                id=uuid4(),
+                session_id=session_id,
+                part_number=part_number,
+                size_bytes=written_size,
+                sha256=part_sha256,
+                uploaded_at=now,
+            )
+            .on_conflict_do_update(
+                constraint="uq_multipart_upload_parts_session_part",
+                set_={
+                    "size_bytes": written_size,
+                    "sha256": part_sha256,
+                    "uploaded_at": now,
+                },
+            )
+        )
+        await tenant_session.execute(upsert_stmt)
+        session_row.updated_at = now
+        await tenant_session.commit()
+        if platform_session.in_transaction():
+            await platform_session.rollback()
+
+        return UploadMultipartPartResponse(
+            session_id=session_id,
+            part_number=part_number,
+            size_bytes=written_size,
+            sha256=part_sha256,
+            uploaded_at=now,
+        )
+    except BaseException:
+        await _rollback_multipart_sessions(tenant_session, platform_session)
+        raise
+
+
+# 不注册为 AI 工具：查询本人分片上传进度仅供断点续传组件使用。
+async def get_multipart_upload_session(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    *,
+    session_id: UUID,
+) -> MultipartUploadSessionResponse:
+    """查询本人分片上传会话元数据及已上传分片列表（按 part_number 升序，用于断点续传）。"""
+    actor_account_id = ctx.require_human_account_id(_MULTIPART_SERVICE_ACCOUNT_FORBIDDEN_MSG)
+    _ = await align_read_grants_to_snapshot(ctx, tenant_session)
+
+    session_row = (
+        await tenant_session.execute(select(MultipartUploadSession).where(MultipartUploadSession.id == session_id))
+    ).scalar_one_or_none()
+    if session_row is None or session_row.owner_account_id != actor_account_id:
+        raise AppError(ErrorCode.NOT_FOUND, _MULTIPART_SESSION_NOT_FOUND_MSG)
+
+    parts = list(
+        (
+            await tenant_session.execute(
+                select(MultipartUploadPart)
+                .where(MultipartUploadPart.session_id == session_id)
+                .order_by(MultipartUploadPart.part_number.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return MultipartUploadSessionResponse(
+        session_id=session_row.id,
+        category=MultipartUploadCategory(session_row.category),
+        original_name=session_row.original_name,
+        extension=session_row.extension,
+        declared_mime_type=session_row.declared_mime_type,
+        total_size_bytes=int(session_row.total_size_bytes),
+        part_size_bytes=int(session_row.part_size_bytes),
+        total_parts=int(session_row.total_parts),
+        expected_sha256=session_row.expected_sha256,
+        status=MultipartUploadStatus(session_row.status),
+        result_file_id=session_row.result_file_id,
+        expires_at=session_row.expires_at,
+        created_at=session_row.created_at,
+        uploaded_parts=[
+            MultipartUploadedPartItem(
+                part_number=int(p.part_number),
+                size_bytes=int(p.size_bytes),
+                sha256=p.sha256,
+                uploaded_at=p.uploaded_at,
+            )
+            for p in parts
+        ],
+    )
+
+
+# 不注册为 AI 工具：合并分片落盘与内容魔数校验仅供前端上传组件调用。
+async def complete_multipart_upload(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    session_id: UUID,
+    storage_root: Path,
+    clock: UtcClock = utc_now,
+) -> CompleteMultipartUploadResponse:
+    """完成分片上传：校验分片齐全 -> 顺序流式合并 -> SHA-256 与 12 类魔数嗅探 -> 落盘为 staged StoredFile。
+
+    若 SHA-256 或内容签名嗅探失败：立即删除临时与分片文件、释放预占配额、标记会话为 aborted 并返回中文校验错误。
+    """
+    actor_account_id = ctx.require_human_account_id(_MULTIPART_SERVICE_ACCOUNT_FORBIDDEN_MSG)
+    tmp_path: Path | None = None
+    final_path: Path | None = None
+    try:
+        guard_res = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=FILE_ITEM_UPLOAD,
+            clock=clock,
+        )
+        fresh_ctx = guard_res.ctx
+        fresh_ctx.require_human_account_id(_MULTIPART_SERVICE_ACCOUNT_FORBIDDEN_MSG)
+        now = read_clock(clock)
+
+        session_row = (
+            await tenant_session.execute(
+                select(MultipartUploadSession)
+                .where(MultipartUploadSession.id == session_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if session_row is None or session_row.owner_account_id != actor_account_id:
+            raise AppError(ErrorCode.NOT_FOUND, _MULTIPART_SESSION_NOT_FOUND_MSG)
+        if session_row.status != MultipartUploadStatus.INITIATED.value:
+            raise AppError(ErrorCode.MULTIPART_UPLOAD_STATE_CONFLICT, "该分片上传会话已结束，无法重复合并")
+        if session_row.expires_at <= now:
+            raise AppError(ErrorCode.MULTIPART_UPLOAD_STATE_CONFLICT, "该分片上传会话已过期，无法完成合并")
+
+        parts = list(
+            (
+                await tenant_session.execute(
+                    select(MultipartUploadPart)
+                    .where(MultipartUploadPart.session_id == session_id)
+                    .order_by(MultipartUploadPart.part_number.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        expected_part_numbers = list(range(1, int(session_row.total_parts) + 1))
+        actual_part_numbers = [int(p.part_number) for p in parts]
+        if actual_part_numbers != expected_part_numbers:
+            missing = sorted(set(expected_part_numbers) - set(actual_part_numbers))
+            preview = "、".join(str(n) for n in missing[:5])
+            raise _validation_error(
+                "parts",
+                "incomplete_parts",
+                f"尚有 {len(missing)} 个分片未上传完成（缺失分片：{preview}），请补传后再完成合并",
+            )
+
+        tmp_path, assembled_size, full_sha256 = await asyncio.to_thread(
+            assemble_multipart_to_tmp,
+            storage_root,
+            fresh_ctx.tenant_id,
+            session_id,
+            int(session_row.total_parts),
+        )
+
+        validation_failure: AppError | None = None
+        sniffed_mime: str | None = None
+        if assembled_size != int(session_row.total_size_bytes):
+            validation_failure = _validation_error(
+                "total_size_bytes",
+                "assembled_size_mismatch",
+                f"合并后的文件大小与声明不符（声明 {session_row.total_size_bytes} 字节，实际 {assembled_size} 字节）",
+            )
+        elif session_row.expected_sha256 is not None and not hmac.compare_digest(
+            full_sha256, session_row.expected_sha256
+        ):
+            validation_failure = _validation_error(
+                "expected_sha256",
+                "sha256_mismatch",
+                "合并后的文件 SHA-256 校验值与预期不一致，上传会话已中止并释放配额",
+            )
+        else:
+            try:
+                sniffed_mime = await asyncio.to_thread(sniff_file_content, tmp_path, session_row.extension)
+            except AppError as exc:
+                validation_failure = exc
+
+        if validation_failure is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+            tmp_path = None
+            with contextlib.suppress(OSError, AppError):
+                await asyncio.to_thread(remove_multipart_session_dir, storage_root, fresh_ctx.tenant_id, session_id)
+
+            session_row.status = MultipartUploadStatus.ABORTED.value
+            session_row.updated_at = now
+            await _lock_and_release_multipart_quota(
+                tenant_session,
+                release_bytes=int(session_row.total_size_bytes),
+                now=now,
+            )
+            await write_tenant_audit(
+                tenant_session,
+                action=TenantAuditAction.MULTIPART_UPLOAD_ABORTED,
+                actor_type=TenantAuditActorType.ACCOUNT,
+                actor_account_id=actor_account_id,
+                actor_employee_id=fresh_ctx.employee_id,
+                outcome=TenantAuditOutcome.ALLOWED,
+                target_type="multipart_upload_session",
+                target_id=session_id,
+                detail={
+                    "category": session_row.category,
+                    "total_size_bytes": int(session_row.total_size_bytes),
+                    "reason": "validation_failed",
+                },
+            )
+            await tenant_session.commit()
+            if platform_session.in_transaction():
+                await platform_session.rollback()
+            raise validation_failure
+
+        assert sniffed_mime is not None
+        file_id = uuid4()
+        category_enum = FileCategory(session_row.category)
+        namespace = StorageNamespace.tenant(fresh_ctx.tenant_id)
+        storage_key = build_storage_key(
+            namespace,
+            category=category_enum,
+            file_id=file_id,
+            created_at=now,
+        )
+        final_path = await asyncio.to_thread(
+            commit_tmp_file,
+            storage_root,
+            namespace,
+            tmp_path,
+            storage_key,
+            file_id=file_id,
+        )
+        tmp_path = None
+
+        usage = (
+            await tenant_session.execute(
+                select(TenantStorageUsage)
+                .where(TenantStorageUsage.id == 1)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if usage is None:
+            raise RuntimeError("租户库缺少 tenant_storage_usage 初始用量行")
+        usage.file_count = int(usage.file_count) + 1
+        usage.updated_at = now
+
+        stored_record = StoredFile(
+            id=file_id,
+            category=category_enum.value,
+            status=FileStatus.STAGED.value,
+            owner_account_id=actor_account_id,
+            owner_employee_id=fresh_ctx.employee_id,
+            bound_object_type=None,
+            bound_object_id=None,
+            original_name=session_row.original_name,
+            extension=session_row.extension,
+            mime_type=sniffed_mime,
+            size_bytes=assembled_size,
+            sha256=full_sha256,
+            storage_key=storage_key,
+            created_at=now,
+        )
+        tenant_session.add(stored_record)
+        await tenant_session.flush()
+
+        session_row.status = MultipartUploadStatus.COMPLETED.value
+        session_row.result_file_id = file_id
+        session_row.updated_at = now
+        await tenant_session.flush()
+
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.MULTIPART_UPLOAD_COMPLETED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=actor_account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="multipart_upload_session",
+            target_id=session_id,
+            detail={
+                "category": category_enum.value,
+                "extension": session_row.extension,
+                "total_size_bytes": assembled_size,
+                "result_file_id": str(file_id),
+            },
+        )
+        await tenant_session.commit()
+        if platform_session.in_transaction():
+            await platform_session.rollback()
+
+        try:
+            await asyncio.to_thread(remove_multipart_session_dir, storage_root, fresh_ctx.tenant_id, session_id)
+        except (OSError, AppError) as exc:
+            logger.warning(
+                "分片合并完成后清理临时分片目录失败，将由留存清理任务兜底回收",
+                extra={
+                    "tenant_id": str(fresh_ctx.tenant_id),
+                    "session_id": str(session_id),
+                    "error": type(exc).__name__,
+                },
+            )
+
+        return CompleteMultipartUploadResponse(
+            session_id=session_id,
+            file_id=file_id,
+            category=category_enum,
+            status=FileStatus.STAGED,
+            original_name=session_row.original_name,
+            extension=session_row.extension,
+            mime_type=sniffed_mime,
+            size_bytes=assembled_size,
+            sha256=full_sha256,
+            created_at=now,
+        )
+    except BaseException:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+        if final_path is not None:
+            with contextlib.suppress(OSError):
+                final_path.unlink()
+        await _rollback_multipart_sessions(tenant_session, platform_session)
+        raise
+
+
+# 不注册为 AI 工具：取消分片上传会话并释放预占配额仅供前端上传组件调用。
+async def abort_multipart_upload(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    session_id: UUID,
+    storage_root: Path,
+    clock: UtcClock = utc_now,
+) -> AbortMultipartUploadResponse:
+    """主动取消进行中的分片上传会话：标记 aborted、释放预占存储配额并删除临时分片目录。"""
+    actor_account_id = ctx.require_human_account_id(_MULTIPART_SERVICE_ACCOUNT_FORBIDDEN_MSG)
+    try:
+        guard_res = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=FILE_ITEM_UPLOAD,
+            clock=clock,
+        )
+        fresh_ctx = guard_res.ctx
+        fresh_ctx.require_human_account_id(_MULTIPART_SERVICE_ACCOUNT_FORBIDDEN_MSG)
+        now = read_clock(clock)
+
+        session_row = (
+            await tenant_session.execute(
+                select(MultipartUploadSession)
+                .where(MultipartUploadSession.id == session_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if session_row is None or session_row.owner_account_id != actor_account_id:
+            raise AppError(ErrorCode.NOT_FOUND, _MULTIPART_SESSION_NOT_FOUND_MSG)
+        if session_row.status != MultipartUploadStatus.INITIATED.value:
+            raise AppError(ErrorCode.MULTIPART_UPLOAD_STATE_CONFLICT, "该分片上传会话已结束，无法取消")
+
+        released_bytes = int(session_row.total_size_bytes)
+        session_row.status = MultipartUploadStatus.ABORTED.value
+        session_row.updated_at = now
+        await _lock_and_release_multipart_quota(
+            tenant_session,
+            release_bytes=released_bytes,
+            now=now,
+        )
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.MULTIPART_UPLOAD_ABORTED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=actor_account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="multipart_upload_session",
+            target_id=session_id,
+            detail={
+                "category": session_row.category,
+                "total_size_bytes": released_bytes,
+                "reason": "user_aborted",
+            },
+        )
+        await tenant_session.commit()
+        if platform_session.in_transaction():
+            await platform_session.rollback()
+
+        try:
+            await asyncio.to_thread(remove_multipart_session_dir, storage_root, fresh_ctx.tenant_id, session_id)
+        except (OSError, AppError) as exc:
+            logger.warning(
+                "取消分片会话后删除临时分片目录失败，将由留存清理任务兜底回收",
+                extra={
+                    "tenant_id": str(fresh_ctx.tenant_id),
+                    "session_id": str(session_id),
+                    "error": type(exc).__name__,
+                },
+            )
+
+        return AbortMultipartUploadResponse(
+            session_id=session_id,
+            status=MultipartUploadStatus.ABORTED,
+            released_bytes=released_bytes,
+        )
+    except BaseException:
+        await _rollback_multipart_sessions(tenant_session, platform_session)
+        raise
+
+
+# 不注册为 AI 工具：清理过期分片上传会话与 24h 孤立分片目录仅供留存清理任务调用。
+async def sweep_expired_multipart_uploads(
+    tenant_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    storage_root: Path,
+    now: datetime | None = None,
+    orphan_min_age_seconds: float = 86_400.0,
+) -> tuple[int, int]:
+    """在调用方事务内将到期的 initiated 分片会话置 expired、释放配额并物理删除临时分片目录及 24h 孤立目录。"""
+    effective_now = utc_now() if now is None else now
+    expired_rows = list(
+        (
+            await tenant_session.execute(
+                select(MultipartUploadSession)
+                .where(
+                    MultipartUploadSession.status == MultipartUploadStatus.INITIATED.value,
+                    MultipartUploadSession.expires_at <= effective_now,
+                )
+                .order_by(MultipartUploadSession.id.asc())
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    expired_ids: list[UUID] = []
+    released_total = 0
+    for row in expired_rows:
+        row.status = MultipartUploadStatus.EXPIRED.value
+        row.updated_at = effective_now
+        released_total += int(row.total_size_bytes)
+        expired_ids.append(row.id)
+
+    if released_total > 0:
+        await _lock_and_release_multipart_quota(
+            tenant_session,
+            release_bytes=released_total,
+            now=effective_now,
+        )
+    if expired_rows:
+        await tenant_session.flush()
+
+    for sid in expired_ids:
+        try:
+            await asyncio.to_thread(remove_multipart_session_dir, storage_root, tenant_id, sid)
+        except (OSError, AppError) as exc:
+            logger.warning(
+                "清理过期分片会话目录失败，将在下一轮留存任务重试",
+                extra={"tenant_id": str(tenant_id), "session_id": str(sid), "error": type(exc).__name__},
+            )
+
+    active_ids = set(
+        (
+            await tenant_session.execute(
+                select(MultipartUploadSession.id).where(
+                    MultipartUploadSession.status == MultipartUploadStatus.INITIATED.value
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    orphan_ids = await asyncio.to_thread(
+        scan_orphan_multipart_dirs,
+        storage_root,
+        tenant_id,
+        active_ids,
+        min_age_seconds=orphan_min_age_seconds,
+        now_ts=effective_now.timestamp(),
+    )
+    orphan_deleted = 0
+    for sid in orphan_ids:
+        try:
+            if await asyncio.to_thread(remove_multipart_session_dir, storage_root, tenant_id, sid):
+                orphan_deleted += 1
+        except (OSError, AppError) as exc:
+            logger.warning(
+                "清理孤立分片目录失败，将在下一轮留存任务重试",
+                extra={"tenant_id": str(tenant_id), "session_id": str(sid), "error": type(exc).__name__},
+            )
+    return len(expired_ids), orphan_deleted
+
+
 __all__ = [
     "INLINE_IMAGE_EXTENSIONS",
     "StorageCalibrationResult",
     "UploadPurpose",
+    "abort_multipart_upload",
     "bind_files",
     "bind_platform_files",
+    "complete_multipart_upload",
     "deliver",
     "deliver_platform",
     "duplicate_files",
     "duplicate_platform_files",
     "find_orphan_disk_files",
     "find_platform_orphan_disk_files",
+    "get_multipart_upload_session",
     "get_platform_stored_file_by_id",
     "get_platform_stored_files_by_ids",
     "get_stored_file_by_id",
     "get_stored_files_by_ids",
     "get_tenant_storage_usage",
     "get_upload_max_bytes",
+    "init_multipart_upload",
     "list_bound_file_ids",
     "list_files_for_retention",
     "list_platform_bound_file_ids",
@@ -1913,5 +2761,7 @@ __all__ = [
     "stage_platform_upload",
     "stage_upload",
     "store_generated",
+    "sweep_expired_multipart_uploads",
     "sweep_orphan_tenant_storage_dirs",
+    "upload_multipart_part",
 ]

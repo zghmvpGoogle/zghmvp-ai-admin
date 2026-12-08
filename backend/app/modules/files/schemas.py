@@ -4,9 +4,9 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.db.tenant.files import FileCategory, FileStatus
+from app.db.tenant.files import FileCategory, FileStatus, MultipartUploadStatus
 
 
 class FileListSort(StrEnum):
@@ -77,15 +77,147 @@ class ListTenantFilesQuery(BaseModel):
     sort: FileListSort = Field(default=FileListSort.CREATED_AT_DESC, description="排序方式")
 
 
+class MultipartUploadCategory(StrEnum):
+    """允许用户通过分片续传接口上传的租户文件类别。"""
+
+    STAGED_UPLOAD = "staged_upload"
+    ANNOUNCEMENT_ASSET = "announcement_asset"
+    BUSINESS_ATTACHMENT = "business_attachment"
+
+
+class InitMultipartUploadRequest(BaseModel):
+    """初始化分片上传会话请求体。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category: MultipartUploadCategory = Field(
+        default=MultipartUploadCategory.STAGED_UPLOAD,
+        description="上传文件目标类别（暂存上传、公告素材或业务附件）",
+    )
+    original_name: str = Field(min_length=1, max_length=255, description="原始文件名（须含白名单扩展名）")
+    declared_mime_type: str | None = Field(default=None, max_length=128, description="客户端声明的 MIME 类型")
+    total_size_bytes: int = Field(gt=0, description="待上传文件总字节数")
+    part_size_bytes: int = Field(
+        default=5 * 1024 * 1024,
+        ge=65_536,
+        le=20_971_520,
+        description="单片字节大小（64 KB 至 20 MB，默认 5 MB）",
+    )
+    expected_sha256: str | None = Field(
+        default=None,
+        description="可选的整文件预期 SHA-256（64 位十六进制）",
+    )
+
+    @field_validator("expected_sha256")
+    @classmethod
+    def _normalize_sha256(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().lower()
+        if not cleaned:
+            return None
+        if len(cleaned) != 64 or any(ch not in "0123456789abcdef" for ch in cleaned):
+            raise ValueError("expected_sha256 必须为 64 位十六进制字符串")
+        return cleaned
+
+    @field_validator("declared_mime_type")
+    @classmethod
+    def _strip_mime(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().lower()
+        return cleaned or None
+
+
+class InitMultipartUploadResponse(BaseModel):
+    """初始化分片上传会话响应。"""
+
+    session_id: UUID = Field(description="分片上传会话编号")
+    category: MultipartUploadCategory = Field(description="目标文件类别")
+    original_name: str = Field(description="净化后的原始文件名")
+    extension: str = Field(description="文件扩展名（小写）")
+    total_size_bytes: int = Field(gt=0, description="文件总大小（字节）")
+    part_size_bytes: int = Field(ge=65_536, description="单片大小（字节）")
+    total_parts: int = Field(ge=1, description="总分片数")
+    status: MultipartUploadStatus = Field(description="当前会话状态")
+    expires_at: datetime = Field(description="上传会话过期时间")
+
+
+class MultipartUploadedPartItem(BaseModel):
+    """已上传分片摘要（用于断点续传查询）。"""
+
+    part_number: int = Field(ge=1, description="分片序号（从 1 开始）")
+    size_bytes: int = Field(gt=0, description="该分片字节数")
+    sha256: str = Field(description="该分片内容 SHA-256 摘要")
+    uploaded_at: datetime = Field(description="该分片上传完成时间")
+
+
+class UploadMultipartPartResponse(MultipartUploadedPartItem):
+    """单片上传完成响应。"""
+
+    session_id: UUID = Field(description="所属上传会话编号")
+
+
+class MultipartUploadSessionResponse(BaseModel):
+    """查询分片上传会话与已上传分片进度响应。"""
+
+    session_id: UUID = Field(description="分片上传会话编号")
+    category: MultipartUploadCategory = Field(description="目标文件类别")
+    original_name: str = Field(description="净化后的原始文件名")
+    extension: str = Field(description="文件扩展名（小写）")
+    declared_mime_type: str | None = Field(default=None, description="客户端声明的 MIME 类型")
+    total_size_bytes: int = Field(gt=0, description="文件总大小（字节）")
+    part_size_bytes: int = Field(ge=65_536, description="单片大小（字节）")
+    total_parts: int = Field(ge=1, description="总分片数")
+    expected_sha256: str | None = Field(default=None, description="可选预期整文件 SHA-256")
+    status: MultipartUploadStatus = Field(description="当前会话状态")
+    result_file_id: UUID | None = Field(default=None, description="合并完成后生成的 StoredFile 文件编号")
+    expires_at: datetime = Field(description="上传会话过期时间")
+    created_at: datetime = Field(description="会话创建时间")
+    uploaded_parts: list[MultipartUploadedPartItem] = Field(description="已上传完成的分片列表（按分片序号升序）")
+
+
+class CompleteMultipartUploadResponse(BaseModel):
+    """合并分片完成并落盘为 StoredFile 的响应。"""
+
+    session_id: UUID = Field(description="分片上传会话编号")
+    file_id: UUID = Field(description="落盘后的文件编号")
+    category: FileCategory = Field(description="文件类别")
+    status: FileStatus = Field(description="文件状态（staged）")
+    original_name: str = Field(description="净化后的原始文件名")
+    extension: str = Field(description="文件扩展名（小写）")
+    mime_type: str = Field(description="服务端内容嗅探识别出的真实 MIME 类型")
+    size_bytes: int = Field(gt=0, description="合并后的整文件大小（字节）")
+    sha256: str = Field(description="整文件 SHA-256 摘要")
+    created_at: datetime = Field(description="文件落盘时间")
+
+
+class AbortMultipartUploadResponse(BaseModel):
+    """取消分片上传会话并释放预占配额的响应。"""
+
+    session_id: UUID = Field(description="已取消的分片上传会话编号")
+    status: MultipartUploadStatus = Field(description="会话终态（aborted）")
+    released_bytes: int = Field(ge=0, description="本次释放回租户存储配额的字节数")
+
+
 __all__ = [
+    "AbortMultipartUploadResponse",
+    "CompleteMultipartUploadResponse",
     "FileBoundObjectSummary",
     "FileCategory",
     "FileListSort",
     "FileOwnerSummary",
     "FileStatus",
+    "InitMultipartUploadRequest",
+    "InitMultipartUploadResponse",
     "ListTenantFilesQuery",
+    "MultipartUploadCategory",
+    "MultipartUploadSessionResponse",
+    "MultipartUploadStatus",
+    "MultipartUploadedPartItem",
     "StorageCategoryUsageItem",
     "TenantFileListItem",
     "TenantFileListResponse",
     "TenantStorageUsageResponse",
+    "UploadMultipartPartResponse",
 ]

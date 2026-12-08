@@ -95,6 +95,7 @@ PLATFORM_ACTION_LABELS: Final[Mapping[AuditAction, str]] = MappingProxyType(
         AuditAction.TENANT_RESTORE_COMPLETED: "完成单租户恢复与对账",
         AuditAction.TENANT_RESTORE_FAILED: "单租户恢复失败",
         AuditAction.TENANT_RESTORE_CLEANUP: "清理单租户恢复保留旧库",
+        AuditAction.MEMBERSHIP_INACTIVE_AUTO_DISABLED: "自动停用长期未登录租户成员",
     }
 )
 
@@ -201,6 +202,13 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.SERVICE_ACCOUNT_KEY_CREATED: "签发服务账号 API 密钥",
         TenantAuditAction.SERVICE_ACCOUNT_KEY_REVOKED: "吊销服务账号 API 密钥",
         TenantAuditAction.SERVICE_ACCOUNT_AUTH_DENIED: "服务账号 API 密钥鉴权被拒",
+        TenantAuditAction.ACCESS_REVIEW_CAMPAIGN_CREATED: "发起季度权限复核批次",
+        TenantAuditAction.ACCESS_REVIEW_CAMPAIGN_CANCELLED: "取消季度权限复核批次",
+        TenantAuditAction.ACCESS_REVIEW_ITEM_DECIDED: "处理权限复核条目",
+        TenantAuditAction.EMPLOYEE_INACTIVE_AUTO_DISABLED: "自动停用长期未登录成员",
+        TenantAuditAction.MULTIPART_UPLOAD_INITIATED: "初始化分片文件上传",
+        TenantAuditAction.MULTIPART_UPLOAD_COMPLETED: "完成分片文件上传",
+        TenantAuditAction.MULTIPART_UPLOAD_ABORTED: "取消或中止分片文件上传",
     }
 )
 
@@ -337,6 +345,7 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "plain_row_count": "明文查看行数",
         "plan_code": "套餐编码",
         "policy_version": "策略版本号",
+        "updated_policy_ver": "变更后策略版本号",
         "position_from": "原岗位名称",
         "position_to": "新岗位名称",
         "previous_attempt_id": "上一开通批次编号",
@@ -535,6 +544,24 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "role_assignment_count": "角色分配数",
         "role_assignments_changed": "是否变更角色授权",
         "client_ip": "来源 IP",
+        "period_code": "复核周期编码",
+        "trigger_mode": "触发方式",
+        "total_items": "复核条目总数",
+        "decided_items": "已复核条目数",
+        "auto_retained_count": "保底自动保留条目数",
+        "campaign_id": "复核批次编号",
+        "subject_employee_id": "被复核主体员工编号",
+        "grant_kind": "授权来源类型",
+        "grant_ref_id": "授权记录编号",
+        "revoke_applied": "是否实际收回权限",
+        "inactive_days": "连续未登录天数",
+        "threshold_days": "非活跃自动停用阈值（天）",
+        "extension": "文件扩展名",
+        "total_size_bytes": "文件总大小（字节）",
+        "total_parts": "分片总数",
+        "result_file_id": "生成文件编号",
+        "expired_multipart_sessions_cleaned": "清理过期分片会话数",
+        "orphan_multipart_dirs_deleted": "清理孤立分片目录数",
     }
 )
 

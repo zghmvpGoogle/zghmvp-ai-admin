@@ -26,6 +26,33 @@ export const responseExamples = {
       }
     }
   },
+  "abortMultipartUpload": {
+    "200": {
+      "session_id": "00000000-0000-4000-8000-000000000702",
+      "status": "aborted",
+      "released_bytes": 10485760
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "分片上传会话不存在或无权访问",
+      "detail": null
+    },
+    "409": {
+      "code": "MULTIPART_UPLOAD_STATE_CONFLICT",
+      "message": "该分片上传会话已结束，无法继续操作",
+      "detail": null
+    }
+  },
   "acknowledgeMyAnnouncement": {
     "200": {
       "version_id": "00000000-0000-4000-8000-000000000802",
@@ -322,6 +349,44 @@ export const responseExamples = {
       }
     }
   },
+  "cancelAccessReviewCampaign": {
+    "200": {
+      "campaign_id": "00000000-0000-4000-8000-000000000901",
+      "period_code": "2026-Q4",
+      "title": "2026-Q4 季度权限复核",
+      "trigger_mode": "manual",
+      "status": "cancelled",
+      "total_items": 4,
+      "decided_items": 1,
+      "pending_items": 3,
+      "version": 2,
+      "created_by_employee_id": "00000000-0000-4000-8000-000000000302",
+      "created_by_display_name": "租户管理员",
+      "completed_at": null,
+      "created_at": "2026-12-09T10:00:00Z",
+      "updated_at": "2026-12-09T10:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "权限复核批次不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ACCESS_REVIEW_STATE_CONFLICT",
+      "message": "该权限复核批次已结束，无法继续操作",
+      "detail": null
+    }
+  },
   "cancelPlatformApproval": {
     "200": {
       "approval_id": "00000000-0000-4000-8000-000000000801",
@@ -464,6 +529,56 @@ export const responseExamples = {
             ],
             "code": "invalid_current_password",
             "message": "当前密码错误"
+          }
+        ]
+      }
+    }
+  },
+  "completeMultipartUpload": {
+    "200": {
+      "session_id": "00000000-0000-4000-8000-000000000702",
+      "file_id": "00000000-0000-4000-8000-000000000701",
+      "category": "staged_upload",
+      "status": "staged",
+      "original_name": "2026年度考核方案.pdf",
+      "extension": "pdf",
+      "mime_type": "application/pdf",
+      "size_bytes": 10485760,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "created_at": "2026-12-05T10:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "分片上传会话不存在或无权访问",
+      "detail": null
+    },
+    "409": {
+      "code": "MULTIPART_UPLOAD_STATE_CONFLICT",
+      "message": "该分片上传会话已结束，无法继续操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "创建起始时间不能晚于截止时间",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "query",
+              "created_from"
+            ],
+            "code": "invalid_time_range",
+            "message": "创建起始时间不能晚于截止时间"
           }
         ]
       }
@@ -634,6 +749,39 @@ export const responseExamples = {
     "404": {
       "code": "NOT_FOUND",
       "message": "公告不存在",
+      "detail": null
+    }
+  },
+  "createAccessReviewCampaign": {
+    "201": {
+      "campaign_id": "00000000-0000-4000-8000-000000000901",
+      "period_code": "2026-Q4",
+      "title": "2026-Q4 季度权限复核",
+      "trigger_mode": "manual",
+      "status": "in_progress",
+      "total_items": 4,
+      "decided_items": 1,
+      "pending_items": 3,
+      "version": 1,
+      "created_by_employee_id": "00000000-0000-4000-8000-000000000302",
+      "created_by_display_name": "租户管理员",
+      "completed_at": null,
+      "created_at": "2026-12-09T10:00:00Z",
+      "updated_at": "2026-12-09T10:00:00Z",
+      "visible_total_items": 4,
+      "visible_decided_items": 1,
+      "visible_pending_items": 3,
+      "visible_retained_items": 1,
+      "visible_revoked_items": 0
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
       "detail": null
     }
   },
@@ -1975,6 +2123,67 @@ export const responseExamples = {
       ]
     }
   },
+  "decideAccessReviewItem": {
+    "200": {
+      "item": {
+        "item_id": "00000000-0000-4000-8000-000000000902",
+        "campaign_id": "00000000-0000-4000-8000-000000000901",
+        "subject_employee_id": "00000000-0000-4000-8000-000000000301",
+        "subject_display_name": "员工甲一",
+        "subject_type": "member",
+        "subject_employee_no": "E001",
+        "department_id": "00000000-0000-4000-8000-000000000201",
+        "department_name": "销售一部",
+        "grant_kind": "role_assignment",
+        "grant_ref_id": "00000000-0000-4000-8000-000000000401",
+        "grant_label": "角色：部门经理（dept_manager）",
+        "decision": "retain",
+        "decided_by_employee_id": "00000000-0000-4000-8000-000000000302",
+        "decided_by_display_name": "租户管理员",
+        "decision_note": "仍在岗且业务需要",
+        "decided_at": "2026-12-09T10:00:00Z",
+        "revoke_applied": false,
+        "can_decide": false,
+        "created_at": "2026-12-09T10:00:00Z"
+      },
+      "campaign": {
+        "campaign_id": "00000000-0000-4000-8000-000000000901",
+        "period_code": "2026-Q4",
+        "title": "2026-Q4 季度权限复核",
+        "trigger_mode": "manual",
+        "status": "in_progress",
+        "total_items": 4,
+        "decided_items": 2,
+        "pending_items": 2,
+        "version": 2,
+        "created_by_employee_id": "00000000-0000-4000-8000-000000000302",
+        "created_by_display_name": "租户管理员",
+        "completed_at": null,
+        "created_at": "2026-12-09T10:00:00Z",
+        "updated_at": "2026-12-09T10:00:00Z"
+      }
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "权限复核批次不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "LAST_TENANT_ADMIN",
+      "message": "操作会导致本租户没有可用租户管理员，请至少保留一名可用租户管理员",
+      "detail": null
+    }
+  },
   "deleteAiConversation": {
     "404": {
       "code": "NOT_FOUND",
@@ -3029,6 +3238,44 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "getAccessReviewCampaign": {
+    "200": {
+      "campaign_id": "00000000-0000-4000-8000-000000000901",
+      "period_code": "2026-Q4",
+      "title": "2026-Q4 季度权限复核",
+      "trigger_mode": "manual",
+      "status": "in_progress",
+      "total_items": 4,
+      "decided_items": 1,
+      "pending_items": 3,
+      "version": 1,
+      "created_by_employee_id": "00000000-0000-4000-8000-000000000302",
+      "created_by_display_name": "租户管理员",
+      "completed_at": null,
+      "created_at": "2026-12-09T10:00:00Z",
+      "updated_at": "2026-12-09T10:00:00Z",
+      "visible_total_items": 4,
+      "visible_decided_items": 1,
+      "visible_pending_items": 3,
+      "visible_retained_items": 1,
+      "visible_revoked_items": 0
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "权限复核批次不存在",
+      "detail": null
+    }
+  },
   "getAiConversation": {
     "200": {
       "conversation_id": "00000000-0000-4000-8000-000000000603",
@@ -3474,6 +3721,46 @@ export const responseExamples = {
     },
     "503": {
       "status": "unavailable"
+    }
+  },
+  "getMultipartUploadSession": {
+    "200": {
+      "session_id": "00000000-0000-4000-8000-000000000702",
+      "category": "staged_upload",
+      "original_name": "2026年度考核方案.pdf",
+      "extension": "pdf",
+      "declared_mime_type": "application/pdf",
+      "total_size_bytes": 10485760,
+      "part_size_bytes": 5242880,
+      "total_parts": 2,
+      "expected_sha256": null,
+      "status": "initiated",
+      "result_file_id": null,
+      "expires_at": "2026-12-12T10:00:00Z",
+      "created_at": "2026-12-05T10:00:00Z",
+      "uploaded_parts": [
+        {
+          "part_number": 1,
+          "size_bytes": 5242880,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "uploaded_at": "2026-12-05T10:00:00Z"
+        }
+      ]
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "分片上传会话不存在或无权访问",
+      "detail": null
     }
   },
   "getMyAnnouncement": {
@@ -4596,6 +4883,127 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "initMultipartUpload": {
+    "201": {
+      "session_id": "00000000-0000-4000-8000-000000000702",
+      "category": "staged_upload",
+      "original_name": "2026年度考核方案.pdf",
+      "extension": "pdf",
+      "total_size_bytes": 10485760,
+      "part_size_bytes": 5242880,
+      "total_parts": 2,
+      "status": "initiated",
+      "expires_at": "2026-12-12T10:00:00Z"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PLAN_LIMIT_EXCEEDED",
+      "message": "本租户存储空间已达到套餐上限，请清理历史文件或联系平台管理员升级套餐",
+      "detail": {
+        "quota": "storage"
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "创建起始时间不能晚于截止时间",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "query",
+              "created_from"
+            ],
+            "code": "invalid_time_range",
+            "message": "创建起始时间不能晚于截止时间"
+          }
+        ]
+      }
+    }
+  },
+  "listAccessReviewCampaigns": {
+    "200": {
+      "items": [
+        {
+          "campaign_id": "00000000-0000-4000-8000-000000000901",
+          "period_code": "2026-Q4",
+          "title": "2026-Q4 季度权限复核",
+          "trigger_mode": "manual",
+          "status": "in_progress",
+          "total_items": 4,
+          "decided_items": 1,
+          "pending_items": 3,
+          "version": 1,
+          "created_by_employee_id": "00000000-0000-4000-8000-000000000302",
+          "created_by_display_name": "租户管理员",
+          "completed_at": null,
+          "created_at": "2026-12-09T10:00:00Z",
+          "updated_at": "2026-12-09T10:00:00Z"
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    }
+  },
+  "listAccessReviewItems": {
+    "200": {
+      "items": [
+        {
+          "item_id": "00000000-0000-4000-8000-000000000902",
+          "campaign_id": "00000000-0000-4000-8000-000000000901",
+          "subject_employee_id": "00000000-0000-4000-8000-000000000301",
+          "subject_display_name": "员工甲一",
+          "subject_type": "member",
+          "subject_employee_no": "E001",
+          "department_id": "00000000-0000-4000-8000-000000000201",
+          "department_name": "销售一部",
+          "grant_kind": "role_assignment",
+          "grant_ref_id": "00000000-0000-4000-8000-000000000401",
+          "grant_label": "角色：部门经理（dept_manager）",
+          "decision": "pending",
+          "decided_by_employee_id": null,
+          "decided_by_display_name": null,
+          "decision_note": null,
+          "decided_at": null,
+          "revoke_applied": false,
+          "can_decide": true,
+          "created_at": "2026-12-09T10:00:00Z"
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "权限复核批次不存在",
+      "detail": null
+    }
+  },
   "listAiConversations": {
     "200": {
       "items": [
@@ -5486,6 +5894,24 @@ export const responseExamples = {
   "listPlanPermissionOptions": {
     "200": [
       {
+        "module": "access_reviews",
+        "module_title": "权限复核",
+        "permissions": [
+          {
+            "code": "auth:access_review:decide",
+            "title": "确认保留或收回权限复核条目"
+          },
+          {
+            "code": "auth:access_review:manage",
+            "title": "发起或取消权限复核批次"
+          },
+          {
+            "code": "auth:access_review:read",
+            "title": "查看权限复核批次与明细"
+          }
+        ]
+      },
+      {
         "module": "ai",
         "module_title": "AI 助手",
         "permissions": [
@@ -5602,6 +6028,10 @@ export const responseExamples = {
           {
             "code": "file:item:read",
             "title": "查看文件与存储用量"
+          },
+          {
+            "code": "file:item:upload",
+            "title": "分片上传文件"
           }
         ]
       },
@@ -9945,6 +10375,51 @@ export const responseExamples = {
       }
     }
   },
+  "uploadMultipartPart": {
+    "200": {
+      "part_number": 1,
+      "size_bytes": 5242880,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "uploaded_at": "2026-12-05T10:00:00Z",
+      "session_id": "00000000-0000-4000-8000-000000000702"
+    },
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "无权执行此操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "分片上传会话不存在或无权访问",
+      "detail": null
+    },
+    "409": {
+      "code": "MULTIPART_UPLOAD_STATE_CONFLICT",
+      "message": "该分片上传会话已结束，无法继续操作",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "创建起始时间不能晚于截止时间",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "query",
+              "created_from"
+            ],
+            "code": "invalid_time_range",
+            "message": "创建起始时间不能晚于截止时间"
+          }
+        ]
+      }
+    }
+  },
   "uploadPlatformAnnouncementAsset": {
     "200": {
       "file_id": "00000000-0000-4000-8000-000000000803",
@@ -10044,6 +10519,12 @@ export const errorHandlers = {
     "404": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/abandon", () => HttpResponse.json(responseExamples["abandonTenantProvisioning"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/platform/tenants/:tenant_id/provisioning/abandon", () => HttpResponse.json(responseExamples["abandonTenantProvisioning"]["409"], { status: 409 })),
   },
+  "abortMultipartUpload": {
+    "401": http.post("*/api/v1/tenant/files/multipart/:session_id/abort", () => HttpResponse.json(responseExamples["abortMultipartUpload"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/files/multipart/:session_id/abort", () => HttpResponse.json(responseExamples["abortMultipartUpload"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/files/multipart/:session_id/abort", () => HttpResponse.json(responseExamples["abortMultipartUpload"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/files/multipart/:session_id/abort", () => HttpResponse.json(responseExamples["abortMultipartUpload"]["409"], { status: 409 })),
+  },
   "acknowledgeMyAnnouncement": {
     "401": http.post("*/api/v1/me/announcements/:source/:version_id/ack", () => HttpResponse.json(responseExamples["acknowledgeMyAnnouncement"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/me/announcements/:source/:version_id/ack", () => HttpResponse.json(responseExamples["acknowledgeMyAnnouncement"]["403"], { status: 403 })),
@@ -10077,6 +10558,12 @@ export const errorHandlers = {
     "404": http.post("*/api/v1/tenant/approvals/:approval_id/approve", () => HttpResponse.json(responseExamples["approveTenantApproval"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/tenant/approvals/:approval_id/approve", () => HttpResponse.json(responseExamples["approveTenantApproval"]["409"], { status: 409 })),
   },
+  "cancelAccessReviewCampaign": {
+    "401": http.post("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/cancel", () => HttpResponse.json(responseExamples["cancelAccessReviewCampaign"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/cancel", () => HttpResponse.json(responseExamples["cancelAccessReviewCampaign"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/cancel", () => HttpResponse.json(responseExamples["cancelAccessReviewCampaign"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/cancel", () => HttpResponse.json(responseExamples["cancelAccessReviewCampaign"]["409"], { status: 409 })),
+  },
   "cancelPlatformApproval": {
     "404": http.post("*/api/v1/platform/approvals/:approval_id/cancel", () => HttpResponse.json(responseExamples["cancelPlatformApproval"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/platform/approvals/:approval_id/cancel", () => HttpResponse.json(responseExamples["cancelPlatformApproval"]["409"], { status: 409 })),
@@ -10088,6 +10575,13 @@ export const errorHandlers = {
   "changePassword": {
     "401": http.post("*/api/v1/session/password", () => HttpResponse.json(responseExamples["changePassword"]["401"], { status: 401 })),
     "422": http.post("*/api/v1/session/password", () => HttpResponse.json(responseExamples["changePassword"]["422"], { status: 422 })),
+  },
+  "completeMultipartUpload": {
+    "401": http.post("*/api/v1/tenant/files/multipart/:session_id/complete", () => HttpResponse.json(responseExamples["completeMultipartUpload"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/files/multipart/:session_id/complete", () => HttpResponse.json(responseExamples["completeMultipartUpload"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/files/multipart/:session_id/complete", () => HttpResponse.json(responseExamples["completeMultipartUpload"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/files/multipart/:session_id/complete", () => HttpResponse.json(responseExamples["completeMultipartUpload"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/tenant/files/multipart/:session_id/complete", () => HttpResponse.json(responseExamples["completeMultipartUpload"]["422"], { status: 422 })),
   },
   "copyAnnouncement": {
     "401": http.post("*/api/v1/tenant/announcements/:announcement_id/copy", () => HttpResponse.json(responseExamples["copyAnnouncement"]["401"], { status: 401 })),
@@ -10105,6 +10599,10 @@ export const errorHandlers = {
     "401": http.post("*/api/v1/platform/announcements/:announcement_id/copy", () => HttpResponse.json(responseExamples["copyPlatformAnnouncement"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/platform/announcements/:announcement_id/copy", () => HttpResponse.json(responseExamples["copyPlatformAnnouncement"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/platform/announcements/:announcement_id/copy", () => HttpResponse.json(responseExamples["copyPlatformAnnouncement"]["404"], { status: 404 })),
+  },
+  "createAccessReviewCampaign": {
+    "401": http.post("*/api/v1/tenant/access-reviews/campaigns", () => HttpResponse.json(responseExamples["createAccessReviewCampaign"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/access-reviews/campaigns", () => HttpResponse.json(responseExamples["createAccessReviewCampaign"]["403"], { status: 403 })),
   },
   "createAnnouncementDraft": {
     "401": http.post("*/api/v1/tenant/announcements", () => HttpResponse.json(responseExamples["createAnnouncementDraft"]["401"], { status: 401 })),
@@ -10222,6 +10720,12 @@ export const errorHandlers = {
     "404": http.post("*/api/v1/tenant/approvals", () => HttpResponse.json(responseExamples["createTenantApproval"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/tenant/approvals", () => HttpResponse.json(responseExamples["createTenantApproval"]["409"], { status: 409 })),
     "422": http.post("*/api/v1/tenant/approvals", () => HttpResponse.json(responseExamples["createTenantApproval"]["422"], { status: 422 })),
+  },
+  "decideAccessReviewItem": {
+    "401": http.post("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/items/:item_id/decide", () => HttpResponse.json(responseExamples["decideAccessReviewItem"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/items/:item_id/decide", () => HttpResponse.json(responseExamples["decideAccessReviewItem"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/items/:item_id/decide", () => HttpResponse.json(responseExamples["decideAccessReviewItem"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/items/:item_id/decide", () => HttpResponse.json(responseExamples["decideAccessReviewItem"]["409"], { status: 409 })),
   },
   "deleteAiConversation": {
     "404": http.delete("*/api/v1/tenant/ai/conversations/:conversation_id", () => HttpResponse.json(responseExamples["deleteAiConversation"]["404"], { status: 404 })),
@@ -10429,6 +10933,11 @@ export const errorHandlers = {
     "404": http.post("*/api/v1/platform/admins/:account_id/force-logout", () => HttpResponse.json(responseExamples["forcePlatformAdminLogout"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/platform/admins/:account_id/force-logout", () => HttpResponse.json(responseExamples["forcePlatformAdminLogout"]["409"], { status: 409 })),
   },
+  "getAccessReviewCampaign": {
+    "401": http.get("*/api/v1/tenant/access-reviews/campaigns/:campaign_id", () => HttpResponse.json(responseExamples["getAccessReviewCampaign"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/access-reviews/campaigns/:campaign_id", () => HttpResponse.json(responseExamples["getAccessReviewCampaign"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/access-reviews/campaigns/:campaign_id", () => HttpResponse.json(responseExamples["getAccessReviewCampaign"]["404"], { status: 404 })),
+  },
   "getAiConversation": {
     "404": http.get("*/api/v1/tenant/ai/conversations/:conversation_id", () => HttpResponse.json(responseExamples["getAiConversation"]["404"], { status: 404 })),
   },
@@ -10475,6 +10984,11 @@ export const errorHandlers = {
   },
   "getHealthReady": {
     "503": http.get("*/api/v1/health/ready", () => HttpResponse.json(responseExamples["getHealthReady"]["503"], { status: 503 })),
+  },
+  "getMultipartUploadSession": {
+    "401": http.get("*/api/v1/tenant/files/multipart/:session_id", () => HttpResponse.json(responseExamples["getMultipartUploadSession"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/files/multipart/:session_id", () => HttpResponse.json(responseExamples["getMultipartUploadSession"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/files/multipart/:session_id", () => HttpResponse.json(responseExamples["getMultipartUploadSession"]["404"], { status: 404 })),
   },
   "getMyAnnouncement": {
     "401": http.get("*/api/v1/me/announcements/:source/:version_id", () => HttpResponse.json(responseExamples["getMyAnnouncement"]["401"], { status: 401 })),
@@ -10563,6 +11077,20 @@ export const errorHandlers = {
   },
   "getUserGroup": {
     "404": http.get("*/api/v1/tenant/groups/:group_id", () => HttpResponse.json(responseExamples["getUserGroup"]["404"], { status: 404 })),
+  },
+  "initMultipartUpload": {
+    "401": http.post("*/api/v1/tenant/files/multipart", () => HttpResponse.json(responseExamples["initMultipartUpload"]["401"], { status: 401 })),
+    "403": http.post("*/api/v1/tenant/files/multipart", () => HttpResponse.json(responseExamples["initMultipartUpload"]["403"], { status: 403 })),
+    "422": http.post("*/api/v1/tenant/files/multipart", () => HttpResponse.json(responseExamples["initMultipartUpload"]["422"], { status: 422 })),
+  },
+  "listAccessReviewCampaigns": {
+    "401": http.get("*/api/v1/tenant/access-reviews/campaigns", () => HttpResponse.json(responseExamples["listAccessReviewCampaigns"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/access-reviews/campaigns", () => HttpResponse.json(responseExamples["listAccessReviewCampaigns"]["403"], { status: 403 })),
+  },
+  "listAccessReviewItems": {
+    "401": http.get("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/items", () => HttpResponse.json(responseExamples["listAccessReviewItems"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/items", () => HttpResponse.json(responseExamples["listAccessReviewItems"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/items", () => HttpResponse.json(responseExamples["listAccessReviewItems"]["404"], { status: 404 })),
   },
   "listAnnouncements": {
     "401": http.get("*/api/v1/tenant/announcements", () => HttpResponse.json(responseExamples["listAnnouncements"]["401"], { status: 401 })),
@@ -11108,6 +11636,13 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["403"], { status: 403 })),
     "422": http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["422"], { status: 422 })),
   },
+  "uploadMultipartPart": {
+    "401": http.put("*/api/v1/tenant/files/multipart/:session_id/parts/:part_number", () => HttpResponse.json(responseExamples["uploadMultipartPart"]["401"], { status: 401 })),
+    "403": http.put("*/api/v1/tenant/files/multipart/:session_id/parts/:part_number", () => HttpResponse.json(responseExamples["uploadMultipartPart"]["403"], { status: 403 })),
+    "404": http.put("*/api/v1/tenant/files/multipart/:session_id/parts/:part_number", () => HttpResponse.json(responseExamples["uploadMultipartPart"]["404"], { status: 404 })),
+    "409": http.put("*/api/v1/tenant/files/multipart/:session_id/parts/:part_number", () => HttpResponse.json(responseExamples["uploadMultipartPart"]["409"], { status: 409 })),
+    "422": http.put("*/api/v1/tenant/files/multipart/:session_id/parts/:part_number", () => HttpResponse.json(responseExamples["uploadMultipartPart"]["422"], { status: 422 })),
+  },
   "uploadPlatformAnnouncementAsset": {
     "401": http.post("*/api/v1/platform/announcements/assets", () => HttpResponse.json(responseExamples["uploadPlatformAnnouncementAsset"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/platform/announcements/assets", () => HttpResponse.json(responseExamples["uploadPlatformAnnouncementAsset"]["403"], { status: 403 })),
@@ -11119,13 +11654,19 @@ export const handlers = [
   http.get("*/api/v1/tenant/me/delegations/delegatable", () => HttpResponse.json(responseExamples["listDelegatablePermissions"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees/:employee_id/transfer/preview", () => HttpResponse.json(responseExamples["previewEmployeeTransfer"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/items/:item_id/decide", () => HttpResponse.json(responseExamples["decideAccessReviewItem"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/files/multipart/:session_id/parts/:part_number", () => HttpResponse.json(responseExamples["uploadMultipartPart"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/ai/providers/:provider_code/models", () => HttpResponse.json(responseExamples["createPlatformAiModel"]["201"], { status: 201 })),
   http.post("*/api/v1/platform/ai/providers/:provider_code/test", () => HttpResponse.json(responseExamples["testPlatformAiProvider"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/cancel", () => HttpResponse.json(responseExamples["cancelAccessReviewCampaign"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/items", () => HttpResponse.json(responseExamples["listAccessReviewItems"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/ai/confirmations/:confirmation_id/decision", () => HttpResponse.json(responseExamples["saveAiConfirmationDecision"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/ai/conversations/:conversation_id/chat", () => new HttpResponse(responseExamples["streamAiChat"]["200"], { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })),
   http.post("*/api/v1/tenant/ai/keys/:provider_code/test", () => HttpResponse.json(responseExamples["testTenantAiKey"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/items", () => HttpResponse.json(responseExamples["createDictionaryItem"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/status", () => HttpResponse.json(responseExamples["updateDictionaryTypeStatus"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/files/multipart/:session_id/abort", () => HttpResponse.json(responseExamples["abortMultipartUpload"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/files/multipart/:session_id/complete", () => HttpResponse.json(responseExamples["completeMultipartUpload"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/grants/delegations/:delegation_id/revoke", () => HttpResponse.json(responseExamples["revokeDelegation"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/grants/templates/:template_id/apply", () => HttpResponse.json(responseExamples["applyPermissionTemplate"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/me/delegations/:delegation_id/revoke", () => HttpResponse.json(responseExamples["revokeMyDelegation"]["200"], { status: 200 })),
@@ -11140,6 +11681,7 @@ export const handlers = [
   http.put("*/api/v1/platform/ai/providers/:provider_code", () => HttpResponse.json(responseExamples["updatePlatformAiProvider"]["200"], { status: 200 })),
   http.put("*/api/v1/platform/ai/scene-routes/:scene", () => HttpResponse.json(responseExamples["updatePlatformAiSceneRoute"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/announcements/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadPlatformAnnouncementStagedAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
+  http.get("*/api/v1/tenant/access-reviews/campaigns/:campaign_id", () => HttpResponse.json(responseExamples["getAccessReviewCampaign"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/ai/conversations/:conversation_id", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/v1/tenant/ai/conversations/:conversation_id", () => HttpResponse.json(responseExamples["getAiConversation"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/ai/keys/:provider_code", () => new HttpResponse(null, { status: 204 })),
@@ -11152,6 +11694,7 @@ export const handlers = [
   http.delete("*/api/v1/tenant/dictionaries/types/:type_id", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/v1/tenant/dictionaries/types/:type_id", () => HttpResponse.json(responseExamples["getDictionaryType"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/dictionaries/types/:type_id", () => HttpResponse.json(responseExamples["updateDictionaryType"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/files/multipart/:session_id", () => HttpResponse.json(responseExamples["getMultipartUploadSession"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/grants/deny-rules/:rule_id", () => new HttpResponse(null, { status: 204 })),
   http.delete("*/api/v1/tenant/grants/direct/:grant_id", () => new HttpResponse(null, { status: 204 })),
   http.delete("*/api/v1/tenant/grants/sod-rules/:rule_id", () => new HttpResponse(null, { status: 204 })),
@@ -11179,6 +11722,8 @@ export const handlers = [
   http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants/admin-candidates", () => HttpResponse.json(responseExamples["listTenantAdminCandidates"]["200"], { status: 200 })),
   http.post("*/api/v1/profile/sessions/revoke-others", () => HttpResponse.json(responseExamples["revokeMyOtherSessions"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/access-reviews/campaigns", () => HttpResponse.json(responseExamples["listAccessReviewCampaigns"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/access-reviews/campaigns", () => HttpResponse.json(responseExamples["createAccessReviewCampaign"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/ai/conversations", () => HttpResponse.json(responseExamples["listAiConversations"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/ai/conversations", () => HttpResponse.json(responseExamples["createAiConversation"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/ai/form-fill", () => HttpResponse.json(responseExamples["runAiFormFill"]["200"], { status: 200 })),
@@ -11192,6 +11737,7 @@ export const handlers = [
   http.post("*/api/v1/tenant/audit-events/exports", () => new HttpResponse(Uint8Array.from(atob(responseExamples["exportTenantAuditEvents"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),
   http.get("*/api/v1/tenant/dictionaries/types", () => HttpResponse.json(responseExamples["listDictionaryTypes"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/dictionaries/types", () => HttpResponse.json(responseExamples["createDictionaryType"]["201"], { status: 201 })),
+  http.post("*/api/v1/tenant/files/multipart", () => HttpResponse.json(responseExamples["initMultipartUpload"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/files/usage", () => HttpResponse.json(responseExamples["getTenantStorageUsage"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/grants/copy", () => HttpResponse.json(responseExamples["copyEmployeePermissions"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/grants/delegations", () => HttpResponse.json(responseExamples["listDelegations"]["200"], { status: 200 })),

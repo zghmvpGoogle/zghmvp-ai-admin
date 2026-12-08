@@ -3,6 +3,7 @@ import type { ProChipColor, ProStatusTone } from '@/components/common/ProChip'
 
 export const FILE_PERMISSIONS = {
   read: 'file:item:read',
+  upload: 'file:item:upload',
 } as const
 
 export const FILES_DEFAULT_PAGE = 1

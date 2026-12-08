@@ -523,6 +523,15 @@ def test_list_get_and_permission_options_with_real_tenant_count_and_pagination(
     assert resp_opts_default.status_code == 200
     assert resp_opts_default.json() == [
         {
+            "module": "access_reviews",
+            "module_title": "权限复核",
+            "permissions": [
+                {"code": "auth:access_review:decide", "title": "确认保留或收回权限复核条目"},
+                {"code": "auth:access_review:manage", "title": "发起或取消权限复核批次"},
+                {"code": "auth:access_review:read", "title": "查看权限复核批次与明细"},
+            ],
+        },
+        {
             "module": "ai",
             "module_title": "AI 助手",
             "permissions": [
@@ -577,6 +586,7 @@ def test_list_get_and_permission_options_with_real_tenant_count_and_pagination(
             "module_title": "文件管理",
             "permissions": [
                 {"code": "file:item:read", "title": "查看文件与存储用量"},
+                {"code": "file:item:upload", "title": "分片上传文件"},
             ],
         },
         {
@@ -1262,12 +1272,13 @@ def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
     assert status_param["required"] is False
     assert status_param["schema"] == {"$ref": "#/components/schemas/PlanStatus"}
 
-    # OpenAPI 样例核对：listPlanPermissionOptions 与真实 TENANT 目录（15 组 58 项）一致，createPlan(201) tenant_count=0
+    # OpenAPI 样例核对：listPlanPermissionOptions 与真实 TENANT 目录（16 组 62 项）一致，createPlan(201) tenant_count=0
     perm_opts_example = openapi["paths"]["/api/v1/platform/plans/permission-options"]["get"]["responses"]["200"][
         "content"
     ]["application/json"]["example"]
     assert perm_opts_example == [group.model_dump(mode="json") for group in service_list_plan_permission_options()]
     assert [group["module"] for group in perm_opts_example] == [
+        "access_reviews",
         "ai",
         "announcements",
         "approvals",
@@ -1284,7 +1295,7 @@ def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
         "tasks",
         "users",
     ]
-    assert sum(len(group["permissions"]) for group in perm_opts_example) == 58
+    assert sum(len(group["permissions"]) for group in perm_opts_example) == 62
 
     create_example = openapi["paths"]["/api/v1/platform/plans"]["post"]["responses"]["201"]["content"][
         "application/json"

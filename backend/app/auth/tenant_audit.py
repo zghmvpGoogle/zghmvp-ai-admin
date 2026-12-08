@@ -165,6 +165,13 @@ class TenantAuditAction(StrEnum):
     SERVICE_ACCOUNT_KEY_CREATED = "service_account.key_created"
     SERVICE_ACCOUNT_KEY_REVOKED = "service_account.key_revoked"
     SERVICE_ACCOUNT_AUTH_DENIED = "service_account.auth_denied"
+    ACCESS_REVIEW_CAMPAIGN_CREATED = "access_review.campaign_created"
+    ACCESS_REVIEW_CAMPAIGN_CANCELLED = "access_review.campaign_cancelled"
+    ACCESS_REVIEW_ITEM_DECIDED = "access_review.item_decided"
+    EMPLOYEE_INACTIVE_AUTO_DISABLED = "employee.inactive_auto_disabled"
+    MULTIPART_UPLOAD_INITIATED = "multipart_upload.initiated"
+    MULTIPART_UPLOAD_COMPLETED = "multipart_upload.completed"
+    MULTIPART_UPLOAD_ABORTED = "multipart_upload.aborted"
 
 
 # 租户审计代理人与 AI 执行保留键：对全部租户审计动作放行（委托、排障、经由 AI 写入、服务账号 API 密钥）
@@ -767,6 +774,8 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "purged_announcement_receipt_count": int,
                     "purged_ai_conversation_count": int,
                     "purged_ai_call_count": int,
+                    "expired_multipart_sessions_cleaned": int,
+                    "orphan_multipart_dirs_deleted": int,
                     "usage_drifted": bool,
                 }
             ),
@@ -1481,6 +1490,94 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "key_prefix": str,
                     "client_ip": (str, type(None)),
                     "operation_id": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ACCESS_REVIEW_CAMPAIGN_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT, TenantAuditActorType.SYSTEM}),
+            detail_field_types=MappingProxyType(
+                {
+                    "period_code": str,
+                    "title": str,
+                    "trigger_mode": str,
+                    "total_items": int,
+                    "auto_retained_count": int,
+                }
+            ),
+        ),
+        TenantAuditAction.ACCESS_REVIEW_CAMPAIGN_CANCELLED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "period_code": str,
+                    "title": str,
+                    "decided_items": int,
+                    "total_items": int,
+                }
+            ),
+        ),
+        TenantAuditAction.ACCESS_REVIEW_ITEM_DECIDED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "campaign_id": str,
+                    "subject_employee_id": str,
+                    "grant_kind": str,
+                    "grant_ref_id": str,
+                    "decision": str,
+                    "revoke_applied": bool,
+                    "updated_policy_ver": (int, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.EMPLOYEE_INACTIVE_AUTO_DISABLED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.SYSTEM}),
+            detail_field_types=MappingProxyType(
+                {
+                    "account_id": str,
+                    "employee_id": (str, type(None)),
+                    "inactive_days": int,
+                    "threshold_days": int,
+                    "revoked_session_count": int,
+                }
+            ),
+        ),
+        TenantAuditAction.MULTIPART_UPLOAD_INITIATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "category": str,
+                    "extension": str,
+                    "total_size_bytes": int,
+                    "total_parts": int,
+                }
+            ),
+        ),
+        TenantAuditAction.MULTIPART_UPLOAD_COMPLETED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "category": str,
+                    "extension": str,
+                    "total_size_bytes": int,
+                    "result_file_id": str,
+                }
+            ),
+        ),
+        TenantAuditAction.MULTIPART_UPLOAD_ABORTED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "category": str,
+                    "total_size_bytes": int,
+                    "reason": str,
                 }
             ),
         ),

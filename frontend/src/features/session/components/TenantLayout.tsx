@@ -32,6 +32,7 @@ const TENANT_ROUTE_PERMISSION_RULES: ReadonlyArray<{ prefix: string; permission:
   { prefix: '/system/sod-rules', permission: 'grant:sod:read' },
   { prefix: '/system/permission-templates', permission: 'grant:template:read' },
   { prefix: '/system/permission-holders', permission: 'grant:effective:read' },
+  { prefix: '/system/access-reviews', permission: 'auth:access_review:read' },
   { prefix: '/system/approvals', permission: 'approval:request:read' },
   { prefix: '/system/announcements', permission: 'announcement:item:read' },
   { prefix: '/system/support-access', permission: 'support:access:read' },

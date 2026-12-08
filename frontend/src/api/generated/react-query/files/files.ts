@@ -5,25 +5,35 @@
  * OpenAPI spec version: 0.1.0
  */
 import {
+  useMutation,
   useQuery
 } from '@tanstack/react-query';
 import type {
   DataTag,
   DefinedInitialDataOptions,
   DefinedUseQueryResult,
+  MutationFunction,
   QueryClient,
   QueryFunction,
   QueryKey,
   UndefinedInitialDataOptions,
+  UseMutationOptions,
+  UseMutationResult,
   UseQueryOptions,
   UseQueryResult
 } from '@tanstack/react-query';
 
 import type {
+  AbortMultipartUploadResponse,
+  CompleteMultipartUploadResponse,
   ErrorResponse,
+  InitMultipartUploadRequest,
+  InitMultipartUploadResponse,
   ListTenantFilesParams,
+  MultipartUploadSessionResponse,
   TenantFileListResponse,
-  TenantStorageUsageResponse
+  TenantStorageUsageResponse,
+  UploadMultipartPartResponse
 } from '../../model';
 
 import { apiFetch } from '../../../../lib/api-client';
@@ -36,6 +46,26 @@ export type HTTPStatusCode5xx = 500 | 501 | 502 | 503 | 504 | 505 | 507 | 511;
 export type HTTPStatusCodes = HTTPStatusCode1xx | HTTPStatusCode2xx | HTTPStatusCode3xx | HTTPStatusCode4xx | HTTPStatusCode5xx;
 
 
+
+const getHeaders = (...sources: (RequestInit['headers'] | Record<string, string | number | boolean | bigint | readonly string[] | undefined>)[]) => {
+  const seen = new Set<string>();
+  const layers: [string, string | readonly string[]][][] = [];
+  for (const source of sources.reverse()) {
+    if (!source) continue;
+    const entries = source instanceof Headers
+      ? source.entries()
+      : Symbol.iterator in source
+        ? Array.from(source as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string])
+        : Object.entries<string | number | boolean | bigint | readonly string[] | undefined>(source);
+    const layer: [string, string | readonly string[]][] = [];
+    for (const [name, value] of entries) {
+      if (value !== undefined && !seen.has(name.toLowerCase())) layer.push([name, typeof value === 'object' ? value : String(value)]);
+    }
+    for (const [name] of layer) seen.add(name.toLowerCase());
+    layers.push(layer);
+  }
+  return Object.fromEntries(layers.reverse().flat()) as Extract<RequestInit['headers'], Record<string, unknown>>;
+};
 
 
 const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
@@ -323,3 +353,585 @@ export function useListTenantFiles<TData = Awaited<ReturnType<typeof listTenantF
 
 
 
+export type initMultipartUploadResponse201 = {
+  data: InitMultipartUploadResponse
+  status: 201
+}
+
+export type initMultipartUploadResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type initMultipartUploadResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type initMultipartUploadResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type initMultipartUploadResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 201 | 401 | 403 | 422>
+}
+
+export type initMultipartUploadResponseSuccess = (initMultipartUploadResponse201) & {
+  headers: Headers;
+};
+export type initMultipartUploadResponseError = (initMultipartUploadResponse401 | initMultipartUploadResponse403 | initMultipartUploadResponse422 | initMultipartUploadResponseDefault) & {
+  headers: Headers;
+};
+
+export type initMultipartUploadResponse = (initMultipartUploadResponseSuccess | initMultipartUploadResponseError)
+
+export const getInitMultipartUploadUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/files/multipart`
+}
+
+/**
+ * @summary 初始化大文件分片续传会话并原子预占租户存储配额
+ */
+export const initMultipartUpload = async (initMultipartUploadRequest: InitMultipartUploadRequest, options?: RequestInit): Promise<initMultipartUploadResponse> => {
+
+  return apiFetch<initMultipartUploadResponse>(getInitMultipartUploadUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(initMultipartUploadRequest)
+  }
+);}
+
+
+
+
+
+export const getInitMultipartUploadMutationKey = () => ['initMultipartUpload'] as const;
+
+export const getInitMultipartUploadMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof initMultipartUpload>>, TError,InitMultipartUploadMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof initMultipartUpload>>, TError,InitMultipartUploadMutationVariables, TContext> => {
+
+const mutationKey = getInitMultipartUploadMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof initMultipartUpload>>, InitMultipartUploadMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  initMultipartUpload(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type InitMultipartUploadMutationResult = NonNullable<Awaited<ReturnType<typeof initMultipartUpload>>>
+    export type InitMultipartUploadMutationBody = InitMultipartUploadRequest
+    export type InitMultipartUploadMutationError = ErrorResponse
+    export type InitMultipartUploadMutationVariables = {data: InitMultipartUploadRequest}
+
+    /** @summary 初始化大文件分片续传会话并原子预占租户存储配额 */
+export const useInitMultipartUpload = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof initMultipartUpload>>, TError,InitMultipartUploadMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof initMultipartUpload>>,
+        TError,
+        InitMultipartUploadMutationVariables,
+        TContext
+      > => {
+      return useMutation(getInitMultipartUploadMutationOptions(options), queryClient);
+    }
+    export type uploadMultipartPartResponse200 = {
+  data: UploadMultipartPartResponse
+  status: 200
+}
+
+export type uploadMultipartPartResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type uploadMultipartPartResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type uploadMultipartPartResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type uploadMultipartPartResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type uploadMultipartPartResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type uploadMultipartPartResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404 | 409 | 422>
+}
+
+export type uploadMultipartPartResponseSuccess = (uploadMultipartPartResponse200) & {
+  headers: Headers;
+};
+export type uploadMultipartPartResponseError = (uploadMultipartPartResponse401 | uploadMultipartPartResponse403 | uploadMultipartPartResponse404 | uploadMultipartPartResponse409 | uploadMultipartPartResponse422 | uploadMultipartPartResponseDefault) & {
+  headers: Headers;
+};
+
+export type uploadMultipartPartResponse = (uploadMultipartPartResponseSuccess | uploadMultipartPartResponseError)
+
+export const getUploadMultipartPartUrl = (sessionId: string,
+    partNumber: number,) => {
+
+
+
+
+  return `/api/v1/tenant/files/multipart/${sessionId}/parts/${partNumber}`
+}
+
+/**
+ * @summary 上传指定序号的二进制分片（支持幂等覆写重传）
+ */
+export const uploadMultipartPart = async (sessionId: string,
+    partNumber: number,
+    uploadMultipartPartBody: Blob, options?: RequestInit): Promise<uploadMultipartPartResponse> => {
+
+  return apiFetch<uploadMultipartPartResponse>(getUploadMultipartPartUrl(sessionId,partNumber),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/octet-stream' }, options?.headers),
+    body: uploadMultipartPartBody
+  }
+);}
+
+
+
+
+
+export const getUploadMultipartPartMutationKey = () => ['uploadMultipartPart'] as const;
+
+export const getUploadMultipartPartMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadMultipartPart>>, TError,UploadMultipartPartMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof uploadMultipartPart>>, TError,UploadMultipartPartMutationVariables, TContext> => {
+
+const mutationKey = getUploadMultipartPartMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof uploadMultipartPart>>, UploadMultipartPartMutationVariables> = (props) => {
+          const {sessionId,partNumber,data} = props ?? {};
+
+          return  uploadMultipartPart(sessionId,partNumber,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UploadMultipartPartMutationResult = NonNullable<Awaited<ReturnType<typeof uploadMultipartPart>>>
+    export type UploadMultipartPartMutationBody = Blob
+    export type UploadMultipartPartMutationError = ErrorResponse
+    export type UploadMultipartPartMutationVariables = {sessionId: string;partNumber: number;data: Blob}
+
+    /** @summary 上传指定序号的二进制分片（支持幂等覆写重传） */
+export const useUploadMultipartPart = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadMultipartPart>>, TError,UploadMultipartPartMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof uploadMultipartPart>>,
+        TError,
+        UploadMultipartPartMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUploadMultipartPartMutationOptions(options), queryClient);
+    }
+    export type getMultipartUploadSessionResponse200 = {
+  data: MultipartUploadSessionResponse
+  status: 200
+}
+
+export type getMultipartUploadSessionResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type getMultipartUploadSessionResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type getMultipartUploadSessionResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type getMultipartUploadSessionResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404>
+}
+
+export type getMultipartUploadSessionResponseSuccess = (getMultipartUploadSessionResponse200) & {
+  headers: Headers;
+};
+export type getMultipartUploadSessionResponseError = (getMultipartUploadSessionResponse401 | getMultipartUploadSessionResponse403 | getMultipartUploadSessionResponse404 | getMultipartUploadSessionResponseDefault) & {
+  headers: Headers;
+};
+
+export type getMultipartUploadSessionResponse = (getMultipartUploadSessionResponseSuccess | getMultipartUploadSessionResponseError)
+
+export const getGetMultipartUploadSessionUrl = (sessionId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/files/multipart/${sessionId}`
+}
+
+/**
+ * @summary 查询本人分片上传会话元数据与已上传分片清单（用于断点续传）
+ */
+export const getMultipartUploadSession = async (sessionId: string, options?: RequestInit): Promise<getMultipartUploadSessionResponse> => {
+
+  return apiFetch<getMultipartUploadSessionResponse>(getGetMultipartUploadSessionUrl(sessionId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetMultipartUploadSessionQueryKey = (sessionId: string,) => {
+    return [
+    `/api/v1/tenant/files/multipart/${sessionId}`
+    ] as const;
+    }
+
+
+export const getGetMultipartUploadSessionQueryOptions = <TData = Awaited<ReturnType<typeof getMultipartUploadSession>>, TError = ErrorResponse>(sessionId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMultipartUploadSession>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetMultipartUploadSessionQueryKey(sessionId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getMultipartUploadSession>>> = ({ signal }) => getMultipartUploadSession(sessionId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: sessionId !== null && sessionId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getMultipartUploadSession>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetMultipartUploadSessionQueryResult = NonNullable<Awaited<ReturnType<typeof getMultipartUploadSession>>>
+export type GetMultipartUploadSessionQueryError = ErrorResponse
+
+
+/** @summary 查询本人分片上传会话元数据与已上传分片清单（用于断点续传） */
+export function useGetMultipartUploadSession<TData = Awaited<ReturnType<typeof getMultipartUploadSession>>, TError = ErrorResponse>(
+ sessionId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMultipartUploadSession>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getMultipartUploadSession>>,
+          TError,
+          Awaited<ReturnType<typeof getMultipartUploadSession>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询本人分片上传会话元数据与已上传分片清单（用于断点续传） */
+export function useGetMultipartUploadSession<TData = Awaited<ReturnType<typeof getMultipartUploadSession>>, TError = ErrorResponse>(
+ sessionId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMultipartUploadSession>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getMultipartUploadSession>>,
+          TError,
+          Awaited<ReturnType<typeof getMultipartUploadSession>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询本人分片上传会话元数据与已上传分片清单（用于断点续传） */
+export function useGetMultipartUploadSession<TData = Awaited<ReturnType<typeof getMultipartUploadSession>>, TError = ErrorResponse>(
+ sessionId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMultipartUploadSession>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询本人分片上传会话元数据与已上传分片清单（用于断点续传） */
+export function useGetMultipartUploadSession<TData = Awaited<ReturnType<typeof getMultipartUploadSession>>, TError = ErrorResponse>(
+ sessionId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMultipartUploadSession>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetMultipartUploadSessionQueryOptions(sessionId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type completeMultipartUploadResponse200 = {
+  data: CompleteMultipartUploadResponse
+  status: 200
+}
+
+export type completeMultipartUploadResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type completeMultipartUploadResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type completeMultipartUploadResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type completeMultipartUploadResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type completeMultipartUploadResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type completeMultipartUploadResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404 | 409 | 422>
+}
+
+export type completeMultipartUploadResponseSuccess = (completeMultipartUploadResponse200) & {
+  headers: Headers;
+};
+export type completeMultipartUploadResponseError = (completeMultipartUploadResponse401 | completeMultipartUploadResponse403 | completeMultipartUploadResponse404 | completeMultipartUploadResponse409 | completeMultipartUploadResponse422 | completeMultipartUploadResponseDefault) & {
+  headers: Headers;
+};
+
+export type completeMultipartUploadResponse = (completeMultipartUploadResponseSuccess | completeMultipartUploadResponseError)
+
+export const getCompleteMultipartUploadUrl = (sessionId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/files/multipart/${sessionId}/complete`
+}
+
+/**
+ * @summary 完成分片合并、整文件 SHA-256 校验与 12 类内容魔数嗅探并落盘为暂存文件
+ */
+export const completeMultipartUpload = async (sessionId: string, options?: RequestInit): Promise<completeMultipartUploadResponse> => {
+
+  return apiFetch<completeMultipartUploadResponse>(getCompleteMultipartUploadUrl(sessionId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getCompleteMultipartUploadMutationKey = () => ['completeMultipartUpload'] as const;
+
+export const getCompleteMultipartUploadMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof completeMultipartUpload>>, TError,CompleteMultipartUploadMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof completeMultipartUpload>>, TError,CompleteMultipartUploadMutationVariables, TContext> => {
+
+const mutationKey = getCompleteMultipartUploadMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof completeMultipartUpload>>, CompleteMultipartUploadMutationVariables> = (props) => {
+          const {sessionId} = props ?? {};
+
+          return  completeMultipartUpload(sessionId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CompleteMultipartUploadMutationResult = NonNullable<Awaited<ReturnType<typeof completeMultipartUpload>>>
+
+    export type CompleteMultipartUploadMutationError = ErrorResponse
+    export type CompleteMultipartUploadMutationVariables = {sessionId: string}
+
+    /** @summary 完成分片合并、整文件 SHA-256 校验与 12 类内容魔数嗅探并落盘为暂存文件 */
+export const useCompleteMultipartUpload = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof completeMultipartUpload>>, TError,CompleteMultipartUploadMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof completeMultipartUpload>>,
+        TError,
+        CompleteMultipartUploadMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCompleteMultipartUploadMutationOptions(options), queryClient);
+    }
+    export type abortMultipartUploadResponse200 = {
+  data: AbortMultipartUploadResponse
+  status: 200
+}
+
+export type abortMultipartUploadResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type abortMultipartUploadResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type abortMultipartUploadResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type abortMultipartUploadResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type abortMultipartUploadResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404 | 409>
+}
+
+export type abortMultipartUploadResponseSuccess = (abortMultipartUploadResponse200) & {
+  headers: Headers;
+};
+export type abortMultipartUploadResponseError = (abortMultipartUploadResponse401 | abortMultipartUploadResponse403 | abortMultipartUploadResponse404 | abortMultipartUploadResponse409 | abortMultipartUploadResponseDefault) & {
+  headers: Headers;
+};
+
+export type abortMultipartUploadResponse = (abortMultipartUploadResponseSuccess | abortMultipartUploadResponseError)
+
+export const getAbortMultipartUploadUrl = (sessionId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/files/multipart/${sessionId}/abort`
+}
+
+/**
+ * @summary 取消进行中的分片上传会话、清理临时分片并释放预占存储配额
+ */
+export const abortMultipartUpload = async (sessionId: string, options?: RequestInit): Promise<abortMultipartUploadResponse> => {
+
+  return apiFetch<abortMultipartUploadResponse>(getAbortMultipartUploadUrl(sessionId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getAbortMultipartUploadMutationKey = () => ['abortMultipartUpload'] as const;
+
+export const getAbortMultipartUploadMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof abortMultipartUpload>>, TError,AbortMultipartUploadMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof abortMultipartUpload>>, TError,AbortMultipartUploadMutationVariables, TContext> => {
+
+const mutationKey = getAbortMultipartUploadMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof abortMultipartUpload>>, AbortMultipartUploadMutationVariables> = (props) => {
+          const {sessionId} = props ?? {};
+
+          return  abortMultipartUpload(sessionId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AbortMultipartUploadMutationResult = NonNullable<Awaited<ReturnType<typeof abortMultipartUpload>>>
+
+    export type AbortMultipartUploadMutationError = ErrorResponse
+    export type AbortMultipartUploadMutationVariables = {sessionId: string}
+
+    /** @summary 取消进行中的分片上传会话、清理临时分片并释放预占存储配额 */
+export const useAbortMultipartUpload = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof abortMultipartUpload>>, TError,AbortMultipartUploadMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof abortMultipartUpload>>,
+        TError,
+        AbortMultipartUploadMutationVariables,
+        TContext
+      > => {
+      return useMutation(getAbortMultipartUploadMutationOptions(options), queryClient);
+    }

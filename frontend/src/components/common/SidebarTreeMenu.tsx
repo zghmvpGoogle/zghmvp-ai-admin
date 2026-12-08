@@ -4,6 +4,7 @@ import {
   BookOpen,
   Building2,
   ChevronRight,
+  ClipboardCheck,
   Clock,
   FileClock,
   FileSpreadsheet,
@@ -59,6 +60,7 @@ export const TENANT_SIDEBAR_GROUPS: readonly SidebarGroupDefinition[] = [
       'tenant.grants.sod',
       'tenant.grants.templates',
       'tenant.grants.holders',
+      'tenant.access_reviews',
     ],
   },
   {
@@ -186,6 +188,9 @@ function renderChildMenuIcon(menuKey: string) {
   }
   if (menuKey.includes('holder')) {
     return <SearchCheck className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey === 'tenant.access_reviews' || menuKey.includes('access_review')) {
+    return <ClipboardCheck className="size-4 shrink-0" aria-hidden="true" />
   }
   if (menuKey.includes('approval')) {
     return <ShieldAlert className="size-4 shrink-0" aria-hidden="true" />

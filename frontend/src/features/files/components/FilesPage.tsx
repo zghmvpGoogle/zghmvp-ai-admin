@@ -1,8 +1,10 @@
-import { Alert, Card, CloseButton, Input, Label, Meter, Spinner } from '@heroui/react'
-import { FolderOpen, HardDrive } from 'lucide-react'
+import { Alert, Button, Card, CloseButton, Input, Label, Meter, Modal, Spinner } from '@heroui/react'
+import { FolderOpen, HardDrive, UploadCloud } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import { FileCategory, FileStatus, type StorageCategoryUsageItem, type TenantFileListItem } from '@/api/generated/model'
+import { Can } from '@/components/common/Can'
+import { MultipartFileUploader } from '@/components/common/MultipartFileUploader'
 import { ProChip, ProStatusDot } from '@/components/common/ProChip'
 import { ProDateTimePicker } from '@/components/common/ProDateTimePicker'
 import { ProSelect } from '@/components/common/ProSelect'
@@ -10,6 +12,7 @@ import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
 import {
   FILE_CATEGORY_LABELS,
+  FILE_PERMISSIONS,
   FILE_STATUS_META,
   FILES_DEFAULT_PAGE,
   FILES_PAGE_SIZE_OPTIONS,
@@ -202,6 +205,8 @@ function FilesFilterBar({ search, isSubmitting, onValidationError, onApply, onRe
 
 export function FilesPage({ search, sessionManager = defaultSessionManager, onSearchChange }: FilesPageProps) {
   const [validationError, setValidationError] = useState<string | null>(null)
+  const [uploadNotice, setUploadNotice] = useState<string | null>(null)
+  const [isUploadModalOpen, setIsUploadModalOpen] = useState(false)
   const apiParams = useMemo(() => toListTenantFilesApiParams(search), [search])
 
   const usageQuery = useTenantStorageUsageQuery(sessionManager)
@@ -429,9 +434,26 @@ export function FilesPage({ search, sessionManager = defaultSessionManager, onSe
         </div>
       ) : null}
 
+      {uploadNotice !== null ? (
+        <div role="status">
+          <Alert status="success">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Title>{uploadNotice}</Alert.Title>
+            </Alert.Content>
+            <CloseButton
+              aria-label="关闭上传成功提示"
+              onPress={() => {
+                setUploadNotice(null)
+              }}
+            />
+          </Alert>
+        </div>
+      ) : null}
+
       <ProTable
         title="文件管理"
-        description="只读查看本单位文件元数据与存储配额占用情况（不提供下载他人文件能力）"
+        description="查看本单位文件元数据、存储配额占用，并支持受控分片断点上传（不提供下载他人文件能力）"
         ariaLabel="租户文件清单"
         minTableWidthClassName="min-w-[860px]"
         columns={columns}
@@ -446,6 +468,21 @@ export function FilesPage({ search, sessionManager = defaultSessionManager, onSe
           void usageQuery.refetch()
           void filesQuery.refetch()
         }}
+        primaryActions={
+          <Can permission={FILE_PERMISSIONS.upload} sessionManager={sessionManager}>
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              onPress={() => {
+                setIsUploadModalOpen(true)
+              }}
+            >
+              <UploadCloud className="size-3.5" aria-hidden="true" />
+              分片断点上传
+            </Button>
+          </Can>
+        }
         sort={fileSortToProTableSort(search.sort)}
         onSortChange={(nextSort) => {
           const mapped = proTableSortToFileSort(nextSort)
@@ -481,6 +518,52 @@ export function FilesPage({ search, sessionManager = defaultSessionManager, onSe
           </div>
         }
       />
+
+      <Modal.Backdrop
+        isOpen={isUploadModalOpen}
+        onOpenChange={(open) => {
+          if (!open) {
+            setIsUploadModalOpen(false)
+          }
+        }}
+      >
+        <Modal.Container placement="center">
+          <Modal.Dialog className="flex max-h-[min(85dvh,840px)] w-full max-w-[600px] flex-col overflow-hidden rounded-lg">
+            <Modal.Header className="shrink-0">
+              <Modal.Icon className="bg-accent-soft text-accent-soft-foreground">
+                <UploadCloud className="size-5" aria-hidden="true" />
+              </Modal.Icon>
+              <Modal.Heading>分片断点上传</Modal.Heading>
+            </Modal.Header>
+            <Modal.Body className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
+              {isUploadModalOpen ? (
+                <MultipartFileUploader
+                  onCompleted={(result) => {
+                    setUploadNotice(`文件「${result.original_name}」分片上传并校验完成`)
+                    void usageQuery.refetch()
+                    void filesQuery.refetch()
+                  }}
+                  onAborted={() => {
+                    void usageQuery.refetch()
+                  }}
+                />
+              ) : null}
+            </Modal.Body>
+            <Modal.Footer className="shrink-0">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onPress={() => {
+                  setIsUploadModalOpen(false)
+                }}
+              >
+                关闭
+              </Button>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
     </div>
   )
 }

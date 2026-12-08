@@ -2037,6 +2037,24 @@
                 },
                 "example": [
                   {
+                    "module": "access_reviews",
+                    "module_title": "权限复核",
+                    "permissions": [
+                      {
+                        "code": "auth:access_review:decide",
+                        "title": "确认保留或收回权限复核条目"
+                      },
+                      {
+                        "code": "auth:access_review:manage",
+                        "title": "发起或取消权限复核批次"
+                      },
+                      {
+                        "code": "auth:access_review:read",
+                        "title": "查看权限复核批次与明细"
+                      }
+                    ]
+                  },
+                  {
                     "module": "ai",
                     "module_title": "AI 助手",
                     "permissions": [
@@ -2153,6 +2171,10 @@
                       {
                         "code": "file:item:read",
                         "title": "查看文件与存储用量"
+                      },
+                      {
+                        "code": "file:item:upload",
+                        "title": "分片上传文件"
                       }
                     ]
                   },
@@ -9178,6 +9200,931 @@
         },
         "x-route-category": "tenant",
         "x-permission": "system:service_account:key_manage"
+      }
+    },
+    "/api/v1/tenant/access-reviews/campaigns": {
+      "get": {
+        "tags": [
+          "access_reviews"
+        ],
+        "summary": "分页查询本租户权限复核批次列表",
+        "operationId": "listAccessReviewCampaigns",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AccessReviewCampaignStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按批次状态筛选",
+              "title": "Status"
+            },
+            "description": "按批次状态筛选"
+          },
+          {
+            "name": "trigger_mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AccessReviewTriggerMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按触发方式筛选",
+              "title": "Trigger Mode"
+            },
+            "description": "按触发方式筛选"
+          },
+          {
+            "name": "period_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按周期编码精确或前缀筛选",
+              "title": "Period Code"
+            },
+            "description": "按周期编码精确或前缀筛选"
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按批次标题或周期编码模糊搜索",
+              "title": "Keyword"
+            },
+            "description": "按批次标题或周期编码模糊搜索"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码（从 1 开始）",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码（从 1 开始）"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "每页条数（超出全站上限自动截断）",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数（超出全站上限自动截断）"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessReviewCampaignListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "campaign_id": "00000000-0000-4000-8000-000000000901",
+                      "period_code": "2026-Q4",
+                      "title": "2026-Q4 季度权限复核",
+                      "trigger_mode": "manual",
+                      "status": "in_progress",
+                      "total_items": 4,
+                      "decided_items": 1,
+                      "pending_items": 3,
+                      "version": 1,
+                      "created_by_employee_id": "00000000-0000-4000-8000-000000000302",
+                      "created_by_display_name": "租户管理员",
+                      "completed_at": null,
+                      "created_at": "2026-12-09T10:00:00Z",
+                      "updated_at": "2026-12-09T10:00:00Z"
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "auth:access_review:read"
+      },
+      "post": {
+        "tags": [
+          "access_reviews"
+        ],
+        "summary": "手动发起新的权限复核批次并向负责人发送站内提醒",
+        "operationId": "createAccessReviewCampaign",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAccessReviewCampaignRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessReviewCampaignDetail"
+                },
+                "example": {
+                  "campaign_id": "00000000-0000-4000-8000-000000000901",
+                  "period_code": "2026-Q4",
+                  "title": "2026-Q4 季度权限复核",
+                  "trigger_mode": "manual",
+                  "status": "in_progress",
+                  "total_items": 4,
+                  "decided_items": 1,
+                  "pending_items": 3,
+                  "version": 1,
+                  "created_by_employee_id": "00000000-0000-4000-8000-000000000302",
+                  "created_by_display_name": "租户管理员",
+                  "completed_at": null,
+                  "created_at": "2026-12-09T10:00:00Z",
+                  "updated_at": "2026-12-09T10:00:00Z",
+                  "visible_total_items": 4,
+                  "visible_decided_items": 1,
+                  "visible_pending_items": 3,
+                  "visible_retained_items": 1,
+                  "visible_revoked_items": 0
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "auth:access_review:manage"
+      }
+    },
+    "/api/v1/tenant/access-reviews/campaigns/{campaign_id}": {
+      "get": {
+        "tags": [
+          "access_reviews"
+        ],
+        "summary": "查看权限复核批次详情与当前用户可见范围内的复核统计",
+        "operationId": "getAccessReviewCampaign",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "campaign_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "复核批次编号",
+              "title": "Campaign Id"
+            },
+            "description": "复核批次编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessReviewCampaignDetail"
+                },
+                "example": {
+                  "campaign_id": "00000000-0000-4000-8000-000000000901",
+                  "period_code": "2026-Q4",
+                  "title": "2026-Q4 季度权限复核",
+                  "trigger_mode": "manual",
+                  "status": "in_progress",
+                  "total_items": 4,
+                  "decided_items": 1,
+                  "pending_items": 3,
+                  "version": 1,
+                  "created_by_employee_id": "00000000-0000-4000-8000-000000000302",
+                  "created_by_display_name": "租户管理员",
+                  "completed_at": null,
+                  "created_at": "2026-12-09T10:00:00Z",
+                  "updated_at": "2026-12-09T10:00:00Z",
+                  "visible_total_items": 4,
+                  "visible_decided_items": 1,
+                  "visible_pending_items": 3,
+                  "visible_retained_items": 1,
+                  "visible_revoked_items": 0
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "权限复核批次不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "auth:access_review:read"
+      }
+    },
+    "/api/v1/tenant/access-reviews/campaigns/{campaign_id}/cancel": {
+      "post": {
+        "tags": [
+          "access_reviews"
+        ],
+        "summary": "取消进行中的权限复核批次",
+        "operationId": "cancelAccessReviewCampaign",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "campaign_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "复核批次编号",
+              "title": "Campaign Id"
+            },
+            "description": "复核批次编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelAccessReviewCampaignRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessReviewCampaignListItem"
+                },
+                "example": {
+                  "campaign_id": "00000000-0000-4000-8000-000000000901",
+                  "period_code": "2026-Q4",
+                  "title": "2026-Q4 季度权限复核",
+                  "trigger_mode": "manual",
+                  "status": "cancelled",
+                  "total_items": 4,
+                  "decided_items": 1,
+                  "pending_items": 3,
+                  "version": 2,
+                  "created_by_employee_id": "00000000-0000-4000-8000-000000000302",
+                  "created_by_display_name": "租户管理员",
+                  "completed_at": null,
+                  "created_at": "2026-12-09T10:00:00Z",
+                  "updated_at": "2026-12-09T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "权限复核批次不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "ACCESS_REVIEW_STATE_CONFLICT",
+                  "message": "该权限复核批次已结束，无法继续操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "auth:access_review:manage"
+      }
+    },
+    "/api/v1/tenant/access-reviews/campaigns/{campaign_id}/items": {
+      "get": {
+        "tags": [
+          "access_reviews"
+        ],
+        "summary": "分页查询当前用户管辖部门域内的权限复核明细条目",
+        "operationId": "listAccessReviewItems",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "campaign_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "复核批次编号",
+              "title": "Campaign Id"
+            },
+            "description": "复核批次编号"
+          },
+          {
+            "name": "decision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AccessReviewDecision"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按复核决定状态筛选",
+              "title": "Decision"
+            },
+            "description": "按复核决定状态筛选"
+          },
+          {
+            "name": "grant_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AccessReviewGrantKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按授权来源类型筛选",
+              "title": "Grant Kind"
+            },
+            "description": "按授权来源类型筛选"
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按主体姓名、工号或授权标签模糊搜索",
+              "title": "Keyword"
+            },
+            "description": "按主体姓名、工号或授权标签模糊搜索"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码（从 1 开始）",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码（从 1 开始）"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "每页条数（超出全站上限自动截断）",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数（超出全站上限自动截断）"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessReviewItemListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "item_id": "00000000-0000-4000-8000-000000000902",
+                      "campaign_id": "00000000-0000-4000-8000-000000000901",
+                      "subject_employee_id": "00000000-0000-4000-8000-000000000301",
+                      "subject_display_name": "员工甲一",
+                      "subject_type": "member",
+                      "subject_employee_no": "E001",
+                      "department_id": "00000000-0000-4000-8000-000000000201",
+                      "department_name": "销售一部",
+                      "grant_kind": "role_assignment",
+                      "grant_ref_id": "00000000-0000-4000-8000-000000000401",
+                      "grant_label": "角色：部门经理（dept_manager）",
+                      "decision": "pending",
+                      "decided_by_employee_id": null,
+                      "decided_by_display_name": null,
+                      "decision_note": null,
+                      "decided_at": null,
+                      "revoke_applied": false,
+                      "can_decide": true,
+                      "created_at": "2026-12-09T10:00:00Z"
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "权限复核批次不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "auth:access_review:read"
+      }
+    },
+    "/api/v1/tenant/access-reviews/campaigns/{campaign_id}/items/{item_id}/decide": {
+      "post": {
+        "tags": [
+          "access_reviews"
+        ],
+        "summary": "对单条权限复核明细提交保留或收回决定（禁止自审，收回时实时删除底层授权并保底最后一名租户管理员）",
+        "operationId": "decideAccessReviewItem",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "campaign_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "复核批次编号",
+              "title": "Campaign Id"
+            },
+            "description": "复核批次编号"
+          },
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "复核条目编号",
+              "title": "Item Id"
+            },
+            "description": "复核条目编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideAccessReviewItemRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecideAccessReviewItemResponse"
+                },
+                "example": {
+                  "item": {
+                    "item_id": "00000000-0000-4000-8000-000000000902",
+                    "campaign_id": "00000000-0000-4000-8000-000000000901",
+                    "subject_employee_id": "00000000-0000-4000-8000-000000000301",
+                    "subject_display_name": "员工甲一",
+                    "subject_type": "member",
+                    "subject_employee_no": "E001",
+                    "department_id": "00000000-0000-4000-8000-000000000201",
+                    "department_name": "销售一部",
+                    "grant_kind": "role_assignment",
+                    "grant_ref_id": "00000000-0000-4000-8000-000000000401",
+                    "grant_label": "角色：部门经理（dept_manager）",
+                    "decision": "retain",
+                    "decided_by_employee_id": "00000000-0000-4000-8000-000000000302",
+                    "decided_by_display_name": "租户管理员",
+                    "decision_note": "仍在岗且业务需要",
+                    "decided_at": "2026-12-09T10:00:00Z",
+                    "revoke_applied": false,
+                    "can_decide": false,
+                    "created_at": "2026-12-09T10:00:00Z"
+                  },
+                  "campaign": {
+                    "campaign_id": "00000000-0000-4000-8000-000000000901",
+                    "period_code": "2026-Q4",
+                    "title": "2026-Q4 季度权限复核",
+                    "trigger_mode": "manual",
+                    "status": "in_progress",
+                    "total_items": 4,
+                    "decided_items": 2,
+                    "pending_items": 2,
+                    "version": 2,
+                    "created_by_employee_id": "00000000-0000-4000-8000-000000000302",
+                    "created_by_display_name": "租户管理员",
+                    "completed_at": null,
+                    "created_at": "2026-12-09T10:00:00Z",
+                    "updated_at": "2026-12-09T10:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "权限复核批次不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "LAST_TENANT_ADMIN",
+                  "message": "操作会导致本租户没有可用租户管理员，请至少保留一名可用租户管理员",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "auth:access_review:decide"
       }
     },
     "/api/v1/tenant/groups": {
@@ -18680,6 +19627,679 @@
         },
         "x-route-category": "tenant",
         "x-permission": "file:item:read"
+      }
+    },
+    "/api/v1/tenant/files/multipart": {
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "summary": "初始化大文件分片续传会话并原子预占租户存储配额",
+        "operationId": "initMultipartUpload",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InitMultipartUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InitMultipartUploadResponse"
+                },
+                "example": {
+                  "session_id": "00000000-0000-4000-8000-000000000702",
+                  "category": "staged_upload",
+                  "original_name": "2026年度考核方案.pdf",
+                  "extension": "pdf",
+                  "total_size_bytes": 10485760,
+                  "part_size_bytes": 5242880,
+                  "total_parts": 2,
+                  "status": "initiated",
+                  "expires_at": "2026-12-12T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PLAN_LIMIT_EXCEEDED",
+                  "message": "本租户存储空间已达到套餐上限，请清理历史文件或联系平台管理员升级套餐",
+                  "detail": {
+                    "quota": "storage"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "创建起始时间不能晚于截止时间",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "query",
+                          "created_from"
+                        ],
+                        "code": "invalid_time_range",
+                        "message": "创建起始时间不能晚于截止时间"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "file:item:upload"
+      }
+    },
+    "/api/v1/tenant/files/multipart/{session_id}/parts/{part_number}": {
+      "put": {
+        "tags": [
+          "files"
+        ],
+        "summary": "上传指定序号的二进制分片（支持幂等覆写重传）",
+        "operationId": "uploadMultipartPart",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "分片上传会话编号",
+              "title": "Session Id"
+            },
+            "description": "分片上传会话编号"
+          },
+          {
+            "name": "part_number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "分片序号（从 1 开始）",
+              "title": "Part Number"
+            },
+            "description": "分片序号（从 1 开始）"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadMultipartPartResponse"
+                },
+                "example": {
+                  "part_number": 1,
+                  "size_bytes": 5242880,
+                  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "uploaded_at": "2026-12-05T10:00:00Z",
+                  "session_id": "00000000-0000-4000-8000-000000000702"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "分片上传会话不存在或无权访问",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "MULTIPART_UPLOAD_STATE_CONFLICT",
+                  "message": "该分片上传会话已结束，无法继续操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "创建起始时间不能晚于截止时间",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "query",
+                          "created_from"
+                        ],
+                        "code": "invalid_time_range",
+                        "message": "创建起始时间不能晚于截止时间"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "file:item:upload",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "description": "当前分片的原始二进制字节流"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tenant/files/multipart/{session_id}": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "查询本人分片上传会话元数据与已上传分片清单（用于断点续传）",
+        "operationId": "getMultipartUploadSession",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "分片上传会话编号",
+              "title": "Session Id"
+            },
+            "description": "分片上传会话编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultipartUploadSessionResponse"
+                },
+                "example": {
+                  "session_id": "00000000-0000-4000-8000-000000000702",
+                  "category": "staged_upload",
+                  "original_name": "2026年度考核方案.pdf",
+                  "extension": "pdf",
+                  "declared_mime_type": "application/pdf",
+                  "total_size_bytes": 10485760,
+                  "part_size_bytes": 5242880,
+                  "total_parts": 2,
+                  "expected_sha256": null,
+                  "status": "initiated",
+                  "result_file_id": null,
+                  "expires_at": "2026-12-12T10:00:00Z",
+                  "created_at": "2026-12-05T10:00:00Z",
+                  "uploaded_parts": [
+                    {
+                      "part_number": 1,
+                      "size_bytes": 5242880,
+                      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "uploaded_at": "2026-12-05T10:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "分片上传会话不存在或无权访问",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "file:item:upload"
+      }
+    },
+    "/api/v1/tenant/files/multipart/{session_id}/complete": {
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "summary": "完成分片合并、整文件 SHA-256 校验与 12 类内容魔数嗅探并落盘为暂存文件",
+        "operationId": "completeMultipartUpload",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "分片上传会话编号",
+              "title": "Session Id"
+            },
+            "description": "分片上传会话编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompleteMultipartUploadResponse"
+                },
+                "example": {
+                  "session_id": "00000000-0000-4000-8000-000000000702",
+                  "file_id": "00000000-0000-4000-8000-000000000701",
+                  "category": "staged_upload",
+                  "status": "staged",
+                  "original_name": "2026年度考核方案.pdf",
+                  "extension": "pdf",
+                  "mime_type": "application/pdf",
+                  "size_bytes": 10485760,
+                  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "created_at": "2026-12-05T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "分片上传会话不存在或无权访问",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "MULTIPART_UPLOAD_STATE_CONFLICT",
+                  "message": "该分片上传会话已结束，无法继续操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "创建起始时间不能晚于截止时间",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "query",
+                          "created_from"
+                        ],
+                        "code": "invalid_time_range",
+                        "message": "创建起始时间不能晚于截止时间"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "file:item:upload"
+      }
+    },
+    "/api/v1/tenant/files/multipart/{session_id}/abort": {
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "summary": "取消进行中的分片上传会话、清理临时分片并释放预占存储配额",
+        "operationId": "abortMultipartUpload",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "分片上传会话编号",
+              "title": "Session Id"
+            },
+            "description": "分片上传会话编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbortMultipartUploadResponse"
+                },
+                "example": {
+                  "session_id": "00000000-0000-4000-8000-000000000702",
+                  "status": "aborted",
+                  "released_bytes": 10485760
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "无权执行此操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "分片上传会话不存在或无权访问",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "MULTIPART_UPLOAD_STATE_CONFLICT",
+                  "message": "该分片上传会话已结束，无法继续操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "file:item:upload"
       }
     },
     "/api/v1/me/tasks": {
@@ -29994,6 +31614,581 @@
   },
   "components": {
     "schemas": {
+      "AbortMultipartUploadResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Session Id",
+            "description": "已取消的分片上传会话编号"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MultipartUploadStatus",
+            "description": "会话终态（aborted）"
+          },
+          "released_bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Released Bytes",
+            "description": "本次释放回租户存储配额的字节数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "status",
+          "released_bytes"
+        ],
+        "title": "AbortMultipartUploadResponse",
+        "description": "取消分片上传会话并释放预占配额的响应。"
+      },
+      "AccessReviewCampaignDetail": {
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Campaign Id",
+            "description": "复核批次编号"
+          },
+          "period_code": {
+            "type": "string",
+            "title": "Period Code",
+            "description": "复核周期编码，如 2026-Q4"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "复核批次标题"
+          },
+          "trigger_mode": {
+            "$ref": "#/components/schemas/AccessReviewTriggerMode",
+            "description": "触发方式：定时生成或手动发起"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AccessReviewCampaignStatus",
+            "description": "当前批次状态"
+          },
+          "total_items": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Items",
+            "description": "本批次总复核条目数"
+          },
+          "decided_items": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Decided Items",
+            "description": "本批次已完成复核条目数"
+          },
+          "pending_items": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Pending Items",
+            "description": "本批次待复核条目数"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "乐观锁版本号"
+          },
+          "created_by_employee_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Employee Id",
+            "description": "发起人员工编号（定时自动发起为空）"
+          },
+          "created_by_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Display Name",
+            "description": "发起人姓名（定时自动发起显示系统）"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At",
+            "description": "完成时间"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "发起时间"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "最近更新时间"
+          },
+          "visible_total_items": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Visible Total Items",
+            "description": "当前用户管辖范围内可见条目总数"
+          },
+          "visible_decided_items": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Visible Decided Items",
+            "description": "当前用户管辖范围内已复核条目数"
+          },
+          "visible_pending_items": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Visible Pending Items",
+            "description": "当前用户管辖范围内待复核条目数"
+          },
+          "visible_retained_items": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Visible Retained Items",
+            "description": "当前用户管辖范围内确认保留条目数"
+          },
+          "visible_revoked_items": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Visible Revoked Items",
+            "description": "当前用户管辖范围内确认收回条目数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "campaign_id",
+          "period_code",
+          "title",
+          "trigger_mode",
+          "status",
+          "total_items",
+          "decided_items",
+          "pending_items",
+          "version",
+          "created_at",
+          "updated_at",
+          "visible_total_items",
+          "visible_decided_items",
+          "visible_pending_items",
+          "visible_retained_items",
+          "visible_revoked_items"
+        ],
+        "title": "AccessReviewCampaignDetail",
+        "description": "权限复核批次详情（附加当前用户数据范围内的明细统计）。"
+      },
+      "AccessReviewCampaignListItem": {
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Campaign Id",
+            "description": "复核批次编号"
+          },
+          "period_code": {
+            "type": "string",
+            "title": "Period Code",
+            "description": "复核周期编码，如 2026-Q4"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "复核批次标题"
+          },
+          "trigger_mode": {
+            "$ref": "#/components/schemas/AccessReviewTriggerMode",
+            "description": "触发方式：定时生成或手动发起"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AccessReviewCampaignStatus",
+            "description": "当前批次状态"
+          },
+          "total_items": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Items",
+            "description": "本批次总复核条目数"
+          },
+          "decided_items": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Decided Items",
+            "description": "本批次已完成复核条目数"
+          },
+          "pending_items": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Pending Items",
+            "description": "本批次待复核条目数"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "乐观锁版本号"
+          },
+          "created_by_employee_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Employee Id",
+            "description": "发起人员工编号（定时自动发起为空）"
+          },
+          "created_by_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Display Name",
+            "description": "发起人姓名（定时自动发起显示系统）"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At",
+            "description": "完成时间"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "发起时间"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "最近更新时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "campaign_id",
+          "period_code",
+          "title",
+          "trigger_mode",
+          "status",
+          "total_items",
+          "decided_items",
+          "pending_items",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AccessReviewCampaignListItem",
+        "description": "权限复核批次列表项。"
+      },
+      "AccessReviewCampaignListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AccessReviewCampaignListItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前页复核批次列表"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "符合条件的批次总数"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "当前页码"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "当前每页条数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "AccessReviewCampaignListResponse",
+        "description": "权限复核批次分页响应。"
+      },
+      "AccessReviewCampaignStatus": {
+        "type": "string",
+        "enum": [
+          "in_progress",
+          "completed",
+          "cancelled"
+        ],
+        "title": "AccessReviewCampaignStatus",
+        "description": "权限复核批次生命周期状态。"
+      },
+      "AccessReviewDecision": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "retain",
+          "revoke"
+        ],
+        "title": "AccessReviewDecision",
+        "description": "权限复核条目处置决定。"
+      },
+      "AccessReviewGrantKind": {
+        "type": "string",
+        "enum": [
+          "role_assignment",
+          "group_membership",
+          "direct_grant"
+        ],
+        "title": "AccessReviewGrantKind",
+        "description": "权限复核条目对应的底层授权来源类型。"
+      },
+      "AccessReviewItemListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AccessReviewItemView"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前页权限复核明细列表"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "当前用户可见范围内符合条件的明细总数"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "当前页码"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "当前每页条数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "AccessReviewItemListResponse",
+        "description": "权限复核明细分页响应。"
+      },
+      "AccessReviewItemView": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Item Id",
+            "description": "复核条目编号"
+          },
+          "campaign_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Campaign Id",
+            "description": "所属复核批次编号"
+          },
+          "subject_employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Subject Employee Id",
+            "description": "被复核主体员工编号"
+          },
+          "subject_display_name": {
+            "type": "string",
+            "title": "Subject Display Name",
+            "description": "被复核主体名称"
+          },
+          "subject_type": {
+            "type": "string",
+            "title": "Subject Type",
+            "description": "主体类型：member（成员）或 service（服务账号）"
+          },
+          "subject_employee_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject Employee No",
+            "description": "被复核成员工号（服务账号为空）"
+          },
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Department Id",
+            "description": "授权生效部门域编号"
+          },
+          "department_name": {
+            "type": "string",
+            "title": "Department Name",
+            "description": "授权生效部门域名称"
+          },
+          "grant_kind": {
+            "$ref": "#/components/schemas/AccessReviewGrantKind",
+            "description": "底层授权来源类型"
+          },
+          "grant_ref_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Grant Ref Id",
+            "description": "底层授权记录编号"
+          },
+          "grant_label": {
+            "type": "string",
+            "title": "Grant Label",
+            "description": "授权摘要中文描述"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/AccessReviewDecision",
+            "description": "当前复核决定"
+          },
+          "decided_by_employee_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Employee Id",
+            "description": "复核人员工编号（系统自动保留为空）"
+          },
+          "decided_by_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Display Name",
+            "description": "复核人姓名"
+          },
+          "decision_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Note",
+            "description": "复核备注说明"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At",
+            "description": "复核确认时间"
+          },
+          "revoke_applied": {
+            "type": "boolean",
+            "title": "Revoke Applied",
+            "description": "选择收回时是否实际删除了底层授权记录"
+          },
+          "can_decide": {
+            "type": "boolean",
+            "title": "Can Decide",
+            "description": "当前登录用户是否可对该条目提交复核决定（排除自审与已结条目）"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "快照生成时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id",
+          "campaign_id",
+          "subject_employee_id",
+          "subject_display_name",
+          "subject_type",
+          "department_id",
+          "department_name",
+          "grant_kind",
+          "grant_ref_id",
+          "grant_label",
+          "decision",
+          "revoke_applied",
+          "can_decide",
+          "created_at"
+        ],
+        "title": "AccessReviewItemView",
+        "description": "单条权限复核明细视图。"
+      },
+      "AccessReviewTriggerMode": {
+        "type": "string",
+        "enum": [
+          "scheduled",
+          "manual"
+        ],
+        "title": "AccessReviewTriggerMode",
+        "description": "权限复核批次触发方式：季度定时自动发起或管理员手动发起。"
+      },
       "AcknowledgeAnnouncementResponse": {
         "properties": {
           "version_id": {
@@ -33061,6 +35256,23 @@
         "title": "AuditOutcome",
         "description": "平台审计操作结果。"
       },
+      "CancelAccessReviewCampaignRequest": {
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "description": "期望的当前复核批次版本号"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_version"
+        ],
+        "title": "CancelAccessReviewCampaignRequest",
+        "description": "取消进行中权限复核批次请求体（带乐观锁版本号）。"
+      },
       "CancelApprovalRequest": {
         "properties": {
           "version": {
@@ -33247,6 +35459,77 @@
         "title": "CollaboratorGrantView",
         "description": "公告协作者展示项（附带名称）。"
       },
+      "CompleteMultipartUploadResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Session Id",
+            "description": "分片上传会话编号"
+          },
+          "file_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "File Id",
+            "description": "落盘后的文件编号"
+          },
+          "category": {
+            "$ref": "#/components/schemas/FileCategory",
+            "description": "文件类别"
+          },
+          "status": {
+            "$ref": "#/components/schemas/FileStatus",
+            "description": "文件状态（staged）"
+          },
+          "original_name": {
+            "type": "string",
+            "title": "Original Name",
+            "description": "净化后的原始文件名"
+          },
+          "extension": {
+            "type": "string",
+            "title": "Extension",
+            "description": "文件扩展名（小写）"
+          },
+          "mime_type": {
+            "type": "string",
+            "title": "Mime Type",
+            "description": "服务端内容嗅探识别出的真实 MIME 类型"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Size Bytes",
+            "description": "合并后的整文件大小（字节）"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "Sha256",
+            "description": "整文件 SHA-256 摘要"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "文件落盘时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "file_id",
+          "category",
+          "status",
+          "original_name",
+          "extension",
+          "mime_type",
+          "size_bytes",
+          "sha256",
+          "created_at"
+        ],
+        "title": "CompleteMultipartUploadResponse",
+        "description": "合并分片完成并落盘为 StoredFile 的响应。"
+      },
       "ConfigCategory": {
         "type": "string",
         "enum": [
@@ -33361,6 +35644,40 @@
         ],
         "title": "CopyEmployeePermissionsRequest",
         "description": "复制员工权限请求体。"
+      },
+      "CreateAccessReviewCampaignRequest": {
+        "properties": {
+          "period_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period Code",
+            "description": "复核周期编码（留空时自动生成当前季度编码，如 2026-Q4）"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title",
+            "description": "复核批次标题（留空时按周期编码自动生成中文标题）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CreateAccessReviewCampaignRequest",
+        "description": "手动发起权限复核批次请求体。"
       },
       "CreateAiConversationResponse": {
         "properties": {
@@ -34839,6 +37156,58 @@
           "permissions"
         ],
         "title": "CurrentSessionResponse"
+      },
+      "DecideAccessReviewItemRequest": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "retain",
+              "revoke"
+            ],
+            "title": "Decision",
+            "description": "复核决定：retain（保留）或 revoke（收回）"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note",
+            "description": "可选复核说明（最多 200 字）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "title": "DecideAccessReviewItemRequest",
+        "description": "对单条权限复核明细提交保留或收回决定请求体。"
+      },
+      "DecideAccessReviewItemResponse": {
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/AccessReviewItemView",
+            "description": "已更新的复核明细条目"
+          },
+          "campaign": {
+            "$ref": "#/components/schemas/AccessReviewCampaignListItem",
+            "description": "同步更新后的复核批次进度"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item",
+          "campaign"
+        ],
+        "title": "DecideAccessReviewItemResponse",
+        "description": "提交单条权限复核决定后的响应（返回更新后的条目与批次进度）。"
       },
       "DecideApprovalRequest": {
         "properties": {
@@ -36783,6 +39152,8 @@
           "ANNOUNCEMENT_STATE_CONFLICT",
           "ANNOUNCEMENT_MIN_READ_NOT_MET",
           "SERVICE_ACCOUNT_STATE_CONFLICT",
+          "ACCESS_REVIEW_STATE_CONFLICT",
+          "MULTIPART_UPLOAD_STATE_CONFLICT",
           "VALIDATION_FAILED",
           "EXPORT_ROW_LIMIT_EXCEEDED",
           "RATE_LIMITED",
@@ -37753,6 +40124,135 @@
         ],
         "title": "HealthUnavailableRead"
       },
+      "InitMultipartUploadRequest": {
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/MultipartUploadCategory",
+            "description": "上传文件目标类别（暂存上传、公告素材或业务附件）",
+            "default": "staged_upload"
+          },
+          "original_name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Original Name",
+            "description": "原始文件名（须含白名单扩展名）"
+          },
+          "declared_mime_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declared Mime Type",
+            "description": "客户端声明的 MIME 类型"
+          },
+          "total_size_bytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Total Size Bytes",
+            "description": "待上传文件总字节数"
+          },
+          "part_size_bytes": {
+            "type": "integer",
+            "maximum": 20971520.0,
+            "minimum": 65536.0,
+            "title": "Part Size Bytes",
+            "description": "单片字节大小（64 KB 至 20 MB，默认 5 MB）",
+            "default": 5242880
+          },
+          "expected_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Sha256",
+            "description": "可选的整文件预期 SHA-256（64 位十六进制）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "original_name",
+          "total_size_bytes"
+        ],
+        "title": "InitMultipartUploadRequest",
+        "description": "初始化分片上传会话请求体。"
+      },
+      "InitMultipartUploadResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Session Id",
+            "description": "分片上传会话编号"
+          },
+          "category": {
+            "$ref": "#/components/schemas/MultipartUploadCategory",
+            "description": "目标文件类别"
+          },
+          "original_name": {
+            "type": "string",
+            "title": "Original Name",
+            "description": "净化后的原始文件名"
+          },
+          "extension": {
+            "type": "string",
+            "title": "Extension",
+            "description": "文件扩展名（小写）"
+          },
+          "total_size_bytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Total Size Bytes",
+            "description": "文件总大小（字节）"
+          },
+          "part_size_bytes": {
+            "type": "integer",
+            "minimum": 65536.0,
+            "title": "Part Size Bytes",
+            "description": "单片大小（字节）"
+          },
+          "total_parts": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Total Parts",
+            "description": "总分片数"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MultipartUploadStatus",
+            "description": "当前会话状态"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At",
+            "description": "上传会话过期时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "category",
+          "original_name",
+          "extension",
+          "total_size_bytes",
+          "part_size_bytes",
+          "total_parts",
+          "status",
+          "expires_at"
+        ],
+        "title": "InitMultipartUploadResponse",
+        "description": "初始化分片上传会话响应。"
+      },
       "InitialAdminInput": {
         "oneOf": [
           {
@@ -37776,7 +40276,8 @@
         "enum": [
           "tasks.detail",
           "tasks.list",
-          "approvals.detail"
+          "approvals.detail",
+          "access_reviews.detail"
         ],
         "title": "LinkTarget",
         "description": "前端路由已登记跳转目标枚举（与前端路由映射表同名对齐）。"
@@ -38039,6 +40540,182 @@
         ],
         "title": "MoveDepartmentRequest",
         "description": "移动部门至新上级部门请求体。"
+      },
+      "MultipartUploadCategory": {
+        "type": "string",
+        "enum": [
+          "staged_upload",
+          "announcement_asset",
+          "business_attachment"
+        ],
+        "title": "MultipartUploadCategory",
+        "description": "允许用户通过分片续传接口上传的租户文件类别。"
+      },
+      "MultipartUploadSessionResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Session Id",
+            "description": "分片上传会话编号"
+          },
+          "category": {
+            "$ref": "#/components/schemas/MultipartUploadCategory",
+            "description": "目标文件类别"
+          },
+          "original_name": {
+            "type": "string",
+            "title": "Original Name",
+            "description": "净化后的原始文件名"
+          },
+          "extension": {
+            "type": "string",
+            "title": "Extension",
+            "description": "文件扩展名（小写）"
+          },
+          "declared_mime_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declared Mime Type",
+            "description": "客户端声明的 MIME 类型"
+          },
+          "total_size_bytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Total Size Bytes",
+            "description": "文件总大小（字节）"
+          },
+          "part_size_bytes": {
+            "type": "integer",
+            "minimum": 65536.0,
+            "title": "Part Size Bytes",
+            "description": "单片大小（字节）"
+          },
+          "total_parts": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Total Parts",
+            "description": "总分片数"
+          },
+          "expected_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Sha256",
+            "description": "可选预期整文件 SHA-256"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MultipartUploadStatus",
+            "description": "当前会话状态"
+          },
+          "result_file_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result File Id",
+            "description": "合并完成后生成的 StoredFile 文件编号"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At",
+            "description": "上传会话过期时间"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "会话创建时间"
+          },
+          "uploaded_parts": {
+            "items": {
+              "$ref": "#/components/schemas/MultipartUploadedPartItem"
+            },
+            "type": "array",
+            "title": "Uploaded Parts",
+            "description": "已上传完成的分片列表（按分片序号升序）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "category",
+          "original_name",
+          "extension",
+          "total_size_bytes",
+          "part_size_bytes",
+          "total_parts",
+          "status",
+          "expires_at",
+          "created_at",
+          "uploaded_parts"
+        ],
+        "title": "MultipartUploadSessionResponse",
+        "description": "查询分片上传会话与已上传分片进度响应。"
+      },
+      "MultipartUploadStatus": {
+        "type": "string",
+        "enum": [
+          "initiated",
+          "completed",
+          "aborted",
+          "expired"
+        ],
+        "title": "MultipartUploadStatus",
+        "description": "分片续传上传会话生命周期状态。"
+      },
+      "MultipartUploadedPartItem": {
+        "properties": {
+          "part_number": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Part Number",
+            "description": "分片序号（从 1 开始）"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Size Bytes",
+            "description": "该分片字节数"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "Sha256",
+            "description": "该分片内容 SHA-256 摘要"
+          },
+          "uploaded_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Uploaded At",
+            "description": "该分片上传完成时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "part_number",
+          "size_bytes",
+          "sha256",
+          "uploaded_at"
+        ],
+        "title": "MultipartUploadedPartItem",
+        "description": "已上传分片摘要（用于断点续传查询）。"
       },
       "MyAnnouncementDetailResponse": {
         "properties": {
@@ -47276,6 +49953,49 @@
         ],
         "title": "UpdateUserGroupRequest",
         "description": "编辑用户组请求体。"
+      },
+      "UploadMultipartPartResponse": {
+        "properties": {
+          "part_number": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Part Number",
+            "description": "分片序号（从 1 开始）"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Size Bytes",
+            "description": "该分片字节数"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "Sha256",
+            "description": "该分片内容 SHA-256 摘要"
+          },
+          "uploaded_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Uploaded At",
+            "description": "该分片上传完成时间"
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Session Id",
+            "description": "所属上传会话编号"
+          }
+        },
+        "type": "object",
+        "required": [
+          "part_number",
+          "size_bytes",
+          "sha256",
+          "uploaded_at",
+          "session_id"
+        ],
+        "title": "UploadMultipartPartResponse",
+        "description": "单片上传完成响应。"
       },
       "UploadedAnnouncementAssetResponse": {
         "properties": {

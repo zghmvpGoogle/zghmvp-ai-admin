@@ -143,3 +143,117 @@ class TenantStorageUsage(TenantBase):
         server_default=func.now(),
     )
     calibrated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class MultipartUploadStatus(StrEnum):
+    """分片续传上传会话生命周期状态。"""
+
+    INITIATED = "initiated"
+    COMPLETED = "completed"
+    ABORTED = "aborted"
+    EXPIRED = "expired"
+
+
+MULTIPART_ALLOWED_CATEGORIES: tuple[FileCategory, ...] = (
+    FileCategory.STAGED_UPLOAD,
+    FileCategory.ANNOUNCEMENT_ASSET,
+    FileCategory.BUSINESS_ATTACHMENT,
+)
+
+
+class MultipartUploadSession(TenantBase):
+    """租户分片续传上传会话表：初始化时预占租户配额，完成合并为 StoredFile 或取消/过期释放配额。"""
+
+    __tablename__ = "multipart_upload_sessions"
+    __table_args__ = (
+        CheckConstraint(
+            "category IN ('staged_upload', 'announcement_asset', 'business_attachment')",
+            name="category",
+        ),
+        CheckConstraint(
+            "btrim(original_name) <> '' AND char_length(original_name) <= 255",
+            name="original_name_not_blank",
+        ),
+        CheckConstraint("extension ~ '^[a-z0-9]{1,16}$'", name="extension_format"),
+        CheckConstraint("total_size_bytes > 0", name="total_size_positive"),
+        CheckConstraint("part_size_bytes >= 65536 AND part_size_bytes <= 20971520", name="part_size_bounds"),
+        CheckConstraint("total_parts >= 1", name="total_parts_positive"),
+        CheckConstraint(
+            "expected_sha256 IS NULL OR (char_length(expected_sha256) = 64 AND expected_sha256 ~ '^[0-9a-f]{64}$')",
+            name="expected_sha256_hex64",
+        ),
+        CheckConstraint("status IN ('initiated', 'completed', 'aborted', 'expired')", name="status"),
+        CheckConstraint(
+            "(status = 'completed' AND result_file_id IS NOT NULL) "
+            "OR (status <> 'completed' AND result_file_id IS NULL)",
+            name="result_file_matches_status",
+        ),
+        Index("ix_multipart_upload_sessions_status_expires", "status", "expires_at"),
+        Index("ix_multipart_upload_sessions_owner_status", "owner_account_id", "status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    category: Mapped[str] = mapped_column(String(32), nullable=False)
+    owner_account_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    owner_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    original_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    extension: Mapped[str] = mapped_column(String(16), nullable=False)
+    declared_mime_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    total_size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    part_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    total_parts: Mapped[int] = mapped_column(Integer, nullable=False)
+    expected_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=MultipartUploadStatus.INITIATED.value,
+        server_default=text("'initiated'"),
+    )
+    result_file_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class MultipartUploadPart(TenantBase):
+    """分片续传已上传分片明细表：随上传会话级联删除，支持按分片序号幂等覆写。"""
+
+    __tablename__ = "multipart_upload_parts"
+    __table_args__ = (
+        UniqueConstraint("session_id", "part_number", name="uq_multipart_upload_parts_session_part"),
+        CheckConstraint("part_number >= 1", name="part_number_positive"),
+        CheckConstraint("size_bytes > 0", name="size_bytes_positive"),
+        CheckConstraint("char_length(sha256) = 64 AND sha256 ~ '^[0-9a-f]{64}$'", name="sha256_hex64"),
+        Index("ix_multipart_upload_parts_session_id", "session_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    session_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("multipart_upload_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    part_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    uploaded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
