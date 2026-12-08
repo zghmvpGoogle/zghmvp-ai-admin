@@ -363,30 +363,31 @@ export function PermissionTemplatesPage({
         id: 'code',
         header: '模板编码',
         isRowHeader: true,
-        cellClassName: 'font-mono font-medium text-foreground',
+        cellClassName: 'font-mono font-medium whitespace-nowrap text-foreground',
         cell: (item) => item.code,
       },
       {
         id: 'name',
         header: '模板名称',
-        cellClassName: 'font-medium text-foreground',
+        cellClassName: 'font-medium whitespace-nowrap text-foreground',
         cell: (item) => item.name,
       },
       {
         id: 'item_count',
         header: '条目数',
-        cellClassName: 'tabular-nums',
+        cellClassName: 'whitespace-nowrap tabular-nums',
         cell: (item) => `${formatNumber(item.item_count)} 条`,
       },
       {
         id: 'updated_at',
         header: '更新时间',
-        cellClassName: 'text-xs text-muted tabular-nums',
+        cellClassName: 'text-xs whitespace-nowrap text-muted tabular-nums',
         cell: (item) => formatDateTime(item.updated_at),
       },
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         cell: (item) => {
           const actions: ProRowActionItem[] = []
           if (canApply) {

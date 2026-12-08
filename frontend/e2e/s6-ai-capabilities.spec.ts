@@ -787,6 +787,7 @@ test.describe
       // 7) 并发版本冲突验收：生成 draft3(v1) 确认卡 -> 先用普通编辑升至 v2 -> 点击确认执行不覆盖 v2 且卡片显示已失效
       await page.unroute(`**/api/v1/tenant/ai/confirmations/${card2Id}/decision`)
       await page.getByTestId('ai-new-conversation-btn').click()
+      await expect(page.getByTestId('ai-confirmation-card')).toHaveCount(0, { timeout: 10_000 })
       await sendAiChatMessage(page, `【模拟:单草稿】请修改草稿 ${draft3.id}`)
       const conflictCard = page.getByTestId('ai-confirmation-card').first()
       await expect(conflictCard).toBeVisible({ timeout: 20_000 })

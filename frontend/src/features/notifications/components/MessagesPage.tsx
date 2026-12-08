@@ -198,18 +198,24 @@ export function MessagesPage({
         id: 'title',
         header: '通知内容',
         isRowHeader: true,
+        cellClassName: 'min-w-[240px] max-w-[380px]',
         cell: (row) => {
           const isUnread = !row.read_at
           return (
-            <div className="flex flex-col gap-1 py-0.5">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-col gap-0.5 py-0.5">
+              <div className="flex items-center gap-2">
                 {isUnread ? <span className="size-2 shrink-0 rounded-full bg-accent" aria-label="未读" /> : null}
-                <span className={`text-sm ${isUnread ? 'font-semibold text-foreground' : 'font-medium text-muted'}`}>
+                <span
+                  className={`min-w-0 truncate text-sm ${isUnread ? 'font-semibold text-foreground' : 'font-medium text-muted'}`}
+                  title={row.title}
+                >
                   {row.title}
                 </span>
                 {isUnread ? <ProChip tone="accent">未读</ProChip> : <ProChip tone="default">已读</ProChip>}
               </div>
-              <p className="line-clamp-2 text-xs leading-5 text-muted">{row.body}</p>
+              <p className="truncate text-xs leading-5 text-muted" title={row.body}>
+                {row.body}
+              </p>
             </div>
           )
         },
@@ -217,6 +223,7 @@ export function MessagesPage({
       {
         id: 'level',
         header: '级别',
+        cellClassName: 'whitespace-nowrap',
         cell: (row) => {
           const meta = NOTIFICATION_LEVEL_META[row.level]
           return <ProChip tone={meta.chipTone}>{meta.label}</ProChip>
@@ -231,6 +238,7 @@ export function MessagesPage({
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         cell: (row) => {
           const href = resolveNotificationLinkHref(row.link, workspace)
           const rowActions = []
@@ -254,7 +262,7 @@ export function MessagesPage({
             })
           }
           if (rowActions.length === 0) {
-            return <span className="text-xs text-muted">{EMPTY_DISPLAY}</span>
+            return <span className="text-xs whitespace-nowrap text-muted">{EMPTY_DISPLAY}</span>
           }
           return <ProRowActions items={rowActions} />
         },
@@ -270,11 +278,12 @@ export function MessagesPage({
         id: 'title',
         header: '公告标题',
         isRowHeader: true,
+        cellClassName: 'min-w-[240px] max-w-[380px]',
         cell: (row) => {
           const isUnviewed = !row.first_viewed_at
           return (
-            <div className="flex flex-col gap-1 py-0.5">
-              <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-col gap-0.5 py-0.5">
+              <div className="flex items-center gap-1.5">
                 {row.pinned ? (
                   <ProChip tone="accent">
                     <span className="inline-flex items-center gap-0.5">
@@ -288,7 +297,8 @@ export function MessagesPage({
                   onClick={() => {
                     void router.navigate({ href: getAnnouncementReadHref(row.source, row.version_id) })
                   }}
-                  className={`rounded-sm text-left text-sm hover:text-link hover:underline focus-visible:outline-2 focus-visible:outline-accent ${
+                  title={row.title}
+                  className={`min-w-0 truncate rounded-sm text-left text-sm hover:text-link hover:underline focus-visible:outline-2 focus-visible:outline-accent ${
                     isUnviewed ? 'font-semibold text-foreground' : 'font-medium text-foreground'
                   }`}
                 >
@@ -297,7 +307,11 @@ export function MessagesPage({
                 {row.version_no > 1 ? <ProChip tone="default">v{formatNumber(row.version_no)}</ProChip> : null}
                 {row.enforced ? <ProChip tone="danger">强制</ProChip> : null}
               </div>
-              {row.summary ? <p className="line-clamp-1 text-xs text-muted">{row.summary}</p> : null}
+              {row.summary ? (
+                <p className="truncate text-xs text-muted" title={row.summary}>
+                  {row.summary}
+                </p>
+              ) : null}
             </div>
           )
         },
@@ -305,6 +319,7 @@ export function MessagesPage({
       {
         id: 'source',
         header: '来源',
+        cellClassName: 'whitespace-nowrap',
         cell: (row) => (
           <ProChip tone={row.source === 'platform' ? 'accent' : 'default'}>
             {ANNOUNCEMENT_SOURCE_LABELS[row.source]}
@@ -314,6 +329,7 @@ export function MessagesPage({
       {
         id: 'level',
         header: '级别',
+        cellClassName: 'whitespace-nowrap',
         cell: (row) => {
           const meta = NOTIFICATION_LEVEL_META[row.level]
           return <ProChip tone={meta.chipTone}>{meta.label}</ProChip>
@@ -322,6 +338,7 @@ export function MessagesPage({
       {
         id: 'read_status',
         header: '阅读状态',
+        cellClassName: 'whitespace-nowrap',
         cell: (row) => {
           const status = getAnnouncementReadStatus(row)
           return <ProChip tone={status.tone}>{status.label}</ProChip>
@@ -336,10 +353,12 @@ export function MessagesPage({
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         cell: (row) => (
           <Button
             size="sm"
             variant="ghost"
+            className="shrink-0 whitespace-nowrap text-link"
             onPress={() => {
               void router.navigate({ href: getAnnouncementReadHref(row.source, row.version_id) })
             }}

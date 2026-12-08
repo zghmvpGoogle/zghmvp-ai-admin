@@ -109,12 +109,17 @@ export function PlatformMySupportGrantsPage({
       {
         id: 'reason',
         header: '授权原因',
-        cellClassName: 'min-w-[200px] text-xs text-muted',
-        cell: (item) => item.reason,
+        cellClassName: 'min-w-[200px] max-w-[300px] text-xs text-muted',
+        cell: (item) => (
+          <span className="block truncate" title={item.reason}>
+            {item.reason}
+          </span>
+        ),
       },
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         headerClassName: 'whitespace-nowrap',
         cellClassName: 'whitespace-nowrap',
         cell: (item) => (
@@ -122,6 +127,7 @@ export function PlatformMySupportGrantsPage({
             type="button"
             size="sm"
             variant="primary"
+            className="shrink-0 whitespace-nowrap"
             isDisabled={enteringGrantId !== null}
             isPending={enteringGrantId === item.grant_id}
             onPress={() => {

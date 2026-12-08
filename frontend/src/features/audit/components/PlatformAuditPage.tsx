@@ -413,6 +413,7 @@ export function PlatformAuditPage({ search, onSearchChange, triggerDownload }: P
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         headerClassName: 'whitespace-nowrap',
         cellClassName: 'whitespace-nowrap',
         cell: (row) => (

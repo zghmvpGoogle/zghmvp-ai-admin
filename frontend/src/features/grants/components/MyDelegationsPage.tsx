@@ -283,15 +283,16 @@ export function MyDelegationsPage({
         id: 'counterparty',
         header: search.direction === DelegationDirection.outgoing ? '被委托人' : '委托人',
         isRowHeader: true,
-        cellClassName: 'font-medium text-foreground',
+        cellClassName: 'font-medium whitespace-nowrap text-foreground',
         cell: (item) =>
           search.direction === DelegationDirection.outgoing ? item.delegatee.display_name : item.delegator.display_name,
       },
       {
         id: 'permissions',
         header: '委托权限码',
+        cellClassName: 'whitespace-nowrap',
         cell: (item) => (
-          <div className="flex flex-wrap gap-1">
+          <div className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap">
             {item.permission_codes.map((p) => (
               <ProChip key={p.code} tone="accent">
                 {p.title}
@@ -303,11 +304,12 @@ export function MyDelegationsPage({
       {
         id: 'departments',
         header: '部门范围',
+        cellClassName: 'whitespace-nowrap',
         cell: (item) =>
           item.departments.length === 0 ? (
-            <span className="text-xs text-muted">本人全部生效域</span>
+            <span className="text-xs whitespace-nowrap text-muted">本人全部生效域</span>
           ) : (
-            <div className="flex flex-wrap gap-1">
+            <div className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap">
               {item.departments.map((d) => (
                 <ProChip key={d.department_id}>{d.name}</ProChip>
               ))}
@@ -317,6 +319,7 @@ export function MyDelegationsPage({
       {
         id: 'status',
         header: '状态',
+        cellClassName: 'whitespace-nowrap',
         cell: (item) => (
           <ProChip tone={DELEGATION_STATUS_META[item.status].tone}>{DELEGATION_STATUS_META[item.status].label}</ProChip>
         ),
@@ -339,12 +342,17 @@ export function MyDelegationsPage({
       {
         id: 'reason',
         header: '原因',
-        cellClassName: 'text-xs text-muted',
-        cell: (item) => item.reason,
+        cellClassName: 'min-w-[180px] max-w-[280px] text-xs text-muted',
+        cell: (item) => (
+          <span className="block truncate" title={item.reason}>
+            {item.reason}
+          </span>
+        ),
       },
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         cell: (item) => {
           const actions: ProRowActionItem[] = []
           if (item.status === DelegationDisplayStatus.active || item.status === DelegationDisplayStatus.scheduled) {

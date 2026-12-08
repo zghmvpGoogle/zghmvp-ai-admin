@@ -64,14 +64,15 @@ export function RolesPage({
         id: 'code',
         header: '角色编码',
         isRowHeader: true,
-        cellClassName: 'font-mono font-medium text-foreground',
+        cellClassName: 'font-mono font-medium whitespace-nowrap text-foreground',
         cell: (role) => role.code,
       },
       {
         id: 'name',
         header: '角色名称',
+        cellClassName: 'whitespace-nowrap',
         cell: (role) => (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
             <span className="font-medium text-foreground">{role.name}</span>
             {role.has_deprecated_permissions ? <ProChip tone="danger">含已废弃权限码</ProChip> : null}
             {(role.deny_rule_count ?? 0) > 0 ? (
@@ -83,12 +84,14 @@ export function RolesPage({
       {
         id: 'builtin',
         header: '类型',
+        cellClassName: 'whitespace-nowrap',
         cell: (role) =>
           role.builtin ? <ProChip tone="accent">系统内置</ProChip> : <ProChip tone="default">自定义</ProChip>,
       },
       {
         id: 'parent_role',
         header: '上级角色',
+        cellClassName: 'whitespace-nowrap',
         cell: (role) =>
           role.parent_role ? (
             <span className="text-xs text-foreground">
@@ -101,28 +104,31 @@ export function RolesPage({
       {
         id: 'data_scope_type',
         header: '数据范围',
+        cellClassName: 'whitespace-nowrap',
         cell: (role) => <ProChip tone="default">{DATA_SCOPE_LABELS[role.data_scope_type]}</ProChip>,
       },
       {
         id: 'permission_count',
         header: '权限码数',
-        cellClassName: 'tabular-nums',
+        cellClassName: 'whitespace-nowrap tabular-nums',
         cell: (role) => formatNumber(role.permission_count),
       },
       {
         id: 'assignment_count',
         header: '已分配数',
-        cellClassName: 'tabular-nums',
+        cellClassName: 'whitespace-nowrap tabular-nums',
         cell: (role) => formatNumber(role.assignment_count),
       },
       {
         id: 'updated_at',
         header: '更新时间',
+        cellClassName: 'whitespace-nowrap',
         cell: (role) => <span className="text-muted tabular-nums">{formatDateTime(role.updated_at)}</span>,
       },
       {
         id: 'actions',
         header: '操作',
+        fixed: 'right',
         cell: (role) => {
           const actions: ProRowActionItem[] = []
           if (role.builtin) {

@@ -1,4 +1,5 @@
 import { GripVertical } from 'lucide-react'
+import { useRef } from 'react'
 import {
   Button as AriaButton,
   Cell,
@@ -12,7 +13,7 @@ import {
 } from 'react-aria-components'
 
 import { DictionaryStatus, type DictionaryItemResponse } from '@/api/generated/model'
-import { ProChip, ProRowActions, ProStatusDot } from '@/components/common'
+import { ProChip, ProRowActions, ProStatusDot, useTableScrollPing } from '@/components/common'
 import { DICTIONARY_STATUS_LABELS } from '@/features/dictionaries/constants'
 import { computeReorderedItems } from '@/features/dictionaries/utils/reorder'
 import { EMPTY_DISPLAY } from '@/lib/format'
@@ -40,9 +41,11 @@ export function DictionaryItemsTable({
   onToggleItemStatus,
   onDeleteItem,
 }: DictionaryItemsTableProps) {
+  const scrollContainerRef = useRef<HTMLDivElement>(null)
   const canMutate = !isBuiltin && canUpdateItem
   const enableDnd = canMutate && items.length > 1
   const canDrag = enableDnd && !isReordering
+  const { pingLeft, pingRight } = useTableScrollPing(scrollContainerRef, `${String(items.length)}|${String(canMutate)}`)
 
   const { dragAndDropHooks } = useDragAndDrop<DictionaryItemResponse>({
     isDisabled: !canDrag,
@@ -77,7 +80,10 @@ export function DictionaryItemsTable({
       }
     },
     renderDropIndicator: (target) => (
-      <DropIndicator target={target} className="data-[drop-target]:outline-2 data-[drop-target]:outline-accent" />
+      <DropIndicator
+        target={target}
+        className="data-[drop-target]:h-0.5 data-[drop-target]:bg-accent data-[drop-target]:outline-2 data-[drop-target]:outline-accent"
+      />
     ),
   })
 
@@ -93,33 +99,60 @@ export function DictionaryItemsTable({
   }
 
   return (
-    <div className="overflow-x-auto">
+    <div
+      ref={scrollContainerRef}
+      data-table-scroll="true"
+      data-ping-left={pingLeft ? 'true' : 'false'}
+      data-ping-right={pingRight ? 'true' : 'false'}
+      className="relative overflow-x-auto"
+    >
       <Table
         key={enableDnd ? 'draggable' : 'static'}
         aria-label="字典项列表"
         dragAndDropHooks={enableDnd ? dragAndDropHooks : undefined}
-        className="w-full min-w-[600px] border-collapse text-left text-[13px]"
+        className="w-full min-w-[640px] border-separate border-spacing-0 text-left text-[13px]"
       >
-        <TableHeader className="border-b border-separator bg-surface-secondary text-foreground">
+        <TableHeader className="bg-surface-secondary text-foreground">
           {canMutate ? (
-            <Column id="drag" aria-label="排序" className="w-10 px-2 py-2.5 text-center font-semibold">
+            <Column
+              id="drag"
+              aria-label="排序"
+              className="w-10 border-b border-separator bg-surface-secondary px-2 py-2.5 text-center font-semibold whitespace-nowrap"
+            >
               排序
             </Column>
           ) : null}
-          <Column id="value" isRowHeader className="px-3 py-2.5 font-semibold">
+          <Column
+            id="value"
+            isRowHeader
+            className="border-b border-separator bg-surface-secondary px-3 py-2.5 font-semibold whitespace-nowrap"
+          >
             值
           </Column>
-          <Column id="label" className="px-3 py-2.5 font-semibold">
+          <Column
+            id="label"
+            className="border-b border-separator bg-surface-secondary px-3 py-2.5 font-semibold whitespace-nowrap"
+          >
             显示名称
           </Column>
-          <Column id="status" className="px-3 py-2.5 font-semibold">
+          <Column
+            id="status"
+            className="border-b border-separator bg-surface-secondary px-3 py-2.5 font-semibold whitespace-nowrap"
+          >
             状态
           </Column>
-          <Column id="remark" className="px-3 py-2.5 font-semibold">
+          <Column
+            id="remark"
+            className="border-b border-separator bg-surface-secondary px-3 py-2.5 font-semibold whitespace-nowrap"
+          >
             备注
           </Column>
           {canMutate ? (
-            <Column id="actions" className="px-3 py-2.5 font-semibold">
+            <Column
+              id="actions"
+              data-sticky-edge="right"
+              className="sticky right-0 z-20 w-px min-w-[88px] border-b border-separator bg-surface-secondary bg-clip-padding px-4 py-2.5 font-semibold whitespace-nowrap"
+            >
               操作
             </Column>
           ) : null}
@@ -129,6 +162,9 @@ export function DictionaryItemsTable({
           {(item) => {
             const isDisabled = item.status === DictionaryStatus.disabled
             const isRowBusy = busyItemId === item.item_id || isReordering
+            const stickyActionBgClass = isDisabled
+              ? 'bg-surface-tertiary group-data-[drop-target]/tr:bg-accent-soft'
+              : 'bg-surface group-hover/tr:bg-surface-secondary group-data-[drop-target]/tr:bg-accent-soft'
             return (
               <Row
                 id={item.item_id}
@@ -136,12 +172,12 @@ export function DictionaryItemsTable({
                 textValue={`${item.label} ${item.value}`}
                 data-testid={`dictionary-item-row-${item.value}`}
                 data-item-id={item.item_id}
-                className={`border-b border-separator transition-colors data-[dragging]:opacity-50 data-[drop-target]:bg-accent-soft motion-reduce:transition-none ${
+                className={`group/tr transition-colors data-[dragging]:opacity-50 data-[drop-target]:bg-accent-soft motion-reduce:transition-none ${
                   isDisabled ? 'bg-surface-tertiary text-muted' : 'bg-surface hover:bg-surface-secondary'
                 }`}
               >
                 {canMutate ? (
-                  <Cell className="w-10 px-2 py-2.5 text-center align-middle">
+                  <Cell className="w-10 border-b border-separator px-2 py-2.5 text-center align-middle whitespace-nowrap group-last/tr:border-b-0">
                     <AriaButton
                       slot="drag"
                       aria-label={`拖拽排序：${item.label}`}
@@ -154,28 +190,39 @@ export function DictionaryItemsTable({
                   </Cell>
                 ) : null}
 
-                <Cell className="px-3 py-2.5 align-middle font-mono font-medium text-foreground">
+                <Cell className="border-b border-separator px-3 py-2.5 align-middle font-mono font-medium whitespace-nowrap text-foreground group-last/tr:border-b-0">
                   <span className={isDisabled ? 'text-muted' : 'text-foreground'}>{item.value}</span>
                 </Cell>
 
-                <Cell className="px-3 py-2.5 align-middle">
-                  <div className="flex items-center gap-2">
+                <Cell className="border-b border-separator px-3 py-2.5 align-middle whitespace-nowrap group-last/tr:border-b-0">
+                  <div className="inline-flex flex-nowrap items-center gap-2 whitespace-nowrap">
                     <ProChip tone={item.color}>{item.label}</ProChip>
                     {item.builtin ? <ProChip tone="accent">内置</ProChip> : null}
                   </div>
                 </Cell>
 
-                <Cell className="px-3 py-2.5 align-middle">
+                <Cell className="border-b border-separator px-3 py-2.5 align-middle whitespace-nowrap group-last/tr:border-b-0">
                   <ProStatusDot
                     tone={item.status === DictionaryStatus.enabled ? 'success' : 'muted'}
                     label={DICTIONARY_STATUS_LABELS[item.status]}
                   />
                 </Cell>
 
-                <Cell className="px-3 py-2.5 align-middle text-xs text-muted">{item.remark ?? EMPTY_DISPLAY}</Cell>
+                <Cell className="max-w-[260px] min-w-[160px] border-b border-separator px-3 py-2.5 align-middle text-xs text-muted group-last/tr:border-b-0">
+                  {item.remark ? (
+                    <span className="block truncate" title={item.remark}>
+                      {item.remark}
+                    </span>
+                  ) : (
+                    EMPTY_DISPLAY
+                  )}
+                </Cell>
 
                 {canMutate ? (
-                  <Cell className="px-3 py-2.5 align-middle">
+                  <Cell
+                    data-sticky-edge="right"
+                    className={`sticky right-0 z-10 w-px min-w-[88px] border-b border-separator bg-clip-padding px-4 py-2.5 align-middle whitespace-nowrap transition-colors group-last/tr:border-b-0 motion-reduce:transition-none ${stickyActionBgClass}`}
+                  >
                     <ProRowActions
                       items={[
                         {

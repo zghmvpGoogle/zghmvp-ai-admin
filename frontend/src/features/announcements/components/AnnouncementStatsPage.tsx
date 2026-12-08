@@ -267,6 +267,7 @@ export function AnnouncementStatsPage({
         id: 'display_name',
         header: '姓名',
         isRowHeader: true,
+        cellClassName: 'whitespace-nowrap',
         cell: (row) => <span className="font-medium text-foreground">{row.display_name}</span>,
       },
     ]
@@ -276,12 +277,13 @@ export function AnnouncementStatsPage({
         {
           id: 'employee_no',
           header: '工号',
-          cellClassName: 'font-mono text-muted tabular-nums',
+          cellClassName: 'font-mono whitespace-nowrap text-muted tabular-nums',
           cell: (row) => row.employee_no ?? EMPTY_DISPLAY,
         },
         {
           id: 'department_name',
           header: '所属部门',
+          cellClassName: 'whitespace-nowrap',
           cell: (row) => row.department_name ?? EMPTY_DISPLAY,
         },
       )
@@ -289,7 +291,7 @@ export function AnnouncementStatsPage({
       baseCols.push({
         id: 'username',
         header: '登录账号',
-        cellClassName: 'font-mono text-muted',
+        cellClassName: 'font-mono whitespace-nowrap text-muted',
         cell: (row) => row.username ?? EMPTY_DISPLAY,
       })
     }

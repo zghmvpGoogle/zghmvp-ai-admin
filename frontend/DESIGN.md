@@ -200,8 +200,13 @@ frontend/src/themes/brand/
 
 1. **工具栏**：左侧「表格标题 + 总记录数（`tabular-nums`）」，右侧「主操作按钮 + 次操作按钮 + 刷新 / 密度切换 / 列设置三联图标按钮」；存在批量勾选时，在工具栏下方展示 `bg-accent-soft` + `border-accent-border` 批量操作提示条。
 2. **表头**：`bg-surface-secondary`（亮 `#FAFAFA` / 暗 `#1F1F1F`），`13px font-semibold text-foreground`，列间保留 **`1px × 16px` 经典细竖线**（HeroUI `.table__column::after` 已内置，自建 TanStack Table 同样保留）。
-3. **表行与单元格**：标准行高 `44px`，行底 `1px border-separator`，普通行悬停 `bg-surface-secondary`（不覆盖选中行 `bg-accent-soft` 与拖放目标 `bg-accent-soft-hover` 状态底色）；状态列使用 **`6px` 实心圆点（`rounded-full`）+ 状态文案**；脱敏策略/角色/权限标签使用 **`4px` 微圆角 `<Chip variant="soft">`**；操作列使用 `text-link` 行内文字链接。
-4. **分页器**：位于表格白卡底部，完整展示「共 N 条」、每页条数选择器、页码块（`32px`、`6px` 圆角，当前页 `border-accent text-link bg-surface`）与快速跳转；全部列表默认服务端分页。
+3. **表行与单元格**：标准行高 `44px`，行底 `1px border-separator`（使用 `border-separate border-spacing-0` 确保固定列边框无亚像素渗漏），普通行悬停 `bg-surface-secondary`（不覆盖选中行 `bg-accent-soft` 与拖放目标 `bg-accent-soft-hover` 状态底色）；状态列使用 **`6px` 实心圆点（`rounded-full`）+ 状态文案**；脱敏策略/角色/权限标签使用 **`4px` 微圆角 `<Chip variant="soft">`**；短字段（状态、时间、编码、数字、手机号、单行标签组）统一 `whitespace-nowrap`，长文本列（备注、原因、摘要、目标说明）设置合理 `min-w-[...]` + `max-w-[...]` + `truncate` 并提供 `title` 悬停完整值，避免单元格垂直挤压撑高表行。
+4. **操作列右侧固定与单行横排规范（Sticky-Right Actions）**：
+   - 全站所有含「操作」列的数据表格（`ProTable` 及自定义表如 `DictionaryItemsTable`）一律将操作列固定在表格右侧（`ProTable` 支持 `fixed?: 'left' | 'right' | false`，`id === 'actions'` 默认 `fixed: 'right'`，业务列显式声明 `fixed: 'right'`）；
+   - 操作列内按钮容器严禁 `flex-wrap`，统一采用 `inline-flex flex-nowrap items-center gap-1.5 whitespace-nowrap`（`ProRowActions` 已内置），单个按钮使用 `shrink-0 whitespace-nowrap` 与 `text-link` / `text-danger`，确保 2–6 个操作按钮始终单行排布、不换行撑高表行；
+   - 固定列表头（`sticky right-0 z-20`）与固定列单元格（`sticky right-0 z-10`）在亮暗双模式下必须使用 **100% 不透明语义背景色**（表头 `bg-surface-secondary`，普通行 `bg-surface` + `group-hover/tr:bg-surface-secondary`，选中行 `bg-accent-soft`，危险行 `bg-danger-soft`，停用行 `bg-surface-tertiary`），严禁半透明背景防止底层滚动内容透出；
+   - 表格横向滚动容器通过 `useTableScrollPing` 实时维护 `data-ping-left` / `data-ping-right`；仅当右侧仍存在未滚到的横向溢出（`data-ping-right="true"`）时，在固定列左侧边缘呈现 `1px var(--separator)` 细分隔线与 Ant Design 5 风格柔和方向投影（`--brand-table-sticky-shadow`），滚动至最右或无横向溢出时自动隐去。
+5. **分页器**：位于表格白卡底部，完整展示「共 N 条」、每页条数选择器、页码块（`32px`、`6px` 圆角，当前页 `border-accent text-link bg-surface`）与快速跳转；全部列表默认服务端分页。
 
 ### 6.4 全站弹窗统一居中规范（禁止侧边抽屉弹窗）
 

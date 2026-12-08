@@ -28,9 +28,11 @@ import { ArrowDown, ArrowUp, ArrowUpDown, Columns3, RefreshCw, Rows3 } from 'luc
 import { type ReactNode, useId, useMemo, useRef, useState } from 'react'
 
 import { ProSelect } from '@/components/common/ProSelect'
+import { useTableScrollPing } from '@/components/common/useTableScrollPing'
 import { EMPTY_DISPLAY, formatNumber } from '@/lib/format'
 
 export type ProTableDensity = 'comfortable' | 'default' | 'compact'
+export type ProTableColumnFixed = 'left' | 'right'
 
 export type ProStatusTone = 'success' | 'warning' | 'danger' | 'accent' | 'muted'
 export type ProChipColor = 'accent' | 'success' | 'warning' | 'danger' | 'default'
@@ -52,8 +54,23 @@ export interface ProTableColumn<TRow> {
   enableHiding?: boolean
   sortable?: boolean
   sortField?: string
+  /** 固定列位置：'left' 固定左侧，'right' 固定右侧；id === 'actions' 未显式指定时默认固定在右侧 */
+  fixed?: ProTableColumnFixed | false
   headerClassName?: string
   cellClassName?: string
+}
+
+function resolveColumnFixed<TRow>(spec: ProTableColumn<TRow> | undefined): ProTableColumnFixed | undefined {
+  if (!spec || spec.fixed === false) {
+    return undefined
+  }
+  if (spec.fixed === 'left' || spec.fixed === 'right') {
+    return spec.fixed
+  }
+  if (spec.id === 'actions') {
+    return 'right'
+  }
+  return undefined
 }
 
 export interface ProTablePaginationProps {
@@ -198,18 +215,18 @@ export function ProChip({
 
 export function ProRowActions({ items }: { items: readonly ProRowActionItem[] }) {
   if (items.length === 0) {
-    return <span className="text-xs text-muted">{EMPTY_DISPLAY}</span>
+    return <span className="text-xs whitespace-nowrap text-muted">{EMPTY_DISPLAY}</span>
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-1">
+    <div className="inline-flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
       {items.map((item) => (
         <Button
           key={item.key}
           size="sm"
           variant="ghost"
           isDisabled={item.disabled}
-          className={item.tone === 'danger' ? 'px-2 text-danger' : 'px-2 text-link'}
+          className={`shrink-0 px-2 whitespace-nowrap ${item.tone === 'danger' ? 'text-danger' : 'text-link'}`}
           onPress={item.onPress}
         >
           {item.label}
@@ -346,6 +363,11 @@ export function ProTable<TRow extends RowData>({
   const hideableColumns = table.getAllLeafColumns().filter((col) => col.getCanHide())
   const visibleLeafColumns = table.getVisibleLeafColumns()
   const totalVisibleCols = visibleLeafColumns.length + (selectable ? 1 : 0)
+
+  const { pingLeft, pingRight } = useTableScrollPing(
+    scrollContainerRef,
+    `${String(totalVisibleCols)}|${String(rows.length)}|${density}|${String(isLoading)}`,
+  )
 
   const selectedIdsList = Object.keys(effectiveRowSelection).filter((key) => Boolean(effectiveRowSelection[key]))
   const clearSelection = () => {
@@ -542,20 +564,40 @@ export function ProTable<TRow extends RowData>({
         </div>
       ) : (
         <>
-          <div ref={scrollContainerRef} className={`w-full overflow-x-auto ${maxBodyHeightClassName ?? ''}`.trim()}>
+          <div
+            ref={scrollContainerRef}
+            data-table-scroll="true"
+            data-ping-left={pingLeft ? 'true' : 'false'}
+            data-ping-right={pingRight ? 'true' : 'false'}
+            className={`relative w-full overflow-x-auto ${maxBodyHeightClassName ?? ''}`.trim()}
+          >
             <table
               role="grid"
               aria-label={ariaLabel}
               data-density={density}
-              className={`w-full border-collapse text-left text-[13px] ${minTableWidthClassName}`}
+              className={`w-full border-separate border-spacing-0 text-left text-[13px] ${minTableWidthClassName}`}
             >
               <thead>
                 {table.getHeaderGroups().map((headerGroup) => {
                   const visibleHeaders = headerGroup.headers
+                  const firstFixedRightIndex = visibleHeaders.findIndex((h) => {
+                    const meta = h.column.columnDef.meta as ProTableCellMeta<TRow> | undefined
+                    return resolveColumnFixed(meta?.spec) === 'right'
+                  })
+                  let lastFixedLeftIndex = -1
+                  for (let idx = 0; idx < visibleHeaders.length; idx += 1) {
+                    const meta = visibleHeaders[idx]?.column.columnDef.meta as ProTableCellMeta<TRow> | undefined
+                    if (resolveColumnFixed(meta?.spec) === 'left') {
+                      lastFixedLeftIndex = idx
+                    }
+                  }
                   return (
-                    <tr key={headerGroup.id} role="row" className="h-10 border-b border-separator bg-surface-secondary">
+                    <tr key={headerGroup.id} role="row" className="h-10 bg-surface-secondary">
                       {selectable ? (
-                        <th role="columnheader" className="w-10 px-3 py-2">
+                        <th
+                          role="columnheader"
+                          className="w-10 border-b border-separator bg-surface-secondary px-3 py-2"
+                        >
                           <Checkbox
                             aria-label="全选当前页"
                             isSelected={table.getIsAllRowsSelected()}
@@ -576,7 +618,20 @@ export function ProTable<TRow extends RowData>({
                       {visibleHeaders.map((header, headerIndex) => {
                         const meta = header.column.columnDef.meta as ProTableCellMeta<TRow> | undefined
                         const spec = meta?.spec
+                        const fixed = resolveColumnFixed(spec)
                         const isLastHeader = headerIndex === visibleHeaders.length - 1
+                        const stickyEdge =
+                          fixed === 'right' && headerIndex === firstFixedRightIndex
+                            ? 'right'
+                            : fixed === 'left' && headerIndex === lastFixedLeftIndex
+                              ? 'left'
+                              : undefined
+                        const stickyHeaderClass =
+                          fixed === 'right'
+                            ? 'sticky right-0 z-20 w-px min-w-[88px] bg-clip-padding px-4'
+                            : fixed === 'left'
+                              ? 'sticky left-0 z-20 bg-clip-padding px-3'
+                              : 'relative px-3'
                         const sortField = spec?.sortField ?? header.column.id
                         const isAsc = sort === sortField
                         const isDesc = sort === `-${sortField}`
@@ -593,7 +648,8 @@ export function ProTable<TRow extends RowData>({
                             key={header.id}
                             role="columnheader"
                             aria-sort={ariaSort}
-                            className={`relative px-3 py-2 text-[13px] font-semibold whitespace-nowrap text-foreground select-none ${spec?.headerClassName ?? ''}`.trim()}
+                            data-sticky-edge={stickyEdge}
+                            className={`${stickyHeaderClass} border-b border-separator bg-surface-secondary py-2 text-[13px] font-semibold whitespace-nowrap text-foreground select-none ${spec?.headerClassName ?? ''}`.trim()}
                           >
                             <div className="flex items-center justify-between gap-1.5">
                               {spec?.sortable && onSortChange ? (
@@ -654,6 +710,17 @@ export function ProTable<TRow extends RowData>({
 
                     {renderedRows.map((row) => {
                       const visibleCells = row.getVisibleCells()
+                      const firstFixedRightIndex = visibleCells.findIndex((c) => {
+                        const meta = c.column.columnDef.meta as ProTableCellMeta<TRow> | undefined
+                        return resolveColumnFixed(meta?.spec) === 'right'
+                      })
+                      let lastFixedLeftIndex = -1
+                      for (let idx = 0; idx < visibleCells.length; idx += 1) {
+                        const meta = visibleCells[idx]?.column.columnDef.meta as ProTableCellMeta<TRow> | undefined
+                        if (resolveColumnFixed(meta?.spec) === 'left') {
+                          lastFixedLeftIndex = idx
+                        }
+                      }
                       const rowHeaderCell =
                         visibleCells.find((cell) => {
                           const meta = cell.column.columnDef.meta as ProTableCellMeta<TRow> | undefined
@@ -671,6 +738,13 @@ export function ProTable<TRow extends RowData>({
                             ? 'bg-danger-soft hover:bg-danger-soft'
                             : 'bg-surface hover:bg-surface-secondary'
 
+                      const stickyCellBgClass =
+                        isSelected || isActive
+                          ? 'bg-accent-soft'
+                          : rowTone === 'danger'
+                            ? 'bg-danger-soft'
+                            : 'bg-surface group-hover/tr:bg-surface-secondary'
+
                       return (
                         <tr
                           key={row.id}
@@ -687,12 +761,15 @@ export function ProTable<TRow extends RowData>({
                               : undefined
                           }
                           style={{ minHeight: `${String(rowHeight)}px` }}
-                          className={`border-b border-separator transition-colors motion-reduce:transition-none ${
+                          className={`group/tr transition-colors motion-reduce:transition-none ${
                             onRowClick ? 'cursor-pointer' : ''
                           } ${rowBgClass}`}
                         >
                           {selectable ? (
-                            <td role="gridcell" className={`w-10 px-3 ${cellPaddingClass}`}>
+                            <td
+                              role="gridcell"
+                              className={`w-10 border-b border-separator px-3 group-last/tr:border-b-0 ${cellPaddingClass}`}
+                            >
                               <Checkbox
                                 aria-label={`选择行 ${row.id}`}
                                 isSelected={isSelected}
@@ -709,17 +786,31 @@ export function ProTable<TRow extends RowData>({
                             </td>
                           ) : null}
 
-                          {visibleCells.map((cell) => {
+                          {visibleCells.map((cell, cellIndex) => {
                             const meta = cell.column.columnDef.meta as ProTableCellMeta<TRow> | undefined
                             const spec = meta?.spec
+                            const fixed = resolveColumnFixed(spec)
                             const isHeaderCell = rowHeaderCell?.id === cell.id
+                            const stickyEdge =
+                              fixed === 'right' && cellIndex === firstFixedRightIndex
+                                ? 'right'
+                                : fixed === 'left' && cellIndex === lastFixedLeftIndex
+                                  ? 'left'
+                                  : undefined
+                            const stickyCellClass =
+                              fixed === 'right'
+                                ? `sticky right-0 z-10 w-px min-w-[88px] bg-clip-padding px-4 whitespace-nowrap transition-colors motion-reduce:transition-none ${stickyCellBgClass}`
+                                : fixed === 'left'
+                                  ? `sticky left-0 z-10 bg-clip-padding px-3 whitespace-nowrap transition-colors motion-reduce:transition-none ${stickyCellBgClass}`
+                                  : 'px-3'
 
                             return (
                               <td
                                 key={cell.id}
                                 id={isHeaderCell ? rowHeaderDomId : undefined}
                                 role={isHeaderCell ? 'rowheader' : 'gridcell'}
-                                className={`px-3 ${cellPaddingClass} align-middle ${spec?.cellClassName ?? ''}`.trim()}
+                                data-sticky-edge={stickyEdge}
+                                className={`border-b border-separator align-middle group-last/tr:border-b-0 ${stickyCellClass} ${cellPaddingClass} ${spec?.cellClassName ?? ''}`.trim()}
                               >
                                 <table.FlexRender cell={cell} />
                               </td>
