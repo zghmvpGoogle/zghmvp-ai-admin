@@ -28,6 +28,13 @@ import { formatNumber } from '@/lib/format'
 
 const CODE_REGEX = /^[a-z][a-z0-9_-]{1,31}$/
 const SCHEMA_REGEX = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/
+const SSL_MODE_STRENGTH: Readonly<Record<DataSourceSslMode, number>> = {
+  [DataSourceSslMode.disable]: 0,
+  [DataSourceSslMode.prefer]: 1,
+  [DataSourceSslMode.require]: 2,
+}
+const TARGET_CHANGE_PASSWORD_REQUIRED_MESSAGE =
+  '修改连接主机、端口、数据库名、账号或降低 SSL 模式时，必须重新输入数据库密码'
 const ALLOWED_ERROR_FIELDS = [
   'code',
   'name',
@@ -95,6 +102,18 @@ function DataSourceFormModalContent({
   const [previewResult, setPreviewResult] = useState<DataSourceConnectionTestResponse | null>(null)
 
   const parsedTables = useMemo(() => parseAllowedTablesInput(allowedTablesText), [allowedTablesText])
+  const requiresPasswordOnEdit = useMemo(() => {
+    if (mode !== 'edit' || !target) {
+      return false
+    }
+    return (
+      host.trim() !== target.host ||
+      port !== target.port ||
+      databaseName.trim() !== target.database_name ||
+      username.trim() !== target.username ||
+      SSL_MODE_STRENGTH[sslMode] < SSL_MODE_STRENGTH[target.ssl_mode]
+    )
+  }, [databaseName, host, mode, port, sslMode, target, username])
   const isSubmitting = createMutation.isPending || updateMutation.isPending
   const isPreviewing = previewMutation.isPending
 
@@ -133,6 +152,8 @@ function DataSourceFormModalContent({
 
     if (requirePasswordOnCreate && mode === 'create' && !password) {
       errors.password = '请输入只读数据库密码'
+    } else if (mode === 'edit' && requiresPasswordOnEdit && !password.trim()) {
+      errors.password = TARGET_CHANGE_PASSWORD_REQUIRED_MESSAGE
     }
 
     setFieldErrors((prev) => ({ ...prev, ...errors }))
@@ -195,6 +216,8 @@ function DataSourceFormModalContent({
 
     if (mode === 'create' && !password) {
       errors.password = '请输入只读数据库密码'
+    } else if (mode === 'edit' && requiresPasswordOnEdit && !password.trim()) {
+      errors.password = TARGET_CHANGE_PASSWORD_REQUIRED_MESSAGE
     }
 
     if (parsedTables.invalidNames.length > 0) {
@@ -472,10 +495,12 @@ function DataSourceFormModalContent({
           <FormField
             htmlFor="ds-password-input"
             label="只读密码"
-            required={mode === 'create'}
+            required={mode === 'create' || requiresPasswordOnEdit}
             description={
               mode === 'edit' && target
-                ? `留空保留原加密密码（${target.password_masked}）`
+                ? requiresPasswordOnEdit
+                  ? '已修改连接目标或降低 SSL 模式，请重新输入数据库密码以防凭据泄露'
+                  : `留空保留原加密密码（${target.password_masked}）`
                 : '服务端以 AES-256-GCM 加密存库'
             }
             error={fieldErrors.password}
@@ -486,7 +511,13 @@ function DataSourceFormModalContent({
               autoComplete="new-password"
               value={password}
               disabled={isSubmitting}
-              placeholder={mode === 'edit' ? '留空表示不修改密码' : '请输入只读账号密码'}
+              placeholder={
+                mode === 'edit'
+                  ? requiresPasswordOnEdit
+                    ? '请重新输入只读账号密码'
+                    : '留空表示不修改密码'
+                  : '请输入只读账号密码'
+              }
               onChange={(event) => {
                 setPassword(event.target.value)
                 setFieldErrors((prev) => ({ ...prev, password: undefined }))
@@ -534,7 +565,10 @@ function DataSourceFormModalContent({
           {parsedTables.tables.length > 0 ? (
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               <span className="text-xs text-muted">
-                已识别 <span className="font-medium text-foreground tabular-nums">{parsedTables.tables.length}</span>{' '}
+                已识别{' '}
+                <span className="font-medium text-foreground tabular-nums">
+                  {formatNumber(parsedTables.tables.length)}
+                </span>{' '}
                 张表：
               </span>
               {parsedTables.tables.slice(0, 8).map((tbl) => (
@@ -543,7 +577,9 @@ function DataSourceFormModalContent({
                 </ProChip>
               ))}
               {parsedTables.tables.length > 8 ? (
-                <span className="text-xs text-muted">等共 {parsedTables.tables.length} 张</span>
+                <span className="text-xs text-muted tabular-nums">
+                  等共 {formatNumber(parsedTables.tables.length)} 张
+                </span>
               ) : null}
             </div>
           ) : null}

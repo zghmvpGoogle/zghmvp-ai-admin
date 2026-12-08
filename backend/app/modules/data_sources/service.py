@@ -60,6 +60,40 @@ from app.tenancy import parse_platform_database_url
 _DATA_SOURCE_NOT_FOUND_MESSAGE: Final[str] = "业务数据源不存在"
 _VERSION_CONFLICT_MESSAGE: Final[str] = "业务数据源已被他人修改，请刷新后重试"
 _SERVICE_ACCOUNT_FORBIDDEN_MESSAGE: Final[str] = "服务账号禁止管理或探测业务数据源凭据"
+_PASSWORD_REQUIRED_ON_TARGET_CHANGE_MESSAGE: Final[str] = (
+    "修改连接主机、端口、数据库名、账号或降低 SSL 模式时，必须重新输入数据库密码"
+)
+_SSL_MODE_STRENGTH: Final[dict[str, int]] = {
+    DataSourceSslMode.DISABLE.value: 0,
+    DataSourceSslMode.PREFER.value: 1,
+    DataSourceSslMode.REQUIRE.value: 2,
+}
+
+
+def _assert_password_reuse_allowed(
+    *,
+    existing: TenantDataSource,
+    host: str,
+    port: int,
+    database_name: str,
+    username: str,
+    ssl_mode: str,
+) -> None:
+    """防凭据重定向外泄：留空复用原加密密码时，禁止改动连接目标或降低 SSL 强度。"""
+    existing_ssl_rank = _SSL_MODE_STRENGTH.get(existing.ssl_mode, 0)
+    next_ssl_rank = _SSL_MODE_STRENGTH.get(ssl_mode, 0)
+    if (
+        host != existing.host
+        or int(port) != int(existing.port)
+        or database_name != existing.database_name
+        or username != existing.username
+        or next_ssl_rank < existing_ssl_rank
+    ):
+        _raise_field_validation_error(
+            loc=("body", "password"),
+            code="password_required_on_target_change",
+            message=_PASSWORD_REQUIRED_ON_TARGET_CHANGE_MESSAGE,
+        )
 
 
 def _raise_field_validation_error(
@@ -382,6 +416,16 @@ async def update_data_source(
                 detail={"current_version": int(row.version)},
             )
 
+        if payload.password is None:
+            _assert_password_reuse_allowed(
+                existing=row,
+                host=payload.host,
+                port=payload.port,
+                database_name=payload.database_name,
+                username=payload.username,
+                ssl_mode=payload.ssl_mode.value,
+            )
+
         row.name = payload.name
         row.description = payload.description
         row.host = payload.host
@@ -674,6 +718,14 @@ async def preview_data_source_connection(
         ).scalar_one_or_none()
         if existing_row is None:
             raise AppError(ErrorCode.NOT_FOUND, _DATA_SOURCE_NOT_FOUND_MESSAGE)
+        _assert_password_reuse_allowed(
+            existing=existing_row,
+            host=payload.host,
+            port=payload.port,
+            database_name=payload.database_name,
+            username=payload.username,
+            ssl_mode=payload.ssl_mode.value,
+        )
         effective_password = _decrypt_password(secret_box, tenant_id=ctx.tenant_id, row=existing_row)
 
     target = BusinessPgTarget(

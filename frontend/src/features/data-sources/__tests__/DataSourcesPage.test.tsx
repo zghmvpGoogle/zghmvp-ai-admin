@@ -302,4 +302,47 @@ describe('DataSourcesPage 租户业务数据源管理页', () => {
     renderDataSourcesPage(['org:department:read'])
     expect(await screen.findByRole('region', { name: '无权限访问' })).toBeInTheDocument()
   })
+
+  test('编辑态改动连接主机但留空密码时，前端立即拦截测试连接与保存并提示重填密码', async () => {
+    const user = userEvent.setup()
+    let patchCalled = false
+    let previewCalled = false
+    server.use(
+      http.get('/api/v1/tenant/data-sources', () =>
+        HttpResponse.json({ items: [makeDataSourceItem()], total: 1, page: 1, page_size: 20 }),
+      ),
+      http.patch('/api/v1/tenant/data-sources/:id', () => {
+        patchCalled = true
+        return HttpResponse.json(makeDataSourceItem())
+      }),
+      http.post('/api/v1/tenant/data-sources/preview-connection', () => {
+        previewCalled = true
+        return HttpResponse.json({
+          ok: true,
+          latency_ms: 5,
+          server_version: '18.6',
+          message: 'ok',
+          tested_at: '2026-12-10T02:00:00Z',
+        })
+      }),
+    )
+
+    renderDataSourcesPage(['assessment:data_source:read', 'assessment:data_source:manage'])
+    const row = (await screen.findByText('销售业务数仓（只读）')).closest('tr')
+    await user.click(within(row as HTMLElement).getByRole('button', { name: '编辑' }))
+
+    const dialog = await screen.findByRole('dialog')
+    const hostInput = within(dialog).getByLabelText(/PostgreSQL 主机地址/)
+    await user.clear(hostInput)
+    await user.type(hostInput, '10.0.10.99')
+
+    await user.click(within(dialog).getByRole('button', { name: '测试连接' }))
+    expect(
+      await within(dialog).findByText('修改连接主机、端口、数据库名、账号或降低 SSL 模式时，必须重新输入数据库密码'),
+    ).toBeInTheDocument()
+    expect(previewCalled).toBe(false)
+
+    await user.click(within(dialog).getByRole('button', { name: '保存修改' }))
+    expect(patchCalled).toBe(false)
+  })
 })

@@ -92,6 +92,55 @@ def test_sandboxed_duckdb_aggregates_tables_and_blocks_external_access_and_write
         )
 
 
+def test_sql_lexical_scanner_blocks_comment_quote_reversal_and_allows_tab_whitespace() -> None:
+    """R1 回归（Blocker 4）：拦截引号内注释符错位注入、美元引号与未闭合字面量，兼容制表符分隔 SELECT/WITH。"""
+    sales_df = pl.DataFrame({"employee_no": ["E101"], "amount": [100.0]})
+
+    # 1) 单引号内包含 -- 或 /* 随后接分号与 DROP VIEW：单遍词法扫描绝不可误把后续语句当注释吞掉
+    with pytest.raises(DuckDBSourceError, match=r"分号|禁止"):
+        extract_and_aggregate(
+            aggregation_sql="SELECT '--'; DROP VIEW raw_sales",
+            effective_month="2026-10",
+            tables={"raw_sales": sales_df},
+        )
+    with pytest.raises(DuckDBSourceError, match=r"分号|禁止"):
+        extract_and_aggregate(
+            aggregation_sql="SELECT '/*'; DROP VIEW raw_sales; -- */",
+            effective_month="2026-10",
+            tables={"raw_sales": sales_df},
+        )
+
+    # 2) 美元引号字面量与未闭合引号/块注释一律拒绝
+    for bad_sql, pattern in (
+        ("SELECT $$hello$$", "美元引号"),
+        ("SELECT $tag$hello$tag$", "美元引号"),
+        ("SELECT 'unclosed_string", "未闭合的单引号"),
+        ('SELECT "unclosed_ident FROM raw_sales', "未闭合的双引号"),
+        ("SELECT 1 /* unclosed block comment", "未闭合的块注释"),
+    ):
+        with pytest.raises(DuckDBSourceError, match=pattern):
+            extract_and_aggregate(
+                aggregation_sql=bad_sql,
+                effective_month="2026-10",
+                tables={"raw_sales": sales_df},
+            )
+
+    # 3) 合法制表符分隔 SELECT / WITH 及无注入的 '--literal' 字符串均正常执行
+    tab_out = extract_and_aggregate(
+        aggregation_sql="SELECT\t'--safe_tag' AS note, employee_no, amount FROM raw_sales",
+        effective_month="2026-10",
+        tables={"raw_sales": sales_df},
+    )
+    assert tab_out.to_dicts() == [{"note": "--safe_tag", "employee_no": "E101", "amount": 100.0}]
+
+    with_tab_out = extract_and_aggregate(
+        aggregation_sql="WITH\tcte AS (SELECT employee_no, amount FROM raw_sales) SELECT\t* FROM cte",
+        effective_month="2026-10",
+        tables={"raw_sales": sales_df},
+    )
+    assert with_tab_out.to_dicts() == [{"employee_no": "E101", "amount": 100.0}]
+
+
 def test_four_dimension_input_validator_returns_structured_chinese_issues() -> None:
     """验证四维校验（缺列/错类型、越界/空值/NaN、重复工号、环比波动）全部返回清晰简体中文问题清单。"""
     formula = _load_oct_formula()

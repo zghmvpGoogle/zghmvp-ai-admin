@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 import time
 from collections.abc import Generator, Sequence
@@ -38,6 +39,10 @@ _BLOCKED_METADATA_HOSTS: Final[frozenset[str]] = frozenset(
         "instance-data.ec2.internal",
     }
 )
+_FORBIDDEN_HOST_CHARS: Final[tuple[str, ...]] = (",", "/", "\\", "@")
+_RFC1123_LABEL_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+_HEX_LITERAL_LABEL_RE: Final[re.Pattern[str]] = re.compile(r"^0[xX][0-9a-fA-F]+$")
+INVALID_HOST_MESSAGE: Final[str] = "数据库主机地址格式无效，仅支持单个 IPv4/IPv6 地址或标准主机名"
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,10 +106,79 @@ def _parse_ip_literal(raw_host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Ad
     candidate = raw_host.strip()
     if candidate.startswith("[") and candidate.endswith("]"):
         candidate = candidate[1:-1]
+    if "%" in candidate:
+        return None
     try:
         return ipaddress.ip_address(candidate)
     except ValueError:
         return None
+
+
+def validate_single_pg_host(raw_host: str) -> str:
+    """校验 PostgreSQL 主机为单个合法 IPv4/IPv6 字面量或标准 RFC-1123 主机名。
+
+    显式拦截 psycopg 多主机逗号分隔、Unix 域套接字路径、空白/凭据字符、非法冒号、全数字主机名与 0x 十六进制 IP 变体。
+    """
+    if not isinstance(raw_host, str) or "\x00" in raw_host:
+        raise ValueError(INVALID_HOST_MESSAGE)
+    clean = raw_host.strip()
+    if not clean or len(clean) > 255:
+        raise ValueError(INVALID_HOST_MESSAGE)
+    if any(ch.isspace() for ch in clean) or any(ch in clean for ch in _FORBIDDEN_HOST_CHARS):
+        raise ValueError(INVALID_HOST_MESSAGE)
+
+    # 方括号包裹的 IPv6 字面量：例如 [::1] 或 [2001:db8::1]
+    if clean.startswith("[") or clean.endswith("]"):
+        if not (clean.startswith("[") and clean.endswith("]")):
+            raise ValueError(INVALID_HOST_MESSAGE)
+        inner = clean[1:-1]
+        if not inner or "%" in inner:
+            raise ValueError(INVALID_HOST_MESSAGE)
+        try:
+            ipaddress.IPv6Address(inner)
+        except ValueError:
+            raise ValueError(INVALID_HOST_MESSAGE) from None
+        return clean
+
+    # 未加方括号的冒号：仅允许合法纯 IPv6 字面量，拒绝 host:port 或含 zone id 的地址
+    if ":" in clean:
+        if "%" in clean:
+            raise ValueError(INVALID_HOST_MESSAGE)
+        try:
+            ipaddress.IPv6Address(clean)
+        except ValueError:
+            raise ValueError(INVALID_HOST_MESSAGE) from None
+        return clean
+
+    # 严格点分十进制 IPv4（Python ipaddress 已拒绝八进制/十六进制/整数/简写形式）
+    try:
+        ipaddress.IPv4Address(clean)
+        return clean
+    except ValueError:
+        pass
+
+    # 标准 RFC-1123 主机名校验（拒绝全数字主机名、全数字末段 TLD 与 0x 十六进制段）
+    candidate = clean[:-1] if clean.endswith(".") else clean
+    if not candidate or len(candidate) > 253 or ".." in candidate:
+        raise ValueError(INVALID_HOST_MESSAGE)
+
+    labels = candidate.split(".")
+    for label in labels:
+        if _RFC1123_LABEL_RE.fullmatch(label) is None:
+            raise ValueError(INVALID_HOST_MESSAGE)
+        if _HEX_LITERAL_LABEL_RE.fullmatch(label) is not None:
+            raise ValueError(INVALID_HOST_MESSAGE)
+
+    if all(label.isdigit() for label in labels) or labels[-1].isdigit():
+        raise ValueError(INVALID_HOST_MESSAGE)
+
+    return clean
+
+
+def _strip_ipv6_brackets(host: str) -> str:
+    if host.startswith("[") and host.endswith("]"):
+        return host[1:-1]
+    return host
 
 
 def assert_safe_target_static(
@@ -113,15 +187,17 @@ def assert_safe_target_static(
     database_name: str,
     platform_database_name: str | None,
 ) -> None:
-    """连接前静态安全校验：拦截系统内部库名（平台库 / 租户库 / 恢复库）与链路本地/云元数据主机。"""
-    clean_host = host.strip()
-    lowered_host = clean_host.rstrip(".").lower()
-    if not clean_host or any(ch.isspace() for ch in clean_host):
+    """连接前静态安全校验：拦截非法多主机/套接字、系统内部库名（平台库/租户库/恢复库）与链路本地/云元数据主机。"""
+    try:
+        clean_host = validate_single_pg_host(host)
+    except ValueError:
         raise AppError(
             ErrorCode.VALIDATION_FAILED,
-            "数据库主机地址格式无效",
-            detail={"fields": [{"loc": ["body", "host"], "code": "invalid_host", "message": "数据库主机地址格式无效"}]},
-        )
+            INVALID_HOST_MESSAGE,
+            detail={"fields": [{"loc": ["body", "host"], "code": "invalid_host", "message": INVALID_HOST_MESSAGE}]},
+        ) from None
+
+    lowered_host = _strip_ipv6_brackets(clean_host).rstrip(".").lower()
     if lowered_host in _BLOCKED_METADATA_HOSTS:
         raise AppError(ErrorCode.PERMISSION_DENIED, METADATA_HOST_FORBIDDEN_MESSAGE)
 
@@ -133,31 +209,41 @@ def assert_safe_target_static(
         raise AppError(ErrorCode.PERMISSION_DENIED, INTERNAL_DB_FORBIDDEN_MESSAGE)
 
 
-def _assert_resolved_host_safe(host: str, port: int) -> None:
-    """DNS 解析后二次核验：防止域名解析指向 169.254.0.0/16 等云元数据或链路本地地址。"""
-    clean_host = host.strip()
+def _resolve_verified_hostaddr(host: str, port: int) -> tuple[str, str]:
+    """解析并固定目标 IP（防 DNS 重绑定与链路本地/云元数据 SSRF）；DNS 失败绝不放行。"""
+    clean_host = _strip_ipv6_brackets(validate_single_pg_host(host))
     ip_literal = _parse_ip_literal(clean_host)
     if ip_literal is not None:
         if _is_forbidden_ip(ip_literal):
             raise AppError(ErrorCode.PERMISSION_DENIED, METADATA_HOST_FORBIDDEN_MESSAGE)
-        return
-    try:
-        infos = socket.getaddrinfo(clean_host, port, type=socket.SOCK_STREAM)
-    except OSError:
-        # 解析失败交由后续连接阶段返回统一中文网络提示
-        return
+        return clean_host, str(ip_literal)
+
+    infos = socket.getaddrinfo(clean_host, port, proto=socket.IPPROTO_TCP, type=socket.SOCK_STREAM)
+    verified_ips: list[str] = []
     for info in infos:
         sockaddr = info[4]
-        raw_ip = str(sockaddr[0])
-        # 去除 IPv6 scope id（如 fe80::1%en0）
-        raw_ip = raw_ip.split("%", 1)[0]
+        raw_ip = str(sockaddr[0]).split("%", 1)[0]
         resolved = _parse_ip_literal(raw_ip)
-        if resolved is not None and _is_forbidden_ip(resolved):
+        if resolved is None:
+            continue
+        if _is_forbidden_ip(resolved):
             raise AppError(ErrorCode.PERMISSION_DENIED, METADATA_HOST_FORBIDDEN_MESSAGE)
+        ip_text = str(resolved)
+        if ip_text not in verified_ips:
+            verified_ips.append(ip_text)
+
+    if not verified_ips:
+        raise OSError("无法解析数据库主机地址")
+
+    # 双栈解析同时返回 IPv4 与 IPv6 时优先选择已核验的 IPv4，保证本地监听兼容性
+    selected_ip = next((ip for ip in verified_ips if ":" not in ip), verified_ips[0])
+    return clean_host, selected_ip
 
 
 def _format_safe_pg_error(exc: Exception, *, password: str) -> str:
     """将底层 psycopg/网络异常转为简体中文且彻底脱敏的简短说明（<=255 字符）。"""
+    if isinstance(exc, socket.gaierror):
+        return "无法解析数据库主机地址"
     raw = str(exc).strip()
     if password:
         raw = raw.replace(password, "[已脱敏]")
@@ -196,10 +282,11 @@ def open_verified_readonly_pg_connection(
         database_name=target.database_name,
         platform_database_name=platform_database_name,
     )
-    _assert_resolved_host_safe(target.host, target.port)
+    connect_host, verified_ip = _resolve_verified_hostaddr(target.host, target.port)
 
     conn = psycopg.connect(
-        host=target.host,
+        host=connect_host,
+        hostaddr=verified_ip,
         port=target.port,
         dbname=target.database_name,
         user=target.username,

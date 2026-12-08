@@ -11,8 +11,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import polars as pl
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from psycopg import sql as pg_sql
 from pydantic import SecretStr
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
@@ -652,5 +655,421 @@ def test_data_sources_crud_security_p0_guards_and_real_pg_duckdb_polars_pipeline
             archived = write_parquet_snapshot(aggregated_df, snap_file)
             run_result = run_assessment(formula, snap_file, expected_sha256=archived.sha256)
             assert run_result.model_dump(mode="json", exclude={"snapshot_sha256"}) == expected
+        finally:
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_r1_blockers_ssrf_password_redirect_pg_oid_and_conn_self_check(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R1 回归：SSRF 多主机/套接字/DNS 固定、留空改目标 422、PG OID 稀疏空值/全空/零行提取、连接级只读自检。"""
+    import socket
+
+    import app.modules.data_sources.connector as ds_connector
+    from app.engine.sources import DuckDBSourceError, extract_tables_from_readonly_pg
+
+    # === Blocker 1：单主机语法与 DNS 固定（hostaddr）回归 ===
+    bad_hosts = (
+        "nxdomain.invalid,169.254.169.254",
+        "/var/run/postgresql",
+        r"\\server\share",
+        "user@169.254.169.254",
+        "127.0.0.1:5432",
+        "pg.internal:5432",
+        "2852039166",
+        "0xa9fea9fe",
+        "0xa9.0xfe.0xa9.0xfe",
+        "169.254.43518",
+        "fe80::1%en0",
+        "pg host.internal",
+    )
+    for bad in bad_hosts:
+        with pytest.raises(ValueError, match="数据库主机地址格式无效"):
+            ds_connector.validate_single_pg_host(bad)
+
+    # DNS 失败绝不吞错进入 psycopg.connect
+    connect_called = False
+
+    def _boom_connect(*args: object, **kwargs: object) -> object:
+        nonlocal connect_called
+        connect_called = True
+        raise AssertionError("DNS 失败或命中禁区后绝不可调用 psycopg.connect")
+
+    def _fake_gai_fail(*args: object, **kwargs: object) -> list[object]:
+        raise socket.gaierror(8, "nodename nor servname provided, or not known")
+
+    monkeypatch.setattr(ds_connector.socket, "getaddrinfo", _fake_gai_fail)
+    monkeypatch.setattr(ds_connector.psycopg, "connect", _boom_connect)
+    dns_fail_res = ds_connector.probe_readonly_connection_sync(
+        BusinessPgTarget(
+            host="nxdomain.invalid",
+            port=5432,
+            database_name="sales_biz",
+            schema_name="public",
+            username="ro",
+            password="Secret#Password2026",
+            ssl_mode="disable",
+        ),
+        platform_database_name="platform_db",
+    )
+    assert dns_fail_res.ok is False
+    assert dns_fail_res.message == "无法解析数据库主机地址"
+    assert connect_called is False
+
+    # DNS 返回混合 IP（任一命中 169.254.0.0/16）立即 403 且绝不调用 psycopg.connect
+    def _fake_gai_rebind(*args: object, **kwargs: object) -> list[tuple[object, ...]]:
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("10.0.10.21", 5432)),
+            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("169.254.169.254", 5432)),
+        ]
+
+    monkeypatch.setattr(ds_connector.socket, "getaddrinfo", _fake_gai_rebind)
+    with pytest.raises(ds_connector.AppError) as rebind_exc:
+        ds_connector.probe_readonly_connection_sync(
+            BusinessPgTarget(
+                host="rebind.example.internal",
+                port=5432,
+                database_name="sales_biz",
+                schema_name="public",
+                username="ro",
+                password="Secret#Password2026",
+                ssl_mode="disable",
+            ),
+            platform_database_name="platform_db",
+        )
+    assert rebind_exc.value.code is ErrorCode.PERMISSION_DENIED
+    assert connect_called is False
+
+    # DNS 返回安全 IP 时，psycopg.connect 必须收到 hostaddr=已核验IP
+    captured_connect_kwargs: dict[str, object] = {}
+
+    def _capture_connect(*args: object, **kwargs: object) -> object:
+        captured_connect_kwargs.update(kwargs)
+        raise psycopg.OperationalError("connection refused")
+
+    def _fake_gai_safe(*args: object, **kwargs: object) -> list[tuple[object, ...]]:
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("127.0.0.1", 5432))]
+
+    monkeypatch.setattr(ds_connector.socket, "getaddrinfo", _fake_gai_safe)
+    monkeypatch.setattr(ds_connector.psycopg, "connect", _capture_connect)
+    safe_dns_res = ds_connector.probe_readonly_connection_sync(
+        BusinessPgTarget(
+            host="biz-pg.internal",
+            port=5432,
+            database_name="sales_biz",
+            schema_name="public",
+            username="ro",
+            password="Secret#Password2026",
+            ssl_mode="prefer",
+        ),
+        platform_database_name="platform_db",
+    )
+    assert safe_dns_res.ok is False
+    assert captured_connect_kwargs["host"] == "biz-pg.internal"
+    assert captured_connect_kwargs["hostaddr"] == "127.0.0.1"
+    monkeypatch.undo()
+
+    # === Blocker 2（API 留空密码改目标/降 SSL 返回 422）+ Blocker 3 & 4（真实 PG OID 与连接自检）===
+    r1_biz_db = f"biz_r1_{uuid4().hex[:8]}"
+    with (
+        temporary_platform_database(platform_admin_url) as (platform_db_name, platform_url),
+        _temporary_external_pg_db(platform_admin_url, db_name=r1_biz_db) as (
+            biz_host,
+            biz_port,
+            biz_db_name,
+            biz_user,
+            biz_pass,
+        ),
+    ):
+        sample = asyncio.run(build_golden_sample(platform_url))
+        try:
+            # 在外部业务库中建 2 张覆盖 Blocker 3 的真实表（>100 行稀疏 NULL、全 NULL、0 行）
+            admin_biz_dsn = (
+                make_url(platform_admin_url)
+                .set(drivername="postgresql", database=biz_db_name)
+                .render_as_string(hide_password=False)
+            )
+            with psycopg.connect(admin_biz_dsn, autocommit=True) as admin_conn, admin_conn.cursor() as cur:
+                cur.execute(
+                    """
+                    CREATE TABLE public.sparse_sales (
+                        employee_no VARCHAR(32) NOT NULL,
+                        effective_month VARCHAR(16) NOT NULL,
+                        sales_actual NUMERIC(14, 2),
+                        all_null_bonus NUMERIC(14, 2),
+                        row_order INT NOT NULL,
+                        is_active BOOLEAN NOT NULL,
+                        biz_date DATE NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                rows_to_insert = [
+                    (
+                        f"E{idx:03d}",
+                        "2026-10",
+                        None if idx <= 105 else 5.5,
+                        None,
+                        idx,
+                        True,
+                        "2026-10-15",
+                        "2026-10-15T08:00:00+00:00",
+                    )
+                    for idx in range(1, 116)
+                ]
+                cur.executemany(
+                    """
+                    INSERT INTO public.sparse_sales
+                    (employee_no, effective_month, sales_actual, all_null_bonus,
+                     row_order, is_active, biz_date, created_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    rows_to_insert,
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE public.empty_metrics (
+                        employee_no VARCHAR(32) NOT NULL,
+                        sales_actual NUMERIC(14, 2),
+                        cnt BIGINT
+                    )
+                    """
+                )
+                cur.execute(
+                    pg_sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA public TO {}").format(pg_sql.Identifier(biz_user))
+                )
+
+            # Blocker 3：真实只读 PG 提取 >100 行稀疏 NULL、全 NULL 与 0 行表，并在 DuckDB 中执行 SUM
+            pg_target = BusinessPgTarget(
+                host=biz_host,
+                port=biz_port,
+                database_name=biz_db_name,
+                schema_name="public",
+                username=biz_user,
+                password=biz_pass,
+                ssl_mode="disable",
+            )
+            with open_verified_readonly_pg_connection(pg_target, platform_database_name=platform_db_name) as (
+                ro_conn,
+                _ver,
+            ):
+                extracted = extract_tables_from_readonly_pg(
+                    ro_conn,
+                    schema_name="public",
+                    allowed_tables=["sparse_sales", "empty_metrics"],
+                    table_specs=[
+                        PgTableExtractSpec(
+                            table_name="sparse_sales",
+                            columns=[
+                                "employee_no",
+                                "effective_month",
+                                "sales_actual",
+                                "all_null_bonus",
+                                "row_order",
+                                "is_active",
+                                "biz_date",
+                                "created_at",
+                            ],
+                        ),
+                        PgTableExtractSpec(
+                            table_name="empty_metrics",
+                            columns=["employee_no", "sales_actual", "cnt"],
+                        ),
+                    ],
+                )
+                sparse_df = extracted["sparse_sales"]
+                assert sparse_df.height == 115
+                assert sparse_df.schema["sales_actual"] == pl.Float64
+                assert sparse_df.schema["all_null_bonus"] == pl.Float64
+                assert sparse_df.schema["row_order"] == pl.Int64
+                assert sparse_df.schema["is_active"] == pl.Boolean
+                assert sparse_df.schema["biz_date"] == pl.Date
+                assert isinstance(sparse_df.schema["created_at"], pl.Datetime)
+
+                empty_df = extracted["empty_metrics"]
+                assert empty_df.height == 0
+                assert empty_df.schema["employee_no"] == pl.String
+                assert empty_df.schema["sales_actual"] == pl.Float64
+                assert empty_df.schema["cnt"] == pl.Int64
+
+                # 在沙箱 DuckDB 中对全 NULL 与 0 行数值列执行 SUM 均不得因 SQLNULL 崩溃
+                agg_sparse = extract_and_aggregate(
+                    aggregation_sql="""
+                        SELECT
+                            SUM(sales_actual) AS total_sales,
+                            SUM(all_null_bonus) AS total_bonus
+                        FROM sparse_sales
+                    """,
+                    effective_month="2026-10",
+                    tables={"sparse_sales": sparse_df},
+                )
+                assert agg_sparse.to_dicts() == [{"total_sales": 55.0, "total_bonus": None}]
+
+                agg_empty = extract_and_aggregate(
+                    aggregation_sql=(
+                        "SELECT employee_no, SUM(sales_actual) AS total_sales FROM empty_metrics GROUP BY employee_no"
+                    ),
+                    effective_month="2026-10",
+                    tables={"empty_metrics": empty_df},
+                )
+                assert agg_empty.height == 0
+                assert agg_empty.schema["total_sales"] == pl.Float64
+
+            # Blocker 4：非只读 pg_conn 直接传入 extract_tables_from_readonly_pg 必须被自检拦截
+            with (
+                psycopg.connect(admin_biz_dsn, autocommit=True) as rw_conn,
+                pytest.raises(DuckDBSourceError, match="未启用只读事务模式"),
+            ):
+                extract_tables_from_readonly_pg(
+                    rw_conn,
+                    schema_name="public",
+                    allowed_tables=["sparse_sales"],
+                    table_specs=[PgTableExtractSpec(table_name="sparse_sales", columns=["employee_no"])],
+                )
+
+            # Blocker 4：含新增哨兵表（tenant_data_sources）的库即使只读连接也必须被自检拦截
+            with psycopg.connect(admin_biz_dsn, autocommit=True) as admin_conn, admin_conn.cursor() as cur:
+                cur.execute("CREATE TABLE public.tenant_data_sources (id INT)")
+            with (
+                psycopg.connect(
+                    admin_biz_dsn,
+                    options="-c default_transaction_read_only=on",
+                    autocommit=True,
+                ) as sentinel_ro_conn,
+                pytest.raises(DuckDBSourceError, match="检测到系统内部表"),
+            ):
+                extract_tables_from_readonly_pg(
+                    sentinel_ro_conn,
+                    schema_name="public",
+                    allowed_tables=["sparse_sales"],
+                    table_specs=[PgTableExtractSpec(table_name="sparse_sales", columns=["employee_no"])],
+                )
+
+            # Blocker 1 & 2 API 层验证
+            settings = Settings(
+                app_env=AppEnv.TEST,
+                platform_database_url=SecretStr(platform_url),
+                token_signing_key=SecretStr(secrets.token_hex(32)),
+                config_encryption_key=SecretStr(generate_encryption_key()),
+                file_storage_root=TEST_STORAGE_ROOT,
+            )
+            app = create_app(settings=settings)
+            tenant_a = sample.tenants["A"]
+            with TestClient(app, base_url="https://testserver") as client:
+                tok_a = _login_tenant(
+                    client,
+                    username=tenant_a.initial_admin_username,
+                    tenant_id=tenant_a.tenant_id,
+                )
+
+                # Blocker 1 API：多主机逗号与 Unix 套接字直接 422 拦截
+                for bad_host in ("nxdomain.invalid,169.254.169.254", "/var/run/postgresql", "2852039166"):
+                    r_bad_host = client.post(
+                        "/api/v1/tenant/data-sources/preview-connection",
+                        headers=_auth(tok_a),
+                        json={
+                            "host": bad_host,
+                            "port": 5432,
+                            "database_name": "sales_db",
+                            "schema_name": "public",
+                            "username": "ro",
+                            "password": "Pass#2026!",
+                            "ssl_mode": "prefer",
+                        },
+                    )
+                    assert r_bad_host.status_code == 422, r_bad_host.text
+                    assert r_bad_host.json()["code"] == ErrorCode.VALIDATION_FAILED
+
+                # 创建一个 ssl_mode=prefer 的数据源用于测试 Blocker 2
+                r_created = client.post(
+                    "/api/v1/tenant/data-sources",
+                    headers=_auth(tok_a),
+                    json={
+                        "code": "redirect_guard_ds",
+                        "name": "防外泄测试库",
+                        "db_kind": "postgresql",
+                        "host": "10.0.10.21",
+                        "port": 5432,
+                        "database_name": "sales_analytics",
+                        "schema_name": "public",
+                        "username": "ro_user",
+                        "password": "StoredSecret#2026",
+                        "ssl_mode": "prefer",
+                        "allowed_tables": ["monthly_sales"],
+                    },
+                )
+                assert r_created.status_code == 201, r_created.text
+                ds_id = r_created.json()["id"]
+
+                # Blocker 2：留空密码 + 改动 host/port/database_name/username 或降低 ssl_mode -> PATCH 与 preview 均 422
+                redirect_mutations: list[dict[str, object]] = [
+                    {"host": "10.0.10.99"},
+                    {"port": 5433},
+                    {"database_name": "other_db"},
+                    {"username": "other_user"},
+                    {"ssl_mode": "disable"},
+                ]
+                for delta in redirect_mutations:
+                    patch_body: dict[str, object] = {
+                        "expected_version": 1,
+                        "name": "防外泄测试库",
+                        "host": "10.0.10.21",
+                        "port": 5432,
+                        "database_name": "sales_analytics",
+                        "schema_name": "public",
+                        "username": "ro_user",
+                        "password": "",
+                        "ssl_mode": "prefer",
+                        "allowed_tables": ["monthly_sales"],
+                        **delta,
+                    }
+                    r_patch_deny = client.patch(
+                        f"/api/v1/tenant/data-sources/{ds_id}",
+                        headers=_auth(tok_a),
+                        json=patch_body,
+                    )
+                    assert r_patch_deny.status_code == 422, f"delta={delta}: {r_patch_deny.text}"
+                    assert r_patch_deny.json()["code"] == ErrorCode.VALIDATION_FAILED
+                    assert any(f["loc"] == ["body", "password"] for f in r_patch_deny.json()["detail"]["fields"])
+
+                    preview_body: dict[str, object] = {
+                        "data_source_id": ds_id,
+                        "host": "10.0.10.21",
+                        "port": 5432,
+                        "database_name": "sales_analytics",
+                        "schema_name": "public",
+                        "username": "ro_user",
+                        "ssl_mode": "prefer",
+                        **delta,
+                    }
+                    r_prev_deny = client.post(
+                        "/api/v1/tenant/data-sources/preview-connection",
+                        headers=_auth(tok_a),
+                        json=preview_body,
+                    )
+                    assert r_prev_deny.status_code == 422, f"delta={delta}: {r_prev_deny.text}"
+                    assert r_prev_deny.json()["code"] == ErrorCode.VALIDATION_FAILED
+                    assert any(f["loc"] == ["body", "password"] for f in r_prev_deny.json()["detail"]["fields"])
+
+                # 仅修改名称/白名单表并升级 SSL（prefer -> require）时仍允许留空复用原密码
+                r_upgrade_ok = client.patch(
+                    f"/api/v1/tenant/data-sources/{ds_id}",
+                    headers=_auth(tok_a),
+                    json={
+                        "expected_version": 1,
+                        "name": "防外泄测试库（升级 SSL）",
+                        "host": "10.0.10.21",
+                        "port": 5432,
+                        "database_name": "sales_analytics",
+                        "schema_name": "public",
+                        "username": "ro_user",
+                        "password": "",
+                        "ssl_mode": "require",
+                        "allowed_tables": ["monthly_sales", "monthly_collections"],
+                    },
+                )
+                assert r_upgrade_ok.status_code == 200, r_upgrade_ok.text
+                assert r_upgrade_ok.json()["ssl_mode"] == "require"
         finally:
             asyncio.run(cleanup_golden_sample(sample))

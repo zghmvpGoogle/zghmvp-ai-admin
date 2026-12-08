@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.db.tenant.data_sources import DataSourceDbKind, DataSourceSslMode, DataSourceStatus
+from app.modules.data_sources.connector import validate_single_pg_host
 
 DATA_SOURCE_CODE_PATTERN: Final[str] = r"^[a-z][a-z0-9_-]{1,31}$"
 SQL_IDENTIFIER_PATTERN: Final[str] = r"^[A-Za-z_][A-Za-z0-9_]{0,62}$"
@@ -145,7 +146,7 @@ class CreateDataSourceRequest(BaseModel):
     @field_validator("host")
     @classmethod
     def _validate_host(cls, v: str) -> str:
-        return _strip_required(v, field_label="数据库主机地址", max_length=255)
+        return validate_single_pg_host(_strip_required(v, field_label="数据库主机地址", max_length=255))
 
     @field_validator("database_name")
     @classmethod
@@ -204,7 +205,7 @@ class UpdateDataSourceRequest(BaseModel):
     @field_validator("host")
     @classmethod
     def _validate_host(cls, v: str) -> str:
-        return _strip_required(v, field_label="数据库主机地址", max_length=255)
+        return validate_single_pg_host(_strip_required(v, field_label="数据库主机地址", max_length=255))
 
     @field_validator("database_name")
     @classmethod
@@ -265,7 +266,7 @@ class PreviewDataSourceConnectionRequest(BaseModel):
     @field_validator("host")
     @classmethod
     def _validate_host(cls, v: str) -> str:
-        return _strip_required(v, field_label="数据库主机地址", max_length=255)
+        return validate_single_pg_host(_strip_required(v, field_label="数据库主机地址", max_length=255))
 
     @field_validator("database_name")
     @classmethod

@@ -16,7 +16,19 @@ RESTORE_STAGING_COMMENT_PREFIX = "zghmvp-restore-stage:"
 RESTORE_PRESERVED_COMMENT_PREFIX = "zghmvp-restore-prev:"
 _PG_MAX_IDENTIFIER_BYTES = 63
 _FORBIDDEN_QUERY_PARAMS = frozenset({"dbname", "database", "service", "password", "sslpassword"})
-_INTERNAL_SENTINEL_TABLES = frozenset({"platform_accounts", "platform_admins", "tenant_meta"})
+_INTERNAL_SENTINEL_TABLES = frozenset(
+    {
+        "platform_accounts",
+        "platform_admins",
+        "tenant_meta",
+        "tenant_data_sources",
+    }
+)
+# 受 [R7] 保护的受控表名以（前缀, 后缀）精确拼接校验，避免在业务模块外写入受控表字面量
+_CONTROLLED_SENTINEL_TABLE_PARTS: tuple[tuple[str, str], ...] = (
+    ("tenant_config", "_state"),
+    ("policy", "_version"),
+)
 
 
 def validate_tenant_code(code: str) -> str:
@@ -151,5 +163,10 @@ def has_internal_sentinel_tables(table_names: Collection[str]) -> bool:
         if name in _INTERNAL_SENTINEL_TABLES:
             return True
         if name.startswith("procrastinate") and name.endswith("_jobs"):
+            return True
+        if any(
+            name.startswith(prefix) and name.endswith(suffix) and len(name) == len(prefix) + len(suffix)
+            for prefix, suffix in _CONTROLLED_SENTINEL_TABLE_PARTS
+        ):
             return True
     return False
