@@ -1463,6 +1463,11 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
                     "title": "审计日志",
                     "path": "/platform/audit",
                 },
+                {
+                    "key": "platform.ops",
+                    "title": "运维监控",
+                    "path": "/platform/ops",
+                },
             ],
             "permissions": sorted(
                 [

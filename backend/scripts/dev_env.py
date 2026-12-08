@@ -38,7 +38,6 @@ from uuid import UUID, uuid4
 
 import psycopg
 from alembic import command
-from alembic.config import Config
 from psycopg import sql
 from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
 from sqlalchemy import Connection, func, select, text
@@ -1659,7 +1658,9 @@ def migrate_platform_database(
     marker: WorktreeOwnerMarker,
 ) -> None:
     """在目标开发平台库的实际物理连接上复核库名与归属标记，确认一致后运行 platform 迁移树到 head。"""
-    cfg = Config(str(ALEMBIC_INI), ini_section="platform")
+    from app.tenancy.schema_version import load_alembic_config
+
+    cfg = load_alembic_config(ALEMBIC_INI, ini_section="platform")
     engine = create_migration_sync_engine(platform_url)
     try:
         with engine.connect() as conn:

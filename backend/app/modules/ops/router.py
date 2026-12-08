@@ -7,7 +7,7 @@ from fastapi import APIRouter
 from app.auth.guard import CurrentSessionDep
 from app.auth.permissions import PLATFORM_OPS_READ
 from app.auth.routes import RouteCategory, route_policy
-from app.core.deps import PlatformSessionDep, SettingsDep
+from app.core.deps import PlatformSessionDep, SettingsDep, TenantEnginePoolDep
 from app.core.errors import ErrorCode, ErrorResponse
 from app.core.openapi import contract_examples
 from app.modules.ops import service
@@ -51,5 +51,10 @@ async def get_platform_ops_health(
     _auth_session: CurrentSessionDep,
     platform_session: PlatformSessionDep,
     settings: SettingsDep,
+    engine_pool: TenantEnginePoolDep,
 ) -> PlatformOpsHealthRead:
-    return await service.get_platform_ops_health(platform_session, settings=settings)
+    return await service.get_platform_ops_health(
+        platform_session,
+        settings=settings,
+        engine_pool=engine_pool,
+    )

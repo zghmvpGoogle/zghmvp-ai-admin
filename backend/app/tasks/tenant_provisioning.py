@@ -49,6 +49,7 @@ async def tenant_drop_database_task(payload: TenantDropDatabasePayload) -> None:
         platform_session_factory=runtime.platform_session_factory,
         engine_pool=runtime.engine_pool,
         migration_database_url=runtime.migration_database_url,
+        storage_root=runtime.file_storage_root,
     )
 
 

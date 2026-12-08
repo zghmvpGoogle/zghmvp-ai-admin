@@ -148,6 +148,77 @@ def _row_to_notification_item(row: PlatformNotification | Notification) -> Notif
     )
 
 
+async def _ensure_support_workspace(
+    platform_session: AsyncSession,
+    auth_session: AuthenticatedSession,
+    *,
+    now: datetime,
+) -> Tenant:
+    if auth_session.tenant_id is None or auth_session.support_grant_id is None:
+        raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先选择租户")
+    tenant_id = auth_session.tenant_id
+    account = await platform_session.get(PlatformAccount, auth_session.account_id)
+    admin = (
+        await platform_session.execute(select(PlatformAdmin).where(PlatformAdmin.account_id == auth_session.account_id))
+    ).scalar_one_or_none()
+    support_grant = await platform_session.get(SupportAccessGrant, auth_session.support_grant_id)
+    if (
+        support_grant is None
+        or support_grant.tenant_id != tenant_id
+        or support_grant.platform_admin_account_id != auth_session.account_id
+        or support_grant.revoked_at is not None
+        or now >= support_grant.expires_at
+        or not is_available_platform_admin(account, admin)
+    ):
+        raise AppError(
+            ErrorCode.TENANT_UNAVAILABLE,
+            "排障授权已到期或已失效，请重新选择工作区",
+            detail={"reason": TenantUnavailableReason.SUPPORT_ACCESS_ENDED.value},
+        )
+    support_row = (
+        await platform_session.execute(
+            select(Tenant, Plan, PlatformAccount, TenantMembership)
+            .outerjoin(Plan, Plan.id == Tenant.plan_id)
+            .outerjoin(PlatformAccount, PlatformAccount.id == support_grant.grantor_account_id)
+            .outerjoin(
+                TenantMembership,
+                (TenantMembership.tenant_id == Tenant.id)
+                & (TenantMembership.account_id == support_grant.grantor_account_id),
+            )
+            .where(Tenant.id == tenant_id)
+        )
+    ).one_or_none()
+    if support_row is None:
+        raise AppError(
+            ErrorCode.TENANT_UNAVAILABLE,
+            "租户不存在或不可用",
+            detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
+        )
+    tenant, _plan, grantor_account, grantor_membership = support_row
+    decision = evaluate_tenant_access(
+        exists=True,
+        lifecycle_status=tenant.lifecycle_status,
+        schema_revision=tenant.schema_revision,
+        expected_schema_head=get_tenant_schema_head(),
+        expires_at=tenant.expires_at,
+        now=now,
+    )
+    if not decision.allowed:
+        raise decision_to_app_error(decision)
+    if (
+        grantor_account is None
+        or grantor_account.status is not PlatformAccountStatus.ACTIVE
+        or grantor_membership is None
+        or grantor_membership.status is not TenantMembershipStatus.ACTIVE
+    ):
+        raise AppError(
+            ErrorCode.TENANT_UNAVAILABLE,
+            "排障授权人状态已失效，排障访问已结束",
+            detail={"reason": TenantUnavailableReason.SUPPORT_ACCESS_ENDED.value},
+        )
+    return tenant
+
+
 async def _ensure_platform_workspace(platform_session: AsyncSession, auth_session: AuthenticatedSession) -> None:
     account = await platform_session.get(PlatformAccount, auth_session.account_id)
     admin = (
@@ -245,70 +316,8 @@ async def open_event_stream(
                 account_id=auth_session.account_id,
             )
         elif auth_session.session_type is SessionType.TENANT and auth_session.support_grant_id is not None:
-            if auth_session.tenant_id is None:
-                raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先选择租户")
-            tenant_id = auth_session.tenant_id
-            account = await platform_session.get(PlatformAccount, auth_session.account_id)
-            admin = (
-                await platform_session.execute(
-                    select(PlatformAdmin).where(PlatformAdmin.account_id == auth_session.account_id)
-                )
-            ).scalar_one_or_none()
-            support_grant = await platform_session.get(SupportAccessGrant, auth_session.support_grant_id)
-            if (
-                support_grant is None
-                or support_grant.tenant_id != tenant_id
-                or support_grant.platform_admin_account_id != auth_session.account_id
-                or support_grant.revoked_at is not None
-                or now >= support_grant.expires_at
-                or not is_available_platform_admin(account, admin)
-            ):
-                raise AppError(
-                    ErrorCode.TENANT_UNAVAILABLE,
-                    "排障授权已到期或已失效，请重新选择工作区",
-                    detail={"reason": TenantUnavailableReason.SUPPORT_ACCESS_ENDED.value},
-                )
-            support_row = (
-                await platform_session.execute(
-                    select(Tenant, Plan, PlatformAccount, TenantMembership)
-                    .outerjoin(Plan, Plan.id == Tenant.plan_id)
-                    .outerjoin(PlatformAccount, PlatformAccount.id == support_grant.grantor_account_id)
-                    .outerjoin(
-                        TenantMembership,
-                        (TenantMembership.tenant_id == Tenant.id)
-                        & (TenantMembership.account_id == support_grant.grantor_account_id),
-                    )
-                    .where(Tenant.id == tenant_id)
-                )
-            ).one_or_none()
-            if support_row is None:
-                raise AppError(
-                    ErrorCode.TENANT_UNAVAILABLE,
-                    "租户不存在或不可用",
-                    detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
-                )
-            tenant, _plan, grantor_account, grantor_membership = support_row
-            decision = evaluate_tenant_access(
-                exists=True,
-                lifecycle_status=tenant.lifecycle_status,
-                schema_revision=tenant.schema_revision,
-                expected_schema_head=get_tenant_schema_head(),
-                expires_at=tenant.expires_at,
-                now=now,
-            )
-            if not decision.allowed:
-                raise decision_to_app_error(decision)
-            if (
-                grantor_account is None
-                or grantor_account.status is not PlatformAccountStatus.ACTIVE
-                or grantor_membership is None
-                or grantor_membership.status is not TenantMembershipStatus.ACTIVE
-            ):
-                raise AppError(
-                    ErrorCode.TENANT_UNAVAILABLE,
-                    "排障授权人状态已失效，排障访问已结束",
-                    detail={"reason": TenantUnavailableReason.SUPPORT_ACCESS_ENDED.value},
-                )
+            tenant = await _ensure_support_workspace(platform_session, auth_session, now=now)
+            tenant_id = tenant.id
             capabilities = set()
             async with (
                 open_tenant_session(tenant.id, platform_session=platform_session, now=now) as tenant_session,
@@ -427,6 +436,8 @@ async def list_my_notifications(
             )
 
     if auth_session.support_grant_id is not None:
+        async with factory() as p_sess:
+            await _ensure_support_workspace(p_sess, auth_session, now=now)
         return MyNotificationListResponse(items=[], total=0, page=page, page_size=effective_page_size)
 
     assert auth_session.tenant_id is not None
@@ -562,6 +573,8 @@ async def get_my_notification_summary(
             )
 
     if auth_session.support_grant_id is not None:
+        async with factory() as p_sess:
+            await _ensure_support_workspace(p_sess, auth_session, now=now)
         return NotificationSummaryResponse(
             unread_count=0,
             urgent_pending=[],

@@ -10,6 +10,7 @@ import logging
 import socket
 from collections.abc import Sequence
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import NoReturn, cast
 from uuid import UUID, uuid4
 
@@ -768,6 +769,7 @@ async def _execute_and_finalize_approval(
     engine_pool: TenantEnginePool | None,
     now: datetime,
     actor_description: str | None = None,
+    storage_root: Path | None = None,
 ) -> None:
     """在审批单已落决定信息后同步调用执行器；前置条件失败落 failed + 中文原因，绝不抛 500。"""
     action = ApprovalAction(approval.action)
@@ -789,6 +791,7 @@ async def _execute_and_finalize_approval(
                 engine_pool=engine_pool,
                 now=now,
                 actor_description=actor_description,
+                storage_root=storage_root,
             )
         )
     except AppError as exc:
@@ -968,6 +971,7 @@ async def approve_platform_approval(
     payload: DecideApprovalRequest,
     publisher: PolicyChangePublisher,
     engine_pool: TenantEnginePool | None = None,
+    storage_root: Path | None = None,
     clock: UtcClock = utc_now,
 ) -> ApprovalDetail:
     """平台侧批准高危审批单（含平台双人模式与跨层级补位单），同请求执行。"""
@@ -1149,6 +1153,7 @@ async def approve_platform_approval(
                 publisher=publisher,
                 engine_pool=engine_pool,
                 now=now,
+                storage_root=storage_root,
             )
 
         detail_out = (
@@ -1468,6 +1473,7 @@ async def approve_by_cli(
     os_user: str | None = None,
     hostname: str | None = None,
     engine_pool: TenantEnginePool | None = None,
+    storage_root: Path | None = None,
     clock: UtcClock = utc_now,
 ) -> CliApprovalResult:
     """服务器命令复核单首管平台高危审批（仅允许 platform_cli_single 模式，绝不输出敏感值）。"""
@@ -1563,6 +1569,7 @@ async def approve_by_cli(
             engine_pool=engine_pool,
             now=now,
             actor_description=cli_actor_desc,
+            storage_root=storage_root,
         )
         await platform_session.commit()
         return CliApprovalResult(
@@ -1946,7 +1953,9 @@ async def list_tenant_approvals(
     for item in serialized:
         if query.status is not None and item.status is not query.status:
             continue
-        if query.mine is ApprovalMineFilter.INITIATED and item.initiator.account_id != ctx.account_id:
+        if query.mine is ApprovalMineFilter.INITIATED and (
+            ctx.is_support_session or item.initiator.account_id != ctx.account_id
+        ):
             continue
         if query.mine is ApprovalMineFilter.TO_REVIEW and not item.can_approve:
             continue

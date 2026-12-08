@@ -5,6 +5,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
@@ -37,6 +38,7 @@ class ApprovalExecutionContext:
     engine_pool: TenantEnginePool | None
     now: datetime
     actor_description: str | None = None
+    storage_root: Path | None = None
 
 
 class ApprovalExecutorFn(Protocol):
@@ -69,6 +71,7 @@ async def _exec_delete_tenant(ctx: ApprovalExecutionContext) -> dict[str, object
         actor_description=ctx.actor_description,
         now=ctx.now,
         engine_pool=ctx.engine_pool,
+        storage_root=ctx.storage_root,
     )
 
 

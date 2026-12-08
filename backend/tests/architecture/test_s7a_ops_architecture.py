@@ -187,8 +187,20 @@ def test_nginx_templates_enforce_security_headers_csp_ratelimit_and_internal_fil
         "INTERNAL_ERROR",
         "/etc/nginx/runtime/maintenance.on",
         '"uri":"$uri"',
+        '"~^[A-Za-z0-9._:-]{1,128}$"',
     ):
         assert required in combined, f"Nginx 配置缺失必选项：{required}"
+
+    # X-Request-ID 映射：默认必须回退生成 $request_id，严禁 default $http_x_request_id 无条件透传脏请求头
+    req_id_map = nginx_conf.split("map $http_x_request_id $req_id {", 1)[1].split("}", 1)[0]
+    assert "default" in req_id_map
+    assert "$request_id;" in req_id_map
+    assert "default $http_x_request_id" not in req_id_map
+
+    # Dockerfile 必须在构建期与运行期显式固化 UTF-8 编码环境变量（防 LC_ALL=C 解码异常）
+    dockerfile_text = (REPO_ROOT / "backend" / "Dockerfile").read_text(encoding="utf-8")
+    assert dockerfile_text.count("PYTHONUTF8=1") >= 2
+    assert dockerfile_text.count("LANG=C.UTF-8") >= 2
 
     # 同源部署：禁止在生效配置中输出任何 Access-Control-Allow-* 跨域头（跳过注释行）
     active_lines = "\n".join(line for line in combined.splitlines() if not line.lstrip().startswith("#"))

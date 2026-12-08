@@ -69,6 +69,7 @@ from app.tenancy.schema_version import (
     get_migration_head,
     get_platform_schema_head,
     get_tenant_schema_head,
+    load_alembic_config,
     verify_platform_schema_head,
 )
 from app.tenancy.status import (
@@ -126,6 +127,7 @@ __all__ = [
     "get_migration_head",
     "get_platform_schema_head",
     "get_tenant_schema_head",
+    "load_alembic_config",
     "migrate_all_tenants",
     "migrate_tenant",
     "open_tenant_provisioning_session",

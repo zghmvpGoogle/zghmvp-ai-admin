@@ -60,8 +60,11 @@ from app.modules.files.storage import (
     commit_tmp_file,
     find_orphan_paths,
     open_file_nofollow,
+    purge_tenant_storage_dirs,
+    remove_tenant_storage_tree,
     resolve_storage_path,
     sanitize_filename,
+    scan_stale_tenant_storage_candidates,
     sniff_file_content,
     write_async_chunks_to_tmp,
     write_bytes_to_tmp,
@@ -1497,6 +1500,56 @@ async def find_platform_orphan_disk_files(
     )
 
 
+# 不注册为 AI 工具：物理清理已确认删库的租户存储目录，仅供租户销毁与后台删库任务调用。
+def purge_deleted_tenant_storage_dirs(
+    storage_root: Path,
+    *,
+    tenant_id: UUID,
+) -> tuple[bool, bool]:
+    """安全移除已确认物理删库的租户目录 tenants/<tenant_id> 与 pending_cleanup/tenants/<tenant_id>。"""
+    return purge_tenant_storage_dirs(storage_root, tenant_id=tenant_id)
+
+
+# 不注册为 AI 工具：平台每日留存任务兜底扫描并清理无租户行的 24h 孤儿租户目录。
+async def sweep_orphan_tenant_storage_dirs(
+    platform_session: AsyncSession,
+    *,
+    storage_root: Path,
+    min_age_seconds: float = 86_400.0,
+    now: datetime | None = None,
+) -> int:
+    """扫描 tenants/ 与 pending_cleanup/tenants/ 下超过 min_age_seconds 且平台库已无对应租户行的孤儿目录并安全移除。"""
+    effective_now = utc_now() if now is None else now
+    candidates = scan_stale_tenant_storage_candidates(
+        storage_root,
+        min_age_seconds=min_age_seconds,
+        now_ts=effective_now.timestamp(),
+    )
+    if not candidates:
+        return 0
+
+    candidate_ids = {tid for tid, _ in candidates}
+    existing_ids = set(
+        (await platform_session.execute(select(Tenant.id).where(Tenant.id.in_(candidate_ids)))).scalars().all()
+    )
+    if platform_session.in_transaction():
+        await platform_session.rollback()
+
+    deleted_dirs = 0
+    for cand_tid, rel_parts in candidates:
+        if cand_tid in existing_ids:
+            continue
+        try:
+            if remove_tenant_storage_tree(storage_root, rel_parts, tenant_id=cand_tid):
+                deleted_dirs += 1
+        except AppError, OSError:
+            logger.warning(
+                "清理孤儿租户存储目录失败，已跳过并在后续留存周期复查",
+                extra={"tenant_id": str(cand_tid), "rel_path": "/".join(rel_parts)},
+            )
+    return deleted_dirs
+
+
 def _iter_file_chunks(fp: BinaryIO) -> Iterator[bytes]:
     try:
         while True:
@@ -1849,6 +1902,7 @@ __all__ = [
     "list_platform_bound_file_ids",
     "list_platform_files_for_retention",
     "list_tenant_files",
+    "purge_deleted_tenant_storage_dirs",
     "purge_file",
     "purge_platform_file",
     "recalculate_usage",
@@ -1859,4 +1913,5 @@ __all__ = [
     "stage_platform_upload",
     "stage_upload",
     "store_generated",
+    "sweep_orphan_tenant_storage_dirs",
 ]

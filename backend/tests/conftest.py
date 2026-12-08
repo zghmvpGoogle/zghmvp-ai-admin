@@ -14,7 +14,6 @@ from uuid import uuid4
 import pydantic_ai.models
 import pytest
 from alembic import command
-from alembic.config import Config
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import create_engine, text
@@ -26,7 +25,7 @@ from app.core.config_store import ConfigStore, set_default_config_store
 from app.core.secret_box import SecretBox, generate_encryption_key
 from app.core.settings import AppEnv, FileDeliveryMode, Settings
 from app.main import create_app
-from app.tenancy import bind_migration_database_url
+from app.tenancy import bind_migration_database_url, load_alembic_config
 from scripts._git_env import sanitized_git_env
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -219,7 +218,7 @@ def _temporary_database(
                 target_conn.commit()
                 if actual_db != temp_db:
                     raise RuntimeError(f"当前连接数据库为 {actual_db!r}，与临时库 {temp_db!r} 不一致，已中止")
-                cfg = Config(str(ALEMBIC_INI), ini_section=section)
+                cfg = load_alembic_config(ALEMBIC_INI, ini_section=section)
                 cfg.attributes["connection"] = target_conn
                 command.upgrade(cfg, "head")
         finally:

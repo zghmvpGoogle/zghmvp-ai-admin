@@ -116,6 +116,7 @@ class PlatformRetentionResult:
     staged_files_purged: int = 0
     deleted_files_purged: int = 0
     orphan_files_deleted: int = 0
+    orphan_tenant_dirs_deleted: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +205,7 @@ async def run_platform_audit_retention(
     staged_files_purged = 0
     deleted_files_purged = 0
     orphan_files_deleted = 0
+    orphan_tenant_dirs_deleted = 0
 
     async with platform_session_factory() as p_sess:
         async with p_sess.begin():
@@ -276,6 +278,12 @@ async def run_platform_audit_retention(
                         "清理平台孤立磁盘文件失败，将在下一轮留存任务重试",
                         extra={"error_type": type(exc).__name__},
                     )
+            orphan_tenant_dirs_deleted = await files_service.sweep_orphan_tenant_storage_dirs(
+                p_sess,
+                storage_root=storage_root,
+                min_age_seconds=_ORPHAN_MIN_AGE_SECONDS,
+                now=effective_now,
+            )
 
     return PlatformRetentionResult(
         ensured_count=ensured_count,
@@ -284,6 +292,7 @@ async def run_platform_audit_retention(
         staged_files_purged=staged_files_purged,
         deleted_files_purged=deleted_files_purged,
         orphan_files_deleted=orphan_files_deleted,
+        orphan_tenant_dirs_deleted=orphan_tenant_dirs_deleted,
     )
 
 
@@ -590,6 +599,7 @@ async def run_retention_cli(
                     "dropped_partition_count": len(plat_res.dropped_partitions),
                     "purged_file_count": plat_res.staged_files_purged + plat_res.deleted_files_purged,
                     "orphan_file_count": plat_res.orphan_files_deleted,
+                    "orphan_tenant_dir_count": plat_res.orphan_tenant_dirs_deleted,
                 },
             )
     elif tenant_code is not None:

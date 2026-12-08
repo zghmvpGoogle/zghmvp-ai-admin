@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query
 
-from app.auth.guard import CurrentSessionDep, TenantContextDep
+from app.auth.guard import ClockDep, CurrentSessionDep, TenantContextDep
 from app.auth.permissions import PLATFORM_TASK_READ, TASK_ITEM_READ
 from app.auth.routes import RouteCategory, route_policy
 from app.core.deps import PlatformSessionDep, TenantCrossDbReadSessions
@@ -71,6 +71,7 @@ _SAMPLE_TASK_LIST = TaskListResponse(items=[_SAMPLE_TASK_ITEM], total=1, page=1,
 async def list_my_tasks(
     auth_session: CurrentSessionDep,
     platform_session: PlatformSessionDep,
+    clock: ClockDep,
     status: Annotated[TaskStatus | None, Query(description="按任务状态筛选")] = None,
     kind: Annotated[str | None, Query(max_length=64, description="按任务类型筛选")] = None,
     page: Annotated[int, Query(ge=1, description="页码")] = 1,
@@ -83,6 +84,7 @@ async def list_my_tasks(
         kind=kind,
         page=page,
         page_size=page_size,
+        clock=clock,
     )
 
 
@@ -100,11 +102,13 @@ async def get_my_task(
     task_id: UUID,
     auth_session: CurrentSessionDep,
     platform_session: PlatformSessionDep,
+    clock: ClockDep,
 ) -> TaskItem:
     return await service.get_my_task(
         platform_session,
         auth_session=auth_session,
         task_id=task_id,
+        clock=clock,
     )
 
 

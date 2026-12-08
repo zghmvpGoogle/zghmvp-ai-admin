@@ -141,7 +141,7 @@ _MAX_PAGE_SIZE: Final[int] = 100
 
 
 def _require_employee_id(ctx: TenantContext) -> UUID:
-    if ctx.employee_id is None:
+    if ctx.is_support_session or ctx.employee_id is None:
         raise AppError(ErrorCode.PERMISSION_DENIED, "仅本租户正式员工可使用 AI 助手功能")
     return ctx.employee_id
 
@@ -201,13 +201,14 @@ async def list_ai_conversations(
     now: datetime | None = None,
 ) -> AiConversationListResponse:
     """分页列出当前账号本人未删除的 AI 会话。"""
-    _require_employee_id(ctx)
+    employee_id = _require_employee_id(ctx)
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
     clamped_page = max(1, page)
     clamped_size = max(1, min(page_size, _MAX_PAGE_SIZE))
 
     base_filter = (
         AiConversation.account_id == ctx.account_id,
+        AiConversation.employee_id == employee_id,
         AiConversation.deleted_at.is_(None),
     )
     total = int((await tenant_session.scalar(select(func.count(AiConversation.id)).where(*base_filter))) or 0)
@@ -259,10 +260,15 @@ async def get_ai_conversation(
     now: datetime | None = None,
 ) -> AiConversationDetailResponse:
     """获取本人单条 AI 会话详情（自动收敛跨会话/已过期/丢失续跑租约的悬挂批次，返回最新 UI 消息与待确认卡片）。"""
-    _require_employee_id(ctx)
+    employee_id = _require_employee_id(ctx)
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
     conv = await tenant_session.get(AiConversation, conversation_id)
-    if conv is None or conv.account_id != ctx.account_id or conv.deleted_at is not None:
+    if (
+        conv is None
+        or conv.account_id != ctx.account_id
+        or conv.employee_id != employee_id
+        or conv.deleted_at is not None
+    ):
         raise AppError(ErrorCode.NOT_FOUND, "AI 会话不存在")
 
     msg_rows = list(
@@ -447,13 +453,19 @@ async def delete_ai_conversation(
         clock=lambda: effective_now,
     )
     fresh_ctx = guard.ctx
+    employee_id = _require_employee_id(fresh_ctx)
 
     conv = (
         await tenant_session.execute(
             select(AiConversation).where(AiConversation.id == conversation_id).with_for_update()
         )
     ).scalar_one_or_none()
-    if conv is None or conv.account_id != fresh_ctx.account_id or conv.deleted_at is not None:
+    if (
+        conv is None
+        or conv.account_id != fresh_ctx.account_id
+        or conv.employee_id != employee_id
+        or conv.deleted_at is not None
+    ):
         raise AppError(ErrorCode.NOT_FOUND, "AI 会话不存在")
 
     if (

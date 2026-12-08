@@ -632,6 +632,7 @@ AUDIT_DETAIL_WHITELIST: Final[Mapping[AuditAction, frozenset[str]]] = MappingPro
                 "dropped_partition_count",
                 "purged_file_count",
                 "orphan_file_count",
+                "orphan_tenant_dir_count",
             }
         ),
         AuditAction.PLATFORM_ACCOUNT_BANNED: frozenset(

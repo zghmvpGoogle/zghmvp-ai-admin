@@ -21,7 +21,6 @@ from typing import Final, Literal
 from uuid import UUID, uuid4
 
 from alembic import command
-from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import Connection, text
 from sqlalchemy.engine import URL, make_url
@@ -35,6 +34,7 @@ from app.tenancy.schema_version import (
     PLATFORM_ALEMBIC_SECTION,
     TENANT_ALEMBIC_SECTION,
     get_migration_head,
+    load_alembic_config,
 )
 
 PG_MAJOR_VERSION_RE: Final[re.Pattern[str]] = re.compile(r"\b(\d{1,3})\.\d+")
@@ -812,7 +812,7 @@ def get_pending_revisions(
 ) -> list[str]:
     """计算指定迁移树从 current_revision 到 head 尚待执行的修订编号列表（按执行顺序）。"""
     ini_path = DEFAULT_ALEMBIC_INI if alembic_ini is None else alembic_ini
-    cfg = Config(str(ini_path), ini_section=section)
+    cfg = load_alembic_config(ini_path, ini_section=section)
     script = ScriptDirectory.from_config(cfg)
     head = get_migration_head(section, alembic_ini=ini_path)
     if current_revision == head:
@@ -829,7 +829,7 @@ def is_revision_ancestor_or_equal(
 ) -> bool:
     """判断 candidate_revision 是否为当前迁移树 head 或其祖先（转储版本不得高于当前代码 head）。"""
     ini_path = DEFAULT_ALEMBIC_INI if alembic_ini is None else alembic_ini
-    cfg = Config(str(ini_path), ini_section=section)
+    cfg = load_alembic_config(ini_path, ini_section=section)
     script = ScriptDirectory.from_config(cfg)
     head = get_migration_head(section, alembic_ini=ini_path)
     return any(rev.revision == candidate_revision for rev in script.iterate_revisions(head, "base"))
@@ -848,7 +848,7 @@ def run_platform_alembic_upgrade(
     try:
         with _ALEMBIC_GLOBAL_EXECUTION_LOCK, engine.connect() as conn, conn.begin():
             conn.execute(text(f"SET LOCAL lock_timeout = '{int(lock_timeout_seconds)}s'"))
-            cfg = Config(str(ini_path), ini_section=PLATFORM_ALEMBIC_SECTION)
+            cfg = load_alembic_config(ini_path, ini_section=PLATFORM_ALEMBIC_SECTION)
             cfg.set_main_option("sqlalchemy.url", migration_database_url.replace("%", "%%"))
             cfg.attributes["connection"] = conn
             cfg.attributes["transaction_per_migration"] = False
@@ -892,7 +892,7 @@ def run_tenant_alembic_upgrade(
                 raise BackupToolError(
                     f"租户库 {database_name} 身份标记校验失败（期望 {expected_marker!r}，实际 {actual_marker!r}）"
                 )
-            cfg = Config(str(ini_path), ini_section=TENANT_ALEMBIC_SECTION)
+            cfg = load_alembic_config(ini_path, ini_section=TENANT_ALEMBIC_SECTION)
             cfg.set_main_option("sqlalchemy.url", tenant_url.render_as_string(hide_password=False).replace("%", "%%"))
             cfg.attributes["connection"] = conn
             command.upgrade(cfg, "head")

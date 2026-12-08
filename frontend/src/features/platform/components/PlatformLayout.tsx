@@ -24,6 +24,7 @@ const PLATFORM_ROUTE_PERMISSION_RULES: ReadonlyArray<{ prefix: string; permissio
   { prefix: '/platform/ai-providers', permission: 'platform:ai:read' },
   { prefix: '/platform/settings', permission: 'platform:setting:read' },
   { prefix: '/platform/audit', permission: 'platform:audit:read' },
+  { prefix: '/platform/ops', permission: 'platform:ops:read' },
 ]
 
 export function isPlatformPathAuthorized(pathname: string, permissions: readonly string[]): boolean {

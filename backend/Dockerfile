@@ -18,7 +18,9 @@ ARG PYPI_INDEX_URL
 COPY --from=uv-bin /uv /uvx /usr/local/bin/
 
 WORKDIR /app
-ENV UV_COMPILE_BYTECODE=1 \
+ENV LANG=C.UTF-8 \
+    PYTHONUTF8=1 \
+    UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never \
     UV_DEFAULT_INDEX=${PYPI_INDEX_URL}
@@ -72,6 +74,8 @@ COPY --from=builder --chown=10001:10001 /app /app
 
 WORKDIR /app
 ENV PATH="/app/.venv/bin:/usr/lib/postgresql/18/bin:${PATH}" \
+    LANG=C.UTF-8 \
+    PYTHONUTF8=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_NO_SYNC=1 \

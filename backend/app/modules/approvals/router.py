@@ -10,7 +10,7 @@ from app.auth.guard import ClockDep, CurrentSessionDep, TenantContextDep
 from app.auth.permissions import APPROVAL_REQUEST_READ, PLATFORM_APPROVAL_READ
 from app.auth.policy_runtime import PolicyPublisherDep
 from app.auth.routes import RouteCategory, route_policy
-from app.core.deps import PlatformSessionDep, TenantCrossDbReadSessions, TenantWriteSession
+from app.core.deps import PlatformSessionDep, SettingsDep, TenantCrossDbReadSessions, TenantWriteSession
 from app.core.errors import ErrorCode, ErrorResponse
 from app.core.openapi import contract_examples
 from app.modules.approvals import service
@@ -285,6 +285,7 @@ async def approve_platform_approval(
     auth_session: CurrentSessionDep,
     platform_session: PlatformSessionDep,
     publisher: PolicyPublisherDep,
+    settings: SettingsDep,
     clock: ClockDep,
 ) -> ApprovalDetail:
     return await service.approve_platform_approval(
@@ -293,6 +294,7 @@ async def approve_platform_approval(
         approval_id=approval_id,
         payload=payload,
         publisher=publisher,
+        storage_root=settings.file_storage_root,
         clock=clock,
     )
 

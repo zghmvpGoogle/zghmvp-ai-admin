@@ -303,6 +303,7 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "ops_partitions_dropped": "删除操作与授权审计分区数",
         "orphan_file_count": "清理孤立文件数",
         "orphan_files_deleted": "清理孤立磁盘文件数",
+        "orphan_tenant_dir_count": "清理孤儿租户目录数",
         "os_user": "操作系统用户",
         "outcome_filter": "结果筛选条件",
         "parent_id": "上级部门编号",

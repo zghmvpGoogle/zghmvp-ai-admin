@@ -34,7 +34,6 @@ from uuid import UUID, uuid4
 
 import psycopg
 from alembic import command
-from alembic.config import Config
 from psycopg import sql
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import URL, make_url
@@ -401,7 +400,9 @@ def create_temp_platform_database(
                 target_conn.commit()
                 if actual_db != resolved_db_name:
                     raise E2EDbError(f"当前连接数据库为 {actual_db!r}，与临时库 {resolved_db_name!r} 不一致，已中止")
-                cfg = Config(str(ALEMBIC_INI), ini_section="platform")
+                from app.tenancy.schema_version import load_alembic_config
+
+                cfg = load_alembic_config(ALEMBIC_INI, ini_section="platform")
                 cfg.attributes["connection"] = target_conn
                 command.upgrade(cfg, "head")
         finally:

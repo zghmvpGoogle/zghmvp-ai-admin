@@ -1,5 +1,6 @@
 import { Button, Popover } from '@heroui/react'
 import {
+  Activity,
   BookOpen,
   Building2,
   ChevronRight,
@@ -103,7 +104,7 @@ export const PLATFORM_SIDEBAR_GROUPS: readonly SidebarGroupDefinition[] = [
     key: 'platform.system_ai',
     title: '系统与 AI 配置',
     icon: SlidersHorizontal,
-    menuKeys: ['platform.settings', 'platform.ai_providers'],
+    menuKeys: ['platform.settings', 'platform.ai_providers', 'platform.ops'],
   },
 ]
 
@@ -209,6 +210,9 @@ function renderChildMenuIcon(menuKey: string) {
   }
   if (menuKey.includes('ai_')) {
     return <Sparkles className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey === 'platform.ops' || menuKey.includes('.ops')) {
+    return <Activity className="size-4 shrink-0" aria-hidden="true" />
   }
   if (menuKey.includes('setting')) {
     return <SlidersHorizontal className="size-4 shrink-0" aria-hidden="true" />

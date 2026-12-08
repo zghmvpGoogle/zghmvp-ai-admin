@@ -400,7 +400,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         for item in MENU_CATALOG
     )
 
-    # 平台会话 + 持有全部平台权限码 -> 返回全部 10 项平台菜单
+    # 平台会话 + 持有全部平台权限码 -> 返回全部 11 项平台菜单
     visible = filter_menus_for_session(SessionType.PLATFORM, PLATFORM_PERMISSION_CODES)
     assert [(m.key, m.title, m.path) for m in visible] == [
         ("platform.admins", "平台管理员", "/platform/admins"),
@@ -413,6 +413,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         ("platform.ai_providers", "AI 供应商", "/platform/ai-providers"),
         ("platform.announcements", "平台公告", "/platform/announcements"),
         ("platform.audit", "审计日志", "/platform/audit"),
+        ("platform.ops", "运维监控", "/platform/ops"),
     ]
 
     # 平台会话仅持有 platform:plan:read -> 仅返回“功能套餐”

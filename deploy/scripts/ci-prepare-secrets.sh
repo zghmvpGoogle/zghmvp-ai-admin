@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 为 CI 与本地生产形态演练生成一次性随机密钥、自签 TLS 证书与 deploy/.env.production（严禁提交到 Git）。
 set -euo pipefail
+export PYTHONUTF8=1
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd)"

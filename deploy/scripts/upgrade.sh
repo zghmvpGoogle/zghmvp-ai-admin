@@ -8,6 +8,7 @@
 #   3 = 平台库已升级且新服务已就绪、已持久化 APP_RELEASE，部分租户维护中待续跑；
 #   4 = 数据库迁移进入/提交后在收尾核验或新容器就绪探针阶段异常（保留维护开关且严禁自动回退旧镜像）。
 set -euo pipefail
+export PYTHONUTF8=1
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
