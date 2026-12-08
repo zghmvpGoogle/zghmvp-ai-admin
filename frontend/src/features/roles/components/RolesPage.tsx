@@ -5,15 +5,9 @@ import { useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { RoleListItem } from '@/api/generated/model'
-import {
-  Can,
-  hasPermission,
-  ProChip,
-  ProRowActions,
-  ProTable,
-  type ProRowActionItem,
-  type ProTableColumn,
-} from '@/components/common'
+import { Can, hasPermission } from '@/components/common/Can'
+import { ProChip, ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { DeleteRoleDialog } from '@/features/roles/components/DeleteRoleDialog'
 import { RoleFormDrawer, type RoleDrawerTarget } from '@/features/roles/components/RoleFormDrawer'
 import { DATA_SCOPE_LABELS, ROLE_PERMISSIONS, ROLES_PAGE_SIZE_OPTIONS } from '@/features/roles/constants'

@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useStore } from 'zustand'
 
 import { NotificationLevel, SessionType, type NotificationPreferenceItem } from '@/api/generated/model'
-import { ProChip } from '@/components/common'
+import { ProChip } from '@/components/common/ProChip'
 import {
   useNotificationPreferencesQuery,
   useUpdateNotificationPreferencesMutation,

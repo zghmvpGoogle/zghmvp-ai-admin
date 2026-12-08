@@ -122,14 +122,25 @@ async function loginAndCompleteFirstPasswordChange(
   await expect(page).not.toHaveURL(/\/change-password$/, { timeout: 15_000 })
 }
 
-async function waitForPageSettled(page: Page): Promise<void> {
+async function waitForPageSettled(page: Page, options?: { expectRows?: boolean }): Promise<void> {
   await page.waitForLoadState('domcontentloaded')
-  // 等待首屏异步加载遮罩/骨架消失后再采样几何尺寸，避免提前跳过表格校验
-  const loadingText = page.getByText(/正在加载/).first()
-  if (await loadingText.isVisible().catch(() => false)) {
-    await loadingText.waitFor({ state: 'hidden', timeout: 15_000 }).catch(() => undefined)
+  // 等待懒加载路由分片与首屏异步加载遮罩/骨架消失后再采样几何尺寸，避免提前跳过表格校验
+  const routePending = page.getByTestId('route-pending-fallback')
+  await routePending.waitFor({ state: 'hidden', timeout: 15_000 }).catch(() => undefined)
+  for (let round = 0; round < 2; round += 1) {
+    const loadingText = page.getByText(/正在加载/).first()
+    if (await loadingText.isVisible().catch(() => false)) {
+      await loadingText.waitFor({ state: 'hidden', timeout: 15_000 }).catch(() => undefined)
+    }
+    await page.waitForTimeout(160)
   }
-  await page.waitForTimeout(160)
+  if (options?.expectRows) {
+    await page
+      .locator('table tbody tr')
+      .first()
+      .waitFor({ state: 'visible', timeout: 15_000 })
+      .catch(() => undefined)
+  }
 }
 
 interface TableActionsAuditReport {
@@ -573,14 +584,15 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
       ])
 
       for (const route of PLATFORM_ROUTES) {
+        const expectRows = SEEDED_PLATFORM_TABLE_ROUTES.has(route)
         await page.goto(route)
-        await waitForPageSettled(page)
+        await waitForPageSettled(page, { expectRows })
         for (const vp of MODAL_VIEWPORTS) {
           await page.setViewportSize({ width: vp.width, height: vp.height })
           await page.waitForTimeout(120)
           await assertCleanLayout(page, route, vp.label)
           await inspectAndAssertTableActions(page, route, vp.label, {
-            expectRows: SEEDED_PLATFORM_TABLE_ROUTES.has(route),
+            expectRows,
             expectStickyOverflow:
               ((route === '/platform/tenants' || route === '/platform/plans') && vp.width <= 1024) ||
               (route === '/platform/ops' && vp.width <= 768),
@@ -668,8 +680,9 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
       const SEEDED_TENANT_TABLE_ROUTES = new Set(['/system/users', '/system/roles', '/system/audit', '/profile'])
 
       for (const route of TENANT_ROUTES) {
+        const expectRows = SEEDED_TENANT_TABLE_ROUTES.has(route)
         await page.goto(route)
-        await waitForPageSettled(page)
+        await waitForPageSettled(page, { expectRows })
         await expect(
           page.getByRole('region', { name: '无权限访问' }),
           `租户管理员访问 ${route} 不应落入无权限兜底页`,
@@ -693,7 +706,7 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
           await page.waitForTimeout(120)
           await assertCleanLayout(page, route, vp.label)
           await inspectAndAssertTableActions(page, route, vp.label, {
-            expectRows: SEEDED_TENANT_TABLE_ROUTES.has(route),
+            expectRows,
             expectStickyOverflow:
               (route === '/system/users' || route === '/system/roles') &&
               (vp.width <= 1024 || Boolean(vp.openAiSidebar)),

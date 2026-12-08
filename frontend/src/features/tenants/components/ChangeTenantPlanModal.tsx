@@ -3,7 +3,7 @@ import { Layers } from 'lucide-react'
 import { useState } from 'react'
 
 import type { PlanListItem, TenantListItem } from '@/api/generated/model'
-import { ProSelect } from '@/components/common'
+import { ProSelect } from '@/components/common/ProSelect'
 import { useAllEnabledPlans } from '@/features/tenants/utils/enabled-plans'
 import {
   extractTenantValidationErrors,

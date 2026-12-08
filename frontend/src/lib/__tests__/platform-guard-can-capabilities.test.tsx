@@ -3,7 +3,7 @@ import { act, render, screen } from '@testing-library/react'
 
 import { ErrorCode, SessionType, type CurrentSessionResponse } from '@/api/generated/model'
 import { createAppRouter } from '@/app/router'
-import { Can, hasPermission } from '@/components/common'
+import { Can, hasPermission } from '@/components/common/Can'
 import { BrowserCapability, checkBrowserCapabilities } from '@/lib/browser-capabilities'
 import { guardPlatformRoute } from '@/lib/platform-route-guard'
 import { createAppQueryClient } from '@/lib/query-client'

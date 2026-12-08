@@ -2,15 +2,10 @@ import { SearchCheck } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import type { PermissionHolderItem } from '@/api/generated/model'
-import {
-  ProChip,
-  ProRowActions,
-  ProSelect,
-  ProTable,
-  QueryFilter,
-  type ProTableColumn,
-  type QueryFilterItem,
-} from '@/components/common'
+import { ProChip, ProRowActions } from '@/components/common/ProChip'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
+import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
 import { EffectivePermissionsDrawer } from '@/features/grants/components/EffectivePermissionsDrawer'
 import { EFFECTIVE_SOURCE_TYPE_META, GRANTS_DEFAULT_PAGE, GRANTS_PAGE_SIZE_OPTIONS } from '@/features/grants/constants'
 import {
@@ -19,7 +14,7 @@ import {
   usePermissionHoldersQuery,
 } from '@/features/grants/hooks'
 import type { PermissionHoldersSearchParams } from '@/features/grants/utils/grant-helpers'
-import { flattenDepartmentTree } from '@/features/org'
+import { flattenDepartmentTree } from '@/features/org/utils/department-tree'
 import { formatDateTime, formatNumber, formatRemainingDuration } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 

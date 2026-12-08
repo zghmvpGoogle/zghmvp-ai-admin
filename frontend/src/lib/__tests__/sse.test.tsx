@@ -10,7 +10,7 @@ import {
   type SseReadyEvent,
   type SseTaskUpdatedEvent,
 } from '@/api/generated/model'
-import { useSessionAutoRefresh } from '@/features/session'
+import { useSessionAutoRefresh } from '@/features/session/hooks'
 import { CSRF_HEADER_NAME, CSRF_HEADER_VALUE } from '@/lib/api-client'
 import { createAppQueryClient } from '@/lib/query-client'
 import {

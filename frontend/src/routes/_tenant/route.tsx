@@ -1,6 +1,7 @@
 import { createFileRoute, Outlet } from '@tanstack/react-router'
 
-import { guardTenantRoute, TenantLayout } from '@/features/session'
+import { TenantLayout } from '@/features/session/components/TenantLayout'
+import { guardTenantRoute } from '@/features/session/guards'
 
 function TenantLayoutRoute() {
   const { sessionManager } = Route.useRouteContext()

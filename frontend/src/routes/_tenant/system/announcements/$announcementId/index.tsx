@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { AnnouncementEditorPage } from '@/features/announcements'
+import { AnnouncementEditorPage } from '@/features/announcements/components/AnnouncementEditorPage'
 
 function TenantAnnouncementEditRoutePage() {
   const { announcementId } = Route.useParams()

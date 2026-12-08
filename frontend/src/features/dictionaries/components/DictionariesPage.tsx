@@ -10,17 +10,11 @@ import {
   type DictionaryItemResponse,
   type DictionaryTypeSummary,
 } from '@/api/generated/model'
-import {
-  Can,
-  hasPermission,
-  ProChip,
-  ProSelect,
-  ProStatusDot,
-  ProTable,
-  QueryFilter,
-  type ProTableColumn,
-  type QueryFilterItem,
-} from '@/components/common'
+import { Can, hasPermission } from '@/components/common/Can'
+import { ProChip, ProStatusDot } from '@/components/common/ProChip'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
+import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
 import {
   DictionaryItemDrawer,
   type DictionaryItemDrawerTarget,

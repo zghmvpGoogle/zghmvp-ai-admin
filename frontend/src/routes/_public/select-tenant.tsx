@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { guardSelectTenantRoute, SelectTenantPage } from '@/features/session'
+import { SelectTenantPage } from '@/features/session/components/SelectTenantPage'
+import { guardSelectTenantRoute } from '@/features/session/guards'
 
 function SelectTenantRoutePage() {
   const { session, sessionManager } = Route.useRouteContext()

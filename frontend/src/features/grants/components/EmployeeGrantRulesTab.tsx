@@ -11,7 +11,10 @@ import {
   type DenyRuleItem,
   type DirectGrantItem,
 } from '@/api/generated/model'
-import { Can, hasPermission, ProChip, ProDateTimePicker, ProSelect } from '@/components/common'
+import { Can, hasPermission } from '@/components/common/Can'
+import { ProChip } from '@/components/common/ProChip'
+import { ProDateTimePicker } from '@/components/common/ProDateTimePicker'
+import { ProSelect } from '@/components/common/ProSelect'
 import { GRANT_FIELD_DENY_LABELS, GRANT_FIELD_LEVEL_LABELS, GRANT_PERMISSIONS } from '@/features/grants/constants'
 import {
   getGetEmployeeEffectivePermissionsQueryKey,
@@ -26,7 +29,7 @@ import {
   useGrantsPermissionCatalogQuery,
 } from '@/features/grants/hooks'
 import { resolveGrantError } from '@/features/grants/utils/grant-helpers'
-import { flattenDepartmentTree } from '@/features/org'
+import { flattenDepartmentTree } from '@/features/org/utils/department-tree'
 import { formatDateTime, formatRemainingDuration, parseShanghaiDateTimeLocalToIso } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 

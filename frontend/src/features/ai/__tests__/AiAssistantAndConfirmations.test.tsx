@@ -21,17 +21,15 @@ import {
   type SaveAiConfirmationDecisionResponse,
 } from '@/api/generated/model'
 import { handlers } from '@/api/generated/msw/handlers'
+import { AiAssistantSidebar } from '@/features/ai/components/AiAssistantSidebar'
+import { AiAssistantToggleButton } from '@/features/ai/components/AiAssistantToggleButton'
 import {
-  AI_CONTEXT_ROUTE_LABELS,
-  AI_CONTEXT_ROUTES,
-  AI_PERMISSIONS,
-  AiAssistantSidebar,
-  AiAssistantToggleButton,
   confirmationCardsReducer,
-  createAiPageContextStore,
   executeConfirmationDecisionFlow,
   hasBlockingPendingConfirmations,
-} from '@/features/ai'
+} from '@/features/ai/confirmation-state'
+import { AI_CONTEXT_ROUTE_LABELS, AI_CONTEXT_ROUTES, AI_PERMISSIONS } from '@/features/ai/constants'
+import { createAiPageContextStore } from '@/features/ai/context-store'
 import { setDefaultApiRuntime } from '@/lib/api-client'
 import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'

@@ -10,15 +10,11 @@ import {
   RecipientReadStatusFilter,
   type AnnouncementRecipientItem,
 } from '@/api/generated/model'
-import {
-  Can,
-  ProChip,
-  ProSelect,
-  ProTable,
-  QueryFilter,
-  type ProTableColumn,
-  type QueryFilterItem,
-} from '@/components/common'
+import { Can } from '@/components/common/Can'
+import { ProChip } from '@/components/common/ProChip'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
+import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
 import {
   ANNOUNCEMENT_PERMISSIONS,
   ANNOUNCEMENT_VERSION_STATUS_META,
@@ -41,21 +37,10 @@ import {
   useExportAnnouncementRecipientsMutation,
   useRemindAnnouncementUnviewedMutation,
 } from '@/features/announcements/hooks'
-import { NOTIFICATION_LEVEL_META } from '@/features/notifications'
+import { NOTIFICATION_LEVEL_META } from '@/features/notifications/constants'
 import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
 import { EMPTY_DISPLAY, formatDateTime, formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
-
-export interface AnnouncementStatsSearchParams {
-  version_id?: string
-}
-
-export function validateAnnouncementStatsSearchParams(search: Record<string, unknown>): AnnouncementStatsSearchParams {
-  return {
-    version_id:
-      typeof search.version_id === 'string' && search.version_id.trim() ? search.version_id.trim() : undefined,
-  }
-}
 
 export interface AnnouncementStatsPageProps {
   workspace: AnnouncementsWorkspace

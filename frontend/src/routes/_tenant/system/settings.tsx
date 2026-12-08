@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { TenantSettingsPage } from '@/features/settings'
+import { TenantSettingsPage } from '@/features/settings/components/TenantSettingsPage'
 
 function TenantSettingsRoutePage() {
   const { sessionManager } = Route.useRouteContext()

@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { guardLoginRoute, LoginPage } from '@/features/session'
+import { LoginPage } from '@/features/session/components/LoginPage'
+import { guardLoginRoute } from '@/features/session/guards'
 
 function LoginRoutePage() {
   const { sessionManager } = Route.useRouteContext()

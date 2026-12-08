@@ -1,4 +1,6 @@
-import { DEFAULT_PLANS_PAGE, DEFAULT_PLANS_PAGE_SIZE, MAX_PLANS_PAGE_SIZE } from '@/features/plans/constants'
+export const DEFAULT_PLANS_PAGE = 1
+export const DEFAULT_PLANS_PAGE_SIZE = 20
+export const MAX_PLANS_PAGE_SIZE = 100
 
 export interface PlansSearch {
   page: number

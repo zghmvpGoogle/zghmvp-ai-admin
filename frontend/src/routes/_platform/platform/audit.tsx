@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { PlatformAuditPage, validatePlatformAuditSearchParams } from '@/features/audit'
+import { PlatformAuditPage } from '@/features/audit/components/PlatformAuditPage'
+import { validatePlatformAuditSearchParams } from '@/features/audit/utils/search-params'
 
 function PlatformAuditRoutePage() {
   const search = Route.useSearch()

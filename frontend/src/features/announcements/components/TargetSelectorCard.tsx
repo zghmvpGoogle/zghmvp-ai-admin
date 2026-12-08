@@ -12,7 +12,9 @@ import {
   type PlatformAnnouncementTargets,
   type TargetOptionItem,
 } from '@/api/generated/model'
-import { ProCheckbox, ProChip, ProSelect } from '@/components/common'
+import { ProCheckbox } from '@/components/common/ProCheckbox'
+import { ProChip } from '@/components/common/ProChip'
+import { ProSelect } from '@/components/common/ProSelect'
 import type { AnnouncementsWorkspace } from '@/features/announcements/constants'
 import {
   useAnnouncementTargetOptionsQuery,

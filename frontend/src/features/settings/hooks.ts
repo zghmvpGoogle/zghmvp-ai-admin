@@ -17,7 +17,7 @@ import {
   type UpdateTenantSettingsMutationVariables,
   type updateTenantSettingsResponseSuccess,
 } from '@/api/generated/react-query/settings/settings'
-import { hasPermission } from '@/components/common'
+import { hasPermission } from '@/components/common/Can'
 import { SETTINGS_PERMISSIONS } from '@/features/settings/constants'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 

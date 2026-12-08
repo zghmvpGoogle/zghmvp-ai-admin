@@ -13,7 +13,8 @@ import {
 } from 'react-aria-components'
 
 import { DictionaryStatus, type DictionaryItemResponse } from '@/api/generated/model'
-import { ProChip, ProRowActions, ProStatusDot, useTableScrollPing } from '@/components/common'
+import { ProChip, ProRowActions, ProStatusDot } from '@/components/common/ProChip'
+import { useTableScrollPing } from '@/components/common/useTableScrollPing'
 import { DICTIONARY_STATUS_LABELS } from '@/features/dictionaries/constants'
 import { computeReorderedItems } from '@/features/dictionaries/utils/reorder'
 import { EMPTY_DISPLAY } from '@/lib/format'

@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { guardLandingRoute, WorkspaceLandingPage } from '@/features/session'
+import { WorkspaceLandingPage } from '@/features/session/components/WorkspaceLandingPage'
+import { guardLandingRoute } from '@/features/session/guards'
 
 function LandingRoutePage() {
   const { session, sessionManager } = Route.useRouteContext()

@@ -4,14 +4,17 @@ import { useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 
 import { ErrorCode, TenantMembershipStatus } from '@/api/generated/model'
-import { hasPermission, ProChip, ProStatusDot } from '@/components/common'
-import { AiSummary } from '@/features/ai'
-import { EffectivePermissionsDrawer, EmployeeGrantRulesTab, GRANT_PERMISSIONS } from '@/features/grants'
+import { hasPermission } from '@/components/common/Can'
+import { ProChip, ProStatusDot } from '@/components/common/ProChip'
+import { AiSummary } from '@/features/ai/components/AiSummary'
+import { EffectivePermissionsDrawer } from '@/features/grants/components/EffectivePermissionsDrawer'
+import { EmployeeGrantRulesTab } from '@/features/grants/components/EmployeeGrantRulesTab'
+import { GRANT_PERMISSIONS } from '@/features/grants/constants'
 import {
   EmployeeRoleAssignmentsSection,
   type AssignableDepartmentOption,
   type AssignableRoleOption,
-} from '@/features/roles'
+} from '@/features/roles/components/EmployeeRoleAssignmentsSection'
 import { EmployeePhoneValue } from '@/features/users/components/EmployeePhoneValue'
 import { useEmployeeDetailQuery } from '@/features/users/hooks'
 import { ApiError } from '@/lib/api-client'

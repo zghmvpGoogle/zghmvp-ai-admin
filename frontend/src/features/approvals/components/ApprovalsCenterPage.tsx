@@ -5,15 +5,10 @@ import { useCallback, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import { ApprovalScope, ApprovalStatus, TenantApprovalActionInput, type ApprovalListItem } from '@/api/generated/model'
-import {
-  hasPermission,
-  ProChip,
-  ProRowActions,
-  ProSelect,
-  ProTable,
-  type ProRowActionItem,
-  type ProTableColumn,
-} from '@/components/common'
+import { hasPermission } from '@/components/common/Can'
+import { ProChip, ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { ApprovalDetailDrawer } from '@/features/approvals/components/ApprovalDetailDrawer'
 import { CreateApprovalModal, type CreateApprovalTarget } from '@/features/approvals/components/CreateApprovalModal'
 import {

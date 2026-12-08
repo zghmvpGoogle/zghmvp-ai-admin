@@ -1,5 +1,5 @@
 import { FieldPolicyLevel } from '@/api/generated/model'
-import { ProChip } from '@/components/common'
+import { ProChip } from '@/components/common/ProChip'
 import { EMPTY_DISPLAY } from '@/lib/format'
 
 export interface EmployeePhoneValueProps {

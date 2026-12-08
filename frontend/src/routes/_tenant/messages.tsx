@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { MessagesPage, validateMessagesSearchParams } from '@/features/notifications'
+import { MessagesPage } from '@/features/notifications/components/MessagesPage'
+import { validateMessagesSearchParams } from '@/features/notifications/utils/search-params'
 
 function TenantMessagesRoutePage() {
   const search = Route.useSearch()

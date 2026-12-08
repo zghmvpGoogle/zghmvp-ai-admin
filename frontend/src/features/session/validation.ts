@@ -14,10 +14,6 @@ const validationDetailSchema = z.object({
   fields: z.array(validationFieldItemSchema),
 })
 
-const rateLimitedDetailSchema = z.object({
-  retry_after_seconds: z.number().int().positive(),
-})
-
 type FieldMessagesMap<TFieldValues extends FieldValues> = Readonly<
   Record<
     keyof TFieldValues & string,
@@ -164,32 +160,4 @@ export function applyServerValidationErrors<TFieldValues extends FieldValues>(
   }
 
   return { appliedCount, unmatchedMessages }
-}
-
-const zhIntegerFormatter = new Intl.NumberFormat('zh-CN')
-
-export function extractRetryAfterSeconds(detail: ErrorResponseDetail | undefined): number | null {
-  const parsed = rateLimitedDetailSchema.safeParse(detail)
-  return parsed.success ? parsed.data.retry_after_seconds : null
-}
-
-export function formatRateLimitedMessage(detail: ErrorResponseDetail | undefined): string {
-  const seconds = extractRetryAfterSeconds(detail)
-  if (seconds === null) {
-    return '登录失败次数过多，请稍后再试'
-  }
-
-  if (seconds >= 60) {
-    const minutes = Math.floor(seconds / 60)
-    const remainingSeconds = seconds % 60
-    const formattedMinutes = zhIntegerFormatter.format(minutes)
-    const formattedSeconds = zhIntegerFormatter.format(seconds)
-    if (remainingSeconds === 0) {
-      return `登录失败次数过多，请 ${formattedMinutes} 分钟（${formattedSeconds} 秒）后再试`
-    }
-    const formattedRemainder = zhIntegerFormatter.format(remainingSeconds)
-    return `登录失败次数过多，请 ${formattedMinutes} 分 ${formattedRemainder} 秒后再试`
-  }
-
-  return `登录失败次数过多，请 ${zhIntegerFormatter.format(seconds)} 秒后再试`
 }

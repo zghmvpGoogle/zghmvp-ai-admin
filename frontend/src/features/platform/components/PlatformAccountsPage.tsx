@@ -10,20 +10,13 @@ import {
   useListPlatformAccounts,
   useUnbanPlatformAccount,
 } from '@/api/generated/react-query/platform/platform'
-import {
-  FormField,
-  hasPermission,
-  ProChip,
-  ProRowActions,
-  ProSelect,
-  ProStatusDot,
-  ProTable,
-  QueryFilter,
-  type ProRowActionItem,
-  type ProTableColumn,
-  type QueryFilterItem,
-} from '@/components/common'
-import { CreateApprovalModal, type CreateApprovalTarget } from '@/features/approvals'
+import { hasPermission } from '@/components/common/Can'
+import { FormField } from '@/components/common/FormField'
+import { ProChip, ProRowActions, ProStatusDot, type ProRowActionItem } from '@/components/common/ProChip'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
+import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
+import { CreateApprovalModal, type CreateApprovalTarget } from '@/features/approvals/components/CreateApprovalModal'
 import {
   DEFAULT_PLATFORM_ADMINS_PAGE,
   PLATFORM_ACCOUNT_PERMISSIONS,

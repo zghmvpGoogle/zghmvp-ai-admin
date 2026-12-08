@@ -21,7 +21,7 @@ import {
 } from '@/api/generated/model'
 import { handlers, responseExamples } from '@/api/generated/msw/handlers'
 import { createAppRouter } from '@/app/router'
-import { PageWatermark } from '@/features/settings'
+import { PageWatermark } from '@/features/settings/components/PageWatermark'
 import { setDefaultApiRuntime } from '@/lib/api-client'
 import { formatDateTimeMinute } from '@/lib/format'
 import { createAppQueryClient } from '@/lib/query-client'

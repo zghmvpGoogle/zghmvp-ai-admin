@@ -24,21 +24,22 @@ import {
   type AnnouncementTargets,
   type PlatformAnnouncementTargets,
 } from '@/api/generated/model'
+import { Can, hasPermission } from '@/components/common/Can'
+import { ProChip } from '@/components/common/ProChip'
+import { ProDateTimePicker } from '@/components/common/ProDateTimePicker'
+import { ProNumberInput } from '@/components/common/ProNumberInput'
+import { ProSelect } from '@/components/common/ProSelect'
+import { RichTextEditor } from '@/components/common/rich-text/RichTextEditor'
+import { RichTextView } from '@/components/common/rich-text/RichTextView'
 import {
-  Can,
   DEFAULT_EMPTY_TIPTAP_DOC,
-  hasPermission,
-  ProChip,
-  ProDateTimePicker,
-  ProNumberInput,
-  ProSelect,
-  RichTextEditor,
-  RichTextView,
-  serializeEditorDocForBackend,
   type RichTextUploadedAsset,
   type TiptapDocJSON,
-} from '@/components/common'
-import { AiFill, AiWritingAssist, useAiPageContext, type AiWritingAssistApplyPayload } from '@/features/ai'
+} from '@/components/common/rich-text/types'
+import { serializeEditorDocForBackend } from '@/components/common/rich-text/validation'
+import { AiFill } from '@/features/ai/components/AiFill'
+import { AiWritingAssist, type AiWritingAssistApplyPayload } from '@/features/ai/components/AiWritingAssist'
+import { useAiPageContext } from '@/features/ai/context-store'
 import { RevokeAnnouncementModal } from '@/features/announcements/components/RevokeAnnouncementModal'
 import { CollaboratorsCard, TargetSelectorCard } from '@/features/announcements/components/TargetSelectorCard'
 import {
@@ -63,7 +64,7 @@ import {
   usePublishAnnouncementMutation,
   useUpdateAnnouncementDraftMutation,
 } from '@/features/announcements/hooks'
-import { NOTIFICATION_LEVEL_META } from '@/features/notifications'
+import { NOTIFICATION_LEVEL_META } from '@/features/notifications/constants'
 import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
 import {
   formatDateTime,

@@ -42,7 +42,7 @@ import {
   type UpdateDictionaryTypeStatusMutationVariables,
   type updateDictionaryTypeStatusResponseSuccess,
 } from '@/api/generated/react-query/dictionaries/dictionaries'
-import { hasPermission } from '@/components/common'
+import { hasPermission } from '@/components/common/Can'
 import { DICTIONARY_PERMISSIONS } from '@/features/dictionaries/constants'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 

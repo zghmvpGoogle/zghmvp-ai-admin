@@ -1,6 +1,6 @@
 import { createFileRoute, Outlet } from '@tanstack/react-router'
 
-import { PlatformLayout } from '@/features/platform'
+import { PlatformLayout } from '@/features/platform/components/PlatformLayout'
 import { guardPlatformRoute } from '@/lib/platform-route-guard'
 
 function PlatformLayoutRoute() {

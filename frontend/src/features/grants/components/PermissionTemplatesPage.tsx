@@ -10,16 +10,11 @@ import {
   type PermissionTemplateItemInput,
   type PermissionTemplateListItem,
 } from '@/api/generated/model'
-import {
-  Can,
-  FormField,
-  hasPermission,
-  ProRowActions,
-  ProSelect,
-  ProTable,
-  type ProRowActionItem,
-  type ProTableColumn,
-} from '@/components/common'
+import { Can, hasPermission } from '@/components/common/Can'
+import { FormField } from '@/components/common/FormField'
+import { ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { GRANT_PERMISSIONS, GRANTS_PAGE_SIZE_OPTIONS } from '@/features/grants/constants'
 import {
   getGetPermissionTemplateQueryKey,
@@ -37,7 +32,7 @@ import {
   useUpdatePermissionTemplate,
 } from '@/features/grants/hooks'
 import { resolveGrantError, type GrantsPagedSearchParams } from '@/features/grants/utils/grant-helpers'
-import { flattenDepartmentTree } from '@/features/org'
+import { flattenDepartmentTree } from '@/features/org/utils/department-tree'
 import { formatDateTime, formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 

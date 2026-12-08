@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { PermissionTemplatesPage, validateGrantsPagedSearchParams } from '@/features/grants'
+import { PermissionTemplatesPage } from '@/features/grants/components/PermissionTemplatesPage'
+import { validateGrantsPagedSearchParams } from '@/features/grants/utils/grant-helpers'
 
 function PermissionTemplatesRoutePage() {
   const { sessionManager } = Route.useRouteContext()

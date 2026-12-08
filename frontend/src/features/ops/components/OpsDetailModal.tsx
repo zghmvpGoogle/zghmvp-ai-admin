@@ -1,7 +1,7 @@
 import { Button, Modal } from '@heroui/react'
 
 import type { OpsHealthComponentRead, OpsMetricScalar, OpsOpenAlertRead } from '@/api/generated/model'
-import { ProChip, ProStatusDot } from '@/components/common'
+import { ProChip, ProStatusDot } from '@/components/common/ProChip'
 import {
   formatOpsMetricScalar,
   isMonospaceOpsMetricKey,

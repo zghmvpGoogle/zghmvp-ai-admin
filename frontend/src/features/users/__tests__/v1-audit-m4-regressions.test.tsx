@@ -22,15 +22,18 @@ import {
   type MyTenantItem,
 } from '@/api/generated/model'
 import { handlers } from '@/api/generated/msw/handlers'
-import { ProRadioGroup, ProSelect } from '@/components/common'
-import { AI_PERMISSIONS, AiFill, AiWritingAssist } from '@/features/ai'
-import * as announcementModule from '@/features/announcements'
-import { toAuditApiDateRange } from '@/features/audit'
-import { toListTenantFilesApiParams } from '@/features/files'
-import { ReminderHost } from '@/features/notifications'
-import { WorkspaceSwitcher } from '@/features/session'
-import { SupportSessionBanner } from '@/features/support'
-import { TASK_KIND_OPTIONS } from '@/features/tasks'
+import { ProRadioGroup } from '@/components/common/ProRadioGroup'
+import { ProSelect } from '@/components/common/ProSelect'
+import { AiFill } from '@/features/ai/components/AiFill'
+import { AiWritingAssist } from '@/features/ai/components/AiWritingAssist'
+import { AI_PERMISSIONS } from '@/features/ai/constants'
+import * as announcementModule from '@/features/announcements/constants'
+import { toAuditApiDateRange } from '@/features/audit/utils/date-range'
+import { toListTenantFilesApiParams } from '@/features/files/utils/search-params'
+import { ReminderHost } from '@/features/notifications/components/ReminderHost'
+import { WorkspaceSwitcher } from '@/features/session/components/WorkspaceSwitcher'
+import { SupportSessionBanner } from '@/features/support/components/SupportSessionBanner'
+import { TASK_KIND_OPTIONS } from '@/features/tasks/constants'
 import {
   EmployeeInitialPasswordModal,
   type OneTimeEmployeePasswordInfo,

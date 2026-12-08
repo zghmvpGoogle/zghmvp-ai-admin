@@ -10,16 +10,16 @@ import {
   NotificationLevel,
   type MyAnnouncementDetailResponse,
 } from '@/api/generated/model'
-import { ProChip, RichTextView } from '@/components/common'
+import { ProChip } from '@/components/common/ProChip'
+import { RichTextView } from '@/components/common/rich-text/RichTextView'
+import { ANNOUNCEMENT_SOURCE_LABELS, NOTIFICATION_LEVEL_META } from '@/features/notifications/constants'
 import {
-  ANNOUNCEMENT_SOURCE_LABELS,
   fetchMyAnnouncementAssetBlob,
-  getMessagesCenterHref,
-  NOTIFICATION_LEVEL_META,
   useAcknowledgeAnnouncementMutation,
   useMyAnnouncementDetailQuery,
   useRecordAnnouncementViewMutation,
-} from '@/features/notifications'
+} from '@/features/notifications/hooks'
+import { getMessagesCenterHref } from '@/features/notifications/link-targets'
 import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
 import { formatDateTime, formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'

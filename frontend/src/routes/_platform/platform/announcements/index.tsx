@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { AnnouncementsListPage } from '@/features/announcements'
+import { AnnouncementsListPage } from '@/features/announcements/components/AnnouncementsListPage'
 
 function PlatformAnnouncementsListRoutePage() {
   const { sessionManager } = Route.useRouteContext()

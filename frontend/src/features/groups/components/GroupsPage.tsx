@@ -5,16 +5,10 @@ import { useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { UserGroupListItem } from '@/api/generated/model'
-import {
-  Can,
-  hasPermission,
-  ProRowActions,
-  ProTable,
-  QueryFilter,
-  type ProRowActionItem,
-  type ProTableColumn,
-  type QueryFilterItem,
-} from '@/components/common'
+import { Can, hasPermission } from '@/components/common/Can'
+import { ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
+import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
 import { GroupDetailDrawer } from '@/features/groups/components/GroupDetailDrawer'
 import { GroupFormModal, type GroupFormTarget } from '@/features/groups/components/GroupFormModal'
 import { GROUP_PERMISSIONS, GROUPS_DEFAULT_PAGE, GROUPS_PAGE_SIZE_OPTIONS } from '@/features/groups/constants'

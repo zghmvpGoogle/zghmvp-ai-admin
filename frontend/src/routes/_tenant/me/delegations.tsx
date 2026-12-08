@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { MyDelegationsPage, validateMyDelegationsSearchParams } from '@/features/grants'
+import { MyDelegationsPage } from '@/features/grants/components/MyDelegationsPage'
+import { validateMyDelegationsSearchParams } from '@/features/grants/utils/grant-helpers'
 
 function MyDelegationsRoutePage() {
   const { sessionManager } = Route.useRouteContext()

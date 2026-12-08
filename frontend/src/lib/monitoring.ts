@@ -8,7 +8,6 @@
  * - beforeSend / beforeBreadcrumb 彻底清除请求体、认证头、Cookie、URL 查询串/片段与所有 PII。
  */
 
-import * as Sentry from '@sentry/react'
 import type { Breadcrumb, ErrorEvent } from '@sentry/react'
 
 import { isSensitiveKey, redactMapping, redactText, redactUrl, redactValue } from '@/lib/redaction'
@@ -26,6 +25,7 @@ const SENSITIVE_HEADER_KEYS: ReadonlySet<string> = new Set([
 
 let lastFailedRequestId: string | null = null
 let initialized = false
+let pendingInitPromise: Promise<boolean> | null = null
 
 export function recordLastFailedRequestId(requestId: string | null): void {
   const trimmed = requestId?.trim() ?? ''
@@ -153,47 +153,60 @@ export interface FrontendMonitoringOptions {
   environment?: string | null
 }
 
-export function initFrontendMonitoring(options?: FrontendMonitoringOptions): boolean {
+export function initFrontendMonitoring(options?: FrontendMonitoringOptions): Promise<boolean> {
   if (initialized) {
-    return true
+    return Promise.resolve(true)
+  }
+  if (pendingInitPromise !== null) {
+    return pendingInitPromise
   }
 
   const envDsn = (import.meta.env.VITE_SENTRY_DSN as string | undefined) ?? ''
   const rawDsn = (options?.dsn ?? envDsn).trim()
   if (!rawDsn || rawDsn.includes('CHANGE_ME')) {
-    return false
+    return Promise.resolve(false)
   }
 
   const envRelease = (import.meta.env.VITE_APP_RELEASE as string | undefined) ?? ''
   const release = (options?.release ?? envRelease).trim() || undefined
   const environment = (options?.environment ?? import.meta.env.MODE).trim() || 'production'
 
-  Sentry.init({
-    dsn: rawDsn,
-    tunnel: MONITORING_TUNNEL_PATH,
-    dataCollection: {
-      userInfo: false,
-      cookies: false,
-      httpHeaders: false,
-      httpBodies: [],
-      urlQueryParams: false,
-      stackFrameVariables: false,
-    },
-    tracesSampleRate: 0.1,
-    release,
-    environment,
-    beforeSend(event) {
-      return scrubSentryEvent(event)
-    },
-    beforeBreadcrumb(breadcrumb) {
-      return scrubSentryBreadcrumb(breadcrumb)
-    },
-  })
-  initialized = true
-  return true
+  const task = import('@/lib/sentry-init')
+    .then(({ init }) => {
+      init({
+        dsn: rawDsn,
+        tunnel: MONITORING_TUNNEL_PATH,
+        dataCollection: {
+          userInfo: false,
+          cookies: false,
+          httpHeaders: false,
+          httpBodies: [],
+          urlQueryParams: false,
+          stackFrameVariables: false,
+        },
+        tracesSampleRate: 0.1,
+        release,
+        environment,
+        beforeSend(event) {
+          return scrubSentryEvent(event)
+        },
+        beforeBreadcrumb(breadcrumb) {
+          return scrubSentryBreadcrumb(breadcrumb)
+        },
+      })
+      initialized = true
+      return true
+    })
+    .finally(() => {
+      pendingInitPromise = null
+    })
+
+  pendingInitPromise = task
+  return task
 }
 
 export function _resetMonitoringForTest(): void {
   initialized = false
+  pendingInitPromise = null
   lastFailedRequestId = null
 }

@@ -1,5 +1,5 @@
 import { TaskStatus } from '@/api/generated/model'
-import type { ProChipColor, ProStatusTone } from '@/components/common'
+import type { ProChipColor, ProStatusTone } from '@/components/common/ProChip'
 
 export const TASK_PERMISSIONS = {
   tenantReadAll: 'task:item:read',

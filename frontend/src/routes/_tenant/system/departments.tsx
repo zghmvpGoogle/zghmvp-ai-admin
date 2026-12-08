@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { DepartmentsPage } from '@/features/org'
+import { DepartmentsPage } from '@/features/org/components/DepartmentsPage'
 
 function DepartmentsRoutePage() {
   const { sessionManager } = Route.useRouteContext()

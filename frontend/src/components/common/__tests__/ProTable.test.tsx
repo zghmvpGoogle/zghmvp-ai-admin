@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 
-import { ProRowActions, ProTable, type ProTableColumn } from '@/components/common'
+import { ProRowActions } from '@/components/common/ProChip'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 
 interface StickyRow {
   id: string

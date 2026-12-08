@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { ErrorCode, ExportScope, type ListPlansParams } from '@/api/generated/model'
 import { errorHandlers, handlers, namedResponseExamples, responseExamples } from '@/api/generated/msw/handlers'
 import { getHealth } from '@/api/generated/react-query/health/health'
+import { getOpenEventStreamUrl } from '@/api/generated/react-query/notifications/notifications'
 import { createPlan, listPlanPermissionOptions } from '@/api/generated/react-query/plans/plans'
 import {
   createRoleAssignment,
@@ -40,6 +41,7 @@ import { ListPlansQueryParams } from '@/api/generated/zod/plans/plans.zod'
 import { ChangePassword200Response, Login200Response } from '@/api/generated/zod/session/session.zod'
 import { ApiError, apiFetch, ContractError, createApiFetch } from '@/lib/api-client'
 import { buildContractFiles, type OpenApiDocument } from '@/lib/contract-codegen'
+import { SSE_STREAM_ENDPOINT } from '@/lib/sse'
 
 const server = setupServer(...handlers)
 
@@ -122,9 +124,9 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
     }
 
     const generated = buildContractFiles(multiStatusDoc)
-    expect(generated.responseSchemasSource).toContain('import { RunExport200Response, RunExport202Response }')
+    expect(generated.responseSchemasSource).toContain("import('./zod/default/default.zod')")
     expect(generated.responseSchemasSource).toContain(
-      'statuses: { 200: RunExport200Response, 202: RunExport202Response }',
+      'statuses: { 200: s("default", "RunExport200Response", loadDefaultZod), 202: s("default", "RunExport202Response", loadDefaultZod) }',
     )
 
     const syncSchema = z.object({ downloadUrl: z.string() })
@@ -135,7 +137,7 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
         method: 'POST',
         pathTemplate: '/api/v1/exports',
         pattern: /^\/api\/v1\/exports$/,
-        statuses: { 200: syncSchema, 202: asyncSchema },
+        statuses: { 200: () => Promise.resolve(syncSchema), 202: asyncSchema },
       },
     ])
 
@@ -679,5 +681,9 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
         error.response.detail?.reason === 'authorization_changed'
       )
     })
+  })
+
+  test('SSE 流入口常量与 OpenAPI 生成的 getOpenEventStreamUrl 完全一致', () => {
+    expect(SSE_STREAM_ENDPOINT).toBe(getOpenEventStreamUrl())
   })
 })

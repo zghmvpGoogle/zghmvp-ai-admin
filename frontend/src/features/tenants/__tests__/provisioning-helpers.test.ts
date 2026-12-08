@@ -2,12 +2,14 @@ import { ProvisioningStepKey, ProvisioningStepStatus, TenantDisplayStatus } from
 import {
   applyCreateTenantServerValidationErrors,
   buildCreateTenantPayload,
+} from '@/features/tenants/utils/create-tenant-validation'
+import { INCOMPLETE_EXPIRY_INPUT_ERROR } from '@/features/tenants/utils/expiry-datetime'
+import {
   countCompletedProvisioningSteps,
   formatProvisioningDuration,
-  getTenantLifecycleActionVisibility,
-  INCOMPLETE_EXPIRY_INPUT_ERROR,
   isProvisioningInProgress,
-} from '@/features/tenants'
+} from '@/features/tenants/utils/provisioning-helpers'
+import { getTenantLifecycleActionVisibility } from '@/features/tenants/utils/tenant-status'
 
 describe('provisioning-helpers 与表单校验工具', () => {
   test('formatProvisioningDuration 正确处理空值、执行中、毫秒、秒与分秒格式', () => {

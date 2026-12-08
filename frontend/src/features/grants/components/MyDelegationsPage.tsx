@@ -23,17 +23,12 @@ import {
   ErrorCode,
   type DelegationItem,
 } from '@/api/generated/model'
-import {
-  FormField,
-  parseValidationDetail,
-  ProChip,
-  ProDateTimePicker,
-  ProRowActions,
-  ProSelect,
-  ProTable,
-  type ProRowActionItem,
-  type ProTableColumn,
-} from '@/components/common'
+import { parseValidationDetail } from '@/components/common/form-validation'
+import { FormField } from '@/components/common/FormField'
+import { ProChip, ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
+import { ProDateTimePicker } from '@/components/common/ProDateTimePicker'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { DELEGATION_STATUS_META, GRANTS_DEFAULT_PAGE, GRANTS_PAGE_SIZE_OPTIONS } from '@/features/grants/constants'
 import {
   getListMyDelegationsQueryKey,

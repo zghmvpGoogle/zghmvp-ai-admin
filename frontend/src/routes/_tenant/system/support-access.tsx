@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { TenantSupportAccessPage, validateSupportAccessSearchParams } from '@/features/support'
+import { TenantSupportAccessPage } from '@/features/support/components/TenantSupportAccessPage'
+import { validateSupportAccessSearchParams } from '@/features/support/utils/support-helpers'
 
 function TenantSupportAccessRoute() {
   const { sessionManager } = Route.useRouteContext()

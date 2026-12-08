@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { PlatformMySupportGrantsPage } from '@/features/support'
+import { PlatformMySupportGrantsPage } from '@/features/support/components/PlatformMySupportGrantsPage'
 
 function PlatformSupportAccessRoute() {
   const { sessionManager } = Route.useRouteContext()

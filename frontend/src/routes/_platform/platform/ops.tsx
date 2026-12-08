@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { PlatformOpsHealthPage } from '@/features/ops'
+import { PlatformOpsHealthPage } from '@/features/ops/components/PlatformOpsHealthPage'
 
 function PlatformOpsHealthRoutePage() {
   const { sessionManager } = Route.useRouteContext()

@@ -2,16 +2,15 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { RichTextEditor } from '@/components/common/rich-text/RichTextEditor'
+import { RichTextView } from '@/components/common/rich-text/RichTextView'
+import { DEFAULT_EMPTY_TIPTAP_DOC, type TiptapDocJSON } from '@/components/common/rich-text/types'
 import {
-  DEFAULT_EMPTY_TIPTAP_DOC,
-  RichTextEditor,
-  RichTextView,
   serializeEditorDocForBackend,
   stripDisallowedPastedImages,
   validateRichTextLinkHref,
   WORD_LOCAL_IMAGE_PASTE_NOTICE,
-  type TiptapDocJSON,
-} from '@/components/common'
+} from '@/components/common/rich-text/validation'
 
 describe('安全富文本组件（S5B F2）', () => {
   const createdUrls: string[] = []

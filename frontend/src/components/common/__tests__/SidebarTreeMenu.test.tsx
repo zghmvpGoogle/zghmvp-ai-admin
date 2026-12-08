@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 
 import type { SessionMenuItem } from '@/api/generated/model'
-import { SidebarTreeMenu } from '@/components/common'
+import { SidebarTreeMenu } from '@/components/common/SidebarTreeMenu'
 
 const FULL_TENANT_MENUS: readonly SessionMenuItem[] = [
   { key: 'tenant.org.departments', title: '部门管理', path: '/system/departments' },

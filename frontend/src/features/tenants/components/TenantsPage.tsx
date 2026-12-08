@@ -18,15 +18,10 @@ import {
   type getTenantProvisioningResponse,
   type listTenantsResponse,
 } from '@/api/generated/react-query/tenants/tenants'
-import {
-  Can,
-  hasPermission,
-  ProRowActions,
-  ProTable,
-  type ProRowActionItem,
-  type ProTableColumn,
-} from '@/components/common'
-import { CreateApprovalModal, type CreateApprovalTarget } from '@/features/approvals'
+import { Can, hasPermission } from '@/components/common/Can'
+import { ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
+import { CreateApprovalModal, type CreateApprovalTarget } from '@/features/approvals/components/CreateApprovalModal'
 import { ChangeTenantExpiryModal } from '@/features/tenants/components/ChangeTenantExpiryModal'
 import { ChangeTenantPlanModal } from '@/features/tenants/components/ChangeTenantPlanModal'
 import { CreateTenantDrawer, type CreateTenantSuccessResult } from '@/features/tenants/components/CreateTenantDrawer'

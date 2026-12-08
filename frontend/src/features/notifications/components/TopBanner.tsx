@@ -4,7 +4,7 @@ import { Megaphone } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
 import type { AnnouncementSource, MyAnnouncementItem, NotificationItem } from '@/api/generated/model'
-import { ProChip } from '@/components/common'
+import { ProChip } from '@/components/common/ProChip'
 import { ANNOUNCEMENT_SOURCE_LABELS, type NotificationsWorkspace } from '@/features/notifications/constants'
 import { getAnnouncementReadHref, resolveNotificationLinkHref } from '@/features/notifications/link-targets'
 

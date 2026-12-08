@@ -10,10 +10,10 @@ import {
   type MySupportAccessGrantItem,
   type MyTenantItem,
 } from '@/api/generated/model'
-import { ProChip } from '@/components/common'
+import { ProChip } from '@/components/common/ProChip'
 import { getTenantStatusMeta } from '@/features/session/components/SelectTenantPage'
 import { useListMyTenantsQuery } from '@/features/session/hooks'
-import { useMySupportAccessGrantsQuery } from '@/features/support'
+import { useMySupportAccessGrantsQuery } from '@/features/support/hooks'
 import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'
 import { formatRemainingDuration } from '@/lib/format'
 import type { SessionManager } from '@/lib/session-manager'

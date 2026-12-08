@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 
 import {
@@ -11,7 +11,6 @@ import {
 } from '@/api/generated/model'
 import { getListMyTenantsQueryKey } from '@/api/generated/react-query/session/session'
 import { getListMySupportAccessGrantsQueryKey } from '@/api/generated/react-query/support/support'
-import { UrgentOverlay } from '@/features/notifications/components/UrgentOverlay'
 import { getListPendingAnnouncementsQueryKey, usePendingAnnouncementsQuery } from '@/features/notifications/hooks'
 import type { SessionManager } from '@/lib/session-manager'
 import { useSseEvent, useSseResync } from '@/lib/sse'
@@ -27,6 +26,12 @@ function annKey(source: AnnouncementSource, versionId: string): string {
 }
 
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set()
+
+const LazyUrgentOverlay = lazy(() =>
+  import('@/features/notifications/components/UrgentOverlay').then((mod) => ({
+    default: mod.UrgentOverlay,
+  })),
+)
 
 export function EnforcedAnnouncementGateHost({
   session: initialSession,
@@ -223,16 +228,18 @@ export function EnforcedAnnouncementGateHost({
   }
 
   return (
-    <UrgentOverlay
-      workspace="tenant"
-      announcements={enforcedAnnouncements}
-      notifications={[]}
-      serverNow={pendingData?.server_now ?? null}
-      sessionManager={sessionManager}
-      overlayGeneration={announcementAckTriggerCount}
-      onAnnouncementAcknowledged={handleUrgentResolved}
-      onAnnouncementStateGone={handleUrgentResolved}
-      onNotificationAcknowledged={handleNotificationNoop}
-    />
+    <Suspense fallback={null}>
+      <LazyUrgentOverlay
+        workspace="tenant"
+        announcements={enforcedAnnouncements}
+        notifications={[]}
+        serverNow={pendingData?.server_now ?? null}
+        sessionManager={sessionManager}
+        overlayGeneration={announcementAckTriggerCount}
+        onAnnouncementAcknowledged={handleUrgentResolved}
+        onAnnouncementStateGone={handleUrgentResolved}
+        onNotificationAcknowledged={handleNotificationNoop}
+      />
+    </Suspense>
   )
 }

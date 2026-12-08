@@ -23,9 +23,6 @@ export const PLAN_PERMISSIONS = {
   updateStatus: 'platform:plan:update_status',
 } as const
 
-export const DEFAULT_PLANS_PAGE = 1
-export const DEFAULT_PLANS_PAGE_SIZE = 20
-export const MAX_PLANS_PAGE_SIZE = 100
 export const PLANS_PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const
 
 export type PlanQuotaFieldKey =

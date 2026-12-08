@@ -57,11 +57,11 @@ import {
   useListRoles,
 } from '@/api/generated/react-query/roles/roles'
 import { getListEmployeesQueryKey, useListEmployees } from '@/api/generated/react-query/users/users'
-import { hasPermission } from '@/components/common'
-import { GROUP_PERMISSIONS } from '@/features/groups'
-import { ORG_PERMISSIONS } from '@/features/org'
-import { ROLE_PERMISSIONS } from '@/features/roles'
-import { USER_PERMISSIONS } from '@/features/users'
+import { hasPermission } from '@/components/common/Can'
+import { GROUP_PERMISSIONS } from '@/features/groups/constants'
+import { ORG_PERMISSIONS } from '@/features/org/constants'
+import { ROLE_PERMISSIONS } from '@/features/roles/constants'
+import { USER_PERMISSIONS } from '@/features/users/constants'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 

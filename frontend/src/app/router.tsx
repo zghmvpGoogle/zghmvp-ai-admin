@@ -1,6 +1,7 @@
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import { createRouter, type RouterHistory } from '@tanstack/react-router'
 
+import { RouteErrorFallback, RoutePendingFallback } from '@/features/session/components/RootErrorFallback'
 import { appQueryClient } from '@/lib/query-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 import { routeTree } from '@/routeTree.gen'
@@ -19,6 +20,10 @@ export function createAppRouter(options?: CreateAppRouterOptions) {
     routeTree,
     history: options?.history,
     defaultPreloadStaleTime: 0,
+    defaultPendingComponent: RoutePendingFallback,
+    defaultPendingMs: 150,
+    defaultPendingMinMs: 250,
+    defaultErrorComponent: RouteErrorFallback,
     context: {
       queryClient,
       sessionManager: manager,

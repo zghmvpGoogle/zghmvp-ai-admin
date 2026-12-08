@@ -2,7 +2,7 @@ import {
   INCOMPLETE_EXPIRY_INPUT_ERROR,
   formatIsoToShanghaiDateTimeLocal,
   validateTenantExpiryInput,
-} from '@/features/tenants'
+} from '@/features/tenants/utils/expiry-datetime'
 
 describe('expiry-datetime 北京时间转换与校验', () => {
   test('UTC ISO 字符串转换为北京时间 datetime-local 格式', () => {

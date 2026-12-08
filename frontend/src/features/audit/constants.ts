@@ -1,5 +1,5 @@
 import { AuditActorType, AuditOutcome, TenantAuditActorType, TenantAuditCategory } from '@/api/generated/model'
-import type { ProChipColor, ProStatusTone } from '@/components/common'
+import type { ProChipColor, ProStatusTone } from '@/components/common/ProChip'
 
 export const AUDIT_PERMISSIONS = {
   platformRead: 'platform:audit:read',

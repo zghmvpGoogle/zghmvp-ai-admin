@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { PermissionHoldersPage, validatePermissionHoldersSearchParams } from '@/features/grants'
+import { PermissionHoldersPage } from '@/features/grants/components/PermissionHoldersPage'
+import { validatePermissionHoldersSearchParams } from '@/features/grants/utils/grant-helpers'
 
 function PermissionHoldersRoutePage() {
   const { sessionManager } = Route.useRouteContext()

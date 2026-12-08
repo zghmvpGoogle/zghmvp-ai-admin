@@ -10,18 +10,12 @@ import {
   type TenantAuditActionItem,
   type TenantAuditEventItem,
 } from '@/api/generated/model'
-import {
-  Can,
-  ProChip,
-  ProDateTimePicker,
-  ProRowActions,
-  ProSelect,
-  ProStatusDot,
-  ProTable,
-  QueryFilter,
-  type ProTableColumn,
-  type QueryFilterItem,
-} from '@/components/common'
+import { Can } from '@/components/common/Can'
+import { ProChip, ProRowActions, ProStatusDot } from '@/components/common/ProChip'
+import { ProDateTimePicker } from '@/components/common/ProDateTimePicker'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
+import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
 import { AuditDetailDrawer, type AuditDetailRecord } from '@/features/audit/components/AuditDetailDrawer'
 import { AuditExportConfirmDialog } from '@/features/audit/components/AuditExportConfirmDialog'
 import {

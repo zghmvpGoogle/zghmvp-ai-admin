@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { ApprovalsCenterPage, validateApprovalsSearchParams } from '@/features/approvals'
+import { ApprovalsCenterPage } from '@/features/approvals/components/ApprovalsCenterPage'
+import { validateApprovalsSearchParams } from '@/features/approvals/utils/approval-helpers'
 
 function PlatformApprovalsRoute() {
   const { sessionManager } = Route.useRouteContext()

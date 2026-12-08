@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { PlatformSettingsPage } from '@/features/settings'
+import { PlatformSettingsPage } from '@/features/settings/components/PlatformSettingsPage'
 
 function PlatformSettingsRoutePage() {
   const { sessionManager } = Route.useRouteContext()

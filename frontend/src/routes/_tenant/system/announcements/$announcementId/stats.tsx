@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { AnnouncementStatsPage, validateAnnouncementStatsSearchParams } from '@/features/announcements'
+import { AnnouncementStatsPage } from '@/features/announcements/components/AnnouncementStatsPage'
+import { validateAnnouncementStatsSearchParams } from '@/features/announcements/utils/search-params'
 
 function TenantAnnouncementStatsRoutePage() {
   const { announcementId } = Route.useParams()

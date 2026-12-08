@@ -15,17 +15,12 @@ import {
   SessionType,
   type TestAiConnectionResponse,
 } from '@/api/generated/model'
-import {
-  hasPermission,
-  ProChip,
-  ProMonthPicker,
-  ProNumberInput,
-  ProRowActions,
-  ProSelect,
-  ProStatusDot,
-  ProTable,
-  type ProTableColumn,
-} from '@/components/common'
+import { hasPermission } from '@/components/common/Can'
+import { ProChip, ProRowActions, ProStatusDot } from '@/components/common/ProChip'
+import { ProMonthPicker } from '@/components/common/ProDateTimePicker'
+import { ProNumberInput } from '@/components/common/ProNumberInput'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import {
   AI_PERMISSIONS,
   AI_PROVIDER_LABELS,

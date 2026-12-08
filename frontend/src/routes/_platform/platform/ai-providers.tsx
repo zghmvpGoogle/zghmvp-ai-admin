@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { PlatformAiProvidersPage } from '@/features/ai'
+import { PlatformAiProvidersPage } from '@/features/ai/components/PlatformAiProvidersPage'
 
 function PlatformAiProvidersRoutePage() {
   const { sessionManager } = Route.useRouteContext()

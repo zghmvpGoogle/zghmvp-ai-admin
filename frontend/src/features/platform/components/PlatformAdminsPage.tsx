@@ -14,14 +14,9 @@ import {
   useUpdatePlatformAdminStatus,
   type resetPlatformAdminPasswordResponse,
 } from '@/api/generated/react-query/platform/platform'
-import {
-  hasPermission,
-  ProRowActions,
-  ProStatusDot,
-  ProTable,
-  type ProRowActionItem,
-  type ProTableColumn,
-} from '@/components/common'
+import { hasPermission } from '@/components/common/Can'
+import { ProRowActions, ProStatusDot, type ProRowActionItem } from '@/components/common/ProChip'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import {
   PlatformAdminConfirmDialog,
   TemporaryPasswordModal,

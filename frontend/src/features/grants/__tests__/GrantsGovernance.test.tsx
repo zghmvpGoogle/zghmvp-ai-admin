@@ -14,7 +14,7 @@ import {
 } from '@/api/generated/model'
 import { handlers, responseExamples } from '@/api/generated/msw/handlers'
 import { createAppRouter } from '@/app/router'
-import { EffectivePermissionsDrawer } from '@/features/grants'
+import { EffectivePermissionsDrawer } from '@/features/grants/components/EffectivePermissionsDrawer'
 import { setDefaultApiRuntime } from '@/lib/api-client'
 import { createAppQueryClient } from '@/lib/query-client'
 import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'

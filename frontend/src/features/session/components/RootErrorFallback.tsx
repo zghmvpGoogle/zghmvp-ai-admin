@@ -1,14 +1,15 @@
-import { Alert, Button } from '@heroui/react'
+import { Alert, Button, Card, Spinner } from '@heroui/react'
 import { useRouter, type ErrorComponentProps } from '@tanstack/react-router'
-import { RefreshCw, ShieldAlert } from 'lucide-react'
+import { RefreshCw, RotateCw, ShieldAlert } from 'lucide-react'
 import { useState } from 'react'
 
 import { ErrorCode } from '@/api/generated/model'
 import { SystemMaintenanceOverlay } from '@/components/common/SystemMaintenanceOverlay'
 import { AuthPageShell } from '@/features/session/components/AuthPageShell'
-import { formatRateLimitedMessage } from '@/features/session/validation'
+import { formatRateLimitedMessage } from '@/features/session/rate-limit'
 import { ApiError, ContractError } from '@/lib/api-client'
 import { BROWSER_CAPABILITY_LABELS, BrowserCapabilityError } from '@/lib/browser-capabilities'
+import { isChunkLoadError } from '@/lib/chunk-error'
 import { SESSION_ROUTES } from '@/lib/session-manager'
 
 function getInitErrorMessage(error: unknown): string {
@@ -24,7 +25,100 @@ function getInitErrorMessage(error: unknown): string {
   return '网络连接异常，无法完成会话初始化，请检查网络后重试。'
 }
 
-export function RootErrorFallback({ error }: ErrorComponentProps) {
+export function reloadCurrentPage(): void {
+  if (typeof window !== 'undefined') {
+    window.location.reload()
+  }
+}
+
+export function RoutePendingFallback() {
+  return (
+    <Card
+      role="status"
+      aria-live="polite"
+      data-testid="route-pending-fallback"
+      className="flex min-h-[240px] items-center justify-center rounded-lg border border-separator bg-surface p-8"
+    >
+      <div className="flex flex-col items-center gap-2.5 text-center">
+        <Spinner size="sm" />
+        <p className="text-sm text-muted">正在加载页面…</p>
+      </div>
+    </Card>
+  )
+}
+
+export function RouteErrorFallback({ error, reset }: ErrorComponentProps) {
+  const router = useRouter()
+  const [isRetrying, setIsRetrying] = useState(false)
+
+  if (error instanceof ApiError && error.code === ErrorCode.SYSTEM_MAINTENANCE) {
+    return <SystemMaintenanceOverlay />
+  }
+
+  const chunkFailed = isChunkLoadError(error)
+
+  const handleRetry = () => {
+    if (isRetrying) {
+      return
+    }
+    setIsRetrying(true)
+    reset()
+    void router.invalidate().finally(() => {
+      setIsRetrying(false)
+    })
+  }
+
+  return (
+    <Card
+      role="region"
+      aria-label={chunkFailed ? '页面资源加载失败' : '页面加载失败'}
+      data-testid="route-error-fallback"
+      className="rounded-lg border border-separator bg-surface p-6 sm:p-8"
+    >
+      <div className="mx-auto flex max-w-lg flex-col gap-4">
+        <Alert status="danger" role="alert">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title>{chunkFailed ? '页面资源已更新或加载失败' : '页面加载失败'}</Alert.Title>
+            <Alert.Description>
+              {chunkFailed
+                ? '系统可能已发布新版本，或当前网络波动导致页面脚本加载失败。请刷新页面以获取最新版本。'
+                : '当前页面渲染或加载时遇到异常，请重试或刷新页面。'}
+            </Alert.Description>
+          </Alert.Content>
+        </Alert>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {chunkFailed ? (
+            <>
+              <Button variant="primary" onPress={reloadCurrentPage}>
+                <RotateCw className="size-4" aria-hidden="true" />
+                刷新页面
+              </Button>
+              <Button variant="outline" isPending={isRetrying} onPress={handleRetry}>
+                <RefreshCw className="size-4" aria-hidden="true" />
+                {isRetrying ? '正在重试…' : '重试'}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="primary" isPending={isRetrying} onPress={handleRetry}>
+                <RefreshCw className="size-4" aria-hidden="true" />
+                {isRetrying ? '正在重试…' : '重试'}
+              </Button>
+              <Button variant="outline" onPress={reloadCurrentPage}>
+                <RotateCw className="size-4" aria-hidden="true" />
+                刷新页面
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+    </Card>
+  )
+}
+
+export function RootErrorFallback({ error, reset }: ErrorComponentProps) {
   const router = useRouter()
   const [isRetrying, setIsRetrying] = useState(false)
 
@@ -66,9 +160,37 @@ export function RootErrorFallback({ error }: ErrorComponentProps) {
       return
     }
     setIsRetrying(true)
+    reset()
     void router.invalidate().finally(() => {
       setIsRetrying(false)
     })
+  }
+
+  if (isChunkLoadError(error)) {
+    return (
+      <AuthPageShell title="页面资源已更新或加载失败" description="系统可能已发布新版本，需要刷新页面以加载最新资源。">
+        <Alert status="danger" role="alert">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title>无法加载页面资源</Alert.Title>
+            <Alert.Description>
+              页面脚本分片已失效或网络拉取失败，请刷新页面重新加载；若问题持续，请检查网络连接。
+            </Alert.Description>
+          </Alert.Content>
+        </Alert>
+
+        <div className="flex flex-col gap-2">
+          <Button fullWidth variant="primary" onPress={reloadCurrentPage}>
+            <RotateCw className="size-4" aria-hidden="true" />
+            刷新页面
+          </Button>
+          <Button fullWidth variant="outline" isPending={isRetrying} onPress={handleRetry}>
+            <RefreshCw className="size-4" aria-hidden="true" />
+            {isRetrying ? '正在重试…' : '重试'}
+          </Button>
+        </div>
+      </AuthPageShell>
+    )
   }
 
   return (

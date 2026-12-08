@@ -4,7 +4,10 @@ import { useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { GroupRoleAssignmentItem } from '@/api/generated/model'
-import { Can, hasPermission, ProChip, ProDateTimePicker, ProSelect } from '@/components/common'
+import { Can, hasPermission } from '@/components/common/Can'
+import { ProChip } from '@/components/common/ProChip'
+import { ProDateTimePicker } from '@/components/common/ProDateTimePicker'
+import { ProSelect } from '@/components/common/ProSelect'
 import { GROUP_PERMISSIONS } from '@/features/groups/constants'
 import {
   useAddUserGroupMembers,
@@ -17,7 +20,7 @@ import {
   useUserGroupDetailQuery,
 } from '@/features/groups/hooks'
 import { resolveGroupError } from '@/features/groups/utils/group-helpers'
-import { flattenDepartmentTree } from '@/features/org'
+import { flattenDepartmentTree } from '@/features/org/utils/department-tree'
 import {
   EMPTY_DISPLAY,
   formatDateTime,

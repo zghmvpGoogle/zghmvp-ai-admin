@@ -9,7 +9,10 @@ import {
   type DictionaryItemResponse,
   type DictionaryTypeDetailResponse,
 } from '@/api/generated/model'
-import { applyServerValidationErrors, FormField, ProChip, ProSelect } from '@/components/common'
+import { applyServerValidationErrors } from '@/components/common/form-validation'
+import { FormField } from '@/components/common/FormField'
+import { ProChip } from '@/components/common/ProChip'
+import { ProSelect } from '@/components/common/ProSelect'
 import { DICTIONARY_COLOR_OPTIONS, DICTIONARY_STATUS_LABELS } from '@/features/dictionaries/constants'
 import { useCreateDictionaryItemMutation, useUpdateDictionaryItemMutation } from '@/features/dictionaries/hooks'
 import { ApiError, isStaleSessionResponseError } from '@/lib/api-client'

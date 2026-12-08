@@ -6,15 +6,9 @@ import { useStore } from 'zustand'
 
 import { PlanStatus, type PlanListItem } from '@/api/generated/model'
 import { getListPlansQueryKey, useListPlans, useUpdatePlanStatus } from '@/api/generated/react-query/plans/plans'
-import {
-  Can,
-  hasPermission,
-  ProRowActions,
-  ProStatusDot,
-  ProTable,
-  type ProRowActionItem,
-  type ProTableColumn,
-} from '@/components/common'
+import { Can, hasPermission } from '@/components/common/Can'
+import { ProRowActions, ProStatusDot, type ProRowActionItem } from '@/components/common/ProChip'
+import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { PlanFormDrawer, type PlanDrawerTarget } from '@/features/plans/components/PlanFormDrawer'
 import {
   PlanStatusConfirmDialog,

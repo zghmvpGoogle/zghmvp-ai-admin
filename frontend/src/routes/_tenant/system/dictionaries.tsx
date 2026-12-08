@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { DictionariesPage, validateDictionariesSearchParams } from '@/features/dictionaries'
+import { DictionariesPage } from '@/features/dictionaries/components/DictionariesPage'
+import { validateDictionariesSearchParams } from '@/features/dictionaries/utils/search-params'
 
 function DictionariesRoutePage() {
   const search = Route.useSearch()

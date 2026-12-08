@@ -4,7 +4,7 @@ import {
   NotificationLevel,
   RecipientReadStatusFilter,
 } from '@/api/generated/model'
-import type { ProChipColor } from '@/components/common'
+import type { ProChipColor } from '@/components/common/ProChip'
 
 export type AnnouncementsWorkspace = 'tenant' | 'platform'
 
