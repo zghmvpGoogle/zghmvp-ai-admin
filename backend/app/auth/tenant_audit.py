@@ -159,15 +159,23 @@ class TenantAuditAction(StrEnum):
     AI_CONFIRMATION_DECIDED = "ai.confirmation_decided"
     AI_WRITE_CONFIRMED = "ai.write_confirmed"
     AI_WRITE_REJECTED = "ai.write_rejected"
+    SERVICE_ACCOUNT_CREATED = "service_account.created"
+    SERVICE_ACCOUNT_UPDATED = "service_account.updated"
+    SERVICE_ACCOUNT_STATUS_CHANGED = "service_account.status_changed"
+    SERVICE_ACCOUNT_KEY_CREATED = "service_account.key_created"
+    SERVICE_ACCOUNT_KEY_REVOKED = "service_account.key_revoked"
+    SERVICE_ACCOUNT_AUTH_DENIED = "service_account.auth_denied"
 
 
-# 租户审计代理人与 AI 执行保留键：对全部租户审计动作放行（委托、排障、经由 AI 写入）
+# 租户审计代理人与 AI 执行保留键：对全部租户审计动作放行（委托、排障、经由 AI 写入、服务账号 API 密钥）
 TENANT_AUDIT_PROXY_DETAIL_KEYS: Final[frozenset[str]] = frozenset(
     {
         "delegation_ids",
         "delegator_employee_ids",
         "support_grant_id",
         "support_platform_account_id",
+        "service_account_id",
+        "service_account_key_prefix",
         "via_ai",
         "confirmation_id",
     }
@@ -211,16 +219,22 @@ def bind_tenant_audit_ai_context(ai_ctx: TenantAuditAiContext | None) -> Generat
 
 @dataclass(frozen=True, slots=True)
 class TenantAuditProxy:
-    """租户审计代理人信息（委托层或平台排障会话）。"""
+    """租户审计代理人信息（委托层、平台排障会话或服务账号 API 密钥）。"""
 
     delegation_ids: tuple[UUID, ...] = ()
     delegator_employee_ids: tuple[UUID, ...] = ()
     support_grant_id: UUID | None = None
     support_platform_account_id: UUID | None = None
+    service_account_id: UUID | None = None
+    service_account_key_prefix: str | None = None
 
     @property
     def is_support(self) -> bool:
         return self.support_grant_id is not None
+
+    @property
+    def is_service_account(self) -> bool:
+        return self.service_account_id is not None
 
     @property
     def has_delegation(self) -> bool:
@@ -236,6 +250,10 @@ class TenantAuditProxy:
             fields["support_grant_id"] = str(self.support_grant_id)
         if self.support_platform_account_id is not None:
             fields["support_platform_account_id"] = str(self.support_platform_account_id)
+        if self.service_account_id is not None:
+            fields["service_account_id"] = str(self.service_account_id)
+        if self.service_account_key_prefix is not None:
+            fields["service_account_key_prefix"] = self.service_account_key_prefix
         return fields
 
 
@@ -1388,6 +1406,84 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                 }
             ),
         ),
+        TenantAuditAction.SERVICE_ACCOUNT_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "name": str,
+                    "primary_department_id": str,
+                    "role_assignment_count": int,
+                }
+            ),
+        ),
+        TenantAuditAction.SERVICE_ACCOUNT_UPDATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "name_from": str,
+                    "name_to": str,
+                    "description_from": (str, type(None)),
+                    "description_to": (str, type(None)),
+                    "from_department_id": str,
+                    "to_department_id": str,
+                    "role_assignments_changed": bool,
+                    "role_assignment_count": int,
+                }
+            ),
+        ),
+        TenantAuditAction.SERVICE_ACCOUNT_STATUS_CHANGED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "from_status": str,
+                    "to_status": str,
+                }
+            ),
+        ),
+        TenantAuditAction.SERVICE_ACCOUNT_KEY_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "service_account_code": str,
+                    "key_id": str,
+                    "key_prefix": str,
+                    "name": str,
+                    "allowed_cidrs_count": int,
+                    "expires_at": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.SERVICE_ACCOUNT_KEY_REVOKED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "service_account_code": str,
+                    "key_id": str,
+                    "key_prefix": str,
+                    "name": str,
+                }
+            ),
+        ),
+        TenantAuditAction.SERVICE_ACCOUNT_AUTH_DENIED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.SYSTEM}),
+            detail_field_types=MappingProxyType(
+                {
+                    "service_account_code": str,
+                    "key_prefix": str,
+                    "client_ip": (str, type(None)),
+                    "operation_id": str,
+                }
+            ),
+        ),
     }
 )
 
@@ -1530,6 +1626,10 @@ async def write_tenant_audit(
             effective_actor_employee_id = None
             if not isinstance(effective_actor_account_id, UUID):
                 raise ValueError("排障会话执行审计时必须提供有效的平台管理员 actor_account_id")
+        elif resolved_proxy is not None and resolved_proxy.is_service_account:
+            effective_actor_account_id = None
+            if not isinstance(effective_actor_employee_id, UUID):
+                raise ValueError("服务账号执行审计时必须提供有效的 actor_employee_id")
         elif allow_platform_actor:
             if not isinstance(effective_actor_account_id, UUID):
                 raise ValueError("平台管理员跨层级执行租户审计时必须提供有效的 actor_account_id")

@@ -175,11 +175,12 @@ async def upload_announcement_asset(
             clock=lambda: now,
         )
         fresh_ctx = guard.ctx
+        owner_account_id = fresh_ctx.require_human_account_id("服务账号不支持上传公告素材")
         record, final_path = await files_service.stage_upload(
             tenant_session,
             platform_session,
             tenant_id=fresh_ctx.tenant_id,
-            owner_account_id=fresh_ctx.account_id,
+            owner_account_id=owner_account_id,
             owner_employee_id=fresh_ctx.employee_id,
             purpose=upload_purpose,
             filename=upload.filename or "",
@@ -582,10 +583,11 @@ async def create_draft(
         await tenant_session.flush()
 
         if staged_to_bind:
+            owner_account_id = fresh_ctx.require_human_account_id("服务账号不支持绑定公告素材")
             await files_service.bind_files(
                 tenant_session,
                 file_ids=staged_to_bind,
-                owner_account_id=fresh_ctx.account_id,
+                owner_account_id=owner_account_id,
                 object_type=ANNOUNCEMENT_OBJECT_TYPE,
                 object_id=str(ann.id),
                 target_category=FileCategory.ANNOUNCEMENT_ASSET,
@@ -1021,10 +1023,11 @@ async def save_draft(
                 actor_owner_id=fresh_ctx.employee_id,
             )
             if staged_to_bind:
+                owner_account_id = fresh_ctx.require_human_account_id("服务账号不支持绑定公告素材")
                 await files_service.bind_files(
                     tenant_session,
                     file_ids=staged_to_bind,
-                    owner_account_id=fresh_ctx.account_id,
+                    owner_account_id=owner_account_id,
                     object_type=ANNOUNCEMENT_OBJECT_TYPE,
                     object_id=str(ann.id),
                     target_category=FileCategory.ANNOUNCEMENT_ASSET,
@@ -1397,12 +1400,13 @@ async def copy_announcement(
         new_ann_id = uuid4()
         new_content = sanitized
         if ref_file_ids:
+            owner_account_id = fresh_ctx.require_human_account_id("服务账号不支持复制公告素材")
             cloned_map, created_paths = await files_service.duplicate_files(
                 tenant_session,
                 platform_session,
                 tenant_id=fresh_ctx.tenant_id,
                 file_ids=ref_file_ids,
-                owner_account_id=fresh_ctx.account_id,
+                owner_account_id=owner_account_id,
                 owner_employee_id=fresh_ctx.employee_id,
                 object_type=ANNOUNCEMENT_OBJECT_TYPE,
                 object_id=str(new_ann_id),

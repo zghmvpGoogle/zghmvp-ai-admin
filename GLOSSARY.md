@@ -232,7 +232,7 @@ _Avoid_: 公告历史记录、发布副本
 _Avoid_: 动态受众、实时收件列表
 
 **强制公告 / 强制模式门禁**：
-路由守卫第 4b 步（`app/auth/announcement_gate.py`，位于 `password_change_required` 之后、平台/租户会话判定之前）对当前会话实时核查生效中的未确认强制公告（`status='active'`、`enforced=true`、`acknowledged_at IS NULL` 且未过期）；存在任一条时除 9 个签定放行 `operationId` 外一律返回 403 `ANNOUNCEMENT_ACK_REQUIRED`（含 AI 对话与产物下载）。按作用域区分生效范围：**平台级强制公告**按平台账号生效并覆盖该账号的全部工作区会话（含 `platform` 平台管理会话与各 `tenant` 租户工作会话），任一工作区确认后全账号解除拦截；**租户级强制公告**仅在该租户的租户工作会话内生效，不影响其他租户或平台管理会话。
+路由守卫第 4b 步（`app/auth/announcement_gate.py`，位于 `password_change_required` 之后、平台/租户会话判定之前）对当前会话实时核查生效中的未确认强制公告（`status='active'`、`enforced=true`、`acknowledged_at IS NULL` 且未过期）；存在任一条时除 9 个签定放行 `operationId` 外一律返回 403 `ANNOUNCEMENT_ACK_REQUIRED`（含 AI 对话与产物下载）。按作用域区分生效范围：**平台级强制公告**按平台账号生效，服务端 `announcement_gate` 拦截该账号在各租户的非排障 `tenant` 工作会话（不拦截 `pending_tenant`、`platform`、排障会话或服务账号 API 密钥），任一租户确认后全账号解除拦截；**租户级强制公告**仅在该租户的非排障租户工作会话内生效，不影响其他租户或平台管理会话。
 _Avoid_: 前端弹窗拦截、公告过滤器
 
 **首次查看时间**：

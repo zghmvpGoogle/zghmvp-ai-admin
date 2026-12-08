@@ -195,6 +195,12 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.AI_CONFIRMATION_DECIDED: "提交 AI 写操作确认决定",
         TenantAuditAction.AI_WRITE_CONFIRMED: "确认执行 AI 写操作",
         TenantAuditAction.AI_WRITE_REJECTED: "拒绝或作废 AI 写操作",
+        TenantAuditAction.SERVICE_ACCOUNT_CREATED: "创建服务账号",
+        TenantAuditAction.SERVICE_ACCOUNT_UPDATED: "编辑服务账号",
+        TenantAuditAction.SERVICE_ACCOUNT_STATUS_CHANGED: "变更服务账号状态",
+        TenantAuditAction.SERVICE_ACCOUNT_KEY_CREATED: "签发服务账号 API 密钥",
+        TenantAuditAction.SERVICE_ACCOUNT_KEY_REVOKED: "吊销服务账号 API 密钥",
+        TenantAuditAction.SERVICE_ACCOUNT_AUTH_DENIED: "服务账号 API 密钥鉴权被拒",
     }
 )
 
@@ -520,6 +526,15 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "severity": "告警级别",
         "voided_task_count": "作废任务数",
         "wal_cleaned": "是否已清理过期 WAL",
+        "service_account_id": "服务账号编号",
+        "service_account_code": "服务账号编码",
+        "service_account_key_prefix": "API 密钥前缀",
+        "key_id": "API 密钥编号",
+        "key_prefix": "API 密钥前缀",
+        "allowed_cidrs_count": "允许来源网段数",
+        "role_assignment_count": "角色分配数",
+        "role_assignments_changed": "是否变更角色授权",
+        "client_ip": "来源 IP",
     }
 )
 

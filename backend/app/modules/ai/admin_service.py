@@ -1503,6 +1503,7 @@ async def run_tenant_ai_key_test(
     probe_fn: ConnectionProbeFn | None = None,
 ) -> TestAiConnectionResponse:
     """租户侧安全测试连接：使用本租户自有密钥访问核准固定地址，受每账号每分钟 5 次与套餐 RPM 双重限流。"""
+    actor_account_id = ctx.require_human_account_id("服务账号不支持测试租户 AI 供应商连接")
     code = _parse_provider_code(raw_provider_code, app_env=app_env, allow_dev_local=False)
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
 
@@ -1516,17 +1517,17 @@ async def run_tenant_ai_key_test(
         await check_and_record_user_rate_limit(
             platform_session,
             tenant_id=ctx.tenant_id,
-            account_id=ctx.account_id,
+            account_id=actor_account_id,
             limit_per_minute=int(rpm_limit),
             now=effective_now,
         )
 
     # 2) 测试连接专用每账号每分钟 5 次限流
-    lock_key = _advisory_lock_key("ai_conn_test_tenant", ctx.tenant_id, ctx.account_id)
+    lock_key = _advisory_lock_key("ai_conn_test_tenant", ctx.tenant_id, actor_account_id)
     await tenant_session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
     recent_count, oldest_at = await audit_service.count_recent_tenant_audit_actions(
         tenant_session,
-        actor_account_id=ctx.account_id,
+        actor_account_id=actor_account_id,
         action=TenantAuditAction.AI_CONNECTION_TESTED,
         since=effective_now - timedelta(seconds=RATE_WINDOW_SECONDS),
     )

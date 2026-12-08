@@ -967,11 +967,12 @@ async def stream_ai_chat(
         # 结束前面的只读隐式事务，再开启短写事务
         await p_sess.rollback()
         await t_sess.rollback()
+        actor_account_id = ctx.require_human_account_id("服务账号不支持调用 AI 助手对话")
         async with p_sess.begin():
             await check_and_record_user_rate_limit(
                 p_sess,
                 tenant_id=ctx.tenant_id,
-                account_id=ctx.account_id,
+                account_id=actor_account_id,
                 limit_per_minute=route.requests_per_user_per_minute,
                 now=now,
             )
@@ -1055,7 +1056,7 @@ async def stream_ai_chat(
                         ) = await claim_paused_run_for_resume(
                             t_sess,
                             conversation_id=conversation_id,
-                            account_id=ctx.account_id,
+                            account_id=actor_account_id,
                             session_id=session_id,
                             session_version=session_version,
                             now=now,
@@ -1094,7 +1095,7 @@ async def stream_ai_chat(
                 def _make_check_deps(fresh_tctx: TenantContext) -> AiRunDeps:
                     return AiRunDeps(
                         tenant_id=ctx.tenant_id,
-                        account_id=ctx.account_id,
+                        account_id=actor_account_id,
                         employee_id=employee_id,
                         session_id=session_id,
                         session_version=session_version,
@@ -1189,7 +1190,7 @@ async def stream_ai_chat(
 
     deps = AiRunDeps(
         tenant_id=ctx.tenant_id,
-        account_id=ctx.account_id,
+        account_id=actor_account_id,
         employee_id=employee_id,
         session_id=session_id,
         session_version=session_version,
@@ -1207,7 +1208,7 @@ async def stream_ai_chat(
     gateway_model = GatewayModel(
         route=route,
         tenant_id=ctx.tenant_id,
-        account_id=ctx.account_id,
+        account_id=actor_account_id,
         employee_id=employee_id,
         run_id=run_id,
         conversation_id=conversation_id,
@@ -1549,11 +1550,12 @@ async def _run_page_ai_core[T](
         )
         await p_sess.rollback()
         await t_sess.rollback()
+        actor_account_id = ctx.require_human_account_id("服务账号不支持调用页面 AI 辅助")
         async with p_sess.begin():
             await check_and_record_user_rate_limit(
                 p_sess,
                 tenant_id=ctx.tenant_id,
-                account_id=ctx.account_id,
+                account_id=actor_account_id,
                 limit_per_minute=route.requests_per_user_per_minute,
                 now=now,
             )
@@ -1588,7 +1590,7 @@ async def _run_page_ai_core[T](
     gateway_model = GatewayModel(
         route=route,
         tenant_id=ctx.tenant_id,
-        account_id=ctx.account_id,
+        account_id=actor_account_id,
         employee_id=employee_id,
         run_id=run_id,
         conversation_id=None,
@@ -1599,7 +1601,7 @@ async def _run_page_ai_core[T](
     )
     deps = AiRunDeps(
         tenant_id=ctx.tenant_id,
-        account_id=ctx.account_id,
+        account_id=actor_account_id,
         employee_id=employee_id,
         session_id=session_id,
         session_version=session_version,
@@ -1779,6 +1781,7 @@ async def _build_prepare_deps(
     clock: Callable[[], datetime],
 ) -> AiRunDeps:
     employee_id = _require_employee_id(ctx)
+    actor_account_id = ctx.require_human_account_id("服务账号不支持调用页面 AI 辅助")
     now = clock().astimezone(UTC)
     async with (
         platform_session_factory() as p_s,
@@ -1789,7 +1792,7 @@ async def _build_prepare_deps(
         raise AppError(ErrorCode.PERMISSION_DENIED, "您没有当前业务页面的访问或操作权限")
     return AiRunDeps(
         tenant_id=ctx.tenant_id,
-        account_id=ctx.account_id,
+        account_id=actor_account_id,
         employee_id=employee_id,
         session_id=session_id,
         session_version=session_version,

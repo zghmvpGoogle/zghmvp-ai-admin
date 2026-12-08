@@ -20,6 +20,7 @@ export * from './plans/plans';
 export * from './platform/platform';
 export * from './profile/profile';
 export * from './roles/roles';
+export * from './service-accounts/service-accounts';
 export * from './session/session';
 export * from './settings/settings';
 export * from './support/support';

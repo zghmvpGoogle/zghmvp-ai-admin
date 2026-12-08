@@ -29,18 +29,33 @@ from app.auth.permissions import (
 from app.auth.policy_loader import load_raw_grants
 from app.auth.policy_runtime import PolicyRuntime, get_policy_runtime
 from app.auth.policy_version import lock_policy_version
-from app.auth.routes import PASSWORD_CHANGE_ALLOWED_OPERATIONS, RouteCategory, parse_route_policy
+from app.auth.routes import PASSWORD_CHANGE_ALLOWED_OPERATIONS, RouteCategory, RoutePolicy, parse_route_policy
+from app.auth.service_keys import (
+    SERVICE_KEY_PREFIX,
+    is_client_ip_allowed,
+    is_service_account_forbidden_permission,
+    normalize_client_ip,
+    parse_service_account_key,
+    verify_service_account_key_hash,
+)
 from app.auth.tenant_admins import (
     TENANT_ADMIN_GUARD_LOCK_TIMEOUT,
     AvailableTenantAdmins,
     lock_tenant_membership_guard,
     query_available_tenant_admins_under_locks,
 )
-from app.auth.tenant_audit import TenantAuditProxy, set_current_tenant_audit_proxy
+from app.auth.tenant_audit import (
+    TenantAuditAction,
+    TenantAuditActorType,
+    TenantAuditOutcome,
+    TenantAuditProxy,
+    set_current_tenant_audit_proxy,
+    write_tenant_audit,
+)
 from app.auth.workspace_access import verify_support_grant_live, verify_tenant_workspace_access
 from app.core.config_store import ensure_tenant_config_loaded
 from app.core.errors import AppError, ErrorCode
-from app.core.request_id import get_request_id
+from app.core.request_id import get_client_ip, get_request_id
 from app.core.settings import Settings
 from app.core.tokens import (
     CSRF_HEADER_NAME,
@@ -59,6 +74,12 @@ from app.db.platform.plans import Plan
 from app.db.platform.support_access import SupportAccessGrant
 from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
 from app.db.tenant.employees import Employee, EmployeeType
+from app.db.tenant.service_accounts import (
+    ServiceAccount,
+    ServiceAccountKey,
+    ServiceAccountKeyStatus,
+    ServiceAccountStatus,
+)
 from app.tenancy import (
     TenantUnavailableReason,
     decision_to_app_error,
@@ -276,6 +297,12 @@ async def enter_tenant_write_guard(
     """统一租户写入口守卫：强制 P -> T 连接池与锁序，并在锁内复核实时会话、成员、租户、员工与授权。"""
     if ctx.is_support_session:
         raise AppError(ErrorCode.PERMISSION_DENIED, "排障会话仅允许只读操作，禁止执行写入")
+    if (
+        ctx.is_service_account
+        and required_permission is not None
+        and is_service_account_forbidden_permission(required_permission)
+    ):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "服务账号禁止执行该管理或审批操作")
     if tenant_session.in_transaction():
         raise RuntimeError("租户写守卫必须在租户库事务起点调用：禁止先持有租户库锁再取平台库锁")
 
@@ -294,26 +321,32 @@ async def enter_tenant_write_guard(
 
         prelocked_accounts: dict[UUID, PlatformAccount] = {}
         lowered_logins = sorted({login.strip().lower() for login in extra_account_logins if login.strip()})
-        merged_account_ids = sorted({ctx.account_id, *extra_account_ids, *extra_platform_admin_ids})
+        base_account_ids: set[UUID] = {*extra_account_ids, *extra_platform_admin_ids}
+        if ctx.account_id is not None:
+            base_account_ids.add(ctx.account_id)
+        merged_account_ids = sorted(base_account_ids)
         if extra_account_ids or lowered_logins or extra_platform_admin_ids:
-            account_clauses = [PlatformAccount.id.in_(merged_account_ids)]
+            account_clauses = []
+            if merged_account_ids:
+                account_clauses.append(PlatformAccount.id.in_(merged_account_ids))
             if lowered_logins:
                 account_clauses.append(func.lower(PlatformAccount.username).in_(lowered_logins))
                 account_clauses.append(func.lower(PlatformAccount.email).in_(lowered_logins))
-            locked_acc_rows = (
-                (
-                    await platform_session.execute(
-                        select(PlatformAccount)
-                        .where(or_(*account_clauses))
-                        .order_by(PlatformAccount.id.asc())
-                        .with_for_update(read=True)
-                        .execution_options(populate_existing=True)
+            if account_clauses:
+                locked_acc_rows = (
+                    (
+                        await platform_session.execute(
+                            select(PlatformAccount)
+                            .where(or_(*account_clauses))
+                            .order_by(PlatformAccount.id.asc())
+                            .with_for_update(read=True)
+                            .execution_options(populate_existing=True)
+                        )
                     )
+                    .scalars()
+                    .all()
                 )
-                .scalars()
-                .all()
-            )
-            prelocked_accounts = {acc.id: acc for acc in locked_acc_rows}
+                prelocked_accounts = {acc.id: acc for acc in locked_acc_rows}
 
         prelocked_admins: dict[UUID, PlatformAdmin] = {}
         if extra_platform_admin_ids:
@@ -363,7 +396,10 @@ async def enter_tenant_write_guard(
         await lock_policy_version(tenant_session)
 
         now = read_clock(clock)
-        if ctx.session_id is not None:
+        membership: TenantMembership | None = None
+        if ctx.is_service_account:
+            pass
+        elif ctx.session_id is not None:
             actor_row = (
                 await platform_session.execute(
                     select(ServerSession, PlatformAccount, TenantMembership)
@@ -400,6 +436,8 @@ async def enter_tenant_write_guard(
             if server_session.support_grant_id is not None:
                 raise AppError(ErrorCode.PERMISSION_DENIED, "排障会话仅允许只读操作，禁止执行写入")
         else:
+            if ctx.account_id is None:
+                raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，无法执行租户写操作")
             cli_actor_row = (
                 await platform_session.execute(
                     select(PlatformAccount, TenantMembership)
@@ -422,18 +460,19 @@ async def enter_tenant_write_guard(
                 "租户不存在或不可用",
                 detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
             )
-        if membership is None:
-            raise AppError(
-                ErrorCode.TENANT_UNAVAILABLE,
-                "您不是该租户的成员",
-                detail={"reason": TenantUnavailableReason.NOT_MEMBER.value},
-            )
-        if membership.status is not TenantMembershipStatus.ACTIVE:
-            raise AppError(
-                ErrorCode.TENANT_UNAVAILABLE,
-                "您在该租户的成员资格已停用",
-                detail={"reason": TenantUnavailableReason.MEMBERSHIP_DISABLED.value},
-            )
+        if not ctx.is_service_account:
+            if membership is None:
+                raise AppError(
+                    ErrorCode.TENANT_UNAVAILABLE,
+                    "您不是该租户的成员",
+                    detail={"reason": TenantUnavailableReason.NOT_MEMBER.value},
+                )
+            if membership.status is not TenantMembershipStatus.ACTIVE:
+                raise AppError(
+                    ErrorCode.TENANT_UNAVAILABLE,
+                    "您在该租户的成员资格已停用",
+                    detail={"reason": TenantUnavailableReason.MEMBERSHIP_DISABLED.value},
+                )
 
         decision = evaluate_tenant_access(
             exists=True,
@@ -456,36 +495,65 @@ async def enter_tenant_write_guard(
                 detail={"permission": required_permission},
             )
 
-        caller_emp_exists = (
-            await tenant_session.execute(
-                select(Employee.id).where(
-                    Employee.id == ctx.employee_id,
-                    Employee.account_id == ctx.account_id,
-                    Employee.employee_type == EmployeeType.MEMBER.value,
+        if ctx.is_service_account:
+            sa_row = (
+                await tenant_session.execute(
+                    select(ServiceAccount, ServiceAccountKey, Employee)
+                    .join(ServiceAccountKey, ServiceAccountKey.service_account_id == ServiceAccount.id)
+                    .join(Employee, Employee.id == ServiceAccount.employee_id)
+                    .where(
+                        ServiceAccount.id == ctx.service_account_id,
+                        ServiceAccount.employee_id == ctx.employee_id,
+                        ServiceAccountKey.id == ctx.service_account_key_id,
+                        Employee.employee_type == EmployeeType.SERVICE.value,
+                    )
+                    .execution_options(populate_existing=True)
                 )
+            ).one_or_none()
+            if sa_row is None:
+                raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, "API 密钥无效或已失效")
+            live_sa, live_key, _live_emp = sa_row
+            if (
+                live_sa.status != ServiceAccountStatus.ENABLED.value
+                or live_key.status != ServiceAccountKeyStatus.ACTIVE.value
+                or (live_key.expires_at is not None and live_key.expires_at <= now)
+            ):
+                raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, "API 密钥无效或已失效")
+            effective_plan_permissions = frozenset(
+                code for code in live_plan_permissions if not is_service_account_forbidden_permission(code)
             )
-        ).scalar_one_or_none()
-        if caller_emp_exists is None:
-            raise AppError(
-                ErrorCode.TENANT_UNAVAILABLE,
-                "当前账号在该租户中缺少员工资料",
-                detail={"reason": TenantUnavailableReason.PROFILE_MISSING.value},
-            )
+        else:
+            caller_emp_exists = (
+                await tenant_session.execute(
+                    select(Employee.id).where(
+                        Employee.id == ctx.employee_id,
+                        Employee.account_id == ctx.account_id,
+                        Employee.employee_type == EmployeeType.MEMBER.value,
+                    )
+                )
+            ).scalar_one_or_none()
+            if caller_emp_exists is None:
+                raise AppError(
+                    ErrorCode.TENANT_UNAVAILABLE,
+                    "当前账号在该租户中缺少员工资料",
+                    detail={"reason": TenantUnavailableReason.PROFILE_MISSING.value},
+                )
+            effective_plan_permissions = live_plan_permissions
 
         fresh_grants = await load_tenant_grants(
             tenant_session,
             tenant_id=ctx.tenant_id,
             employee_id=ctx.employee_id,
-            plan_permissions=live_plan_permissions,
+            plan_permissions=effective_plan_permissions,
             cache=None,
             fresh=True,
             now=now,
-            platform_session=platform_session,
+            platform_session=None if ctx.is_service_account else platform_session,
         )
         if required_permission is not None and not fresh_grants.has_permission_anywhere(required_permission):
             raise AppError(ErrorCode.PERMISSION_DENIED, "无权执行此操作")
 
-        fresh_ctx = replace(ctx, plan_permissions=live_plan_permissions, grants=fresh_grants)
+        fresh_ctx = replace(ctx, plan_permissions=effective_plan_permissions, grants=fresh_grants)
         if required_permission is not None and fresh_grants.raw.delegation_layers:
             fresh_ctx.delegation_tracker.record(
                 fresh_grants.raw.delegations_used_for_permission_anywhere(required_permission)
@@ -516,6 +584,192 @@ async def enter_tenant_write_guard(
         raise
 
 
+async def _authenticate_service_account_api_key(
+    *,
+    request: Request,
+    token: str,
+    policy: RoutePolicy,
+    operation_id: str,
+    now: datetime,
+) -> None:
+    """服务账号 API 密钥鉴权：仅允许 RouteCategory.TENANT，经统一租户门禁、CIDR 校验与权限引擎。"""
+    if policy.category is not RouteCategory.TENANT:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "API 密钥仅允许访问租户业务接口")
+    if policy.permission is None:
+        raise RuntimeError("tenant 类路由缺少有效权限码")
+
+    parsed = parse_service_account_key(token)
+    if parsed is None:
+        raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, "API 密钥无效或已失效")
+    tenant_code, key_hash = parsed
+
+    factory = _get_platform_session_factory(request)
+    raw_client_ip = get_client_ip() or (request.client.host if request.client is not None else None)
+    normalized_ip = normalize_client_ip(raw_client_ip)
+    request.state.support_audit_meta = None
+    request.state.route_operation_id = operation_id
+
+    async with factory() as db_session:
+        tenant_row = (
+            await db_session.execute(
+                select(Tenant, Plan).outerjoin(Plan, Plan.id == Tenant.plan_id).where(Tenant.code == tenant_code)
+            )
+        ).one_or_none()
+        if tenant_row is None:
+            raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, "API 密钥无效或已失效")
+        tenant, plan = tenant_row
+
+        decision = evaluate_tenant_access(
+            exists=True,
+            lifecycle_status=tenant.lifecycle_status,
+            schema_revision=tenant.schema_revision,
+            expected_schema_head=get_tenant_schema_head(),
+            expires_at=tenant.expires_at,
+            now=now,
+        )
+        if not decision.allowed:
+            raise decision_to_app_error(decision)
+        if plan is None:
+            raise RuntimeError(f"租户 {tenant.id} 绑定的功能套餐不存在")
+
+        plan_permissions = frozenset(plan.permission_codes)
+        if policy.permission not in plan_permissions:
+            raise AppError(
+                ErrorCode.PLAN_LIMIT_EXCEEDED,
+                "当前租户功能套餐未包含此功能权限",
+                detail={"permission": policy.permission},
+            )
+        if is_service_account_forbidden_permission(policy.permission):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "服务账号禁止访问该管理或审批接口")
+
+        effective_plan_permissions = frozenset(
+            code for code in plan_permissions if not is_service_account_forbidden_permission(code)
+        )
+
+        denied_reason: str | None = None
+        denied_error: AppError | None = None
+        matched_key_id: UUID | None = None
+        matched_key_prefix: str = ""
+        matched_sa_id: UUID | None = None
+        matched_sa_code: str = ""
+        matched_emp_id: UUID | None = None
+        grants: TenantGrants | None = None
+
+        async with open_tenant_session(tenant.id, platform_session=db_session, now=now) as tenant_session:
+            async with tenant_session.begin():
+                await tenant_session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+                record_row = (
+                    await tenant_session.execute(
+                        select(ServiceAccountKey, ServiceAccount, Employee)
+                        .join(ServiceAccount, ServiceAccount.id == ServiceAccountKey.service_account_id)
+                        .join(Employee, Employee.id == ServiceAccount.employee_id)
+                        .where(ServiceAccountKey.key_hash == key_hash)
+                    )
+                ).one_or_none()
+                if record_row is None:
+                    raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, "API 密钥无效或已失效")
+
+                key_row, sa_row, emp_row = record_row
+                if not verify_service_account_key_hash(key_hash, key_row.key_hash):
+                    raise AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, "API 密钥无效或已失效")
+
+                matched_key_id = key_row.id
+                matched_key_prefix = key_row.key_prefix
+                matched_sa_id = sa_row.id
+                matched_sa_code = sa_row.code
+                matched_emp_id = emp_row.id
+
+                if emp_row.employee_type != EmployeeType.SERVICE.value:
+                    denied_reason = "invalid_subject_type"
+                    denied_error = AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, "API 密钥无效或已失效")
+                elif sa_row.status != ServiceAccountStatus.ENABLED.value:
+                    denied_reason = "service_account_disabled"
+                    denied_error = AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, "API 密钥无效或已失效")
+                elif key_row.status != ServiceAccountKeyStatus.ACTIVE.value:
+                    denied_reason = "key_revoked"
+                    denied_error = AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, "API 密钥无效或已失效")
+                elif key_row.expires_at is not None and key_row.expires_at <= now:
+                    denied_reason = "key_expired"
+                    denied_error = AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, "API 密钥无效或已失效")
+                elif key_row.allowed_cidrs and not is_client_ip_allowed(raw_client_ip, key_row.allowed_cidrs):
+                    denied_reason = "ip_not_allowed"
+                    denied_error = AppError(ErrorCode.PERMISSION_DENIED, "当前来源 IP 不在该 API 密钥允许范围内")
+                else:
+                    policy_runtime = _get_policy_runtime(request)
+                    grants = await load_tenant_grants(
+                        tenant_session,
+                        tenant_id=tenant.id,
+                        employee_id=emp_row.id,
+                        plan_permissions=effective_plan_permissions,
+                        cache=policy_runtime.cache,
+                        now=now,
+                        platform_session=None,
+                    )
+                    await ensure_tenant_config_loaded(tenant.id, tenant_session=tenant_session)
+
+            if denied_error is not None:
+                assert denied_reason is not None
+                async with tenant_session.begin():
+                    await write_tenant_audit(
+                        tenant_session,
+                        action=TenantAuditAction.SERVICE_ACCOUNT_AUTH_DENIED,
+                        actor_type=TenantAuditActorType.SYSTEM,
+                        outcome=TenantAuditOutcome.DENIED,
+                        denied_reason=denied_reason,
+                        target_type="service_account_key",
+                        target_id=matched_key_id,
+                        detail={
+                            "service_account_code": matched_sa_code,
+                            "key_prefix": matched_key_prefix,
+                            "client_ip": normalized_ip,
+                            "operation_id": operation_id,
+                        },
+                    )
+                raise denied_error
+
+            assert grants is not None
+            assert matched_sa_id is not None
+            assert matched_emp_id is not None
+            assert matched_key_id is not None
+
+            if not grants.has_permission_anywhere(policy.permission):
+                raise AppError(ErrorCode.PERMISSION_DENIED, "无权执行此操作")
+
+            # 在独立短写事务中记录最近使用时间与来源 IP，避免污染下游只读租户会话
+            async with tenant_session.begin():
+                await tenant_session.execute(
+                    update(ServiceAccountKey)
+                    .where(ServiceAccountKey.id == matched_key_id)
+                    .values(last_used_at=now, last_used_ip=normalized_ip)
+                )
+
+        set_current_tenant_audit_proxy(
+            TenantAuditProxy(
+                service_account_id=matched_sa_id,
+                service_account_key_prefix=matched_key_prefix,
+            )
+        )
+        tenant_context = TenantContext(
+            tenant_id=tenant.id,
+            tenant_code=tenant.code,
+            tenant_name=tenant.name,
+            account_id=None,
+            employee_id=matched_emp_id,
+            session_id=None,
+            session_version=0,
+            plan_permissions=effective_plan_permissions,
+            request_id=get_request_id(),
+            grants=grants,
+            service_account_id=matched_sa_id,
+            service_account_code=matched_sa_code,
+            service_account_key_id=matched_key_id,
+            service_account_key_prefix=matched_key_prefix,
+        )
+        request.state.auth_session = None
+        request.state.tenant_context = tenant_context
+        request.state.request_now = now
+
+
 async def enforce_route_policy(
     request: Request,
     clock: ClockDep,
@@ -532,10 +786,20 @@ async def enforce_route_policy(
         request.state.request_now = None
         return None
 
-    # 第 1 步：校验 Bearer 访问令牌签名、结构与有效期
+    # 第 1 步：提取 Bearer 令牌；服务账号 API 密钥（zghk_ 前缀）走独立租户鉴权通道
     token = _extract_bearer_token(request)
     settings = _get_app_settings(request)
     now = read_clock(clock)
+    if token.startswith(SERVICE_KEY_PREFIX):
+        await _authenticate_service_account_api_key(
+            request=request,
+            token=token,
+            policy=policy,
+            operation_id=route.operation_id or "",
+            now=now,
+        )
+        return None
+
     claims = decode_access_token(
         token,
         signing_key=settings.token_signing_key.get_secret_value(),
@@ -825,9 +1089,11 @@ def get_tenant_context(
     request: Request,
 ) -> TenantContext:
     """获取经第 1–9 步核对后的当前租户上下文并向 OpenAPI 声明 BearerAuth；仅允许在租户类路由使用。"""
+    tenant_context: object = getattr(request.state, "tenant_context", None)
+    if isinstance(tenant_context, TenantContext) and tenant_context.is_service_account:
+        return tenant_context
     if auth_session is None or auth_session.session_type is not SessionType.TENANT:
         raise RuntimeError("非租户类路由不能注入 TenantContextDep")
-    tenant_context: object = getattr(request.state, "tenant_context", None)
     if not isinstance(tenant_context, TenantContext):
         raise RuntimeError("当前请求缺少租户上下文，请确认路由已声明 RouteCategory.TENANT")
     if tenant_context.session_id is None:

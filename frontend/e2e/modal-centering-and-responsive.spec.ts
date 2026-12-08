@@ -85,6 +85,7 @@ const TENANT_ROUTES: readonly string[] = [
   '/system/announcements/new',
   '/system/support-access',
   '/system/dictionaries',
+  '/system/service-accounts',
   '/system/settings',
   '/system/ai-settings',
   '/system/files',

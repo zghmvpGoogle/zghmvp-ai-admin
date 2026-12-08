@@ -61,10 +61,12 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "grant_id",
         "group_id",
         "item_id",
+        "key_id",
         "provider_code",
         "role_id",
         "rule_id",
         "scene",
+        "service_account_id",
         "source_id",
         "source_type",
         "template_id",
@@ -247,6 +249,21 @@ def _build_minimal_payload(
         "runAiListFilter": {"list_id": "employees", "instruction": "探测"},
         "runAiRecordSummary": {"record_type": "employee", "record_id": tb_emp},
         "runAiWritingAssist": {"scene": "announcement", "instruction": "探测", "draft_text": "正文"},
+        "createServiceAccount": {
+            "code": f"probe_sa_{uuid4().hex[:6]}",
+            "name": "跨租户探测服务账号",
+            "primary_department_id": tb_dept,
+            "role_assignments": [{"role_id": tb_role, "department_id": tb_dept}],
+        },
+        "updateServiceAccount": {
+            "expected_version": 1,
+            "name": "跨租户篡改服务账号",
+            "primary_department_id": tb_dept,
+            "role_assignments": [],
+        },
+        "disableServiceAccount": {"expected_version": 1},
+        "enableServiceAccount": {"expected_version": 1},
+        "createServiceAccountKey": {"name": "跨租户探测密钥", "allowed_cidrs": [], "expires_at": None},
     }
     if op_id in custom:
         return custom[op_id]
@@ -379,6 +396,29 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 assert r_tpl.status_code in (200, 201), r_tpl.text
                 tb_tpl_id = str(r_tpl.json()["template_id"])
 
+                canary_sa = f"CANARY_TB_SA_{uuid4().hex[:6]}"
+                r_sa = client.post(
+                    "/api/v1/tenant/service-accounts",
+                    headers=tb_headers,
+                    json={
+                        "code": f"tb_sa_{uuid4().hex[:6]}",
+                        "name": canary_sa,
+                        "description": "租户B哨兵服务账号",
+                        "primary_department_id": tb_dept_id,
+                        "role_assignments": [{"role_id": tb_role_id, "department_id": tb_dept_id}],
+                    },
+                )
+                assert r_sa.status_code in (200, 201), r_sa.text
+                tb_sa_id = str(r_sa.json()["id"])
+
+                r_sa_key = client.post(
+                    f"/api/v1/tenant/service-accounts/{tb_sa_id}/keys",
+                    headers=tb_headers,
+                    json={"name": f"{canary_sa}_KEY", "allowed_cidrs": [], "expires_at": None},
+                )
+                assert r_sa_key.status_code in (200, 201), r_sa_key.text
+                tb_key_id = str(r_sa_key.json()["key"]["id"])
+
                 tenant_b_ids: dict[str, str] = {
                     "announcement_id": tb_ann_id,
                     "approval_id": str(uuid4()),
@@ -393,10 +433,12 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     "grant_id": str(uuid4()),
                     "group_id": tb_group_id,
                     "item_id": tb_item_id,
+                    "key_id": tb_key_id,
                     "provider_code": "deepseek",
                     "role_id": tb_role_id,
                     "rule_id": str(uuid4()),
                     "scene": "chat_assistant",
+                    "service_account_id": tb_sa_id,
                     "source_id": str(uuid4()),
                     "source_type": "direct_grant",
                     "template_id": tb_tpl_id,
@@ -414,6 +456,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     canary_conv,
                     canary_role,
                     canary_tpl,
+                    canary_sa,
                     tb_dept_id,
                     tb_role_id,
                     tb_group_id,
@@ -422,6 +465,8 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     tb_ann_id,
                     tb_conv_id,
                     tb_tpl_id,
+                    tb_sa_id,
+                    tb_key_id,
                 )
 
                 # 2. 切换为租户 A 全权管理员并挂载日志捕获

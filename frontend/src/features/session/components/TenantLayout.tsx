@@ -36,6 +36,7 @@ const TENANT_ROUTE_PERMISSION_RULES: ReadonlyArray<{ prefix: string; permission:
   { prefix: '/system/announcements', permission: 'announcement:item:read' },
   { prefix: '/system/support-access', permission: 'support:access:read' },
   { prefix: '/system/dictionaries', permission: 'dictionary:type:read' },
+  { prefix: '/system/service-accounts', permission: 'system:service_account:read' },
   { prefix: '/system/settings', permission: 'setting:config:read' },
   { prefix: '/system/files', permission: 'file:item:read' },
   { prefix: '/system/audit', permission: 'audit:log:read' },

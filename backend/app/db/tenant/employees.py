@@ -22,30 +22,36 @@ from app.db.tenant.base import TenantBase
 
 
 class EmployeeType(StrEnum):
-    """租户员工类型：内置系统用户（无账号编号，不可登录）或普通成员。"""
+    """租户员工类型：内置系统用户（无账号编号，不可登录）、普通成员或服务账号主体。"""
 
     SYSTEM = "system"
     MEMBER = "member"
+    SERVICE = "service"
 
 
 class Employee(TenantBase):
-    """租户内员工资料：系统用户全表至多一行；普通成员必须绑定平台账号、唯一工号与主部门。"""
+    """租户内主体资料：系统用户全表至多一行；普通成员绑定平台账号与工号；服务账号无平台账号与联系方式，归属主部门。"""
 
     __tablename__ = "employees"
     __table_args__ = (
         UniqueConstraint("account_id"),
         UniqueConstraint("employee_no"),
         UniqueConstraint("dingtalk_user_id"),
-        CheckConstraint("employee_type IN ('system', 'member')", name="employee_type"),
+        CheckConstraint("employee_type IN ('system', 'member', 'service')", name="employee_type"),
         CheckConstraint(
-            "(employee_type = 'system' AND account_id IS NULL) "
+            "(employee_type IN ('system', 'service') AND account_id IS NULL) "
             "OR (employee_type = 'member' AND account_id IS NOT NULL)",
             name="account_id_matches_type",
         ),
         CheckConstraint(
             "(employee_type = 'system' AND employee_no IS NULL AND primary_department_id IS NULL) "
-            "OR (employee_type = 'member' AND employee_no IS NOT NULL AND primary_department_id IS NOT NULL)",
+            "OR (employee_type = 'member' AND employee_no IS NOT NULL AND primary_department_id IS NOT NULL) "
+            "OR (employee_type = 'service' AND employee_no IS NULL AND primary_department_id IS NOT NULL)",
             name="member_requires_no_and_primary_dept",
+        ),
+        CheckConstraint(
+            "employee_type <> 'service' OR (phone IS NULL AND dingtalk_user_id IS NULL)",
+            name="service_no_human_fields",
         ),
         CheckConstraint(
             "employee_no IS NULL OR employee_no ~ '^[A-Za-z0-9_-]{1,32}$'",

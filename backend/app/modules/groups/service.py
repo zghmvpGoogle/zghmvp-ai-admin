@@ -150,7 +150,10 @@ async def _load_group_detail(
             select(Employee.id, Employee.display_name, Employee.primary_department_id, Department.name)
             .join(UserGroupMember, UserGroupMember.employee_id == Employee.id)
             .join(Department, Department.id == Employee.primary_department_id)
-            .where(UserGroupMember.group_id == group.id)
+            .where(
+                UserGroupMember.group_id == group.id,
+                Employee.employee_type == EmployeeType.MEMBER.value,
+            )
             .order_by(Employee.display_name.asc(), Employee.id.asc())
         )
     ).all()

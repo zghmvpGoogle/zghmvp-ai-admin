@@ -2273,6 +2273,28 @@
                     ]
                   },
                   {
+                    "module": "service_accounts",
+                    "module_title": "服务账号",
+                    "permissions": [
+                      {
+                        "code": "system:service_account:create",
+                        "title": "创建服务账号"
+                      },
+                      {
+                        "code": "system:service_account:key_manage",
+                        "title": "签发与吊销服务账号 API 密钥"
+                      },
+                      {
+                        "code": "system:service_account:read",
+                        "title": "查看服务账号与密钥列表"
+                      },
+                      {
+                        "code": "system:service_account:update",
+                        "title": "编辑服务账号、角色授权与启用停用"
+                      }
+                    ]
+                  },
+                  {
                     "module": "settings",
                     "module_title": "系统参数",
                     "permissions": [
@@ -8117,6 +8139,1045 @@
         },
         "x-route-category": "tenant",
         "x-permission": "role:role:delete"
+      }
+    },
+    "/api/v1/tenant/service-accounts": {
+      "get": {
+        "tags": [
+          "service_accounts"
+        ],
+        "summary": "分页查询本租户服务账号列表",
+        "operationId": "listServiceAccounts",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按编码、名称或说明搜索",
+              "title": "Keyword"
+            },
+            "description": "按编码、名称或说明搜索"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ServiceAccountStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "状态筛选：enabled / disabled",
+              "title": "Status"
+            },
+            "description": "状态筛选：enabled / disabled"
+          },
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按归属部门（含下级）筛选",
+              "title": "Department Id"
+            },
+            "description": "按归属部门（含下级）筛选"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "每页条数",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000801",
+                      "employee_id": "00000000-0000-4000-8000-000000000802",
+                      "code": "bi_sync",
+                      "name": "BI 数据同步服务",
+                      "description": "供内部报表平台定时拉取脱敏组织员工数据",
+                      "primary_department_id": "00000000-0000-4000-8000-000000000201",
+                      "primary_department_name": "销售一部",
+                      "status": "enabled",
+                      "version": 1,
+                      "role_count": 1,
+                      "active_key_count": 1,
+                      "last_used_at": null,
+                      "role_assignments": [
+                        {
+                          "assignment_id": "00000000-0000-4000-8000-000000000402",
+                          "role_id": "00000000-0000-4000-8000-000000000401",
+                          "role_code": "sales_reader",
+                          "role_name": "销售数据只读",
+                          "department_id": "00000000-0000-4000-8000-000000000201",
+                          "department_name": "销售一部"
+                        }
+                      ],
+                      "created_at": "2026-12-08T10:00:00Z",
+                      "updated_at": "2026-12-08T10:00:00Z"
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "system:service_account:read"
+      },
+      "post": {
+        "tags": [
+          "service_accounts"
+        ],
+        "summary": "创建租户服务账号",
+        "operationId": "createServiceAccount",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateServiceAccountRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountDetail"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000801",
+                  "employee_id": "00000000-0000-4000-8000-000000000802",
+                  "code": "bi_sync",
+                  "name": "BI 数据同步服务",
+                  "description": "供内部报表平台定时拉取脱敏组织员工数据",
+                  "primary_department_id": "00000000-0000-4000-8000-000000000201",
+                  "primary_department_name": "销售一部",
+                  "status": "enabled",
+                  "version": 1,
+                  "role_count": 1,
+                  "active_key_count": 1,
+                  "last_used_at": null,
+                  "role_assignments": [
+                    {
+                      "assignment_id": "00000000-0000-4000-8000-000000000402",
+                      "role_id": "00000000-0000-4000-8000-000000000401",
+                      "role_code": "sales_reader",
+                      "role_name": "销售数据只读",
+                      "department_id": "00000000-0000-4000-8000-000000000201",
+                      "department_name": "销售一部"
+                    }
+                  ],
+                  "created_at": "2026-12-08T10:00:00Z",
+                  "updated_at": "2026-12-08T10:00:00Z",
+                  "keys": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000803",
+                      "name": "BI 同步专用密钥",
+                      "key_prefix": "zghk_alpha.AbCdEf...",
+                      "allowed_cidrs": [
+                        "10.0.0.0/24"
+                      ],
+                      "expires_at": "2027-06-08T10:00:00Z",
+                      "expired": false,
+                      "status": "active",
+                      "last_used_at": null,
+                      "last_used_ip": null,
+                      "revoked_at": null,
+                      "created_at": "2026-12-08T10:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "服务账号禁止分配内置租户管理员角色",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "system:service_account:create"
+      }
+    },
+    "/api/v1/tenant/service-accounts/options": {
+      "get": {
+        "tags": [
+          "service_accounts"
+        ],
+        "summary": "查询服务账号可选部门树与可分配角色选项",
+        "operationId": "listServiceAccountOptions",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountOptionsResponse"
+                },
+                "example": {
+                  "departments": [
+                    {
+                      "department_id": "00000000-0000-4000-8000-000000000201",
+                      "name": "销售一部",
+                      "selectable": true,
+                      "children": []
+                    }
+                  ],
+                  "roles": [
+                    {
+                      "role_id": "00000000-0000-4000-8000-000000000401",
+                      "code": "sales_reader",
+                      "name": "销售数据只读",
+                      "data_scope_type": "department_and_below"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "system:service_account:read"
+      }
+    },
+    "/api/v1/tenant/service-accounts/{service_account_id}": {
+      "get": {
+        "tags": [
+          "service_accounts"
+        ],
+        "summary": "查看服务账号详情与 API 密钥元信息",
+        "operationId": "getServiceAccount",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "service_account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "服务账号编号",
+              "title": "Service Account Id"
+            },
+            "description": "服务账号编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountDetail"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000801",
+                  "employee_id": "00000000-0000-4000-8000-000000000802",
+                  "code": "bi_sync",
+                  "name": "BI 数据同步服务",
+                  "description": "供内部报表平台定时拉取脱敏组织员工数据",
+                  "primary_department_id": "00000000-0000-4000-8000-000000000201",
+                  "primary_department_name": "销售一部",
+                  "status": "enabled",
+                  "version": 1,
+                  "role_count": 1,
+                  "active_key_count": 1,
+                  "last_used_at": null,
+                  "role_assignments": [
+                    {
+                      "assignment_id": "00000000-0000-4000-8000-000000000402",
+                      "role_id": "00000000-0000-4000-8000-000000000401",
+                      "role_code": "sales_reader",
+                      "role_name": "销售数据只读",
+                      "department_id": "00000000-0000-4000-8000-000000000201",
+                      "department_name": "销售一部"
+                    }
+                  ],
+                  "created_at": "2026-12-08T10:00:00Z",
+                  "updated_at": "2026-12-08T10:00:00Z",
+                  "keys": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000803",
+                      "name": "BI 同步专用密钥",
+                      "key_prefix": "zghk_alpha.AbCdEf...",
+                      "allowed_cidrs": [
+                        "10.0.0.0/24"
+                      ],
+                      "expires_at": "2027-06-08T10:00:00Z",
+                      "expired": false,
+                      "status": "active",
+                      "last_used_at": null,
+                      "last_used_ip": null,
+                      "revoked_at": null,
+                      "created_at": "2026-12-08T10:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "服务账号不存在或无权访问",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "system:service_account:read"
+      },
+      "patch": {
+        "tags": [
+          "service_accounts"
+        ],
+        "summary": "编辑服务账号基本信息与角色授权",
+        "operationId": "updateServiceAccount",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "service_account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "服务账号编号",
+              "title": "Service Account Id"
+            },
+            "description": "服务账号编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateServiceAccountRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountDetail"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000801",
+                  "employee_id": "00000000-0000-4000-8000-000000000802",
+                  "code": "bi_sync",
+                  "name": "BI 数据同步服务",
+                  "description": "供内部报表平台定时拉取脱敏组织员工数据",
+                  "primary_department_id": "00000000-0000-4000-8000-000000000201",
+                  "primary_department_name": "销售一部",
+                  "status": "enabled",
+                  "version": 1,
+                  "role_count": 1,
+                  "active_key_count": 1,
+                  "last_used_at": null,
+                  "role_assignments": [
+                    {
+                      "assignment_id": "00000000-0000-4000-8000-000000000402",
+                      "role_id": "00000000-0000-4000-8000-000000000401",
+                      "role_code": "sales_reader",
+                      "role_name": "销售数据只读",
+                      "department_id": "00000000-0000-4000-8000-000000000201",
+                      "department_name": "销售一部"
+                    }
+                  ],
+                  "created_at": "2026-12-08T10:00:00Z",
+                  "updated_at": "2026-12-08T10:00:00Z",
+                  "keys": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000803",
+                      "name": "BI 同步专用密钥",
+                      "key_prefix": "zghk_alpha.AbCdEf...",
+                      "allowed_cidrs": [
+                        "10.0.0.0/24"
+                      ],
+                      "expires_at": "2027-06-08T10:00:00Z",
+                      "expired": false,
+                      "status": "active",
+                      "last_used_at": null,
+                      "last_used_ip": null,
+                      "revoked_at": null,
+                      "created_at": "2026-12-08T10:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "服务账号禁止分配内置租户管理员角色",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "服务账号不存在或无权访问",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "服务账号已被他人修改，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "system:service_account:update"
+      }
+    },
+    "/api/v1/tenant/service-accounts/{service_account_id}/enable": {
+      "post": {
+        "tags": [
+          "service_accounts"
+        ],
+        "summary": "启用服务账号",
+        "operationId": "enableServiceAccount",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "service_account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "服务账号编号",
+              "title": "Service Account Id"
+            },
+            "description": "服务账号编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceAccountVersionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountDetail"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000801",
+                  "employee_id": "00000000-0000-4000-8000-000000000802",
+                  "code": "bi_sync",
+                  "name": "BI 数据同步服务",
+                  "description": "供内部报表平台定时拉取脱敏组织员工数据",
+                  "primary_department_id": "00000000-0000-4000-8000-000000000201",
+                  "primary_department_name": "销售一部",
+                  "status": "enabled",
+                  "version": 1,
+                  "role_count": 1,
+                  "active_key_count": 1,
+                  "last_used_at": null,
+                  "role_assignments": [
+                    {
+                      "assignment_id": "00000000-0000-4000-8000-000000000402",
+                      "role_id": "00000000-0000-4000-8000-000000000401",
+                      "role_code": "sales_reader",
+                      "role_name": "销售数据只读",
+                      "department_id": "00000000-0000-4000-8000-000000000201",
+                      "department_name": "销售一部"
+                    }
+                  ],
+                  "created_at": "2026-12-08T10:00:00Z",
+                  "updated_at": "2026-12-08T10:00:00Z",
+                  "keys": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000803",
+                      "name": "BI 同步专用密钥",
+                      "key_prefix": "zghk_alpha.AbCdEf...",
+                      "allowed_cidrs": [
+                        "10.0.0.0/24"
+                      ],
+                      "expires_at": "2027-06-08T10:00:00Z",
+                      "expired": false,
+                      "status": "active",
+                      "last_used_at": null,
+                      "last_used_ip": null,
+                      "revoked_at": null,
+                      "created_at": "2026-12-08T10:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "服务账号不存在或无权访问",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "服务账号已被他人修改，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "system:service_account:update"
+      }
+    },
+    "/api/v1/tenant/service-accounts/{service_account_id}/disable": {
+      "post": {
+        "tags": [
+          "service_accounts"
+        ],
+        "summary": "停用服务账号",
+        "operationId": "disableServiceAccount",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "service_account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "服务账号编号",
+              "title": "Service Account Id"
+            },
+            "description": "服务账号编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceAccountVersionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountDetail"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000801",
+                  "employee_id": "00000000-0000-4000-8000-000000000802",
+                  "code": "bi_sync",
+                  "name": "BI 数据同步服务",
+                  "description": "供内部报表平台定时拉取脱敏组织员工数据",
+                  "primary_department_id": "00000000-0000-4000-8000-000000000201",
+                  "primary_department_name": "销售一部",
+                  "status": "enabled",
+                  "version": 1,
+                  "role_count": 1,
+                  "active_key_count": 1,
+                  "last_used_at": null,
+                  "role_assignments": [
+                    {
+                      "assignment_id": "00000000-0000-4000-8000-000000000402",
+                      "role_id": "00000000-0000-4000-8000-000000000401",
+                      "role_code": "sales_reader",
+                      "role_name": "销售数据只读",
+                      "department_id": "00000000-0000-4000-8000-000000000201",
+                      "department_name": "销售一部"
+                    }
+                  ],
+                  "created_at": "2026-12-08T10:00:00Z",
+                  "updated_at": "2026-12-08T10:00:00Z",
+                  "keys": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000803",
+                      "name": "BI 同步专用密钥",
+                      "key_prefix": "zghk_alpha.AbCdEf...",
+                      "allowed_cidrs": [
+                        "10.0.0.0/24"
+                      ],
+                      "expires_at": "2027-06-08T10:00:00Z",
+                      "expired": false,
+                      "status": "active",
+                      "last_used_at": null,
+                      "last_used_ip": null,
+                      "revoked_at": null,
+                      "created_at": "2026-12-08T10:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "服务账号不存在或无权访问",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "服务账号已被他人修改，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "system:service_account:update"
+      }
+    },
+    "/api/v1/tenant/service-accounts/{service_account_id}/keys": {
+      "post": {
+        "tags": [
+          "service_accounts"
+        ],
+        "summary": "签发服务账号 API 密钥（明文仅返回一次）",
+        "operationId": "createServiceAccountKey",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "service_account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "服务账号编号",
+              "title": "Service Account Id"
+            },
+            "description": "服务账号编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateServiceAccountKeyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateServiceAccountKeyResponse"
+                },
+                "example": {
+                  "key": {
+                    "id": "00000000-0000-4000-8000-000000000803",
+                    "name": "BI 同步专用密钥",
+                    "key_prefix": "zghk_alpha.AbCdEf...",
+                    "allowed_cidrs": [
+                      "10.0.0.0/24"
+                    ],
+                    "expires_at": "2027-06-08T10:00:00Z",
+                    "expired": false,
+                    "status": "active",
+                    "last_used_at": null,
+                    "last_used_ip": null,
+                    "revoked_at": null,
+                    "created_at": "2026-12-08T10:00:00Z"
+                  },
+                  "raw_key": "zghk_alpha.example_one_time_secret_placeholder_1234"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "服务账号不存在或无权访问",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "system:service_account:key_manage"
+      }
+    },
+    "/api/v1/tenant/service-accounts/{service_account_id}/keys/{key_id}/revoke": {
+      "post": {
+        "tags": [
+          "service_accounts"
+        ],
+        "summary": "立即吊销服务账号 API 密钥",
+        "operationId": "revokeServiceAccountKey",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "service_account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "服务账号编号",
+              "title": "Service Account Id"
+            },
+            "description": "服务账号编号"
+          },
+          {
+            "name": "key_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "API 密钥编号",
+              "title": "Key Id"
+            },
+            "description": "API 密钥编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountKeyItem"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000803",
+                  "name": "BI 同步专用密钥",
+                  "key_prefix": "zghk_alpha.AbCdEf...",
+                  "allowed_cidrs": [
+                    "10.0.0.0/24"
+                  ],
+                  "expires_at": "2027-06-08T10:00:00Z",
+                  "expired": false,
+                  "status": "revoked",
+                  "last_used_at": null,
+                  "last_used_ip": null,
+                  "revoked_at": "2026-12-08T10:00:00Z",
+                  "created_at": "2026-12-08T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "服务账号不存在或无权访问",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "system:service_account:key_manage"
       }
     },
     "/api/v1/tenant/groups": {
@@ -31914,6 +32975,40 @@
         "title": "ApprovalStatus",
         "description": "高危审批单状态。"
       },
+      "AssignableServiceRoleOption": {
+        "properties": {
+          "role_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Role Id",
+            "description": "角色编号"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "角色编码"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "角色名称"
+          },
+          "data_scope_type": {
+            "type": "string",
+            "title": "Data Scope Type",
+            "description": "角色数据范围类型"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role_id",
+          "code",
+          "name",
+          "data_scope_type"
+        ],
+        "title": "AssignableServiceRoleOption",
+        "description": "可分配给服务账号的角色选项（已排除 tenant_admin 及含禁止权限的角色）。"
+      },
       "AuditActorType": {
         "type": "string",
         "enum": [
@@ -33265,6 +34360,122 @@
         ],
         "title": "CreateRoleRequest",
         "description": "新增角色请求体。"
+      },
+      "CreateServiceAccountKeyRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "description": "密钥名称（1–64 字符）"
+          },
+          "allowed_cidrs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Allowed Cidrs",
+            "description": "允许来源 IP CIDR 列表（IPv4/IPv6，留空表示不限制来源 IP）"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "可选过期时间（带时区 ISO-8601，必须晚于当前时间；留空表示长期有效）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "CreateServiceAccountKeyRequest",
+        "description": "签发服务账号 API 密钥请求体。"
+      },
+      "CreateServiceAccountKeyResponse": {
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/ServiceAccountKeyItem",
+            "description": "已落库的密钥元信息"
+          },
+          "raw_key": {
+            "type": "string",
+            "title": "Raw Key",
+            "description": "一次性明文 API 密钥（仅本次返回，服务端仅保存 SHA-256 摘要）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "raw_key"
+        ],
+        "title": "CreateServiceAccountKeyResponse",
+        "description": "签发服务账号 API 密钥响应体：raw_key 仅在此次响应中一次性返回。"
+      },
+      "CreateServiceAccountRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 2,
+            "pattern": "^[a-z][a-z0-9_-]{1,31}$",
+            "title": "Code",
+            "description": "服务账号编码（小写字母开头，可含数字、下划线或连字符，2–32 位，创建后不可修改）"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "description": "服务账号名称（1–64 字符）"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "用途说明（可选，最多 200 字符）"
+          },
+          "primary_department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Primary Department Id",
+            "description": "归属主部门编号"
+          },
+          "role_assignments": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceAccountRoleAssignmentInput"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Role Assignments",
+            "description": "初始角色授权列表（可选）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "primary_department_id"
+        ],
+        "title": "CreateServiceAccountRequest",
+        "description": "创建服务账号请求体。"
       },
       "CreateSodRuleRequest": {
         "properties": {
@@ -35571,6 +36782,7 @@
           "TASK_NOT_RETRYABLE",
           "ANNOUNCEMENT_STATE_CONFLICT",
           "ANNOUNCEMENT_MIN_READ_NOT_MET",
+          "SERVICE_ACCOUNT_STATE_CONFLICT",
           "VALIDATION_FAILED",
           "EXPORT_ROW_LIMIT_EXCEEDED",
           "RATE_LIMITED",
@@ -41270,6 +42482,546 @@
         ],
         "title": "SecretSettingState"
       },
+      "ServiceAccountDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "服务账号编号"
+          },
+          "employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Employee Id",
+            "description": "关联的租户 service 主体编号"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "服务账号编码（租户内唯一，创建后不可修改）"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "服务账号名称"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "用途说明"
+          },
+          "primary_department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Primary Department Id",
+            "description": "归属主部门编号"
+          },
+          "primary_department_name": {
+            "type": "string",
+            "title": "Primary Department Name",
+            "description": "归属主部门名称"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ServiceAccountStatus",
+            "description": "服务账号状态：enabled / disabled"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "乐观锁版本号"
+          },
+          "role_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Role Count",
+            "description": "已分配角色条数"
+          },
+          "active_key_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Active Key Count",
+            "description": "当前有效（未吊销且未过期）密钥数"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At",
+            "description": "名下密钥最近使用时间（UTC）"
+          },
+          "role_assignments": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceAccountRoleAssignmentItem"
+            },
+            "type": "array",
+            "title": "Role Assignments",
+            "description": "已分配角色列表"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "创建时间（UTC）"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "最后更新时间（UTC）"
+          },
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceAccountKeyItem"
+            },
+            "type": "array",
+            "title": "Keys",
+            "description": "名下 API 密钥元信息列表"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "employee_id",
+          "code",
+          "name",
+          "description",
+          "primary_department_id",
+          "primary_department_name",
+          "status",
+          "version",
+          "role_count",
+          "active_key_count",
+          "last_used_at",
+          "role_assignments",
+          "created_at",
+          "updated_at",
+          "keys"
+        ],
+        "title": "ServiceAccountDetail",
+        "description": "服务账号详情响应（包含角色授权与名下全部密钥元信息，绝不返回明文与哈希）。"
+      },
+      "ServiceAccountKeyItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "API 密钥编号"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "密钥名称"
+          },
+          "key_prefix": {
+            "type": "string",
+            "title": "Key Prefix",
+            "description": "脱敏密钥前缀标识"
+          },
+          "allowed_cidrs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Cidrs",
+            "description": "允许访问的来源 IP CIDR 白名单（空数组表示不限）"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "过期时间（UTC，空表示长期有效）"
+          },
+          "expired": {
+            "type": "boolean",
+            "title": "Expired",
+            "description": "当前是否已过期"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ServiceAccountKeyStatus",
+            "description": "密钥状态：active / revoked"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At",
+            "description": "最近一次通过鉴权的使用时间（UTC）"
+          },
+          "last_used_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used Ip",
+            "description": "最近一次使用的客户端来源 IP"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At",
+            "description": "吊销时间（UTC）"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "签发时间（UTC）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "key_prefix",
+          "allowed_cidrs",
+          "expires_at",
+          "expired",
+          "status",
+          "last_used_at",
+          "last_used_ip",
+          "revoked_at",
+          "created_at"
+        ],
+        "title": "ServiceAccountKeyItem",
+        "description": "服务账号 API 密钥元信息（绝不包含明文密钥与哈希摘要）。"
+      },
+      "ServiceAccountKeyStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "revoked"
+        ],
+        "title": "ServiceAccountKeyStatus",
+        "description": "服务账号 API 密钥状态：有效或已吊销。"
+      },
+      "ServiceAccountListItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "服务账号编号"
+          },
+          "employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Employee Id",
+            "description": "关联的租户 service 主体编号"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "服务账号编码（租户内唯一，创建后不可修改）"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "服务账号名称"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "用途说明"
+          },
+          "primary_department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Primary Department Id",
+            "description": "归属主部门编号"
+          },
+          "primary_department_name": {
+            "type": "string",
+            "title": "Primary Department Name",
+            "description": "归属主部门名称"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ServiceAccountStatus",
+            "description": "服务账号状态：enabled / disabled"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "乐观锁版本号"
+          },
+          "role_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Role Count",
+            "description": "已分配角色条数"
+          },
+          "active_key_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Active Key Count",
+            "description": "当前有效（未吊销且未过期）密钥数"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At",
+            "description": "名下密钥最近使用时间（UTC）"
+          },
+          "role_assignments": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceAccountRoleAssignmentItem"
+            },
+            "type": "array",
+            "title": "Role Assignments",
+            "description": "已分配角色列表"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "创建时间（UTC）"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "最后更新时间（UTC）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "employee_id",
+          "code",
+          "name",
+          "description",
+          "primary_department_id",
+          "primary_department_name",
+          "status",
+          "version",
+          "role_count",
+          "active_key_count",
+          "last_used_at",
+          "role_assignments",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ServiceAccountListItem",
+        "description": "服务账号分页列表单行响应。"
+      },
+      "ServiceAccountListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceAccountListItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前页服务账号列表"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "符合条件的总记录数"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "当前页码"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "description": "每页条数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "ServiceAccountListResponse",
+        "description": "服务账号分页列表响应。"
+      },
+      "ServiceAccountOptionsResponse": {
+        "properties": {
+          "departments": {
+            "items": {
+              "$ref": "#/components/schemas/FilterDepartmentNode"
+            },
+            "type": "array",
+            "title": "Departments",
+            "description": "当前操作人授权范围内的部门森林"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/AssignableServiceRoleOption"
+            },
+            "type": "array",
+            "title": "Roles",
+            "description": "允许分配给服务账号的角色列表"
+          }
+        },
+        "type": "object",
+        "required": [
+          "departments",
+          "roles"
+        ],
+        "title": "ServiceAccountOptionsResponse",
+        "description": "服务账号页面筛选与表单可选部门树及可分配角色列表。"
+      },
+      "ServiceAccountRoleAssignmentInput": {
+        "properties": {
+          "role_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Role Id",
+            "description": "角色编号（禁止内置 tenant_admin 及含敏感管理/审批权限的角色）"
+          },
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Department Id",
+            "description": "角色生效部门域编号"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "role_id",
+          "department_id"
+        ],
+        "title": "ServiceAccountRoleAssignmentInput",
+        "description": "服务账号角色授权输入项（角色 + 生效部门域）。"
+      },
+      "ServiceAccountRoleAssignmentItem": {
+        "properties": {
+          "assignment_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Assignment Id",
+            "description": "角色分配记录编号"
+          },
+          "role_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Role Id",
+            "description": "角色编号"
+          },
+          "role_code": {
+            "type": "string",
+            "title": "Role Code",
+            "description": "角色编码"
+          },
+          "role_name": {
+            "type": "string",
+            "title": "Role Name",
+            "description": "角色名称"
+          },
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Department Id",
+            "description": "生效部门域编号"
+          },
+          "department_name": {
+            "type": "string",
+            "title": "Department Name",
+            "description": "生效部门域名称"
+          }
+        },
+        "type": "object",
+        "required": [
+          "assignment_id",
+          "role_id",
+          "role_code",
+          "role_name",
+          "department_id",
+          "department_name"
+        ],
+        "title": "ServiceAccountRoleAssignmentItem",
+        "description": "服务账号已分配角色摘要。"
+      },
+      "ServiceAccountStatus": {
+        "type": "string",
+        "enum": [
+          "enabled",
+          "disabled"
+        ],
+        "title": "ServiceAccountStatus",
+        "description": "服务账号状态：启用或停用。"
+      },
+      "ServiceAccountVersionRequest": {
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "description": "乐观锁期望版本号"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_version"
+        ],
+        "title": "ServiceAccountVersionRequest",
+        "description": "服务账号状态变更乐观锁请求体（启用 / 停用共用）。"
+      },
       "SessionAccountInfo": {
         "properties": {
           "account_id": {
@@ -45249,6 +47001,67 @@
         ],
         "title": "UpdateRoleRequest",
         "description": "编辑角色请求体（角色编码不可修改，需携带当前版本号进行乐观锁校验）。"
+      },
+      "UpdateServiceAccountRequest": {
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "description": "乐观锁期望版本号"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "description": "服务账号名称（1–64 字符）"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "用途说明（可选，最多 200 字符）"
+          },
+          "primary_department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Primary Department Id",
+            "description": "归属主部门编号"
+          },
+          "role_assignments": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ServiceAccountRoleAssignmentInput"
+                },
+                "type": "array",
+                "maxItems": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Assignments",
+            "description": "完整替换后的角色授权列表（传入时全量替换，不传则保持原授权）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_version",
+          "name",
+          "primary_department_id"
+        ],
+        "title": "UpdateServiceAccountRequest",
+        "description": "编辑服务账号请求体（须传 expected_version 乐观锁）。"
       },
       "UpdateSodRuleRequest": {
         "properties": {

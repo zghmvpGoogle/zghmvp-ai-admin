@@ -686,13 +686,19 @@ async def export_tenant_audit_events(
         .all()
     )
     emp_ids = {r.actor_employee_id for r in rows if r.actor_employee_id is not None} | {ctx.employee_id}
-    acc_ids = {r.actor_account_id for r in rows if r.actor_account_id is not None} | {ctx.account_id}
+    acc_ids: set[UUID] = {r.actor_account_id for r in rows if r.actor_account_id is not None}
+    if ctx.account_id is not None:
+        acc_ids.add(ctx.account_id)
     employees_map = await _load_tenant_employees_map(tenant_session, emp_ids)
     accounts_map = await _load_platform_accounts_map(platform_session, acc_ids)
     items = [_serialize_tenant_audit_row(row, employees_map=employees_map, accounts_map=accounts_map) for row in rows]
 
     exporter_emp_name = employees_map.get(ctx.employee_id, ("未知员工", ""))[0]
-    exporter_username = accounts_map.get(ctx.account_id, ("未知账号", ""))[0]
+    exporter_username = (
+        accounts_map.get(ctx.account_id, ("未知账号", ""))[0]
+        if ctx.account_id is not None
+        else f"服务账号:{ctx.service_account_code or ctx.service_account_id}"
+    )
     now = read_clock(clock)
     watermark = exports_service.build_watermark_text(
         exporter_display_name=exporter_emp_name,

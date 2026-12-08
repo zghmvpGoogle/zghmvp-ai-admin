@@ -45,6 +45,8 @@ SENSITIVE_KEY_DENYLIST: Final[frozenset[str]] = frozenset(
         "api_key",
         "apikey",
         "api_key_ciphertext",
+        "raw_key",
+        "key_hash",
         "x_api_key",
         "private_key",
         "dsn",
@@ -95,6 +97,7 @@ _JWT_RE: Final[re.Pattern[str]] = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-
 _PREFIXED_SECRET_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![A-Za-z0-9_-])(?:sk|pk|rk|ak|ghp|gho|ghu|ghs|glpat|xox[baprs])-[A-Za-z0-9._-]{8,}(?![A-Za-z0-9_-])"
 )
+_SERVICE_ACCOUNT_KEY_RE: Final[re.Pattern[str]] = re.compile(r"(?<![A-Za-z0-9_-])zghk_[A-Za-z0-9_.-]+(?![A-Za-z0-9_-])")
 _KV_SECRET_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd|dsn)\s*[:=]\s*['\"]?[A-Za-z0-9._\-+/=:@]{8,}['\"]?",
     re.IGNORECASE,
@@ -168,6 +171,7 @@ def redact_text(text: str) -> str:
     result = _COOKIE_HEADER_RE.sub("[凭据]", result)
     result = _JWT_RE.sub("[凭据]", result)
     result = _KV_SECRET_RE.sub("[凭据]", result)
+    result = _SERVICE_ACCOUNT_KEY_RE.sub("[凭据]", result)
     result = _PREFIXED_SECRET_RE.sub("[凭据]", result)
 
     protected_uuids: list[str] = []

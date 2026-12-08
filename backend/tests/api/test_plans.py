@@ -627,6 +627,16 @@ def test_list_get_and_permission_options_with_real_tenant_count_and_pagination(
             ],
         },
         {
+            "module": "service_accounts",
+            "module_title": "服务账号",
+            "permissions": [
+                {"code": "system:service_account:create", "title": "创建服务账号"},
+                {"code": "system:service_account:key_manage", "title": "签发与吊销服务账号 API 密钥"},
+                {"code": "system:service_account:read", "title": "查看服务账号与密钥列表"},
+                {"code": "system:service_account:update", "title": "编辑服务账号、角色授权与启用停用"},
+            ],
+        },
+        {
             "module": "settings",
             "module_title": "系统参数",
             "permissions": [
@@ -1252,7 +1262,7 @@ def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
     assert status_param["required"] is False
     assert status_param["schema"] == {"$ref": "#/components/schemas/PlanStatus"}
 
-    # OpenAPI 样例核对：listPlanPermissionOptions 与真实 TENANT 目录（3 组 14 项）一致，createPlan(201) tenant_count=0
+    # OpenAPI 样例核对：listPlanPermissionOptions 与真实 TENANT 目录（15 组 58 项）一致，createPlan(201) tenant_count=0
     perm_opts_example = openapi["paths"]["/api/v1/platform/plans/permission-options"]["get"]["responses"]["200"][
         "content"
     ]["application/json"]["example"]
@@ -1268,12 +1278,13 @@ def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
         "groups",
         "org",
         "roles",
+        "service_accounts",
         "settings",
         "support",
         "tasks",
         "users",
     ]
-    assert sum(len(group["permissions"]) for group in perm_opts_example) == 54
+    assert sum(len(group["permissions"]) for group in perm_opts_example) == 58
 
     create_example = openapi["paths"]["/api/v1/platform/plans"]["post"]["responses"]["201"]["content"][
         "application/json"
