@@ -1,3 +1,4 @@
+export * from './access-reviews/access-reviews.zod';
 export * from './ai/ai.zod';
 export * from './announcements/announcements.zod';
 export * from './approvals/approvals.zod';

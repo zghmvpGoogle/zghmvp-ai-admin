@@ -114,6 +114,7 @@ class AuditAction(StrEnum):
     TENANT_RESTORE_COMPLETED = "tenant.restore_completed"
     TENANT_RESTORE_FAILED = "tenant.restore_failed"
     TENANT_RESTORE_CLEANUP = "tenant.restore_cleanup"
+    MEMBERSHIP_INACTIVE_AUTO_DISABLED = "membership.inactive_auto_disabled"
 
 
 @dataclass(frozen=True)
@@ -389,6 +390,10 @@ _ACTION_POLICIES: Final[Mapping[AuditAction, _AuditActionPolicy]] = MappingProxy
             allowed_actor_types=frozenset({AuditActorType.CLI}),
             allow_empty_account_id=True,
             cli_required_detail_keys=frozenset({"os_user"}),
+        ),
+        AuditAction.MEMBERSHIP_INACTIVE_AUTO_DISABLED: _AuditActionPolicy(
+            allowed_actor_types=frozenset({AuditActorType.SYSTEM}),
+            allow_empty_account_id=True,
         ),
     }
 )
@@ -801,6 +806,15 @@ AUDIT_DETAIL_WHITELIST: Final[Mapping[AuditAction, frozenset[str]]] = MappingPro
                 "preserved_database_name",
                 "os_user",
                 "hostname",
+            }
+        ),
+        AuditAction.MEMBERSHIP_INACTIVE_AUTO_DISABLED: frozenset(
+            {
+                "tenant_id",
+                "account_id",
+                "inactive_days",
+                "threshold_days",
+                "revoked_session_count",
             }
         ),
     }

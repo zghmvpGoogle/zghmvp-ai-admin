@@ -143,8 +143,9 @@ DICTIONARY_ITEM_UPDATE: Final[str] = "dictionary:item:update"
 SETTING_CONFIG_READ: Final[str] = "setting:config:read"
 SETTING_CONFIG_UPDATE: Final[str] = "setting:config:update"
 
-# 租户文件管理模块权限码（#100 / #101）
+# 租户文件管理模块权限码（#100 / #101 / v2 S7B-3）
 FILE_ITEM_READ: Final[str] = "file:item:read"
+FILE_ITEM_UPLOAD: Final[str] = "file:item:upload"
 
 # 租户任务中心模块权限码（#100 / #102）
 TASK_ITEM_READ: Final[str] = "task:item:read"
@@ -208,6 +209,11 @@ SYSTEM_SERVICE_ACCOUNT_READ: Final[str] = "system:service_account:read"
 SYSTEM_SERVICE_ACCOUNT_CREATE: Final[str] = "system:service_account:create"
 SYSTEM_SERVICE_ACCOUNT_UPDATE: Final[str] = "system:service_account:update"
 SYSTEM_SERVICE_ACCOUNT_KEY_MANAGE: Final[str] = "system:service_account:key_manage"
+
+# 租户季度权限复核模块权限码（v2 S7B-2）
+AUTH_ACCESS_REVIEW_READ: Final[str] = "auth:access_review:read"
+AUTH_ACCESS_REVIEW_MANAGE: Final[str] = "auth:access_review:manage"
+AUTH_ACCESS_REVIEW_DECIDE: Final[str] = "auth:access_review:decide"
 
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
@@ -521,6 +527,14 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         module_title="文件管理",
         name="查看文件与存储用量",
         description="查看本租户存储空间用量分布与文件元数据清单（不含下载他人文件权限）",
+    ),
+    PermissionDescriptor(
+        code=FILE_ITEM_UPLOAD,
+        scope=PermissionScope.TENANT,
+        module="files",
+        module_title="文件管理",
+        name="分片上传文件",
+        description="发起、续传、完成与取消本人的大文件分片上传会话",
     ),
     PermissionDescriptor(
         code=PLATFORM_TASK_READ,
@@ -946,6 +960,30 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         name="签发与吊销服务账号 API 密钥",
         description="为服务账号签发带有效期与来源 IP 白名单的 API 密钥或立即吊销既有密钥",
     ),
+    PermissionDescriptor(
+        code=AUTH_ACCESS_REVIEW_READ,
+        scope=PermissionScope.TENANT,
+        module="access_reviews",
+        module_title="权限复核",
+        name="查看权限复核批次与明细",
+        description="查看本租户季度权限复核批次进度与所属部门范围内的复核明细",
+    ),
+    PermissionDescriptor(
+        code=AUTH_ACCESS_REVIEW_MANAGE,
+        scope=PermissionScope.TENANT,
+        module="access_reviews",
+        module_title="权限复核",
+        name="发起或取消权限复核批次",
+        description="手动发起权限复核批次或取消进行中的权限复核批次",
+    ),
+    PermissionDescriptor(
+        code=AUTH_ACCESS_REVIEW_DECIDE,
+        scope=PermissionScope.TENANT,
+        module="access_reviews",
+        module_title="权限复核",
+        name="确认保留或收回权限复核条目",
+        description="在所属部门范围内对他人权限复核条目做出保留或收回决定并生效",
+    ),
 )
 
 
@@ -1134,6 +1172,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         session_type=SessionType.TENANT,
         permission=GRANT_EFFECTIVE_READ,
         order=37,
+    ),
+    MenuDescriptor(
+        key="tenant.access_reviews",
+        title="季度权限复核",
+        path="/system/access-reviews",
+        session_type=SessionType.TENANT,
+        permission=AUTH_ACCESS_REVIEW_READ,
+        order=38,
     ),
     MenuDescriptor(
         key="tenant.approvals",
@@ -1391,12 +1437,16 @@ __all__ = [
     "ANNOUNCEMENT_ITEM_READ",
     "ANNOUNCEMENT_ITEM_REVOKE",
     "APPROVAL_REQUEST_READ",
+    "AUTH_ACCESS_REVIEW_DECIDE",
+    "AUTH_ACCESS_REVIEW_MANAGE",
+    "AUTH_ACCESS_REVIEW_READ",
     "DICTIONARY_ITEM_UPDATE",
     "DICTIONARY_TYPE_CREATE",
     "DICTIONARY_TYPE_DELETE",
     "DICTIONARY_TYPE_READ",
     "DICTIONARY_TYPE_UPDATE",
     "FILE_ITEM_READ",
+    "FILE_ITEM_UPLOAD",
     "GRANT_DELEGATION_READ",
     "GRANT_DELEGATION_REVOKE",
     "GRANT_EFFECTIVE_READ",

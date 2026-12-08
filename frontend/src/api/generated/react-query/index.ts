@@ -1,9 +1,10 @@
-export type { HTTPStatusCode1xx } from './ai/ai';
-export type { HTTPStatusCode2xx } from './ai/ai';
-export type { HTTPStatusCode3xx } from './ai/ai';
-export type { HTTPStatusCode4xx } from './ai/ai';
-export type { HTTPStatusCode5xx } from './ai/ai';
-export type { HTTPStatusCodes } from './ai/ai';
+export type { HTTPStatusCode1xx } from './access-reviews/access-reviews';
+export type { HTTPStatusCode2xx } from './access-reviews/access-reviews';
+export type { HTTPStatusCode3xx } from './access-reviews/access-reviews';
+export type { HTTPStatusCode4xx } from './access-reviews/access-reviews';
+export type { HTTPStatusCode5xx } from './access-reviews/access-reviews';
+export type { HTTPStatusCodes } from './access-reviews/access-reviews';
+export * from './access-reviews/access-reviews';
 export * from './ai/ai';
 export * from './announcements/announcements';
 export * from './approvals/approvals';

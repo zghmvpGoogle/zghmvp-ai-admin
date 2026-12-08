@@ -413,8 +413,12 @@ def find_orphan_paths(
     orphans: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(ns_dir, followlinks=False):
         current_dir = Path(dirpath)
-        # 跳过任何符号链接子目录
-        dirnames[:] = [d for d in dirnames if not (current_dir / d).is_symlink()]
+        # 跳过任何符号链接子目录，并跳过由分片续传专属留存逻辑接管的 _multipart 目录
+        dirnames[:] = [
+            d
+            for d in dirnames
+            if not (current_dir / d).is_symlink() and not (current_dir == ns_dir and d == "_multipart")
+        ]
         for fname in filenames:
             candidate = current_dir / fname
             if candidate.is_symlink():
@@ -613,3 +617,215 @@ def scan_stale_tenant_storage_candidates(
             candidates.append((UUID(entry.name), (*prefix_parts, entry.name)))
 
     return candidates
+
+
+_MULTIPART_DIR_NAME: Final[str] = "_multipart"
+
+
+def resolve_multipart_root_dir(
+    storage_root: Path,
+    tenant_id: UUID,
+    *,
+    create: bool = False,
+) -> Path:
+    """解析租户命名空间内的 _multipart 根目录（仅 UUID 段，拒绝任何符号链接与路径穿越）。"""
+    tid_str = str(tenant_id)
+    if _UUID_FULL_RE.fullmatch(tid_str) is None:
+        raise AppError(ErrorCode.INTERNAL_ERROR, "租户编号格式异常", detail={"reason": "invalid_tenant_id"})
+    root_resolved = storage_root.resolve()
+    rel_parts = ("tenants", tid_str, _MULTIPART_DIR_NAME)
+    _reject_symlinks_along_path(root_resolved, rel_parts)
+    ns_root = (root_resolved / "tenants" / tid_str).resolve()
+    if not ns_root.is_relative_to(root_resolved):
+        raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "namespace_escape"})
+    mp_root = (root_resolved / Path(*rel_parts)).resolve()
+    if not mp_root.is_relative_to(ns_root):
+        raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "path_escape"})
+    if create:
+        mp_root.mkdir(parents=True, exist_ok=True)
+        _reject_symlinks_along_path(root_resolved, rel_parts)
+    return mp_root
+
+
+def resolve_multipart_session_dir(
+    storage_root: Path,
+    tenant_id: UUID,
+    session_id: UUID,
+    *,
+    create: bool = False,
+) -> Path:
+    """解析单个分片上传会话临时目录 tenants/<tenant_id>/_multipart/<session_id>。"""
+    tid_str = str(tenant_id)
+    sid_str = str(session_id)
+    if _UUID_FULL_RE.fullmatch(tid_str) is None or _UUID_FULL_RE.fullmatch(sid_str) is None:
+        raise AppError(ErrorCode.INTERNAL_ERROR, "上传会话标识异常", detail={"reason": "invalid_session_id"})
+    root_resolved = storage_root.resolve()
+    mp_root = resolve_multipart_root_dir(storage_root, tenant_id, create=create)
+    rel_parts = ("tenants", tid_str, _MULTIPART_DIR_NAME, sid_str)
+    _reject_symlinks_along_path(root_resolved, rel_parts)
+    session_dir = (mp_root / sid_str).resolve()
+    if not session_dir.is_relative_to(mp_root) or session_dir == mp_root:
+        raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "path_escape"})
+    if create:
+        session_dir.mkdir(parents=True, exist_ok=True)
+        _reject_symlinks_along_path(root_resolved, rel_parts)
+    return session_dir
+
+
+def resolve_multipart_part_path(
+    storage_root: Path,
+    tenant_id: UUID,
+    session_id: UUID,
+    part_number: int,
+    *,
+    create_dir: bool = False,
+) -> Path:
+    """解析单个分片文件路径 tenants/<tenant_id>/_multipart/<session_id>/<part_number>.part。"""
+    if isinstance(part_number, bool) or not isinstance(part_number, int) or part_number < 1:
+        raise AppError(ErrorCode.INTERNAL_ERROR, "分片序号格式异常", detail={"reason": "invalid_part_number"})
+    session_dir = resolve_multipart_session_dir(storage_root, tenant_id, session_id, create=create_dir)
+    part_name = f"{part_number}.part"
+    part_path = (session_dir / part_name).resolve()
+    if part_path.parent != session_dir or part_path.is_symlink():
+        raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "path_escape"})
+    return part_path
+
+
+def write_multipart_part_bytes(
+    storage_root: Path,
+    tenant_id: UUID,
+    session_id: UUID,
+    part_number: int,
+    data: bytes,
+) -> tuple[Path, int, str]:
+    """原子写入单个分片文件并返回 (物理路径, 字节数, SHA-256)。"""
+    part_path = resolve_multipart_part_path(storage_root, tenant_id, session_id, part_number, create_dir=True)
+    tmp_path = part_path.parent / f".{part_number}.{uuid4().hex}.tmp"
+    hasher = hashlib.sha256()
+    try:
+        with tmp_path.open("wb") as fp:
+            fp.write(data)
+            fp.flush()
+            os.fsync(fp.fileno())
+        hasher.update(data)
+        os.replace(tmp_path, part_path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+        raise
+    return part_path, len(data), hasher.hexdigest()
+
+
+def assemble_multipart_to_tmp(
+    storage_root: Path,
+    tenant_id: UUID,
+    session_id: UUID,
+    total_parts: int,
+) -> tuple[Path, int, str]:
+    """顺序流式合并 1..total_parts 分片为命名空间 .tmp 临时文件，计算整文件总字节数与 SHA-256。"""
+    namespace = StorageNamespace.tenant(tenant_id)
+    tmp_dir = resolve_tmp_dir(storage_root, namespace)
+    tmp_path = tmp_dir / f"{uuid4().hex}.tmp"
+    hasher = hashlib.sha256()
+    total_size = 0
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        with tmp_path.open("wb") as out_fp:
+            for part_no in range(1, total_parts + 1):
+                part_path = resolve_multipart_part_path(storage_root, tenant_id, session_id, part_no, create_dir=False)
+                try:
+                    fd = os.open(part_path, flags)
+                except OSError:
+                    raise AppError(
+                        ErrorCode.VALIDATION_FAILED,
+                        f"第 {part_no} 片文件缺失，请重新上传该分片",
+                        detail={"part_number": part_no},
+                    ) from None
+                try:
+                    with os.fdopen(fd, "rb") as in_fp:
+                        while True:
+                            chunk = in_fp.read(STREAM_CHUNK_SIZE)
+                            if not chunk:
+                                break
+                            out_fp.write(chunk)
+                            hasher.update(chunk)
+                            total_size += len(chunk)
+                except BaseException:
+                    with contextlib.suppress(OSError):
+                        os.close(fd)
+                    raise
+            out_fp.flush()
+            os.fsync(out_fp.fileno())
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+        raise
+    return tmp_path, total_size, hasher.hexdigest()
+
+
+def remove_multipart_session_dir(
+    storage_root: Path,
+    tenant_id: UUID,
+    session_id: UUID,
+) -> bool:
+    """安全删除单个分片上传会话目录 tenants/<tenant_id>/_multipart/<session_id>（拒绝符号链接）。"""
+    session_dir = resolve_multipart_session_dir(storage_root, tenant_id, session_id, create=False)
+    if not session_dir.exists():
+        return False
+    if session_dir.is_symlink() or not session_dir.is_dir():
+        raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "symlink_detected"})
+
+    with os.scandir(session_dir) as it:
+        entries = sorted(it, key=lambda e: e.name)
+    for entry in entries:
+        entry_path = Path(entry.path)
+        if entry.is_symlink():
+            raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "symlink_detected"})
+        resolved = entry_path.resolve()
+        if not resolved.is_relative_to(session_dir) or resolved == session_dir:
+            raise AppError(ErrorCode.INTERNAL_ERROR, "文件访问异常", detail={"reason": "path_escape"})
+        if entry.is_dir(follow_symlinks=False):
+            with contextlib.suppress(OSError):
+                entry_path.rmdir()
+        else:
+            entry_path.unlink(missing_ok=True)
+    with contextlib.suppress(FileNotFoundError):
+        session_dir.rmdir()
+    return True
+
+
+def scan_orphan_multipart_dirs(
+    storage_root: Path,
+    tenant_id: UUID,
+    active_session_ids: set[UUID],
+    *,
+    min_age_seconds: float,
+    now_ts: float,
+) -> list[UUID]:
+    """扫描租户 _multipart/ 下无活跃会话且修改时间超过 min_age_seconds 的孤立会话目录。"""
+    mp_root = resolve_multipart_root_dir(storage_root, tenant_id, create=False)
+    if not mp_root.exists() or mp_root.is_symlink() or not mp_root.is_dir():
+        return []
+    cutoff_ts = now_ts - min_age_seconds
+    orphans: list[UUID] = []
+    try:
+        with os.scandir(mp_root) as it:
+            entries = sorted(it, key=lambda e: e.name)
+    except OSError:
+        return []
+    for entry in entries:
+        if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+            continue
+        if _UUID_FULL_RE.fullmatch(entry.name) is None:
+            continue
+        sid = UUID(entry.name)
+        if sid in active_session_ids:
+            continue
+        try:
+            st = entry.stat(follow_symlinks=False)
+        except OSError:
+            continue
+        if st.st_mtime >= cutoff_ts:
+            continue
+        orphans.append(sid)
+    return orphans

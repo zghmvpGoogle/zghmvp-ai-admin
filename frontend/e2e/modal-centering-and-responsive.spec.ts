@@ -80,6 +80,7 @@ const TENANT_ROUTES: readonly string[] = [
   '/system/sod-rules',
   '/system/permission-templates',
   '/system/permission-holders',
+  '/system/access-reviews',
   '/system/approvals',
   '/system/announcements',
   '/system/announcements/new',

@@ -45,6 +45,19 @@ export const NOTIFICATION_LINK_TARGET_REGISTRY: Readonly<Record<LinkTarget, Link
       return `${basePath}?approval_id=${encodeURIComponent(approvalId)}`
     },
   },
+  [LinkTarget.access_reviewsdetail]: {
+    requiredParams: ['campaign_id'],
+    buildHref: (params: Readonly<Record<string, string>>, workspace: NotificationsWorkspace) => {
+      if (workspace !== 'tenant') {
+        return null
+      }
+      const campaignId = readUuidParam(params, 'campaign_id')
+      if (campaignId === null) {
+        return null
+      }
+      return `/system/access-reviews?campaign_id=${encodeURIComponent(campaignId)}`
+    },
+  },
 }
 
 export function resolveNotificationLinkHref(

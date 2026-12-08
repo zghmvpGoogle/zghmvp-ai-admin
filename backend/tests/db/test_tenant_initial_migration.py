@@ -83,6 +83,7 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "app.db.tenant.dictionaries",
         "app.db.tenant.notification_preferences",
         "app.db.tenant.service_accounts",
+        "app.db.tenant.access_reviews",
         "app.db.tenant.ai",
     } <= loaded
 
@@ -128,8 +129,12 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "announcement_receipts",
         "stored_files",
         "tenant_storage_usage",
+        "multipart_upload_sessions",
+        "multipart_upload_parts",
         "service_accounts",
         "service_account_keys",
+        "access_review_campaigns",
+        "access_review_items",
         "ai_tenant_keys",
         "ai_tenant_scene_routes",
         "ai_conversations",

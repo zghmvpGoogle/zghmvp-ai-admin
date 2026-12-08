@@ -51,6 +51,7 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "announcement_id",
         "approval_id",
         "assignment_id",
+        "campaign_id",
         "confirmation_id",
         "conversation_id",
         "delegation_id",
@@ -62,11 +63,13 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "group_id",
         "item_id",
         "key_id",
+        "part_number",
         "provider_code",
         "role_id",
         "rule_id",
         "scene",
         "service_account_id",
+        "session_id",
         "source_id",
         "source_type",
         "template_id",
@@ -264,6 +267,17 @@ def _build_minimal_payload(
         "disableServiceAccount": {"expected_version": 1},
         "enableServiceAccount": {"expected_version": 1},
         "createServiceAccountKey": {"name": "跨租户探测密钥", "allowed_cidrs": [], "expires_at": None},
+        "createAccessReviewCampaign": {"period_code": "2026-Q4", "title": "跨租户探测复核批次"},
+        "cancelAccessReviewCampaign": {"expected_version": 1},
+        "decideAccessReviewItem": {"decision": "retain", "note": "跨租户探测"},
+        "initMultipartUpload": {
+            "category": "staged_upload",
+            "original_name": "probe.txt",
+            "total_size_bytes": 65536,
+            "part_size_bytes": 65536,
+        },
+        "completeMultipartUpload": {},
+        "abortMultipartUpload": {},
     }
     if op_id in custom:
         return custom[op_id]
@@ -419,10 +433,33 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 assert r_sa_key.status_code in (200, 201), r_sa_key.text
                 tb_key_id = str(r_sa_key.json()["key"]["id"])
 
+                canary_review = f"CANARY_TB_REVIEW_{uuid4().hex[:6]}"
+                r_rev = client.post(
+                    "/api/v1/tenant/access-reviews/campaigns",
+                    headers=tb_headers,
+                    json={"period_code": "2026-Q4", "title": canary_review},
+                )
+                assert r_rev.status_code in (200, 201), r_rev.text
+                tb_campaign_id = str(r_rev.json()["campaign_id"])
+
+                r_mp = client.post(
+                    "/api/v1/tenant/files/multipart",
+                    headers=tb_headers,
+                    json={
+                        "category": "staged_upload",
+                        "original_name": f"canary_tb_{uuid4().hex[:6]}.txt",
+                        "total_size_bytes": 65536,
+                        "part_size_bytes": 65536,
+                    },
+                )
+                assert r_mp.status_code in (200, 201), r_mp.text
+                tb_session_id = str(r_mp.json()["session_id"])
+
                 tenant_b_ids: dict[str, str] = {
                     "announcement_id": tb_ann_id,
                     "approval_id": str(uuid4()),
                     "assignment_id": str(uuid4()),
+                    "campaign_id": tb_campaign_id,
                     "confirmation_id": str(uuid4()),
                     "conversation_id": tb_conv_id,
                     "delegation_id": str(uuid4()),
@@ -434,11 +471,13 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     "group_id": tb_group_id,
                     "item_id": tb_item_id,
                     "key_id": tb_key_id,
+                    "part_number": "1",
                     "provider_code": "deepseek",
                     "role_id": tb_role_id,
                     "rule_id": str(uuid4()),
                     "scene": "chat_assistant",
                     "service_account_id": tb_sa_id,
+                    "session_id": tb_session_id,
                     "source_id": str(uuid4()),
                     "source_type": "direct_grant",
                     "template_id": tb_tpl_id,
@@ -457,6 +496,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     canary_role,
                     canary_tpl,
                     canary_sa,
+                    canary_review,
                     tb_dept_id,
                     tb_role_id,
                     tb_group_id,
@@ -467,6 +507,8 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     tb_tpl_id,
                     tb_sa_id,
                     tb_key_id,
+                    tb_campaign_id,
+                    tb_session_id,
                 )
 
                 # 2. 切换为租户 A 全权管理员并挂载日志捕获
@@ -506,6 +548,12 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                                 concrete_path,
                                 headers=ta_headers,
                                 files={"file": ("probe.txt", b"probe", "text/plain")},
+                            )
+                        elif op_id == "uploadMultipartPart":
+                            resp = client.put(
+                                concrete_path,
+                                headers={**ta_headers, "Content-Type": "application/octet-stream"},
+                                content=b"x" * 65536,
                             )
                         else:
                             payload = _build_minimal_payload(

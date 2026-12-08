@@ -2,6 +2,11 @@
 
 from typing import Final
 
+from app.modules.access_reviews.schemas import (
+    ACCESS_REVIEW_QUARTERLY_SWEEP_TASK_NAME,
+    INACTIVE_MEMBER_SWEEP_TASK_NAME,
+    PeriodicAccessReviewPayload,
+)
 from app.modules.ai.schemas import (
     AI_RELEASE_STALE_RESERVATIONS_TASK_NAME,
     AiReleaseStaleReservationsPayload,
@@ -110,7 +115,23 @@ OPS_DAILY_BACKUP_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_
     queue=DEFAULT_QUEUE,
 )
 
+# 季度权限复核批次自动生成周期任务契约（v2 S7B-2）
+ACCESS_REVIEW_QUARTERLY_SWEEP_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
+    name=ACCESS_REVIEW_QUARTERLY_SWEEP_TASK_NAME,
+    payload_models={1: PeriodicAccessReviewPayload},
+    queue=DEFAULT_QUEUE,
+)
+
+# 长期未登录成员关系自动停用巡检周期任务契约（v2 S7B-2）
+INACTIVE_MEMBER_SWEEP_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
+    name=INACTIVE_MEMBER_SWEEP_TASK_NAME,
+    payload_models={1: PeriodicAccessReviewPayload},
+    queue=DEFAULT_QUEUE,
+)
+
 __all__ = [
+    "ACCESS_REVIEW_QUARTERLY_SWEEP_CONTRACT",
+    "ACCESS_REVIEW_QUARTERLY_SWEEP_TASK_NAME",
     "AI_RELEASE_STALE_RESERVATIONS_CONTRACT",
     "AI_RELEASE_STALE_RESERVATIONS_TASK_NAME",
     "ANNOUNCEMENT_PUBLISH_CONTRACT",
@@ -119,6 +140,8 @@ __all__ = [
     "AUDIT_PLATFORM_RETENTION_TASK_NAME",
     "EXPORT_GENERATE_CONTRACT",
     "EXPORT_GENERATE_TASK_NAME",
+    "INACTIVE_MEMBER_SWEEP_CONTRACT",
+    "INACTIVE_MEMBER_SWEEP_TASK_NAME",
     "OPS_DAILY_BACKUP_CONTRACT",
     "OPS_DAILY_BACKUP_TASK_NAME",
     "OPS_HEALTH_SWEEP_CONTRACT",
@@ -136,6 +159,7 @@ __all__ = [
     "AiReleaseStaleReservationsPayload",
     "AnnouncementPublishPayload",
     "ExportGeneratePayload",
+    "PeriodicAccessReviewPayload",
     "PeriodicOpsPayload",
     "PeriodicRetentionPayload",
     "PlatformAnnouncementPublishPayload",

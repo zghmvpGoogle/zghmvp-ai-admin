@@ -15,4 +15,5 @@ export const LinkTarget = {
   tasksdetail: 'tasks.detail',
   taskslist: 'tasks.list',
   approvalsdetail: 'approvals.detail',
+  access_reviewsdetail: 'access_reviews.detail',
 } as const;

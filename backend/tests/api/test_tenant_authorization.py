@@ -304,6 +304,7 @@ def test_inv3_inv6_and_refresh_tenant_grants_end_to_end(platform_admin_url: str)
                     {"key": "tenant.grants.sod", "title": "职责分离", "path": "/system/sod-rules"},
                     {"key": "tenant.grants.templates", "title": "权限模板", "path": "/system/permission-templates"},
                     {"key": "tenant.grants.holders", "title": "权限反查", "path": "/system/permission-holders"},
+                    {"key": "tenant.access_reviews", "title": "季度权限复核", "path": "/system/access-reviews"},
                     {"key": "tenant.approvals", "title": "高危审批", "path": "/system/approvals"},
                     {"key": "tenant.support", "title": "排障授权", "path": "/system/support-access"},
                     {"key": "tenant.dictionaries", "title": "数据字典", "path": "/system/dictionaries"},

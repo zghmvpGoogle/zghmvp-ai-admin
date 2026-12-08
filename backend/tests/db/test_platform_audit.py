@@ -926,6 +926,17 @@ def test_every_audit_action_has_whitelist_and_writes_with_valid_actor_policy(pla
                             "hostname": "host-1",
                         },
                     ),
+                    (
+                        AuditAction.MEMBERSHIP_INACTIVE_AUTO_DISABLED,
+                        {"actor_type": AuditActorType.SYSTEM},
+                        {
+                            "tenant_id": str(uuid4()),
+                            "account_id": str(uuid4()),
+                            "inactive_days": 95,
+                            "threshold_days": 90,
+                            "revoked_session_count": 1,
+                        },
+                    ),
                 ]
                 assert {action for action, _, _ in samples} == set(AuditAction)
 

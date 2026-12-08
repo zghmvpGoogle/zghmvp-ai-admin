@@ -14,6 +14,7 @@ const FULL_TENANT_MENUS: readonly SessionMenuItem[] = [
   { key: 'tenant.grants.sod', title: '职责分离', path: '/system/sod-rules' },
   { key: 'tenant.grants.templates', title: '权限模板', path: '/system/permission-templates' },
   { key: 'tenant.grants.holders', title: '权限反查', path: '/system/permission-holders' },
+  { key: 'tenant.access_reviews', title: '季度权限复核', path: '/system/access-reviews' },
   { key: 'tenant.approvals', title: '高危审批', path: '/system/approvals' },
   { key: 'tenant.support', title: '排障授权', path: '/system/support-access' },
   { key: 'tenant.audit', title: '审计日志', path: '/system/audit' },

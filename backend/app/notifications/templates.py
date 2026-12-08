@@ -28,6 +28,7 @@ class TemplateCode(StrEnum):
     OPS_ALERT_CRITICAL = "ops.alert_critical"
     OPS_ALERT_WARNING = "ops.alert_warning"
     OPS_ALERT_RESOLVED = "ops.alert_resolved"
+    ACCESS_REVIEW_STARTED = "access_review.started"
 
 
 class TaskSucceededVariables(BaseModel):
@@ -83,6 +84,16 @@ class OpsAlertResolvedVariables(BaseModel):
 
     alert_title: str = Field(min_length=1, max_length=150)
     alert_summary: str = Field(min_length=1, max_length=1000)
+
+
+class AccessReviewStartedVariables(BaseModel):
+    """access_review.started 模板变量模型。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    period_code: str = Field(min_length=1, max_length=32)
+    campaign_title: str = Field(min_length=1, max_length=120)
+    total_items: int = Field(ge=0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,6 +165,17 @@ _REGISTERED_TEMPLATES: Final[tuple[TemplateDeclaration, ...]] = (
         variables_model=OpsAlertResolvedVariables,
         link_target=None,
     ),
+    TemplateDeclaration(
+        code=TemplateCode.ACCESS_REVIEW_STARTED,
+        level=NotificationLevel.IMPORTANT,
+        title="权限复核待确认：{campaign_title}",
+        body=(
+            "周期 {period_code} 的权限复核批次「{campaign_title}」已生成（共 {total_items} 条待复核），"
+            "请及时确认是否继续保留相关权限。"
+        ),
+        variables_model=AccessReviewStartedVariables,
+        link_target=LinkTarget.ACCESS_REVIEWS_DETAIL,
+    ),
 )
 
 
@@ -203,6 +225,7 @@ __all__ = [
     "MAX_NOTIFICATION_BODY_LEN",
     "MAX_NOTIFICATION_TITLE_LEN",
     "TEMPLATE_REGISTRY",
+    "AccessReviewStartedVariables",
     "ApprovalDecidedVariables",
     "ApprovalPendingVariables",
     "OpsAlertResolvedVariables",

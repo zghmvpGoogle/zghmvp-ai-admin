@@ -21,6 +21,7 @@ class LinkTarget(StrEnum):
     TASKS_DETAIL = "tasks.detail"
     TASKS_LIST = "tasks.list"
     APPROVALS_DETAIL = "approvals.detail"
+    ACCESS_REVIEWS_DETAIL = "access_reviews.detail"
 
 
 # 每个跳转目标声明的必填参数键集合（均为 UUID 字符串）
@@ -29,6 +30,7 @@ LINK_TARGET_REQUIRED_PARAMS: Final[Mapping[LinkTarget, frozenset[str]]] = Mappin
         LinkTarget.TASKS_DETAIL: frozenset({"task_id"}),
         LinkTarget.TASKS_LIST: frozenset(),
         LinkTarget.APPROVALS_DETAIL: frozenset({"approval_id"}),
+        LinkTarget.ACCESS_REVIEWS_DETAIL: frozenset({"campaign_id"}),
     }
 )
 

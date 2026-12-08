@@ -30,6 +30,7 @@ from app.core.request_id import RequestIdMiddleware
 from app.core.secret_box import SecretBox
 from app.core.settings import AUTO_ENV_FILE, Settings, load_settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
+from app.modules.access_reviews.router import router as access_reviews_router
 from app.modules.ai.router import router as ai_router
 from app.modules.announcements.router import router as announcements_router
 from app.modules.approvals.router import router as approvals_router
@@ -72,6 +73,7 @@ api_router.include_router(org_router)
 api_router.include_router(users_router)
 api_router.include_router(roles_router)
 api_router.include_router(service_accounts_router)
+api_router.include_router(access_reviews_router)
 api_router.include_router(groups_router)
 api_router.include_router(grants_router)
 api_router.include_router(approvals_router)
