@@ -28,19 +28,18 @@ from app.auth.announcement_gate import (
     count_pending_enforced_tenant_announcements,
 )
 from app.auth.authorization import TenantContext, has_permission_anywhere
-from app.auth.permissions import PERMISSION_CATALOG, PermissionScope, is_available_platform_admin
+from app.auth.permissions import PERMISSION_CATALOG, PermissionScope
 from app.auth.tenant_audit import (
     TenantAuditAction,
     TenantAuditAiContext,
     bind_tenant_audit_ai_context,
     write_tenant_audit,
 )
+from app.auth.workspace_access import verify_support_grant_live, verify_tenant_workspace_access
 from app.core.errors import AppError, ErrorCode
 from app.db.ai_enums import AiConfirmationOutcome, AiScene
-from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin
+from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
-from app.db.platform.support_access import SupportAccessGrant
-from app.db.platform.tenants import TenantMembership, TenantMembershipStatus
 from app.db.tenant.audit import TenantAuditActorType, TenantAuditOutcome
 from app.tenancy import open_tenant_session
 
@@ -496,63 +495,18 @@ async def verify_live_ai_session_state(deps: AiRunDeps, *, check_announcement_ga
                     "排障授权已结束，当前会话已退出",
                     detail={"reason": "support_access_ended"},
                 )
-            admin_row = (
-                await p_sess.execute(select(PlatformAdmin).where(PlatformAdmin.account_id == deps.account_id))
-            ).scalar_one_or_none()
-            grant_row = (
-                await p_sess.execute(
-                    select(SupportAccessGrant, PlatformAccount, TenantMembership)
-                    .outerjoin(PlatformAccount, PlatformAccount.id == SupportAccessGrant.grantor_account_id)
-                    .outerjoin(
-                        TenantMembership,
-                        (TenantMembership.tenant_id == SupportAccessGrant.tenant_id)
-                        & (TenantMembership.account_id == SupportAccessGrant.grantor_account_id),
-                    )
-                    .where(
-                        SupportAccessGrant.id == server_session.support_grant_id,
-                        SupportAccessGrant.tenant_id == deps.tenant_id,
-                        SupportAccessGrant.platform_admin_account_id == deps.account_id,
-                    )
-                )
-            ).one_or_none()
-            if grant_row is None or not is_available_platform_admin(account, admin_row):
-                raise AppError(
-                    ErrorCode.TENANT_UNAVAILABLE,
-                    "排障授权已结束，当前会话已退出",
-                    detail={"reason": "support_access_ended"},
-                )
-            grant_obj, grantor_acc, grantor_mem = grant_row
-            if (
-                grant_obj.revoked_at is not None
-                or now >= grant_obj.expires_at
-                or grantor_acc is None
-                or grantor_acc.status is not PlatformAccountStatus.ACTIVE
-                or grantor_mem is None
-                or grantor_mem.status is not TenantMembershipStatus.ACTIVE
-            ):
-                raise AppError(
-                    ErrorCode.TENANT_UNAVAILABLE,
-                    "排障授权已结束，当前会话已退出",
-                    detail={"reason": "support_access_ended"},
-                )
+            await verify_support_grant_live(
+                p_sess,
+                grant_id=server_session.support_grant_id,
+                tenant_id=deps.tenant_id,
+                platform_admin_account_id=deps.account_id,
+                now=now,
+            )
             return
 
         if server_session.support_grant_id is not None:
             raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话模式已变更，请刷新会话")
-        membership = (
-            await p_sess.execute(
-                select(TenantMembership).where(
-                    TenantMembership.tenant_id == deps.tenant_id,
-                    TenantMembership.account_id == deps.account_id,
-                )
-            )
-        ).scalar_one_or_none()
-        if membership is None or membership.status is not TenantMembershipStatus.ACTIVE:
-            raise AppError(
-                ErrorCode.TENANT_UNAVAILABLE,
-                "您在该租户的成员资格已停用",
-                detail={"reason": "membership_disabled"},
-            )
+        await verify_tenant_workspace_access(p_sess, account_id=deps.account_id, tenant_id=deps.tenant_id, now=now)
 
         if not check_announcement_gate:
             return

@@ -34,10 +34,10 @@ from app.auth.tenant_audit import (
     get_current_tenant_audit_proxy,
     set_current_tenant_audit_proxy,
 )
+from app.auth.workspace_access import verify_support_grant_live
 from app.core.errors import AppError, ErrorCode
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
 from app.db.platform.plans import Plan
-from app.db.platform.support_access import SupportAccessGrant
 from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
 from app.db.tenant.rbac import PolicyVersion
 
@@ -407,36 +407,13 @@ async def refresh_tenant_grants(
                 detail={"reason": "support_access_ended"},
             )
         if platform_session is not None:
-            support_row = (
-                await platform_session.execute(
-                    select(SupportAccessGrant, PlatformAccount.status, TenantMembership.status)
-                    .outerjoin(PlatformAccount, PlatformAccount.id == SupportAccessGrant.grantor_account_id)
-                    .outerjoin(
-                        TenantMembership,
-                        (TenantMembership.tenant_id == SupportAccessGrant.tenant_id)
-                        & (TenantMembership.account_id == SupportAccessGrant.grantor_account_id),
-                    )
-                    .where(SupportAccessGrant.id == ctx.support_spec.grant_id)
-                )
-            ).one_or_none()
-            if support_row is None:
-                raise AppError(
-                    ErrorCode.TENANT_UNAVAILABLE,
-                    "排障授权已到期或已失效，请重新选择工作区",
-                    detail={"reason": "support_access_ended"},
-                )
-            s_grant, grantor_acc_status, grantor_mem_status = support_row
-            if (
-                s_grant.revoked_at is not None
-                or effective_now >= s_grant.expires_at
-                or grantor_acc_status is not PlatformAccountStatus.ACTIVE
-                or grantor_mem_status is not TenantMembershipStatus.ACTIVE
-            ):
-                raise AppError(
-                    ErrorCode.TENANT_UNAVAILABLE,
-                    "排障授权已到期或已失效，请重新选择工作区",
-                    detail={"reason": "support_access_ended"},
-                )
+            await verify_support_grant_live(
+                platform_session,
+                grant_id=ctx.support_spec.grant_id,
+                tenant_id=ctx.tenant_id,
+                platform_admin_account_id=ctx.support_spec.platform_admin_account_id,
+                now=effective_now,
+            )
         loaded = await load_raw_grants(
             tenant_session,
             employee_id=ctx.support_spec.grantor_employee_id,

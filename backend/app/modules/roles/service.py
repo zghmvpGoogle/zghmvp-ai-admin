@@ -62,10 +62,10 @@ from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.config_registry import (
     AUTH_TEMPORARY_GRANT_MAX_DAYS_KEY,
     DEFAULT_AUTH_TEMPORARY_GRANT_MAX_DAYS,
-    PAGE_SIZE_MAX_KEY,
 )
-from app.core.config_store import get_config_value, get_tenant_config_value
+from app.core.config_store import get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
+from app.core.pagination import clamp_page_size
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.grants import PermissionTemplateItem
@@ -158,13 +158,6 @@ def _resolve_role_full_perms(role_id: UUID, role_map: Mapping[UUID, RoleDefiniti
         perms.update(rdef.permission_codes)
         cursor = rdef.parent_role_id if isinstance(rdef.parent_role_id, UUID) else None
     return frozenset(perms)
-
-
-def _get_page_size_max() -> int:
-    value = get_config_value(PAGE_SIZE_MAX_KEY)
-    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
-        raise TypeError(f"配置项 {PAGE_SIZE_MAX_KEY} 必须为正整数")
-    return value
 
 
 def _raise_field_validation_error(
@@ -632,7 +625,7 @@ async def list_roles(
 ) -> RoleListResponse:
     """分页查询当前租户角色列表（内置角色置顶后按编码升序排列，标出引用已废弃权限码的角色）。"""
     await _ensure_read_permission(ctx, tenant_session)
-    effective_page_size = min(query.page_size, _get_page_size_max())
+    effective_page_size = clamp_page_size(query.page_size)
 
     total = int((await tenant_session.execute(select(func.count(Role.id)))).scalar_one())
     offset = (query.page - 1) * effective_page_size

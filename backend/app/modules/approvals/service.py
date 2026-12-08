@@ -8,7 +8,7 @@ import getpass
 import json
 import logging
 import socket
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import NoReturn, cast
@@ -52,10 +52,10 @@ from app.auth.tenant_audit import (
 from app.core.config_registry import (
     APPROVAL_TTL_HOURS_KEY,
     DEFAULT_APPROVAL_TTL_HOURS,
-    PAGE_SIZE_MAX_KEY,
 )
 from app.core.config_store import get_config_value
 from app.core.errors import AppError, ErrorCode
+from app.core.pagination import clamp_page_size
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin
 from app.db.platform.approvals import (
     ApprovalAction,
@@ -149,12 +149,6 @@ def _raise_field_validation_error(*, loc: tuple[str | int, ...], code: str, mess
         message,
         detail={"fields": [{"loc": list(loc), "code": code, "message": message}]},
     )
-
-
-def _clamp_page_size(requested: int) -> int:
-    raw = get_config_value(PAGE_SIZE_MAX_KEY)
-    max_size = raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 100
-    return min(requested, max_size)
 
 
 def _approval_ttl_hours() -> int:
@@ -669,7 +663,7 @@ async def list_platform_approvals(
 ) -> ApprovalListResponse:
     """平台侧查询高危审批单：仅返回平台范围单与跨层级补位单，绝不泄露 tenant_dual 单。"""
     now = read_clock(clock)
-    page_size = _clamp_page_size(query.page_size)
+    page_size = clamp_page_size(query.page_size)
 
     stmt = select(HighRiskApproval).where(
         or_(
@@ -754,6 +748,15 @@ async def get_platform_approval(
     )[0]
 
 
+PostCommitActions = tuple[Callable[[], Awaitable[None]], ...]
+
+
+async def _run_post_commit_actions(actions: PostCommitActions) -> None:
+    """平台库 commit 成功后依次执行执行器登记的提交后动作（如删租户磁盘清理）。"""
+    for action in actions:
+        await action()
+
+
 async def _execute_and_finalize_approval(
     approval: HighRiskApproval,
     *,
@@ -770,30 +773,32 @@ async def _execute_and_finalize_approval(
     now: datetime,
     storage_root: Path,
     actor_description: str | None = None,
-) -> None:
-    """在审批单已落决定信息后同步调用执行器；前置条件失败落 failed + 中文原因，绝不抛 500。"""
+) -> PostCommitActions:
+    """在审批单已落决定信息后同步调用执行器；前置条件失败落 failed + 中文原因，绝不抛 500。
+
+    返回执行器登记的提交后动作：调用方必须在平台库 commit 成功后调用 run_post_commit_actions 执行。
+    """
     action = ApprovalAction(approval.action)
     executor = get_approval_executor(action)
     cross_tier = approval.mode == ApprovalMode.TENANT_CROSS_PLATFORM.value
+    exec_ctx = ApprovalExecutionContext(
+        approval=approval,
+        platform_session=platform_session,
+        tenant_session=tenant_session,
+        actor_type=actor_type,
+        actor_account_id=actor_account_id,
+        actor_employee_id=actor_employee_id,
+        tenant_code=tenant_code,
+        tenant_name=tenant_name,
+        plan_permissions=plan_permissions,
+        publisher=publisher,
+        engine_pool=engine_pool,
+        now=now,
+        actor_description=actor_description,
+        storage_root=storage_root,
+    )
     try:
-        exec_res = await executor(
-            ApprovalExecutionContext(
-                approval=approval,
-                platform_session=platform_session,
-                tenant_session=tenant_session,
-                actor_type=actor_type,
-                actor_account_id=actor_account_id,
-                actor_employee_id=actor_employee_id,
-                tenant_code=tenant_code,
-                tenant_name=tenant_name,
-                plan_permissions=plan_permissions,
-                publisher=publisher,
-                engine_pool=engine_pool,
-                now=now,
-                actor_description=actor_description,
-                storage_root=storage_root,
-            )
-        )
+        exec_res = await executor(exec_ctx)
     except AppError as exc:
         if tenant_session is not None and tenant_session.in_transaction():
             await tenant_session.rollback()
@@ -877,7 +882,7 @@ async def _execute_and_finalize_approval(
                 link=_approval_detail_link(approval.id),
                 now=now,
             )
-        return
+        return ()
 
     res_summary = json.dumps(exec_res, ensure_ascii=False)[:200]
     if tenant_session is not None and actor_account_id is not None:
@@ -961,6 +966,7 @@ async def _execute_and_finalize_approval(
             link=_approval_detail_link(approval.id),
             now=now,
         )
+    return tuple(exec_ctx.post_commit_actions)
 
 
 async def approve_platform_approval(
@@ -1078,6 +1084,7 @@ async def approve_platform_approval(
             },
         )
 
+        post_commit: PostCommitActions = ()
         if approval.mode == ApprovalMode.TENANT_CROSS_PLATFORM.value and approval.tenant_id is not None:
             tenant = (
                 await platform_session.execute(select(Tenant).where(Tenant.id == approval.tenant_id))
@@ -1125,7 +1132,7 @@ async def approve_platform_approval(
                             "comment": comment,
                         },
                     )
-                    await _execute_and_finalize_approval(
+                    post_commit = await _execute_and_finalize_approval(
                         approval,
                         platform_session=platform_session,
                         tenant_session=t_sess,
@@ -1141,7 +1148,7 @@ async def approve_platform_approval(
                         storage_root=storage_root,
                     )
         else:
-            await _execute_and_finalize_approval(
+            post_commit = await _execute_and_finalize_approval(
                 approval,
                 platform_session=platform_session,
                 tenant_session=None,
@@ -1169,6 +1176,7 @@ async def approve_platform_approval(
             )
         )[0]
         await platform_session.commit()
+        await _run_post_commit_actions(post_commit)
         return detail_out
     except BaseException:
         if not committed_denial:
@@ -1556,7 +1564,7 @@ async def approve_by_cli(
             },
         )
 
-        await _execute_and_finalize_approval(
+        post_commit = await _execute_and_finalize_approval(
             approval,
             platform_session=platform_session,
             tenant_session=None,
@@ -1573,6 +1581,7 @@ async def approve_by_cli(
             storage_root=storage_root,
         )
         await platform_session.commit()
+        await _run_post_commit_actions(post_commit)
         return CliApprovalResult(
             approval_id=approval.id,
             action=ApprovalAction(approval.action),
@@ -1923,7 +1932,7 @@ async def list_tenant_approvals(
     """租户侧分页查询本租户高危审批单（严格按 tenant_id 隔离）。"""
     await align_read_grants_to_snapshot(ctx, tenant_session)
     now = read_clock(clock)
-    page_size = _clamp_page_size(query.page_size)
+    page_size = clamp_page_size(query.page_size)
     is_t_admin = await _is_viewer_tenant_admin(ctx, tenant_session, now=now)
 
     rows = list(
@@ -2163,7 +2172,7 @@ async def approve_tenant_approval(
             },
         )
 
-        await _execute_and_finalize_approval(
+        post_commit = await _execute_and_finalize_approval(
             approval,
             platform_session=platform_session,
             tenant_session=tenant_session,
@@ -2191,6 +2200,7 @@ async def approve_tenant_approval(
             )
         )[0]
         await platform_session.commit()
+        await _run_post_commit_actions(post_commit)
         return detail_out
     except BaseException:
         if not committed_denial:

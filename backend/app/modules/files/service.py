@@ -24,7 +24,6 @@ from app.auth.authorization import TenantContext, align_read_grants_to_snapshot,
 from app.auth.guard import UtcClock, read_clock, utc_now
 from app.auth.permissions import FILE_ITEM_READ
 from app.core.config_registry import (
-    PAGE_SIZE_MAX_KEY,
     RETENTION_DELETED_ATTACHMENT_DAYS_KEY,
     UPLOAD_ALLOWED_EXTENSIONS_KEY,
     UPLOAD_MAX_FILE_MB_KEY,
@@ -33,6 +32,7 @@ from app.core.config_registry import (
 )
 from app.core.config_store import get_config_value, get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
+from app.core.pagination import clamp_page_size
 from app.core.settings import FileDeliveryMode
 from app.db.platform.files import PlatformStoredFile
 from app.db.platform.plans import Plan
@@ -151,13 +151,6 @@ def _get_tenant_deleted_attachment_days(tenant_id: UUID) -> int:
     raw = get_tenant_config_value(RETENTION_DELETED_ATTACHMENT_DAYS_KEY, tenant_id)
     if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
         raise RuntimeError(f"配置项 {RETENTION_DELETED_ATTACHMENT_DAYS_KEY} 必须为正整数")
-    return raw
-
-
-def _get_page_size_max() -> int:
-    raw = get_config_value(PAGE_SIZE_MAX_KEY)
-    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
-        return 100
     return raw
 
 
@@ -1765,7 +1758,7 @@ async def list_tenant_files(
         )
 
     aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
-    effective_page_size = min(query.page_size, _get_page_size_max())
+    effective_page_size = clamp_page_size(query.page_size)
 
     member_scope_clause = scope_filter(
         aligned_ctx,

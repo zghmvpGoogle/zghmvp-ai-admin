@@ -45,10 +45,10 @@ from app.auth.tenant_audit import (
 from app.core.config_registry import (
     AUTH_TEMPORARY_GRANT_MAX_DAYS_KEY,
     DEFAULT_AUTH_TEMPORARY_GRANT_MAX_DAYS,
-    PAGE_SIZE_MAX_KEY,
 )
-from app.core.config_store import get_config_value, get_tenant_config_value
+from app.core.config_store import get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
+from app.core.pagination import clamp_page_size
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.grants import PermissionTemplateItem
@@ -94,12 +94,6 @@ async def _rollback_write_sessions(tenant_session: AsyncSession, platform_sessio
     if platform_session.in_transaction():
         with contextlib.suppress(Exception):
             await platform_session.rollback()
-
-
-def _clamp_page_size(requested: int) -> int:
-    raw = get_config_value(PAGE_SIZE_MAX_KEY)
-    max_size = raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 100
-    return min(requested, max_size)
 
 
 def _validate_temporary_expires_at(
@@ -229,7 +223,7 @@ async def list_user_groups(
 ) -> UserGroupListResponse:
     """分页查询本租户用户组列表。"""
     _ = await align_read_grants_to_snapshot(ctx, tenant_session)
-    page_size = _clamp_page_size(query.page_size)
+    page_size = clamp_page_size(query.page_size)
 
     base_stmt = select(UserGroup)
     if query.keyword and query.keyword.strip():

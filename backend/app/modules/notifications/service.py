@@ -19,19 +19,18 @@ from app.auth.guard import (
     UtcClock,
     read_clock,
     utc_now,
+)
+from app.auth.policy_runtime import PolicyRuntime
+from app.auth.workspace_access import (
+    verify_platform_admin_available,
+    verify_support_grant_live,
     verify_tenant_workspace_access,
 )
-from app.auth.permissions import is_available_platform_admin
-from app.auth.policy_runtime import PolicyRuntime
-from app.core.config_registry import PAGE_SIZE_MAX_KEY
-from app.core.config_store import ConfigStore, ensure_tenant_config_loaded, get_config_value
+from app.core.config_store import ConfigStore, ensure_tenant_config_loaded
 from app.core.errors import AppError, ErrorCode
-from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin
+from app.core.pagination import clamp_page_size
 from app.db.platform.auth_sessions import SessionType
 from app.db.platform.notifications import PlatformNotification
-from app.db.platform.plans import Plan
-from app.db.platform.support_access import SupportAccessGrant
-from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.notification_preferences import NotificationLevel, NotificationPreference
 from app.db.tenant.notifications import Notification
@@ -65,9 +64,6 @@ from app.notifications.sse import (
 )
 from app.tenancy import (
     TenantUnavailableReason,
-    decision_to_app_error,
-    evaluate_tenant_access,
-    get_tenant_schema_head,
     open_tenant_session,
 )
 
@@ -120,12 +116,6 @@ def _get_platform_engine(request: Request) -> AsyncEngine:
     raise RuntimeError("平台库引擎未初始化")
 
 
-def _clamp_page_size(requested: int) -> int:
-    raw = get_config_value(PAGE_SIZE_MAX_KEY)
-    max_size = raw if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1 else 100
-    return max(1, min(requested, max_size))
-
-
 def _row_to_notification_item(row: PlatformNotification | Notification) -> NotificationItem:
     link: NotificationLink | None = None
     if row.link_target is not None:
@@ -146,86 +136,6 @@ def _row_to_notification_item(row: PlatformNotification | Notification) -> Notif
         dismissed_at=row.dismissed_at,
         expires_at=row.expires_at,
     )
-
-
-async def _ensure_support_workspace(
-    platform_session: AsyncSession,
-    auth_session: AuthenticatedSession,
-    *,
-    now: datetime,
-) -> Tenant:
-    if auth_session.tenant_id is None or auth_session.support_grant_id is None:
-        raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "请先选择租户")
-    tenant_id = auth_session.tenant_id
-    account = await platform_session.get(PlatformAccount, auth_session.account_id)
-    admin = (
-        await platform_session.execute(select(PlatformAdmin).where(PlatformAdmin.account_id == auth_session.account_id))
-    ).scalar_one_or_none()
-    support_grant = await platform_session.get(SupportAccessGrant, auth_session.support_grant_id)
-    if (
-        support_grant is None
-        or support_grant.tenant_id != tenant_id
-        or support_grant.platform_admin_account_id != auth_session.account_id
-        or support_grant.revoked_at is not None
-        or now >= support_grant.expires_at
-        or not is_available_platform_admin(account, admin)
-    ):
-        raise AppError(
-            ErrorCode.TENANT_UNAVAILABLE,
-            "排障授权已到期或已失效，请重新选择工作区",
-            detail={"reason": TenantUnavailableReason.SUPPORT_ACCESS_ENDED.value},
-        )
-    support_row = (
-        await platform_session.execute(
-            select(Tenant, Plan, PlatformAccount, TenantMembership)
-            .outerjoin(Plan, Plan.id == Tenant.plan_id)
-            .outerjoin(PlatformAccount, PlatformAccount.id == support_grant.grantor_account_id)
-            .outerjoin(
-                TenantMembership,
-                (TenantMembership.tenant_id == Tenant.id)
-                & (TenantMembership.account_id == support_grant.grantor_account_id),
-            )
-            .where(Tenant.id == tenant_id)
-        )
-    ).one_or_none()
-    if support_row is None:
-        raise AppError(
-            ErrorCode.TENANT_UNAVAILABLE,
-            "租户不存在或不可用",
-            detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
-        )
-    tenant, _plan, grantor_account, grantor_membership = support_row
-    decision = evaluate_tenant_access(
-        exists=True,
-        lifecycle_status=tenant.lifecycle_status,
-        schema_revision=tenant.schema_revision,
-        expected_schema_head=get_tenant_schema_head(),
-        expires_at=tenant.expires_at,
-        now=now,
-    )
-    if not decision.allowed:
-        raise decision_to_app_error(decision)
-    if (
-        grantor_account is None
-        or grantor_account.status is not PlatformAccountStatus.ACTIVE
-        or grantor_membership is None
-        or grantor_membership.status is not TenantMembershipStatus.ACTIVE
-    ):
-        raise AppError(
-            ErrorCode.TENANT_UNAVAILABLE,
-            "排障授权人状态已失效，排障访问已结束",
-            detail={"reason": TenantUnavailableReason.SUPPORT_ACCESS_ENDED.value},
-        )
-    return tenant
-
-
-async def _ensure_platform_workspace(platform_session: AsyncSession, auth_session: AuthenticatedSession) -> None:
-    account = await platform_session.get(PlatformAccount, auth_session.account_id)
-    admin = (
-        await platform_session.execute(select(PlatformAdmin).where(PlatformAdmin.account_id == auth_session.account_id))
-    ).scalar_one_or_none()
-    if not is_available_platform_admin(account, admin):
-        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "平台管理员身份已失效，请重新登录")
 
 
 async def _resolve_tenant_employee_id(
@@ -310,13 +220,21 @@ async def open_event_stream(
 
     async with platform_session_factory() as platform_session:
         if auth_session.session_type is SessionType.PLATFORM:
-            await _ensure_platform_workspace(platform_session, auth_session)
+            await verify_platform_admin_available(platform_session, account_id=auth_session.account_id)
             capabilities = await compute_platform_sse_capabilities(
                 platform_session,
                 account_id=auth_session.account_id,
             )
         elif auth_session.session_type is SessionType.TENANT and auth_session.support_grant_id is not None:
-            tenant = await _ensure_support_workspace(platform_session, auth_session, now=now)
+            tenant = (
+                await verify_support_grant_live(
+                    platform_session,
+                    grant_id=auth_session.support_grant_id,
+                    tenant_id=auth_session.tenant_id,
+                    platform_admin_account_id=auth_session.account_id,
+                    now=now,
+                )
+            ).tenant
             tenant_id = tenant.id
             capabilities = set()
             async with (
@@ -400,13 +318,13 @@ async def list_my_notifications(
     """分页查询当前工作区属于本人的站内通知。"""
     _require_workspace_session(auth_session)
     now = read_clock(clock)
-    effective_page_size = _clamp_page_size(page_size)
+    effective_page_size = clamp_page_size(page_size)
     offset = (page - 1) * effective_page_size
     factory = _get_platform_session_factory(request)
 
     if auth_session.session_type is SessionType.PLATFORM:
         async with factory() as p_sess:
-            await _ensure_platform_workspace(p_sess, auth_session)
+            await verify_platform_admin_available(p_sess, account_id=auth_session.account_id)
             conds = [PlatformNotification.recipient_account_id == auth_session.account_id]
             if status == "unread":
                 conds.append(PlatformNotification.read_at.is_(None))
@@ -437,7 +355,13 @@ async def list_my_notifications(
 
     if auth_session.support_grant_id is not None:
         async with factory() as p_sess:
-            await _ensure_support_workspace(p_sess, auth_session, now=now)
+            await verify_support_grant_live(
+                p_sess,
+                grant_id=auth_session.support_grant_id,
+                tenant_id=auth_session.tenant_id,
+                platform_admin_account_id=auth_session.account_id,
+                now=now,
+            )
         return MyNotificationListResponse(items=[], total=0, page=page, page_size=effective_page_size)
 
     assert auth_session.tenant_id is not None
@@ -497,7 +421,7 @@ async def get_my_notification_summary(
 
     if auth_session.session_type is SessionType.PLATFORM:
         async with factory() as p_sess:
-            await _ensure_platform_workspace(p_sess, auth_session)
+            await verify_platform_admin_available(p_sess, account_id=auth_session.account_id)
             unread_count = int(
                 (
                     await p_sess.execute(
@@ -574,7 +498,13 @@ async def get_my_notification_summary(
 
     if auth_session.support_grant_id is not None:
         async with factory() as p_sess:
-            await _ensure_support_workspace(p_sess, auth_session, now=now)
+            await verify_support_grant_live(
+                p_sess,
+                grant_id=auth_session.support_grant_id,
+                tenant_id=auth_session.tenant_id,
+                platform_admin_account_id=auth_session.account_id,
+                now=now,
+            )
         return NotificationSummaryResponse(
             unread_count=0,
             urgent_pending=[],
@@ -681,7 +611,7 @@ async def mark_my_notifications_read(
 
     if auth_session.session_type is SessionType.PLATFORM:
         async with factory() as p_sess, p_sess.begin():
-            await _ensure_platform_workspace(p_sess, auth_session)
+            await verify_platform_admin_available(p_sess, account_id=auth_session.account_id)
             conds = [
                 PlatformNotification.recipient_account_id == auth_session.account_id,
                 PlatformNotification.read_at.is_(None),
@@ -769,7 +699,7 @@ async def acknowledge_my_notification(
 
     if auth_session.session_type is SessionType.PLATFORM:
         async with factory() as p_sess, p_sess.begin():
-            await _ensure_platform_workspace(p_sess, auth_session)
+            await verify_platform_admin_available(p_sess, account_id=auth_session.account_id)
             row = (
                 await p_sess.execute(
                     select(PlatformNotification)
@@ -900,7 +830,7 @@ async def dismiss_my_notification_banner(
 
     if auth_session.session_type is SessionType.PLATFORM:
         async with factory() as p_sess, p_sess.begin():
-            await _ensure_platform_workspace(p_sess, auth_session)
+            await verify_platform_admin_available(p_sess, account_id=auth_session.account_id)
             row = (
                 await p_sess.execute(
                     select(PlatformNotification)

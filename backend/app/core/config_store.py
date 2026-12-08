@@ -835,13 +835,11 @@ class ConfigStore:
             self._connected = False
 
     def _get_calibration_interval(self) -> float:
-        try:
-            val = self.get_value(CONFIG_CALIBRATION_INTERVAL_SECONDS_KEY)
-            if isinstance(val, int) and not isinstance(val, bool) and val >= 1:
-                return float(val)
-        except Exception:
-            pass
-        return 30.0
+        # 监听器注册前已加载平台快照；取值类型与下限由配置声明校验，这里不再兜底假默认值
+        value = self.get_value(CONFIG_CALIBRATION_INTERVAL_SECONDS_KEY)
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise RuntimeError(f"配置 {CONFIG_CALIBRATION_INTERVAL_SECONDS_KEY} 取值类型非法：{type(value).__name__}")
+        return float(value)
 
     def register_on_listener(self, listener: PlatformNotifyListener) -> None:
         """将 config_changed 频道注册到进程公共平台库 LISTEN 监听器。"""

@@ -43,6 +43,7 @@ from app.auth.tenant_audit import (
     write_tenant_audit,
 )
 from app.core.errors import AppError, ErrorCode
+from app.core.pagination import clamp_page_size
 from app.db.audit_partitioning import SHANGHAI_TZ
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
 from app.db.platform.announcements import (
@@ -69,7 +70,6 @@ from app.modules.announcements._common import (
     RECEIPT_BATCH_SIZE,
     build_xlsx_download_response,
     check_tenant_announcement_access,
-    clamp_page_size,
     compute_version_ended_at,
     escape_like,
     get_announcement_ack_retention_days,

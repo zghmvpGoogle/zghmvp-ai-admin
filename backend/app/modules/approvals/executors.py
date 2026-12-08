@@ -3,8 +3,10 @@
 不注册为 AI 工具：本模块执行器涉及封禁账号、删库、授予租户管理员与全量归档导出，严禁开放给 AI。
 """
 
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Protocol
 from uuid import UUID
@@ -39,6 +41,8 @@ class ApprovalExecutionContext:
     now: datetime
     storage_root: Path
     actor_description: str | None = None
+    # 执行器登记的“平台库提交后”动作（如删租户后的磁盘清理），由审批服务在 commit 成功后显式依次执行
+    post_commit_actions: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
 
 
 class ApprovalExecutorFn(Protocol):
@@ -62,7 +66,7 @@ async def _exec_ban_platform_account(ctx: ApprovalExecutionContext) -> dict[str,
 async def _exec_delete_tenant(ctx: ApprovalExecutionContext) -> dict[str, object]:
     raw_tid = ctx.approval.payload.get("tenant_id")
     tenant_id = UUID(str(raw_tid))
-    return await tenants_service.delete_tenant_execute(
+    result = await tenants_service.delete_tenant_execute(
         ctx.platform_session,
         tenant_id=tenant_id,
         approval_id=ctx.approval.id,
@@ -71,8 +75,13 @@ async def _exec_delete_tenant(ctx: ApprovalExecutionContext) -> dict[str, object
         actor_description=ctx.actor_description,
         now=ctx.now,
         engine_pool=ctx.engine_pool,
-        storage_root=ctx.storage_root,
     )
+    # 同步删库：库已物理删除，删除登记随平台库提交生效后才清理磁盘目录；异步删库由 Worker 删库成功后清理
+    if result["database_drop_mode"] == "immediate":
+        ctx.post_commit_actions.append(
+            partial(tenants_service.purge_deleted_tenant_storage, storage_root=ctx.storage_root, tenant_id=tenant_id)
+        )
+    return result
 
 
 async def _exec_grant_tenant_admin(ctx: ApprovalExecutionContext) -> dict[str, object]:

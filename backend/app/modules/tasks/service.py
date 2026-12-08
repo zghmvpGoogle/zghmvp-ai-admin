@@ -1,6 +1,5 @@
 """任务中心查询服务：经 app.tasks.dispatch 门面读取隔离后的任务视图并截断 page_size。"""
 
-from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import and_, or_, select
@@ -8,14 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.authorization import TenantContext, align_read_grants_to_snapshot, allowed_domains, scope_filter
 from app.auth.guard import AuthenticatedSession, UtcClock, read_clock, utc_now
-from app.auth.permissions import TASK_ITEM_READ, is_available_platform_admin
-from app.core.config_registry import PAGE_SIZE_MAX_KEY
-from app.core.config_store import get_config_value
+from app.auth.permissions import TASK_ITEM_READ
+from app.auth.workspace_access import PersonalWorkspace, verify_personal_workspace_access
 from app.core.errors import AppError, ErrorCode
-from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin
-from app.db.platform.auth_sessions import SessionType
-from app.db.platform.support_access import SupportAccessGrant
-from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
+from app.core.pagination import clamp_page_size
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.modules.tasks.schemas import (
@@ -41,13 +36,6 @@ from app.tasks.dispatch import (
 from app.tasks.dispatch import (
     list_tenant_tasks as _list_tenant_tasks,
 )
-from app.tenancy import TenantUnavailableReason
-
-
-def _clamp_page_size(requested: int) -> int:
-    raw = get_config_value(PAGE_SIZE_MAX_KEY)
-    max_size = raw if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1 else 100
-    return max(1, min(requested, max_size))
 
 
 def _to_task_item(record: TaskRecord) -> TaskItem:
@@ -92,114 +80,6 @@ def _to_task_item(record: TaskRecord) -> TaskItem:
     )
 
 
-async def _verify_my_tasks_workspace_access(
-    platform_session: AsyncSession,
-    auth_session: AuthenticatedSession,
-    *,
-    now: datetime,
-) -> bool:
-    """校验个人任务中心当前工作区身份边界；返回 True 表示处于排障只读会话（无租户成员身份，个人任务固定为空）。"""
-    if auth_session.support_grant_id is not None:
-        caller_row = (
-            await platform_session.execute(
-                select(PlatformAccount, PlatformAdmin)
-                .outerjoin(PlatformAdmin, PlatformAdmin.account_id == PlatformAccount.id)
-                .where(PlatformAccount.id == auth_session.account_id)
-            )
-        ).one_or_none()
-        caller_acc, caller_admin = caller_row if caller_row is not None else (None, None)
-        support_row = (
-            await platform_session.execute(
-                select(SupportAccessGrant, Tenant, PlatformAccount, TenantMembership)
-                .outerjoin(Tenant, Tenant.id == SupportAccessGrant.tenant_id)
-                .outerjoin(PlatformAccount, PlatformAccount.id == SupportAccessGrant.grantor_account_id)
-                .outerjoin(
-                    TenantMembership,
-                    (TenantMembership.tenant_id == SupportAccessGrant.tenant_id)
-                    & (TenantMembership.account_id == SupportAccessGrant.grantor_account_id),
-                )
-                .where(SupportAccessGrant.id == auth_session.support_grant_id)
-            )
-        ).one_or_none()
-        if support_row is None:
-            raise AppError(
-                ErrorCode.TENANT_UNAVAILABLE,
-                "排障授权已到期或已失效，请重新选择工作区",
-                detail={"reason": TenantUnavailableReason.SUPPORT_ACCESS_ENDED.value},
-            )
-        s_grant, s_tenant, grantor_acc, grantor_mem = support_row
-        if (
-            not is_available_platform_admin(caller_acc, caller_admin)
-            or auth_session.tenant_id is None
-            or s_grant.tenant_id != auth_session.tenant_id
-            or s_grant.platform_admin_account_id != auth_session.account_id
-            or s_grant.revoked_at is not None
-            or now >= s_grant.expires_at
-            or grantor_acc is None
-            or grantor_acc.status is not PlatformAccountStatus.ACTIVE
-            or grantor_mem is None
-            or grantor_mem.status is not TenantMembershipStatus.ACTIVE
-        ):
-            raise AppError(
-                ErrorCode.TENANT_UNAVAILABLE,
-                "排障授权已到期或已失效，请重新选择工作区",
-                detail={"reason": TenantUnavailableReason.SUPPORT_ACCESS_ENDED.value},
-            )
-        if s_tenant is None:
-            raise AppError(
-                ErrorCode.TENANT_UNAVAILABLE,
-                "租户不存在或不可用",
-                detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
-            )
-        return True
-
-    if auth_session.session_type is SessionType.PLATFORM:
-        caller_row = (
-            await platform_session.execute(
-                select(PlatformAccount, PlatformAdmin)
-                .outerjoin(PlatformAdmin, PlatformAdmin.account_id == PlatformAccount.id)
-                .where(PlatformAccount.id == auth_session.account_id)
-            )
-        ).one_or_none()
-        caller_acc, caller_admin = caller_row if caller_row is not None else (None, None)
-        if not is_available_platform_admin(caller_acc, caller_admin):
-            raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "平台管理员身份已失效，请重新登录")
-        return False
-
-    if auth_session.session_type is SessionType.TENANT and auth_session.tenant_id is not None:
-        tenant_row = (
-            await platform_session.execute(
-                select(Tenant, TenantMembership)
-                .outerjoin(
-                    TenantMembership,
-                    (TenantMembership.tenant_id == Tenant.id)
-                    & (TenantMembership.account_id == auth_session.account_id),
-                )
-                .where(Tenant.id == auth_session.tenant_id)
-            )
-        ).one_or_none()
-        if tenant_row is None:
-            raise AppError(
-                ErrorCode.TENANT_UNAVAILABLE,
-                "租户不存在或不可用",
-                detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
-            )
-        _tenant, membership = tenant_row
-        if membership is None:
-            raise AppError(
-                ErrorCode.TENANT_UNAVAILABLE,
-                "您不是该租户的成员",
-                detail={"reason": TenantUnavailableReason.NOT_MEMBER.value},
-            )
-        if membership.status is not TenantMembershipStatus.ACTIVE:
-            raise AppError(
-                ErrorCode.TENANT_UNAVAILABLE,
-                "您在该租户的成员资格已停用",
-                detail={"reason": TenantUnavailableReason.MEMBERSHIP_DISABLED.value},
-            )
-    return False
-
-
 async def list_my_tasks(
     platform_session: AsyncSession,
     *,
@@ -211,10 +91,10 @@ async def list_my_tasks(
     clock: UtcClock = utc_now,
 ) -> TaskListResponse:
     """查询当前工作区下由本人发起的任务列表（排障只读会话无租户成员身份，固定返回空列表）。"""
-    effective_page_size = _clamp_page_size(page_size)
+    effective_page_size = clamp_page_size(page_size)
     now = read_clock(clock)
-    is_support = await _verify_my_tasks_workspace_access(platform_session, auth_session, now=now)
-    if is_support:
+    workspace = await verify_personal_workspace_access(platform_session, auth_session, now=now)
+    if workspace is PersonalWorkspace.SUPPORT:
         return TaskListResponse(
             items=[],
             total=0,
@@ -248,8 +128,8 @@ async def get_my_task(
 ) -> TaskItem:
     """查询当前工作区下由本人发起的单条任务详情（排障只读会话无租户成员身份，固定返回 404）。"""
     now = read_clock(clock)
-    is_support = await _verify_my_tasks_workspace_access(platform_session, auth_session, now=now)
-    if is_support:
+    workspace = await verify_personal_workspace_access(platform_session, auth_session, now=now)
+    if workspace is PersonalWorkspace.SUPPORT:
         raise AppError(ErrorCode.NOT_FOUND, "任务不存在")
     record = await _get_my_task(
         platform_session,
@@ -273,7 +153,7 @@ async def list_tenant_tasks(
     page_size: int,
 ) -> TaskListResponse:
     """查询本租户受控部门/本人数据范围内的业务任务（仅限当前租户的 listed 租户任务）。"""
-    effective_page_size = _clamp_page_size(page_size)
+    effective_page_size = clamp_page_size(page_size)
     aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
 
     dept_rows = (await tenant_session.execute(select(Department.id, Department.parent_id))).all()
@@ -340,7 +220,7 @@ async def list_platform_tasks(
     page_size: int,
 ) -> TaskListResponse:
     """查询平台级全部任务（绝不包含任何租户业务任务或系统任务）。"""
-    effective_page_size = _clamp_page_size(page_size)
+    effective_page_size = clamp_page_size(page_size)
     records, total = await _list_platform_tasks(
         platform_session,
         status=status,

@@ -37,6 +37,7 @@ from app.auth.tenant_admins import (
     query_available_tenant_admins_under_locks,
 )
 from app.auth.tenant_audit import TenantAuditProxy, set_current_tenant_audit_proxy
+from app.auth.workspace_access import verify_support_grant_live, verify_tenant_workspace_access
 from app.core.config_store import ensure_tenant_config_loaded
 from app.core.errors import AppError, ErrorCode
 from app.core.request_id import get_request_id
@@ -515,65 +516,6 @@ async def enter_tenant_write_guard(
         raise
 
 
-async def verify_tenant_workspace_access(
-    db_session: AsyncSession,
-    *,
-    account_id: UUID,
-    tenant_id: UUID,
-    now: datetime,
-) -> tuple[Tenant, Plan, TenantMembership, frozenset[str]]:
-    """租户工作会话准入公共核对（租户路由与 SSE 租户建连共用唯一函数）：核对成员关系、S2 租户状态与套餐。"""
-    tenant_row = (
-        await db_session.execute(
-            select(Tenant, Plan, TenantMembership)
-            .outerjoin(Plan, Plan.id == Tenant.plan_id)
-            .outerjoin(
-                TenantMembership,
-                (TenantMembership.tenant_id == Tenant.id) & (TenantMembership.account_id == account_id),
-            )
-            .where(Tenant.id == tenant_id)
-        )
-    ).one_or_none()
-    if tenant_row is None:
-        raise AppError(
-            ErrorCode.TENANT_UNAVAILABLE,
-            "租户不存在或不可用",
-            detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
-        )
-
-    tenant, plan, membership = tenant_row
-
-    # 核对成员关系存在且正常
-    if membership is None:
-        raise AppError(
-            ErrorCode.TENANT_UNAVAILABLE,
-            "您不是该租户的成员",
-            detail={"reason": TenantUnavailableReason.NOT_MEMBER.value},
-        )
-    if membership.status is not TenantMembershipStatus.ACTIVE:
-        raise AppError(
-            ErrorCode.TENANT_UNAVAILABLE,
-            "您在该租户的成员资格已停用",
-            detail={"reason": TenantUnavailableReason.MEMBERSHIP_DISABLED.value},
-        )
-
-    # 按 S2 租户判定表核对租户状态
-    decision = evaluate_tenant_access(
-        exists=True,
-        lifecycle_status=tenant.lifecycle_status,
-        schema_revision=tenant.schema_revision,
-        expected_schema_head=get_tenant_schema_head(),
-        expires_at=tenant.expires_at,
-        now=now,
-    )
-    if not decision.allowed:
-        raise decision_to_app_error(decision)
-
-    if plan is None:
-        raise RuntimeError(f"租户 {tenant.id} 绑定的功能套餐不存在")
-    return tenant, plan, membership, frozenset(plan.permission_codes)
-
-
 async def enforce_route_policy(
     request: Request,
     clock: ClockDep,
@@ -608,10 +550,9 @@ async def enforce_route_policy(
     async with factory() as db_session:
         row = (
             await db_session.execute(
-                select(ServerSession, PlatformAccount, PlatformAdmin, SupportAccessGrant)
+                select(ServerSession, PlatformAccount, PlatformAdmin)
                 .outerjoin(PlatformAccount, PlatformAccount.id == ServerSession.account_id)
                 .outerjoin(PlatformAdmin, PlatformAdmin.account_id == ServerSession.account_id)
-                .outerjoin(SupportAccessGrant, SupportAccessGrant.id == ServerSession.support_grant_id)
                 .where(ServerSession.id == claims.session_id)
             )
         ).one_or_none()
@@ -619,7 +560,7 @@ async def enforce_route_policy(
         if row is None:
             raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
 
-        server_session, account, platform_admin, support_grant = row
+        server_session, account, platform_admin = row
         if server_session.account_id != claims.account_id:
             raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
 
@@ -670,64 +611,15 @@ async def enforce_route_policy(
                 raise RuntimeError("tenant 类路由缺少有效权限码")
 
             if server_session.support_grant_id is not None:
-                # 排障会话核对边界：授权存在/未撤销/未到期 + 被授权人仍为可用平台管理员 + 授权人成员与账号仍正常
-                if (
-                    support_grant is None
-                    or support_grant.tenant_id != server_session.current_tenant_id
-                    or support_grant.platform_admin_account_id != account.id
-                    or support_grant.revoked_at is not None
-                    or now >= support_grant.expires_at
-                    or not is_available_platform_admin(account, platform_admin)
-                ):
-                    raise AppError(
-                        ErrorCode.TENANT_UNAVAILABLE,
-                        "排障授权已到期或已失效，请重新选择工作区",
-                        detail={"reason": TenantUnavailableReason.SUPPORT_ACCESS_ENDED.value},
-                    )
-
-                support_row = (
-                    await db_session.execute(
-                        select(Tenant, Plan, PlatformAccount, TenantMembership)
-                        .outerjoin(Plan, Plan.id == Tenant.plan_id)
-                        .outerjoin(PlatformAccount, PlatformAccount.id == support_grant.grantor_account_id)
-                        .outerjoin(
-                            TenantMembership,
-                            (TenantMembership.tenant_id == Tenant.id)
-                            & (TenantMembership.account_id == support_grant.grantor_account_id),
-                        )
-                        .where(Tenant.id == server_session.current_tenant_id)
-                    )
-                ).one_or_none()
-                if support_row is None:
-                    raise AppError(
-                        ErrorCode.TENANT_UNAVAILABLE,
-                        "租户不存在或不可用",
-                        detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
-                    )
-                tenant, plan, grantor_account, grantor_membership = support_row
-                decision = evaluate_tenant_access(
-                    exists=True,
-                    lifecycle_status=tenant.lifecycle_status,
-                    schema_revision=tenant.schema_revision,
-                    expected_schema_head=get_tenant_schema_head(),
-                    expires_at=tenant.expires_at,
+                # 排障会话核对边界：授权存活且租户可用，统一由 workspace_access 判定
+                live = await verify_support_grant_live(
+                    db_session,
+                    grant_id=server_session.support_grant_id,
+                    tenant_id=server_session.current_tenant_id,
+                    platform_admin_account_id=account.id,
                     now=now,
                 )
-                if not decision.allowed:
-                    raise decision_to_app_error(decision)
-                if (
-                    grantor_account is None
-                    or grantor_account.status is not PlatformAccountStatus.ACTIVE
-                    or grantor_membership is None
-                    or grantor_membership.status is not TenantMembershipStatus.ACTIVE
-                ):
-                    raise AppError(
-                        ErrorCode.TENANT_UNAVAILABLE,
-                        "排障授权人状态已失效，排障访问已结束",
-                        detail={"reason": TenantUnavailableReason.SUPPORT_ACCESS_ENDED.value},
-                    )
-                if plan is None:
-                    raise RuntimeError(f"租户 {tenant.id} 绑定的功能套餐不存在")
+                support_grant, tenant, plan = live.grant, live.tenant, live.plan
                 plan_permissions = frozenset(plan.permission_codes)
 
                 # 记录排障请求审计上下文：此后无论放行还是权限不足被拒均写一条 support_access.request

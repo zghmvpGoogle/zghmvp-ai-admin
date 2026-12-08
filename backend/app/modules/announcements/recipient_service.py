@@ -15,14 +15,16 @@ from fastapi.responses import Response
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.guard import AuthenticatedSession, UtcClock, read_clock, utc_now, verify_tenant_workspace_access
+from app.auth.guard import AuthenticatedSession, UtcClock, read_clock, utc_now
 from app.auth.tenant_audit import (
     TenantAuditAction,
     TenantAuditActorType,
     TenantAuditOutcome,
     write_tenant_audit,
 )
+from app.auth.workspace_access import verify_tenant_workspace_access
 from app.core.errors import AppError, ErrorCode
+from app.core.pagination import clamp_page_size
 from app.core.settings import FileDeliveryMode
 from app.db.platform.announcements import (
     AnnouncementVersionStatus,
@@ -39,7 +41,6 @@ from app.db.tenant.announcements import (
 )
 from app.db.tenant.employees import Employee
 from app.modules.announcements._common import (
-    clamp_page_size,
     compute_ack_available_at,
     compute_remaining_seconds,
     raise_state_conflict,
