@@ -7,6 +7,14 @@
       "source": "vercel/ai",
       "sourceType": "github"
     },
+    "attach-db": {
+      "commit": "44dfbbb414e54187964a2212eae28495f6ae21d9",
+      "computedHash": "e165d1c6bff3a8368f9e122c08ec847deb6b98e74288e4206e67e2e830b15088",
+      "ref": "44dfbbb414e54187964a2212eae28495f6ae21d9",
+      "skillPath": "skills/attach-db/SKILL.md",
+      "source": "duckdb/duckdb-skills",
+      "sourceType": "github"
+    },
     "better-accessibility": {
       "commit": "672ae44ace6aaed65b86cbb1e2fd6fbea0e79578",
       "computedHash": "1da0d428695e5bc317101ee09624fea07d56a72db6ca9eee9fe166b57de6c52d",
@@ -84,6 +92,22 @@
       "source": "pydantic/skills",
       "sourceType": "github"
     },
+    "convert-file": {
+      "commit": "44dfbbb414e54187964a2212eae28495f6ae21d9",
+      "computedHash": "37953579955433141520529bc93c0a5562ccb8dd63da2b3d8d224d6ab5a9068a",
+      "ref": "44dfbbb414e54187964a2212eae28495f6ae21d9",
+      "skillPath": "skills/convert-file/SKILL.md",
+      "source": "duckdb/duckdb-skills",
+      "sourceType": "github"
+    },
+    "duckdb-docs": {
+      "commit": "44dfbbb414e54187964a2212eae28495f6ae21d9",
+      "computedHash": "d907581e423d89fc2acdc02079901cae357193cf1599fb42415da7c30df2e4cc",
+      "ref": "44dfbbb414e54187964a2212eae28495f6ae21d9",
+      "skillPath": "skills/duckdb-docs/SKILL.md",
+      "source": "duckdb/duckdb-skills",
+      "sourceType": "github"
+    },
     "explain-interface": {
       "commit": "672ae44ace6aaed65b86cbb1e2fd6fbea0e79578",
       "computedHash": "21ac62910306392f1ba935a1fd1d80dfd87e4ba0d83fefcfc3206043fd8d2c2e",
@@ -105,12 +129,28 @@
       "source": "polars-inc/skills",
       "sourceType": "github"
     },
+    "query": {
+      "commit": "44dfbbb414e54187964a2212eae28495f6ae21d9",
+      "computedHash": "8c4722442f5eba39b7a034e95be5a405910ce08adb12ade3834f49c92542d236",
+      "ref": "44dfbbb414e54187964a2212eae28495f6ae21d9",
+      "skillPath": "skills/query/SKILL.md",
+      "source": "duckdb/duckdb-skills",
+      "sourceType": "github"
+    },
     "react-aria": {
       "computedHash": "a9d84819b7cb96ec63a36f2daacb7944c3594ce129d9a7160974a6a98089b66f",
       "source": "react-aria.adobe.com",
       "sourceType": "well-known",
       "sourceUrl": "https://react-aria.adobe.com",
       "wellKnownDigest": "sha256:50874b8baf1545ddfaa10714e0bd8e53ee1ed6fb5703a2aeb0ca4ccbd6cde414"
+    },
+    "read-file": {
+      "commit": "44dfbbb414e54187964a2212eae28495f6ae21d9",
+      "computedHash": "bc3e30a25bdebae84ae7afdb6b7f97f1ece7479347a0c146f11661812b61e6e1",
+      "ref": "44dfbbb414e54187964a2212eae28495f6ae21d9",
+      "skillPath": "skills/read-file/SKILL.md",
+      "source": "duckdb/duckdb-skills",
+      "sourceType": "github"
     },
     "state-machine": {
       "commit": "672ae44ace6aaed65b86cbb1e2fd6fbea0e79578",

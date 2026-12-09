@@ -57,6 +57,7 @@
 | `streamdown` | GitHub `vercel/streamdown` | 提交 `fce220c2a1d9858960864d1b9b2814ef6491abb7` | 流式 Markdown 渲染 | `npx skills@1.10.1 add https://github.com/vercel/streamdown --skill streamdown -a claude-code codex -y` |
 | `building-pydantic-ai-agents` | GitHub `pydantic/skills` | 提交 `06d0f39341721a983bd6ac931e3629d2006ed70d`（技能元数据 1.1.2） | Pydantic AI 智能体、工具、流式输出与测试 | `npx skills@1.10.1 add https://github.com/pydantic/skills --skill building-pydantic-ai-agents -a claude-code codex -y` |
 | `polars` | GitHub `polars-inc/skills`（Polars PyPI 页面列出的官方技能） | 提交 `2a54e745c96793b10e4db3031af868a507b72d7c` | Polars 表达式写法 | `npx skills@1.10.1 add https://github.com/polars-inc/skills --skill polars -a claude-code codex -y` |
+| `duckdb/duckdb-skills`（5 个核心技能，见下） | GitHub `duckdb/duckdb-skills`（[MIT 许可正文](../licenses/duckdb-skills.LICENSE)） | 提交 `44dfbbb414e54187964a2212eae28495f6ae21d9`（插件版本 `0.2.5`） | DuckDB Friendly SQL 查询、官方文档全文检索、Parquet/CSV/JSON 等数据文件读取转换与库会话 | `npx skills@1.10.1 add https://github.com/duckdb/duckdb-skills/tree/44dfbbb414e54187964a2212eae28495f6ae21d9 --skill attach-db convert-file duckdb-docs query read-file -a claude-code codex -y` |
 | `jakubkrehel/skills`（14 个设计技能，见下） | GitHub `jakubkrehel/skills`（[MIT 许可正文](../licenses/jakubkrehel-skills.LICENSE)） | 提交 `672ae44ace6aaed65b86cbb1e2fd6fbea0e79578` | 日常 B 端界面打磨（布局、排版、色彩、动效、可访问性、文案、UI 细节）与变更评审（`interface-review`、`break` 等） | `npx skills@1.10.1 add https://github.com/jakubkrehel/skills/tree/672ae44ace6aaed65b86cbb1e2fd6fbea0e79578 --skill better-accessibility better-colors better-interface better-layout better-motion better-typography better-ui better-writing break build-design explain-interface interface-review state-machine variant -a claude-code codex -y`（`explain-interface` 含本地安全补丁，见下） |
 | TanStack 技能（Router、Table 等） | TanStack Intent，随 npm 包分发 | 跟随 `pnpm-lock.yaml` 中的包版本；CLI `@tanstack/intent` 0.5.6 | 按已安装版本加载 TanStack 技能 | 在 `frontend/` 执行 `pnpm install` 后执行 `pnpm exec intent install` |
 
@@ -67,7 +68,7 @@
   - `skills-lock.json` 由 `skills` CLI 维护，记录每个上游技能的来源、锁定提交与**上游原始快照哈希**（HeroUI 的两个技能由 `scripts/install-heroui-skills.sh` 校验安装，不在该文件里，以上表压缩包 sha256 为准）。
   - 本仓库对以下上游技能应用了**本地受控补丁**（保留 `skills-lock.json` 记录上游原始提交与哈希，便于对比审计）：
     1. `.agents/skills/explain-interface/no-browser.md`：移除无校验 `curl -L`，限定协议（默认仅 `https://`，本地调试显式限 `http://localhost` / `http://127.0.0.1`，通过 `--proto` / `--proto-redir` 禁用 `file://` 等）、默认同源（跨域需用户明确授权）、逐跳校验重定向与内网/保留地址黑名单，并强制超时、单文件体积与抓取数量上限。
-  - **只读核对上游锁文件**：可运行 `npx skills@1.10.1 install --dry-run --frozen-lockfile -a claude-code codex` 检查本地目录与上游快照的差异；正常状态下 18 项未改动技能显示 `already installed`（`tracked`），仅带本地补丁的 `explain-interface` 会提示与上游快照不同。**切勿对已有工作区直接执行不带 `--dry-run` 的 `npx skills@1.10.1 install`**，否则 CLI 会按上游哈希把它还原为未打补丁的版本。
+  - **只读核对上游锁文件**：可运行 `npx skills@1.10.1 install --dry-run --frozen-lockfile -a claude-code codex` 检查本地目录与上游快照的差异；正常状态下 23 项未改动技能显示 `already installed`（`tracked`），仅带本地补丁的 `explain-interface` 会提示与上游快照不同。**切勿对已有工作区直接执行不带 `--dry-run` 的 `npx skills@1.10.1 install`**，否则 CLI 会按上游哈希把它还原为未打补丁的版本。
   - 随仓库再分发的第三方技能的完整上游版权与许可正文统一归档在 [docs/licenses/README.md](../licenses/README.md)。
 - **`jakubkrehel/skills` 的落地清单与安全裁剪**：
   - 已落地的 14 个设计/界面评审技能均为纯 Markdown 规范（无可执行脚本或二进制）：
@@ -78,7 +79,9 @@
 - HeroUI 官方安装方式是 `curl https://heroui.com/install | bash`，远程脚本的内容随时可能变化，执行的不一定是审阅过的代码，所以不直接执行它。`scripts/install-heroui-skills.sh` 先下载官方安装脚本并比对审阅时的 sha256（`9e438a7ae364044d8104399d729c639ed4861bfd16a439d942f043789bfbab06`），再下载技能压缩包并比对上表的完整 sha256，任何一项不一致都会停下；校验通过后，按官方脚本 project 模式的做法解压到 `.agents/skills/`，并在 `.claude/skills/` 建相对链接。官方脚本本身只做“下载压缩包并解压到各工具的 skills 目录”这一件事。
 - 官方脚本默认从 `https://docs.heroui.com/skills/` 下载，该域名在部分网络下无法连接；`https://heroui.com/skills/` 提供同样的压缩包，本仓库的脚本使用后者。
 - TanStack Intent 的允许清单写在 `frontend/package.json` 的 `intent.skills`：只允许 `@tanstack/react-router`、`@tanstack/router-core`、`@tanstack/router-plugin`、`@tanstack/virtual-file-routes`、`@tanstack/react-table`、`@tanstack/table-core`。`ai` 包也随包提供技能，但未加入（与上面的 `ai-sdk` 技能重复）。TanStack Query、Virtual 目前没有 Intent 技能。`intent install` 把加载说明写进 `frontend/AGENTS.md` 顶部的 `intent-skills` 块，用 `pnpm exec intent list` / `pnpm exec intent load <包>#<技能>` 使用。
-- DuckDB 技能（`duckdb/duckdb-skills`）按后端方案从 v2 开始安装，v1 不装。
+- **`duckdb/duckdb-skills` 的落地清单与安全裁剪**：
+  - 已落地的 5 个技能均为纯 Markdown 规范（无可执行脚本或二进制）：`duckdb-docs`（DuckDB/DuckLake 官方文档全文检索）、`query`（DuckDB SQL 查询与 Friendly SQL 语法速查）、`read-file`（本地/远程 Parquet、CSV、JSON、Excel 等文件读取与探查）、`attach-db`（挂载 `.duckdb` 库文件）、`convert-file`（数据文件格式转换）。
+  - 审阅中排除了同仓库的 4 个技能：`read-memories`（静默读取本机 `~/.claude/projects/*/*.jsonl` 跨项目历史会话，与 `upskill` 同类隐私风险）、`install-duckdb`（含上游评测脚本 `eval.sh` 及 `curl | sh` 宿主机安装指引；本项目后端使用 `backend/uv.lock` 锁定的 Python `duckdb` 包）、`s3-explore`（云对象存储凭据链探查，不在本项目范围）、`spatial`（GIS 与 Overture Maps 空间数据，不在本项目范围）。
 
 ## mattpocock 工程技能（用户级插件）
 
