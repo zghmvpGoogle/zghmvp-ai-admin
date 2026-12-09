@@ -6,6 +6,7 @@ import {
   FieldPolicyLevel,
   ListAssessmentResultsSortBy,
   type AssessmentResultBatchOption,
+  type AssessmentResultDetail,
   type AssessmentResultItem,
 } from '@/api/generated/model'
 import { ProChip, ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
@@ -14,7 +15,7 @@ import { ProNumberInput } from '@/components/common/ProNumberInput'
 import { ProSelect, type ProSelectOption } from '@/components/common/ProSelect'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
-import { AssessmentResultSummaryModal } from '@/features/assessments/components/AssessmentResultSummaryModal'
+import { AssessmentResultDrillDownModal } from '@/features/assessments/components/AssessmentResultDrillDownModal'
 import { ASSESSMENT_DEFAULT_PAGE, ASSESSMENT_PAGE_SIZE_OPTIONS } from '@/features/assessments/constants'
 import { useAssessmentResultOptionsQuery, useAssessmentResultsListQuery } from '@/features/assessments/hooks'
 import { resolveRunPageError } from '@/features/assessments/utils/run-helpers'
@@ -37,8 +38,10 @@ export interface AssessmentResultsPageProps {
   toolbarPrimaryActions?: ReactNode
   /** 工具栏次操作区扩展槽位 */
   toolbarSecondaryActions?: ReactNode
-  /** #215 预留：得分下钻弹窗回调（未传入时默认打开居中结果摘要弹窗） */
+  /** 得分下钻弹窗回调（未传入时默认打开居中得分下钻弹窗 AssessmentResultDrillDownModal） */
   onDrillDown?: (item: AssessmentResultItem) => void
+  /** #218 预留：得分下钻弹窗头部单条结果 AI 摘要（<AiSummary>）扩展槽位 */
+  renderDrillDownAiSlot?: (detail: AssessmentResultDetail) => ReactNode
   /** #218 预留：单行附加操作按钮（如 AI 摘要） */
   renderExtraRowActions?: (item: AssessmentResultItem) => readonly ProRowActionItem[]
   /** #217 预留：员工近 6 个月得分迷你趋势列渲染 */
@@ -318,10 +321,11 @@ export function AssessmentResultsPage({
   toolbarPrimaryActions,
   toolbarSecondaryActions,
   onDrillDown,
+  renderDrillDownAiSlot,
   renderExtraRowActions,
   renderTrendCell,
 }: AssessmentResultsPageProps) {
-  const [previewItem, setPreviewItem] = useState<AssessmentResultItem | null>(null)
+  const [drillDownItem, setDrillDownItem] = useState<AssessmentResultItem | null>(null)
   const [optionsContext, setOptionsContext] = useState<{ schemeId?: string; assessmentMonth?: string }>({
     schemeId: search.scheme_id,
     assessmentMonth: search.assessment_month,
@@ -547,12 +551,12 @@ export function AssessmentResultsPage({
         const actions: ProRowActionItem[] = [
           {
             key: 'drill-down',
-            label: onDrillDown ? '得分下钻' : '查看明细',
+            label: '得分下钻',
             onPress: () => {
               if (onDrillDown) {
                 onDrillDown(item)
               } else {
-                setPreviewItem(item)
+                setDrillDownItem(item)
               }
             },
           },
@@ -709,10 +713,13 @@ export function AssessmentResultsPage({
       />
 
       {!onDrillDown ? (
-        <AssessmentResultSummaryModal
-          item={previewItem}
+        <AssessmentResultDrillDownModal
+          resultId={drillDownItem?.id ?? null}
+          initialItem={drillDownItem}
+          sessionManager={sessionManager}
+          aiSummarySlot={renderDrillDownAiSlot}
           onClose={() => {
-            setPreviewItem(null)
+            setDrillDownItem(null)
           }}
         />
       ) : null}

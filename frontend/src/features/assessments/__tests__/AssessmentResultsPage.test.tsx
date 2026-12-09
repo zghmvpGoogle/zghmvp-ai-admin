@@ -11,6 +11,7 @@ import {
   SessionType,
   type AssessmentResultBatchOption,
   type AssessmentResultBatchSummary,
+  type AssessmentResultDetail,
   type AssessmentResultItem,
   type AssessmentResultListResponse,
   type AssessmentResultOptionsResponse,
@@ -325,7 +326,7 @@ afterAll(() => {
 })
 
 describe('AssessmentResultsPage 考核结果查询页', () => {
-  it('展示当前生效批次结果、同页多域字段策略（明文/脱敏/隐藏）与右侧固定操作列及摘要弹窗', async () => {
+  it('展示当前生效批次结果、同页多域字段策略（明文/脱敏/隐藏）与右侧固定操作列及得分下钻弹窗', async () => {
     const user = userEvent.setup()
 
     server.use(
@@ -337,6 +338,73 @@ describe('AssessmentResultsPage 考核结果查询页', () => {
           page: 1,
           page_size: 20,
           active_batch: CURRENT_BATCH_SUMMARY,
+        }),
+      ),
+      http.get(`*/api/v1/tenant/assessments/results/${FIRST_RESULT_ITEM.id}`, () =>
+        HttpResponse.json<AssessmentResultDetail>({
+          id: FIRST_RESULT_ITEM.id,
+          batch_id: BATCH_CURRENT_ID,
+          is_current_batch: true,
+          scheme_id: SCHEME_ID,
+          scheme_code: 'sales_monthly',
+          scheme_name: '销售部月度绩效考核方案',
+          assessment_month: '2026-12',
+          employee_id: FIRST_RESULT_ITEM.employee_id,
+          employee_no: 'E101',
+          employee_name: '王旧名',
+          employee_phone: '13800130101',
+          employee_phone_level: FieldPolicyLevel.plain,
+          department_id: DEPT_S1_ID,
+          department_name: '销售一部',
+          total_score: 110.0,
+          rank: 1,
+          department_rank: 1,
+          calculated_at: '2026-12-20T08:30:00Z',
+          batch_completed_at: '2026-12-20T08:30:00Z',
+          formula_version: {
+            formula_version_id: FORMULA_VER_ID,
+            version_no: 2,
+            effective_month: '2026-12',
+            published_at: '2026-12-01T08:00:00Z',
+            formula_sha256: 'a'.repeat(64),
+            formula_name: '销售部月度绩效考核公式',
+            precision_scale: 2,
+            normalize_weights: false,
+            min_total_score: 0.0,
+            max_total_score: 120.0,
+          },
+          input_snapshot: {
+            input_snapshot_storage_key: `tenants/${TENANT_ID}/business_attachment/2026/12/snap-001`,
+            input_snapshot_sha256: 'b'.repeat(64),
+            input_row_count: 3,
+          },
+          metrics: [
+            {
+              metric_code: 'sales_achievement',
+              metric_name: '销售业绩达成',
+              raw_values: { sales_actual: 125000, sales_target: 100000 },
+              raw_inputs: [
+                { column_name: 'sales_actual', label: '实际销售额', value: 125000 },
+                { column_name: 'sales_target', label: '目标销售额', value: 100000 },
+              ],
+              achievement_rate: 1.25,
+              unclamped_score: 120.0,
+              final_metric_score: 120.0,
+              weight: 0.5,
+              weighted_score: 60.0,
+              source_excerpt: '按实际销售额与目标销售额比值线性插值计分。',
+              calculation_steps: [
+                {
+                  step_no: 1,
+                  op: 'achievement_rate',
+                  op_label: '达成率计算',
+                  description: '正向指标达成率：实际销售额（125,000）÷ 目标销售额（100,000）= 1.25（125%）',
+                  input_value: null,
+                  output_value: 1.25,
+                },
+              ],
+            },
+          ],
         }),
       ),
     )
@@ -361,22 +429,24 @@ describe('AssessmentResultsPage 考核结果查询页', () => {
     expect(actionHeader.className).toContain('sticky')
     expect(actionHeader.className).toContain('right-0')
 
-    const detailButtons = within(table).getAllByRole('button', { name: '查看明细' })
+    const detailButtons = within(table).getAllByRole('button', { name: '得分下钻' })
     const firstDetailBtn = detailButtons[0]
     expect(firstDetailBtn).toBeDefined()
     const firstActionContainer = firstDetailBtn?.parentElement
     expect(firstActionContainer?.className).toContain('flex-nowrap')
     expect(firstActionContainer?.className).toContain('whitespace-nowrap')
 
-    // 点击「查看明细」打开居中弹窗展示逐指标得分概览
+    // 点击「得分下钻」打开居中弹窗展示逐指标计算步骤与追溯信息
     if (firstDetailBtn) {
       await user.click(firstDetailBtn)
     }
     const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByText('考核结果摘要')).toBeInTheDocument()
-    expect(within(dialog).getByText('逐指标得分概览（3 项）')).toBeInTheDocument()
-    expect(within(dialog).getByText('销售业绩达成')).toBeInTheDocument()
-    expect(within(dialog).getByText('120.00')).toBeInTheDocument()
+    expect(within(dialog).getByText('得分下钻明细')).toBeInTheDocument()
+    expect(await within(dialog).findByText('销售业绩达成')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('正向指标达成率：实际销售额（125,000）÷ 目标销售额（100,000）= 1.25（125%）'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText('3 行')).toBeInTheDocument()
 
     await user.click(within(dialog).getByRole('button', { name: '关闭' }))
     await waitFor(() => {

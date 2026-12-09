@@ -1,20 +1,23 @@
-"""月度考核结果查询与筛选选项服务（v2 #214）。
+"""月度考核结果查询、筛选选项与得分下钻明细服务（v2 #214 / #215）。
 
 不直接注册为 AI 工具：
-- 本模块提供面向结果列表页与后端导出服务共用的分页查询与联动选项服务；
+- 本模块提供面向结果列表页、得分下钻弹窗与后端导出服务共用的分页查询、联动选项与逐指标下钻服务；
 - 面向管理者的自然语言结果筛选（list_filter）、单条结果摘要（record_summary）与只读 AI 工具（考核结果摘要、指标解释）
-  将在工单 #218 中按已签定外发白名单（匿名化员工标识，绝不外发工号/姓名/手机号）独立注册。
+  将在工单 #218 中复用本模块 `load_scoped_assessment_result_detail` / `explain_metric_calculation_steps` 接缝，
+  并按已签定外发白名单（匿名化员工标识，绝不外发工号/姓名/手机号）独立注册。
 """
 
 from __future__ import annotations
 
+import contextlib
 import math
 from collections.abc import Mapping, Sequence
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Final
 from uuid import UUID
 
 import sqlalchemy as sa
+from pydantic import TypeAdapter
 from sqlalchemy import ColumnElement, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,6 +34,7 @@ from app.auth.guard import UtcClock, read_clock, utc_now
 from app.auth.permissions import ASSESSMENT_RESULT_READ
 from app.auth.tenant_admins import TENANT_ADMIN_GUARD_LOCK_TIMEOUT
 from app.auth.tenant_audit import (
+    SensitiveViewedSource,
     TenantAuditAction,
     TenantAuditActorType,
     TenantAuditOutcome,
@@ -46,20 +50,40 @@ from app.db.tenant.assessments import (
     AssessmentScheme,
 )
 from app.db.tenant.employees import Employee
+from app.engine.formulas.models import (
+    AchievementRateStep,
+    AdjustmentStep,
+    CapFloorStep,
+    CustomOperatorStep,
+    FormulaDefinition,
+    MetricDefinition,
+    OperatorStep,
+    PiecewiseBand,
+    PiecewiseScoreStep,
+    RatioStep,
+)
 from app.modules.assessments.schemas import (
     AssessmentResultBatchOption,
     AssessmentResultBatchSummary,
+    AssessmentResultCalculationStep,
     AssessmentResultDepartmentOption,
+    AssessmentResultDetail,
+    AssessmentResultFormulaVersionInfo,
+    AssessmentResultInputSnapshotInfo,
     AssessmentResultItem,
     AssessmentResultListResponse,
+    AssessmentResultMetricDetail,
     AssessmentResultMetricSummary,
     AssessmentResultOptionsResponse,
+    AssessmentResultRawInputValue,
     AssessmentResultSchemeOption,
     ListAssessmentResultsQuery,
 )
 from app.tenancy import open_tenant_session
 
 _RESULT_SENSITIVE_FIELDS: Final[Mapping[str, str]] = {"employee_phone": FIELD_EMPLOYEE_PHONE}
+_RESULT_NOT_FOUND_MSG: Final[str] = "考核结果不存在"
+_OPERATOR_STEP_ADAPTER: Final[TypeAdapter[OperatorStep]] = TypeAdapter(OperatorStep)
 
 
 def _escape_like_pattern(value: str) -> str:
@@ -357,6 +381,8 @@ async def _commit_sensitive_viewed_audit(
     *,
     plain_employee_ids: Sequence[UUID],
     clock: UtcClock,
+    view: SensitiveViewedSource = "list",
+    target_id: UUID | None = None,
 ) -> None:
     """在短生命周期 READ COMMITTED 读写租户会话中写入敏感手机号明文查看数据访问审计。"""
     if not plain_employee_ids:
@@ -380,9 +406,9 @@ async def _commit_sensitive_viewed_audit(
             actor_employee_id=ctx.employee_id,
             outcome=TenantAuditOutcome.ALLOWED,
             target_type="employee",
-            target_id=None,
+            target_id=target_id,
             detail={
-                "view": "list",
+                "view": view,
                 "plain_row_count": len(plain_employee_ids),
                 "employee_ids": ",".join(str(eid) for eid in plain_employee_ids),
             },
@@ -639,9 +665,692 @@ async def list_assessment_result_options(
     )
 
 
+# ===========================================================================
+# 得分下钻：逐指标计算步骤中文说明与单条结果明细（#215；供 #218 AI 复用）
+# ===========================================================================
+
+
+def _round_half_up(value: float, scale: int) -> float:
+    if not math.isfinite(value):
+        return value
+    quant = Decimal("1") if scale <= 0 else Decimal(f"1e-{scale}")
+    return float(Decimal(str(value)).quantize(quant, rounding=ROUND_HALF_UP))
+
+
+def _fmt_num(value: float | int, *, max_decimals: int = 2) -> str:
+    if isinstance(value, bool):
+        return str(value)
+    rounded = _round_half_up(float(value), max_decimals)
+    if rounded == 0.0:
+        rounded = 0.0
+    if rounded.is_integer():
+        return f"{int(rounded):,}"
+    return f"{rounded:,.{max_decimals}f}".rstrip("0").rstrip(".")
+
+
+def _fmt_pct(value: float) -> str:
+    pct = _round_half_up(value * 100.0, 2)
+    if pct == 0.0:
+        pct = 0.0
+    if pct.is_integer():
+        return f"{int(pct)}%"
+    return f"{pct:.2f}".rstrip("0").rstrip(".") + "%"
+
+
+def _fmt_signed(value: float) -> str:
+    prefix = "+" if value >= 0 else "-"
+    return f"{prefix}{_fmt_num(abs(value), max_decimals=2)}"
+
+
+def _to_numeric(raw: object) -> float | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        val = float(raw)
+        return val if math.isfinite(val) else None
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            return None
+        try:
+            val = float(stripped)
+        except ValueError:
+            return None
+        return val if math.isfinite(val) else None
+    return None
+
+
+def _matches_band(value: float, band: PiecewiseBand) -> bool:
+    if band.min_value is not None:
+        if band.include_min:
+            if value < band.min_value:
+                return False
+        elif value <= band.min_value:
+            return False
+    if band.max_value is not None:
+        if band.include_max:
+            if value > band.max_value:
+                return False
+        elif value >= band.max_value:
+            return False
+    return True
+
+
+def _format_band_interval(band: PiecewiseBand) -> str:
+    if band.min_value is None and band.max_value is None:
+        return "任意区间"
+    if band.min_value is not None and band.max_value is None:
+        op = "≥" if band.include_min else ">"
+        return f"{op} {_fmt_num(band.min_value, max_decimals=4)}"
+    if band.min_value is None and band.max_value is not None:
+        op = "≤" if band.include_max else "<"
+        return f"{op} {_fmt_num(band.max_value, max_decimals=4)}"
+    assert band.min_value is not None
+    assert band.max_value is not None
+    left = "[" if band.include_min else "("
+    right = "]" if band.include_max else ")"
+    return f"{left}{_fmt_num(band.min_value, max_decimals=4)}, {_fmt_num(band.max_value, max_decimals=4)}{right}"
+
+
+def _format_cap_floor_bounds(min_score: float | None, max_score: float | None) -> str:
+    parts: list[str] = []
+    if min_score is not None:
+        parts.append(f"保底 {_fmt_num(min_score, max_decimals=2)} 分")
+    if max_score is not None:
+        parts.append(f"封顶 {_fmt_num(max_score, max_decimals=2)} 分")
+    return "、".join(parts) if parts else "不限上下界"
+
+
+# 不注册为 AI 工具：纯函数单指标中文步骤解释器；工单 #218 的只读 AI 工具 indicator_explain 将直接复用本函数。
+def explain_metric_calculation_steps(
+    *,
+    steps: Sequence[OperatorStep],
+    raw_values: Mapping[str, float | int | str | None],
+    input_labels: Mapping[str, str],
+    final_metric_score: float,
+    precision_scale: int = 2,
+) -> list[AssessmentResultCalculationStep]:
+    """按考核算子顺序将单条指标的计算过程翻译为包含实际中间值的简体中文步骤说明。"""
+    explained: list[AssessmentResultCalculationStep] = []
+    current_val: float | None = None
+    rate_scale = min(6, max(precision_scale + 2, 4))
+
+    for idx, step in enumerate(steps, start=1):
+        prev_val = current_val
+        if isinstance(step, RatioStep):
+            num_label = input_labels.get(step.numerator_column, step.numerator_column)
+            den_label = input_labels.get(step.denominator_column, step.denominator_column)
+            num_val = _to_numeric(raw_values.get(step.numerator_column))
+            den_val = _to_numeric(raw_values.get(step.denominator_column))
+            if den_val is None or den_val == 0.0 or num_val is None:
+                out_val = float(step.zero_denominator_fallback)
+                reason = (
+                    f"分子「{num_label}」为空"
+                    if num_val is None and den_val is not None and den_val != 0.0
+                    else f"分母「{den_label}」为 0 或空值"
+                )
+                desc = (
+                    f"计算占比（{num_label} ÷ {den_label}）：{reason}，"
+                    f"按回退规则取值 {_fmt_num(out_val, max_decimals=rate_scale)}（{_fmt_pct(out_val)}）"
+                )
+            else:
+                out_val = num_val / den_val
+                desc = (
+                    f"计算占比：{num_label}（{_fmt_num(num_val, max_decimals=4)}）÷ "
+                    f"{den_label}（{_fmt_num(den_val, max_decimals=4)}）= "
+                    f"{_fmt_num(out_val, max_decimals=rate_scale)}（{_fmt_pct(out_val)}）"
+                )
+            current_val = out_val
+            explained.append(
+                AssessmentResultCalculationStep(
+                    step_no=idx,
+                    op=step.op,
+                    op_label="占比计算",
+                    description=desc,
+                    input_value=None,
+                    output_value=_round_half_up(out_val, rate_scale),
+                )
+            )
+            continue
+
+        if isinstance(step, AchievementRateStep):
+            act_label = input_labels.get(step.actual_column, step.actual_column)
+            tgt_label = input_labels.get(step.target_column, step.target_column)
+            act_val = _to_numeric(raw_values.get(step.actual_column))
+            tgt_val = _to_numeric(raw_values.get(step.target_column))
+            if step.direction == "higher_is_better":
+                if tgt_val is None or tgt_val == 0.0 or act_val is None:
+                    out_val = float(step.zero_target_fallback)
+                    desc = (
+                        f"正向指标达成率（{act_label} ÷ {tgt_label}）：目标值或实际值为 0 或空，"
+                        f"按回退规则取达成率 {_fmt_num(out_val, max_decimals=rate_scale)}（{_fmt_pct(out_val)}）"
+                    )
+                else:
+                    out_val = act_val / tgt_val
+                    desc = (
+                        f"正向指标达成率：{act_label}（{_fmt_num(act_val, max_decimals=4)}）÷ "
+                        f"{tgt_label}（{_fmt_num(tgt_val, max_decimals=4)}）= "
+                        f"{_fmt_num(out_val, max_decimals=rate_scale)}（{_fmt_pct(out_val)}）"
+                    )
+            else:
+                if tgt_val is None or tgt_val == 0.0:
+                    out_val = float(step.zero_target_fallback)
+                    desc = (
+                        f"逆向指标达成率（越低越好，{tgt_label} ÷ {act_label}）：目标上限为 0 或空，"
+                        f"按回退规则取达成率 {_fmt_num(out_val, max_decimals=rate_scale)}（{_fmt_pct(out_val)}）"
+                    )
+                elif act_val is None or act_val == 0.0:
+                    out_val = float(step.zero_actual_lower_is_better_fallback)
+                    desc = (
+                        f"逆向指标达成率（越低越好）：{act_label}为 0（零缺陷/最优），"
+                        f"按回退规则取达成率 {_fmt_num(out_val, max_decimals=rate_scale)}（{_fmt_pct(out_val)}）"
+                    )
+                else:
+                    out_val = tgt_val / act_val
+                    desc = (
+                        f"逆向指标达成率（越低越好）：{tgt_label}（{_fmt_num(tgt_val, max_decimals=4)}）÷ "
+                        f"{act_label}（{_fmt_num(act_val, max_decimals=4)}）= "
+                        f"{_fmt_num(out_val, max_decimals=rate_scale)}（{_fmt_pct(out_val)}）"
+                    )
+            current_val = out_val
+            explained.append(
+                AssessmentResultCalculationStep(
+                    step_no=idx,
+                    op=step.op,
+                    op_label="达成率计算",
+                    description=desc,
+                    input_value=None,
+                    output_value=_round_half_up(out_val, rate_scale),
+                )
+            )
+            continue
+
+        if isinstance(step, PiecewiseScoreStep):
+            op_label = "分段线性插值" if step.mode == "linear" else "分段阶梯打分"
+            if prev_val is None:
+                default_text = _fmt_num(step.default_score, max_decimals=precision_scale)
+                explained.append(
+                    AssessmentResultCalculationStep(
+                        step_no=idx,
+                        op=step.op,
+                        op_label=op_label,
+                        description=f"按{op_label}规则映射得分（默认兜底 {default_text} 分）",
+                        input_value=None,
+                        output_value=None,
+                    )
+                )
+                continue
+
+            matched_band: PiecewiseBand | None = None
+            for band in step.bands:
+                if _matches_band(prev_val, band):
+                    matched_band = band
+                    break
+
+            if matched_band is None:
+                out_val = float(step.default_score)
+                desc = (
+                    f"输入值 {_fmt_num(prev_val, max_decimals=rate_scale)} 未命中任何分段区间，"
+                    f"按兜底规则得 {_fmt_num(out_val, max_decimals=precision_scale)} 分"
+                )
+            elif (
+                step.mode == "linear"
+                and matched_band.end_score is not None
+                and matched_band.min_value is not None
+                and matched_band.max_value is not None
+                and matched_band.max_value != matched_band.min_value
+            ):
+                ratio_in_band = (prev_val - matched_band.min_value) / (matched_band.max_value - matched_band.min_value)
+                out_val = matched_band.score + ratio_in_band * (matched_band.end_score - matched_band.score)
+                interval_str = _format_band_interval(matched_band)
+                desc = (
+                    f"命中分段区间 {interval_str}（线性插值 "
+                    f"{_fmt_num(matched_band.score, max_decimals=precision_scale)}–"
+                    f"{_fmt_num(matched_band.end_score, max_decimals=precision_scale)} 分），"
+                    f"输入值 {_fmt_num(prev_val, max_decimals=rate_scale)} 插值计算得 "
+                    f"{_fmt_num(out_val, max_decimals=precision_scale)} 分"
+                )
+            else:
+                out_val = float(matched_band.score)
+                interval_str = _format_band_interval(matched_band)
+                desc = (
+                    f"命中分段区间 {interval_str}（阶梯固定得分），"
+                    f"输入值 {_fmt_num(prev_val, max_decimals=rate_scale)} 得 "
+                    f"{_fmt_num(out_val, max_decimals=precision_scale)} 分"
+                )
+
+            current_val = out_val
+            explained.append(
+                AssessmentResultCalculationStep(
+                    step_no=idx,
+                    op=step.op,
+                    op_label=op_label,
+                    description=desc,
+                    input_value=_round_half_up(prev_val, rate_scale),
+                    output_value=_round_half_up(out_val, precision_scale),
+                )
+            )
+            continue
+
+        if isinstance(step, AdjustmentStep):
+            col_label = input_labels.get(step.column, step.column)
+            raw_delta = _to_numeric(raw_values.get(step.column))
+            if raw_delta is None:
+                delta_val = float(step.null_fill)
+                null_note = f"（为空，按默认填充 {_fmt_num(delta_val, max_decimals=precision_scale)}）"
+            else:
+                delta_val = raw_delta
+                null_note = ""
+
+            if prev_val is None:
+                action_word = "叠加" if step.operation == "add" else "扣减"
+                delta_text = _fmt_num(delta_val, max_decimals=precision_scale)
+                explained.append(
+                    AssessmentResultCalculationStep(
+                        step_no=idx,
+                        op=step.op,
+                        op_label="加减分调整",
+                        description=f"{action_word}「{col_label}」{delta_text}{null_note}",
+                        input_value=None,
+                        output_value=None,
+                    )
+                )
+                continue
+
+            if step.operation == "add":
+                out_val = prev_val + delta_val
+                desc = (
+                    f"在当前得分 {_fmt_num(prev_val, max_decimals=precision_scale)} 基础上叠加「{col_label}」"
+                    f"（{_fmt_signed(delta_val)}{null_note}），调整后得 "
+                    f"{_fmt_num(out_val, max_decimals=precision_scale)} 分"
+                )
+            else:
+                out_val = prev_val - delta_val
+                desc = (
+                    f"在当前得分 {_fmt_num(prev_val, max_decimals=precision_scale)} 基础上扣减「{col_label}」"
+                    f"（{_fmt_num(delta_val, max_decimals=precision_scale)}{null_note}），调整后得 "
+                    f"{_fmt_num(out_val, max_decimals=precision_scale)} 分"
+                )
+            current_val = out_val
+            explained.append(
+                AssessmentResultCalculationStep(
+                    step_no=idx,
+                    op=step.op,
+                    op_label="加减分调整",
+                    description=desc,
+                    input_value=_round_half_up(prev_val, precision_scale),
+                    output_value=_round_half_up(out_val, precision_scale),
+                )
+            )
+            continue
+
+        if isinstance(step, CapFloorStep):
+            bounds_text = _format_cap_floor_bounds(step.min_score, step.max_score)
+            if prev_val is None:
+                final_text = _fmt_num(final_metric_score, max_decimals=precision_scale)
+                explained.append(
+                    AssessmentResultCalculationStep(
+                        step_no=idx,
+                        op=step.op,
+                        op_label="封顶保底裁剪",
+                        description=f"应用封顶保底规则（{bounds_text}），最终得分 {final_text} 分",
+                        input_value=None,
+                        output_value=None,
+                    )
+                )
+                continue
+
+            clipped = prev_val
+            triggered: str | None = None
+            if step.min_score is not None and clipped < step.min_score:
+                clipped = step.min_score
+                triggered = "floor"
+            if step.max_score is not None and clipped > step.max_score:
+                clipped = step.max_score
+                triggered = "cap"
+
+            if triggered == "cap":
+                desc = (
+                    f"应用封顶保底规则（{bounds_text}）：当前得分 "
+                    f"{_fmt_num(prev_val, max_decimals=precision_scale)} 超过上限，"
+                    f"封顶裁剪为 {_fmt_num(clipped, max_decimals=precision_scale)} 分"
+                )
+            elif triggered == "floor":
+                desc = (
+                    f"应用封顶保底规则（{bounds_text}）：当前得分 "
+                    f"{_fmt_num(prev_val, max_decimals=precision_scale)} 低于下限，"
+                    f"保底调整为 {_fmt_num(clipped, max_decimals=precision_scale)} 分"
+                )
+            else:
+                desc = (
+                    f"应用封顶保底规则（{bounds_text}）：当前得分 "
+                    f"{_fmt_num(prev_val, max_decimals=precision_scale)} 在允许范围内，"
+                    f"保持 {_fmt_num(clipped, max_decimals=precision_scale)} 分不变"
+                )
+            current_val = clipped
+            explained.append(
+                AssessmentResultCalculationStep(
+                    step_no=idx,
+                    op=step.op,
+                    op_label="封顶保底裁剪",
+                    description=desc,
+                    input_value=_round_half_up(prev_val, precision_scale),
+                    output_value=_round_half_up(clipped, precision_scale),
+                )
+            )
+            continue
+
+        if isinstance(step, CustomOperatorStep):
+            params_part = (
+                "（参数：" + "，".join(f"{k}={v}" for k, v in step.params.items()) + "）" if step.params else ""
+            )
+            desc = (
+                f"执行自定义算子「{step.operator_name}」{params_part}，"
+                f"最终指标得分为 {_fmt_num(final_metric_score, max_decimals=precision_scale)} 分"
+            )
+            current_val = None
+            explained.append(
+                AssessmentResultCalculationStep(
+                    step_no=idx,
+                    op=step.op,
+                    op_label="自定义算子",
+                    description=desc,
+                    input_value=_round_half_up(prev_val, precision_scale) if prev_val is not None else None,
+                    output_value=None,
+                )
+            )
+            continue
+
+    return explained
+
+
+def _parse_formula_definition_safe(raw: object) -> FormulaDefinition | None:
+    if not isinstance(raw, Mapping):
+        return None
+    with contextlib.suppress(Exception):
+        return FormulaDefinition.model_validate(raw)
+    return None
+
+
+def _parse_operator_steps(
+    raw_steps: object,
+    fallback_metric_def: MetricDefinition | None,
+) -> list[OperatorStep]:
+    if isinstance(raw_steps, list) and raw_steps:
+        parsed: list[OperatorStep] = []
+        for entry in raw_steps:
+            with contextlib.suppress(Exception):
+                parsed.append(_OPERATOR_STEP_ADAPTER.validate_python(entry))
+        if parsed:
+            return parsed
+    if fallback_metric_def is not None:
+        return list(fallback_metric_def.steps)
+    return []
+
+
+def _normalize_raw_values_map(raw: object) -> dict[str, float | int | str | None]:
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, float | int | str | None] = {}
+    for k, v in raw.items():
+        if not isinstance(k, str):
+            continue
+        if v is None or (isinstance(v, (int, float, str)) and not isinstance(v, bool)):
+            out[k] = v
+        else:
+            out[k] = str(v)
+    return out
+
+
+def _build_metric_details(
+    raw_metrics: object,
+    formula_def: FormulaDefinition | None,
+) -> list[AssessmentResultMetricDetail]:
+    if not isinstance(raw_metrics, list):
+        return []
+
+    input_labels: dict[str, str] = (
+        {inp.column_name: inp.label for inp in formula_def.inputs} if formula_def is not None else {}
+    )
+    metric_def_by_code: dict[str, MetricDefinition] = (
+        {m.code: m for m in formula_def.metrics} if formula_def is not None else {}
+    )
+    default_scale = formula_def.precision_scale if formula_def is not None else 2
+
+    details: list[AssessmentResultMetricDetail] = []
+    for entry in raw_metrics:
+        if not isinstance(entry, Mapping):
+            continue
+        code = entry.get("metric_code")
+        name = entry.get("metric_name")
+        unclamped = _to_numeric(entry.get("unclamped_score"))
+        final_score = _to_numeric(entry.get("final_metric_score"))
+        weight = _to_numeric(entry.get("weight"))
+        weighted = _to_numeric(entry.get("weighted_score"))
+        if (
+            not isinstance(code, str)
+            or not isinstance(name, str)
+            or unclamped is None
+            or final_score is None
+            or weight is None
+            or weighted is None
+        ):
+            continue
+
+        metric_def = metric_def_by_code.get(code)
+        raw_values = _normalize_raw_values_map(entry.get("raw_values"))
+
+        # 按公式声明的输入列顺序组织带中文标签的原始输入清单，兼顾额外键值
+        ordered_cols: list[str] = []
+        if metric_def is not None:
+            for col in metric_def.input_columns:
+                if col in raw_values and col not in ordered_cols:
+                    ordered_cols.append(col)
+        for col in raw_values:
+            if col not in ordered_cols:
+                ordered_cols.append(col)
+
+        raw_inputs = [
+            AssessmentResultRawInputValue(
+                column_name=col,
+                label=input_labels.get(col, col),
+                value=raw_values[col],
+            )
+            for col in ordered_cols
+        ]
+
+        ach_rate = _to_numeric(entry.get("achievement_rate"))
+        raw_excerpt = entry.get("source_excerpt")
+        source_excerpt = (
+            raw_excerpt
+            if isinstance(raw_excerpt, str) and raw_excerpt.strip()
+            else (metric_def.source_excerpt if metric_def is not None else None)
+        )
+        steps = _parse_operator_steps(entry.get("steps"), metric_def)
+        metric_scale = (
+            metric_def.precision_scale
+            if metric_def is not None and metric_def.precision_scale is not None
+            else default_scale
+        )
+        calc_steps = explain_metric_calculation_steps(
+            steps=steps,
+            raw_values=raw_values,
+            input_labels=input_labels,
+            final_metric_score=final_score,
+            precision_scale=metric_scale,
+        )
+
+        details.append(
+            AssessmentResultMetricDetail(
+                metric_code=code,
+                metric_name=name,
+                raw_values=raw_values,
+                raw_inputs=raw_inputs,
+                achievement_rate=ach_rate,
+                unclamped_score=unclamped,
+                final_metric_score=final_score,
+                weight=weight,
+                weighted_score=weighted,
+                source_excerpt=source_excerpt,
+                calculation_steps=calc_steps,
+            )
+        )
+    return details
+
+
+# 不注册为 AI 工具：单条考核结果范围校验与下钻装配内部接缝；
+# 供本模块 API 与工单 #218（record_summary / indicator_explain）复用。
+async def load_scoped_assessment_result_detail(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    *,
+    result_id: UUID,
+    platform_session: AsyncSession | None = None,
+    include_sensitive_fields: bool = True,
+) -> AssessmentResultDetail:
+    """在统一数据范围引擎约束下加载单条月度考核结果完整下钻明细（不存在、跨租户或范围外一律返回 404）。"""
+    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session, platform_session=platform_session)
+    scope_expr = scope_filter(
+        aligned_ctx,
+        ASSESSMENT_RESULT_READ,
+        domain_column=AssessmentResult.department_id,
+        owner_column=AssessmentResult.employee_id,
+    )
+
+    row = (
+        await tenant_session.execute(
+            select(
+                AssessmentResult,
+                AssessmentRunBatch,
+                AssessmentScheme.code,
+                AssessmentScheme.name,
+                AssessmentFormulaVersion,
+                Employee.phone,
+            )
+            .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
+            .join(AssessmentScheme, AssessmentScheme.id == AssessmentResult.scheme_id)
+            .join(AssessmentFormulaVersion, AssessmentFormulaVersion.id == AssessmentResult.formula_version_id)
+            .outerjoin(Employee, Employee.id == AssessmentResult.employee_id)
+            .where(
+                AssessmentResult.id == result_id,
+                AssessmentRunBatch.status == AssessmentRunBatchStatus.SUCCEEDED.value,
+                scope_expr,
+            )
+        )
+    ).one_or_none()
+
+    if row is None:
+        raise AppError(ErrorCode.NOT_FOUND, _RESULT_NOT_FOUND_MSG)
+
+    result, batch, scheme_code, scheme_name, formula_ver, raw_phone = row
+
+    if include_sensitive_fields:
+        phone_level = field_level(
+            aligned_ctx,
+            FIELD_EMPLOYEE_PHONE,
+            domain_id=result.department_id,
+            owner_employee_id=result.employee_id,
+        )
+        policy_out = apply_field_policy(
+            aligned_ctx,
+            {"employee_phone": str(raw_phone) if raw_phone is not None else None},
+            _RESULT_SENSITIVE_FIELDS,
+            domain_id=result.department_id,
+            owner_employee_id=result.employee_id,
+        )
+        projected_phone = policy_out["employee_phone"]
+        if projected_phone is not None and not isinstance(projected_phone, str):
+            raise TypeError(f"手机号字段策略输出类型非法：{type(projected_phone).__name__}")
+    else:
+        phone_level = FieldPolicyLevel.HIDE
+        projected_phone = None
+
+    formula_def = _parse_formula_definition_safe(formula_ver.formula_definition)
+    metrics = _build_metric_details(result.metric_details, formula_def)
+
+    formula_info = AssessmentResultFormulaVersionInfo(
+        formula_version_id=formula_ver.id,
+        version_no=int(formula_ver.version_no),
+        effective_month=str(formula_ver.effective_month),
+        published_at=formula_ver.published_at,
+        formula_sha256=formula_ver.definition_hash,
+        formula_name=formula_def.name if formula_def is not None else None,
+        precision_scale=formula_def.precision_scale if formula_def is not None else 2,
+        normalize_weights=formula_def.total_score.normalize_weights if formula_def is not None else False,
+        min_total_score=formula_def.total_score.min_total_score if formula_def is not None else None,
+        max_total_score=formula_def.total_score.max_total_score if formula_def is not None else None,
+    )
+    snapshot_info = AssessmentResultInputSnapshotInfo(
+        input_snapshot_storage_key=batch.input_snapshot_storage_key,
+        input_snapshot_sha256=batch.input_snapshot_sha256,
+        input_row_count=batch.input_row_count,
+    )
+
+    return AssessmentResultDetail(
+        id=result.id,
+        batch_id=result.batch_id,
+        is_current_batch=bool(batch.is_current),
+        scheme_id=result.scheme_id,
+        scheme_code=str(scheme_code),
+        scheme_name=str(scheme_name),
+        assessment_month=result.assessment_month,
+        employee_id=result.employee_id,
+        employee_no=result.employee_no,
+        employee_name=result.employee_name,
+        employee_phone=projected_phone,
+        employee_phone_level=phone_level,
+        department_id=result.department_id,
+        department_name=result.department_name,
+        total_score=float(result.total_score),
+        rank=int(result.rank),
+        department_rank=int(result.department_rank),
+        calculated_at=result.created_at,
+        batch_completed_at=batch.completed_at,
+        formula_version=formula_info,
+        input_snapshot=snapshot_info,
+        metrics=metrics,
+    )
+
+
+# 不注册为 AI 工具：下钻接口直接向前端返回完整个人考核明细与策略后手机号；
+# 工单 #218 将基于 load_scoped_assessment_result_detail 独立注册脱敏/匿名化后的 record_summary 与 indicator_explain。
+async def get_assessment_result_detail(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    result_id: UUID,
+    clock: UtcClock = utc_now,
+) -> AssessmentResultDetail:
+    """获取单条月度考核结果得分下钻明细，执行统一数据范围、字段策略与明文敏感查看审计。"""
+    detail = await load_scoped_assessment_result_detail(
+        ctx,
+        tenant_session,
+        result_id=result_id,
+        platform_session=platform_session,
+        include_sensitive_fields=True,
+    )
+
+    if detail.employee_phone_level is FieldPolicyLevel.PLAIN and detail.employee_phone is not None:
+        await tenant_session.rollback()
+        await _commit_sensitive_viewed_audit(
+            ctx,
+            platform_session,
+            plain_employee_ids=[detail.employee_id],
+            clock=clock,
+            view="detail",
+            target_id=detail.employee_id,
+        )
+
+    return detail
+
+
 __all__ = [
     "build_assessment_result_filter_clause",
+    "explain_metric_calculation_steps",
+    "get_assessment_result_detail",
     "list_assessment_result_options",
     "list_assessment_results",
+    "load_scoped_assessment_result_detail",
     "project_assessment_result_row",
 ]

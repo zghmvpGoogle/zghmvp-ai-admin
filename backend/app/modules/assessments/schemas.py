@@ -799,6 +799,120 @@ class AssessmentResultOptionsResponse(BaseModel):
     departments: list[AssessmentResultDepartmentOption] = Field(default_factory=list, description="可选固化部门清单")
 
 
+class AssessmentResultRawInputValue(BaseModel):
+    """指标关联的单个原始输入字段与中文展示名称。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    column_name: str = Field(description="输入宽表列名")
+    label: str = Field(description="字段中文展示名称（取自公式 inputs 声明，缺失时回退列名）")
+    value: float | int | str | None = Field(default=None, description="计算时快照中的原始输入值")
+
+
+class AssessmentResultCalculationStep(BaseModel):
+    """指标单个算子计算步骤的中文过程说明与中间结果。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    step_no: int = Field(ge=1, description="步骤序号（从 1 开始）")
+    op: str = Field(
+        description="算子类型（ratio / achievement_rate / piecewise_score / cap_floor / adjustment / custom）"
+    )
+    op_label: str = Field(description="算子中文名称")
+    description: str = Field(description="包含实际输入与中间结果的可读简体中文计算说明")
+    input_value: float | None = Field(default=None, description="本步输入数值（首步基于原始列计算时为空）")
+    output_value: float | None = Field(default=None, description="本步输出数值（无法本地重放自定义算子时为空）")
+
+
+class AssessmentResultMetricDetail(BaseModel):
+    """单条考核结果中单个指标的完整下钻明细（原始值、达成率、未封顶得分、最终得分、权重、加权分与中文计算步骤）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    metric_code: str = Field(description="指标编码")
+    metric_name: str = Field(description="指标中文名称")
+    raw_values: dict[str, float | int | str | None] = Field(
+        default_factory=dict,
+        description="该指标关联的原始输入字段键值映射",
+    )
+    raw_inputs: list[AssessmentResultRawInputValue] = Field(
+        default_factory=list,
+        description="带中文标签的原始输入值有序清单",
+    )
+    achievement_rate: float | None = Field(default=None, description="中间达成率或占比（未涉及时为空）")
+    unclamped_score: float = Field(description="封顶保底裁剪前的得分")
+    final_metric_score: float = Field(description="应用全部算子并按精度舍入后的最终分项得分")
+    weight: float = Field(description="该指标权重")
+    weighted_score: float = Field(description="该指标贡献的加权得分")
+    source_excerpt: str | None = Field(default=None, description="考核方案原文出处摘录")
+    calculation_steps: list[AssessmentResultCalculationStep] = Field(
+        default_factory=list,
+        description="逐算子中文计算步骤说明清单",
+    )
+
+
+class AssessmentResultFormulaVersionInfo(BaseModel):
+    """考核结果所依据的已发布公式版本追溯信息。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    formula_version_id: UUID = Field(description="公式版本编号")
+    version_no: int = Field(ge=1, description="公式版本号")
+    effective_month: str = Field(description="公式生效月份（YYYY-MM）")
+    published_at: datetime | None = Field(default=None, description="公式审批发布时间")
+    formula_sha256: str | None = Field(default=None, description="公式定义规范化 SHA-256 摘要")
+    formula_name: str | None = Field(default=None, description="公式定义名称")
+    precision_scale: int = Field(default=2, ge=0, le=6, description="小数保留位数")
+    normalize_weights: bool = Field(default=False, description="总分汇总是否按权重之和归一化")
+    min_total_score: float | None = Field(default=None, description="总分保底值（未设时为空）")
+    max_total_score: float | None = Field(default=None, description="总分封顶值（未设时为空）")
+
+
+class AssessmentResultInputSnapshotInfo(BaseModel):
+    """考核结果对应计算批次的输入快照追溯信息。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    input_snapshot_storage_key: str | None = Field(default=None, description="租户命名空间内输入快照存储键")
+    input_snapshot_sha256: str | None = Field(default=None, description="输入快照 Parquet SHA-256 校验摘要")
+    input_row_count: int | None = Field(default=None, ge=0, description="输入快照总行数")
+
+
+class AssessmentResultDetail(BaseModel):
+    """单条月度考核结果得分下钻明细（逐指标计算步骤、公式版本与输入快照追溯；受数据范围与字段策略约束）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID = Field(description="考核结果记录编号")
+    batch_id: UUID = Field(description="所属计算批次编号")
+    is_current_batch: bool = Field(description="所属批次是否为当前生效批次")
+    scheme_id: UUID = Field(description="所属考核方案编号")
+    scheme_code: str = Field(description="考核方案编码")
+    scheme_name: str = Field(description="考核方案名称")
+    assessment_month: str = Field(description="考核月份（YYYY-MM）")
+    employee_id: UUID = Field(description="员工编号")
+    employee_no: str = Field(description="计算时固化的员工工号")
+    employee_name: str = Field(description="计算时固化的员工姓名")
+    employee_phone: str | None = Field(
+        default=None,
+        description="员工手机号（按固化部门域经统一字段策略处理：明文/脱敏/隐藏）",
+    )
+    employee_phone_level: FieldPolicyLevel = Field(description="手机号字段策略生效级别（plain / mask / hide）")
+    department_id: UUID = Field(description="计算时固化的主部门编号（用于数据范围判定）")
+    department_name: str = Field(description="计算时固化的主部门名称")
+    total_score: float = Field(description="综合总分")
+    rank: int = Field(ge=1, description="批次内全员排名")
+    department_rank: int = Field(ge=1, description="批次内固化部门排名")
+    calculated_at: datetime = Field(description="结果计算落库时间")
+    batch_completed_at: datetime | None = Field(default=None, description="计算批次完成时间")
+    formula_version: AssessmentResultFormulaVersionInfo = Field(description="所用公式版本追溯信息")
+    input_snapshot: AssessmentResultInputSnapshotInfo = Field(description="输入快照追溯信息")
+    metrics: list[AssessmentResultMetricDetail] = Field(
+        default_factory=list,
+        description="逐指标下钻明细与中文计算步骤清单",
+    )
+
+
 __all__ = [
     "ASSESSMENT_EXTRACT_FORMULA_TASK_NAME",
     "ASSESSMENT_RUN_EXECUTE_TASK_NAME",
@@ -814,11 +928,17 @@ __all__ = [
     "AssessmentFormulaVersionStatus",
     "AssessmentResultBatchOption",
     "AssessmentResultBatchSummary",
+    "AssessmentResultCalculationStep",
     "AssessmentResultDepartmentOption",
+    "AssessmentResultDetail",
+    "AssessmentResultFormulaVersionInfo",
+    "AssessmentResultInputSnapshotInfo",
     "AssessmentResultItem",
     "AssessmentResultListResponse",
+    "AssessmentResultMetricDetail",
     "AssessmentResultMetricSummary",
     "AssessmentResultOptionsResponse",
+    "AssessmentResultRawInputValue",
     "AssessmentResultSchemeOption",
     "AssessmentResultSortBy",
     "AssessmentResultSortOrder",

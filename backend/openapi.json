@@ -33257,6 +33257,194 @@
         "x-permission": "assessment:result:read"
       }
     },
+    "/api/v1/tenant/assessments/results/{result_id}": {
+      "get": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "查看单条月度考核结果得分下钻明细（逐指标计算步骤、公式版本与输入快照，受数据范围与字段策略约束）",
+        "operationId": "getAssessmentResultDetail",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "result_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "考核结果记录编号",
+              "title": "Result Id"
+            },
+            "description": "考核结果记录编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentResultDetail"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000962",
+                  "batch_id": "00000000-0000-4000-8000-000000000960",
+                  "is_current_batch": true,
+                  "scheme_id": "00000000-0000-4000-8000-000000000951",
+                  "scheme_code": "sales_monthly",
+                  "scheme_name": "销售部月度绩效考核方案",
+                  "assessment_month": "2026-12",
+                  "employee_id": "00000000-0000-4000-8000-000000000953",
+                  "employee_no": "E101",
+                  "employee_name": "张敏",
+                  "employee_phone": "138****8001",
+                  "employee_phone_level": "mask",
+                  "department_id": "00000000-0000-4000-8000-000000000952",
+                  "department_name": "销售一部",
+                  "total_score": 109.0,
+                  "rank": 1,
+                  "department_rank": 1,
+                  "calculated_at": "2026-12-11T10:00:00Z",
+                  "batch_completed_at": "2026-12-11T10:00:00Z",
+                  "formula_version": {
+                    "formula_version_id": "00000000-0000-4000-8000-000000000954",
+                    "version_no": 1,
+                    "effective_month": "2026-12",
+                    "published_at": "2026-12-11T10:00:00Z",
+                    "formula_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "formula_name": "销售部月度绩效考核公式",
+                    "precision_scale": 2,
+                    "normalize_weights": false,
+                    "min_total_score": 0.0,
+                    "max_total_score": 120.0
+                  },
+                  "input_snapshot": {
+                    "input_snapshot_storage_key": "tenants/00000000-0000-4000-8000-000000000958/business_attachment/2026/12/00000000-0000-4000-8000-000000000961",
+                    "input_snapshot_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "input_row_count": 36
+                  },
+                  "metrics": [
+                    {
+                      "metric_code": "sales_achievement",
+                      "metric_name": "销售业绩达成",
+                      "raw_values": {
+                        "sales_actual": 125000.0,
+                        "sales_target": 100000.0,
+                        "bonus_points": 5.0
+                      },
+                      "raw_inputs": [
+                        {
+                          "column_name": "sales_actual",
+                          "label": "实际销售额",
+                          "value": 125000.0
+                        },
+                        {
+                          "column_name": "sales_target",
+                          "label": "目标销售额",
+                          "value": 100000.0
+                        },
+                        {
+                          "column_name": "bonus_points",
+                          "label": "奖惩加减分",
+                          "value": 5.0
+                        }
+                      ],
+                      "achievement_rate": 1.25,
+                      "unclamped_score": 115.0,
+                      "final_metric_score": 115.0,
+                      "weight": 0.6,
+                      "weighted_score": 69.0,
+                      "source_excerpt": "按实际销售额与目标销售额之比线性插值打分，叠加奖惩加减分后保底 0 分、封顶 120 分，权重 60%。",
+                      "calculation_steps": [
+                        {
+                          "step_no": 1,
+                          "op": "achievement_rate",
+                          "op_label": "达成率计算",
+                          "description": "正向指标达成率：实际销售额（125,000）÷ 目标销售额（100,000）= 1.25（125%）",
+                          "input_value": null,
+                          "output_value": 1.25
+                        },
+                        {
+                          "step_no": 2,
+                          "op": "piecewise_score",
+                          "op_label": "分段线性插值",
+                          "description": "命中分段区间 [1, 1.5]（线性插值 100–120 分），输入值 1.25 插值计算得 110 分",
+                          "input_value": 1.25,
+                          "output_value": 110.0
+                        },
+                        {
+                          "step_no": 3,
+                          "op": "adjustment",
+                          "op_label": "加减分调整",
+                          "description": "在当前得分 110 基础上叠加「奖惩加减分」（+5），调整后得 115 分",
+                          "input_value": 110.0,
+                          "output_value": 115.0
+                        },
+                        {
+                          "step_no": 4,
+                          "op": "cap_floor",
+                          "op_label": "封顶保底裁剪",
+                          "description": "应用封顶保底规则（保底 0 分、封顶 120 分）：当前得分 115 在允许范围内，保持 115 分不变",
+                          "input_value": 115.0,
+                          "output_value": 115.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核结果不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:result:read"
+      }
+    },
     "/api/v1/platform/ai/providers": {
       "get": {
         "tags": [
@@ -40273,6 +40461,65 @@
         "title": "AssessmentResultBatchSummary",
         "description": "结果查询命中的计算批次摘要元数据。"
       },
+      "AssessmentResultCalculationStep": {
+        "properties": {
+          "step_no": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Step No",
+            "description": "步骤序号（从 1 开始）"
+          },
+          "op": {
+            "type": "string",
+            "title": "Op",
+            "description": "算子类型（ratio / achievement_rate / piecewise_score / cap_floor / adjustment / custom）"
+          },
+          "op_label": {
+            "type": "string",
+            "title": "Op Label",
+            "description": "算子中文名称"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "包含实际输入与中间结果的可读简体中文计算说明"
+          },
+          "input_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Value",
+            "description": "本步输入数值（首步基于原始列计算时为空）"
+          },
+          "output_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Value",
+            "description": "本步输出数值（无法本地重放自定义算子时为空）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "step_no",
+          "op",
+          "op_label",
+          "description"
+        ],
+        "title": "AssessmentResultCalculationStep",
+        "description": "指标单个算子计算步骤的中文过程说明与中间结果。"
+      },
       "AssessmentResultDepartmentOption": {
         "properties": {
           "department_id": {
@@ -40295,6 +40542,318 @@
         ],
         "title": "AssessmentResultDepartmentOption",
         "description": "考核结果页可选固化部门选项（仅含调用人数据范围内有可见结果的部门）。"
+      },
+      "AssessmentResultDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "考核结果记录编号"
+          },
+          "batch_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Batch Id",
+            "description": "所属计算批次编号"
+          },
+          "is_current_batch": {
+            "type": "boolean",
+            "title": "Is Current Batch",
+            "description": "所属批次是否为当前生效批次"
+          },
+          "scheme_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Scheme Id",
+            "description": "所属考核方案编号"
+          },
+          "scheme_code": {
+            "type": "string",
+            "title": "Scheme Code",
+            "description": "考核方案编码"
+          },
+          "scheme_name": {
+            "type": "string",
+            "title": "Scheme Name",
+            "description": "考核方案名称"
+          },
+          "assessment_month": {
+            "type": "string",
+            "title": "Assessment Month",
+            "description": "考核月份（YYYY-MM）"
+          },
+          "employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Employee Id",
+            "description": "员工编号"
+          },
+          "employee_no": {
+            "type": "string",
+            "title": "Employee No",
+            "description": "计算时固化的员工工号"
+          },
+          "employee_name": {
+            "type": "string",
+            "title": "Employee Name",
+            "description": "计算时固化的员工姓名"
+          },
+          "employee_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Employee Phone",
+            "description": "员工手机号（按固化部门域经统一字段策略处理：明文/脱敏/隐藏）"
+          },
+          "employee_phone_level": {
+            "$ref": "#/components/schemas/FieldPolicyLevel",
+            "description": "手机号字段策略生效级别（plain / mask / hide）"
+          },
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Department Id",
+            "description": "计算时固化的主部门编号（用于数据范围判定）"
+          },
+          "department_name": {
+            "type": "string",
+            "title": "Department Name",
+            "description": "计算时固化的主部门名称"
+          },
+          "total_score": {
+            "type": "number",
+            "title": "Total Score",
+            "description": "综合总分"
+          },
+          "rank": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Rank",
+            "description": "批次内全员排名"
+          },
+          "department_rank": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Department Rank",
+            "description": "批次内固化部门排名"
+          },
+          "calculated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Calculated At",
+            "description": "结果计算落库时间"
+          },
+          "batch_completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Completed At",
+            "description": "计算批次完成时间"
+          },
+          "formula_version": {
+            "$ref": "#/components/schemas/AssessmentResultFormulaVersionInfo",
+            "description": "所用公式版本追溯信息"
+          },
+          "input_snapshot": {
+            "$ref": "#/components/schemas/AssessmentResultInputSnapshotInfo",
+            "description": "输入快照追溯信息"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentResultMetricDetail"
+            },
+            "type": "array",
+            "title": "Metrics",
+            "description": "逐指标下钻明细与中文计算步骤清单"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "batch_id",
+          "is_current_batch",
+          "scheme_id",
+          "scheme_code",
+          "scheme_name",
+          "assessment_month",
+          "employee_id",
+          "employee_no",
+          "employee_name",
+          "employee_phone_level",
+          "department_id",
+          "department_name",
+          "total_score",
+          "rank",
+          "department_rank",
+          "calculated_at",
+          "formula_version",
+          "input_snapshot"
+        ],
+        "title": "AssessmentResultDetail",
+        "description": "单条月度考核结果得分下钻明细（逐指标计算步骤、公式版本与输入快照追溯；受数据范围与字段策略约束）。"
+      },
+      "AssessmentResultFormulaVersionInfo": {
+        "properties": {
+          "formula_version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Formula Version Id",
+            "description": "公式版本编号"
+          },
+          "version_no": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version No",
+            "description": "公式版本号"
+          },
+          "effective_month": {
+            "type": "string",
+            "title": "Effective Month",
+            "description": "公式生效月份（YYYY-MM）"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At",
+            "description": "公式审批发布时间"
+          },
+          "formula_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formula Sha256",
+            "description": "公式定义规范化 SHA-256 摘要"
+          },
+          "formula_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formula Name",
+            "description": "公式定义名称"
+          },
+          "precision_scale": {
+            "type": "integer",
+            "maximum": 6.0,
+            "minimum": 0.0,
+            "title": "Precision Scale",
+            "description": "小数保留位数",
+            "default": 2
+          },
+          "normalize_weights": {
+            "type": "boolean",
+            "title": "Normalize Weights",
+            "description": "总分汇总是否按权重之和归一化",
+            "default": false
+          },
+          "min_total_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Total Score",
+            "description": "总分保底值（未设时为空）"
+          },
+          "max_total_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Total Score",
+            "description": "总分封顶值（未设时为空）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "formula_version_id",
+          "version_no",
+          "effective_month"
+        ],
+        "title": "AssessmentResultFormulaVersionInfo",
+        "description": "考核结果所依据的已发布公式版本追溯信息。"
+      },
+      "AssessmentResultInputSnapshotInfo": {
+        "properties": {
+          "input_snapshot_storage_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Snapshot Storage Key",
+            "description": "租户命名空间内输入快照存储键"
+          },
+          "input_snapshot_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Snapshot Sha256",
+            "description": "输入快照 Parquet SHA-256 校验摘要"
+          },
+          "input_row_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Row Count",
+            "description": "输入快照总行数"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AssessmentResultInputSnapshotInfo",
+        "description": "考核结果对应计算批次的输入快照追溯信息。"
       },
       "AssessmentResultItem": {
         "properties": {
@@ -40509,6 +41068,113 @@
         "title": "AssessmentResultListResponse",
         "description": "月度考核结果分页查询响应。"
       },
+      "AssessmentResultMetricDetail": {
+        "properties": {
+          "metric_code": {
+            "type": "string",
+            "title": "Metric Code",
+            "description": "指标编码"
+          },
+          "metric_name": {
+            "type": "string",
+            "title": "Metric Name",
+            "description": "指标中文名称"
+          },
+          "raw_values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Raw Values",
+            "description": "该指标关联的原始输入字段键值映射"
+          },
+          "raw_inputs": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentResultRawInputValue"
+            },
+            "type": "array",
+            "title": "Raw Inputs",
+            "description": "带中文标签的原始输入值有序清单"
+          },
+          "achievement_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Achievement Rate",
+            "description": "中间达成率或占比（未涉及时为空）"
+          },
+          "unclamped_score": {
+            "type": "number",
+            "title": "Unclamped Score",
+            "description": "封顶保底裁剪前的得分"
+          },
+          "final_metric_score": {
+            "type": "number",
+            "title": "Final Metric Score",
+            "description": "应用全部算子并按精度舍入后的最终分项得分"
+          },
+          "weight": {
+            "type": "number",
+            "title": "Weight",
+            "description": "该指标权重"
+          },
+          "weighted_score": {
+            "type": "number",
+            "title": "Weighted Score",
+            "description": "该指标贡献的加权得分"
+          },
+          "source_excerpt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Excerpt",
+            "description": "考核方案原文出处摘录"
+          },
+          "calculation_steps": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentResultCalculationStep"
+            },
+            "type": "array",
+            "title": "Calculation Steps",
+            "description": "逐算子中文计算步骤说明清单"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "metric_code",
+          "metric_name",
+          "unclamped_score",
+          "final_metric_score",
+          "weight",
+          "weighted_score"
+        ],
+        "title": "AssessmentResultMetricDetail",
+        "description": "单条考核结果中单个指标的完整下钻明细（原始值、达成率、未封顶得分、最终得分、权重、加权分与中文计算步骤）。"
+      },
       "AssessmentResultMetricSummary": {
         "properties": {
           "metric_code": {
@@ -40588,6 +41254,46 @@
         "type": "object",
         "title": "AssessmentResultOptionsResponse",
         "description": "考核结果查询页筛选联动选项（受 assessment:result:read 与数据范围过滤）。"
+      },
+      "AssessmentResultRawInputValue": {
+        "properties": {
+          "column_name": {
+            "type": "string",
+            "title": "Column Name",
+            "description": "输入宽表列名"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "字段中文展示名称（取自公式 inputs 声明，缺失时回退列名）"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value",
+            "description": "计算时快照中的原始输入值"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "column_name",
+          "label"
+        ],
+        "title": "AssessmentResultRawInputValue",
+        "description": "指标关联的单个原始输入字段与中文展示名称。"
       },
       "AssessmentResultSchemeOption": {
         "properties": {

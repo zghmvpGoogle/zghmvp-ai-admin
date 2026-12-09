@@ -3760,6 +3760,124 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "getAssessmentResultDetail": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000962",
+      "batch_id": "00000000-0000-4000-8000-000000000960",
+      "is_current_batch": true,
+      "scheme_id": "00000000-0000-4000-8000-000000000951",
+      "scheme_code": "sales_monthly",
+      "scheme_name": "销售部月度绩效考核方案",
+      "assessment_month": "2026-12",
+      "employee_id": "00000000-0000-4000-8000-000000000953",
+      "employee_no": "E101",
+      "employee_name": "张敏",
+      "employee_phone": "138****8001",
+      "employee_phone_level": "mask",
+      "department_id": "00000000-0000-4000-8000-000000000952",
+      "department_name": "销售一部",
+      "total_score": 109,
+      "rank": 1,
+      "department_rank": 1,
+      "calculated_at": "2026-12-11T10:00:00Z",
+      "batch_completed_at": "2026-12-11T10:00:00Z",
+      "formula_version": {
+        "formula_version_id": "00000000-0000-4000-8000-000000000954",
+        "version_no": 1,
+        "effective_month": "2026-12",
+        "published_at": "2026-12-11T10:00:00Z",
+        "formula_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "formula_name": "销售部月度绩效考核公式",
+        "precision_scale": 2,
+        "normalize_weights": false,
+        "min_total_score": 0,
+        "max_total_score": 120
+      },
+      "input_snapshot": {
+        "input_snapshot_storage_key": "tenants/00000000-0000-4000-8000-000000000958/business_attachment/2026/12/00000000-0000-4000-8000-000000000961",
+        "input_snapshot_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "input_row_count": 36
+      },
+      "metrics": [
+        {
+          "metric_code": "sales_achievement",
+          "metric_name": "销售业绩达成",
+          "raw_values": {
+            "sales_actual": 125000,
+            "sales_target": 100000,
+            "bonus_points": 5
+          },
+          "raw_inputs": [
+            {
+              "column_name": "sales_actual",
+              "label": "实际销售额",
+              "value": 125000
+            },
+            {
+              "column_name": "sales_target",
+              "label": "目标销售额",
+              "value": 100000
+            },
+            {
+              "column_name": "bonus_points",
+              "label": "奖惩加减分",
+              "value": 5
+            }
+          ],
+          "achievement_rate": 1.25,
+          "unclamped_score": 115,
+          "final_metric_score": 115,
+          "weight": 0.6,
+          "weighted_score": 69,
+          "source_excerpt": "按实际销售额与目标销售额之比线性插值打分，叠加奖惩加减分后保底 0 分、封顶 120 分，权重 60%。",
+          "calculation_steps": [
+            {
+              "step_no": 1,
+              "op": "achievement_rate",
+              "op_label": "达成率计算",
+              "description": "正向指标达成率：实际销售额（125,000）÷ 目标销售额（100,000）= 1.25（125%）",
+              "input_value": null,
+              "output_value": 1.25
+            },
+            {
+              "step_no": 2,
+              "op": "piecewise_score",
+              "op_label": "分段线性插值",
+              "description": "命中分段区间 [1, 1.5]（线性插值 100–120 分），输入值 1.25 插值计算得 110 分",
+              "input_value": 1.25,
+              "output_value": 110
+            },
+            {
+              "step_no": 3,
+              "op": "adjustment",
+              "op_label": "加减分调整",
+              "description": "在当前得分 110 基础上叠加「奖惩加减分」（+5），调整后得 115 分",
+              "input_value": 110,
+              "output_value": 115
+            },
+            {
+              "step_no": 4,
+              "op": "cap_floor",
+              "op_label": "封顶保底裁剪",
+              "description": "应用封顶保底规则（保底 0 分、封顶 120 分）：当前得分 115 在允许范围内，保持 115 分不变",
+              "input_value": 115,
+              "output_value": 115
+            }
+          ]
+        }
+      ]
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "考核结果不存在",
+      "detail": null
+    }
+  },
   "getAssessmentRun": {
     "200": {
       "id": "00000000-0000-4000-8000-000000000960",
@@ -12454,6 +12572,10 @@ export const errorHandlers = {
   "getAssessmentFormulaVersion": {
     "404": http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id", () => HttpResponse.json(responseExamples["getAssessmentFormulaVersion"]["404"], { status: 404 })),
   },
+  "getAssessmentResultDetail": {
+    "403": http.get("*/api/v1/tenant/assessments/results/:result_id", () => HttpResponse.json(responseExamples["getAssessmentResultDetail"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/assessments/results/:result_id", () => HttpResponse.json(responseExamples["getAssessmentResultDetail"]["404"], { status: 404 })),
+  },
   "getAssessmentRun": {
     "403": http.get("*/api/v1/tenant/assessments/runs/:batch_id", () => HttpResponse.json(responseExamples["getAssessmentRun"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/tenant/assessments/runs/:batch_id", () => HttpResponse.json(responseExamples["getAssessmentRun"]["404"], { status: 404 })),
@@ -13298,6 +13420,7 @@ export const handlers = [
   http.delete("*/api/v1/tenant/ai/scene-routes/:scene", () => new HttpResponse(null, { status: 204 })),
   http.put("*/api/v1/tenant/ai/scene-routes/:scene", () => HttpResponse.json(responseExamples["updateTenantAiSceneRoute"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnnouncementStagedAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
+  http.get("*/api/v1/tenant/assessments/results/:result_id", () => HttpResponse.json(responseExamples["getAssessmentResultDetail"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/assessments/runs/:batch_id", () => HttpResponse.json(responseExamples["getAssessmentRun"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/assessments/schemes/:scheme_id", () => HttpResponse.json(responseExamples["getAssessmentScheme"]["200"], { status: 200 })),
   http.patch("*/api/v1/tenant/assessments/schemes/:scheme_id", () => HttpResponse.json(responseExamples["updateAssessmentScheme"]["200"], { status: 200 })),

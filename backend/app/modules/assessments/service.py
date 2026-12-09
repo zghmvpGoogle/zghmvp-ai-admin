@@ -98,8 +98,11 @@ from app.modules.assessments.document_parser import (
 )
 from app.modules.assessments.results_service import (
     build_assessment_result_filter_clause,
+    explain_metric_calculation_steps,
+    get_assessment_result_detail,
     list_assessment_result_options,
     list_assessment_results,
+    load_scoped_assessment_result_detail,
     project_assessment_result_row,
 )
 from app.modules.assessments.runs_service import (
@@ -3296,6 +3299,8 @@ __all__ = [
     "create_scheme",
     "execute_assessment_run_task",
     "execute_extract_formula_task",
+    "explain_metric_calculation_steps",
+    "get_assessment_result_detail",
     "get_assessment_run",
     "get_formula_diff",
     "get_formula_version",
@@ -3308,6 +3313,7 @@ __all__ = [
     "list_assessment_runs",
     "list_formula_versions",
     "list_schemes",
+    "load_scoped_assessment_result_detail",
     "prepare_formula_publish_approval",
     "project_assessment_result_row",
     "publish_formula_execute",

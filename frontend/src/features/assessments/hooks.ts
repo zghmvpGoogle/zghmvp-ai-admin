@@ -16,6 +16,7 @@ import { getListPendingAnnouncementsQueryKey } from '@/api/generated/react-query
 import {
   getDiffAssessmentFormulaVersionQueryKey,
   getGetAssessmentFormulaVersionQueryKey,
+  getGetAssessmentResultDetailQueryKey,
   getGetAssessmentRunQueryKey,
   getGetAssessmentSchemeFetchConfigQueryKey,
   getGetAssessmentSchemeQueryKey,
@@ -32,6 +33,7 @@ import {
   useCreateAssessmentScheme,
   useDiffAssessmentFormulaVersion,
   useGetAssessmentFormulaVersion,
+  useGetAssessmentResultDetail,
   useGetAssessmentRun,
   useGetAssessmentScheme,
   useGetAssessmentSchemeFetchConfig,
@@ -63,6 +65,7 @@ import { useSseEvent, useSseResync } from '@/lib/sse'
 export {
   getDiffAssessmentFormulaVersionQueryKey,
   getGetAssessmentFormulaVersionQueryKey,
+  getGetAssessmentResultDetailQueryKey,
   getGetAssessmentRunQueryKey,
   getGetAssessmentSchemeFetchConfigQueryKey,
   getGetAssessmentSchemeQueryKey,
@@ -376,6 +379,22 @@ export function useAssessmentResultOptionsQuery(
     query: {
       queryKey: withTenantQueryKey(getListAssessmentResultOptionsQueryKey(params), tenantId),
       enabled: (options?.enabled ?? true) && tenantId !== null,
+      retry: false,
+    },
+  })
+}
+
+export function useAssessmentResultDetailQuery(
+  resultId: string | null,
+  sessionManager: SessionManager = defaultSessionManager,
+  options?: { enabled?: boolean },
+) {
+  const tenantId = useStore(sessionManager.store, (state) => state.session?.tenant?.tenant_id ?? null)
+  const resolvedId = resultId ?? ''
+  return useGetAssessmentResultDetail(resolvedId, {
+    query: {
+      queryKey: withTenantQueryKey(getGetAssessmentResultDetailQueryKey(resolvedId), tenantId),
+      enabled: (options?.enabled ?? true) && tenantId !== null && resolvedId.length > 0,
       retry: false,
     },
   })

@@ -28,6 +28,7 @@ import type {
   AssessmentCollaboratorsResponse,
   AssessmentFormulaVersionItem,
   AssessmentFormulaVersionListResponse,
+  AssessmentResultDetail,
   AssessmentResultListResponse,
   AssessmentResultOptionsResponse,
   AssessmentRunBatchDetail,
@@ -3043,6 +3044,135 @@ export function useListAssessmentResults<TData = Awaited<ReturnType<typeof listA
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListAssessmentResultsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type getAssessmentResultDetailResponse200 = {
+  data: AssessmentResultDetail
+  status: 200
+}
+
+export type getAssessmentResultDetailResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type getAssessmentResultDetailResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type getAssessmentResultDetailResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404>
+}
+
+export type getAssessmentResultDetailResponseSuccess = (getAssessmentResultDetailResponse200) & {
+  headers: Headers;
+};
+export type getAssessmentResultDetailResponseError = (getAssessmentResultDetailResponse403 | getAssessmentResultDetailResponse404 | getAssessmentResultDetailResponseDefault) & {
+  headers: Headers;
+};
+
+export type getAssessmentResultDetailResponse = (getAssessmentResultDetailResponseSuccess | getAssessmentResultDetailResponseError)
+
+export const getGetAssessmentResultDetailUrl = (resultId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/assessments/results/${resultId}`
+}
+
+/**
+ * @summary 查看单条月度考核结果得分下钻明细（逐指标计算步骤、公式版本与输入快照，受数据范围与字段策略约束）
+ */
+export const getAssessmentResultDetail = async (resultId: string, options?: RequestInit): Promise<getAssessmentResultDetailResponse> => {
+
+  return apiFetch<getAssessmentResultDetailResponse>(getGetAssessmentResultDetailUrl(resultId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAssessmentResultDetailQueryKey = (resultId: string,) => {
+    return [
+    `/api/v1/tenant/assessments/results/${resultId}`
+    ] as const;
+    }
+
+
+export const getGetAssessmentResultDetailQueryOptions = <TData = Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError = ErrorResponse>(resultId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAssessmentResultDetailQueryKey(resultId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAssessmentResultDetail>>> = ({ signal }) => getAssessmentResultDetail(resultId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: resultId !== null && resultId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAssessmentResultDetailQueryResult = NonNullable<Awaited<ReturnType<typeof getAssessmentResultDetail>>>
+export type GetAssessmentResultDetailQueryError = ErrorResponse
+
+
+/** @summary 查看单条月度考核结果得分下钻明细（逐指标计算步骤、公式版本与输入快照，受数据范围与字段策略约束） */
+export function useGetAssessmentResultDetail<TData = Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError = ErrorResponse>(
+ resultId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAssessmentResultDetail>>,
+          TError,
+          Awaited<ReturnType<typeof getAssessmentResultDetail>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看单条月度考核结果得分下钻明细（逐指标计算步骤、公式版本与输入快照，受数据范围与字段策略约束） */
+export function useGetAssessmentResultDetail<TData = Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError = ErrorResponse>(
+ resultId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAssessmentResultDetail>>,
+          TError,
+          Awaited<ReturnType<typeof getAssessmentResultDetail>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看单条月度考核结果得分下钻明细（逐指标计算步骤、公式版本与输入快照，受数据范围与字段策略约束） */
+export function useGetAssessmentResultDetail<TData = Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError = ErrorResponse>(
+ resultId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看单条月度考核结果得分下钻明细（逐指标计算步骤、公式版本与输入快照，受数据范围与字段策略约束） */
+export function useGetAssessmentResultDetail<TData = Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError = ErrorResponse>(
+ resultId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAssessmentResultDetailQueryOptions(resultId,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

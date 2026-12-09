@@ -37,11 +37,17 @@ from app.modules.assessments.schemas import (
     AssessmentFormulaVersionStatus,
     AssessmentResultBatchOption,
     AssessmentResultBatchSummary,
+    AssessmentResultCalculationStep,
     AssessmentResultDepartmentOption,
+    AssessmentResultDetail,
+    AssessmentResultFormulaVersionInfo,
+    AssessmentResultInputSnapshotInfo,
     AssessmentResultItem,
     AssessmentResultListResponse,
+    AssessmentResultMetricDetail,
     AssessmentResultMetricSummary,
     AssessmentResultOptionsResponse,
+    AssessmentResultRawInputValue,
     AssessmentResultSchemeOption,
     AssessmentResultSortBy,
     AssessmentResultSortOrder,
@@ -546,6 +552,107 @@ _RESULT_RANGE_ERROR_EXAMPLE = ErrorResponse(
             }
         ]
     },
+)
+_RESULT_NOT_FOUND_EXAMPLE = ErrorResponse(
+    code=ErrorCode.NOT_FOUND,
+    message="考核结果不存在",
+    detail=None,
+)
+_RESULT_DETAIL_EXAMPLE = AssessmentResultDetail(
+    id=_SAMPLE_RESULT_ID,
+    batch_id=_SAMPLE_BATCH_ID,
+    is_current_batch=True,
+    scheme_id=_SAMPLE_SCHEME_ID,
+    scheme_code="sales_monthly",
+    scheme_name="销售部月度绩效考核方案",
+    assessment_month="2026-12",
+    employee_id=_SAMPLE_EMP_ID,
+    employee_no="E101",
+    employee_name="张敏",
+    employee_phone="138****8001",
+    employee_phone_level=FieldPolicyLevel.MASK,
+    department_id=_SAMPLE_DEPT_ID,
+    department_name="销售一部",
+    total_score=109.0,
+    rank=1,
+    department_rank=1,
+    calculated_at=_SAMPLE_TS,
+    batch_completed_at=_SAMPLE_TS,
+    formula_version=AssessmentResultFormulaVersionInfo(
+        formula_version_id=_SAMPLE_VER_ID,
+        version_no=1,
+        effective_month="2026-12",
+        published_at=_SAMPLE_TS,
+        formula_sha256=_SAMPLE_HASH,
+        formula_name="销售部月度绩效考核公式",
+        precision_scale=2,
+        normalize_weights=False,
+        min_total_score=0.0,
+        max_total_score=120.0,
+    ),
+    input_snapshot=AssessmentResultInputSnapshotInfo(
+        input_snapshot_storage_key=(
+            "tenants/00000000-0000-4000-8000-000000000958/business_attachment/2026/12/00000000-0000-4000-8000-000000000961"
+        ),
+        input_snapshot_sha256=_SAMPLE_HASH,
+        input_row_count=36,
+    ),
+    metrics=[
+        AssessmentResultMetricDetail(
+            metric_code="sales_achievement",
+            metric_name="销售业绩达成",
+            raw_values={"sales_actual": 125000.0, "sales_target": 100000.0, "bonus_points": 5.0},
+            raw_inputs=[
+                AssessmentResultRawInputValue(column_name="sales_actual", label="实际销售额", value=125000.0),
+                AssessmentResultRawInputValue(column_name="sales_target", label="目标销售额", value=100000.0),
+                AssessmentResultRawInputValue(column_name="bonus_points", label="奖惩加减分", value=5.0),
+            ],
+            achievement_rate=1.25,
+            unclamped_score=115.0,
+            final_metric_score=115.0,
+            weight=0.6,
+            weighted_score=69.0,
+            source_excerpt=(
+                "按实际销售额与目标销售额之比线性插值打分，叠加奖惩加减分后保底 0 分、封顶 120 分，权重 60%。"
+            ),
+            calculation_steps=[
+                AssessmentResultCalculationStep(
+                    step_no=1,
+                    op="achievement_rate",
+                    op_label="达成率计算",
+                    description="正向指标达成率：实际销售额（125,000）÷ 目标销售额（100,000）= 1.25（125%）",
+                    input_value=None,
+                    output_value=1.25,
+                ),
+                AssessmentResultCalculationStep(
+                    step_no=2,
+                    op="piecewise_score",
+                    op_label="分段线性插值",
+                    description="命中分段区间 [1, 1.5]（线性插值 100–120 分），输入值 1.25 插值计算得 110 分",
+                    input_value=1.25,
+                    output_value=110.0,
+                ),
+                AssessmentResultCalculationStep(
+                    step_no=3,
+                    op="adjustment",
+                    op_label="加减分调整",
+                    description="在当前得分 110 基础上叠加「奖惩加减分」（+5），调整后得 115 分",
+                    input_value=110.0,
+                    output_value=115.0,
+                ),
+                AssessmentResultCalculationStep(
+                    step_no=4,
+                    op="cap_floor",
+                    op_label="封顶保底裁剪",
+                    description=(
+                        "应用封顶保底规则（保底 0 分、封顶 120 分）：当前得分 115 在允许范围内，保持 115 分不变"
+                    ),
+                    input_value=115.0,
+                    output_value=115.0,
+                ),
+            ],
+        )
+    ],
 )
 
 
@@ -1226,5 +1333,31 @@ async def list_assessment_results(
             page=page,
             page_size=page_size,
         ),
+        clock=clock,
+    )
+
+
+@router.get(
+    "/results/{result_id}",
+    operation_id="getAssessmentResultDetail",
+    summary="查看单条月度考核结果得分下钻明细（逐指标计算步骤、公式版本与输入快照，受数据范围与字段策略约束）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_RESULT_READ),
+    responses=contract_examples(
+        _RESULT_DETAIL_EXAMPLE,
+        errors={403: _FORBIDDEN_EXAMPLE, 404: _RESULT_NOT_FOUND_EXAMPLE},
+    ),
+)
+async def get_assessment_result_detail(
+    result_id: Annotated[UUID, Path(description="考核结果记录编号")],
+    ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+    platform_session: PlatformSessionDep,
+    clock: ClockDep,
+) -> AssessmentResultDetail:
+    return await service.get_assessment_result_detail(
+        ctx,
+        tenant_session,
+        platform_session,
+        result_id=result_id,
         clock=clock,
     )
