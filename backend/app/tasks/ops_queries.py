@@ -1,4 +1,4 @@
-"""运维健康巡检与单租户恢复对账所需的队列与发件箱受控查询/更新原语（S7A / #129）。
+"""运维健康巡检与单租户恢复对账所需的队列与发件箱受控查询/更新原语（#129）。
 
 架构边界：全仓仅 app.tasks 允许访问 procrastinate_*、task_dispatches 与 tenant_outbox；
 本模块经 app.tasks.dispatch 白名单门面向 app.ops 与 app.modules.ops 暴露脱耦后的最小原语。

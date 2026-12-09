@@ -697,15 +697,15 @@ def test_setup_first_run_creates_owned_db_migrates_seeds_and_allows_real_login(
                             assert len(admin_assigns) == 2
                             sod_rules = list((await t_sess.execute(select(SodRule))).scalars().all())
                             assert len(sod_rules) == 1
-                            assert sod_rules[0].name == dev_env.S3B_SOD_RULE_NAME
+                            assert sod_rules[0].name == dev_env.GOVERNANCE_SOD_RULE_NAME
                             groups = list((await t_sess.execute(select(UserGroup))).scalars().all())
-                            assert [g.code for g in groups] == [dev_env.S3B_GROUP_CODE]
+                            assert [g.code for g in groups] == [dev_env.GOVERNANCE_GROUP_CODE]
                             group_members = list((await t_sess.execute(select(UserGroupMember))).scalars().all())
                             assert len(group_members) == 1
                             group_roles = list((await t_sess.execute(select(UserGroupRoleAssignment))).scalars().all())
                             assert len(group_roles) == 1
                             templates = list((await t_sess.execute(select(PermissionTemplate))).scalars().all())
-                            assert [t.code for t in templates] == [dev_env.S3B_TEMPLATE_CODE]
+                            assert [t.code for t in templates] == [dev_env.GOVERNANCE_TEMPLATE_CODE]
                         else:
                             assert len(admin_assigns) == 1
                 finally:
@@ -3551,11 +3551,11 @@ def test_setup_seeds_golden_sample_via_services_allows_subject_logins_and_repeat
             assert r_relogin.json()["next_step"] == "tenant_selection"
 
 
-def test_setup_seeds_s4_dictionaries_and_non_secret_overrides_idempotently(
+def test_setup_seeds_dictionaries_and_non_secret_overrides_idempotently(
     platform_admin_url: str,
     tmp_path: Path,
 ) -> None:
-    """S4-P4 开发种子校验：alpha 含 2 组自定义字典与会话超时覆盖，beta 含水印覆盖，零敏感配置预置，重复 setup 幂等。"""
+    """字典与参数开发种子校验：alpha 含 2 组自定义字典与会话超时覆盖，beta 含水印覆盖，无敏感配置，setup 幂等。"""
     wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-s4-seed")
 
     with _managed_temp_db_name(platform_admin_url) as (_db_name, db_url):
@@ -3572,9 +3572,9 @@ def test_setup_seeds_s4_dictionaries_and_non_secret_overrides_idempotently(
             stderr=err_1,
         )
         assert code_1 == 0, err_1.getvalue()
-        assert "已初始化 S4 数据字典与租户系统参数覆盖开发数据" in out_1.getvalue()
+        assert "已初始化 数据字典与租户系统参数覆盖开发数据" in out_1.getvalue()
 
-        async def _inspect_s4_seed() -> tuple[dict[str, str], int, int]:
+        async def _inspect_settings_seed() -> tuple[dict[str, str], int, int]:
             p_engine = create_platform_engine(db_url)
             p_factory = create_platform_session_factory(p_engine)
             try:
@@ -3595,7 +3595,7 @@ def test_setup_seeds_s4_dictionaries_and_non_secret_overrides_idempotently(
             finally:
                 await p_engine.dispose()
 
-        tenant_dbs, secret_count, p_audit_before = asyncio.run(_inspect_s4_seed())
+        tenant_dbs, secret_count, p_audit_before = asyncio.run(_inspect_settings_seed())
         assert secret_count == 0
         assert sorted(tenant_dbs) == ["alpha", "beta"]
 
@@ -3659,9 +3659,9 @@ def test_setup_seeds_s4_dictionaries_and_non_secret_overrides_idempotently(
             stderr=err_2,
         )
         assert code_2 == 0, err_2.getvalue()
-        assert "S4 数据字典与租户系统参数覆盖开发数据已存在，已跳过" in out_2.getvalue()
+        assert "数据字典与租户系统参数覆盖开发数据已存在，已跳过" in out_2.getvalue()
 
-        _, _, p_audit_after = asyncio.run(_inspect_s4_seed())
+        _, _, p_audit_after = asyncio.run(_inspect_settings_seed())
         assert p_audit_after == p_audit_before
         alpha_dicts_2, alpha_overrides_2 = asyncio.run(_inspect_tenant(tenant_dbs["alpha"]))
         beta_dicts_2, beta_overrides_2 = asyncio.run(_inspect_tenant(tenant_dbs["beta"]))
@@ -3671,11 +3671,11 @@ def test_setup_seeds_s4_dictionaries_and_non_secret_overrides_idempotently(
         assert beta_overrides_2 == beta_overrides
 
 
-def test_setup_seeds_s5a_auditor_and_basic_plan_permissions_idempotently(
+def test_setup_seeds_auditor_and_basic_plan_permissions_idempotently(
     platform_admin_url: str,
     tmp_path: Path,
 ) -> None:
-    """S5A-P5 开发种子校验：basic 套餐含 S5A 全部租户权限码，alpha 幂等预置租户审计员角色与示例账号。"""
+    """租户审计员开发种子校验：basic 套餐含文件、任务与审计全部租户权限码，alpha 幂等预置租户审计员角色与示例账号。"""
     wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-s5a-seed")
 
     with _managed_temp_db_name(platform_admin_url) as (_db_name, db_url):
@@ -3692,10 +3692,10 @@ def test_setup_seeds_s5a_auditor_and_basic_plan_permissions_idempotently(
             stderr=err_1,
         )
         assert code_1 == 0, err_1.getvalue()
-        assert "已初始化 S5A 租户审计员开发数据" in out_1.getvalue()
+        assert "已初始化 租户审计员开发数据" in out_1.getvalue()
         assert "审计员示例账号 sun_lin" in out_1.getvalue()
 
-        async def _inspect_s5a_seed() -> tuple[set[str], str, set[str], int]:
+        async def _inspect_auditor_seed() -> tuple[set[str], str, set[str], int]:
             p_engine = create_platform_engine(db_url)
             p_factory = create_platform_session_factory(p_engine)
             try:
@@ -3751,7 +3751,7 @@ def test_setup_seeds_s5a_auditor_and_basic_plan_permissions_idempotently(
 
             return plan_perms, alpha_db, role_perms, assign_count
 
-        plan_perms, _alpha_db, role_perms, assign_count = asyncio.run(_inspect_s5a_seed())
+        plan_perms, _alpha_db, role_perms, assign_count = asyncio.run(_inspect_auditor_seed())
         assert {"file:item:read", "task:item:read", "audit:log:read", "audit:log:export"}.issubset(plan_perms)
         assert role_perms == {"audit:log:read", "audit:log:export"}
         assert assign_count == 1
@@ -3769,9 +3769,9 @@ def test_setup_seeds_s5a_auditor_and_basic_plan_permissions_idempotently(
             stderr=err_2,
         )
         assert code_2 == 0, err_2.getvalue()
-        assert "S5A 租户审计员开发数据已存在，已跳过" in out_2.getvalue()
+        assert "租户审计员开发数据已存在，已跳过" in out_2.getvalue()
 
-        _, _, role_perms_2, assign_count_2 = asyncio.run(_inspect_s5a_seed())
+        _, _, role_perms_2, assign_count_2 = asyncio.run(_inspect_auditor_seed())
         assert role_perms_2 == role_perms
         assert assign_count_2 == 1
 

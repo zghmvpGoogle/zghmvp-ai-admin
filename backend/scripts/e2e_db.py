@@ -106,7 +106,7 @@ ALEMBIC_INI: Final[Path] = BACKEND_DIR / "alembic.ini"
 TEST_PG_ADMIN_URL_ENV: Final[str] = "TEST_POSTGRES_ADMIN_URL"
 REQUIRED_PG_MAJOR_VERSION: Final[int] = 18
 DEFAULT_E2E_PREFIX: Final[str] = "zghmvp_e2e_"
-DEFAULT_SLICE1_PREFIX: Final[str] = "zghmvp_e2e_slice1"
+DEFAULT_E2E_DB_PREFIX: Final[str] = "zghmvp_e2e_platform_auth"
 OWNER_MARKER_PREFIX: Final[str] = "zghmvp-ai-admin:e2e-temp-db:"
 CONFLICT_MARKER_PREFIX: Final[str] = "zghmvp-ai-admin:e2e-conflict-db:"
 _LOCK_DATABASE_NAME: Final[str] = "postgres"
@@ -344,7 +344,7 @@ def _assert_postgres_18(conn: psycopg.Connection[tuple[object, ...]]) -> None:
 def create_temp_platform_database(
     admin_url: URL,
     *,
-    prefix: str = DEFAULT_SLICE1_PREFIX,
+    prefix: str = DEFAULT_E2E_DB_PREFIX,
     run_id: str | None = None,
     db_name: str | None = None,
 ) -> tuple[str, str, str]:
@@ -976,13 +976,13 @@ def remove_step5_failure_trigger(
         cur.execute(sql.SQL("DROP FUNCTION IF EXISTS {}()").format(sql.Identifier("public", _STEP5_FAIL_TRIGGER_FN)))
 
 
-async def _seed_slice3a_golden_async(
+async def _seed_org_auth_golden_async(
     platform_db_url: str,
     *,
     alpha_code: str,
     beta_code: str,
 ) -> dict[str, object]:
-    """在已核验归属的 E2E 临时平台库上经服务层开通双租户并写入 S3A 黄金样表与全路由扫描辅助账号。"""
+    """在已核验归属的 E2E 临时平台库上经服务层开通双租户并写入跨部门权限黄金样表与全路由扫描辅助账号。"""
     from app.auth.permissions import USER_EMPLOYEE_EXPORT
     from app.core.config_store import ConfigStore, set_default_config_store
     from app.core.secret_box import SecretBox, generate_encryption_key
@@ -1009,7 +1009,7 @@ async def _seed_slice3a_golden_async(
             admin = await create_platform_admin(
                 p_sess,
                 username="s3a_e2e_admin",
-                display_name="切片三验收管理员",
+                display_name="组织权限验收管理员",
                 email="s3a_e2e_admin@example.com",
                 os_user="e2e",
                 hostname=socket.gethostname(),
@@ -1020,7 +1020,7 @@ async def _seed_slice3a_golden_async(
                 p_sess,
                 payload=CreatePlanRequest(
                     code="s3a_e2e_plan",
-                    name="切片三全权限套餐",
+                    name="组织权限全权限套餐",
                     permission_codes=list(list_permission_codes(scope=PermissionScope.TENANT)),
                     quotas=PlanQuotasInput(max_users=2500),
                 ),
@@ -1341,7 +1341,7 @@ async def _seed_slice3a_golden_async(
         await engine.dispose()
 
 
-def seed_slice3a_golden(
+def seed_org_auth_golden(
     admin_url: URL,
     *,
     platform_db: str,
@@ -1361,10 +1361,10 @@ def seed_slice3a_golden(
         _verify_database_ownership(db_name=clean_db, comment=comment, expected_run_id=clean_run_id)
 
     target_url = admin_url.set(database=clean_db).render_as_string(hide_password=False)
-    return asyncio.run(_seed_slice3a_golden_async(target_url, alpha_code=clean_alpha, beta_code=clean_beta))
+    return asyncio.run(_seed_org_auth_golden_async(target_url, alpha_code=clean_alpha, beta_code=clean_beta))
 
 
-async def _seed_slice3a_bulk_employees_async(
+async def _seed_org_auth_bulk_employees_async(
     platform_db_url: str,
     *,
     tenant_code: str,
@@ -1436,7 +1436,7 @@ async def _seed_slice3a_bulk_employees_async(
         await engine.dispose()
 
 
-def seed_slice3a_bulk_employees(
+def seed_org_auth_bulk_employees(
     admin_url: URL,
     *,
     platform_db: str,
@@ -1459,7 +1459,7 @@ def seed_slice3a_bulk_employees(
 
     target_url = admin_url.set(database=clean_db).render_as_string(hide_password=False)
     created = asyncio.run(
-        _seed_slice3a_bulk_employees_async(
+        _seed_org_auth_bulk_employees_async(
             target_url,
             tenant_code=clean_tenant,
             department_name=department_name,
@@ -1506,15 +1506,15 @@ def _verify_and_lookup_tenant_db(
     )
 
 
-async def _seed_s5a_auditor_async(platform_db_url: str, *, tenant_code: str) -> dict[str, object]:
+async def _seed_auditor_sample_async(platform_db_url: str, *, tenant_code: str) -> dict[str, object]:
     """经服务层在目标 E2E 租户中幂等预置租户审计员角色（audit:log:read + audit:log:export）与账号 sun_lin。"""
     from scripts.dev_env import (
-        S5A_AUDITOR_DISPLAY_NAME,
-        S5A_AUDITOR_EMAIL,
-        S5A_AUDITOR_EMPLOYEE_NO,
-        S5A_AUDITOR_ROLE_CODE,
-        S5A_AUDITOR_ROLE_NAME,
-        S5A_AUDITOR_USERNAME,
+        AUDITOR_SAMPLE_DISPLAY_NAME,
+        AUDITOR_SAMPLE_EMAIL,
+        AUDITOR_SAMPLE_EMPLOYEE_NO,
+        AUDITOR_SAMPLE_ROLE_CODE,
+        AUDITOR_SAMPLE_ROLE_NAME,
+        AUDITOR_SAMPLE_USERNAME,
     )
 
     engine = create_platform_engine(platform_db_url)
@@ -1550,8 +1550,8 @@ async def _seed_s5a_auditor_async(platform_db_url: str, *, tenant_code: str) -> 
                 p_sess,
                 publisher=publisher,
                 payload=CreateRoleRequest(
-                    code=S5A_AUDITOR_ROLE_CODE,
-                    name=S5A_AUDITOR_ROLE_NAME,
+                    code=AUDITOR_SAMPLE_ROLE_CODE,
+                    name=AUDITOR_SAMPLE_ROLE_NAME,
                     permission_codes=[AUDIT_LOG_READ, AUDIT_LOG_EXPORT],
                     data_scope=RoleDataScopeConfig(type=TenantDataScopeType.ALL),
                     field_policies=[RoleFieldPolicyItem(field_key=FIELD_EMPLOYEE_PHONE, level=FieldPolicyLevel.MASK)],
@@ -1564,12 +1564,12 @@ async def _seed_s5a_auditor_async(platform_db_url: str, *, tenant_code: str) -> 
                 payload=CreateEmployeeRequest(
                     account=NewEmployeeAccountInput(
                         mode="new",
-                        username=S5A_AUDITOR_USERNAME,
-                        display_name=S5A_AUDITOR_DISPLAY_NAME,
-                        email=S5A_AUDITOR_EMAIL,
+                        username=AUDITOR_SAMPLE_USERNAME,
+                        display_name=AUDITOR_SAMPLE_DISPLAY_NAME,
+                        email=AUDITOR_SAMPLE_EMAIL,
                     ),
-                    employee_no=S5A_AUDITOR_EMPLOYEE_NO,
-                    display_name=S5A_AUDITOR_DISPLAY_NAME,
+                    employee_no=AUDITOR_SAMPLE_EMPLOYEE_NO,
+                    display_name=AUDITOR_SAMPLE_DISPLAY_NAME,
                     primary_department_id=root_dept_id,
                 ),
             )
@@ -1586,8 +1586,8 @@ async def _seed_s5a_auditor_async(platform_db_url: str, *, tenant_code: str) -> 
             )
             return {
                 "username": emp_res.username,
-                "display_name": S5A_AUDITOR_DISPLAY_NAME,
-                "employee_no": S5A_AUDITOR_EMPLOYEE_NO,
+                "display_name": AUDITOR_SAMPLE_DISPLAY_NAME,
+                "employee_no": AUDITOR_SAMPLE_EMPLOYEE_NO,
                 "employee_id": str(emp_res.employee_id),
                 "initial_password": emp_res.initial_password or "",
             }
@@ -1597,7 +1597,7 @@ async def _seed_s5a_auditor_async(platform_db_url: str, *, tenant_code: str) -> 
         await engine.dispose()
 
 
-def seed_s5a_auditor(
+def seed_auditor_sample(
     admin_url: URL,
     *,
     platform_db: str,
@@ -1610,7 +1610,7 @@ def seed_s5a_auditor(
         expected_run_id=expected_run_id,
         tenant_code=tenant_code,
     )
-    return asyncio.run(_seed_s5a_auditor_async(platform_db_url, tenant_code=validate_e2e_tenant_code(tenant_code)))
+    return asyncio.run(_seed_auditor_sample_async(platform_db_url, tenant_code=validate_e2e_tenant_code(tenant_code)))
 
 
 def inspect_platform_sessions(
@@ -1774,7 +1774,7 @@ def remove_export_perm_revoke_trigger(
         )
 
 
-async def _prepare_s5a_retention_fixture_async(
+async def _prepare_retention_fixture_async(
     platform_db_url: str,
     *,
     tenant_code: str,
@@ -1970,7 +1970,7 @@ async def _prepare_s5a_retention_fixture_async(
         await engine.dispose()
 
 
-def prepare_s5a_retention_fixture(
+def prepare_retention_fixture(
     admin_url: URL,
     *,
     platform_db: str,
@@ -1985,7 +1985,7 @@ def prepare_s5a_retention_fixture(
         tenant_code=tenant_code,
     )
     return asyncio.run(
-        _prepare_s5a_retention_fixture_async(
+        _prepare_retention_fixture_async(
             platform_db_url,
             tenant_code=validate_e2e_tenant_code(tenant_code),
             storage_root=Path(storage_root).resolve(),
@@ -1993,7 +1993,7 @@ def prepare_s5a_retention_fixture(
     )
 
 
-def inspect_s5a_retention_state(
+def inspect_retention_state(
     admin_url: URL,
     *,
     platform_db: str,
@@ -2090,7 +2090,7 @@ def inspect_xlsx_watermark(file_path: str) -> dict[str, object]:
         wb.close()
 
 
-def inspect_s6_ai_conversation_state(
+def inspect_ai_conversation_state(
     admin_url: URL,
     *,
     platform_db: str,
@@ -2154,7 +2154,7 @@ def inspect_s6_ai_conversation_state(
     }
 
 
-def inspect_s6_ai_audit_event(
+def inspect_ai_audit_event(
     admin_url: URL,
     *,
     platform_db: str,
@@ -2381,7 +2381,7 @@ def build_parser() -> argparse.ArgumentParser:
     create_parser = subparsers.add_parser("create", help="创建带归属标记并完成迁移的临时平台库，输出 JSON")
     create_parser.add_argument(
         "--prefix",
-        default=DEFAULT_SLICE1_PREFIX,
+        default=DEFAULT_E2E_DB_PREFIX,
         help=f"临时库名称前缀（须以 {DEFAULT_E2E_PREFIX} 开头）",
     )
     create_parser.add_argument("--run-id", default=None, help="本次 E2E 运行标识（未传时自动生成）")
@@ -2473,32 +2473,32 @@ def build_parser() -> argparse.ArgumentParser:
     remove_trig_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
     remove_trig_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
 
-    s3a_golden_parser = subparsers.add_parser(
-        "seed-slice3a-golden",
-        help="在已核验的 E2E 临时平台库上经服务层开通双租户并写入 S3A 黄金样表数据，输出 JSON",
+    org_auth_golden_parser = subparsers.add_parser(
+        "seed-org-auth-golden",
+        help="在已核验的 E2E 临时平台库上经服务层开通双租户并写入跨部门权限黄金样表数据，输出 JSON",
     )
-    s3a_golden_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
-    s3a_golden_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
-    s3a_golden_parser.add_argument("--alpha-code", required=True, help="租户甲编码（须以 e2e_ 开头）")
-    s3a_golden_parser.add_argument("--beta-code", required=True, help="租户乙编码（须以 e2e_ 开头）")
+    org_auth_golden_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
+    org_auth_golden_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
+    org_auth_golden_parser.add_argument("--alpha-code", required=True, help="租户甲编码（须以 e2e_ 开头）")
+    org_auth_golden_parser.add_argument("--beta-code", required=True, help="租户乙编码（须以 e2e_ 开头）")
 
-    s3a_bulk_parser = subparsers.add_parser(
-        "seed-slice3a-bulk-employees",
+    org_auth_bulk_parser = subparsers.add_parser(
+        "seed-org-auth-bulk-employees",
         help="经服务层在目标 E2E 租户中批量补足员工行以验证 >2000 行真实异步导出，输出 JSON",
     )
-    s3a_bulk_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
-    s3a_bulk_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
-    s3a_bulk_parser.add_argument("--tenant-code", required=True, help="目标 E2E 租户编码（须以 e2e_ 开头）")
-    s3a_bulk_parser.add_argument("--department-name", default="销售一部", help="主部门名称")
-    s3a_bulk_parser.add_argument("--count", type=int, default=2005, help="补足员工数量")
+    org_auth_bulk_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
+    org_auth_bulk_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
+    org_auth_bulk_parser.add_argument("--tenant-code", required=True, help="目标 E2E 租户编码（须以 e2e_ 开头）")
+    org_auth_bulk_parser.add_argument("--department-name", default="销售一部", help="主部门名称")
+    org_auth_bulk_parser.add_argument("--count", type=int, default=2005, help="补足员工数量")
 
-    s5a_auditor_parser = subparsers.add_parser(
-        "seed-s5a-auditor",
+    auditor_sample_parser = subparsers.add_parser(
+        "seed-auditor-sample",
         help="经服务层在目标 E2E 租户中预置租户审计员角色与示例账号 sun_lin，输出 JSON",
     )
-    s5a_auditor_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
-    s5a_auditor_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
-    s5a_auditor_parser.add_argument("--tenant-code", required=True, help="目标 E2E 租户编码（须以 e2e_ 开头）")
+    auditor_sample_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
+    auditor_sample_parser.add_argument("--run-id", required=True, help="本次 E2E 运行标识")
+    auditor_sample_parser.add_argument("--tenant-code", required=True, help="目标 E2E 租户编码（须以 e2e_ 开头）")
 
     inspect_sessions_parser = subparsers.add_parser(
         "inspect-platform-sessions",
@@ -2520,7 +2520,7 @@ def build_parser() -> argparse.ArgumentParser:
         trig_p.add_argument("--tenant-code", required=True, help="目标 E2E 租户编码（须以 e2e_ 开头）")
 
     prep_ret_parser = subparsers.add_parser(
-        "prepare-s5a-retention-fixture",
+        "prepare-retention-fixture",
         help="预置 13 个月前与 5 个月前审计分区及到期导出/暂存文件夹具，输出 JSON",
     )
     prep_ret_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
@@ -2529,7 +2529,7 @@ def build_parser() -> argparse.ArgumentParser:
     prep_ret_parser.add_argument("--storage-root", required=True, help="E2E 文件存储根目录")
 
     insp_ret_parser = subparsers.add_parser(
-        "inspect-s5a-retention-state",
+        "inspect-retention-state",
         help="核验留存清理前后的分区存活、文件状态、磁盘文件与存储用量，输出 JSON",
     )
     insp_ret_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
@@ -2547,7 +2547,7 @@ def build_parser() -> argparse.ArgumentParser:
     insp_xlsx_parser.add_argument("--file-path", required=True, help="待解析的 .xlsx 文件路径")
 
     insp_ai_conv_parser = subparsers.add_parser(
-        "inspect-s6-ai-conv-state",
+        "inspect-ai-conv-state",
         help="只读核验指定 AI 会话删除后的消息清除、计量与确认审计保留状态，输出 JSON",
     )
     insp_ai_conv_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
@@ -2556,7 +2556,7 @@ def build_parser() -> argparse.ArgumentParser:
     insp_ai_conv_parser.add_argument("--conversation-id", required=True, help="待核验的 AI 会话 UUID")
 
     insp_ai_audit_parser = subparsers.add_parser(
-        "inspect-s6-ai-audit",
+        "inspect-ai-audit",
         help="只读核验指定目标对象的 AI 写入审计（via_ai 与 confirmation_id），输出 JSON",
     )
     insp_ai_audit_parser.add_argument("--database", required=True, help="E2E 临时平台库名")
@@ -2687,8 +2687,8 @@ def main(
                 expected_run_id=args.run_id,
             )
             return 0
-        if args.command == "seed-slice3a-golden":
-            seeded = seed_slice3a_golden(
+        if args.command == "seed-org-auth-golden":
+            seeded = seed_org_auth_golden(
                 admin_url,
                 platform_db=args.database,
                 expected_run_id=args.run_id,
@@ -2697,11 +2697,11 @@ def main(
             )
             out.write(json.dumps(seeded, ensure_ascii=False) + "\n")
             return 0
-        if args.command == "seed-slice3a-bulk-employees":
+        if args.command == "seed-org-auth-bulk-employees":
             from app.core.config_store import ConfigStore, set_default_config_store
 
             set_default_config_store(ConfigStore.create_defaults_store())
-            bulk = seed_slice3a_bulk_employees(
+            bulk = seed_org_auth_bulk_employees(
                 admin_url,
                 platform_db=args.database,
                 expected_run_id=args.run_id,
@@ -2711,11 +2711,11 @@ def main(
             )
             out.write(json.dumps(bulk, ensure_ascii=False) + "\n")
             return 0
-        if args.command == "seed-s5a-auditor":
+        if args.command == "seed-auditor-sample":
             from app.core.config_store import ConfigStore, set_default_config_store
 
             set_default_config_store(ConfigStore.create_defaults_store())
-            auditor = seed_s5a_auditor(
+            auditor = seed_auditor_sample(
                 admin_url,
                 platform_db=args.database,
                 expected_run_id=args.run_id,
@@ -2764,8 +2764,8 @@ def main(
                 tenant_code=args.tenant_code,
             )
             return 0
-        if args.command == "prepare-s5a-retention-fixture":
-            fixture = prepare_s5a_retention_fixture(
+        if args.command == "prepare-retention-fixture":
+            fixture = prepare_retention_fixture(
                 admin_url,
                 platform_db=args.database,
                 expected_run_id=args.run_id,
@@ -2774,8 +2774,8 @@ def main(
             )
             out.write(json.dumps(fixture, ensure_ascii=False) + "\n")
             return 0
-        if args.command == "inspect-s5a-retention-state":
-            state = inspect_s5a_retention_state(
+        if args.command == "inspect-retention-state":
+            state = inspect_retention_state(
                 admin_url,
                 platform_db=args.database,
                 expected_run_id=args.run_id,
@@ -2791,8 +2791,8 @@ def main(
             xlsx_info = inspect_xlsx_watermark(args.file_path)
             out.write(json.dumps(xlsx_info, ensure_ascii=False) + "\n")
             return 0
-        if args.command == "inspect-s6-ai-conv-state":
-            ai_conv_info = inspect_s6_ai_conversation_state(
+        if args.command == "inspect-ai-conv-state":
+            ai_conv_info = inspect_ai_conversation_state(
                 admin_url,
                 platform_db=args.database,
                 expected_run_id=args.run_id,
@@ -2801,8 +2801,8 @@ def main(
             )
             out.write(json.dumps(ai_conv_info, ensure_ascii=False) + "\n")
             return 0
-        if args.command == "inspect-s6-ai-audit":
-            ai_audit_info = inspect_s6_ai_audit_event(
+        if args.command == "inspect-ai-audit":
+            ai_audit_info = inspect_ai_audit_event(
                 admin_url,
                 platform_db=args.database,
                 expected_run_id=args.run_id,

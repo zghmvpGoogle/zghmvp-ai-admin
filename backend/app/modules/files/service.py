@@ -853,7 +853,7 @@ async def reconcile_tenant_files_after_restore(
     root_resolved = storage_root.resolve()
     pending_root = root_resolved / "pending_cleanup" / "tenants" / str(tenant_id) / str(restore_run_id)
 
-    # 1. 复用 S5A 孤立文件识别（min_age_seconds=-60.0 确保刚产生的新增磁盘文件亦被识别）
+    # 1. 复用文件模块孤立文件识别（min_age_seconds=-60.0 确保刚产生的新增磁盘文件亦被识别）
     orphan_paths = await find_orphan_disk_files(
         tenant_session,
         tenant_id=tenant_id,
@@ -935,7 +935,7 @@ async def reconcile_tenant_files_after_restore(
 
     await tenant_session.flush()
 
-    # 3. 复用 S5A 用量校准重算存储用量
+    # 3. 复用文件模块用量校准重算存储用量
     calibration = await recalculate_usage(tenant_session, tenant_id=tenant_id, now=effective_now)
     return TenantFilesRestoreReport(
         pending_cleanup_count=len(moved_relpaths),
@@ -1916,7 +1916,7 @@ async def list_tenant_files(
 
 
 # ---------------------------------------------------------------------------
-# 分片续传服务（v2 S7B-3：初始化预占配额、断点续传、流式合并嗅探与过期清理）
+# 分片续传服务（初始化预占配额、断点续传、流式合并嗅探与过期清理）
 # ---------------------------------------------------------------------------
 
 _MULTIPART_SERVICE_ACCOUNT_FORBIDDEN_MSG: Final[str] = "服务账号不支持发起个人分片上传"

@@ -1986,7 +1986,7 @@ async def run_ai_writing_assist(
     clock: Callable[[], datetime] | None = None,
     inner_model_builder: InnerModelBuilder | None = None,
 ) -> AiWritingAssistResponse:
-    """公告写作辅助（起草/润色/改写/总结）：返回通过 S5B 白名单校验的 TiptapDoc 与 Markdown，绝不保存草稿。"""
+    """公告写作辅助（起草/润色/改写/总结）：返回通过公告富文本白名单校验的 TiptapDoc 与 Markdown，绝不保存草稿。"""
     spec = get_writing_assist_spec(payload.form_key.strip())
     if spec is None:
         raise _page_key_unknown(["body", "form_key"], payload.form_key)

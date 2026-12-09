@@ -458,7 +458,7 @@ async def get_tenant(
     completed_steps = sum(1 for item in steps if item.status is ProvisioningStepStatus.SUCCEEDED)
 
     # PR #65 衔接约定：即使在“已有账号”模式下 createTenant 已将选定的 account_id 登记在
-    # Tenant.initial_admin_account_id 供 S2-T9 第 4 步消费，getTenant 仍严格以第 4 步
+    # Tenant.initial_admin_account_id 供开通任务第 4 步消费，getTenant 仍严格以第 4 步
     # （initial_admin_account）状态为 succeeded 作为确立判据，第 4 步完成前统一返回 None。
     step_4_succeeded = any(
         item.step_key is ProvisioningStepKey.INITIAL_ADMIN_ACCOUNT and item.status is ProvisioningStepStatus.SUCCEEDED
@@ -909,7 +909,7 @@ async def create_tenant(
 ) -> CreateTenantResponse:
     """登记新租户、初始化 6 条待执行步骤并在同一平台库事务内投递 tenants.provision 异步任务（202）。
 
-    跨工单衔接说明（供 S2-T9 #35 第 4 步 initial_admin_account 消费）：
+    跨工单衔接说明（供开通任务 #35 第 4 步 initial_admin_account 消费）：
     - mode="existing"：Tenant.initial_admin_account_id 写入所选已有平台账号编号，4 个 pending_admin_* 列均为 None；
       第 4 步核对账号仍存在且正常后将该步标记为 succeeded。
     - mode="new"：Tenant.initial_admin_account_id 为 None，4 个 pending_admin_* 列写入待创建账号信息
@@ -1806,7 +1806,7 @@ async def _run_step_initialize_tenant(
 
 
 def _map_create_platform_account_error(exc: AppError) -> _ProvisioningStepError:
-    """将 S1 create_platform_account 的唯一性/格式校验错误映射为脱敏安全的步骤中文失败原因。"""
+    """将平台账号模块 create_platform_account 的唯一性/格式校验错误映射为脱敏安全的步骤中文失败原因。"""
     err_fields = exc.detail.get("fields") if isinstance(exc.detail, dict) else None
     if isinstance(err_fields, list):
         for item in err_fields:
@@ -1913,7 +1913,7 @@ async def _run_step_initial_admin_account(
             for lock_key in lock_keys:
                 await p_sess.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
 
-            # 复用业务第一切片平台账号创建原语（不授予 PlatformAdmin，使用已存 Argon2id 哈希且强制首次改密）
+            # 复用平台账号创建原语（不授予 PlatformAdmin，使用已存 Argon2id 哈希且强制首次改密）
             try:
                 new_account = await create_platform_account(
                     p_sess,

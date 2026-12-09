@@ -10,7 +10,7 @@ import type { AiWritingAssistResponseContent } from './aiWritingAssistResponseCo
  * 公告写作辅助响应（绝不自动保存草稿）。
  */
 export interface AiWritingAssistResponse {
-  /** 通过 S5B 白名单校验的 Tiptap JSON 富文本正文 */
+  /** 通过公告富文本白名单校验的 Tiptap JSON 富文本正文 */
   content: AiWritingAssistResponseContent;
   /** 对应 Markdown 文本 */
   content_markdown: string;

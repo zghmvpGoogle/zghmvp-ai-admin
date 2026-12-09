@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.10
-# 后端多阶段生产镜像：非 root 运行、内置 PostgreSQL 18 客户端工具、web / worker / ops 共享（S7A-P1 / #130）
+# 后端多阶段生产镜像：非 root 运行、内置 PostgreSQL 18 客户端工具、web / worker / ops 共享（#130）
 
 ARG APT_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/debian
 ARG APT_SECURITY_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/debian-security

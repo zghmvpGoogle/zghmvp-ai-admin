@@ -1332,7 +1332,7 @@ export const RunAiWritingAssistBody = zod.object({
 }).describe('公告写作辅助请求。')
 
 export const RunAiWritingAssist200Response = zod.object({
-  "content": zod.record(zod.string(), zod.unknown()).describe('通过 S5B 白名单校验的 Tiptap JSON 富文本正文'),
+  "content": zod.record(zod.string(), zod.unknown()).describe('通过公告富文本白名单校验的 Tiptap JSON 富文本正文'),
   "content_markdown": zod.string().describe('对应 Markdown 文本'),
   "title_suggestion": zod.union([zod.string(),zod.null()]).optional().describe('可选标题建议'),
   "summary_suggestion": zod.union([zod.string(),zod.null()]).optional().describe('可选摘要建议')

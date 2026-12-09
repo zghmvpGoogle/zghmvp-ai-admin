@@ -542,7 +542,7 @@ def test_s2_conflict_tenant_db_and_platform_cascade_tenant_cleanup(
     platform_admin_url: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """S2 回归：冲突库建/删与哨兵核验、cleanup 兜底清理冲突库与已登记租户库，且拒绝非 e2e_ 编码。"""
+    """租户库回归：冲突库建/删与哨兵核验、cleanup 兜底清理冲突库与已登记租户库，且拒绝非 e2e_ 编码。"""
     monkeypatch.setenv(e2e_db.TEST_PG_ADMIN_URL_ENV, platform_admin_url)
 
     # 非 e2e_ 编码直接拒绝

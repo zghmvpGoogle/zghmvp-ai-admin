@@ -771,7 +771,7 @@ async def _migrate_tenant_impl(
                 if deferred_cancels:
                     raise deferred_cancels[0]
 
-                # 2. 前置库身份核对（S2-T4 专用连接）+ 同物理连接二次身份核对与真实 Alembic upgrade head
+                # 2. 前置库身份核对（租户路由专用连接）+ 同物理连接二次身份核对与真实 Alembic upgrade head
                 await _precheck_tenant_database_connection(
                     tenant_id=tenant_id,
                     expected_database_name=database_name,

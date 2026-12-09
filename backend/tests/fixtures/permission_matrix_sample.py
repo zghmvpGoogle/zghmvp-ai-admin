@@ -1,7 +1,7 @@
 """跨部门权限黄金验收样表构造器（ADR 0003 / ADR 0014 / #46 / #50）。
 
 覆盖双租户物理隔离（alpha / beta）、5 节点部门树、跨部门兼职逐域判定、同域拒绝优先（功能权限与敏感字段降级）、
-导出资格双权限交集过滤，以及委托扩展数据声明（随 S3B 启用断言，本切片不写跳过的测试）。
+导出资格双权限交集过滤，以及委托扩展数据声明（委托断言由权限治理测试启用，此处不写跳过的测试）。
 """
 
 import contextlib
@@ -73,7 +73,7 @@ class Expect:
 
 @dataclass(frozen=True, slots=True)
 class DelegationCase:
-    """委托权限验收预留数据（随 S3B 启用断言，本切片不写跳过的测试）。"""
+    """委托权限验收预留数据（委托断言由权限治理测试启用，此处不写跳过的测试）。"""
 
     delegate: str
     delegator: str
@@ -187,7 +187,7 @@ EXPECTED_EXPORT_ELIGIBLE: Final[Mapping[tuple[str, str], frozenset[str]]] = Mapp
     }
 )
 
-# 随 S3B 启用断言，本切片不写跳过的测试。
+# 委托断言由权限治理测试启用，此处不写跳过的测试。
 DELEGATION_CASES: Final[tuple[DelegationCase, ...]] = (
     DelegationCase(
         delegate="赵磊",

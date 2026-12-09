@@ -1,4 +1,4 @@
-"""S2-T1 平台库迁移、Procrastinate 结构与真实 PostgreSQL 18 约束测试。"""
+"""平台库迁移、Procrastinate 结构与真实 PostgreSQL 18 约束测试。"""
 
 import asyncio
 import importlib.metadata
@@ -299,7 +299,7 @@ def test_s2_platform_schema_enums_unique_indexes_and_partial_downgrade_reupgrade
     finally:
         engine.dispose()
 
-    # 精确回滚本修订到 S1-T2 修订并重新升级，验证无残留且 alembic check 通过
+    # 精确回滚本修订到上一修订并重新升级，验证无残留且 alembic check 通过
     with temporary_platform_database(platform_admin_url, use_template=False) as (_db_name, temp_db_url):
         temp_engine = create_engine(temp_db_url, poolclass=NullPool)
         try:

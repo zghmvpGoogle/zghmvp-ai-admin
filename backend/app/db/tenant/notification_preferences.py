@@ -1,4 +1,4 @@
-"""租户员工通知偏好预留 ORM 模型（租户库；S4 仅建表与模型，接口与页面随 S5B）。"""
+"""租户员工通知偏好预留 ORM 模型（租户库；仅建表与模型，接口与页面随通知与公告模块）。"""
 
 from datetime import datetime
 from enum import StrEnum

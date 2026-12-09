@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 维护窗口升级编排脚本（ADR 0006 / ADR 0014 §3 / S7A-P2 / #131）
+# 维护窗口升级编排脚本（ADR 0006 / ADR 0014 §3 / #131）
 # 用法：./deploy/scripts/upgrade.sh --release <tag> [--env-file <path>] [--compose-file <path> ...]
 # 退出码：
 #   0 = 全量升级成功，已持久化 APP_RELEASE 并摘除维护开关；

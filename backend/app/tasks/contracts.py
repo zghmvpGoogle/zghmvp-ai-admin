@@ -44,7 +44,7 @@ from app.modules.tenants.schemas import (
 )
 from app.tasks.registry import DEFAULT_QUEUE, DEFAULT_TASK_REGISTRY, TaskContract
 
-# 租户 6 步开通任务契约（S2-T8 登记名与 v1 参数模型，S2-T9 挂载 6 步执行体）
+# 租户 6 步开通任务契约（登记名与 v1 参数模型，worker 挂载 6 步执行体）
 TENANT_PROVISION_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
     name=TENANT_PROVISION_TASK_NAME,
     payload_models={1: TenantProvisionPayload},
@@ -58,77 +58,77 @@ TENANT_DROP_DATABASE_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.regis
     queue=DEFAULT_QUEUE,
 )
 
-# 正式导出异步生成任务契约（S3A-M5 / #56）
+# 正式导出异步生成任务契约（#56）
 EXPORT_GENERATE_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
     name=EXPORT_GENERATE_TASK_NAME,
     payload_models={1: ExportGeneratePayload},
     queue=DEFAULT_QUEUE,
 )
 
-# 平台审计分区周期留存清理契约（S5A-P3 / #103）
+# 平台审计分区周期留存清理契约（#103）
 AUDIT_PLATFORM_RETENTION_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
     name=AUDIT_PLATFORM_RETENTION_TASK_NAME,
     payload_models={1: PeriodicRetentionPayload},
     queue=DEFAULT_QUEUE,
 )
 
-# 全平台租户留存清理每日扇出契约（S5A-P3 / #103）
+# 全平台租户留存清理每日扇出契约（#103）
 RETENTION_TENANT_FANOUT_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
     name=RETENTION_TENANT_FANOUT_TASK_NAME,
     payload_models={1: PeriodicRetentionPayload},
     queue=DEFAULT_QUEUE,
 )
 
-# 单租户审计分区与文件留存清理契约（S5A-P3 / #103）
+# 单租户审计分区与文件留存清理契约（#103）
 RETENTION_TENANT_SWEEP_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
     name=RETENTION_TENANT_SWEEP_TASK_NAME,
     payload_models={1: TenantRetentionSweepPayload},
     queue=DEFAULT_QUEUE,
 )
 
-# 租户公告收件快照与激活任务契约（S5B-P2 / #116）
+# 租户公告收件快照与激活任务契约（#116）
 ANNOUNCEMENT_PUBLISH_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
     name=ANNOUNCEMENT_PUBLISH_TASK_NAME,
     payload_models={1: AnnouncementPublishPayload},
     queue=DEFAULT_QUEUE,
 )
 
-# 平台公告跨租户收件快照与激活任务契约（S5B-P2 / #116）
+# 平台公告跨租户收件快照与激活任务契约（#116）
 PLATFORM_ANNOUNCEMENT_PUBLISH_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
     name=PLATFORM_ANNOUNCEMENT_PUBLISH_TASK_NAME,
     payload_models={1: PlatformAnnouncementPublishPayload},
     queue=DEFAULT_QUEUE,
 )
 
-# AI 孤立额度预留释放与限流事件清理周期任务契约（S6-P1 / #122）
+# AI 孤立额度预留释放与限流事件清理周期任务契约（#122）
 AI_RELEASE_STALE_RESERVATIONS_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
     name=AI_RELEASE_STALE_RESERVATIONS_TASK_NAME,
     payload_models={1: AiReleaseStaleReservationsPayload},
     queue=DEFAULT_QUEUE,
 )
 
-# 平台运维健康巡检与告警对账周期任务契约（S7A-P1 / #130）
+# 平台运维健康巡检与告警对账周期任务契约（#130）
 OPS_HEALTH_SWEEP_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
     name=OPS_HEALTH_SWEEP_TASK_NAME,
     payload_models={1: PeriodicOpsPayload},
     queue=DEFAULT_QUEUE,
 )
 
-# 每日全实例物理基础备份、逐库导出与留存清理周期任务契约（S7A-P2 / #131）
+# 每日全实例物理基础备份、逐库导出与留存清理周期任务契约（#131）
 OPS_DAILY_BACKUP_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
     name=OPS_DAILY_BACKUP_TASK_NAME,
     payload_models={1: PeriodicOpsPayload},
     queue=DEFAULT_QUEUE,
 )
 
-# 季度权限复核批次自动生成周期任务契约（v2 S7B-2）
+# 季度权限复核批次自动生成周期任务契约
 ACCESS_REVIEW_QUARTERLY_SWEEP_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
     name=ACCESS_REVIEW_QUARTERLY_SWEEP_TASK_NAME,
     payload_models={1: PeriodicAccessReviewPayload},
     queue=DEFAULT_QUEUE,
 )
 
-# 长期未登录成员关系自动停用巡检周期任务契约（v2 S7B-2）
+# 长期未登录成员关系自动停用巡检周期任务契约
 INACTIVE_MEMBER_SWEEP_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
     name=INACTIVE_MEMBER_SWEEP_TASK_NAME,
     payload_models={1: PeriodicAccessReviewPayload},

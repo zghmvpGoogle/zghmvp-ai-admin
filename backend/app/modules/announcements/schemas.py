@@ -118,7 +118,7 @@ class PlatformAnnouncementTargets(BaseModel):
 
 
 class DraftPatch(BaseModel):
-    """公告草稿增量更新补丁（全字段可选；供租户保存与 S6 announcement_update_draft 复用）。"""
+    """公告草稿增量更新补丁（全字段可选；供租户保存与 AI 写工具 announcement_update_draft 复用）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -462,7 +462,7 @@ class RemindAnnouncementResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# 收件人侧 7 个接口模型（#117 S5B-P3）
+# 收件人侧 7 个接口模型（#117）
 # ---------------------------------------------------------------------------
 
 

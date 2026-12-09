@@ -98,7 +98,7 @@ afterAll(() => {
   server.close()
 })
 
-describe('S3B-P4 GroupsPage 用户组管理', () => {
+describe('GroupsPage 用户组管理', () => {
   test('列表加载、详情抽屉查看成员与组授权、删除被模板引用时提示引用数量', async () => {
     const user = userEvent.setup()
     const perms = [

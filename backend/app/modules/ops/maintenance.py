@@ -1,4 +1,4 @@
-"""维护窗口升级（preflight / upgrade / rollback-platform）与每日备份编排（S7A-P2 / #129 / #131）。
+"""维护窗口升级（preflight / upgrade / rollback-platform）与每日备份编排（#129 / #131）。
 
 退出码约定（ADR 0006）：
 - 0：全部成功；

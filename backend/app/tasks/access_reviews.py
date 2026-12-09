@@ -1,4 +1,4 @@
-"""季度权限复核与非活跃成员自动停用 Procrastinate 周期任务薄封装（v2 S7B-2）。"""
+"""季度权限复核与非活跃成员自动停用 Procrastinate 周期任务薄封装。"""
 
 from app.modules.access_reviews import service as access_reviews_service
 from app.modules.access_reviews.schemas import (

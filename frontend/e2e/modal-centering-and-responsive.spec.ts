@@ -531,7 +531,7 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
   test('1. 公共页面与全站 15 个平台管理路由在 4 档视口下零溢出、零挤压、零报错', async ({ browser, fullstack }) => {
     test.setTimeout(180_000)
 
-    const seed = await fullstack.seedSlice3aGoldenSample({
+    const seed = await fullstack.seedOrgAuthGoldenSample({
       alphaCode: TENANT_ALPHA_CODE,
       betaCode: TENANT_BETA_CODE,
     })
@@ -865,7 +865,7 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
 
     let initialPassword = ''
     if (!seeded) {
-      const seed = await fullstack.seedSlice3aGoldenSample({
+      const seed = await fullstack.seedOrgAuthGoldenSample({
         alphaCode: TENANT_ALPHA_CODE,
         betaCode: TENANT_BETA_CODE,
       })

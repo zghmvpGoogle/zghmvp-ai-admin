@@ -166,7 +166,7 @@ def build_parser() -> argparse.ArgumentParser:
     approve_parser.add_argument("--operator", required=True, help="第二复核人姓名或标识（1–64 字，必填）")
     approve_parser.add_argument("--reason", required=True, help="复核原因说明（1–200 字，必填）")
 
-    # S7A-P1 / P2 运维基线命令组（ops）
+    # 运维基线命令组（ops）
     ops_parser = subparsers.add_parser(
         "ops",
         help="运维基线命令（出网白名单渲染、Worker 探活、健康巡检与手动备份）",
@@ -206,7 +206,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="立即经迁移账号执行每日物理备份、逐库导出与留存清理",
     )
 
-    # S7A-P2 维护窗口升级与平台回滚命令组（maintenance）
+    # 维护窗口升级与平台回滚命令组（maintenance）
     maint_parser = subparsers.add_parser(
         "maintenance",
         help="维护窗口升级预检、执行与平台库回滚命令组",

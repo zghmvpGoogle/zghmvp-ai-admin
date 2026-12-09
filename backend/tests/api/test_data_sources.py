@@ -131,11 +131,11 @@ def _temporary_external_pg_db(
         admin_engine.dispose()
 
 
-def test_data_sources_crud_security_p0_guards_and_real_pg_duckdb_polars_pipeline(
+def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars_pipeline(
     platform_admin_url: str,
     tmp_path: Path,
 ) -> None:
-    """全链路验收：CRUD/乐观锁/密钥脱敏/AAD跨租户绑定/P0反内部库与元数据拦截/服务账号403/真实PG->DuckDB->Polars。"""
+    """全链路验收：CRUD/乐观锁/密钥脱敏/AAD跨租户绑定/反内部库与元数据拦截/服务账号403/真实PG->DuckDB->Polars。"""
     now_box = [datetime(2026, 12, 10, 9, 0, 0, tzinfo=UTC)]
     enc_key = generate_encryption_key()
     secret_box = SecretBox(enc_key)
@@ -223,7 +223,7 @@ def test_data_sources_crud_security_p0_guards_and_real_pg_duckdb_polars_pipeline
                 tok_a = _login_tenant(client, username=tenant_a.initial_admin_username, tenant_id=tenant_a.tenant_id)
                 tok_b = _login_tenant(client, username=tenant_b.initial_admin_username, tenant_id=tenant_b.tenant_id)
 
-                # --- P0 防护 1：静态拦截 tenant_*、平台库名、恢复库名与云元数据/链路本地地址 ---
+                # --- 内部库防护 1：静态拦截 tenant_*、平台库名、恢复库名与云元数据/链路本地地址 ---
                 for bad_label, bad_payload in (
                     (
                         "tenant_prefix",
@@ -300,7 +300,7 @@ def test_data_sources_crud_security_p0_guards_and_real_pg_duckdb_polars_pipeline
                     assert resp_bad.status_code == 403, f"{bad_label} 应返回 403，实际：{resp_bad.text}"
                     assert resp_bad.json()["code"] == ErrorCode.PERMISSION_DENIED
 
-                # --- P0 防护 2：实时连库探针拦截伪装名但带 zghmvp-tenant: 注释或 platform_accounts 哨兵表的库 ---
+                # --- 内部库防护 2：实时连库探针拦截伪装名但带 zghmvp-tenant: 注释或 platform_accounts 哨兵表的库 ---
                 for bad_live_payload in (
                     {
                         "host": dt_host,

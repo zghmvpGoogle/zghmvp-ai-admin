@@ -1,4 +1,4 @@
-"""平台运维告警状态机与通知去重（S7A / #129 / #130）。
+"""平台运维告警状态机与通知去重（#129 / #130）。
 
 规则：
 - 新问题：插入 ops_alerts 活跃行，经 notify_platform() 通知全部可用平台管理员（critical→important，warning→normal），

@@ -147,7 +147,7 @@ def approved_egress_hosts(
     dev_base_url: str | None = None,
     app_env: AppEnv | None = None,
 ) -> tuple[str, ...]:
-    """返回核准供应商出网主机白名单（与部署出网配置同源，供 S7A Nginx 模板消费）。"""
+    """返回核准供应商出网主机白名单（与部署出网配置同源，供运维出网 Nginx 模板消费）。"""
     hosts: set[str] = set()
     for spec in APPROVED_PROVIDERS.values():
         if spec.fixed_base_url is not None:

@@ -1,4 +1,4 @@
-"""实时事件流与消息中心路由（S5A-P2 openEventStream + S5B-P1 消息中心 7 个限用途接口）。"""
+"""实时事件流与消息中心路由（openEventStream + 消息中心 7 个限用途接口）。"""
 
 from datetime import UTC, datetime
 from typing import Annotated

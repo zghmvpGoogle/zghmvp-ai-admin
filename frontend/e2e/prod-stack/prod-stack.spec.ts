@@ -142,7 +142,7 @@ function assertSecurityHeaders(headers: Record<string, string | string[] | undef
   expect(server, `${label} 泄露 Nginx 版本号：${server}`).not.toMatch(/nginx\/\d/i)
 }
 
-test.describe.serial('S7A-P3（C1）生产形态全链路安全与运维验收', () => {
+test.describe.serial('生产形态全链路安全与运维验收（C1）', () => {
   test.beforeAll(async () => {
     ensureSecretsPrepared()
     fs.rmSync(MAINTENANCE_SWITCH, { force: true })

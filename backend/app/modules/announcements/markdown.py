@@ -1,9 +1,9 @@
-"""Markdown ↔ S5B 白名单 TiptapDoc 确定性双向转换（基于 markdown-it-py，#121 / #124）。
+"""Markdown ↔ 公告富文本白名单 TiptapDoc 确定性双向转换（基于 markdown-it-py，#121 / #124）。
 
 安全不变量：
 - Markdown → TiptapDoc 仅映射白名单文本/排版节点与标记（h1–h3，h4–h6 降级为 h3；
   HTML 块与内联 HTML 剥离标签为纯文本；图片语法显式拒绝——AI 不得引用文件）；
-- 输出强制经 S5B validate_tiptap_doc + serialize_tiptap_doc 复核，与人工编辑保持完全同一校验口径；
+- 输出强制经 validate_tiptap_doc + serialize_tiptap_doc 复核，与人工编辑保持完全同一校验口径；
 - TiptapDoc → Markdown 为确定性树遍历，覆盖全部 13 种白名单节点与 6 种标记。
 """
 
@@ -241,7 +241,7 @@ def _find_matching_close(tokens: Sequence[Token], open_idx: int, open_type: str,
 
 
 def markdown_to_tiptap(markdown_text: str) -> dict[str, Any]:
-    """将 Markdown 文本转换为严格通过 S5B 白名单校验的 TiptapDoc JSON 字典。"""
+    """将 Markdown 文本转换为严格通过公告富文本白名单校验的 TiptapDoc JSON 字典。"""
     if not isinstance(markdown_text, str):
         raise MarkdownConversionError("正文内容必须为 Markdown 字符串")
     parser = _create_md_parser()
@@ -392,7 +392,7 @@ def _render_blocks(blocks: object) -> str:
 
 
 def tiptap_to_markdown(doc: Mapping[str, Any] | None) -> str:
-    """将通过 S5B 白名单校验的 TiptapDoc 确定性转换为 Markdown 字符串。"""
+    """将通过公告富文本白名单校验的 TiptapDoc 确定性转换为 Markdown 字符串。"""
     if doc is None:
         return ""
     validated = serialize_tiptap_doc(validate_tiptap_doc(doc))

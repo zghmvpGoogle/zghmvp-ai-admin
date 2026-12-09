@@ -32,7 +32,7 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
   -v app_db="$APP_DB_NAME" <<'EOSQL'
 SET password_encryption = 'scram-sha-256';
 
--- 1. 组角色：低权限运行组与审计只追加属主组（与 S5A 迁移保持同口径）
+-- 1. 组角色：低权限运行组与审计只追加属主组（与审计分区迁移保持同口径）
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zghmvp_app_runtime') THEN

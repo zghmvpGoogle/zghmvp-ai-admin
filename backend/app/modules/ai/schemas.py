@@ -605,7 +605,7 @@ class AiWritingAssistRequest(BaseModel):
 class AiWritingAssistResponse(BaseModel):
     """公告写作辅助响应（绝不自动保存草稿）。"""
 
-    content: dict[str, Any] = Field(description="通过 S5B 白名单校验的 Tiptap JSON 富文本正文")
+    content: dict[str, Any] = Field(description="通过公告富文本白名单校验的 Tiptap JSON 富文本正文")
     content_markdown: str = Field(description="对应 Markdown 文本")
     title_suggestion: str | None = Field(default=None, description="可选标题建议")
     summary_suggestion: str | None = Field(default=None, description="可选摘要建议")

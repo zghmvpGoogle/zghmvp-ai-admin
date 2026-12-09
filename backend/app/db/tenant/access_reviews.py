@@ -1,4 +1,4 @@
-"""租户季度权限复核批次与明细条目 ORM 模型（v2 S7B-2）。"""
+"""租户季度权限复核批次与明细条目 ORM 模型。"""
 
 from datetime import datetime
 from enum import StrEnum

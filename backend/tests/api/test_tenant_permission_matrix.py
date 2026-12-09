@@ -62,7 +62,7 @@ from tests.fixtures.permission_matrix_sample import (
 _PATH_PARAM_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
 _SAMPLE_UUID = "00000000-0000-4000-8000-000000000099"
 _METHODS_WITH_BODY = frozenset({"POST", "PUT", "PATCH"})
-_EXPECTED_S3A_ORG_OPS = frozenset(
+_EXPECTED_ORG_OPS = frozenset(
     {
         "getDepartmentTree",
         "createDepartment",
@@ -71,7 +71,7 @@ _EXPECTED_S3A_ORG_OPS = frozenset(
         "deleteDepartment",
     }
 )
-_EXPECTED_S3A_USERS_OPS = frozenset(
+_EXPECTED_USERS_OPS = frozenset(
     {
         "listEmployees",
         "listEmployeeFilterOptions",
@@ -87,7 +87,7 @@ _EXPECTED_S3A_USERS_OPS = frozenset(
         "downloadEmployeeExport",
     }
 )
-_EXPECTED_S3A_ROLES_OPS = frozenset(
+_EXPECTED_ROLES_OPS = frozenset(
     {
         "listRoles",
         "getRole",
@@ -100,7 +100,7 @@ _EXPECTED_S3A_ROLES_OPS = frozenset(
         "deleteRoleAssignment",
     }
 )
-_EXPECTED_S3A_ALL_TENANT_OPS = _EXPECTED_S3A_ORG_OPS | _EXPECTED_S3A_USERS_OPS | _EXPECTED_S3A_ROLES_OPS
+_EXPECTED_ORG_AUTH_TENANT_OPS = _EXPECTED_ORG_OPS | _EXPECTED_USERS_OPS | _EXPECTED_ROLES_OPS
 
 
 _SIGNED_TENANT_PREFIX_LIMITED_OPS = frozenset(
@@ -452,11 +452,11 @@ def test_inv7_tenant_permission_matrix_covers_all_6_cases_positive_control_and_p
         tenant_ops = _enumerate_openapi_ops_by_category(probe_app, category=RouteCategory.TENANT)
         main_tenant_ops = _enumerate_openapi_ops_by_category(main_app, category=RouteCategory.TENANT)
         verified_main_ops = _verify_all_tenant_routes_declared_and_in_matrix(main_app)
-        assert len(_EXPECTED_S3A_ORG_OPS) == 5
-        assert len(_EXPECTED_S3A_USERS_OPS) == 12
-        assert len(_EXPECTED_S3A_ROLES_OPS) == 9
-        assert len(_EXPECTED_S3A_ALL_TENANT_OPS) == 26
-        assert _EXPECTED_S3A_ALL_TENANT_OPS.issubset(verified_main_ops)
+        assert len(_EXPECTED_ORG_OPS) == 5
+        assert len(_EXPECTED_USERS_OPS) == 12
+        assert len(_EXPECTED_ROLES_OPS) == 9
+        assert len(_EXPECTED_ORG_AUTH_TENANT_OPS) == 26
+        assert _EXPECTED_ORG_AUTH_TENANT_OPS.issubset(verified_main_ops)
         assert len(main_tenant_ops) >= 26
         assert len(tenant_ops) >= len(main_tenant_ops) + len(declared_14)
         assert {op_id for _m, _p, op_id, _perm in tenant_ops} >= {op_id for _m, _p, op_id, _perm in main_tenant_ops}
@@ -703,7 +703,7 @@ def test_undeclared_or_unregistered_tenant_route_fails_matrix_scanner() -> None:
         _verify_all_tenant_routes_declared_and_in_matrix(bad_app_invalid_perm)
 
 
-def test_s3a_three_module_data_scope_and_full_audit_plaintext_scan(platform_admin_url: str) -> None:
+def test_org_users_roles_data_scope_and_full_audit_plaintext_scan(platform_admin_url: str) -> None:
     """#63：验证 org / users / roles 三模块逐域数据范围隔离，并全表扫描平台审计与租户审计确保零明文敏感泄露。"""
     with temporary_platform_database(platform_admin_url) as (_p_db, p_url):
         sample = asyncio.run(build_golden_sample(p_url))

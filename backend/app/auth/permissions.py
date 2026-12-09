@@ -143,7 +143,7 @@ DICTIONARY_ITEM_UPDATE: Final[str] = "dictionary:item:update"
 SETTING_CONFIG_READ: Final[str] = "setting:config:read"
 SETTING_CONFIG_UPDATE: Final[str] = "setting:config:update"
 
-# 租户文件管理模块权限码（#100 / #101 / v2 S7B-3）
+# 租户文件管理模块权限码（#100 / #101 / 分片续传）
 FILE_ITEM_READ: Final[str] = "file:item:read"
 FILE_ITEM_UPLOAD: Final[str] = "file:item:upload"
 
@@ -204,13 +204,13 @@ AI_SETTING_EDIT: Final[str] = "ai:setting:edit"
 AI_USAGE_READ: Final[str] = "ai:usage:read"
 AI_ASSISTANT_USE: Final[str] = "ai:assistant:use"
 
-# 租户服务账号与 API 密钥管理模块权限码（v2 S7B-1）
+# 租户服务账号与 API 密钥管理模块权限码
 SYSTEM_SERVICE_ACCOUNT_READ: Final[str] = "system:service_account:read"
 SYSTEM_SERVICE_ACCOUNT_CREATE: Final[str] = "system:service_account:create"
 SYSTEM_SERVICE_ACCOUNT_UPDATE: Final[str] = "system:service_account:update"
 SYSTEM_SERVICE_ACCOUNT_KEY_MANAGE: Final[str] = "system:service_account:key_manage"
 
-# 租户季度权限复核模块权限码（v2 S7B-2）
+# 租户季度权限复核模块权限码
 AUTH_ACCESS_REVIEW_READ: Final[str] = "auth:access_review:read"
 AUTH_ACCESS_REVIEW_MANAGE: Final[str] = "auth:access_review:manage"
 AUTH_ACCESS_REVIEW_DECIDE: Final[str] = "auth:access_review:decide"

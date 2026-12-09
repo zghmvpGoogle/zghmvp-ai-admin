@@ -1,4 +1,4 @@
-"""S2-T9 租户 6 步可续跑开通任务、失败续跑、放弃开通、并发回归与双租户故障隔离硬验收测试。
+"""租户 6 步可续跑开通任务、失败续跑、放弃开通、并发回归与双租户故障隔离硬验收测试。
 
 全部测试运行在真实 PostgreSQL 18 + 真实 FastAPI 应用 + 真实 Procrastinate worker（run_worker_async(wait=False)）上；
 所有租户编码随机生成，并在退出时强制清理全部临时租户库，严格校验零残留。
@@ -1464,7 +1464,7 @@ def test_hard_acceptance_real_provisioned_dual_tenant_fault_isolation_and_resume
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """【切片级硬验收】真实开通双租户 A/B -> 单租户迁移失败 B 维护中 A 可读写 -> 单租户续跑 B 恢复就绪。"""
+    """【开通硬验收】真实开通双租户 A/B -> 单租户迁移失败 B 维护中 A 可读写 -> 单租户续跑 B 恢复就绪。"""
     base_head = get_tenant_schema_head()
     extra_cfg, extra_head = _build_test_alembic_config_with_extra_revision(
         tmp_path,
@@ -2349,7 +2349,7 @@ def test_b4_maintenance_cli_rejects_provisioning_and_failed_tenants_in_lock(
 
 
 @pytest.mark.parametrize("conflict_field", ["username", "email"])
-def test_b5_step4_reuses_slice1_account_creation_with_concurrent_conflict_safety(
+def test_b5_step4_reuses_platform_account_creation_with_concurrent_conflict_safety(
     conflict_field: str,
     platform_admin_url: str,
 ) -> None:

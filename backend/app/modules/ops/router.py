@@ -1,4 +1,4 @@
-"""平台运维监控路由（仅平台管理员且持有 platform:ops:read 可访问，S7A / #129 / #130）。"""
+"""平台运维监控路由（仅平台管理员且持有 platform:ops:read 可访问，#129 / #130）。"""
 
 from datetime import UTC, datetime
 

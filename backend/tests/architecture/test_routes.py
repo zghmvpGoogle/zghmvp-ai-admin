@@ -75,7 +75,7 @@ def test_app_routes_are_declared() -> None:
 
 
 def test_audit_routes_are_read_or_export_only() -> None:
-    """S5A 安全网：审计路由只允许只读查询（GET）与显式导出（POST .../exports），严禁暴露写入/修改/删除接口。"""
+    """审计安全网：审计路由只允许只读查询（GET）与显式导出（POST .../exports），严禁暴露写入/修改/删除接口。"""
     audit_routes = [
         (ctx.path, ctx.route)
         for ctx in iter_route_contexts(app.routes)

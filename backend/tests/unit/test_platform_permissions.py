@@ -541,7 +541,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
 
 
 def test_list_grouped_permission_options_filters_tenant_scope_and_sorts_deterministically() -> None:
-    # S6 登记全部租户类权限码，按模块稳定分组与权限码升序返回
+    # 登记全部租户类权限码，按模块稳定分组与权限码升序返回
     assert list_grouped_permission_options(scope=PermissionScope.TENANT) == (
         PermissionOptionGroup(
             module="access_reviews",

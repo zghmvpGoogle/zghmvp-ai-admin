@@ -240,7 +240,7 @@ def test_task_contract_registration_and_tenant_provision_contract_validation() -
             }
         )
 
-    # 本地登记表：先登记契约，后续挂载异步执行体（S2-T9 模式）必须与契约一致
+    # 本地登记表：先登记契约，后续挂载异步执行体（开通任务模式）必须与契约一致
     local_registry = TaskRegistry()
     local_registry.register_contract(name="demo.contract", payload_models={1: _SamplePayloadV1})
     with pytest.raises(ValueError, match="已登记"):
@@ -265,7 +265,7 @@ def test_task_contract_registration_and_tenant_provision_contract_validation() -
     )
     assert bound.name == "demo.contract"
 
-    # 反序场景：先 register() 登记任务体，再 register_contract() 登记契约（S2-T9 worker 导入顺序）
+    # 反序场景：先 register() 登记任务体，再 register_contract() 登记契约（开通 worker 导入顺序）
     reverse_registry = TaskRegistry()
     reverse_bound = reverse_registry.register(
         name="demo.reverse",

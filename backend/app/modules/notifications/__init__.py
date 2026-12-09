@@ -1,1 +1,1 @@
-"""通知与实时通道模块（S5A-P2 挂载 openEventStream；S5B 同模块继续扩展消息中心）。"""
+"""通知与实时通道模块（挂载 openEventStream 实时事件流与消息中心）。"""

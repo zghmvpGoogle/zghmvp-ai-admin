@@ -659,13 +659,13 @@ def test_grouped_load_scheduling_isolates_cluster_shared_files_and_balances_othe
     assert sched._split_scope("tests/db/test_dev_env.py::test_b") == "pg_dev_env_seed_tenants"
     assert (
         sched._split_scope(
-            "tests/api/test_v1_audit_p0_regressions.py::"
+            "tests/api/test_scope_isolation_and_egress_regressions.py::"
             "test_m03_restore_staging_namespace_isolation_protects_acme_restoring_tenant"
         )
         == "pg_ops_lock"
     )
-    assert sched._split_scope("tests/db/test_s7a_maintenance_backup_restore_drills.py::test_b1") == "pg_ops_lock"
-    assert sched._split_scope("tests/db/test_v1_audit_m3_ops_regressions.py::test_m22") == "pg_ops_lock"
+    assert sched._split_scope("tests/db/test_ops_maintenance_backup_restore_drills.py::test_b1") == "pg_ops_lock"
+    assert sched._split_scope("tests/db/test_ops_upgrade_restore_backup_regressions.py::test_m22") == "pg_ops_lock"
     assert sched._split_scope("tests/test_e2e_db_script.py::test_b2") == "pg_e2e_db_prefix"
     assert (
         sched._split_scope("tests/api/test_users_read.py::test_list_employees")

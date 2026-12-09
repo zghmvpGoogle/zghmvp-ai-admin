@@ -1,4 +1,4 @@
-"""租户服务账号与 API 密钥接口入参与出参契约模型（v2 S7B-1）。"""
+"""租户服务账号与 API 密钥接口入参与出参契约模型。"""
 
 import re
 from datetime import datetime

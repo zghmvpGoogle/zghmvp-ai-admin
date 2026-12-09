@@ -173,7 +173,7 @@ async def _bootstrap_platform_and_tenant(
             )
             plan = Plan(
                 code=f"plan_{suffix}",
-                name="S4全量测试套餐",
+                name="参数配置全量测试套餐",
                 status=PlanStatus.ENABLED,
                 permission_codes=all_tenant_perms,
             )
@@ -189,7 +189,7 @@ async def _bootstrap_platform_and_tenant(
                 Tenant(
                     id=tenant_id,
                     code=tenant_code,
-                    name="S4配置测试租户",
+                    name="参数配置测试租户",
                     plan_id=plan.id,
                     lifecycle_status=TenantLifecycleStatus.PROVISIONING,
                     database_name=db_name,
@@ -660,7 +660,7 @@ def test_settings_a1_a2_a3_a4_a5_c1_and_security_matrix(
                 assert r_me.status_code == 200
                 wm = r_me.json()["display"]["watermark"]
                 assert wm["enabled"] is True
-                assert wm["text"] == "S4配置测试租户|租户管理员"
+                assert wm["text"] == "参数配置测试租户|租户管理员"
 
                 # 8) C1: 敏感项加密存储、末四位脱敏回显、查看/修改审计与零明文日志
                 secret_canary = "https://canary_dsn_secret_key_xyz@sentry.example.invalid/9876"

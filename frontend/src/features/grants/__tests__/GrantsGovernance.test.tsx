@@ -101,7 +101,7 @@ afterAll(() => {
   server.close()
 })
 
-describe('S3B-P4 权限治理页面与有效权限溯源抽屉', () => {
+describe('权限治理页面与有效权限溯源抽屉', () => {
   test('EffectivePermissionsModal 展示全部来源标签、被拒绝压降原因、valid_until 与不可用委托警告', async () => {
     const session = makeTenantSession(['grant:effective:read'])
     const { manager, queryClient } = setupManager(session)

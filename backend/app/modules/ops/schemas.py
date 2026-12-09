@@ -1,4 +1,4 @@
-"""平台运维健康检查接口与周期任务参数模型（S7A / #129 / #130 / #131）。"""
+"""平台运维健康检查接口与周期任务参数模型（#129 / #130 / #131）。"""
 
 from datetime import datetime
 from typing import Final, Literal

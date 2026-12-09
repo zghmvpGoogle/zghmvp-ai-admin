@@ -6,6 +6,6 @@
  */
 
 /**
- * 通过 S5B 白名单校验的 Tiptap JSON 富文本正文
+ * 通过公告富文本白名单校验的 Tiptap JSON 富文本正文
  */
 export type AiWritingAssistResponseContent = { [key: string]: unknown };

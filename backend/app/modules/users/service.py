@@ -1,9 +1,9 @@
-# 列表与详情随 S6 注册为只读 AI 工具（list_filter / record_summary）；
+# 列表与详情注册为只读 AI 工具（list_filter / record_summary）；
 # 写入函数不注册为 AI 工具，签定表禁止 AI 执行员工写入与成员状态变更。
 """租户受限员工服务层：逐域范围查询、逐行手机号策略、新建跨库补偿、编辑、调岗及成员停启用撤销会话。
 
 列表与详情查询函数（build_employee_filter_clause / fetch_employee_page / project_employee_row）保持公开，
-供 S3A-M5（#56）正式导出数据源直接复用；列表与详情随 S6 注册为只读 AI 工具（`list_filter` / `record_summary`）。
+供员工正式导出（#56）数据源直接复用；列表与详情注册为只读 AI 工具（`list_filter` / `record_summary`）。
 写入函数不注册为 AI 工具，签定表禁止 AI 执行员工写入与成员状态变更。
 """
 
@@ -190,7 +190,7 @@ def _extract_validated_row_fields(row: EmployeeRowData | Employee) -> EmployeeRo
     )
 
 
-# 供 S3A-M5 导出与列表共用的内部筛选表达式构造函数（本身不直接注册为 AI 工具；列表随 S6 注册 list_filter）。
+# 供员工导出与列表共用的内部筛选表达式构造函数（本身不直接注册为 AI 工具；列表注册为 list_filter）。
 def build_employee_filter_clause(
     ctx: TenantContext,
     query: ListEmployeesQuery,
@@ -269,7 +269,7 @@ def build_employee_filter_clause(
     return sa.and_(*clauses)
 
 
-# 供列表、详情与 S3A-M5 导出共用的逐行显式白名单投影函数（本身不直接注册为 AI 工具）。
+# 供列表、详情与员工导出共用的逐行显式白名单投影函数（本身不直接注册为 AI 工具）。
 def project_employee_row(
     ctx: TenantContext,
     row: EmployeeRowData | Employee,
@@ -648,7 +648,7 @@ async def _fetch_employee_page_in_snapshot(
     )
 
 
-# 供 S3A-M5（#56）导出数据源与本模块列表接口共用的分页查询函数；列表随 S6 注册为只读 AI 工具（list_filter）。
+# 供员工导出（#56）数据源与本模块列表接口共用的分页查询函数；列表注册为只读 AI 工具（list_filter）。
 async def fetch_employee_page(
     ctx: TenantContext,
     tenant_session: AsyncSession,
@@ -749,7 +749,7 @@ async def _commit_sensitive_viewed_audit(
         )
 
 
-# 随 S6 注册为只读 AI 工具（list_filter）。
+# 注册为只读 AI 工具（list_filter）。
 async def list_employees(
     ctx: TenantContext,
     tenant_session: AsyncSession,
@@ -787,7 +787,7 @@ async def list_employees(
     return response
 
 
-# 随 S6 注册为只读 AI 工具（record_summary）。
+# 注册为只读 AI 工具（record_summary）。
 async def get_employee(
     ctx: TenantContext,
     tenant_session: AsyncSession,
@@ -822,7 +822,7 @@ async def get_employee(
     return detail
 
 
-# 不注册为 AI 工具：前端筛选栏下拉选项元数据接口，AI 列表筛选随 S6 直接经 list_filter 工具完成。
+# 不注册为 AI 工具：前端筛选栏下拉选项元数据接口，AI 列表筛选直接经 list_filter 工具完成。
 async def list_employee_filter_options(
     ctx: TenantContext,
     tenant_session: AsyncSession,

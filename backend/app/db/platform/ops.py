@@ -1,4 +1,4 @@
-"""运维告警状态机与单租户恢复运行记录 ORM 模型（平台库，S7A / #129 / #130 / #131）。"""
+"""运维告警状态机与单租户恢复运行记录 ORM 模型（平台库，#129 / #130 / #131）。"""
 
 from datetime import datetime
 from enum import StrEnum

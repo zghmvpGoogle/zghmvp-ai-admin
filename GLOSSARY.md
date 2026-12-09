@@ -175,7 +175,7 @@ _Avoid_: 消息主通道、全量推送流
 按合规口径划分的三条独立审计留存通道——平台审计（`platform_audit_logs`）、租户操作与授权审计（`tenant_audit_events_ops`）、租户数据访问审计（`tenant_audit_events_access`），均按 `Asia/Shanghai` 自然月分区并由专用数据库属主角色 `zghmvp_audit_owner` 与 `SECURITY DEFINER` 函数维护。清理历史分区在应用侧与数据库函数侧双重强制**自然 6 个月保底**：仅当分区上界同时早于等于 `now - 配置留存天数`、`now - 180 天` 与 `Asia/Shanghai` 日历下的 `now - 6 months` 时才允许 `DROP`。
 _Avoid_: 审计归档表、半年删除窗口
 
-## 高级权限治理、高危双人审批与平台排障（S3B）
+## 高级权限治理、高危双人审批与平台排障
 
 **用户组**：
 存在租户库 `user_groups` 的成员集合与组角色授权容器；组成员自动继承组上全部未到期的部门域角色授权，用户组本身不嵌套，严禁分配内置角色 `tenant_admin`。
@@ -205,7 +205,7 @@ _Avoid_: 绕过权限导出、无限制导出
 租户管理员向可用平台管理员发放的限时、只读（仅 `:read` 且排除授权管理类模块）、敏感字段最高 `mask` 的跨租户排障授权（`support_access_grants`）。平台管理员凭有效授权调用 `enterSupportSession` 进入**排障会话**（`session_type=tenant` + `support_grant_id`），每次租户请求均实时核验授权未撤销/未到期且授权人及平台管理员仍有效（失效即返回 `TENANT_UNAVAILABLE`，`reason=support_access_ended`），撤销授权时同事务撤销全部关联排障会话，且每次请求均写入 `support_access.request` 租户审计。
 _Avoid_: 超级管理员直连、借用租户账号
 
-## 通知、公告与强制确认门禁（S5B）
+## 通知、公告与强制确认门禁
 
 **提醒级别**：
 通知与公告共用的五档提醒级别（`urgent` 紧急、`important` 重要、`banner` 横幅、`normal` 普通、`silent` 静默）；仅 `normal` 与 `silent` 允许用户在通知偏好中关闭，`urgent` / `important` / `banner` 不可关闭。
@@ -220,7 +220,7 @@ _Avoid_: 消息幂等 ID、业务主键
 _Avoid_: 外部通道插件、消息代理
 
 **草稿版本号**：
-公告草稿表（`announcements` / `platform_announcements`）上的单调递增乐观锁整数（`draft_version`），保存草稿（含预留给 S6 AI 写工具 `announcement_update_draft` 的 `save_draft`）必传 `expected_draft_version`，冲突返回 `OBJECT_VERSION_CONFLICT`。
+公告草稿表（`announcements` / `platform_announcements`）上的单调递增乐观锁整数（`draft_version`），保存草稿（含 AI 写工具 `announcement_update_draft` 复用的 `save_draft`）必传 `expected_draft_version`，冲突返回 `OBJECT_VERSION_CONFLICT`。
 _Avoid_: 修订号、文档版本
 
 **公告版本**：
@@ -244,10 +244,10 @@ _Avoid_: 阅读开始时间戳、客户端计时
 _Avoid_: 覆盖发布、热更新公告
 
 **对象级授权 / 协作者**：
-存在租户库 `object_grants`（受 `app/auth/object_access.py` 统一判定）的业务对象级共享授权，支持按员工或部门授予 `read` / `edit` 权限；S5B 首个落地场景为公告草稿**协作者**（所有者与具备 `edit` 授权的协作者可编辑同一草稿，删除/协作者管理仅限所有者或具全量公告权限管理员）。
+存在租户库 `object_grants`（受 `app/auth/object_access.py` 统一判定）的业务对象级共享授权，支持按员工或部门授予 `read` / `edit` 权限；首个落地场景为公告草稿**协作者**（所有者与具备 `edit` 授权的协作者可编辑同一草稿，删除/协作者管理仅限所有者或具全量公告权限管理员）。
 _Avoid_: 共享白名单、草稿编辑组
 
-## AI 网关、智能体运行时与确认凭证（S6）
+## AI 网关、智能体运行时与确认凭证
 
 **AI 场景**：
 后端按用途划分的 5 个固定场景枚举（`assistant_chat` 全局助手对话、`list_filter` 列表自然语言筛选、`record_summary` 受限记录摘要、`form_fill` 表单智能预填、`announcement_draft` 公告草稿写作辅助）；每个场景独立配置主备模型路由、提示词版本、模型超时与可外发字段白名单。
