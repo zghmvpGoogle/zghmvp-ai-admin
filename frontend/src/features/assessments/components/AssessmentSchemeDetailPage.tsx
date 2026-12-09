@@ -5,11 +5,18 @@ import { ArrowLeft, Lock, Pencil, RefreshCw } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
-import { AssessmentSchemeStatus, DataSourceStatus } from '@/api/generated/model'
+import {
+  ApprovalAction,
+  AssessmentSchemeStatus,
+  DataSourceStatus,
+  type AssessmentFormulaVersionItem,
+} from '@/api/generated/model'
 import { hasPermission } from '@/components/common/Can'
 import { ProChip, ProStatusDot } from '@/components/common/ProChip'
+import { useTenantApprovalsListQuery } from '@/features/approvals/hooks'
 import { AssessmentCollaboratorsSection } from '@/features/assessments/components/AssessmentCollaboratorsSection'
 import { AssessmentFetchConfigSection } from '@/features/assessments/components/AssessmentFetchConfigSection'
+import { AssessmentFormulaRevisionModal } from '@/features/assessments/components/AssessmentFormulaRevisionModal'
 import { AssessmentFormulaVersionCreateModal } from '@/features/assessments/components/AssessmentFormulaVersionCreateModal'
 import { AssessmentSchemeFormModal } from '@/features/assessments/components/AssessmentSchemeFormModal'
 import { AssessmentSchemeOverviewSection } from '@/features/assessments/components/AssessmentSchemeOverviewSection'
@@ -63,10 +70,12 @@ export function AssessmentSchemeDetailPage({
   const canReadDepartments = hasPermission(permissions, ASSESSMENT_PERMISSIONS.departmentRead)
   const canReadEmployees = hasPermission(permissions, ASSESSMENT_PERMISSIONS.employeeRead)
   const canReadDataSources = hasPermission(permissions, ASSESSMENT_PERMISSIONS.dataSourceRead)
+  const canReadApprovals = hasPermission(permissions, ASSESSMENT_PERMISSIONS.approvalRead)
 
   const [localTab, setLocalTab] = useState<AssessmentDetailTab>(activeTab ?? ASSESSMENT_DETAIL_TABS.overview)
   const [editModalOpen, setEditModalOpen] = useState(false)
   const [createVersionModalOpen, setCreateVersionModalOpen] = useState(false)
+  const [revisionSourceVersion, setRevisionSourceVersion] = useState<AssessmentFormulaVersionItem | null>(null)
   const [pendingNextStatus, setPendingNextStatus] = useState<AssessmentSchemeStatus | null>(null)
   const [feedback, setFeedback] = useState<{ status: 'success' | 'danger'; message: string } | null>(null)
 
@@ -78,6 +87,17 @@ export function AssessmentSchemeDetailPage({
   const versionsQuery = useAssessmentFormulaVersionsQuery(schemeId, undefined, sessionManager, {
     enabled: scheme !== null,
   })
+  const tenantApprovalsQuery = useTenantApprovalsListQuery({ page: 1, page_size: 100 }, sessionManager, {
+    enabled: scheme !== null && canReadApprovals,
+  })
+  const formulaApprovals = useMemo(() => {
+    if (tenantApprovalsQuery.data?.status !== 200) {
+      return []
+    }
+    return tenantApprovalsQuery.data.data.items.filter(
+      (item) => item.action === ApprovalAction.publish_assessment_formula,
+    )
+  }, [tenantApprovalsQuery.data])
   const departmentTreeQuery = useDepartmentTreeQuery(sessionManager, { enabled: canReadDepartments })
   const dataSourcesQuery = useAssessmentDataSourceOptionsQuery(
     { status: DataSourceStatus.enabled, page: 1, page_size: 100 },
@@ -359,6 +379,7 @@ export function AssessmentSchemeDetailPage({
               scheme.default_data_source_id ? dataSourceCatalog.itemById.get(scheme.default_data_source_id) : undefined
             }
             versions={versions}
+            approvals={formulaApprovals}
             isLoadingVersions={versionsQuery.isPending}
             isFetchingVersions={versionsQuery.isFetching}
             versionsErrorMessage={versionsErrorMessage}
@@ -371,6 +392,10 @@ export function AssessmentSchemeDetailPage({
               setCreateVersionModalOpen(true)
             }}
             onOpenVersionWorkbench={handleOpenVersionWorkbench}
+            onCreateFormulaRevision={(source) => {
+              setFeedback(null)
+              setRevisionSourceVersion(source)
+            }}
           />
         </Tabs.Panel>
 
@@ -417,6 +442,21 @@ export function AssessmentSchemeDetailPage({
         }}
         onVersionConflict={() => {
           void refreshAll()
+        }}
+      />
+
+      <AssessmentFormulaRevisionModal
+        isOpen={revisionSourceVersion !== null}
+        schemeId={scheme.id}
+        schemeName={scheme.name}
+        sourceVersion={revisionSourceVersion}
+        onClose={() => {
+          setRevisionSourceVersion(null)
+        }}
+        onCreated={(created) => {
+          setRevisionSourceVersion(null)
+          void refreshAll()
+          handleOpenVersionWorkbench(created.id)
         }}
       />
 

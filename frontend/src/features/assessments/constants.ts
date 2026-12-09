@@ -22,6 +22,7 @@ export const ASSESSMENT_PERMISSIONS = {
   dataSourceRead: 'assessment:data_source:read',
   departmentRead: 'org:department:read',
   employeeRead: 'user:employee:read',
+  approvalRead: 'approval:request:read',
 } as const
 
 export const ASSESSMENT_DEFAULT_PAGE = 1
@@ -106,6 +107,8 @@ export const ASSESSMENT_FETCH_PREVIEW_LIMIT_OPTIONS: readonly ProSelectOption[] 
 export const FORMULA_WORKBENCH_TABS = {
   confirm: 'confirm',
   diff: 'diff',
+  trial: 'trial',
+  history: 'history',
 } as const
 
 export type FormulaWorkbenchTab = (typeof FORMULA_WORKBENCH_TABS)[keyof typeof FORMULA_WORKBENCH_TABS]

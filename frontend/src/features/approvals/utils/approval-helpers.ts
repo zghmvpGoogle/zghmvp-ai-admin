@@ -153,11 +153,27 @@ export function resolveApprovalError(error: unknown): ApprovalErrorResolution | 
         return {
           message:
             (reason && CANNOT_APPROVE_REASON_LABELS[reason]) ||
-            error.response.message ||
-            '不满足双人独立复核要求，无法审批该申请',
+            '不满足双人独立复核要求：严禁自审或在 24 小时独立性窗口内互审，请由其他可用管理员复核。',
           shouldRefresh: true,
         }
       }
+      case ErrorCode.SOD_CONFLICT:
+        return {
+          message:
+            '职责分离（SoD）冲突拦截：该操作违反租户职责分离互斥规则，不可由同一非管理员员工同时持有冲突权限，请先核查职责分离配置。',
+          shouldRefresh: true,
+        }
+      case ErrorCode.ASSESSMENT_STATE_CONFLICT:
+        return {
+          message:
+            '考核公式状态冲突：目标公式版本可能已不在待审批状态、定义哈希已变更或未满足确认与试算门禁，请刷新核对最新状态。',
+          shouldRefresh: true,
+        }
+      case ErrorCode.PERMISSION_DENIED:
+        return {
+          message: '权限不足：当前账号不具备执行该高危审批操作所需的管理员资格或权限码。',
+          shouldRefresh: true,
+        }
       case ErrorCode.APPROVAL_STATE_CONFLICT: {
         const reason = typeof error.detail?.reason === 'string' ? error.detail.reason : null
         if (reason === 'duplicate_pending') {
@@ -191,7 +207,7 @@ export function resolveApprovalError(error: unknown): ApprovalErrorResolution | 
       }
       case ErrorCode.APPROVAL_NO_SECOND_APPROVER:
         return {
-          message: error.response.message || '当前不存在可用的第二审批人，请先完成第二名管理员补位',
+          message: '当前不存在可用的第二审批人，请先完成第二名管理员补位后再发起高危审批。',
           shouldRefresh: false,
         }
       case ErrorCode.OBJECT_VERSION_CONFLICT:

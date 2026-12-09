@@ -1,5 +1,6 @@
 import { ErrorCode } from '@/api/generated/model'
 import { parseValidationDetail } from '@/components/common/form-validation'
+import { CANNOT_APPROVE_REASON_LABELS } from '@/features/approvals/constants'
 import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 
@@ -54,8 +55,9 @@ function readErrorDetailString(error: ApiError, key: string): string | null {
 
 function resolveAssessmentStateConflictMessage(
   error: ApiError,
-  context?: 'scheme' | 'collaborators' | 'fetch-config' | 'formula',
+  context?: 'scheme' | 'collaborators' | 'fetch-config' | 'formula' | 'trial' | 'publish' | 'revision',
 ): string {
+  const detail = error.detail && typeof error.detail === 'object' ? (error.detail as Record<string, unknown>) : null
   const reason = readErrorDetailString(error, 'reason')
   if (reason === 'published_immutable') {
     return '已发布的考核公式版本已永久锁定，不可修改；如需调整请基于该版本新建修订版本。'
@@ -65,6 +67,21 @@ function resolveAssessmentStateConflictMessage(
   }
   if (reason === 'extracting') {
     return '当前公式版本正在执行 AI 提取，请等待本次提取完成后再操作。'
+  }
+  if (detail && detail.all_metrics_confirmed === false) {
+    return '全部指标尚未完成逐条人工确认，暂不可发起发布审批，请先完成确认。'
+  }
+  if (detail && detail.trial_passed === false) {
+    return '当前公式尚未通过最新版本的标准答案样本试算，请先完成试算并通过全部断言后再发起发布审批。'
+  }
+  if (context === 'revision') {
+    return '仅已发布或已被替代且包含公式定义的版本支持新建修订版本，草稿版本可直接编辑。'
+  }
+  if (context === 'publish') {
+    return '当前公式版本尚未满足发布前置条件（须全部指标已确认且最新标准答案试算通过），或已锁定不可重复发起。'
+  }
+  if (context === 'trial') {
+    return '当前公式版本状态暂不可执行标准答案试算（可能尚未生成公式或已进入审批/发布锁定状态），请刷新后确认。'
   }
   if (context === 'formula') {
     return '当前考核公式状态不允许执行该操作，请刷新后核对最新状态。'
@@ -76,7 +93,7 @@ export function resolveAssessmentActionError(
   error: unknown,
   options?: {
     expectedVersion?: number
-    context?: 'scheme' | 'collaborators' | 'fetch-config' | 'formula'
+    context?: 'scheme' | 'collaborators' | 'fetch-config' | 'formula' | 'trial' | 'publish' | 'revision'
   },
 ): ResolvedAssessmentError | null {
   if (isGloballyHandledClientError(error)) {
@@ -86,7 +103,11 @@ export function resolveAssessmentActionError(
     return { message: '网络连接异常，操作未能完成，请检查网络后重试' }
   }
 
-  const isFormulaContext = options?.context === 'formula'
+  const isFormulaContext =
+    options?.context === 'formula' ||
+    options?.context === 'trial' ||
+    options?.context === 'publish' ||
+    options?.context === 'revision'
   const versionPrefix = isFormulaContext ? 'r' : 'v'
   const objectLabel = isFormulaContext ? '公式版本' : '方案版本'
 
@@ -143,11 +164,44 @@ export function resolveAssessmentActionError(
             ? '对象级授权拒绝：仅考核方案负责人或具备目标部门域方案管理权限的管理员可维护协作者。'
             : options?.context === 'fetch-config'
               ? '权限不足或对象级授权拒绝：仅具备方案管理权限且拥有该方案编辑权的成员可修改取数配置。'
-              : isFormulaContext
-                ? '权限不足或对象级授权拒绝：当前账号缺少考核公式编辑权限，或仅具备该方案的只读协作权限。'
-                : '权限不足或对象级授权拒绝：当前账号缺少目标部门域的方案管理权限，或仅具备该方案的只读协作权限。',
+              : options?.context === 'publish'
+                ? '职责分离或权限不足：当前账号缺少发起考核公式发布审批权限（assessment:formula:publish_request），请由具备发布审批权限的成员发起。'
+                : isFormulaContext
+                  ? '权限不足或对象级授权拒绝：当前账号缺少考核公式编辑权限，或仅具备该方案的只读协作权限。'
+                  : '权限不足或对象级授权拒绝：当前账号缺少目标部门域的方案管理权限，或仅具备该方案的只读协作权限。',
         isPermissionDenied: true,
       }
+    case ErrorCode.SOD_CONFLICT:
+      return {
+        message:
+          '职责分离（SoD）冲突拦截：当前操作违反职责分离互斥规则，公式编辑与发布审批相关权限不可由同一非管理员员工同时持有，请联系租户管理员检查职责分离配置。',
+      }
+    case ErrorCode.APPROVAL_SELF_REVIEW: {
+      const reason = readErrorDetailString(error, 'reason')
+      return {
+        message:
+          (reason && CANNOT_APPROVE_REASON_LABELS[reason]) ||
+          '不满足双人独立复核要求：严禁自审或在 24 小时独立性窗口内互审，请由其他可用租户管理员复核。',
+        shouldRefresh: true,
+      }
+    }
+    case ErrorCode.APPROVAL_NO_SECOND_APPROVER:
+      return {
+        message: '当前仅有 1 名可用租户管理员，无法完成双人审批发布；请先通过高危审批完成第二名租户管理员补位。',
+      }
+    case ErrorCode.APPROVAL_STATE_CONFLICT: {
+      const reason = readErrorDetailString(error, 'reason')
+      if (reason === 'duplicate_pending') {
+        return {
+          message: '当前公式版本已存在待审批的发布申请，请勿重复发起，可前往高危审批中心查看或处理。',
+          shouldRefresh: true,
+        }
+      }
+      return {
+        message: '关联高危审批单状态已变化，请刷新页面核对最新审批进度。',
+        shouldRefresh: true,
+      }
+    }
     case ErrorCode.NOT_FOUND:
       return {
         message: isFormulaContext
@@ -173,10 +227,38 @@ export function resolveAssessmentActionError(
       return {
         message: '请求过于频繁，请稍后重试。',
       }
-    case ErrorCode.VALIDATION_FAILED:
-      return {
-        message: '输入参数校验未通过，请核对表单提示或文档格式后重试。',
+    case ErrorCode.VALIDATION_FAILED: {
+      const detail = error.detail && typeof error.detail === 'object' ? (error.detail as Record<string, unknown>) : null
+      if (options?.context === 'trial' && detail) {
+        const missingCols = Array.isArray(detail.missing_columns)
+          ? detail.missing_columns.filter((col): col is string => typeof col === 'string')
+          : []
+        if (missingCols.length > 0) {
+          const rowIndex = typeof detail.row_index === 'number' ? detail.row_index + 1 : null
+          return {
+            message:
+              rowIndex !== null
+                ? `第 ${formatNumber(rowIndex)} 条样本记录缺少必填输入列：${missingCols.join('、')}，请补齐后重试。`
+                : `样本记录缺少必填输入列：${missingCols.join('、')}，请补齐后重试。`,
+          }
+        }
+        const badCol = readErrorDetailString(error, 'column')
+        if (badCol) {
+          return {
+            message: `样本输入列「${badCol}」不允许为空值，请补齐后重新试算。`,
+          }
+        }
+        const parsedFields = parseValidationDetail(error)
+        if (parsedFields.items.length > 0) {
+          return {
+            message: parsedFields.items.map((item) => item.message).join('；'),
+          }
+        }
       }
+      return {
+        message: '输入参数校验未通过，请核对表单提示或样本数据格式后重试。',
+      }
+    }
     default:
       return {
         message: isFormulaContext ? '考核公式操作未能完成，请稍后重试。' : '考核方案操作未能完成，请稍后重试。',

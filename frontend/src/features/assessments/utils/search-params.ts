@@ -101,7 +101,12 @@ export function validateAssessmentSchemeDetailSearchParams(
 export function validateAssessmentFormulaWorkbenchSearchParams(
   raw: Record<string, unknown>,
 ): AssessmentFormulaWorkbenchSearchParams {
-  if (raw.tab === FORMULA_WORKBENCH_TABS.confirm || raw.tab === FORMULA_WORKBENCH_TABS.diff) {
+  if (
+    raw.tab === FORMULA_WORKBENCH_TABS.confirm ||
+    raw.tab === FORMULA_WORKBENCH_TABS.diff ||
+    raw.tab === FORMULA_WORKBENCH_TABS.trial ||
+    raw.tab === FORMULA_WORKBENCH_TABS.history
+  ) {
     return { tab: raw.tab }
   }
   return {}

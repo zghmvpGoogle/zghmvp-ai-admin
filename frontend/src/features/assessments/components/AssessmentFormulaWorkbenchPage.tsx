@@ -1,24 +1,40 @@
 import { Alert, Button, Card, CloseButton, Label, Meter, Tabs } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
-import { ArrowLeft, CheckCircle2, FilePlus2, Lock, RefreshCw, ShieldAlert } from 'lucide-react'
+import { ArrowLeft, CheckCircle2, FilePlus2, GitBranchPlus, Lock, RefreshCw, Send, ShieldAlert } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import {
+  ApprovalAction,
   AssessmentFormulaVersionStatus,
   AssessmentSchemeStatus,
   DataSourceStatus,
+  type ApprovalDetail,
+  type AssessmentFormulaVersionItem,
   type FormulaDefinition,
   type TaskItem,
+  type TrialRunFormulaRequest,
+  type TrialRunFormulaResponse,
 } from '@/api/generated/model'
 import { hasPermission } from '@/components/common/Can'
 import { ProChip, ProStatusDot } from '@/components/common/ProChip'
 import { ProSelect, type ProSelectOption } from '@/components/common/ProSelect'
+import {
+  getGetTenantApprovalQueryKey,
+  getListTenantApprovalsQueryKey,
+  useTenantApprovalDetailQuery,
+  useTenantApprovalsListQuery,
+} from '@/features/approvals/hooks'
 import { AssessmentDocumentExtractPanel } from '@/features/assessments/components/AssessmentDocumentExtractPanel'
+import { AssessmentFormulaApprovalStatusCard } from '@/features/assessments/components/AssessmentFormulaApprovalStatusCard'
 import { AssessmentFormulaDiffPanel } from '@/features/assessments/components/AssessmentFormulaDiffPanel'
+import { AssessmentFormulaRevisionModal } from '@/features/assessments/components/AssessmentFormulaRevisionModal'
 import { AssessmentFormulaVersionCreateModal } from '@/features/assessments/components/AssessmentFormulaVersionCreateModal'
+import { AssessmentFormulaVersionHistoryPanel } from '@/features/assessments/components/AssessmentFormulaVersionHistoryPanel'
 import { AssessmentMetricWorkbenchPanel } from '@/features/assessments/components/AssessmentMetricWorkbenchPanel'
+import { AssessmentPublishApprovalModal } from '@/features/assessments/components/AssessmentPublishApprovalModal'
+import { AssessmentTrialRunPanel } from '@/features/assessments/components/AssessmentTrialRunPanel'
 import {
   ASSESSMENT_PERMISSIONS,
   FORMULA_EXTRACT_TASK_KIND,
@@ -38,6 +54,7 @@ import {
   useAssessmentFormulaVersionsQuery,
   useAssessmentSchemeDetailQuery,
   useConfirmAssessmentFormulaMetrics,
+  useTrialRunAssessmentFormula,
   useTriggerAssessmentFormulaExtraction,
   useUpdateAssessmentFormulaDraft,
 } from '@/features/assessments/hooks'
@@ -85,13 +102,25 @@ export function AssessmentFormulaWorkbenchPage({
   const session = useStore(sessionManager.store, (state) => state.session)
   const permissions = session?.permissions
   const canFormulaEdit = hasPermission(permissions, ASSESSMENT_PERMISSIONS.formulaEdit)
+  const canPublishRequest = hasPermission(permissions, ASSESSMENT_PERMISSIONS.formulaPublishRequest)
   const canReadDataSources = hasPermission(permissions, ASSESSMENT_PERMISSIONS.dataSourceRead)
+  const canReadApprovals = hasPermission(permissions, ASSESSMENT_PERMISSIONS.approvalRead)
 
   const [localTab, setLocalTab] = useState<FormulaWorkbenchTab>(activeTab ?? FORMULA_WORKBENCH_TABS.confirm)
   const [selectedMetricCode, setSelectedMetricCode] = useState<string>('')
   const [selectedBaselineId, setSelectedBaselineId] = useState<string>('')
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null)
   const [createModalOpen, setCreateModalOpen] = useState(false)
+  const [publishModalOpen, setPublishModalOpen] = useState(false)
+  const [revisionSourceVersion, setRevisionSourceVersion] = useState<AssessmentFormulaVersionItem | null>(null)
+  const [submittedApproval, setSubmittedApproval] = useState<{
+    versionId: string
+    approval: ApprovalDetail
+  } | null>(null)
+  const [latestTrialResult, setLatestTrialResult] = useState<{
+    versionId: string
+    result: TrialRunFormulaResponse
+  } | null>(null)
   const [feedback, setFeedback] = useState<{ status: 'success' | 'warning' | 'danger'; message: string } | null>(null)
 
   const currentTab: FormulaWorkbenchTab = activeTab ?? localTab
@@ -163,17 +192,75 @@ export function AssessmentFormulaWorkbenchPage({
     [dataSourcesQuery.data],
   )
 
+  const tenantApprovalsQuery = useTenantApprovalsListQuery({ page: 1, page_size: 100 }, sessionManager, {
+    enabled: scheme !== null && canReadApprovals,
+  })
+  const formulaApprovals = useMemo(() => {
+    if (tenantApprovalsQuery.data?.status !== 200) {
+      return []
+    }
+    return tenantApprovalsQuery.data.data.items.filter(
+      (item) => item.action === ApprovalAction.publish_assessment_formula,
+    )
+  }, [tenantApprovalsQuery.data])
+
+  const latestVersionApprovalFromList = useMemo(() => {
+    if (!version) {
+      return null
+    }
+    const linkedId = version.pending_approval_id ?? version.published_approval_id
+    if (linkedId) {
+      const byId = formulaApprovals.find((item) => item.approval_id === linkedId)
+      if (byId) {
+        return byId
+      }
+    }
+    return (
+      formulaApprovals.find((item) => {
+        const snap = item.target_snapshot as Record<string, unknown>
+        return snap.formula_version_id === version.id
+      }) ?? null
+    )
+  }, [formulaApprovals, version])
+
+  const matchingSubmittedApproval =
+    submittedApproval !== null && version !== null && submittedApproval.versionId === version.id
+      ? submittedApproval.approval
+      : null
+
+  const activeApprovalId =
+    version?.pending_approval_id ??
+    version?.published_approval_id ??
+    matchingSubmittedApproval?.approval_id ??
+    latestVersionApprovalFromList?.approval_id ??
+    null
+
+  const activeApprovalDetailQuery = useTenantApprovalDetailQuery(activeApprovalId, sessionManager, {
+    enabled: scheme !== null && canReadApprovals && activeApprovalId !== null,
+  })
+  const resolvedApprovalDetail =
+    activeApprovalDetailQuery.data?.status === 200 ? activeApprovalDetailQuery.data.data : matchingSubmittedApproval
+
   const triggerExtractMutation = useTriggerAssessmentFormulaExtraction()
   const updateDraftMutation = useUpdateAssessmentFormulaDraft()
   const confirmMetricsMutation = useConfirmAssessmentFormulaMetrics()
+  const trialRunMutation = useTrialRunAssessmentFormula()
 
   const refreshWorkbench = useCallback(async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: getGetAssessmentFormulaVersionQueryKey(schemeId, versionId) }),
       queryClient.invalidateQueries({ queryKey: getDiffAssessmentFormulaVersionQueryKey(schemeId, versionId) }),
       queryClient.invalidateQueries({ queryKey: getListAssessmentFormulaVersionsQueryKey(schemeId) }),
+      ...(canReadApprovals
+        ? [
+            queryClient.invalidateQueries({ queryKey: getListTenantApprovalsQueryKey() }),
+            ...(activeApprovalId
+              ? [queryClient.invalidateQueries({ queryKey: getGetTenantApprovalQueryKey(activeApprovalId) })]
+              : []),
+          ]
+        : []),
     ])
-  }, [queryClient, schemeId, versionId])
+  }, [activeApprovalId, canReadApprovals, queryClient, schemeId, versionId])
 
   const versionSwitchOptions = useMemo<readonly ProSelectOption[]>(() => {
     return allVersions.map((item) => ({
@@ -186,6 +273,18 @@ export function AssessmentFormulaWorkbenchPage({
     void router.navigate({
       to: '/assessment/schemes/$schemeId',
       params: { schemeId },
+    })
+  }
+
+  const handleOpenApprovalCenter = (approvalId?: string | null) => {
+    void router.navigate({
+      to: '/system/approvals',
+      search: {
+        tab: 'all',
+        ...(approvalId ? { approval_id: approvalId } : {}),
+        page: 1,
+        page_size: 20,
+      },
     })
   }
 
@@ -249,6 +348,7 @@ export function AssessmentFormulaWorkbenchPage({
         },
       })
       if (res.status === 200) {
+        setLatestTrialResult(null)
         setFeedback({
           status: meta.wasConfirmed ? 'warning' : 'success',
           message: meta.wasConfirmed
@@ -312,6 +412,41 @@ export function AssessmentFormulaWorkbenchPage({
     }
   }
 
+  const handleRunTrial = async (request: TrialRunFormulaRequest) => {
+    if (!version) {
+      return
+    }
+    setFeedback(null)
+    try {
+      const res = await trialRunMutation.mutateAsync({
+        schemeId,
+        versionId: version.id,
+        data: request,
+      })
+      if (res.status === 200) {
+        setLatestTrialResult({ versionId: version.id, result: res.data })
+        setFeedback({
+          status: res.data.trial_passed ? 'success' : 'warning',
+          message: res.data.trial_passed
+            ? '标准答案试算已全部通过，已解锁双人高危发布审批。'
+            : '标准答案试算已完成，但存在不一致项，请核对下方逐员工逐指标对比明细。',
+        })
+        await refreshWorkbench()
+      }
+    } catch (error) {
+      const resolved = resolveAssessmentActionError(error, {
+        expectedVersion: version.row_version,
+        context: 'trial',
+      })
+      if (resolved) {
+        setFeedback({ status: 'danger', message: resolved.message })
+        if (resolved.shouldRefresh) {
+          await refreshWorkbench()
+        }
+      }
+    }
+  }
+
   if (schemeQuery.isPending || (scheme !== null && versionQuery.isPending)) {
     return (
       <Card className="rounded-lg border border-separator bg-surface p-8">
@@ -364,6 +499,27 @@ export function AssessmentFormulaWorkbenchPage({
   const canEditCurrentVersion = canEditFormula && isFormulaVersionMutable(version.status)
   const confirmation = getConfirmationProgress(version)
   const diffChangeTotal = diffData ? diffData.added_count + diffData.modified_count + diffData.removed_count : 0
+  const currentVersionTrialResult = latestTrialResult?.versionId === version.id ? latestTrialResult.result : null
+  const isReadyToPublish =
+    scheme.status === AssessmentSchemeStatus.active &&
+    version.status === AssessmentFormulaVersionStatus.ready_for_approval &&
+    confirmation.allConfirmed &&
+    version.trial_passed
+  const canTriggerPublish = isReadyToPublish && canPublishRequest
+  const publishDisabledReason = !canPublishRequest
+    ? '职责分离约束：当前账号缺少发布审批发起权限（assessment:formula:publish_request），请由具备发布权限的成员发起'
+    : version.status === AssessmentFormulaVersionStatus.pending_approval
+      ? '当前版本已在双人高危审批中，请前往审批中心查看处理进度'
+      : version.status === AssessmentFormulaVersionStatus.published ||
+          version.status === AssessmentFormulaVersionStatus.superseded
+        ? '该版本已发布并永久锁定，如需调整请基于此版本新建修订版'
+        : scheme.status !== AssessmentSchemeStatus.active
+          ? '所属考核方案已归档，请先恢复启用后再发起发布审批'
+          : !confirmation.allConfirmed
+            ? `尚有 ${formatNumber(confirmation.unconfirmedMetrics.length)} 项指标未逐条确认，请先完成确认`
+            : !version.trial_passed
+              ? '请先在「标准答案试算」页签完成样本试算并全部通过后，再发起发布审批'
+              : null
 
   const effectiveSelectedMetricCode = version.formula_definition?.metrics.some((m) => m.code === selectedMetricCode)
     ? selectedMetricCode
@@ -459,7 +615,7 @@ export function AssessmentFormulaWorkbenchPage({
             <Alert.Description className="text-xs">
               {version.status === AssessmentFormulaVersionStatus.published ||
               version.status === AssessmentFormulaVersionStatus.superseded
-                ? '已发布或已被替代的公式版本已永久锁定，严禁原地修改，仅支持查阅与对比。'
+                ? '已发布或已被替代的公式版本已永久锁定，严禁原地修改，仅支持查阅与对比；如需调整可基于此版本新建修订版。'
                 : version.status === AssessmentFormulaVersionStatus.pending_approval
                   ? '该版本正在双人高危审批中，审批结束前暂不可编辑或重新提取。'
                   : scheme.status === AssessmentSchemeStatus.archived
@@ -467,6 +623,21 @@ export function AssessmentFormulaWorkbenchPage({
                     : '当前账号缺少考核公式编辑权限，或仅具备该方案的只读协作权限。'}
             </Alert.Description>
           </Alert.Content>
+          {(version.status === AssessmentFormulaVersionStatus.published ||
+            version.status === AssessmentFormulaVersionStatus.superseded) &&
+          canEditFormula ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              onPress={() => {
+                setRevisionSourceVersion(version)
+              }}
+            >
+              <GitBranchPlus className="size-3.5" aria-hidden="true" />
+              基于此版本新建修订版
+            </Button>
+          ) : null}
         </Alert>
       ) : null}
 
@@ -487,6 +658,15 @@ export function AssessmentFormulaWorkbenchPage({
           </Alert>
         </div>
       ) : null}
+
+      {/* 发布审批状态卡片 */}
+      <AssessmentFormulaApprovalStatusCard
+        version={version}
+        approvalDetail={resolvedApprovalDetail}
+        approvalFallbackItem={latestVersionApprovalFromList}
+        canReadApprovals={canReadApprovals}
+        onOpenApprovalCenter={handleOpenApprovalCenter}
+      />
 
       {/* 文档上传与 AI 提取面板 */}
       <AssessmentDocumentExtractPanel
@@ -565,42 +745,61 @@ export function AssessmentFormulaWorkbenchPage({
             </div>
 
             <div className="flex shrink-0 flex-col items-start gap-1.5 lg:items-end">
-              <Button
-                type="button"
-                size="sm"
-                variant={confirmation.allConfirmed ? 'primary' : 'outline'}
-                isDisabled={!confirmation.allConfirmed}
-                data-testid="trial-publish-gate-button"
-                onPress={() => {
-                  setFeedback({
-                    status: 'success',
-                    message: '全部指标已完成人工逐条确认，可进入标准答案试算与发布审批流程。',
-                  })
-                }}
-              >
-                {confirmation.allConfirmed ? '已解锁：可进入试算与发布' : '未全部确认，暂不可进入试算发布'}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={confirmation.allConfirmed && !version.trial_passed ? 'primary' : 'outline'}
+                  isDisabled={!confirmation.allConfirmed}
+                  data-testid="trial-publish-gate-button"
+                  onPress={() => {
+                    handleSelectTab(FORMULA_WORKBENCH_TABS.trial)
+                  }}
+                >
+                  {!confirmation.allConfirmed
+                    ? '未全部确认，暂不可进入试算发布'
+                    : version.trial_passed
+                      ? '查看标准答案试算'
+                      : '前往标准答案试算'}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={canTriggerPublish ? 'primary' : 'outline'}
+                  isDisabled={!canTriggerPublish}
+                  data-testid="publish-approval-trigger-button"
+                  onPress={() => {
+                    setPublishModalOpen(true)
+                  }}
+                >
+                  <Send className="size-3.5" aria-hidden="true" />
+                  发起发布审批
+                </Button>
+              </div>
               <span className="text-xs text-muted">
-                {confirmation.allConfirmed
-                  ? '修改任意指标将自动失效该指标确认并重新锁定门禁'
-                  : '须逐条核对原文出处并确认全部指标后解锁'}
+                {publishDisabledReason ?? '全部指标已确认且标准答案试算通过，可发起双人高危发布审批'}
               </span>
             </div>
           </div>
         </Card>
       ) : null}
 
-      {/* 主工作区页签：原文对照逐条确认 / 与上月差异对比 */}
+      {/* 主工作区页签：原文对照逐条确认 / 与上月差异对比 / 标准答案试算 / 版本历史 */}
       {version.formula_definition ? (
         <Tabs
           variant="secondary"
           selectedKey={currentTab}
           onSelectionChange={(key) => {
-            handleSelectTab(
-              String(key) === FORMULA_WORKBENCH_TABS.diff
-                ? FORMULA_WORKBENCH_TABS.diff
-                : FORMULA_WORKBENCH_TABS.confirm,
-            )
+            const raw = String(key)
+            if (
+              raw === FORMULA_WORKBENCH_TABS.diff ||
+              raw === FORMULA_WORKBENCH_TABS.trial ||
+              raw === FORMULA_WORKBENCH_TABS.history
+            ) {
+              handleSelectTab(raw)
+            } else {
+              handleSelectTab(FORMULA_WORKBENCH_TABS.confirm)
+            }
           }}
           className="w-full"
         >
@@ -614,6 +813,15 @@ export function AssessmentFormulaWorkbenchPage({
                 <Tabs.Tab id={FORMULA_WORKBENCH_TABS.diff}>
                   与上月差异对比
                   {diffChangeTotal > 0 ? `（${formatNumber(diffChangeTotal)} 项变化）` : ''}
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+                <Tabs.Tab id={FORMULA_WORKBENCH_TABS.trial}>
+                  标准答案试算
+                  {version.trial_passed ? '（已通过）' : ''}
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+                <Tabs.Tab id={FORMULA_WORKBENCH_TABS.history}>
+                  版本历史（{formatNumber(allVersions.length)}）
                   <Tabs.Indicator />
                 </Tabs.Tab>
               </Tabs.List>
@@ -655,8 +863,137 @@ export function AssessmentFormulaWorkbenchPage({
               }}
             />
           </Tabs.Panel>
+
+          <Tabs.Panel id={FORMULA_WORKBENCH_TABS.trial} className="pt-3">
+            <AssessmentTrialRunPanel
+              key={version.id}
+              version={version}
+              formula={version.formula_definition}
+              allMetricsConfirmed={confirmation.allConfirmed}
+              unconfirmedCount={confirmation.unconfirmedMetrics.length}
+              canEdit={canEditCurrentVersion}
+              canRequestPublish={canTriggerPublish}
+              isRunning={trialRunMutation.isPending}
+              latestResult={currentVersionTrialResult}
+              onRunTrial={handleRunTrial}
+              onJumpToConfirm={() => {
+                handleSelectTab(FORMULA_WORKBENCH_TABS.confirm)
+              }}
+              onOpenPublishModal={() => {
+                setPublishModalOpen(true)
+              }}
+            />
+          </Tabs.Panel>
+
+          <Tabs.Panel id={FORMULA_WORKBENCH_TABS.history} className="pt-3">
+            <AssessmentFormulaVersionHistoryPanel
+              versions={allVersions}
+              currentVersionId={version.id}
+              approvals={formulaApprovals}
+              activeApprovalDetail={resolvedApprovalDetail}
+              canEditFormula={canEditFormula}
+              canReadApprovals={canReadApprovals}
+              isFetching={versionsQuery.isFetching}
+              onRefresh={() => {
+                void refreshWorkbench()
+              }}
+              onOpenVersion={(targetVersionId) => {
+                setSelectedMetricCode('')
+                setSelectedBaselineId('')
+                setActiveTaskId(null)
+                setFeedback(null)
+                void router.navigate({
+                  to: '/assessment/schemes/$schemeId/versions/$versionId',
+                  params: { schemeId: scheme.id, versionId: targetVersionId },
+                })
+              }}
+              onCreateRevision={(source) => {
+                setRevisionSourceVersion(source)
+              }}
+              onOpenApproval={(targetApprovalId) => {
+                handleOpenApprovalCenter(targetApprovalId)
+              }}
+            />
+          </Tabs.Panel>
         </Tabs>
-      ) : null}
+      ) : (
+        <AssessmentFormulaVersionHistoryPanel
+          versions={allVersions}
+          currentVersionId={version.id}
+          approvals={formulaApprovals}
+          activeApprovalDetail={resolvedApprovalDetail}
+          canEditFormula={canEditFormula}
+          canReadApprovals={canReadApprovals}
+          isFetching={versionsQuery.isFetching}
+          onRefresh={() => {
+            void refreshWorkbench()
+          }}
+          onOpenVersion={(targetVersionId) => {
+            setSelectedMetricCode('')
+            setSelectedBaselineId('')
+            setActiveTaskId(null)
+            setFeedback(null)
+            void router.navigate({
+              to: '/assessment/schemes/$schemeId/versions/$versionId',
+              params: { schemeId: scheme.id, versionId: targetVersionId },
+            })
+          }}
+          onCreateRevision={(source) => {
+            setRevisionSourceVersion(source)
+          }}
+          onOpenApproval={(targetApprovalId) => {
+            handleOpenApprovalCenter(targetApprovalId)
+          }}
+        />
+      )}
+
+      <AssessmentPublishApprovalModal
+        isOpen={publishModalOpen}
+        scheme={scheme}
+        version={version}
+        confirmedMetricCount={confirmation.confirmedCount}
+        onClose={() => {
+          setPublishModalOpen(false)
+        }}
+        onSubmitted={(createdApproval) => {
+          setPublishModalOpen(false)
+          setSubmittedApproval({ versionId: version.id, approval: createdApproval })
+          setFeedback({
+            status: 'success',
+            message: '已提交考核公式发布双人高危审批申请，公式版本已锁定为「审批中」，等待另一名可用租户管理员复核。',
+          })
+          void refreshWorkbench()
+        }}
+        onRefreshNeeded={() => {
+          void refreshWorkbench()
+        }}
+      />
+
+      <AssessmentFormulaRevisionModal
+        isOpen={revisionSourceVersion !== null}
+        schemeId={scheme.id}
+        schemeName={scheme.name}
+        sourceVersion={revisionSourceVersion}
+        onClose={() => {
+          setRevisionSourceVersion(null)
+        }}
+        onCreated={(created) => {
+          setRevisionSourceVersion(null)
+          setSelectedMetricCode('')
+          setSelectedBaselineId('')
+          setActiveTaskId(null)
+          setLatestTrialResult(null)
+          setFeedback({
+            status: 'success',
+            message: `已基于历史版本新建修订版 ${created.effective_month} v${formatNumber(created.version_no)}，请核对指标并重新逐条确认。`,
+          })
+          void queryClient.invalidateQueries({ queryKey: getListAssessmentFormulaVersionsQueryKey(scheme.id) })
+          void router.navigate({
+            to: '/assessment/schemes/$schemeId/versions/$versionId',
+            params: { schemeId: scheme.id, versionId: created.id },
+          })
+        }}
+      />
 
       <AssessmentFormulaVersionCreateModal
         isOpen={createModalOpen}

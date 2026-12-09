@@ -4,11 +4,12 @@ import { useMemo, useRef } from 'react'
 
 import {
   AssessmentFormulaVersionStatus,
+  type ApprovalListItem,
   type AssessmentFormulaVersionItem,
   type AssessmentSchemeItem,
   type DataSourceItem,
 } from '@/api/generated/model'
-import { ProChip, ProRowActions, ProStatusDot } from '@/components/common/ProChip'
+import { ProChip, ProRowActions, ProStatusDot, type ProRowActionItem } from '@/components/common/ProChip'
 import { useTableScrollPing } from '@/components/common/useTableScrollPing'
 import { ASSESSMENT_SCHEME_STATUS_META, FORMULA_VERSION_STATUS_META } from '@/features/assessments/constants'
 import { EMPTY_DISPLAY, formatDateTime, formatNumber } from '@/lib/format'
@@ -19,6 +20,7 @@ export interface AssessmentSchemeOverviewSectionProps {
   departmentPath?: string
   defaultDataSource?: DataSourceItem
   versions: readonly AssessmentFormulaVersionItem[]
+  approvals?: readonly ApprovalListItem[]
   isLoadingVersions: boolean
   isFetchingVersions: boolean
   versionsErrorMessage: string | null
@@ -26,6 +28,7 @@ export interface AssessmentSchemeOverviewSectionProps {
   onRefreshVersions: () => void
   onCreateFormulaVersion?: () => void
   onOpenVersionWorkbench?: (versionId: string) => void
+  onCreateFormulaRevision?: (sourceVersion: AssessmentFormulaVersionItem) => void
 }
 
 function renderMetricConfirmationStatus(version: AssessmentFormulaVersionItem) {
@@ -62,6 +65,7 @@ export function AssessmentSchemeOverviewSection({
   departmentPath,
   defaultDataSource,
   versions,
+  approvals = [],
   isLoadingVersions,
   isFetchingVersions,
   versionsErrorMessage,
@@ -69,10 +73,19 @@ export function AssessmentSchemeOverviewSection({
   onRefreshVersions,
   onCreateFormulaVersion,
   onOpenVersionWorkbench,
+  onCreateFormulaRevision,
 }: AssessmentSchemeOverviewSectionProps) {
   const statusMeta = ASSESSMENT_SCHEME_STATUS_META[scheme.status]
   const tableScrollRef = useRef<HTMLDivElement | null>(null)
   const { pingLeft, pingRight } = useTableScrollPing(tableScrollRef, versions.length)
+
+  const approvalById = useMemo(() => {
+    const map = new Map<string, ApprovalListItem>()
+    for (const item of approvals) {
+      map.set(item.approval_id, item)
+    }
+    return map
+  }, [approvals])
 
   const versionSummary = useMemo(() => {
     let published = 0
@@ -255,6 +268,7 @@ export function AssessmentSchemeOverviewSection({
                     <th className="border-b border-separator px-4 py-2.5 font-semibold whitespace-nowrap">当前状态</th>
                     <th className="border-b border-separator px-4 py-2.5 font-semibold whitespace-nowrap">指标确认</th>
                     <th className="border-b border-separator px-4 py-2.5 font-semibold whitespace-nowrap">试算状态</th>
+                    <th className="border-b border-separator px-4 py-2.5 font-semibold whitespace-nowrap">发布人</th>
                     <th className="border-b border-separator px-4 py-2.5 font-semibold whitespace-nowrap">发布时间</th>
                     <th className="border-b border-separator px-4 py-2.5 font-semibold whitespace-nowrap">更新时间</th>
                     <th
@@ -268,6 +282,39 @@ export function AssessmentSchemeOverviewSection({
                 <tbody>
                   {versions.map((ver) => {
                     const verStatus = FORMULA_VERSION_STATUS_META[ver.status]
+                    const isImmutable =
+                      ver.status === AssessmentFormulaVersionStatus.published ||
+                      ver.status === AssessmentFormulaVersionStatus.superseded
+                    const linkedApprovalId = ver.published_approval_id ?? ver.pending_approval_id
+                    const matchedApproval = linkedApprovalId ? approvalById.get(linkedApprovalId) : undefined
+                    const matchedDisplayName = matchedApproval?.initiator.display_name?.trim() || ''
+                    const matchedUsername = matchedApproval?.initiator.username?.trim() || ''
+                    const publisherText = matchedApproval
+                      ? matchedDisplayName && matchedUsername
+                        ? `${matchedDisplayName}（${matchedUsername}）`
+                        : matchedDisplayName || matchedUsername || EMPTY_DISPLAY
+                      : linkedApprovalId
+                        ? `审批单 #${linkedApprovalId.slice(0, 8)}`
+                        : EMPTY_DISPLAY
+                    const rowActions: ProRowActionItem[] = []
+                    if (onOpenVersionWorkbench) {
+                      rowActions.push({
+                        key: 'workbench',
+                        label: '进入工作台',
+                        onPress: () => {
+                          onOpenVersionWorkbench(ver.id)
+                        },
+                      })
+                    }
+                    if (canCreateFormulaVersion && isImmutable && onCreateFormulaRevision) {
+                      rowActions.push({
+                        key: 'revise',
+                        label: '新建修订版',
+                        onPress: () => {
+                          onCreateFormulaRevision(ver)
+                        },
+                      })
+                    }
                     return (
                       <tr key={ver.id} className="group/tr transition-colors hover:bg-surface-secondary">
                         <td className="border-b border-separator px-4 py-3 font-mono font-medium whitespace-nowrap text-foreground tabular-nums">
@@ -294,6 +341,9 @@ export function AssessmentSchemeOverviewSection({
                             {ver.trial_passed ? '已通过试算' : '待试算'}
                           </ProChip>
                         </td>
+                        <td className="border-b border-separator px-4 py-3 whitespace-nowrap text-foreground">
+                          {publisherText}
+                        </td>
                         <td className="border-b border-separator px-4 py-3 whitespace-nowrap text-muted tabular-nums">
                           {formatDateTime(ver.published_at, { emptyText: EMPTY_DISPLAY })}
                         </td>
@@ -304,21 +354,7 @@ export function AssessmentSchemeOverviewSection({
                           data-sticky-edge="right"
                           className="sticky right-0 z-10 border-b border-separator bg-surface px-4 py-2.5 text-right whitespace-nowrap group-hover/tr:bg-surface-secondary"
                         >
-                          <ProRowActions
-                            items={
-                              onOpenVersionWorkbench
-                                ? [
-                                    {
-                                      key: 'workbench',
-                                      label: '进入工作台',
-                                      onPress: () => {
-                                        onOpenVersionWorkbench(ver.id)
-                                      },
-                                    },
-                                  ]
-                                : []
-                            }
-                          />
+                          <ProRowActions items={rowActions} />
                         </td>
                       </tr>
                     )
