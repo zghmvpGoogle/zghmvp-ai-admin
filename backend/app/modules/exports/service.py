@@ -109,11 +109,14 @@ class ExportRowRecord:
 
 @dataclass(frozen=True, slots=True)
 class ExportObjectLiveState:
-    """下载逐行对称复核时批量查询返回的业务对象当前存在性、所属部门域与归属员工编号。"""
+    """下载逐行对称复核时批量查询返回的业务对象当前存在性、所属部门域与归属员工编号。
+
+    owner_employee_id 必填：无“本人”归属语义的业务对象（如考核结果）显式传 None，使“仅本人”范围恒不命中。
+    """
 
     object_id: UUID
     domain_id: UUID
-    owner_employee_id: UUID | None = None
+    owner_employee_id: UUID | None
 
 
 class ExportDataSource[Q](Protocol):
@@ -1006,7 +1009,7 @@ async def download_export_file[Q](
                 stale_reason = "rows_changed"
                 break
             cur_domain_id = live_obj.domain_id
-            owner_emp_id = live_obj.owner_employee_id if live_obj.owner_employee_id is not None else snap.object_id
+            owner_emp_id = live_obj.owner_employee_id
             if not authorize_record(
                 fresh_ctx,
                 source.read_permission,

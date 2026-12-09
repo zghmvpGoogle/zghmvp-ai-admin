@@ -827,6 +827,9 @@ def test_assessment_ai_page_specs_and_readonly_tools_full_boundary(tmp_path: Pat
                 assert "员工 #1" in summary_prompt
                 assert "销售一部" in summary_prompt
                 assert "calculation_steps" in summary_prompt
+                assert "output_value" in summary_prompt
+                # 计算步骤的中文说明会拼接原始输入，不外发
+                assert '"description"' not in summary_prompt
                 for pii in all_pii_tokens:
                     assert pii not in summary_prompt
 
@@ -968,7 +971,12 @@ def test_assessment_ai_page_specs_and_readonly_tools_full_boundary(tmp_path: Pat
                 assert len(s1_output["department_averages"]) == 1
                 assert s1_output["department_averages"][0]["department_name"] == "销售一部"
                 assert [b["band_label"] for b in s1_output["score_bands"]] == [
-                    "60 分以下",
+                    "10 分以下",
+                    "10–19 分",
+                    "20–29 分",
+                    "30–39 分",
+                    "40–49 分",
+                    "50–59 分",
                     "60–69 分",
                     "70–79 分",
                     "80–89 分",

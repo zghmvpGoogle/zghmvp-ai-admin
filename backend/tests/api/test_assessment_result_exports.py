@@ -258,16 +258,26 @@ async def _seed_assessment_results_fixture(
                 {
                     "metric_code": "sales_achievement",
                     "metric_name": "销售额达成",
+                    "raw_values": {},
+                    "achievement_rate": None,
+                    "unclamped_score": 95.0,
                     "final_metric_score": 95.0,
                     "weight": 0.6,
                     "weighted_score": 57.0,
+                    "source_excerpt": None,
+                    "steps": [],
                 },
                 {
                     "metric_code": "collection_rate",
                     "metric_name": "回款率",
+                    "raw_values": {},
+                    "achievement_rate": None,
+                    "unclamped_score": 90.0,
                     "final_metric_score": 90.0,
                     "weight": 0.4,
                     "weighted_score": 36.0,
+                    "source_excerpt": None,
+                    "steps": [],
                 },
             ]
             t_s.add_all(

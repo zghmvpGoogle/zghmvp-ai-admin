@@ -12,7 +12,12 @@ export type AssessmentDashboardScoreBucketKey = typeof AssessmentDashboardScoreB
 
 
 export const AssessmentDashboardScoreBucketKey = {
-  lt_60: 'lt_60',
+  lt_10: 'lt_10',
+  '10_19': '10_19',
+  '20_29': '20_29',
+  '30_39': '30_39',
+  '40_49': '40_49',
+  '50_59': '50_59',
   '60_69': '60_69',
   '70_79': '70_79',
   '80_89': '80_89',

@@ -537,6 +537,18 @@ def test_assessment_dashboard_aggregation_scopes_transfer_isolation_and_result_t
                 assert opt_s1["months"][0] == "2026-11"
                 assert "2026-10" in opt_s1["months"]
 
+                # 传入不可见（不存在）的方案：回落到默认可见方案，月份同样按回落后的方案返回，不出现方案与月份错配
+                r_opt_fallback = client.get(
+                    "/api/v1/tenant/assessments/dashboard/options",
+                    headers=_auth(dash_s1_tok),
+                    params={"scheme_id": str(uuid4())},
+                )
+                assert r_opt_fallback.status_code == 200, r_opt_fallback.text
+                opt_fallback = r_opt_fallback.json()
+                assert opt_fallback["default_scheme_id"] == str(scheme_id)
+                assert opt_fallback["months"] == opt_s1["months"]
+                assert opt_fallback["default_month"] == "2026-11"
+
                 # === C) 全租户管理员看板 2026-11 精确聚合校验 ===
                 r_admin_nov = client.get(
                     "/api/v1/tenant/assessments/dashboard",
@@ -568,10 +580,15 @@ def test_assessment_dashboard_aggregation_scopes_transfer_isolation_and_result_t
                 assert kpi["previous_min_score"] == 55.0
                 assert kpi["min_score_delta"] == 3.0
 
-                # 10 分一档得分分布：6 档覆盖全部，总人数 == 5
+                # 10 分一档得分分布：11 档（含 10 分以下与 100 分以上）覆盖全部，总人数 == 5
                 buckets = {b["key"]: b["count"] for b in d_nov["score_distribution"]}
                 assert buckets == {
-                    "lt_60": 1,
+                    "lt_10": 0,
+                    "10_19": 0,
+                    "20_29": 0,
+                    "30_39": 0,
+                    "40_49": 0,
+                    "50_59": 1,
                     "60_69": 0,
                     "70_79": 1,
                     "80_89": 1,

@@ -366,7 +366,7 @@ export function AssessmentRunDetailModal({
       }}
     >
       <Modal.Container placement="center">
-        <Modal.Dialog className="flex max-h-[min(85dvh,840px)] w-full max-w-[820px] flex-col overflow-hidden rounded-lg">
+        <Modal.Dialog className="flex max-h-[min(85dvh,840px)] w-full max-w-[880px] flex-col overflow-hidden rounded-lg">
           <Modal.Header className="flex shrink-0 flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2.5">
               <Modal.Icon

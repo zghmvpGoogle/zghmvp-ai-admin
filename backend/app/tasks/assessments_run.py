@@ -15,7 +15,7 @@ from app.modules.assessments.schemas import (
     AssessmentRunExecutePayload,
 )
 from app.tasks.contracts import ASSESSMENT_RUN_EXECUTE_CONTRACT
-from app.tasks.registry import NO_RETRY, TaskNonRetryableError, register_task
+from app.tasks.registry import TaskNonRetryableError, TaskRetryPolicy, register_task
 from app.tasks.tenant_context import (
     TenantTaskMaintenanceError,
     TenantTaskUnavailableError,
@@ -44,10 +44,19 @@ def _resolve_runtime_settings(
     )
 
 
+# 仅租户维护可重试（与公告发布任务同一退避口径）：维护期间无法写租户库，重入时从任意进行中状态重新取数计算；
+# 重试用尽或其他异常终止后，批次由下次发起计算时按队列作业终态回收为失败（runs_service._reclaim_interrupted_batch）。
+_ASSESSMENT_RUN_RETRY = TaskRetryPolicy(
+    max_retries=3,
+    exponential_wait_seconds=10,
+    retry_exceptions=(TenantTaskMaintenanceError,),
+)
+
+
 @register_task(
     name=ASSESSMENT_RUN_EXECUTE_CONTRACT.name,
     payload_models=ASSESSMENT_RUN_EXECUTE_CONTRACT.payload_models,
-    retry_policy=NO_RETRY,
+    retry_policy=_ASSESSMENT_RUN_RETRY,
     queue=ASSESSMENT_RUN_EXECUTE_CONTRACT.queue,
     pass_context=True,
 )

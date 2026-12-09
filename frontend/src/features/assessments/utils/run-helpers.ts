@@ -105,8 +105,16 @@ export function resolveLaunchRunError(error: unknown): ResolvedLaunchRunError | 
       if (reason === 'data_source_disabled') {
         return {
           reason,
-          title: '业务数据源不可用',
-          description: '该方案绑定的只读业务数据源已被停用或删除，请先在「数据源管理」或「取数配置」中检查并修复。',
+          title: '业务数据源已停用',
+          description: '该方案绑定的只读业务数据源已被停用，请先在「数据源管理」中启用，或在「取数配置」中更换数据源。',
+        }
+      }
+      if (reason === 'data_source_not_found') {
+        return {
+          reason,
+          title: '业务数据源已不存在',
+          description:
+            '该方案取数配置关联的业务数据源已被删除，请前往考核方案详情的「取数配置」页签重新选择数据源并保存。',
         }
       }
       return {

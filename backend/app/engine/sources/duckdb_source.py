@@ -33,6 +33,9 @@ FETCH_MONTH_PARAM_NAME: Final[str] = "effective_month"
 FETCH_MONTH_PLACEHOLDER: Final[str] = f"${FETCH_MONTH_PARAM_NAME}"
 MAX_FETCH_SQL_LENGTH: Final[int] = 20_000
 MAX_FETCH_PREVIEW_LIMIT: Final[int] = 200
+# 单张白名单表整表读入内存的行数上限：业务库按“每员工每月一行”组织，超限说明表未按月归档或 SQL 引用了明细大表，
+# 直接拒绝而不是把 worker 内存打满（取数预览与正式计算共用）
+MAX_SOURCE_TABLE_ROWS: Final[int] = 500_000
 
 _IDENTIFIER_RE: Final[re.Pattern[str]] = re.compile(IDENTIFIER_PATTERN)
 _EFFECTIVE_MONTH_RE: Final[re.Pattern[str]] = re.compile(EFFECTIVE_MONTH_PATTERN)
@@ -433,7 +436,12 @@ def extract_tables_from_readonly_pg(
             cur.execute(query)
             description = cur.description or ()
             col_oids = [int(description[idx].type_code) if idx < len(description) else None for idx in range(len(cols))]
-            raw_rows = cur.fetchall()
+            raw_rows = cur.fetchmany(MAX_SOURCE_TABLE_ROWS + 1)
+        if len(raw_rows) > MAX_SOURCE_TABLE_ROWS:
+            raise DuckDBSourceError(
+                f"业务库白名单表「{table_name}」超过单表读取上限 {MAX_SOURCE_TABLE_ROWS} 行，"
+                "请在业务库按月份归档历史数据或改用按月汇总表后再取数"
+            )
 
         series_list = [
             _build_column_series(col, [row[idx] for row in raw_rows], col_oids[idx]) for idx, col in enumerate(cols)

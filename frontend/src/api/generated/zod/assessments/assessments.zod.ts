@@ -3334,7 +3334,7 @@ export const GetAssessmentDashboard200Response = zod.object({
   "min_score_delta": zod.union([zod.number(),zod.null()]).optional().describe('最低分较上月变化')
 }).describe('核心指标汇总与较上月环比增量'),
   "score_distribution": zod.array(zod.object({
-  "key": zod.enum(['lt_60', '60_69', '70_79', '80_89', '90_100', 'gt_100']).describe('分档稳定标识'),
+  "key": zod.enum(['lt_10', '10_19', '20_29', '30_39', '40_49', '50_59', '60_69', '70_79', '80_89', '90_100', 'gt_100']).describe('分档稳定标识'),
   "label": zod.string().describe('分档中文展示标签'),
   "min_score": zod.union([zod.number(),zod.null()]).optional().describe('区间下界（不含或含见档位口径，首档为空）'),
   "max_score": zod.union([zod.number(),zod.null()]).optional().describe('区间上界（末档为空）'),

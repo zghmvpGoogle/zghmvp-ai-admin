@@ -639,7 +639,7 @@ async def prepare_assessment_results_list_filter(
     title="单条考核结果受限摘要",
     description=(
         "按当前用户数据范围重取单条月度考核结果明细，剥离工号、姓名与手机号并以匿名序号「员工 #1」代替，"
-        "仅外发总分、排名、固化部门与逐指标计算步骤生成中文解读摘要。"
+        "仅外发总分、排名、固化部门、数值型原始输入与逐指标计算步骤结果生成中文解读摘要。"
     ),
 )
 async def prepare_single_assessment_result_summary(
@@ -662,20 +662,27 @@ async def prepare_single_assessment_result_summary(
             platform_session=p_sess,
             include_sensitive_fields=False,
         )
+        identity_columns = await results_service.load_formula_identity_columns(
+            t_sess,
+            formula_version_id=detail.formula_version.formula_version_id,
+        )
 
-    # 严格匿名化外发载荷：绝不包含 employee_id / employee_no / employee_name / employee_phone
+    # 严格匿名化外发载荷：绝不包含 employee_id / employee_no / employee_name / employee_phone；
+    # 原始输入只外发数值型且非员工标识列（含公式自定义主键列）；计算步骤只外发算子名与结果值，
+    # 不外发拼接了原始输入的中文说明文本
     anonymized_metrics: list[dict[str, Any]] = []
     for m in detail.metrics:
         safe_inputs = [
             {"label": ri.label, "value": ri.value}
             for ri in m.raw_inputs
-            if ri.column_name.lower() not in results_service.IDENTITY_INPUT_COLUMNS
+            if ri.column_name.lower() not in identity_columns
+            and isinstance(ri.value, (int, float))
+            and not isinstance(ri.value, bool)
         ]
         safe_steps = [
             {
                 "step_no": s.step_no,
                 "op_label": s.op_label,
-                "description": s.description,
                 "output_value": s.output_value,
             }
             for s in m.calculation_steps

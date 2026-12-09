@@ -10,8 +10,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal
-from typing import Final
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any, Final
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -50,10 +50,15 @@ class ScoreBucketSpec:
     max_score: float | None
 
 
-# 每 10 分一档的标准分档定义（无间隙覆盖全部实数得分，供考核看板与 AI 汇总共用）：
-# lt_60: (-inf, 60), 60_69: [60, 70), 70_79: [70, 80), 80_89: [80, 90), 90_100: [90, 100], gt_100: (100, +inf)
+# 每 10 分一档的标准分档定义（规格“默认每 10 分一档”；无间隙覆盖全部实数得分，供考核看板与 AI 汇总共用）：
+# lt_10: (-inf, 10)，10_19 … 80_89: [n, n+10)，90_100: [90, 100]，gt_100: (100, +inf)（总分可因加分项超过 100）
 SCORE_BUCKET_SPECS: Final[tuple[ScoreBucketSpec, ...]] = (
-    ScoreBucketSpec(key="lt_60", label="60 分以下", min_score=None, max_score=60.0),
+    ScoreBucketSpec(key="lt_10", label="10 分以下", min_score=None, max_score=10.0),
+    ScoreBucketSpec(key="10_19", label="10–19 分", min_score=10.0, max_score=20.0),
+    ScoreBucketSpec(key="20_29", label="20–29 分", min_score=20.0, max_score=30.0),
+    ScoreBucketSpec(key="30_39", label="30–39 分", min_score=30.0, max_score=40.0),
+    ScoreBucketSpec(key="40_49", label="40–49 分", min_score=40.0, max_score=50.0),
+    ScoreBucketSpec(key="50_59", label="50–59 分", min_score=50.0, max_score=60.0),
     ScoreBucketSpec(key="60_69", label="60–69 分", min_score=60.0, max_score=70.0),
     ScoreBucketSpec(key="70_79", label="70–79 分", min_score=70.0, max_score=80.0),
     ScoreBucketSpec(key="80_89", label="80–89 分", min_score=80.0, max_score=90.0),
@@ -64,14 +69,13 @@ SCORE_BUCKET_SPECS: Final[tuple[ScoreBucketSpec, ...]] = (
 
 def score_bucket_case_expr() -> sa.Label[str]:
     """返回与 SCORE_BUCKET_SPECS 完全一致的 SQL CASE WHEN 分档键表达式。"""
-    return sa.case(
-        (AssessmentResult.total_score < 60, "lt_60"),
-        (AssessmentResult.total_score < 70, "60_69"),
-        (AssessmentResult.total_score < 80, "70_79"),
-        (AssessmentResult.total_score < 90, "80_89"),
-        (AssessmentResult.total_score <= 100, "90_100"),
-        else_="gt_100",
-    ).label("bucket_key")
+    whens: list[tuple[ColumnElement[bool], str]] = []
+    for spec in SCORE_BUCKET_SPECS:
+        if spec.key == "90_100":
+            whens.append((AssessmentResult.total_score <= 100, spec.key))
+        elif spec.max_score is not None:
+            whens.append((AssessmentResult.total_score < spec.max_score, spec.key))
+    return sa.case(*whens, else_="gt_100").label("bucket_key")
 
 
 def shift_year_month(year_month: str, delta_months: int) -> str:
@@ -83,7 +87,21 @@ def shift_year_month(year_month: str, delta_months: int) -> str:
 
 
 def _round_score(value: Decimal | float | int | str) -> float:
-    return round(float(value), 2)
+    """看板分数统一按四舍五入保留两位（与结果列表、下钻的 ROUND_HALF_UP 口径一致，不用内置银行家舍入）。"""
+    return float(Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def _score_delta(current: float, previous: float) -> float:
+    return _round_score(Decimal(str(current)) - Decimal(str(previous)))
+
+
+def assessment_result_owner_column() -> ColumnElement[Any]:
+    """考核结果不设“本人”归属列：主人拍板本期不做员工本人查看，“仅本人”数据范围看不到任何结果。
+
+    与 org.service 部门查询一致，用恒为 NULL 的 UUID 字面量作为 owner_column，使 self 范围恒不命中；
+    逐行判定与字段策略同样传 owner_employee_id=None。
+    """
+    return sa.literal(None, type_=sa.Uuid())
 
 
 def _dashboard_scope_expr(ctx: TenantContext) -> ColumnElement[bool]:
@@ -91,7 +109,7 @@ def _dashboard_scope_expr(ctx: TenantContext) -> ColumnElement[bool]:
         ctx,
         ASSESSMENT_DASHBOARD_READ,
         domain_column=AssessmentResult.department_id,
-        owner_column=AssessmentResult.employee_id,
+        owner_column=assessment_result_owner_column(),
     )
 
 
@@ -223,9 +241,9 @@ async def list_assessment_dashboard_options(
             scope_expr,
         )
     )
-    target_scheme_for_months = scheme_id if scheme_id is not None else default_scheme_id
-    if target_scheme_for_months is not None:
-        month_stmt = month_stmt.where(AssessmentResult.scheme_id == target_scheme_for_months)
+    # 月份始终按实际选定的方案查询：传入不可见方案时已回落到默认方案，月份也必须跟随，避免方案与月份错配
+    if default_scheme_id is not None:
+        month_stmt = month_stmt.where(AssessmentResult.scheme_id == default_scheme_id)
 
     months = [
         str(m)
@@ -376,25 +394,25 @@ async def get_assessment_dashboard(
         participant_count_delta=(curr_stats.participant_count - prev_stats.participant_count) if has_prev else None,
         previous_avg_score=prev_stats.avg_score if has_prev else None,
         avg_score_delta=(
-            round(curr_stats.avg_score - prev_stats.avg_score, 2)
+            _score_delta(curr_stats.avg_score, prev_stats.avg_score)
             if has_prev and prev_stats.avg_score is not None
             else None
         ),
         previous_median_score=prev_stats.median_score if has_prev else None,
         median_score_delta=(
-            round(curr_stats.median_score - prev_stats.median_score, 2)
+            _score_delta(curr_stats.median_score, prev_stats.median_score)
             if has_prev and prev_stats.median_score is not None
             else None
         ),
         previous_max_score=prev_stats.max_score if has_prev else None,
         max_score_delta=(
-            round(curr_stats.max_score - prev_stats.max_score, 2)
+            _score_delta(curr_stats.max_score, prev_stats.max_score)
             if has_prev and prev_stats.max_score is not None
             else None
         ),
         previous_min_score=prev_stats.min_score if has_prev else None,
         min_score_delta=(
-            round(curr_stats.min_score - prev_stats.min_score, 2)
+            _score_delta(curr_stats.min_score, prev_stats.min_score)
             if has_prev and prev_stats.min_score is not None
             else None
         ),
@@ -515,6 +533,7 @@ __all__ = [
     "DASHBOARD_TREND_MONTHS",
     "SCORE_BUCKET_SPECS",
     "ScoreBucketSpec",
+    "assessment_result_owner_column",
     "get_assessment_dashboard",
     "list_assessment_dashboard_options",
     "score_bucket_case_expr",

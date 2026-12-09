@@ -1341,25 +1341,17 @@ async def preview_scheme_fetch(
     if scheme is None:
         raise AppError(ErrorCode.NOT_FOUND, _SCHEME_NOT_FOUND_MSG)
 
-    has_override = payload.data_source_id is not None or payload.fetch_sql is not None
-    if has_override:
-        if not has_permission_anywhere(aligned_ctx, ASSESSMENT_SCHEME_MANAGE):
-            raise AppError(ErrorCode.PERMISSION_DENIED, "仅具备方案管理与编辑权限的成员可临时修改取数配置进行预览")
-        await _check_scheme_access(
-            tenant_session,
-            aligned_ctx,
-            scheme,
-            permission_for_scope=ASSESSMENT_SCHEME_MANAGE,
-            require_edit=True,
-        )
-    else:
-        await _check_scheme_access(
-            tenant_session,
-            aligned_ctx,
-            scheme,
-            permission_for_scope=ASSESSMENT_SCHEME_READ,
-            require_edit=False,
-        )
+    # 预览会连接业务库执行 SQL 并返回原始员工行数据（不经数据范围与字段策略），
+    # 门槛与修改取数配置相同：方案管理权限 + 方案对象编辑权
+    if not has_permission_anywhere(aligned_ctx, ASSESSMENT_SCHEME_MANAGE):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "仅具备方案管理与编辑权限的成员可执行取数预览")
+    await _check_scheme_access(
+        tenant_session,
+        aligned_ctx,
+        scheme,
+        permission_for_scope=ASSESSMENT_SCHEME_MANAGE,
+        require_edit=True,
+    )
 
     effective_ds_id = payload.data_source_id if payload.data_source_id is not None else scheme.fetch_data_source_id
     effective_sql = payload.fetch_sql if payload.fetch_sql is not None else scheme.fetch_sql

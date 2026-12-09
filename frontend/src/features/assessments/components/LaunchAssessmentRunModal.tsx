@@ -269,7 +269,7 @@ export function LaunchAssessmentRunModal(props: LaunchAssessmentRunModalProps) {
       }}
     >
       <Modal.Container placement="center">
-        <Modal.Dialog className="flex max-h-[min(85dvh,840px)] w-full max-w-[560px] flex-col overflow-hidden rounded-lg">
+        <Modal.Dialog className="flex max-h-[min(85dvh,840px)] w-full max-w-[600px] flex-col overflow-hidden rounded-lg">
           {isOpen ? <LaunchAssessmentRunModalContent key={contentKey} {...props} /> : null}
         </Modal.Dialog>
       </Modal.Container>

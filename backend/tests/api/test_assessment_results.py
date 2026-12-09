@@ -5,6 +5,7 @@
 2. 部门固化与调岗/改名隔离：员工调岗（sales_1 -> sales_2）且改名后，原部门经理仍能看到调岗前月份结果
    （保留旧姓名与旧部门），新部门经理看不到调岗前月份结果；调岗后新月份计算完成后，新部门经理可见而原部门经理不可见；
 3. 五类数据范围（all / department_and_below / department / custom_departments / self）+ 同域拒绝优先 + 无权限 403；
+   其中“仅本人”范围按主人拍板 2（本期不做员工本人查看）看不到任何结果，下钻 404；
 4. 逐域字段策略（同页 sales_1 明文 + sales_2 脱敏、无策略隐藏）+ 明文查看写数据访问审计 + keyword 不匹配手机号防侧信道；
 5. 仅持 assessment:result:read 权限的管理者可通过 /results/options 获取联动方案、月份、历史批次与固化部门选项；
 6. 筛选（方案、月份、历史批次、固化部门、关键字、分数区间含 422）、排序与分页；
@@ -904,14 +905,26 @@ def test_assessment_results_end_to_end_transfer_isolation_scopes_and_field_polic
                 assert r_custom.status_code == 200
                 assert {i["employee_no"] for i in r_custom.json()["items"]} == {"E101", "E102", "E301"}
 
-                # 6c) 仅本人（self）：E102 只看到自己
+                # 6c) 仅本人（self）：主人拍板本期不做员工本人查看结果，“仅本人”范围看不到任何结果（含本人）
                 r_self = client.get(
                     "/api/v1/tenant/assessments/results",
                     headers=_auth(e102_tok),
                     params={"scheme_id": scheme_id, "assessment_month": "2026-10"},
                 )
                 assert r_self.status_code == 200
-                assert [i["employee_no"] for i in r_self.json()["items"]] == ["E102"]
+                assert r_self.json()["items"] == []
+                assert r_self.json()["total"] == 0
+                r_self_detail = client.get(
+                    f"/api/v1/tenant/assessments/results/{east_by_no['E102']['id']}",
+                    headers=_auth(e102_tok),
+                )
+                assert r_self_detail.status_code == 404, r_self_detail.text
+                r_self_options = client.get(
+                    "/api/v1/tenant/assessments/results/options",
+                    headers=_auth(e102_tok),
+                )
+                assert r_self_options.status_code == 200
+                assert r_self_options.json()["schemes"] == []
 
                 # 6d) 拒绝优先：mgr_deny 在 sales_2 被拒 -> 只看 sales_1（E101, E102），不含 E201
                 r_deny = client.get(

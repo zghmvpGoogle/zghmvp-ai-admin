@@ -210,7 +210,6 @@ EGRESS_WHITELIST: Final[Mapping[AiScene, frozenset[str]]] = MappingProxyType(
                 "calculation_steps",
                 "step_no",
                 "op_label",
-                "description",
                 "output_value",
             }
         ),

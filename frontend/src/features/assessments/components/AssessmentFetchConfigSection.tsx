@@ -181,7 +181,8 @@ function FetchConfigFormBody({
     }
   }
 
-  const canOpenPreview = canEditFetch ? Boolean(dataSourceId && fetchSql.trim()) : config.configured
+  // 取数预览返回业务库原始员工行数据，与修改取数配置同一门槛（方案管理 + 对象编辑权）
+  const canOpenPreview = Boolean(dataSourceId && fetchSql.trim())
 
   return (
     <div className="flex flex-col gap-3">
@@ -211,18 +212,20 @@ function FetchConfigFormBody({
               <RefreshCw className="size-3.5" aria-hidden="true" />
               刷新
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={canEditFetch ? 'outline' : 'primary'}
-              isDisabled={!canOpenPreview}
-              onPress={() => {
-                setPreviewOpen(true)
-              }}
-            >
-              <Eye className="size-3.5" aria-hidden="true" />
-              预览取数
-            </Button>
+            {canEditFetch ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                isDisabled={!canOpenPreview}
+                onPress={() => {
+                  setPreviewOpen(true)
+                }}
+              >
+                <Eye className="size-3.5" aria-hidden="true" />
+                预览取数
+              </Button>
+            ) : null}
             {canEditFetch ? (
               <Button
                 type="button"
@@ -247,8 +250,7 @@ function FetchConfigFormBody({
           <Alert.Content>
             <Alert.Title>当前为只读视图</Alert.Title>
             <Alert.Description>
-              修改方案取数配置需要同时具备「方案管理」权限及该方案的编辑权。
-              {config.configured ? '你仍可点击「预览取数」按月份查看已保存配置的取数结果。' : ''}
+              修改方案取数配置与预览取数结果需要同时具备「方案管理」权限及该方案的编辑权。
             </Alert.Description>
           </Alert.Content>
         </Alert>

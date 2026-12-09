@@ -3828,9 +3828,49 @@ export const responseExamples = {
       },
       "score_distribution": [
         {
-          "key": "lt_60",
-          "label": "60 分以下",
+          "key": "lt_10",
+          "label": "10 分以下",
           "min_score": null,
+          "max_score": 10,
+          "count": 0,
+          "ratio": 0
+        },
+        {
+          "key": "10_19",
+          "label": "10–19 分",
+          "min_score": 10,
+          "max_score": 20,
+          "count": 0,
+          "ratio": 0
+        },
+        {
+          "key": "20_29",
+          "label": "20–29 分",
+          "min_score": 20,
+          "max_score": 30,
+          "count": 0,
+          "ratio": 0
+        },
+        {
+          "key": "30_39",
+          "label": "30–39 分",
+          "min_score": 30,
+          "max_score": 40,
+          "count": 0,
+          "ratio": 0
+        },
+        {
+          "key": "40_49",
+          "label": "40–49 分",
+          "min_score": 40,
+          "max_score": 50,
+          "count": 0,
+          "ratio": 0
+        },
+        {
+          "key": "50_59",
+          "label": "50–59 分",
+          "min_score": 50,
           "max_score": 60,
           "count": 1,
           "ratio": 0.0417

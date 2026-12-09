@@ -169,15 +169,35 @@ export function buildDepartmentComparisonChartOption(
   }
 }
 
+const TREND_MONTH_COUNT = 12
+
+function shiftYearMonth(yearMonth: string, delta: number): string {
+  const [yearText, monthText] = yearMonth.split('-')
+  const total = Number(yearText) * 12 + (Number(monthText) - 1) + delta
+  const year = Math.floor(total / 12)
+  const month = (total % 12) + 1
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`
+}
+
 /**
- * 3) 近 12 个月平均分与中位数趋势折线图。
+ * 3) 近 12 个月平均分与中位数趋势折线图：类目轴固定为截至 endMonth 的连续 12 个月，
+ *    缺数月份填 null 使折线断开，不把不相邻的月份连成一条看似连续的线。
  */
 export function buildMonthlyTrendChartOption(
   points: readonly AssessmentDashboardMonthlyTrendPoint[],
+  endMonth: string | null | undefined,
 ): AppChartOption | null {
   if (points.length === 0) {
     return null
   }
+  // 截止月份取看板选定月份；缺省时取趋势数据中最新的月份
+  const anchorMonth =
+    endMonth ?? points.reduce((max, pt) => (pt.assessment_month > max ? pt.assessment_month : max), '')
+  const byMonth = new Map(points.map((pt) => [pt.assessment_month, pt]))
+  const months = Array.from({ length: TREND_MONTH_COUNT }, (_, idx) =>
+    shiftYearMonth(anchorMonth, idx - (TREND_MONTH_COUNT - 1)),
+  )
+  const slots = months.map((month) => byMonth.get(month))
 
   return {
     grid: {
@@ -196,9 +216,10 @@ export function buildMonthlyTrendChartOption(
       formatter: (params: unknown) => {
         const list = Array.isArray(params) ? params : [params]
         const first = list[0] as { dataIndex?: number } | undefined
-        const pt = typeof first?.dataIndex === 'number' ? points[first.dataIndex] : undefined
+        const pt = typeof first?.dataIndex === 'number' ? slots[first.dataIndex] : undefined
         if (!pt) {
-          return ''
+          const month = typeof first?.dataIndex === 'number' ? months[first.dataIndex] : undefined
+          return month ? `<div style="font-weight:600;">${escapeHtml(month)}</div><div>暂无考核数据</div>` : ''
         }
         return [
           `<div style="font-weight:600;margin-bottom:4px;">${escapeHtml(pt.assessment_month)}</div>`,
@@ -210,8 +231,8 @@ export function buildMonthlyTrendChartOption(
     },
     xAxis: {
       type: 'category',
-      boundaryGap: points.length <= 1,
-      data: points.map((pt) => pt.assessment_month),
+      boundaryGap: false,
+      data: months,
     },
     yAxis: {
       type: 'value',
@@ -230,7 +251,7 @@ export function buildMonthlyTrendChartOption(
         symbolSize: 7,
         lineStyle: { width: 2 },
         areaStyle: { opacity: 0.1 },
-        data: points.map((pt) => pt.avg_score),
+        data: slots.map((pt) => pt?.avg_score ?? null),
       },
       {
         name: '中位数',
@@ -239,7 +260,7 @@ export function buildMonthlyTrendChartOption(
         symbol: 'circle',
         symbolSize: 6,
         lineStyle: { width: 1.5, type: 'dashed' },
-        data: points.map((pt) => pt.median_score),
+        data: slots.map((pt) => pt?.median_score ?? null),
       },
     ],
   }

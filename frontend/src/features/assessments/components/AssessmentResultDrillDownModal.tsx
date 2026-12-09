@@ -333,7 +333,6 @@ function DrillDownBody({ detail }: { detail: AssessmentResultDetail }) {
   const [collapsedCodes, setCollapsedCodes] = useState<ReadonlySet<string>>(() => new Set())
 
   const allExpanded = metrics.every((m) => !collapsedCodes.has(m.metric_code))
-  const totalWeightedSum = metrics.reduce((acc, m) => acc + m.weighted_score, 0)
   const hasTotalBounds =
     detail.formula_version.min_total_score !== null && detail.formula_version.min_total_score !== undefined
       ? true
@@ -438,11 +437,8 @@ function DrillDownBody({ detail }: { detail: AssessmentResultDetail }) {
             <h3 className="text-sm font-semibold text-foreground">
               逐指标明细（<span className="tabular-nums">{formatNumber(metrics.length)}</span> 项）
             </h3>
-            {metrics.length > 0 ? (
-              <span className="text-xs text-muted tabular-nums">
-                加权分合计 {formatScore(totalWeightedSum, precisionScale)}
-                {detail.formula_version.normalize_weights ? '（按权重归一化）' : ''}
-              </span>
+            {metrics.length > 0 && detail.formula_version.normalize_weights ? (
+              <span className="text-xs text-muted">权重已按公式归一化，综合总分以上方后端计算结果为准</span>
             ) : null}
           </div>
           {metrics.some((m) => (m.calculation_steps ?? []).length > 0) ? (

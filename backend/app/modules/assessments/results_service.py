@@ -19,7 +19,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi.responses import Response
-from pydantic import TypeAdapter
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 from sqlalchemy import ColumnElement, func, or_, select, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
@@ -74,6 +74,7 @@ from app.engine.formulas.models import (
 )
 from app.modules.assessments.dashboard_service import (
     SCORE_BUCKET_SPECS,
+    assessment_result_owner_column,
     score_bucket_case_expr,
     shift_year_month,
 )
@@ -102,7 +103,35 @@ from app.tenancy import open_tenant_session
 
 _RESULT_SENSITIVE_FIELDS: Final[Mapping[str, str]] = {"employee_phone": FIELD_EMPLOYEE_PHONE}
 _RESULT_NOT_FOUND_MSG: Final[str] = "考核结果不存在"
+
 _OPERATOR_STEP_ADAPTER: Final[TypeAdapter[OperatorStep]] = TypeAdapter(OperatorStep)
+
+
+class _StoredMetricDetail(BaseModel):
+    """结果记录 metric_details JSONB 单个指标条目的落库契约（runs_service 落库时写入，读取时严格校验）。"""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    metric_code: str
+    metric_name: str
+    raw_values: dict[str, float | int | str | None]
+    achievement_rate: float | None
+    unclamped_score: float
+    final_metric_score: float
+    weight: float
+    weighted_score: float
+    source_excerpt: str | None
+    steps: list[dict[str, Any]]
+
+
+_STORED_METRIC_DETAILS_ADAPTER: Final[TypeAdapter[list[_StoredMetricDetail]]] = TypeAdapter(list[_StoredMetricDetail])
+
+
+def _parse_stored_metric_details(raw: object) -> list[_StoredMetricDetail]:
+    """严格解析结果逐指标明细；结构不符直接抛错（Fail-Fast），不静默丢弃条目。"""
+    return _STORED_METRIC_DETAILS_ADAPTER.validate_python(raw)
+
+
 _EMPLOYEE_TREND_MONTHS: Final[int] = 6
 ASSESSMENT_RESULT_EXPORT_SOURCE_KEY: Final[str] = "assessments.results"
 ASSESSMENT_RESULT_EXPORT_TASK_KIND: Final[str] = "assessments.export_results"
@@ -128,37 +157,16 @@ def _escape_like_pattern(value: str) -> str:
 
 
 def _parse_metric_summaries(raw: object) -> list[AssessmentResultMetricSummary]:
-    if not isinstance(raw, list):
-        return []
-    summaries: list[AssessmentResultMetricSummary] = []
-    for entry in raw:
-        if not isinstance(entry, Mapping):
-            continue
-        code = entry.get("metric_code")
-        name = entry.get("metric_name")
-        final_score = entry.get("final_metric_score")
-        weight = entry.get("weight")
-        weighted = entry.get("weighted_score")
-        if (
-            isinstance(code, str)
-            and isinstance(name, str)
-            and isinstance(final_score, (int, float))
-            and not isinstance(final_score, bool)
-            and isinstance(weight, (int, float))
-            and not isinstance(weight, bool)
-            and isinstance(weighted, (int, float))
-            and not isinstance(weighted, bool)
-        ):
-            summaries.append(
-                AssessmentResultMetricSummary(
-                    metric_code=code,
-                    metric_name=name,
-                    final_metric_score=float(final_score),
-                    weight=float(weight),
-                    weighted_score=float(weighted),
-                )
-            )
-    return summaries
+    return [
+        AssessmentResultMetricSummary(
+            metric_code=entry.metric_code,
+            metric_name=entry.metric_name,
+            final_metric_score=entry.final_metric_score,
+            weight=entry.weight,
+            weighted_score=entry.weighted_score,
+        )
+        for entry in _parse_stored_metric_details(raw)
+    ]
 
 
 def _validate_score_range(min_score: float | None, max_score: float | None) -> None:
@@ -222,14 +230,14 @@ def build_assessment_result_filter_clause(
             ctx,
             permission_codes[0],
             domain_column=AssessmentResult.department_id,
-            owner_column=AssessmentResult.employee_id,
+            owner_column=assessment_result_owner_column(),
         )
         if len(permission_codes) == 1
         else scope_filter_all(
             ctx,
             permission_codes,
             domain_column=AssessmentResult.department_id,
-            owner_column=AssessmentResult.employee_id,
+            owner_column=assessment_result_owner_column(),
         )
     )
 
@@ -284,20 +292,19 @@ def project_assessment_result_row(
 ) -> AssessmentResultItem:
     """按结果固化主部门域逐行应用统一字段策略，显式白名单构造结果列表条目。"""
     domain_id = result.department_id
-    owner_id = result.employee_id
 
     phone_level = field_level(
         ctx,
         FIELD_EMPLOYEE_PHONE,
         domain_id=domain_id,
-        owner_employee_id=owner_id,
+        owner_employee_id=None,
     )
     policy_out = apply_field_policy(
         ctx,
         {"employee_phone": raw_phone},
         _RESULT_SENSITIVE_FIELDS,
         domain_id=domain_id,
-        owner_employee_id=owner_id,
+        owner_employee_id=None,
     )
     projected_phone = policy_out["employee_phone"]
     if projected_phone is not None and not isinstance(projected_phone, str):
@@ -315,7 +322,7 @@ def project_assessment_result_row(
         formula_version_id=result.formula_version_id,
         formula_effective_month=formula_effective_month,
         formula_version_no=formula_version_no,
-        employee_id=owner_id,
+        employee_id=result.employee_id,
         employee_no=result.employee_no,
         employee_name=result.employee_name,
         employee_phone=projected_phone,
@@ -358,7 +365,7 @@ async def _resolve_active_batch_summary(
         ctx,
         ASSESSMENT_RESULT_READ,
         domain_column=AssessmentResult.department_id,
-        owner_column=AssessmentResult.employee_id,
+        owner_column=assessment_result_owner_column(),
     )
     visible_batch_exists = sa.exists(
         select(sa.literal(1)).where(
@@ -476,7 +483,7 @@ async def _load_recent_employee_trends(
         ctx,
         ASSESSMENT_RESULT_READ,
         domain_column=AssessmentResult.department_id,
-        owner_column=AssessmentResult.employee_id,
+        owner_column=assessment_result_owner_column(),
     )
     trend_rows = (
         await tenant_session.execute(
@@ -509,7 +516,7 @@ async def _load_recent_employee_trends(
         grouped_series.setdefault((sid, eid), []).append(
             AssessmentEmployeeTrendPoint(
                 assessment_month=str(month),
-                total_score=round(float(score), 2),
+                total_score=_round_half_up(float(score), 2),
             )
         )
 
@@ -630,7 +637,7 @@ async def list_assessment_result_options(
         aligned_ctx,
         ASSESSMENT_RESULT_READ,
         domain_column=AssessmentResult.department_id,
-        owner_column=AssessmentResult.employee_id,
+        owner_column=assessment_result_owner_column(),
     )
 
     # 1) 可见方案列表（在数据范围内至少有 1 条成功批次结果）
@@ -768,7 +775,7 @@ async def list_assessment_result_options(
             )
         )
     ).all()
-    # 同一 department_id 若历史改名，保留去重后的最近展示名
+    # 同一 department_id 若历史改名会有多个固化名称：按名称升序取第一个作为展示名（与排序一致，非“最近”名称）
     dept_map: dict[UUID, str] = {}
     for did, dname in dept_rows:
         if did not in dept_map:
@@ -1184,87 +1191,33 @@ def explain_metric_calculation_steps(
     return explained
 
 
-def _parse_formula_definition(raw: object) -> FormulaDefinition | None:
-    if raw is None:
-        return None
+def _parse_formula_definition(raw: object) -> FormulaDefinition:
     if not isinstance(raw, Mapping):
         raise ValueError(f"考核公式定义 JSONB 结构非法：期望对象，实际为 {type(raw).__name__}")
     return FormulaDefinition.model_validate(raw)
 
 
-def _parse_operator_steps(
-    raw_steps: object,
-    fallback_metric_def: MetricDefinition | None,
-) -> list[OperatorStep]:
-    if raw_steps is None or (isinstance(raw_steps, list) and len(raw_steps) == 0):
-        return list(fallback_metric_def.steps) if fallback_metric_def is not None else []
-    if not isinstance(raw_steps, list):
-        raise ValueError(f"指标计算步骤 JSONB 结构非法：期望数组，实际为 {type(raw_steps).__name__}")
+def _parse_operator_steps(raw_steps: list[dict[str, Any]]) -> list[OperatorStep]:
     return [_OPERATOR_STEP_ADAPTER.validate_python(entry) for entry in raw_steps]
-
-
-def _normalize_raw_values_map(raw: object) -> dict[str, float | int | str | None]:
-    if not isinstance(raw, Mapping):
-        return {}
-    out: dict[str, float | int | str | None] = {}
-    for k, v in raw.items():
-        if not isinstance(k, str):
-            continue
-        if v is None or (isinstance(v, (int, float, str)) and not isinstance(v, bool)):
-            out[k] = v
-        else:
-            out[k] = str(v)
-    return out
 
 
 def _build_metric_details(
     raw_metrics: object,
-    formula_def: FormulaDefinition | None,
+    formula_def: FormulaDefinition,
 ) -> list[AssessmentResultMetricDetail]:
-    if not isinstance(raw_metrics, list):
-        return []
-
-    input_labels: dict[str, str] = (
-        {inp.column_name: inp.label for inp in formula_def.inputs} if formula_def is not None else {}
-    )
-    metric_def_by_code: dict[str, MetricDefinition] = (
-        {m.code: m for m in formula_def.metrics} if formula_def is not None else {}
-    )
-    default_scale = formula_def.precision_scale if formula_def is not None else 2
+    input_labels: dict[str, str] = {inp.column_name: inp.label for inp in formula_def.inputs}
+    metric_def_by_code: dict[str, MetricDefinition] = {m.code: m for m in formula_def.metrics}
 
     details: list[AssessmentResultMetricDetail] = []
-    for entry in raw_metrics:
-        if not isinstance(entry, Mapping):
-            continue
-        code = entry.get("metric_code")
-        name = entry.get("metric_name")
-        unclamped = _to_numeric(entry.get("unclamped_score"))
-        final_score = _to_numeric(entry.get("final_metric_score"))
-        weight = _to_numeric(entry.get("weight"))
-        weighted = _to_numeric(entry.get("weighted_score"))
-        if (
-            not isinstance(code, str)
-            or not isinstance(name, str)
-            or unclamped is None
-            or final_score is None
-            or weight is None
-            or weighted is None
-        ):
-            continue
+    for entry in _parse_stored_metric_details(raw_metrics):
+        metric_def = metric_def_by_code.get(entry.metric_code)
+        if metric_def is None:
+            raise ValueError(f"考核结果指标「{entry.metric_code}」不在所用公式版本中，结果明细与公式不一致")
+        raw_values = entry.raw_values
 
-        metric_def = metric_def_by_code.get(code)
-        raw_values = _normalize_raw_values_map(entry.get("raw_values"))
-
-        # 按公式声明的输入列顺序组织带中文标签的原始输入清单，兼顾额外键值
-        ordered_cols: list[str] = []
-        if metric_def is not None:
-            for col in metric_def.input_columns:
-                if col in raw_values and col not in ordered_cols:
-                    ordered_cols.append(col)
-        for col in raw_values:
-            if col not in ordered_cols:
-                ordered_cols.append(col)
-
+        # 按公式声明的输入列顺序组织带中文标签的原始输入清单，再附上其余落库键值
+        ordered_cols = [col for col in metric_def.input_columns if col in raw_values]
+        ordered_cols.extend(col for col in raw_values if col not in ordered_cols)
         raw_inputs = [
             AssessmentResultRawInputValue(
                 column_name=col,
@@ -1274,39 +1227,29 @@ def _build_metric_details(
             for col in ordered_cols
         ]
 
-        ach_rate = _to_numeric(entry.get("achievement_rate"))
-        raw_excerpt = entry.get("source_excerpt")
-        source_excerpt = (
-            raw_excerpt
-            if isinstance(raw_excerpt, str) and raw_excerpt.strip()
-            else (metric_def.source_excerpt if metric_def is not None else None)
-        )
-        steps = _parse_operator_steps(entry.get("steps"), metric_def)
         metric_scale = (
-            metric_def.precision_scale
-            if metric_def is not None and metric_def.precision_scale is not None
-            else default_scale
+            metric_def.precision_scale if metric_def.precision_scale is not None else formula_def.precision_scale
         )
         calc_steps = explain_metric_calculation_steps(
-            steps=steps,
+            steps=_parse_operator_steps(entry.steps),
             raw_values=raw_values,
             input_labels=input_labels,
-            final_metric_score=final_score,
+            final_metric_score=entry.final_metric_score,
             precision_scale=metric_scale,
         )
 
         details.append(
             AssessmentResultMetricDetail(
-                metric_code=code,
-                metric_name=name,
+                metric_code=entry.metric_code,
+                metric_name=entry.metric_name,
                 raw_values=raw_values,
                 raw_inputs=raw_inputs,
-                achievement_rate=ach_rate,
-                unclamped_score=unclamped,
-                final_metric_score=final_score,
-                weight=weight,
-                weighted_score=weighted,
-                source_excerpt=source_excerpt,
+                achievement_rate=entry.achievement_rate,
+                unclamped_score=entry.unclamped_score,
+                final_metric_score=entry.final_metric_score,
+                weight=entry.weight,
+                weighted_score=entry.weighted_score,
+                source_excerpt=entry.source_excerpt,
                 calculation_steps=calc_steps,
             )
         )
@@ -1329,7 +1272,7 @@ async def load_scoped_assessment_result_detail(
         aligned_ctx,
         ASSESSMENT_RESULT_READ,
         domain_column=AssessmentResult.department_id,
-        owner_column=AssessmentResult.employee_id,
+        owner_column=assessment_result_owner_column(),
     )
 
     row = (
@@ -1364,14 +1307,14 @@ async def load_scoped_assessment_result_detail(
             aligned_ctx,
             FIELD_EMPLOYEE_PHONE,
             domain_id=result.department_id,
-            owner_employee_id=result.employee_id,
+            owner_employee_id=None,
         )
         policy_out = apply_field_policy(
             aligned_ctx,
             {"employee_phone": str(raw_phone) if raw_phone is not None else None},
             _RESULT_SENSITIVE_FIELDS,
             domain_id=result.department_id,
-            owner_employee_id=result.employee_id,
+            owner_employee_id=None,
         )
         projected_phone = policy_out["employee_phone"]
         if projected_phone is not None and not isinstance(projected_phone, str):
@@ -1389,9 +1332,9 @@ async def load_scoped_assessment_result_detail(
         effective_month=str(formula_ver.effective_month),
         published_at=formula_ver.published_at,
         formula_sha256=formula_ver.definition_hash,
-        formula_name=formula_def.name if formula_def is not None else None,
-        precision_scale=formula_def.precision_scale if formula_def is not None else 2,
-        normalize_weights=formula_def.total_score.normalize_weights if formula_def is not None else False,
+        formula_name=formula_def.name,
+        precision_scale=formula_def.precision_scale,
+        normalize_weights=formula_def.total_score.normalize_weights,
         min_total_score=formula_def.total_score.min_total_score if formula_def is not None else None,
         max_total_score=formula_def.total_score.max_total_score if formula_def is not None else None,
     )
@@ -1561,12 +1504,12 @@ class AssessmentResultExportDataSource:
             ctx,
             ASSESSMENT_RESULT_READ,
             domain_id=caller_primary_dept,
-            owner_employee_id=ctx.employee_id,
+            owner_employee_id=None,
         ) and authorize_record(
             ctx,
             ASSESSMENT_RESULT_EXPORT,
             domain_id=caller_primary_dept,
-            owner_employee_id=ctx.employee_id,
+            owner_employee_id=None,
         )
 
     async def count_eligible_rows(
@@ -1605,7 +1548,7 @@ class AssessmentResultExportDataSource:
                     ctx,
                     ASSESSMENT_RESULT_EXPORT,
                     domain_id=dept_id,
-                    owner_employee_id=emp_id,
+                    owner_employee_id=None,
                 )
             )
 
@@ -1661,7 +1604,7 @@ class AssessmentResultExportDataSource:
                     ctx,
                     ASSESSMENT_RESULT_EXPORT,
                     domain_id=res.department_id,
-                    owner_employee_id=res.employee_id,
+                    owner_employee_id=None,
                 ):
                     continue
                 item = project_assessment_result_row(
@@ -1719,7 +1662,6 @@ class AssessmentResultExportDataSource:
                 select(
                     AssessmentResult.id,
                     AssessmentResult.department_id,
-                    AssessmentResult.employee_id,
                 ).where(AssessmentResult.id == sa.any_(id_array))
             )
         ).all()
@@ -1727,9 +1669,9 @@ class AssessmentResultExportDataSource:
             res_id: exports_service.ExportObjectLiveState(
                 object_id=res_id,
                 domain_id=dept_id,
-                owner_employee_id=emp_id,
+                owner_employee_id=None,
             )
-            for res_id, dept_id, emp_id in rows
+            for res_id, dept_id in rows
         }
 
 
@@ -1840,6 +1782,18 @@ IDENTITY_INPUT_COLUMNS: Final[frozenset[str]] = frozenset(
         "login",
     }
 )
+
+
+# 不注册为 AI 工具：供单条结果 AI 摘要外发前剔除公式自定义的员工主键列（validation.key_column）。
+async def load_formula_identity_columns(tenant_session: AsyncSession, *, formula_version_id: UUID) -> frozenset[str]:
+    """返回外发时必须剔除的员工标识列：固定标识列名 ∪ 该公式版本声明的员工主键列（小写）。"""
+    raw_def = (
+        await tenant_session.execute(
+            select(AssessmentFormulaVersion.formula_definition).where(AssessmentFormulaVersion.id == formula_version_id)
+        )
+    ).scalar_one()
+    key_column = _parse_formula_definition(raw_def).validation.key_column
+    return IDENTITY_INPUT_COLUMNS | {key_column.lower()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -2082,7 +2036,7 @@ async def summarize_scoped_assessment_results(
         aligned_ctx,
         ASSESSMENT_RESULT_READ,
         domain_column=AssessmentResult.department_id,
-        owner_column=AssessmentResult.employee_id,
+        owner_column=assessment_result_owner_column(),
     )
 
     # 1) 查询调用人数据范围内存在当前生效结果的方案清单
@@ -2208,7 +2162,7 @@ async def summarize_scoped_assessment_results(
     formula_version_no = int(stats_row[5])
     formula_effective_month = str(stats_row[6])
 
-    # 6) 得分分布（复用 dashboard_service.SCORE_BUCKET_SPECS 统一 6 档口径，SQL CASE WHEN 聚合）
+    # 6) 得分分布（复用 dashboard_service.SCORE_BUCKET_SPECS 统一每 10 分一档口径，SQL CASE WHEN 聚合）
     bucket_case = score_bucket_case_expr()
     bucket_rows = (
         await tenant_session.execute(
@@ -2479,7 +2433,7 @@ async def explain_scoped_assessment_indicator(
         aligned_ctx,
         ASSESSMENT_RESULT_READ,
         domain_column=AssessmentResult.department_id,
-        owner_column=AssessmentResult.employee_id,
+        owner_column=assessment_result_owner_column(),
     )
     scheme_dept_scope_expr = scope_filter(
         aligned_ctx,
@@ -2671,6 +2625,7 @@ __all__ = [
     "get_assessment_result_export",
     "list_assessment_result_options",
     "list_assessment_results",
+    "load_formula_identity_columns",
     "load_scoped_assessment_result_detail",
     "project_assessment_result_row",
     "retry_assessment_result_export",

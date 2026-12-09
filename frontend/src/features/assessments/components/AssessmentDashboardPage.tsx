@@ -92,7 +92,10 @@ export function AssessmentDashboardPage({
     [dashboardData, hasData],
   )
   const monthlyTrendOption = useMemo(
-    () => (hasData && dashboardData ? buildMonthlyTrendChartOption(dashboardData.monthly_trend ?? []) : null),
+    () =>
+      hasData && dashboardData
+        ? buildMonthlyTrendChartOption(dashboardData.monthly_trend ?? [], dashboardData.assessment_month)
+        : null,
     [dashboardData, hasData],
   )
 

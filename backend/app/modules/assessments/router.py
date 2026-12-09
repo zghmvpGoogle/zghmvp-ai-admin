@@ -717,7 +717,22 @@ _DASHBOARD_EXAMPLE = AssessmentDashboardResponse(
     ),
     score_distribution=[
         AssessmentDashboardScoreBucket(
-            key="lt_60", label="60 分以下", min_score=None, max_score=60.0, count=1, ratio=0.0417
+            key="lt_10", label="10 分以下", min_score=None, max_score=10.0, count=0, ratio=0.0
+        ),
+        AssessmentDashboardScoreBucket(
+            key="10_19", label="10–19 分", min_score=10.0, max_score=20.0, count=0, ratio=0.0
+        ),
+        AssessmentDashboardScoreBucket(
+            key="20_29", label="20–29 分", min_score=20.0, max_score=30.0, count=0, ratio=0.0
+        ),
+        AssessmentDashboardScoreBucket(
+            key="30_39", label="30–39 分", min_score=30.0, max_score=40.0, count=0, ratio=0.0
+        ),
+        AssessmentDashboardScoreBucket(
+            key="40_49", label="40–49 分", min_score=40.0, max_score=50.0, count=0, ratio=0.0
+        ),
+        AssessmentDashboardScoreBucket(
+            key="50_59", label="50–59 分", min_score=50.0, max_score=60.0, count=1, ratio=0.0417
         ),
         AssessmentDashboardScoreBucket(
             key="60_69", label="60–69 分", min_score=60.0, max_score=70.0, count=2, ratio=0.0833
@@ -954,7 +969,7 @@ async def update_assessment_scheme_fetch_config(
     "/schemes/{scheme_id}/fetch-preview",
     operation_id="previewAssessmentSchemeFetch",
     summary="按月份执行考核方案只读取数预览（限行、限时并校验必填列）",
-    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_SCHEME_READ),
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_SCHEME_MANAGE),
     responses=contract_examples(
         _FETCH_PREVIEW_EXAMPLE,
         errors={

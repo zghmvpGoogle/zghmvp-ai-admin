@@ -1,5 +1,5 @@
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -440,54 +440,21 @@ describe('考核方案取数配置与居中取数预览弹窗 (#212)', () => {
     expect(within(dialog).getByText(/超过 10 秒上限已自动中止/)).toBeInTheDocument()
   })
 
-  it('只读成员进入取数配置页时隐藏保存按钮、锁定只读态，但仍可预览已保存配置且不提交草稿覆盖', async () => {
-    const user = userEvent.setup()
-    const receivedPayloads: PreviewAssessmentFetchRequest[] = []
-
+  it('只读成员进入取数配置页时隐藏保存与预览按钮、锁定只读态（预览返回业务库原始行数据，需方案管理 + 编辑权）', async () => {
     registerBaseHandlers({
       scheme: makeScheme({ can_edit: false }),
       fetchConfig: makeFetchConfig({ can_edit: false }),
     })
-    server.use(
-      http.post(`*/api/v1/tenant/assessments/schemes/${SCHEME_ID}/fetch-preview`, async ({ request }) => {
-        const body = (await request.json()) as PreviewAssessmentFetchRequest
-        receivedPayloads.push(body)
-        return HttpResponse.json({
-          scheme_id: SCHEME_ID,
-          data_source_id: DS_SALES_ID,
-          effective_month: body.effective_month,
-          columns: [{ name: 'employee_no', data_type: 'String' }],
-          rows: [{ employee_no: 'E101' }],
-          returned_row_count: 1,
-          limit: body.limit ?? 50,
-          truncated: false,
-          elapsed_ms: 15,
-          key_column: 'employee_no',
-          required_columns: ['employee_no'],
-        })
-      }),
-    )
 
     renderFetchConfigRoute(['assessment:scheme:read', 'org:department:read'])
 
     await screen.findByRole('heading', { name: '方案取数配置' })
     expect(screen.getByText('当前为只读视图')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '保存取数配置' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '预览取数' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /插入 \$effective_month/ })).not.toBeInTheDocument()
 
     const sqlInput = screen.getByLabelText<HTMLTextAreaElement>(/只读取数 SQL/)
     expect(sqlInput).toHaveAttribute('readonly')
-
-    // 只读成员仍可点击「预览取数」执行已保存配置，且请求体不携带 fetch_sql/data_source_id 覆盖
-    await user.click(screen.getByRole('button', { name: '预览取数' }))
-    const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: '执行预览' }))
-
-    await waitFor(() => {
-      expect(receivedPayloads).toHaveLength(1)
-    })
-    expect(receivedPayloads[0]?.fetch_sql).toBeUndefined()
-    expect(receivedPayloads[0]?.data_source_id).toBeUndefined()
-    expect(await within(dialog).findByText('E101')).toBeInTheDocument()
   })
 })

@@ -933,7 +933,19 @@ class AssessmentResultDetail(BaseModel):
     )
 
 
-AssessmentScoreBucketKey = Literal["lt_60", "60_69", "70_79", "80_89", "90_100", "gt_100"]
+AssessmentScoreBucketKey = Literal[
+    "lt_10",
+    "10_19",
+    "20_29",
+    "30_39",
+    "40_49",
+    "50_59",
+    "60_69",
+    "70_79",
+    "80_89",
+    "90_100",
+    "gt_100",
+]
 
 
 class AssessmentDashboardOptionsResponse(BaseModel):

@@ -642,7 +642,8 @@ def test_assessment_scheme_fetch_config_and_readonly_pg_preview_e2e(platform_adm
                 tok_fin_mgr = _login_tenant(client, username=fin_mgr_acc.username, tenant_id=tenant_a.tenant_id)
 
                 # reader_acc 有对象级 edit 但无 assessment:scheme:manage：
-                # can_edit=False、PUT 被拒 403、临时 SQL 覆盖预览被拒 403，但预览已保存配置成功 200
+                # can_edit=False、PUT 被拒 403、临时 SQL 覆盖预览与预览已保存配置均被拒 403
+                # （预览返回业务库原始员工行数据，门槛与修改取数配置相同）
                 r_reader_cfg = client.get(
                     f"/api/v1/tenant/assessments/schemes/{scheme_id}/fetch-config",
                     headers=_auth(tok_reader),
@@ -669,7 +670,7 @@ def test_assessment_scheme_fetch_config_and_readonly_pg_preview_e2e(platform_adm
                     headers=_auth(tok_reader),
                     json={"effective_month": "2026-10", "limit": 5},
                 )
-                assert r_reader_saved_prev.status_code == 200, r_reader_saved_prev.text
+                assert r_reader_saved_prev.status_code == 403, r_reader_saved_prev.text
 
                 # fin_mgr_acc 有 assessment:scheme:manage（财务部），但对华东方案仅为 read 协作者 -> PUT 必须 403
                 r_fin_cfg = client.get(
