@@ -48,6 +48,7 @@ DISPATCH_FACADE_PUBLIC_API: frozenset[str] = frozenset(
         "get_my_task",
         "get_platform_task_job_state",
         "get_task_kind_descriptor",
+        "is_platform_task_job_abandoned",
         "list_my_tasks",
         "list_platform_tasks",
         "list_registered_task_kinds",

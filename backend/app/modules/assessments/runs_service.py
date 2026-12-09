@@ -51,7 +51,6 @@ from app.core.errors import AppError, ErrorCode
 from app.core.pagination import clamp_page_size
 from app.core.secret_box import SecretBox
 from app.core.settings import Settings
-from app.db.platform.task_dispatches import TaskDispatch
 from app.db.platform.tenants import TenantMembership, TenantMembershipStatus
 from app.db.tenant.assessments import (
     AssessmentFormulaVersion,
@@ -98,7 +97,6 @@ from app.notifications.notify import EmployeeRecipient, notify
 from app.notifications.templates import TemplateCode
 from app.tasks.dispatch import (
     TaskCenterMeta,
-    TaskStatus,
     enqueue_tenant_task,
     is_platform_task_job_abandoned,
     mark_failed,
@@ -465,23 +463,15 @@ async def _reclaim_interrupted_batch(
         now=now,
         platform_session=platform_session,
     )
-    dispatch_status = (
-        await platform_session.execute(
-            select(TaskDispatch.status).where(
-                TaskDispatch.tenant_id == tenant_id,
-                TaskDispatch.business_op_id == batch_row.task_business_op_id,
-            )
-        )
-    ).scalar_one()
-    if dispatch_status in (TaskStatus.QUEUED.value, TaskStatus.RUNNING.value):
-        await mark_failed(
-            platform_session,
-            tenant_id=tenant_id,
-            business_op_id=batch_row.task_business_op_id,
-            error_message=_RUN_INTERRUPTED_MSG,
-            retryable=False,
-            stage_label="计算任务已中断",
-        )
+    await mark_failed(
+        platform_session,
+        tenant_id=tenant_id,
+        business_op_id=batch_row.task_business_op_id,
+        error_message=_RUN_INTERRUPTED_MSG,
+        retryable=False,
+        stage_label="计算任务已中断",
+        only_if_unfinished=True,
+    )
     return True
 
 
