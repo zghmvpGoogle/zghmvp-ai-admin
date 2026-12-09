@@ -205,11 +205,25 @@ export function resolveApprovalError(error: unknown): ApprovalErrorResolution | 
           shouldRefresh: true,
         }
       }
-      case ErrorCode.APPROVAL_NO_SECOND_APPROVER:
+      case ErrorCode.APPROVAL_NO_SECOND_APPROVER: {
+        const reason = typeof error.detail?.reason === 'string' ? error.detail.reason : null
+        if (reason === 'single_tenant_admin') {
+          return {
+            message: '当前仅有 1 名可用租户管理员，不存在可用的第二审批人，请先完成第二名管理员补位后再发起高危审批。',
+            shouldRefresh: false,
+          }
+        }
+        if (reason === 'no_other_platform_admin') {
+          return {
+            message: '当前无其他可用平台管理员可执行跨层级复核，请先通过服务器命令补充平台管理员。',
+            shouldRefresh: false,
+          }
+        }
         return {
           message: '当前不存在可用的第二审批人，请先完成第二名管理员补位后再发起高危审批。',
           shouldRefresh: false,
         }
+      }
       case ErrorCode.OBJECT_VERSION_CONFLICT:
         return {
           message: '审批单已被其他管理员更新，已为您刷新最新状态',
