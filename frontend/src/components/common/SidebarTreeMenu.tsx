@@ -50,7 +50,7 @@ export const TENANT_SIDEBAR_GROUPS: readonly SidebarGroupDefinition[] = [
     key: 'tenant.assessment_analytics',
     title: '考核与分析',
     icon: BarChart3,
-    menuKeys: ['tenant.assessment.data_sources'],
+    menuKeys: ['tenant.assessment.schemes', 'tenant.assessment.data_sources'],
   },
   {
     key: 'tenant.org_people',
@@ -179,6 +179,9 @@ export function buildSidebarGroups(
 }
 
 function renderChildMenuIcon(menuKey: string) {
+  if (menuKey.includes('assessment.schemes')) {
+    return <FileSpreadsheet className="size-4 shrink-0" aria-hidden="true" />
+  }
   if (menuKey.includes('data_source')) {
     return <Database className="size-4 shrink-0" aria-hidden="true" />
   }

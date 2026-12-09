@@ -6,6 +6,7 @@ import type { SessionMenuItem } from '@/api/generated/model'
 import { SidebarTreeMenu } from '@/components/common/SidebarTreeMenu'
 
 const FULL_TENANT_MENUS: readonly SessionMenuItem[] = [
+  { key: 'tenant.assessment.schemes', title: '考核方案', path: '/assessment/schemes' },
   { key: 'tenant.assessment.data_sources', title: '数据源管理', path: '/assessment/data-sources' },
   { key: 'tenant.org.departments', title: '部门管理', path: '/system/departments' },
   { key: 'tenant.users.employees', title: '用户管理', path: '/system/users' },

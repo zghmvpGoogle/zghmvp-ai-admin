@@ -1319,6 +1319,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         permission=ASSESSMENT_DATA_SOURCE_READ,
         order=80,
     ),
+    MenuDescriptor(
+        key="tenant.assessment.schemes",
+        title="考核方案",
+        path="/assessment/schemes",
+        session_type=SessionType.TENANT,
+        permission=ASSESSMENT_SCHEME_READ,
+        order=81,
+    ),
 )
 
 

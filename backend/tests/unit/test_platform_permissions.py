@@ -502,6 +502,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         ("tenant.files", "文件管理", "/system/files"),
         ("tenant.audit", "审计日志", "/system/audit"),
         ("tenant.assessment.data_sources", "数据源管理", "/assessment/data-sources"),
+        ("tenant.assessment.schemes", "考核方案", "/assessment/schemes"),
     ]
     assert [(m.key, m.title, m.path) for m in filter_menus_for_session(SessionType.TENANT, {USER_EMPLOYEE_READ})] == [
         ("tenant.users.employees", "用户管理", "/system/users"),
