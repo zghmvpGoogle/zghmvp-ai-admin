@@ -101,7 +101,7 @@
 
 | 资源 | 位置 | 版本 | 说明 |
 | --- | --- | --- | --- |
-| HeroUI DESIGN.md | `frontend/DESIGN.md` | 从 `https://heroui.com/react/DESIGN.md` 下载的默认主题版，sha256 `29fb406ffad4e5a642a4fc2e6cc01de9ba9fb0df21c1474e85f990770ae8e2b9`（`scripts/install-heroui-skills.sh --with-design-md` 校验后写入） | 尚未按本项目主题改写；主题定稿后用 heroui-theming 技能改写，以后主题每次改动都要同步更新 |
+| 项目设计规范 DESIGN.md | `frontend/DESIGN.md` | 项目自有版本：由 HeroUI 官方 DESIGN.md 改写为“极客蓝混合”品牌主题（主题源 `frontend/src/themes/brand/index.css`） | 所有视觉与交互决策以它为准；主题改动时同步更新 |
 | HeroUI 包内文档 | `frontend/node_modules/@heroui/react/docs/llms.txt` | 与 `@heroui/react` 3.2.8 一致 | 写组件前先读 |
 | AI SDK 包内文档 | `frontend/node_modules/ai/docs/` | 与 `ai` 7.0.188 一致 | 写 AI 前端代码前先读 |
 | 各库 llms.txt | 见 `frontend/AGENTS.md`、`backend/AGENTS.md` 的文档索引 | 在线最新版 | 按需读取 |
@@ -115,7 +115,7 @@
   - **环境复现**：直接拉取 Git 仓库即可，不要运行会改写本地受控补丁的 `install` / `add`；只读核对使用 `npx skills@1.10.1 install --dry-run --frozen-lockfile -a claude-code codex`。
   - **按锁定提交重拉上游基线（仅对比/审计用）**：使用上表带 `/tree/<commit>` 的固定提交 URL，避免静默拉取上游默认分支变动。
   - **显式升级并重审上游技能**：先选定目标新提交 SHA，在独立分支运行 `npx skills@1.10.1 add https://github.com/<owner>/<repo>/tree/<新commit> --skill <名称> -a claude-code codex -y`（会更新 `skills-lock.json`），逐项安全审阅 `git diff .agents/skills`，重新核对并合入上文“本地受控补丁”清单，并同步更新 `docs/licenses/` 与本文表格，最后运行 `node --test scripts/dev-env.test.mjs` 校验技能清单与软链。不要运行无确认的 `npx skills update` 或不带提交锁定的默认分支命令。
-- **HeroUI 技能与 DESIGN.md**：运行 `scripts/install-heroui-skills.sh`。摘要不一致时脚本会停下：先人工审阅新的官方安装脚本、技能压缩包（或 DESIGN.md）的内容，确认无误后把新的 sha256 写进脚本和本文，再重新运行。DESIGN.md 更新后要重新套用本项目主题。
+- **HeroUI 技能与 DESIGN.md**：运行 `scripts/install-heroui-skills.sh`。摘要不一致时脚本会停下：先人工审阅新的官方安装脚本、技能压缩包（或 DESIGN.md）的内容，确认无误后把新的 sha256 写进脚本和本文，再重新运行。`frontend/DESIGN.md` 已是项目自有版本，不要用 `--with-design-md` 覆盖；只有确实要对照官方新版时才下载到别处比较。
 - **TanStack 技能**：升级 `frontend` 中的 TanStack 包后执行 `pnpm exec intent install`（更新 `AGENTS.md` 中的块）；要调整允许清单用 `pnpm exec intent install --review`。
 - **依赖**：前端用 `pnpm add -E <包>@<版本>`，后端用 `uv add <包>==<版本>`；新增依赖先按方案的选型原则评估并在方案中登记，经批准后才能加入锁文件。
 
