@@ -889,8 +889,6 @@ export function AssessmentFormulaWorkbenchPage({
             <AssessmentFormulaVersionHistoryPanel
               versions={allVersions}
               currentVersionId={version.id}
-              approvals={formulaApprovals}
-              activeApprovalDetail={resolvedApprovalDetail}
               canEditFormula={canEditFormula}
               canReadApprovals={canReadApprovals}
               isFetching={versionsQuery.isFetching}
@@ -920,8 +918,6 @@ export function AssessmentFormulaWorkbenchPage({
         <AssessmentFormulaVersionHistoryPanel
           versions={allVersions}
           currentVersionId={version.id}
-          approvals={formulaApprovals}
-          activeApprovalDetail={resolvedApprovalDetail}
           canEditFormula={canEditFormula}
           canReadApprovals={canReadApprovals}
           isFetching={versionsQuery.isFetching}

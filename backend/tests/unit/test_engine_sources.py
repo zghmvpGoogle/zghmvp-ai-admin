@@ -344,3 +344,28 @@ def test_validator_catches_unmatched_employee_nos() -> None:
     ok_report = validate_assessment_input(df, formula, active_employee_nos=["E001", "E888", "E999"])
     assert ok_report.ok is True
     assert ok_report.issues == []
+
+
+def test_validator_catches_blank_and_whitespace_padded_employee_nos() -> None:
+    """回归校验：空白字符串、仅空格与含首尾空格的工号必须在阶段 2 被 EMPLOYEE_MATCH 拦下，不得流入阶段 3。"""
+    formula = _load_oct_formula()
+    df = pl.DataFrame(
+        {
+            "employee_no": ["E001", " E001 ", "", "   "],
+            "department_code": ["SALES", "SALES", "SALES", "SALES"],
+            "sales_actual": [100.0, 110.0, 90.0, 80.0],
+            "sales_target": [100.0, 100.0, 100.0, 100.0],
+            "collected_amount": [95.0, 95.0, 95.0, 95.0],
+            "billed_amount": [100.0, 100.0, 100.0, 100.0],
+            "bonus_points": [0.0, 0.0, 0.0, 0.0],
+        }
+    )
+    report = validate_assessment_input(df, formula, active_employee_nos=["E001"])
+    assert report.ok is False
+    emp_issues = [i for i in report.issues if i.dimension is ValidationDimension.EMPLOYEE_MATCH]
+    assert len(emp_issues) == 1
+    assert emp_issues[0].code == "unmatched_employee_no"
+    assert emp_issues[0].affected_count == 3
+    assert set(emp_issues[0].sample_keys) == {"", "   ", " E001 "}
+    assert "空白工号" in emp_issues[0].message
+    assert "含首尾空白" in emp_issues[0].message

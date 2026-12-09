@@ -724,7 +724,11 @@ def test_assessment_ai_page_specs_and_readonly_tools_full_boundary(tmp_path: Pat
                 r_filter = client.post(
                     "/api/v1/tenant/ai/list-filter",
                     headers=_auth(mgr_s1_tok),
-                    json={"page_key": "assessments.results", "query": "销售一部 80 分以下的人"},
+                    json={
+                        "page_key": "assessments.results",
+                        "query": "销售一部 80 分以下的人",
+                        "current_filter": {"keyword": "张三 E1001", "min_score": 50},
+                    },
                 )
                 assert r_filter.status_code == 200, r_filter.text
                 f_body = r_filter.json()
@@ -735,14 +739,38 @@ def test_assessment_ai_page_specs_and_readonly_tools_full_boundary(tmp_path: Pat
                 assert f_body["filter"]["sort_by"] == "total_score"
                 assert f_body["filter"]["sort_order"] == "asc"
 
-                # 校验发往模型的上下文：仅含销售一部，不含财务部与任何员工 PII
+                # 校验发往模型的上下文：仅含销售一部，不含财务部、任何员工 PII 以及历史 current_filter.keyword
                 assert len(model_calls) == 1
                 filter_prompt = model_calls[-1]["messages"]
                 assert "销售一部" in filter_prompt
                 assert "财务部" not in filter_prompt
                 assert str(finance_dept) not in filter_prompt
+                assert "张三" not in filter_prompt
+                assert "E1001" not in filter_prompt
                 for pii in all_pii_tokens:
                     assert pii not in filter_prompt
+
+                # 模型返回无效 UUID 作为 scheme_id/department_id 时，应顺延回退匹配有效的 scheme_name/department_name
+                mode_state["structured_args"] = {
+                    "scheme_id": "00000000-0000-4000-8000-000000009999",
+                    "scheme_name": "销售月度绩效方案",
+                    "department_id": "00000000-0000-4000-8000-000000008888",
+                    "department_name": "销售一部",
+                    "max_score": 85,
+                    "explanation": "按名称回退命中方案与部门",
+                    "unresolved": [],
+                }
+                r_filter_fallback = client.post(
+                    "/api/v1/tenant/ai/list-filter",
+                    headers=_auth(mgr_s1_tok),
+                    json={"page_key": "assessments.results", "query": "销售一部销售月度绩效方案 85 分以下"},
+                )
+                assert r_filter_fallback.status_code == 200, r_filter_fallback.text
+                fb_body = r_filter_fallback.json()
+                assert fb_body["filter"]["scheme_id"] == scheme_id
+                assert fb_body["filter"]["department_id"] == str(sales1_dept)
+                assert fb_body["filter"]["max_score"] == 85.0
+                assert fb_body["unresolved"] == []
 
                 # 模型越权臆造范围外财务部 ID -> 服务端再校验器剔除并写入 unresolved
                 mode_state["structured_args"] = {
@@ -939,6 +967,17 @@ def test_assessment_ai_page_specs_and_readonly_tools_full_boundary(tmp_path: Pat
                 assert s1_output["participant_count"] == 2
                 assert len(s1_output["department_averages"]) == 1
                 assert s1_output["department_averages"][0]["department_name"] == "销售一部"
+                assert [b["band_label"] for b in s1_output["score_bands"]] == [
+                    "60 分以下",
+                    "60–69 分",
+                    "70–79 分",
+                    "80–89 分",
+                    "90–100 分",
+                    "100 分以上",
+                ]
+                assert sum(b["count"] for b in s1_output["score_bands"]) == 2
+                assert len(s1_output["metric_averages"]) == len(formula.metrics)
+                assert [m["metric_code"] for m in s1_output["metric_averages"]] == [m.code for m in formula.metrics]
                 assert [s["employee_label"] for s in s1_output["top_samples"]] == ["员工 #1", "员工 #2"]
                 assert "财务部" not in json.dumps(s1_output, ensure_ascii=False)
 
@@ -1076,5 +1115,116 @@ def test_assessment_ai_page_specs_and_readonly_tools_full_boundary(tmp_path: Pat
                     e for e in _parse_sse_events(r_ind_tb.text) if e.get("type") == "tool-output-available"
                 )
                 assert ind_tb_evt["output"] == "无权限或不存在"
+
+                # E4) 多可见方案省略 scheme：遍历全部可见方案（不局限于字母序首个方案），
+                # 唯一命中返回解释，多方案重名返回 VALIDATION_FAILED
+                second_formula_dict = formula.model_dump(mode="json")
+                second_formula_dict["formula_code"] = "sales_extra_ai"
+                second_formula_dict["name"] = "A类销售拓展专项方案"
+                second_formula_dict["metrics"] = [
+                    second_formula_dict["metrics"][0],
+                    {
+                        **second_formula_dict["metrics"][0],
+                        "code": "expansion_sla",
+                        "name": "拓展响应时效",
+                        "weight": 0.4,
+                    },
+                ]
+                second_formula_dict["metrics"][0] = {**second_formula_dict["metrics"][0], "weight": 0.6}
+                r_second_scheme = client.post(
+                    "/api/v1/tenant/assessments/schemes",
+                    headers=admin_headers,
+                    json={
+                        "code": "sales_extra_ai",
+                        "name": "A类销售拓展专项方案",
+                        "department_id": str(sales1_dept),
+                        "default_data_source_id": ds_id,
+                    },
+                )
+                assert r_second_scheme.status_code == 201, r_second_scheme.text
+                second_scheme_id = r_second_scheme.json()["id"]
+                r_second_ver = client.post(
+                    f"/api/v1/tenant/assessments/schemes/{second_scheme_id}/versions",
+                    headers=admin_headers,
+                    json={"effective_month": "2026-11", "formula_definition": second_formula_dict},
+                )
+                assert r_second_ver.status_code == 201, r_second_ver.text
+                second_ver_id = UUID(r_second_ver.json()["id"])
+
+                async def _publish_second_formula() -> None:
+                    p_eng = create_platform_engine(p_url)
+                    p_fac = create_platform_session_factory(p_eng)
+                    pool = TenantEnginePool()
+                    try:
+                        async with (
+                            p_fac() as p_s,
+                            open_tenant_session(ta.tenant_id, platform_session=p_s, engine_pool=pool) as t_s,
+                        ):
+                            ver2 = (
+                                await t_s.execute(
+                                    select(AssessmentFormulaVersion).where(AssessmentFormulaVersion.id == second_ver_id)
+                                )
+                            ).scalar_one()
+                            ver2.status = AssessmentFormulaVersionStatus.PUBLISHED.value
+                            ver2.confirmed_metric_codes = [m["code"] for m in second_formula_dict["metrics"]]
+                            ver2.trial_passed = True
+                            ver2.trial_passed_hash = ver2.definition_hash
+                            ver2.published_at = now
+                            ver2.published_approval_id = uuid4()
+                            await t_s.commit()
+                    finally:
+                        await pool.dispose_all()
+                        await p_eng.dispose()
+
+                asyncio.run(_publish_second_formula())
+
+                # 仅存在于字母序靠后的「销售月度绩效方案」的指标（formula.metrics[1]）省略 scheme 时仍能唯一命中
+                second_only_metric = formula.metrics[1]
+                model_calls.clear()
+                mode_state["chat_tool_calls"] = [
+                    ToolCallPart(
+                        tool_name="assessment_indicator_explain",
+                        args={"indicator": second_only_metric.code, "assessment_month": "2026-11"},
+                        tool_call_id="tc_ind_multi_unique",
+                    )
+                ]
+                conv_multi_u = client.post("/api/v1/tenant/ai/conversations", headers=_auth(mgr_s1_tok)).json()[
+                    "conversation_id"
+                ]
+                r_ind_mu = client.post(
+                    f"/api/v1/tenant/ai/conversations/{conv_multi_u}/chat",
+                    headers=_auth(mgr_s1_tok),
+                    json={"messages": [_ui_user_msg(f"解释 {second_only_metric.code}")]},
+                )
+                assert r_ind_mu.status_code == 200, r_ind_mu.text
+                ind_mu_evt = next(
+                    e for e in _parse_sse_events(r_ind_mu.text) if e.get("type") == "tool-output-available"
+                )
+                assert ind_mu_evt["output"]["scheme_code"] == "sales_monthly_ai"
+                assert ind_mu_evt["output"]["metric_code"] == second_only_metric.code
+
+                # 两个可见方案均有同名指标（first_metric.code）且省略 scheme ->
+                # 触发 VALIDATION_FAILED 提示列出两个方案名
+                model_calls.clear()
+                mode_state["chat_tool_calls"] = [
+                    ToolCallPart(
+                        tool_name="assessment_indicator_explain",
+                        args={"indicator": first_metric.code, "assessment_month": "2026-11"},
+                        tool_call_id="tc_ind_multi_ambig",
+                    )
+                ]
+                conv_multi_a = client.post("/api/v1/tenant/ai/conversations", headers=_auth(mgr_s1_tok)).json()[
+                    "conversation_id"
+                ]
+                r_ind_ma = client.post(
+                    f"/api/v1/tenant/ai/conversations/{conv_multi_a}/chat",
+                    headers=_auth(mgr_s1_tok),
+                    json={"messages": [_ui_user_msg(f"解释 {first_metric.code}")]},
+                )
+                assert r_ind_ma.status_code == 200, r_ind_ma.text
+                retry_messages = "\n".join(str(c["messages"]) for c in model_calls)
+                assert "A类销售拓展专项方案" in retry_messages
+                assert "销售月度绩效方案" in retry_messages
+                assert "请指定具体考核方案" in retry_messages
         finally:
             asyncio.run(cleanup_golden_sample(sample))

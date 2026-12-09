@@ -234,14 +234,11 @@ async def _find_published_formula_for_month(
 
 
 def _parse_validation_issues(raw: object) -> list[InputValidationIssue]:
-    if not isinstance(raw, list):
+    if raw is None or raw == []:
         return []
-    parsed: list[InputValidationIssue] = []
-    for item in raw:
-        if isinstance(item, dict):
-            with contextlib.suppress(Exception):
-                parsed.append(InputValidationIssue.model_validate(item))
-    return parsed
+    if not isinstance(raw, list):
+        raise ValueError(f"计算批次 validation_issues JSONB 结构非法：期望数组，实际为 {type(raw).__name__}")
+    return [InputValidationIssue.model_validate(item) for item in raw]
 
 
 def _parse_stage_timings(raw: object) -> dict[str, int]:

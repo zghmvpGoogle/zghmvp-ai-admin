@@ -11,7 +11,7 @@ import {
   RefreshCw,
   Scale,
 } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { useState } from 'react'
 
 import {
   ErrorCode,
@@ -34,8 +34,6 @@ export interface AssessmentResultDrillDownModalProps {
   /** 列表页传入的轻量行摘要，用于在接口加载期间提前展示姓名与月份减少闪烁 */
   initialItem?: AssessmentResultItem | null
   sessionManager?: SessionManager
-  /** #218 预留：弹窗头部单条结果 AI 摘要（<AiSummary>）扩展槽位 */
-  aiSummarySlot?: ReactNode | ((detail: AssessmentResultDetail) => ReactNode)
   onClose: () => void
 }
 
@@ -572,7 +570,6 @@ export function AssessmentResultDrillDownModal({
   resultId,
   initialItem = null,
   sessionManager = defaultSessionManager,
-  aiSummarySlot,
   onClose,
 }: AssessmentResultDrillDownModalProps) {
   const isOpen = resultId !== null
@@ -589,24 +586,15 @@ export function AssessmentResultDrillDownModal({
   const headerIsCurrent = detail?.is_current_batch ?? initialItem?.is_current_batch ?? null
   const headerFormulaVersionNo = detail?.formula_version.version_no ?? initialItem?.formula_version_no ?? null
 
-  const renderedAiSlot =
-    aiSummarySlot !== undefined ? (
-      typeof aiSummarySlot === 'function' ? (
-        detail ? (
-          aiSummarySlot(detail)
-        ) : null
-      ) : (
-        aiSummarySlot
-      )
-    ) : detail ? (
-      <AiSummary
-        pageKey="assessments.result"
-        target={{ record_id: detail.id }}
-        requiredPermission={ASSESSMENT_PERMISSIONS.resultRead}
-        label="AI 解读摘要"
-        sessionManager={sessionManager}
-      />
-    ) : null
+  const aiSummaryNode = detail ? (
+    <AiSummary
+      pageKey="assessments.result"
+      target={{ record_id: detail.id }}
+      requiredPermission={ASSESSMENT_PERMISSIONS.resultRead}
+      label="AI 解读摘要"
+      sessionManager={sessionManager}
+    />
+  ) : null
 
   return (
     <Modal.Backdrop
@@ -635,7 +623,7 @@ export function AssessmentResultDrillDownModal({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              {renderedAiSlot}
+              {aiSummaryNode}
               {headerIsCurrent !== null ? (
                 <ProChip tone={headerIsCurrent ? 'success' : 'default'}>
                   {headerIsCurrent ? '当前生效批次' : '历史计算批次'}

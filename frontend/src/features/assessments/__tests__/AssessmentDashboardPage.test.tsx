@@ -468,4 +468,18 @@ describe('AssessmentDashboardPage 考核看板页', () => {
 
     expect(await screen.findByRole('heading', { name: '无权限访问' })).toBeInTheDocument()
   })
+
+  it('看板接口返回 403 时展示看板专属权限提示（绝不误报月度计算批次）', async () => {
+    server.use(
+      http.get('*/api/v1/tenant/assessments/dashboard/options', () => HttpResponse.json(SAMPLE_OPTIONS)),
+      http.get('*/api/v1/tenant/assessments/dashboard', () =>
+        HttpResponse.json({ code: 'PERMISSION_DENIED', message: 'forbidden', detail: null }, { status: 403 }),
+      ),
+    )
+
+    renderDashboardRoute(['assessment:dashboard:read'])
+
+    expect(await screen.findByText(/无权查看考核看板/)).toBeInTheDocument()
+    expect(screen.queryByText(/无权查看月度计算批次/)).not.toBeInTheDocument()
+  })
 })

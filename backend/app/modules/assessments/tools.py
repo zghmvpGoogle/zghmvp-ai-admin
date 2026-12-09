@@ -9,14 +9,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import AsyncGenerator, Mapping
 from typing import Any, Final
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.agent import AiRunDeps
 from app.ai.tools.registry import (
@@ -39,22 +41,26 @@ from app.modules.assessments.schemas import (
 from app.tenancy import open_tenant_session
 
 _YEAR_MONTH_RE: Final[re.Pattern[str]] = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
-_IDENTITY_INPUT_COLUMNS: Final[frozenset[str]] = frozenset(
-    {
-        "employee_no",
-        "employee_name",
-        "display_name",
-        "employee_id",
-        "account_id",
-        "phone",
-        "mobile",
-        "employee_phone",
-        "email",
-        "id_card",
-        "username",
-        "login",
-    }
-)
+
+
+@contextlib.asynccontextmanager
+async def _open_readonly_tenant_sessions(deps: AiRunDeps) -> AsyncGenerator[tuple[AsyncSession, AsyncSession]]:
+    """统一打开只读 REPEATABLE READ 租户会话与配套平台会话（供本模块只读 AI 工具与页面 AI 规格复用）。"""
+    now = deps.now()
+    async with (
+        deps.platform_session_factory() as p_sess,
+        open_tenant_session(
+            deps.tenant_id,
+            platform_session=p_sess,
+            engine_pool=deps.engine_pool,
+            now=now,
+        ) as t_sess,
+    ):
+        if p_sess.in_transaction():
+            await p_sess.rollback()
+        async with t_sess.begin():
+            await t_sess.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+            yield t_sess, p_sess
 
 
 # ---------------------------------------------------------------------------
@@ -177,29 +183,16 @@ async def assessment_results_summary_tool(
     deps: AiRunDeps,
     params: AssessmentResultsSummaryParams,
 ) -> AssessmentResultsSummaryOutput:
-    now = deps.now()
-    async with (
-        deps.platform_session_factory() as p_sess,
-        open_tenant_session(
-            deps.tenant_id,
-            platform_session=p_sess,
-            engine_pool=deps.engine_pool,
-            now=now,
-        ) as t_sess,
-    ):
-        if p_sess.in_transaction():
-            await p_sess.rollback()
-        async with t_sess.begin():
-            await t_sess.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-            summary = await results_service.summarize_scoped_assessment_results(
-                deps.tenant_context,
-                t_sess,
-                p_sess,
-                scheme=params.scheme,
-                assessment_month=params.assessment_month,
-                department=params.department,
-                sample_limit=params.sample_limit,
-            )
+    async with _open_readonly_tenant_sessions(deps) as (t_sess, p_sess):
+        summary = await results_service.summarize_scoped_assessment_results(
+            deps.tenant_context,
+            t_sess,
+            p_sess,
+            scheme=params.scheme,
+            assessment_month=params.assessment_month,
+            department=params.department,
+            sample_limit=params.sample_limit,
+        )
 
     return AssessmentResultsSummaryOutput(
         scheme_code=summary.scheme_code,
@@ -344,28 +337,15 @@ async def assessment_indicator_explain_tool(
     deps: AiRunDeps,
     params: AssessmentIndicatorExplainParams,
 ) -> AssessmentIndicatorExplainOutput:
-    now = deps.now()
-    async with (
-        deps.platform_session_factory() as p_sess,
-        open_tenant_session(
-            deps.tenant_id,
-            platform_session=p_sess,
-            engine_pool=deps.engine_pool,
-            now=now,
-        ) as t_sess,
-    ):
-        if p_sess.in_transaction():
-            await p_sess.rollback()
-        async with t_sess.begin():
-            await t_sess.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-            explained = await results_service.explain_scoped_assessment_indicator(
-                deps.tenant_context,
-                t_sess,
-                p_sess,
-                indicator=params.indicator,
-                scheme=params.scheme,
-                assessment_month=params.assessment_month,
-            )
+    async with _open_readonly_tenant_sessions(deps) as (t_sess, p_sess):
+        explained = await results_service.explain_scoped_assessment_indicator(
+            deps.tenant_context,
+            t_sess,
+            p_sess,
+            indicator=params.indicator,
+            scheme=params.scheme,
+            assessment_month=params.assessment_month,
+        )
 
     return AssessmentIndicatorExplainOutput(
         scheme_code=explained.scheme_code,
@@ -453,25 +433,12 @@ async def prepare_assessment_results_list_filter(
     query_text: str,
     current_filter: Mapping[str, Any],
 ) -> ListFilterContextBundle:
-    now = deps.now()
-    async with (
-        deps.platform_session_factory() as p_sess,
-        open_tenant_session(
-            deps.tenant_id,
-            platform_session=p_sess,
-            engine_pool=deps.engine_pool,
-            now=now,
-        ) as t_sess,
-    ):
-        if p_sess.in_transaction():
-            await p_sess.rollback()
-        async with t_sess.begin():
-            await t_sess.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-            options = await results_service.list_assessment_result_options(
-                deps.tenant_context,
-                t_sess,
-                p_sess,
-            )
+    async with _open_readonly_tenant_sessions(deps) as (t_sess, p_sess):
+        options = await results_service.list_assessment_result_options(
+            deps.tenant_context,
+            t_sess,
+            p_sess,
+        )
 
     visible_schemes = [{"scheme_id": str(s.id), "scheme_code": s.code, "name": s.name} for s in options.schemes]
     visible_departments = [
@@ -533,6 +500,7 @@ async def prepare_assessment_results_list_filter(
         },
     ]
 
+    # 严禁将历史 keyword（员工姓名/工号）外发给外部模型
     safe_current = {
         k: v
         for k, v in current_filter.items()
@@ -545,7 +513,6 @@ async def prepare_assessment_results_list_filter(
             "max_score",
             "sort_by",
             "sort_order",
-            "keyword",
         }
     }
     egress_payload: dict[str, Any] = {
@@ -559,26 +526,28 @@ async def prepare_assessment_results_list_filter(
     }
 
     def _resolve_visible_scheme(raw_id: str | None, raw_name: str | None) -> tuple[UUID | None, bool]:
+        saw_value = False
         for raw in (raw_id, raw_name):
             if raw is None or not raw.strip():
                 continue
+            saw_value = True
             key = raw.strip()
             matched = scheme_by_id.get(key) or scheme_by_code.get(key.lower()) or scheme_by_name.get(key.lower())
             if matched is not None:
                 return matched, True
-            return None, False
-        return None, True
+        return (None, False) if saw_value else (None, True)
 
     def _resolve_visible_department(raw_id: str | None, raw_name: str | None) -> tuple[UUID | None, bool]:
+        saw_value = False
         for raw in (raw_id, raw_name):
             if raw is None or not raw.strip():
                 continue
+            saw_value = True
             key = raw.strip()
             matched = dept_by_id.get(key) or dept_by_name.get(key.lower())
             if matched is not None:
                 return matched, True
-            return None, False
-        return None, True
+        return (None, False) if saw_value else (None, True)
 
     def _validate(raw_output: BaseModel) -> tuple[dict[str, Any], str, list[str]]:
         assert isinstance(raw_output, AssessmentResultsFilterProposal)
@@ -685,27 +654,14 @@ async def prepare_single_assessment_result_summary(
             detail={"fields": [{"loc": ["body", "target"], "code": "invalid_target", "message": "必须提供 record_id"}]},
         )
 
-    now = deps.now()
-    async with (
-        deps.platform_session_factory() as p_sess,
-        open_tenant_session(
-            deps.tenant_id,
+    async with _open_readonly_tenant_sessions(deps) as (t_sess, p_sess):
+        detail = await results_service.load_scoped_assessment_result_detail(
+            deps.tenant_context,
+            t_sess,
+            result_id=record_id,
             platform_session=p_sess,
-            engine_pool=deps.engine_pool,
-            now=now,
-        ) as t_sess,
-    ):
-        if p_sess.in_transaction():
-            await p_sess.rollback()
-        async with t_sess.begin():
-            await t_sess.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-            detail = await results_service.load_scoped_assessment_result_detail(
-                deps.tenant_context,
-                t_sess,
-                result_id=record_id,
-                platform_session=p_sess,
-                include_sensitive_fields=False,
-            )
+            include_sensitive_fields=False,
+        )
 
     # 严格匿名化外发载荷：绝不包含 employee_id / employee_no / employee_name / employee_phone
     anonymized_metrics: list[dict[str, Any]] = []
@@ -713,7 +669,7 @@ async def prepare_single_assessment_result_summary(
         safe_inputs = [
             {"label": ri.label, "value": ri.value}
             for ri in m.raw_inputs
-            if ri.column_name.lower() not in _IDENTITY_INPUT_COLUMNS
+            if ri.column_name.lower() not in results_service.IDENTITY_INPUT_COLUMNS
         ]
         safe_steps = [
             {

@@ -43,23 +43,35 @@ DASHBOARD_TREND_MONTHS: Final[int] = 12
 
 
 @dataclass(frozen=True, slots=True)
-class _ScoreBucketSpec:
+class ScoreBucketSpec:
     key: AssessmentScoreBucketKey
     label: str
     min_score: float | None
     max_score: float | None
 
 
-# 每 10 分一档的标准分档定义（无间隙覆盖全部实数得分）：
+# 每 10 分一档的标准分档定义（无间隙覆盖全部实数得分，供考核看板与 AI 汇总共用）：
 # lt_60: (-inf, 60), 60_69: [60, 70), 70_79: [70, 80), 80_89: [80, 90), 90_100: [90, 100], gt_100: (100, +inf)
-_SCORE_BUCKET_SPECS: Final[tuple[_ScoreBucketSpec, ...]] = (
-    _ScoreBucketSpec(key="lt_60", label="60 分以下", min_score=None, max_score=60.0),
-    _ScoreBucketSpec(key="60_69", label="60–69 分", min_score=60.0, max_score=70.0),
-    _ScoreBucketSpec(key="70_79", label="70–79 分", min_score=70.0, max_score=80.0),
-    _ScoreBucketSpec(key="80_89", label="80–89 分", min_score=80.0, max_score=90.0),
-    _ScoreBucketSpec(key="90_100", label="90–100 分", min_score=90.0, max_score=100.0),
-    _ScoreBucketSpec(key="gt_100", label="100 分以上", min_score=100.0, max_score=None),
+SCORE_BUCKET_SPECS: Final[tuple[ScoreBucketSpec, ...]] = (
+    ScoreBucketSpec(key="lt_60", label="60 分以下", min_score=None, max_score=60.0),
+    ScoreBucketSpec(key="60_69", label="60–69 分", min_score=60.0, max_score=70.0),
+    ScoreBucketSpec(key="70_79", label="70–79 分", min_score=70.0, max_score=80.0),
+    ScoreBucketSpec(key="80_89", label="80–89 分", min_score=80.0, max_score=90.0),
+    ScoreBucketSpec(key="90_100", label="90–100 分", min_score=90.0, max_score=100.0),
+    ScoreBucketSpec(key="gt_100", label="100 分以上", min_score=100.0, max_score=None),
 )
+
+
+def score_bucket_case_expr() -> sa.Label[str]:
+    """返回与 SCORE_BUCKET_SPECS 完全一致的 SQL CASE WHEN 分档键表达式。"""
+    return sa.case(
+        (AssessmentResult.total_score < 60, "lt_60"),
+        (AssessmentResult.total_score < 70, "60_69"),
+        (AssessmentResult.total_score < 80, "70_79"),
+        (AssessmentResult.total_score < 90, "80_89"),
+        (AssessmentResult.total_score <= 100, "90_100"),
+        else_="gt_100",
+    ).label("bucket_key")
 
 
 def shift_year_month(year_month: str, delta_months: int) -> str:
@@ -389,14 +401,7 @@ async def get_assessment_dashboard(
     )
 
     # 4) 得分分布（每 10 分一档，SQL CASE WHEN 分组聚合）
-    bucket_case = sa.case(
-        (AssessmentResult.total_score < 60, "lt_60"),
-        (AssessmentResult.total_score < 70, "60_69"),
-        (AssessmentResult.total_score < 80, "70_79"),
-        (AssessmentResult.total_score < 90, "80_89"),
-        (AssessmentResult.total_score <= 100, "90_100"),
-        else_="gt_100",
-    ).label("bucket_key")
+    bucket_case = score_bucket_case_expr()
     bucket_rows = (
         await tenant_session.execute(
             select(bucket_case, func.count(AssessmentResult.id))
@@ -417,7 +422,7 @@ async def get_assessment_dashboard(
             count=bucket_counts.get(spec.key, 0),
             ratio=round(bucket_counts.get(spec.key, 0) / curr_stats.participant_count, 4),
         )
-        for spec in _SCORE_BUCKET_SPECS
+        for spec in SCORE_BUCKET_SPECS
     ]
 
     # 5) 固化部门平均分对比（SQL GROUP BY department_id，按平均分降序）
@@ -508,7 +513,10 @@ async def get_assessment_dashboard(
 
 __all__ = [
     "DASHBOARD_TREND_MONTHS",
+    "SCORE_BUCKET_SPECS",
+    "ScoreBucketSpec",
     "get_assessment_dashboard",
     "list_assessment_dashboard_options",
+    "score_bucket_case_expr",
     "shift_year_month",
 ]

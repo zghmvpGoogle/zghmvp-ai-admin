@@ -368,28 +368,30 @@ def validate_assessment_input(
                 )
 
     # 维度 5：员工工号匹配系统有效成员员工（主人拍板 A：对不上的工号列入问题清单并停止计算）
+    # 与阶段 3 持久化查表保持 100% 精确一致：使用原始精确字符串（不 strip、不跳过空串/纯空白），
+    # 避免含首尾空白或空白字符串绕过阶段 2 后在落库阶段崩溃。
     if active_employee_nos is not None and has_key_col:
-        normalized_known = sorted({str(no).strip() for no in active_employee_nos if str(no).strip()})
-        known_series = pl.Series("_known_employee_nos", normalized_known, dtype=pl.String)
-        stripped_key = pl.col(key_col_name).cast(pl.String).str.strip_chars()
-        unmatched_lf = lf.filter(
-            pl.col(key_col_name).is_not_null() & (stripped_key != "") & (~stripped_key.is_in(known_series.implode()))
-        )
+        exact_known = sorted({str(no) for no in active_employee_nos if str(no)})
+        known_series = pl.Series("_known_employee_nos", exact_known, dtype=pl.String)
+        raw_key = pl.col(key_col_name).cast(pl.String)
+        unmatched_lf = lf.filter(pl.col(key_col_name).is_not_null() & (~raw_key.is_in(known_series.implode())))
         unmatched_stats = unmatched_lf.select(pl.len().alias("_cnt")).collect()
         unmatched_row_count = int(unmatched_stats["_cnt"][0])
         if unmatched_row_count > 0:
             unmatched_keys_df = (
-                unmatched_lf.select(stripped_key.alias("_emp_no"))
+                unmatched_lf.select(raw_key.alias("_emp_no"))
                 .unique()
                 .sort("_emp_no")
                 .head(_MAX_UNMATCHED_EMPLOYEE_KEYS)
                 .collect()
             )
             unmatched_keys = [str(v) for v in unmatched_keys_df["_emp_no"].to_list()]
-            total_distinct = int(
-                unmatched_lf.select(stripped_key.n_unique().alias("_distinct")).collect()["_distinct"][0]
-            )
-            preview_keys = "、".join(unmatched_keys[:_MAX_UNMATCHED_MESSAGE_KEYS])
+            total_distinct = int(unmatched_lf.select(raw_key.n_unique().alias("_distinct")).collect()["_distinct"][0])
+            preview_labels = [
+                "（空白工号）" if not k.strip() else (f"「{k}」（含首尾空白）" if k != k.strip() else k)
+                for k in unmatched_keys[:_MAX_UNMATCHED_MESSAGE_KEYS]
+            ]
+            preview_keys = "、".join(preview_labels)
             if total_distinct > _MAX_UNMATCHED_MESSAGE_KEYS:
                 keys_desc = f"{preview_keys} 等共 {total_distinct} 个工号"
             else:

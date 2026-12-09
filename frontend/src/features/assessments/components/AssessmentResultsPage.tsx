@@ -1,6 +1,6 @@
 import { Alert, Button, Input } from '@heroui/react'
 import { Award, Download, History, RotateCcw } from 'lucide-react'
-import { type ReactNode, useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import {
@@ -8,8 +8,9 @@ import {
   ListAssessmentResultsSortBy,
   ListAssessmentResultsSortOrder,
   type AssessmentResultBatchOption,
-  type AssessmentResultDetail,
+  type AssessmentResultDepartmentOption,
   type AssessmentResultItem,
+  type AssessmentResultSchemeOption,
 } from '@/api/generated/model'
 import { Sparkline } from '@/components/charts/Sparkline'
 import { hasPermission } from '@/components/common/Can'
@@ -34,7 +35,7 @@ import {
   useDownloadAssessmentResultExportFileMutation,
   usePollAssessmentResultExportMutation,
 } from '@/features/assessments/hooks'
-import { resolveRunPageError } from '@/features/assessments/utils/run-helpers'
+import { resolveResultsPageError } from '@/features/assessments/utils/run-helpers'
 import {
   parseProTableResultSortValue,
   toListAssessmentResultsApiParams,
@@ -48,20 +49,6 @@ export interface AssessmentResultsPageProps {
   search: AssessmentResultsSearchParams
   sessionManager?: SessionManager
   onSearchChange: (next: AssessmentResultsSearchParams) => void
-  /** #218 预留：QueryFilter 右侧自然语言筛选 <AiFilter> 入口 */
-  aiFilterSlot?: ReactNode
-  /** #216 预留：表格工具栏主操作区（正式导出按钮） */
-  toolbarPrimaryActions?: ReactNode
-  /** 工具栏次操作区扩展槽位 */
-  toolbarSecondaryActions?: ReactNode
-  /** 得分下钻弹窗回调（未传入时默认打开居中得分下钻弹窗 AssessmentResultDrillDownModal） */
-  onDrillDown?: (item: AssessmentResultItem) => void
-  /** #218 预留：得分下钻弹窗头部单条结果 AI 摘要（<AiSummary>）扩展槽位 */
-  renderDrillDownAiSlot?: (detail: AssessmentResultDetail) => ReactNode
-  /** #218 预留：单行附加操作按钮（如 AI 摘要） */
-  renderExtraRowActions?: (item: AssessmentResultItem) => readonly ProRowActionItem[]
-  /** #217 预留：员工近 6 个月得分迷你趋势列渲染 */
-  renderTrendCell?: (item: AssessmentResultItem) => ReactNode
   /** 异步导出等待态跳转任务中心回调 */
   onOpenTaskCenter?: () => void
   /** 浏览器文件下载触发器（供测试注入断言） */
@@ -154,11 +141,13 @@ function formatBatchOptionDescription(batch: AssessmentResultBatchOption): strin
 
 interface ResultsFilterBarProps {
   search: AssessmentResultsSearchParams
+  sessionManager: SessionManager
+  availableSchemes: readonly AssessmentResultSchemeOption[]
+  availableDepartments: readonly AssessmentResultDepartmentOption[]
   schemeFilterOptions: readonly ProSelectOption[]
   batchFilterOptions: readonly ProSelectOption[]
   departmentFilterOptions: readonly ProSelectOption[]
   isSubmitting: boolean
-  aiFilterSlot?: ReactNode
   onApply: (next: AssessmentResultsSearchParams) => void
   onReset: () => void
   onDraftContextChange: (context: { schemeId?: string; assessmentMonth?: string }) => void
@@ -166,11 +155,13 @@ interface ResultsFilterBarProps {
 
 function ResultsFilterBar({
   search,
+  sessionManager,
+  availableSchemes,
+  availableDepartments,
   schemeFilterOptions,
   batchFilterOptions,
   departmentFilterOptions,
   isSubmitting,
-  aiFilterSlot,
   onApply,
   onReset,
   onDraftContextChange,
@@ -182,7 +173,107 @@ function ResultsFilterBar({
   const [draftKeyword, setDraftKeyword] = useState<string>(search.keyword ?? '')
   const [draftMinScore, setDraftMinScore] = useState<number | null>(search.min_score ?? null)
   const [draftMaxScore, setDraftMaxScore] = useState<number | null>(search.max_score ?? null)
+  const [draftSortBy, setDraftSortBy] = useState<ListAssessmentResultsSortBy | undefined>(search.sort_by)
+  const [draftSortOrder, setDraftSortOrder] = useState<ListAssessmentResultsSortOrder | undefined>(search.sort_order)
   const [rangeError, setRangeError] = useState<string | null>(null)
+
+  // 严禁将 keyword（员工姓名/工号）外发至外部模型
+  const currentDraftAiFilter = useMemo<Record<string, unknown>>(
+    () => ({
+      ...(draftSchemeId ? { scheme_id: draftSchemeId } : {}),
+      ...(/^\d{4}-(0[1-9]|1[0-2])$/.test(draftMonth.trim()) ? { assessment_month: draftMonth.trim() } : {}),
+      ...(draftDepartmentId ? { department_id: draftDepartmentId } : {}),
+      ...(draftMinScore !== null ? { min_score: draftMinScore } : {}),
+      ...(draftMaxScore !== null ? { max_score: draftMaxScore } : {}),
+      ...(draftSortBy ? { sort_by: draftSortBy } : {}),
+      ...(draftSortOrder ? { sort_order: draftSortOrder } : {}),
+    }),
+    [draftDepartmentId, draftMaxScore, draftMinScore, draftMonth, draftSchemeId, draftSortBy, draftSortOrder],
+  )
+
+  const formatAiFilterEntry = useCallback(
+    (key: string, value: unknown): { label: string; value: string } | null => {
+      if (value === null || value === undefined || value === '') {
+        return null
+      }
+      if (key === 'scheme_id' && typeof value === 'string') {
+        const matched = availableSchemes.find((s) => s.id === value)
+        return { label: '考核方案', value: matched?.name ?? value }
+      }
+      if (key === 'department_id' && typeof value === 'string') {
+        const matched = availableDepartments.find((d) => d.department_id === value)
+        return { label: '固化部门', value: matched?.department_name ?? value }
+      }
+      if (key === 'assessment_month' && typeof value === 'string') {
+        return { label: '考核月份', value }
+      }
+      if (key === 'min_score' && typeof value === 'number') {
+        return { label: '最低分', value: `${formatNumber(value)} 分` }
+      }
+      if (key === 'max_score' && typeof value === 'number') {
+        return { label: '最高分', value: `${formatNumber(value)} 分` }
+      }
+      if (key === 'sort_by' && typeof value === 'string') {
+        return { label: '排序字段', value: SORT_BY_LABELS[value] ?? value }
+      }
+      if (key === 'sort_order' && typeof value === 'string') {
+        return { label: '排序方向', value: SORT_ORDER_LABELS[value] ?? value }
+      }
+      if (key === 'keyword' && typeof value === 'string') {
+        return { label: '员工关键字', value }
+      }
+      if (typeof value === 'string' || typeof value === 'number') {
+        return { label: key, value: String(value) }
+      }
+      return null
+    },
+    [availableDepartments, availableSchemes],
+  )
+
+  // 回填 AI 筛选建议到草稿筛选栏，绝不自动触发查询（与 DESIGN.md §6.2 与 UsersPage 保持一致）
+  const handleAiFillDraft = useCallback(
+    (proposed: Record<string, unknown>) => {
+      const nextSchemeId =
+        typeof proposed.scheme_id === 'string' && proposed.scheme_id.trim() ? proposed.scheme_id.trim() : ''
+      const nextMonth =
+        typeof proposed.assessment_month === 'string' &&
+        /^\d{4}-(0[1-9]|1[0-2])$/.test(proposed.assessment_month.trim())
+          ? proposed.assessment_month.trim()
+          : ''
+      const nextDeptId =
+        typeof proposed.department_id === 'string' && proposed.department_id.trim() ? proposed.department_id.trim() : ''
+      const nextKeyword =
+        typeof proposed.keyword === 'string' && proposed.keyword.trim() ? proposed.keyword.trim().slice(0, 64) : ''
+      const nextMinScore =
+        typeof proposed.min_score === 'number' && Number.isFinite(proposed.min_score) ? proposed.min_score : null
+      const nextMaxScore =
+        typeof proposed.max_score === 'number' && Number.isFinite(proposed.max_score) ? proposed.max_score : null
+      const nextSortBy =
+        typeof proposed.sort_by === 'string' && VALID_SORT_BY_VALUES.has(proposed.sort_by)
+          ? (proposed.sort_by as ListAssessmentResultsSortBy)
+          : undefined
+      const nextSortOrder =
+        typeof proposed.sort_order === 'string' && VALID_SORT_ORDER_VALUES.has(proposed.sort_order)
+          ? (proposed.sort_order as ListAssessmentResultsSortOrder)
+          : undefined
+
+      setDraftSchemeId(nextSchemeId)
+      setDraftMonth(nextMonth)
+      setDraftBatchId('')
+      setDraftDepartmentId(nextDeptId)
+      setDraftKeyword(nextKeyword)
+      setDraftMinScore(nextMinScore)
+      setDraftMaxScore(nextMaxScore)
+      setDraftSortBy(nextSortBy)
+      setDraftSortOrder(nextSortOrder)
+      setRangeError(null)
+      onDraftContextChange({
+        schemeId: nextSchemeId || undefined,
+        assessmentMonth: nextMonth || undefined,
+      })
+    },
+    [onDraftContextChange],
+  )
 
   const filterItems = useMemo<readonly QueryFilterItem[]>(
     () => [
@@ -361,7 +452,18 @@ function ResultsFilterBar({
       items={filterItems}
       defaultVisibleCount={4}
       isSubmitting={isSubmitting}
-      aiEntrySlot={aiFilterSlot}
+      aiEntrySlot={
+        <AiFilter
+          pageKey="assessments.results"
+          currentFilter={currentDraftAiFilter}
+          requiredPermission={ASSESSMENT_PERMISSIONS.resultRead}
+          placeholder="例如：销售一部 80 分以下的人，按总分从低到高排序"
+          helperText="用自然语言描述筛选意图，系统将在您当前可见方案与固化部门范围内生成筛选建议。回填后不会自动触发查询。"
+          sessionManager={sessionManager}
+          formatFilterEntry={formatAiFilterEntry}
+          onApply={handleAiFillDraft}
+        />
+      }
       onSearch={() => {
         if (draftMinScore !== null && draftMaxScore !== null && draftMinScore > draftMaxScore) {
           setRangeError('最低分不能大于最高分')
@@ -383,8 +485,8 @@ function ResultsFilterBar({
           ...(keyword ? { keyword } : {}),
           ...(draftMinScore !== null ? { min_score: draftMinScore } : {}),
           ...(draftMaxScore !== null ? { max_score: draftMaxScore } : {}),
-          ...(search.sort_by ? { sort_by: search.sort_by } : {}),
-          ...(search.sort_order ? { sort_order: search.sort_order } : {}),
+          ...(draftSortBy ? { sort_by: draftSortBy } : {}),
+          ...(draftSortOrder ? { sort_order: draftSortOrder } : {}),
         })
       }}
       onReset={() => {
@@ -395,6 +497,8 @@ function ResultsFilterBar({
         setDraftKeyword('')
         setDraftMinScore(null)
         setDraftMaxScore(null)
+        setDraftSortBy(undefined)
+        setDraftSortOrder(undefined)
         setRangeError(null)
         onDraftContextChange({})
         onReset()
@@ -407,13 +511,6 @@ export function AssessmentResultsPage({
   search,
   sessionManager = defaultSessionManager,
   onSearchChange,
-  aiFilterSlot,
-  toolbarPrimaryActions,
-  toolbarSecondaryActions,
-  onDrillDown,
-  renderDrillDownAiSlot,
-  renderExtraRowActions,
-  renderTrendCell,
   onOpenTaskCenter,
   triggerDownload,
 }: AssessmentResultsPageProps) {
@@ -449,17 +546,19 @@ export function AssessmentResultsPage({
 
   const optionsData = optionsQuery.data?.status === 200 ? optionsQuery.data.data : undefined
 
+  const availableSchemes = useMemo(() => optionsData?.schemes ?? [], [optionsData?.schemes])
+  const availableDepartments = useMemo(() => optionsData?.departments ?? [], [optionsData?.departments])
+
   const schemeFilterOptions = useMemo<readonly ProSelectOption[]>(() => {
-    const schemes = optionsData?.schemes ?? []
     return [
       { value: '', label: '全部方案' },
-      ...schemes.map((s) => ({
+      ...availableSchemes.map((s) => ({
         value: s.id,
         label: s.name,
         description: s.code,
       })),
     ]
-  }, [optionsData?.schemes])
+  }, [availableSchemes])
 
   const batchFilterOptions = useMemo<readonly ProSelectOption[]>(() => {
     const batches = optionsData?.batches ?? []
@@ -474,151 +573,20 @@ export function AssessmentResultsPage({
   }, [optionsData?.batches])
 
   const departmentFilterOptions = useMemo<readonly ProSelectOption[]>(() => {
-    const departments = optionsData?.departments ?? []
     return [
       { value: '', label: '全部可见部门' },
-      ...departments.map((d) => ({
+      ...availableDepartments.map((d) => ({
         value: d.department_id,
         label: d.department_name,
       })),
     ]
-  }, [optionsData?.departments])
-
-  const currentAiFilter = useMemo<Record<string, unknown>>(
-    () => ({
-      ...(search.scheme_id ? { scheme_id: search.scheme_id } : {}),
-      ...(search.assessment_month ? { assessment_month: search.assessment_month } : {}),
-      ...(search.department_id ? { department_id: search.department_id } : {}),
-      ...(search.keyword ? { keyword: search.keyword } : {}),
-      ...(search.min_score !== undefined ? { min_score: search.min_score } : {}),
-      ...(search.max_score !== undefined ? { max_score: search.max_score } : {}),
-      ...(search.sort_by ? { sort_by: search.sort_by } : {}),
-      ...(search.sort_order ? { sort_order: search.sort_order } : {}),
-    }),
-    [
-      search.assessment_month,
-      search.department_id,
-      search.keyword,
-      search.max_score,
-      search.min_score,
-      search.scheme_id,
-      search.sort_by,
-      search.sort_order,
-    ],
-  )
-
-  const formatAiFilterEntry = useCallback(
-    (key: string, value: unknown): { label: string; value: string } | null => {
-      if (value === null || value === undefined || value === '') {
-        return null
-      }
-      if (key === 'scheme_id' && typeof value === 'string') {
-        const matched = (optionsData?.schemes ?? []).find((s) => s.id === value)
-        return { label: '考核方案', value: matched?.name ?? value }
-      }
-      if (key === 'department_id' && typeof value === 'string') {
-        const matched = (optionsData?.departments ?? []).find((d) => d.department_id === value)
-        return { label: '固化部门', value: matched?.department_name ?? value }
-      }
-      if (key === 'assessment_month' && typeof value === 'string') {
-        return { label: '考核月份', value }
-      }
-      if (key === 'min_score' && typeof value === 'number') {
-        return { label: '最低分', value: `${formatNumber(value)} 分` }
-      }
-      if (key === 'max_score' && typeof value === 'number') {
-        return { label: '最高分', value: `${formatNumber(value)} 分` }
-      }
-      if (key === 'sort_by' && typeof value === 'string') {
-        return { label: '排序字段', value: SORT_BY_LABELS[value] ?? value }
-      }
-      if (key === 'sort_order' && typeof value === 'string') {
-        return { label: '排序方向', value: SORT_ORDER_LABELS[value] ?? value }
-      }
-      if (key === 'keyword' && typeof value === 'string') {
-        return { label: '员工关键字', value }
-      }
-      if (typeof value === 'string' || typeof value === 'number') {
-        return { label: key, value: String(value) }
-      }
-      return null
-    },
-    [optionsData?.departments, optionsData?.schemes],
-  )
-
-  const handleAiFilterApply = useCallback(
-    (proposed: Record<string, unknown>) => {
-      const nextSchemeId =
-        typeof proposed.scheme_id === 'string' && proposed.scheme_id.trim() ? proposed.scheme_id.trim() : undefined
-      const nextMonth =
-        typeof proposed.assessment_month === 'string' &&
-        /^\d{4}-(0[1-9]|1[0-2])$/.test(proposed.assessment_month.trim())
-          ? proposed.assessment_month.trim()
-          : undefined
-      const nextDeptId =
-        typeof proposed.department_id === 'string' && proposed.department_id.trim()
-          ? proposed.department_id.trim()
-          : undefined
-      const nextKeyword =
-        typeof proposed.keyword === 'string' && proposed.keyword.trim()
-          ? proposed.keyword.trim().slice(0, 64)
-          : undefined
-      const nextMinScore =
-        typeof proposed.min_score === 'number' && Number.isFinite(proposed.min_score) ? proposed.min_score : undefined
-      const nextMaxScore =
-        typeof proposed.max_score === 'number' && Number.isFinite(proposed.max_score) ? proposed.max_score : undefined
-      const nextSortBy =
-        typeof proposed.sort_by === 'string' && VALID_SORT_BY_VALUES.has(proposed.sort_by)
-          ? (proposed.sort_by as ListAssessmentResultsSortBy)
-          : undefined
-      const nextSortOrder =
-        typeof proposed.sort_order === 'string' && VALID_SORT_ORDER_VALUES.has(proposed.sort_order)
-          ? (proposed.sort_order as ListAssessmentResultsSortOrder)
-          : undefined
-
-      setOptionsContext({
-        schemeId: nextSchemeId,
-        assessmentMonth: nextMonth,
-      })
-
-      onSearchChange({
-        page: ASSESSMENT_DEFAULT_PAGE,
-        page_size: search.page_size,
-        ...(nextSchemeId ? { scheme_id: nextSchemeId } : {}),
-        ...(nextMonth ? { assessment_month: nextMonth } : {}),
-        ...(nextDeptId ? { department_id: nextDeptId } : {}),
-        ...(nextKeyword ? { keyword: nextKeyword } : {}),
-        ...(nextMinScore !== undefined ? { min_score: nextMinScore } : {}),
-        ...(nextMaxScore !== undefined ? { max_score: nextMaxScore } : {}),
-        ...(nextSortBy ? { sort_by: nextSortBy } : {}),
-        ...(nextSortOrder ? { sort_order: nextSortOrder } : {}),
-      })
-    },
-    [onSearchChange, search.page_size],
-  )
-
-  const effectiveAiFilterSlot =
-    aiFilterSlot !== undefined ? (
-      aiFilterSlot
-    ) : (
-      <AiFilter
-        pageKey="assessments.results"
-        currentFilter={currentAiFilter}
-        requiredPermission={ASSESSMENT_PERMISSIONS.resultRead}
-        placeholder="例如：销售一部 80 分以下的人，按总分从低到高排序"
-        helperText="用自然语言描述筛选意图，系统将在您当前可见方案与固化部门范围内生成筛选建议；确认后将应用到列表筛选条件。"
-        applyLabel="应用筛选条件"
-        sessionManager={sessionManager}
-        formatFilterEntry={formatAiFilterEntry}
-        onApply={handleAiFilterApply}
-      />
-    )
+  }, [availableDepartments])
 
   const listErrorMessage = useMemo(() => {
     if (!listQuery.isError) {
       return null
     }
-    return resolveRunPageError(listQuery.error)
+    return resolveResultsPageError(listQuery.error)
   }, [listQuery.error, listQuery.isError])
 
   const hasActiveFilters = Boolean(
@@ -766,7 +734,7 @@ export function AssessmentResultsPage({
     baseCols.push({
       id: 'trend',
       header: '近 6 月趋势',
-      cell: (item) => (renderTrendCell ? renderTrendCell(item) : <AssessmentResultTrendCell item={item} />),
+      cell: (item) => <AssessmentResultTrendCell item={item} />,
     })
 
     baseCols.push({
@@ -775,27 +743,21 @@ export function AssessmentResultsPage({
       fixed: 'right',
       enableHiding: false,
       cell: (item) => {
-        const extraActions = renderExtraRowActions ? renderExtraRowActions(item) : []
         const actions: ProRowActionItem[] = [
           {
             key: 'drill-down',
             label: '得分下钻',
             onPress: () => {
-              if (onDrillDown) {
-                onDrillDown(item)
-              } else {
-                setDrillDownItem(item)
-              }
+              setDrillDownItem(item)
             },
           },
-          ...extraActions,
         ]
         return <ProRowActions items={actions} />
       },
     })
 
     return baseCols
-  }, [onDrillDown, renderExtraRowActions, renderTrendCell])
+  }, [])
 
   const filterBarKey = [
     search.scheme_id ?? '',
@@ -805,6 +767,8 @@ export function AssessmentResultsPage({
     search.keyword ?? '',
     search.min_score ?? '',
     search.max_score ?? '',
+    search.sort_by ?? '',
+    search.sort_order ?? '',
   ].join('|')
 
   const emptyState = (
@@ -846,11 +810,13 @@ export function AssessmentResultsPage({
       <ResultsFilterBar
         key={filterBarKey}
         search={search}
+        sessionManager={sessionManager}
+        availableSchemes={availableSchemes}
+        availableDepartments={availableDepartments}
         schemeFilterOptions={schemeFilterOptions}
         batchFilterOptions={batchFilterOptions}
         departmentFilterOptions={departmentFilterOptions}
         isSubmitting={listQuery.isFetching}
-        aiFilterSlot={effectiveAiFilterSlot}
         onDraftContextChange={setOptionsContext}
         onApply={onSearchChange}
         onReset={() => {
@@ -908,26 +874,20 @@ export function AssessmentResultsPage({
           void optionsQuery.refetch()
         }}
         primaryActions={
-          canExport || toolbarPrimaryActions ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {canExport ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="primary"
-                  onPress={() => {
-                    setIsExportOpen(true)
-                  }}
-                >
-                  <Download className="size-3.5" aria-hidden="true" />
-                  导出结果
-                </Button>
-              ) : null}
-              {toolbarPrimaryActions}
-            </div>
+          canExport ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              onPress={() => {
+                setIsExportOpen(true)
+              }}
+            >
+              <Download className="size-3.5" aria-hidden="true" />
+              导出结果
+            </Button>
           ) : undefined
         }
-        secondaryActions={toolbarSecondaryActions}
         emptyState={emptyState}
         sort={toProTableResultSortValue(search.sort_by, search.sort_order)}
         onSortChange={(nextSort) => {
@@ -959,17 +919,14 @@ export function AssessmentResultsPage({
         minTableWidthClassName="min-w-[1140px]"
       />
 
-      {!onDrillDown ? (
-        <AssessmentResultDrillDownModal
-          resultId={drillDownItem?.id ?? null}
-          initialItem={drillDownItem}
-          sessionManager={sessionManager}
-          aiSummarySlot={renderDrillDownAiSlot}
-          onClose={() => {
-            setDrillDownItem(null)
-          }}
-        />
-      ) : null}
+      <AssessmentResultDrillDownModal
+        resultId={drillDownItem?.id ?? null}
+        initialItem={drillDownItem}
+        sessionManager={sessionManager}
+        onClose={() => {
+          setDrillDownItem(null)
+        }}
+      />
 
       <ExportDialog
         isOpen={isExportOpen}

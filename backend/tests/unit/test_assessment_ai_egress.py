@@ -91,7 +91,13 @@ def test_assessment_list_filter_egress_keeps_scoped_options_and_drops_pii() -> N
         "available_schemes": [{"scheme_id": "s-1", "scheme_code": "sales", "name": "月度销售"}],
         "available_months": ["2026-11"],
         "visible_departments": [{"department_id": "d-1", "name": "销售一部"}],
-        "current_filter": {"min_score": 60, "max_score": 90, "sort_by": "total_score", "sort_order": "desc"},
+        "current_filter": {
+            "min_score": 60,
+            "max_score": 90,
+            "sort_by": "total_score",
+            "sort_order": "desc",
+            "keyword": "张三 E1001",
+        },
         "employee_no": "EMP001",
         "employee_name": "王小明",
         "phone": "13900139000",
@@ -107,6 +113,9 @@ def test_assessment_list_filter_egress_keeps_scoped_options_and_drops_pii() -> N
     assert "[手机号]" in projected["query"]
     assert "EMP001" not in dumped
     assert "王小明" not in dumped
+    assert "张三" not in dumped
+    assert "E1001" not in dumped
+    assert "keyword" not in projected.get("current_filter", {})
     assert "min_score" in EGRESS_WHITELIST[AiScene.LIST_FILTER]
     assert "max_score" in EGRESS_WHITELIST[AiScene.LIST_FILTER]
 

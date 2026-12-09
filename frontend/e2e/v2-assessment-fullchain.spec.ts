@@ -1148,6 +1148,8 @@ test.describe.serial('v2 月度考核全链路、部门范围隔离与多视口�
       await expect(filterDialog.getByTestId('ai-filter-result')).toContainText('销售一部')
       await filterDialog.getByTestId('ai-filter-apply-btn').click()
       await expect(filterDialog).toBeHidden({ timeout: 5_000 })
+      // 与 UsersPage / DESIGN.md §6.2 一致：回填草稿条件后由用户核对点击「查询」执行
+      await adminPage.getByRole('button', { name: '查询', exact: true }).click()
 
       await expect(adminPage.locator('tbody tr', { hasText: 'SUBJ_ZM' })).toHaveCount(1, { timeout: 15_000 })
       await expect(adminPage.locator('tbody tr', { hasText: 'SUBJ_ZM' })).toContainText('70.00')

@@ -2,12 +2,7 @@ import { Button, Card } from '@heroui/react'
 import { History, RefreshCw } from 'lucide-react'
 import { useMemo, useRef } from 'react'
 
-import {
-  AssessmentFormulaVersionStatus,
-  type ApprovalDetail,
-  type ApprovalListItem,
-  type AssessmentFormulaVersionItem,
-} from '@/api/generated/model'
+import { AssessmentFormulaVersionStatus, type AssessmentFormulaVersionItem } from '@/api/generated/model'
 import { ProChip, ProRowActions, ProStatusDot, type ProRowActionItem } from '@/components/common/ProChip'
 import { useTableScrollPing } from '@/components/common/useTableScrollPing'
 import { FORMULA_VERSION_STATUS_META } from '@/features/assessments/constants'
@@ -16,8 +11,6 @@ import { EMPTY_DISPLAY, formatDateTime, formatNumber } from '@/lib/format'
 export interface AssessmentFormulaVersionHistoryPanelProps {
   versions: readonly AssessmentFormulaVersionItem[]
   currentVersionId?: string | null
-  approvals: readonly ApprovalListItem[]
-  activeApprovalDetail?: ApprovalDetail | null
   canEditFormula: boolean
   canReadApprovals: boolean
   isFetching?: boolean
@@ -31,50 +24,14 @@ function isImmutableForRevision(status: AssessmentFormulaVersionStatus): boolean
   return status === AssessmentFormulaVersionStatus.published || status === AssessmentFormulaVersionStatus.superseded
 }
 
-function formatActorLabel(actor: { display_name?: string | null; username?: string | null }): string {
-  const displayName = actor.display_name?.trim() || ''
-  const username = actor.username?.trim() || ''
-  if (displayName && username) {
-    return `${displayName}（${username}）`
-  }
-  return displayName || username || EMPTY_DISPLAY
-}
-
-function resolvePublisherLabel(
-  ver: AssessmentFormulaVersionItem,
-  approvalById: ReadonlyMap<string, ApprovalListItem>,
-  activeApprovalDetail: ApprovalDetail | null | undefined,
-): string {
-  const approvalId = ver.published_approval_id ?? ver.pending_approval_id
-  if (activeApprovalDetail && approvalId && activeApprovalDetail.approval_id === approvalId) {
-    if (activeApprovalDetail.decided_by) {
-      const approverName =
-        activeApprovalDetail.decided_by.display_name?.trim() ||
-        activeApprovalDetail.decided_by.username?.trim() ||
-        EMPTY_DISPLAY
-      const initiatorName =
-        activeApprovalDetail.initiator.display_name?.trim() || activeApprovalDetail.initiator.username?.trim() || ''
-      return initiatorName ? `${approverName}（${initiatorName} 发起）` : approverName
-    }
-    return formatActorLabel(activeApprovalDetail.initiator)
-  }
-
-  if (approvalId) {
-    const matched = approvalById.get(approvalId)
-    if (matched) {
-      return formatActorLabel(matched.initiator)
-    }
-    return `审批单 #${approvalId.slice(0, 8)}`
-  }
-
-  return EMPTY_DISPLAY
+function resolvePublisherLabel(ver: AssessmentFormulaVersionItem): string {
+  const publisherName = ver.published_by_name?.trim()
+  return publisherName || EMPTY_DISPLAY
 }
 
 export function AssessmentFormulaVersionHistoryPanel({
   versions,
   currentVersionId = null,
-  approvals,
-  activeApprovalDetail = null,
   canEditFormula,
   canReadApprovals,
   isFetching = false,
@@ -85,14 +42,6 @@ export function AssessmentFormulaVersionHistoryPanel({
 }: AssessmentFormulaVersionHistoryPanelProps) {
   const tableScrollRef = useRef<HTMLDivElement | null>(null)
   const { pingLeft, pingRight } = useTableScrollPing(tableScrollRef, versions.length)
-
-  const approvalById = useMemo(() => {
-    const map = new Map<string, ApprovalListItem>()
-    for (const item of approvals) {
-      map.set(item.approval_id, item)
-    }
-    return map
-  }, [approvals])
 
   const sortedVersions = useMemo(() => {
     return [...versions].sort((a, b) => {
@@ -171,7 +120,7 @@ export function AssessmentFormulaVersionHistoryPanel({
                   const isCurrent = currentVersionId !== null && ver.id === currentVersionId
                   const canRevise = canEditFormula && isImmutableForRevision(ver.status)
                   const linkedApprovalId = ver.pending_approval_id ?? ver.published_approval_id
-                  const publisherLabel = resolvePublisherLabel(ver, approvalById, activeApprovalDetail)
+                  const publisherLabel = resolvePublisherLabel(ver)
 
                   const actions: ProRowActionItem[] = []
                   if (!isCurrent) {

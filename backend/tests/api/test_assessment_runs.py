@@ -877,6 +877,64 @@ def test_assessment_monthly_run_e2e_pipeline_validations_notifications_and_isola
                 assert r_list_failed_oct.json()["total"] == 1
                 assert r_list_failed_oct.json()["items"][0]["id"] == fail_batch_id
 
+                # 10b) 回归验证：含首尾空白或空白字符串的 employee_no 必须在阶段 2 校验被干净拦截，不得崩溃阶段 3
+                r_restore_sql = client.put(
+                    f"/api/v1/tenant/assessments/schemes/{scheme_id}/fetch-config",
+                    headers=_auth(admin_tok),
+                    json={
+                        "expected_version": scheme_ver,
+                        "data_source_id": ds_id,
+                        "fetch_sql": (
+                            "SELECT employee_no, department_code, sales_actual, sales_target, "
+                            "collected_amount, billed_amount, bonus_points "
+                            "FROM monthly_sales WHERE effective_month = $effective_month "
+                            "ORDER BY employee_no ASC"
+                        ),
+                    },
+                )
+                assert r_restore_sql.status_code == 200, r_restore_sql.text
+                scheme_ver = r_restore_sql.json()["scheme_version"]
+
+                _exec_biz_sql(
+                    platform_admin_url,
+                    db_name=biz_db_name,
+                    statements=[
+                        f"""
+                        INSERT INTO monthly_sales VALUES
+                        ('2027-01', ' {emp1_no} ', 'SALES_EAST', 100000, 100000, 95000, 100000, 0.0),
+                        ('2027-01', '   ', 'SALES_EAST', 90000, 100000, 90000, 100000, 0.0)
+                        """
+                    ],
+                )
+                r_pad = client.post(
+                    "/api/v1/tenant/assessments/runs",
+                    headers=_auth(admin_tok),
+                    json={"scheme_id": scheme_id, "assessment_month": "2027-01"},
+                )
+                assert r_pad.status_code == 202, r_pad.text
+                pad_batch_id = r_pad.json()["id"]
+
+                asyncio.run(
+                    _relay_and_drain(
+                        p_url,
+                        tenant_id=ta.tenant_id,
+                        storage_root=storage_root,
+                        enc_key=enc_key,
+                    )
+                )
+                r_pad_detail = client.get(f"/api/v1/tenant/assessments/runs/{pad_batch_id}", headers=_auth(admin_tok))
+                assert r_pad_detail.status_code == 200, r_pad_detail.text
+                pad_detail = r_pad_detail.json()
+                assert pad_detail["status"] == "failed"
+                pad_emp_issues = [
+                    i
+                    for i in pad_detail["validation_issues"]
+                    if i["dimension"] == "employee_match" and i["code"] == "unmatched_employee_no"
+                ]
+                assert len(pad_emp_issues) == 1
+                assert set(pad_emp_issues[0]["sample_keys"]) == {f" {emp1_no} ", "   "}
+                assert "calculating" not in pad_detail["stage_timings_ms"]
+
                 # 11) 部门范围边界与跨租户隔离
                 # 赵磊仅在 finance 域拥有 assessment:run:execute，无权访问归属 east 的方案
                 u2_user = sample.accounts["赵磊"]

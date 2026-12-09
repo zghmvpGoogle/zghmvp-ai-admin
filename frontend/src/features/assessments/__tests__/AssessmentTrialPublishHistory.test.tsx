@@ -239,6 +239,7 @@ function makeVersion(overrides?: Partial<AssessmentFormulaVersionItem>): Assessm
     trial_summary: null,
     extraction_error: null,
     published_at: null,
+    published_by_name: null,
     published_approval_id: null,
     pending_approval_id: null,
     row_version: 3,
@@ -664,6 +665,7 @@ describe('考核方案工作台（三）：标准答案试算、发布审批与�
       trial_passed: true,
       trial_passed_hash: DEFINITION_HASH,
       published_at: '2026-12-08T06:30:00Z',
+      published_by_name: '李芳',
       published_approval_id: PUBLISHED_APPROVAL_ID,
       row_version: 5,
     })
@@ -676,6 +678,7 @@ describe('考核方案工作台（三）：标准答案试算、发布审批与�
       trial_passed: true,
       trial_passed_hash: DEFINITION_HASH,
       published_at: '2026-11-05T04:00:00Z',
+      published_by_name: '王强',
       published_approval_id: null,
       row_version: 4,
     })
@@ -805,14 +808,17 @@ describe('考核方案工作台（三）：标准答案试算、发布审批与�
     const readonlyBanner = await screen.findByTestId('formula-readonly-notice')
     expect(within(readonlyBanner).getByText('当前公式版本处于只读模式')).toBeInTheDocument()
 
-    // 版本历史页签展示状态、生效月份、发布人（张明/李芳）与发布时间
+    // 版本历史页签展示状态、生效月份、真实发布人（published_by_name：李芳 / 王强，绝不回退为审批发起人张明或审批单号）与发布时间
     const historyPanel = await screen.findByTestId('formula-version-history-panel')
     const historyTable = within(historyPanel).getByRole('table', { name: '公式版本历史表' })
     expect(within(historyTable).getByText('2026-12')).toBeInTheDocument()
     expect(within(historyTable).getByText('2026-11')).toBeInTheDocument()
     expect(within(historyTable).getByText('已发布')).toBeInTheDocument()
     expect(within(historyTable).getByText('已被替代')).toBeInTheDocument()
-    expect(within(historyTable).getByText(/张明/)).toBeInTheDocument()
+    expect(within(historyTable).getByText('李芳')).toBeInTheDocument()
+    expect(within(historyTable).getByText('王强')).toBeInTheDocument()
+    expect(within(historyTable).queryByText(/张明/)).not.toBeInTheDocument()
+    expect(within(historyTable).queryByText(/审批单 #/)).not.toBeInTheDocument()
 
     // 1）同月新建修订版（默认选中源版本生效月份 2026-12，调用 /revisions）
     const revisionButtons = within(historyTable).getAllByRole('button', { name: '基于此版本新建修订版' })

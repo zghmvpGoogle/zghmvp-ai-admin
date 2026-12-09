@@ -12,7 +12,7 @@ import {
   buildMonthlyTrendChartOption,
   buildScoreDistributionChartOption,
 } from '@/features/assessments/utils/dashboard-charts'
-import { resolveRunPageError } from '@/features/assessments/utils/run-helpers'
+import { resolveDashboardPageError } from '@/features/assessments/utils/run-helpers'
 import {
   toGetAssessmentDashboardApiParams,
   type AssessmentDashboardSearchParams,
@@ -75,7 +75,7 @@ export function AssessmentDashboardPage({
     if (!dashboardQuery.isError) {
       return null
     }
-    return resolveRunPageError(dashboardQuery.error)
+    return resolveDashboardPageError(dashboardQuery.error)
   }, [dashboardQuery.error, dashboardQuery.isError])
 
   const hasData = Boolean(dashboardData?.has_data)

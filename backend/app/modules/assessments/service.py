@@ -272,9 +272,37 @@ def _serialize_scheme(scheme: AssessmentScheme, *, can_edit: bool) -> Assessment
     )
 
 
+async def _load_publisher_names_map(
+    platform_session: AsyncSession | None,
+    *,
+    tenant_id: UUID,
+    versions: Sequence[AssessmentFormulaVersion],
+) -> dict[UUID, str]:
+    """批量解析公式版本对应已执行发布审批单的真实发布人（批准人）姓名。"""
+    if platform_session is None:
+        return {}
+    approval_ids = [ver.published_approval_id for ver in versions if ver.published_approval_id is not None]
+    if not approval_ids:
+        return {}
+    from app.modules.approvals import service as approvals_service
+
+    approver_by_approval = await approvals_service.resolve_approval_approver_names(
+        platform_session,
+        tenant_id=tenant_id,
+        approval_ids=approval_ids,
+    )
+    return {
+        ver.id: approver_by_approval[ver.published_approval_id]
+        for ver in versions
+        if ver.published_approval_id is not None and ver.published_approval_id in approver_by_approval
+    }
+
+
 def _serialize_formula_version(
     ver: AssessmentFormulaVersion,
     confirmation_rows: Sequence[AssessmentFormulaMetricConfirmation],
+    *,
+    published_by_name: str | None = None,
 ) -> AssessmentFormulaVersionItem:
     parsed = _parse_formula_definition(ver.formula_definition)
     conf_items, valid_codes, all_confirmed = _compute_valid_confirmations(parsed, confirmation_rows)
@@ -303,6 +331,7 @@ def _serialize_formula_version(
         trial_summary=raw_summary,
         extraction_error=ver.extraction_error,
         published_at=ver.published_at,
+        published_by_name=published_by_name,
         published_approval_id=ver.published_approval_id,
         pending_approval_id=ver.pending_approval_id,
         row_version=ver.row_version,
@@ -1445,6 +1474,7 @@ async def list_formula_versions(
     *,
     scheme_id: UUID,
     effective_month: str | None = None,
+    platform_session: AsyncSession | None = None,
 ) -> AssessmentFormulaVersionListResponse:
     """列出指定考核方案下的公式版本清单（按生效月份降序、版本号降序）。"""
     aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
@@ -1477,7 +1507,19 @@ async def list_formula_versions(
         .all()
     )
     conf_map = await _load_confirmations_map(tenant_session, [r.id for r in rows])
-    items = [_serialize_formula_version(r, conf_map.get(r.id, ())) for r in rows]
+    publisher_map = await _load_publisher_names_map(
+        platform_session,
+        tenant_id=aligned_ctx.tenant_id,
+        versions=rows,
+    )
+    items = [
+        _serialize_formula_version(
+            r,
+            conf_map.get(r.id, ()),
+            published_by_name=publisher_map.get(r.id),
+        )
+        for r in rows
+    ]
     return AssessmentFormulaVersionListResponse(scheme_id=scheme.id, items=items, total=len(items))
 
 
@@ -1487,6 +1529,7 @@ async def get_formula_version(
     *,
     scheme_id: UUID,
     version_id: UUID,
+    platform_session: AsyncSession | None = None,
 ) -> AssessmentFormulaVersionItem:
     """查看单个考核公式版本详情（含逐条确认记录与试算摘要）。"""
     aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
@@ -1513,7 +1556,16 @@ async def get_formula_version(
     if ver is None:
         raise AppError(ErrorCode.NOT_FOUND, _VERSION_NOT_FOUND_MSG)
     conf_map = await _load_confirmations_map(tenant_session, (ver.id,))
-    return _serialize_formula_version(ver, conf_map.get(ver.id, ()))
+    publisher_map = await _load_publisher_names_map(
+        platform_session,
+        tenant_id=aligned_ctx.tenant_id,
+        versions=(ver,),
+    )
+    return _serialize_formula_version(
+        ver,
+        conf_map.get(ver.id, ()),
+        published_by_name=publisher_map.get(ver.id),
+    )
 
 
 async def _prevalidate_staged_scheme_file(

@@ -4,7 +4,6 @@ import { useMemo, useRef } from 'react'
 
 import {
   AssessmentFormulaVersionStatus,
-  type ApprovalListItem,
   type AssessmentFormulaVersionItem,
   type AssessmentSchemeItem,
   type DataSourceItem,
@@ -20,7 +19,6 @@ export interface AssessmentSchemeOverviewSectionProps {
   departmentPath?: string
   defaultDataSource?: DataSourceItem
   versions: readonly AssessmentFormulaVersionItem[]
-  approvals?: readonly ApprovalListItem[]
   isLoadingVersions: boolean
   isFetchingVersions: boolean
   versionsErrorMessage: string | null
@@ -65,7 +63,6 @@ export function AssessmentSchemeOverviewSection({
   departmentPath,
   defaultDataSource,
   versions,
-  approvals = [],
   isLoadingVersions,
   isFetchingVersions,
   versionsErrorMessage,
@@ -78,14 +75,6 @@ export function AssessmentSchemeOverviewSection({
   const statusMeta = ASSESSMENT_SCHEME_STATUS_META[scheme.status]
   const tableScrollRef = useRef<HTMLDivElement | null>(null)
   const { pingLeft, pingRight } = useTableScrollPing(tableScrollRef, versions.length)
-
-  const approvalById = useMemo(() => {
-    const map = new Map<string, ApprovalListItem>()
-    for (const item of approvals) {
-      map.set(item.approval_id, item)
-    }
-    return map
-  }, [approvals])
 
   const versionSummary = useMemo(() => {
     let published = 0
@@ -285,17 +274,7 @@ export function AssessmentSchemeOverviewSection({
                     const isImmutable =
                       ver.status === AssessmentFormulaVersionStatus.published ||
                       ver.status === AssessmentFormulaVersionStatus.superseded
-                    const linkedApprovalId = ver.published_approval_id ?? ver.pending_approval_id
-                    const matchedApproval = linkedApprovalId ? approvalById.get(linkedApprovalId) : undefined
-                    const matchedDisplayName = matchedApproval?.initiator.display_name?.trim() || ''
-                    const matchedUsername = matchedApproval?.initiator.username?.trim() || ''
-                    const publisherText = matchedApproval
-                      ? matchedDisplayName && matchedUsername
-                        ? `${matchedDisplayName}（${matchedUsername}）`
-                        : matchedDisplayName || matchedUsername || EMPTY_DISPLAY
-                      : linkedApprovalId
-                        ? `审批单 #${linkedApprovalId.slice(0, 8)}`
-                        : EMPTY_DISPLAY
+                    const publisherText = ver.published_by_name?.trim() || EMPTY_DISPLAY
                     const rowActions: ProRowActionItem[] = []
                     if (onOpenVersionWorkbench) {
                       rowActions.push({

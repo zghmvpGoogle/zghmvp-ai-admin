@@ -17,7 +17,7 @@ export function formatDurationMs(ms: number | null | undefined): string {
   }
   const seconds = ms / 1000
   if (seconds < 60) {
-    return `${seconds.toFixed(2)} s`
+    return `${formatNumber(seconds, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} s`
   }
   const minutes = Math.floor(seconds / 60)
   const remainSeconds = Math.round(seconds % 60)
@@ -155,6 +155,36 @@ export function resolveRunPageError(error: unknown, fallback = '加载计算批�
     }
     if (error.code === ErrorCode.PLAN_LIMIT_EXCEEDED) {
       return '当前租户功能套餐未开通月度计算功能，请联系平台管理员调整套餐。'
+    }
+  }
+  return fallback
+}
+
+export function resolveResultsPageError(error: unknown, fallback = '加载考核结果失败，请稍后重试'): string {
+  if (error instanceof ApiError) {
+    if (error.code === ErrorCode.PERMISSION_DENIED) {
+      return '无权查看考核结果，请联系租户管理员确认是否已授予「查看考核结果与下钻明细」权限。'
+    }
+    if (error.code === ErrorCode.NOT_FOUND) {
+      return '目标考核结果不存在，或当前账号无权查看所属数据范围。'
+    }
+    if (error.code === ErrorCode.PLAN_LIMIT_EXCEEDED) {
+      return '当前租户功能套餐未开通考核结果查看功能，请联系平台管理员调整套餐。'
+    }
+  }
+  return fallback
+}
+
+export function resolveDashboardPageError(error: unknown, fallback = '加载考核看板失败，请稍后重试'): string {
+  if (error instanceof ApiError) {
+    if (error.code === ErrorCode.PERMISSION_DENIED) {
+      return '无权查看考核看板，请联系租户管理员确认是否已授予「查看考核看板」权限。'
+    }
+    if (error.code === ErrorCode.NOT_FOUND) {
+      return '目标考核看板数据不存在，或当前账号无权查看所属数据范围。'
+    }
+    if (error.code === ErrorCode.PLAN_LIMIT_EXCEEDED) {
+      return '当前租户功能套餐未开通考核看板功能，请联系平台管理员调整套餐。'
     }
   }
   return fallback

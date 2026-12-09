@@ -520,6 +520,7 @@ class AssessmentFormulaVersionItem(BaseModel):
     trial_summary: dict[str, JsonValue] | None = None
     extraction_error: str | None = None
     published_at: datetime | None = None
+    published_by_name: str | None = None
     published_approval_id: UUID | None = None
     pending_approval_id: UUID | None = None
     row_version: int

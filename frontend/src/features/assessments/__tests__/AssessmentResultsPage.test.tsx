@@ -614,11 +614,13 @@ describe('AssessmentResultsPage 考核结果查询页', () => {
     expect(await screen.findByRole('heading', { name: '无权限访问' })).toBeInTheDocument()
   })
 
-  it('预留扩展槽位（#215 下钻、#216 导出、#217 趋势列、#218 AI 筛选与单行摘要）可无缝注入', async () => {
+  it('结果页内置展示 <AiFilter>、导出按钮、近 6 月趋势列与得分下钻弹窗，且 403 返回结果页专属中文提示', async () => {
     const user = userEvent.setup()
-    const onDrillDown = vi.fn()
-    const onAiSummary = vi.fn()
-    const { manager, queryClient } = createReadySessionManager(['assessment:result:read'])
+    const { manager, queryClient } = createReadySessionManager([
+      'assessment:result:read',
+      'assessment:result:export',
+      'ai:assistant:use',
+    ])
 
     server.use(
       http.get('*/api/v1/tenant/assessments/results/options', () => HttpResponse.json(SAMPLE_OPTIONS)),
@@ -631,40 +633,81 @@ describe('AssessmentResultsPage 考核结果查询页', () => {
           active_batch: CURRENT_BATCH_SUMMARY,
         }),
       ),
+      http.get(`*/api/v1/tenant/assessments/results/${FIRST_RESULT_ITEM.id}`, () =>
+        HttpResponse.json({
+          id: FIRST_RESULT_ITEM.id,
+          batch_id: FIRST_RESULT_ITEM.batch_id,
+          is_current_batch: true,
+          scheme_id: FIRST_RESULT_ITEM.scheme_id,
+          scheme_code: FIRST_RESULT_ITEM.scheme_code,
+          scheme_name: FIRST_RESULT_ITEM.scheme_name,
+          assessment_month: FIRST_RESULT_ITEM.assessment_month,
+          employee_id: FIRST_RESULT_ITEM.employee_id,
+          employee_no: FIRST_RESULT_ITEM.employee_no,
+          employee_name: FIRST_RESULT_ITEM.employee_name,
+          employee_phone: FIRST_RESULT_ITEM.employee_phone,
+          employee_phone_level: FIRST_RESULT_ITEM.employee_phone_level,
+          department_id: FIRST_RESULT_ITEM.department_id,
+          department_name: FIRST_RESULT_ITEM.department_name,
+          total_score: FIRST_RESULT_ITEM.total_score,
+          rank: FIRST_RESULT_ITEM.rank,
+          department_rank: FIRST_RESULT_ITEM.department_rank,
+          calculated_at: FIRST_RESULT_ITEM.calculated_at,
+          batch_completed_at: FIRST_RESULT_ITEM.calculated_at,
+          formula_version: {
+            formula_version_id: FIRST_RESULT_ITEM.formula_version_id,
+            version_no: 1,
+            effective_month: '2026-11',
+            published_at: '2026-11-01T00:00:00Z',
+            formula_sha256: 'a'.repeat(64),
+            formula_name: '销售月度公式 v1',
+            precision_scale: 2,
+            normalize_weights: false,
+            min_total_score: 0,
+            max_total_score: 120,
+          },
+          input_snapshot: {
+            input_snapshot_storage_key: 'snap.parquet',
+            input_snapshot_sha256: 'b'.repeat(64),
+            input_row_count: 1,
+          },
+          metrics: [],
+        }),
+      ),
     )
 
-    render(
+    const { unmount } = render(
       <QueryClientProvider client={queryClient}>
-        <AssessmentResultsPage
-          search={{ page: 1, page_size: 20 }}
-          sessionManager={manager}
-          onSearchChange={() => {}}
-          aiFilterSlot={<button type="button">AI 筛选占位</button>}
-          toolbarPrimaryActions={<button type="button">导出结果占位</button>}
-          onDrillDown={onDrillDown}
-          renderExtraRowActions={(item) => [
-            {
-              key: 'ai-summary',
-              label: 'AI 摘要',
-              onPress: () => {
-                onAiSummary(item.id)
-              },
-            },
-          ]}
-          renderTrendCell={() => <span>近6月趋势占位</span>}
-        />
+        <AssessmentResultsPage search={{ page: 1, page_size: 20 }} sessionManager={manager} onSearchChange={() => {}} />
       </QueryClientProvider>,
     )
 
-    expect(await screen.findByRole('button', { name: 'AI 筛选占位' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '导出结果占位' })).toBeInTheDocument()
-    expect(await screen.findByText('近6月趋势占位')).toBeInTheDocument()
+    expect(await screen.findByTestId('ai-filter-trigger')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '导出结果' })).toBeInTheDocument()
+    expect(await screen.findByTestId(`result-trend-sparkline-${FIRST_RESULT_ITEM.id}`)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '得分下钻' }))
-    expect(onDrillDown).toHaveBeenCalledWith(FIRST_RESULT_ITEM)
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    unmount()
 
-    await user.click(screen.getByRole('button', { name: 'AI 摘要' }))
-    expect(onAiSummary).toHaveBeenCalledWith(FIRST_RESULT_ITEM.id)
+    // 验证结果接口返回 403 时展示结果页专属权限提示（绝不误报月度计算批次）
+    server.use(
+      http.get('*/api/v1/tenant/assessments/results', () =>
+        HttpResponse.json({ code: 'PERMISSION_DENIED', message: 'forbidden', detail: null }, { status: 403 }),
+      ),
+    )
+    const { manager: deniedMgr, queryClient: deniedQc } = createReadySessionManager(['assessment:result:read'])
+    render(
+      <QueryClientProvider client={deniedQc}>
+        <AssessmentResultsPage
+          search={{ page: 1, page_size: 20 }}
+          sessionManager={deniedMgr}
+          onSearchChange={() => {}}
+        />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText(/无权查看考核结果/)).toBeInTheDocument()
+    expect(screen.queryByText(/无权查看月度计算批次/)).not.toBeInTheDocument()
   })
 
   it('结果表默认渲染「近 6 月趋势」列：>=2 期渲染纯 SVG Sparkline，<2 期降级为空破折号', async () => {

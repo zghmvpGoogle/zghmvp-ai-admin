@@ -9,9 +9,7 @@
 
 from __future__ import annotations
 
-import contextlib
 import math
-import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
@@ -74,7 +72,11 @@ from app.engine.formulas.models import (
     PiecewiseScoreStep,
     RatioStep,
 )
-from app.modules.assessments.dashboard_service import shift_year_month
+from app.modules.assessments.dashboard_service import (
+    SCORE_BUCKET_SPECS,
+    score_bucket_case_expr,
+    shift_year_month,
+)
 from app.modules.assessments.schemas import (
     AssessmentEmployeeTrendPoint,
     AssessmentResultBatchOption,
@@ -522,22 +524,10 @@ async def _load_recent_employee_trends(
     return result_map
 
 
-# 不注册为 AI 工具：结果分页接口供前端表格与后端导出复用；只读 AI 工具与 list_filter 将在 #218 独立注册并匿名化外发。
-async def list_assessment_results(
-    ctx: TenantContext,
-    tenant_session: AsyncSession,
-    platform_session: AsyncSession,
-    query: ListAssessmentResultsQuery,
-    *,
-    clock: UtcClock = utc_now,
-) -> AssessmentResultListResponse:
-    """服务端分页查询月度考核结果（默认当前生效批次，可指定历史批次），经数据范围与字段策略过滤。"""
-    _validate_score_range(query.min_score, query.max_score)
-    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session, platform_session=platform_session)
-    page_size = clamp_page_size(query.page_size)
-
-    filter_clause = build_assessment_result_filter_clause(aligned_ctx, query)
-    base_stmt = (
+def _build_assessment_result_base_stmt(
+    filter_clause: ColumnElement[bool],
+) -> sa.Select[AssessmentResult, bool, str, str, str, int, str | None]:
+    return (
         select(
             AssessmentResult,
             AssessmentRunBatch.is_current,
@@ -553,6 +543,24 @@ async def list_assessment_results(
         .outerjoin(Employee, Employee.id == AssessmentResult.employee_id)
         .where(filter_clause)
     )
+
+
+# 不注册为 AI 工具：结果分页接口供前端表格与后端导出复用；只读 AI 工具与 list_filter 将在 #218 独立注册并匿名化外发。
+async def list_assessment_results(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    query: ListAssessmentResultsQuery,
+    *,
+    clock: UtcClock = utc_now,
+) -> AssessmentResultListResponse:
+    """服务端分页查询月度考核结果（默认当前生效批次，可指定历史批次），经数据范围与字段策略过滤。"""
+    _validate_score_range(query.min_score, query.max_score)
+    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session, platform_session=platform_session)
+    page_size = clamp_page_size(query.page_size)
+
+    filter_clause = build_assessment_result_filter_clause(aligned_ctx, query)
+    base_stmt = _build_assessment_result_base_stmt(filter_clause)
 
     total = int((await tenant_session.execute(select(func.count()).select_from(base_stmt.subquery()))).scalar_one())
     order_cols = _resolve_order_by(query)
@@ -1176,28 +1184,23 @@ def explain_metric_calculation_steps(
     return explained
 
 
-def _parse_formula_definition_safe(raw: object) -> FormulaDefinition | None:
-    if not isinstance(raw, Mapping):
+def _parse_formula_definition(raw: object) -> FormulaDefinition | None:
+    if raw is None:
         return None
-    with contextlib.suppress(Exception):
-        return FormulaDefinition.model_validate(raw)
-    return None
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"考核公式定义 JSONB 结构非法：期望对象，实际为 {type(raw).__name__}")
+    return FormulaDefinition.model_validate(raw)
 
 
 def _parse_operator_steps(
     raw_steps: object,
     fallback_metric_def: MetricDefinition | None,
 ) -> list[OperatorStep]:
-    if isinstance(raw_steps, list) and raw_steps:
-        parsed: list[OperatorStep] = []
-        for entry in raw_steps:
-            with contextlib.suppress(Exception):
-                parsed.append(_OPERATOR_STEP_ADAPTER.validate_python(entry))
-        if parsed:
-            return parsed
-    if fallback_metric_def is not None:
-        return list(fallback_metric_def.steps)
-    return []
+    if raw_steps is None or (isinstance(raw_steps, list) and len(raw_steps) == 0):
+        return list(fallback_metric_def.steps) if fallback_metric_def is not None else []
+    if not isinstance(raw_steps, list):
+        raise ValueError(f"指标计算步骤 JSONB 结构非法：期望数组，实际为 {type(raw_steps).__name__}")
+    return [_OPERATOR_STEP_ADAPTER.validate_python(entry) for entry in raw_steps]
 
 
 def _normalize_raw_values_map(raw: object) -> dict[str, float | int | str | None]:
@@ -1377,7 +1380,7 @@ async def load_scoped_assessment_result_detail(
         phone_level = FieldPolicyLevel.HIDE
         projected_phone = None
 
-    formula_def = _parse_formula_definition_safe(formula_ver.formula_definition)
+    formula_def = _parse_formula_definition(formula_ver.formula_definition)
     metrics = _build_metric_details(result.metric_details, formula_def)
 
     formula_info = AssessmentResultFormulaVersionInfo(
@@ -1460,27 +1463,6 @@ async def get_assessment_result_detail(
 # ===========================================================================
 # 考核结果正式导出（#216；复用导出底座与同源筛选/字段策略）
 # ===========================================================================
-
-
-def _build_assessment_result_base_stmt(
-    filter_clause: ColumnElement[bool],
-) -> sa.Select[AssessmentResult, bool, str, str, str, int, str | None]:
-    return (
-        select(
-            AssessmentResult,
-            AssessmentRunBatch.is_current,
-            AssessmentScheme.code,
-            AssessmentScheme.name,
-            AssessmentFormulaVersion.effective_month,
-            AssessmentFormulaVersion.version_no,
-            Employee.phone,
-        )
-        .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
-        .join(AssessmentScheme, AssessmentScheme.id == AssessmentResult.scheme_id)
-        .join(AssessmentFormulaVersion, AssessmentFormulaVersion.id == AssessmentResult.formula_version_id)
-        .outerjoin(Employee, Employee.id == AssessmentResult.employee_id)
-        .where(filter_clause)
-    )
 
 
 def _assessment_result_item_to_export_row(item: AssessmentResultItem) -> exports_service.ExportRowRecord:
@@ -1842,7 +1824,7 @@ async def download_assessment_result_export(
 # 只读 AI 工具业务服务：匿名化结果汇总与指标规则解释（#218）
 # ===========================================================================
 
-_IDENTITY_INPUT_KEYS: Final[frozenset[str]] = frozenset(
+IDENTITY_INPUT_COLUMNS: Final[frozenset[str]] = frozenset(
     {
         "employee_no",
         "employee_name",
@@ -1974,25 +1956,6 @@ def _match_scheme_candidate(
     if len(fuzzy) == 1:
         return fuzzy[0]
     return None
-
-
-def _build_score_bands(scores: Sequence[float]) -> tuple[ScopedScoreBand, ...]:
-    total = len(scores)
-    buckets: list[tuple[str, int]] = [
-        ("90 分及以上", sum(1 for s in scores if s >= 90.0)),
-        ("80–89 分", sum(1 for s in scores if 80.0 <= s < 90.0)),
-        ("70–79 分", sum(1 for s in scores if 70.0 <= s < 80.0)),
-        ("60–69 分", sum(1 for s in scores if 60.0 <= s < 70.0)),
-        ("60 分以下", sum(1 for s in scores if s < 60.0)),
-    ]
-    return tuple(
-        ScopedScoreBand(
-            band_label=label,
-            count=cnt,
-            ratio=_round_half_up(cnt / total, 4) if total > 0 else 0.0,
-        )
-        for label, cnt in buckets
-    )
 
 
 # 不注册为 AI 工具：纯函数单指标规则定义中文解释器；供本模块 tools.py 的 assessment_indicator_explain 工具复用。
@@ -2175,137 +2138,228 @@ async def summarize_scoped_assessment_results(
             raise AppError(ErrorCode.NOT_FOUND, "该考核方案在当前数据范围内暂无可见月份结果")
         target_month = str(latest_month_row)
 
-    # 3) 仅拉取聚合所需的非 PII 列（严禁读取 employee_no / employee_name / employee_id / phone）
-    rows = (
-        await tenant_session.execute(
-            select(
-                AssessmentResult.department_id,
-                AssessmentResult.department_name,
-                AssessmentResult.total_score,
-                AssessmentResult.rank,
-                AssessmentResult.department_rank,
-                AssessmentResult.metric_details,
-                AssessmentFormulaVersion.version_no,
-                AssessmentFormulaVersion.effective_month,
-            )
-            .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
-            .join(AssessmentFormulaVersion, AssessmentFormulaVersion.id == AssessmentResult.formula_version_id)
-            .where(
-                AssessmentRunBatch.status == AssessmentRunBatchStatus.SUCCEEDED.value,
-                AssessmentRunBatch.is_current.is_(True),
-                AssessmentResult.scheme_id == target_scheme_id,
-                AssessmentResult.assessment_month == target_month,
-                scope_expr,
-            )
-            .order_by(AssessmentResult.total_score.desc(), AssessmentResult.rank.asc(), AssessmentResult.id.asc())
-        )
-    ).all()
+    # 3) 构造数据范围 + 当前生效批次公共过滤条件（全部聚合下推至 PostgreSQL SQL，严禁 Python 逐行汇总）
+    base_where: list[ColumnElement[bool]] = [
+        AssessmentRunBatch.status == AssessmentRunBatchStatus.SUCCEEDED.value,
+        AssessmentRunBatch.is_current.is_(True),
+        AssessmentResult.scheme_id == target_scheme_id,
+        AssessmentResult.assessment_month == target_month,
+        scope_expr,
+    ]
 
-    if not rows:
-        raise AppError(ErrorCode.NOT_FOUND, "指定方案与月份在当前数据范围内暂无考核结果")
-
-    # 4) 若指定了固化部门，仅在已过数据范围的结果集中匹配；范围外部门直接返回 NOT_FOUND（绝不泄露）
+    # 4) 若指定了固化部门，仅在已过数据范围的可见部门集合中匹配；范围外部门直接返回 NOT_FOUND（绝不泄露）
     department_filter_label: str | None = None
-    filtered_rows = list(rows)
     if department is not None and department.strip():
+        visible_dept_rows = (
+            await tenant_session.execute(
+                select(AssessmentResult.department_id, AssessmentResult.department_name)
+                .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
+                .where(*base_where)
+                .distinct()
+            )
+        ).all()
+        if not visible_dept_rows:
+            raise AppError(ErrorCode.NOT_FOUND, "指定方案与月份在当前数据范围内暂无考核结果")
+
         dept_key = department.strip()
         dept_uuid = _parse_optional_uuid(dept_key)
         dept_lower = dept_key.lower()
-        exact_matches = [
-            r for r in rows if (dept_uuid is not None and r[0] == dept_uuid) or str(r[1]).lower() == dept_lower
+        exact_depts = [
+            (did, str(dname))
+            for did, dname in visible_dept_rows
+            if (dept_uuid is not None and did == dept_uuid) or str(dname).lower() == dept_lower
         ]
-        if not exact_matches:
-            fuzzy_depts = {str(r[1]) for r in rows if dept_lower in str(r[1]).lower()}
-            if len(fuzzy_depts) == 1:
-                only_name = next(iter(fuzzy_depts))
-                exact_matches = [r for r in rows if str(r[1]) == only_name]
-        if not exact_matches:
+        if not exact_depts:
+            fuzzy_names = {str(dname) for _did, dname in visible_dept_rows if dept_lower in str(dname).lower()}
+            if len(fuzzy_names) == 1:
+                only_name = next(iter(fuzzy_names))
+                exact_depts = [(did, str(dname)) for did, dname in visible_dept_rows if str(dname) == only_name]
+        if not exact_depts:
             raise AppError(ErrorCode.NOT_FOUND, "指定部门不在当前数据范围内或暂无考核结果")
-        filtered_rows = exact_matches
-        department_filter_label = str(filtered_rows[0][1])
+        matched_dept_ids = tuple(dict.fromkeys(did for did, _dname in exact_depts))
+        base_where.append(AssessmentResult.department_id.in_(matched_dept_ids))
+        department_filter_label = exact_depts[0][1]
 
-    formula_version_no = int(filtered_rows[0][6])
-    formula_effective_month = str(filtered_rows[0][7])
-
-    scores = [float(r[2]) for r in filtered_rows]
-    participant_count = len(scores)
-    avg_score = _round_half_up(sum(scores) / participant_count, 2)
-    med_score = _round_half_up(float(statistics.median(scores)), 2)
-    min_score = _round_half_up(min(scores), 2)
-    max_score = _round_half_up(max(scores), 2)
-    score_bands = _build_score_bands(scores)
-
-    # 5) 各部门汇总（按固化部门名称分组）
-    dept_scores: dict[str, list[float]] = {}
-    for r in filtered_rows:
-        dname = str(r[1])
-        dept_scores.setdefault(dname, []).append(float(r[2]))
-    department_averages = tuple(
-        sorted(
-            (
-                ScopedDepartmentAverage(
-                    department_name=dname,
-                    participant_count=len(dvals),
-                    average_score=_round_half_up(sum(dvals) / len(dvals), 2),
-                    min_score=_round_half_up(min(dvals), 2),
-                    max_score=_round_half_up(max(dvals), 2),
-                )
-                for dname, dvals in dept_scores.items()
-            ),
-            key=lambda item: (-item.average_score, item.department_name),
+    # 5) 整体统计量 + 所用已发布公式元信息（单条 SQL 聚合）
+    stats_row = (
+        await tenant_session.execute(
+            select(
+                func.count(AssessmentResult.id),
+                func.avg(AssessmentResult.total_score),
+                func.percentile_cont(0.5).within_group(AssessmentResult.total_score.asc()),
+                func.min(AssessmentResult.total_score),
+                func.max(AssessmentResult.total_score),
+                func.min(AssessmentFormulaVersion.version_no),
+                func.min(AssessmentFormulaVersion.effective_month),
+            )
+            .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
+            .join(AssessmentFormulaVersion, AssessmentFormulaVersion.id == AssessmentResult.formula_version_id)
+            .where(*base_where)
         )
+    ).one()
+    participant_count = int(stats_row[0] or 0)
+    if participant_count == 0:
+        raise AppError(ErrorCode.NOT_FOUND, "指定方案与月份在当前数据范围内暂无考核结果")
+
+    avg_score = _round_half_up(float(stats_row[1]), 2)
+    med_score = _round_half_up(float(stats_row[2]), 2)
+    min_score = _round_half_up(float(stats_row[3]), 2)
+    max_score = _round_half_up(float(stats_row[4]), 2)
+    formula_version_no = int(stats_row[5])
+    formula_effective_month = str(stats_row[6])
+
+    # 6) 得分分布（复用 dashboard_service.SCORE_BUCKET_SPECS 统一 6 档口径，SQL CASE WHEN 聚合）
+    bucket_case = score_bucket_case_expr()
+    bucket_rows = (
+        await tenant_session.execute(
+            select(bucket_case, func.count(AssessmentResult.id))
+            .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
+            .where(*base_where)
+            .group_by(bucket_case)
+        )
+    ).all()
+    bucket_counts: dict[str, int] = {str(k): int(c) for k, c in bucket_rows}
+    score_bands = tuple(
+        ScopedScoreBand(
+            band_label=spec.label,
+            count=bucket_counts.get(spec.key, 0),
+            ratio=_round_half_up(bucket_counts.get(spec.key, 0) / participant_count, 4),
+        )
+        for spec in SCORE_BUCKET_SPECS
     )
 
-    # 6) 逐指标平均分汇总
-    metric_order: list[str] = []
-    metric_meta: dict[str, tuple[str, float]] = {}
-    metric_vals: dict[str, list[float]] = {}
-    for r in filtered_rows:
-        for summary in _parse_metric_summaries(r[5]):
-            if summary.metric_code not in metric_meta:
-                metric_order.append(summary.metric_code)
-                metric_meta[summary.metric_code] = (summary.metric_name, summary.weight)
-            metric_vals.setdefault(summary.metric_code, []).append(summary.final_metric_score)
+    # 7) 各固化部门平均分汇总（SQL GROUP BY department_name）
+    dept_avg_col = func.avg(AssessmentResult.total_score).label("dept_avg")
+    dept_rows = (
+        await tenant_session.execute(
+            select(
+                AssessmentResult.department_name,
+                func.count(AssessmentResult.id),
+                dept_avg_col,
+                func.min(AssessmentResult.total_score),
+                func.max(AssessmentResult.total_score),
+            )
+            .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
+            .where(*base_where)
+            .group_by(AssessmentResult.department_name)
+            .order_by(dept_avg_col.desc(), AssessmentResult.department_name.asc())
+        )
+    ).all()
+    department_averages = tuple(
+        ScopedDepartmentAverage(
+            department_name=str(dname),
+            participant_count=int(dcnt),
+            average_score=_round_half_up(float(davg), 2),
+            min_score=_round_half_up(float(dmin), 2),
+            max_score=_round_half_up(float(dmax), 2),
+        )
+        for dname, dcnt, davg, dmin, dmax in dept_rows
+    )
+
+    # 8) 逐指标平均分汇总（PostgreSQL LATERAL jsonb_array_elements WITH ORDINALITY 下推聚合）
+    metric_elem = (
+        func.jsonb_array_elements(AssessmentResult.metric_details)
+        .table_valued("value", with_ordinality="ordinality")
+        .lateral("metric_elem")
+    )
+    metric_code_expr = metric_elem.c.value.op("->>")("metric_code")
+    metric_name_expr = metric_elem.c.value.op("->>")("metric_name")
+    metric_score_expr = sa.cast(metric_elem.c.value.op("->>")("final_metric_score"), sa.Float())
+    metric_weight_expr = sa.cast(metric_elem.c.value.op("->>")("weight"), sa.Float())
+    metric_rows = (
+        await tenant_session.execute(
+            select(
+                metric_code_expr.label("metric_code"),
+                func.min(metric_name_expr).label("metric_name"),
+                func.avg(metric_score_expr).label("avg_score"),
+                func.min(metric_weight_expr).label("weight"),
+                func.min(metric_elem.c.ordinality).label("first_ord"),
+            )
+            .select_from(
+                sa.join(AssessmentResult, AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id).join(
+                    metric_elem, sa.true()
+                )
+            )
+            .where(*base_where, metric_code_expr.is_not(None))
+            .group_by(metric_code_expr)
+            .order_by(func.min(metric_elem.c.ordinality).asc(), metric_code_expr.asc())
+        )
+    ).all()
     metric_averages = tuple(
         ScopedMetricAverage(
-            metric_code=code,
-            metric_name=metric_meta[code][0],
-            average_score=_round_half_up(sum(metric_vals[code]) / len(metric_vals[code]), 2),
-            weight=metric_meta[code][1],
+            metric_code=str(mcode),
+            metric_name=str(mname),
+            average_score=_round_half_up(float(str(mavg)), 2),
+            weight=float(str(mweight)),
         )
-        for code in metric_order
+        for mcode, mname, mavg, mweight, _ord in metric_rows
     )
 
-    # 7) 匿名化最高分与最低分样例（以“员工 #1”“员工 #2”… 顺序编号，绝不含姓名或工号）
+    # 9) 匿名化最高分与最低分样例（仅拉取 LIMIT 条非 PII 列，以“员工 #1”“员工 #2”… 顺序编号）
     safe_limit = max(0, min(int(sample_limit), 10))
     top_samples: list[ScopedAnonymousSample] = []
     bottom_samples: list[ScopedAnonymousSample] = []
     if safe_limit > 0:
+        top_rows = (
+            await tenant_session.execute(
+                select(
+                    AssessmentResult.id,
+                    AssessmentResult.department_name,
+                    AssessmentResult.total_score,
+                    AssessmentResult.rank,
+                    AssessmentResult.department_rank,
+                )
+                .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
+                .where(*base_where)
+                .order_by(AssessmentResult.total_score.desc(), AssessmentResult.rank.asc(), AssessmentResult.id.asc())
+                .limit(safe_limit)
+            )
+        ).all()
         seq = 0
-        top_slice = filtered_rows[:safe_limit]
-        for r in top_slice:
+        top_ids: list[UUID] = []
+        for rid, dname, tscore, rank_val, dept_rank_val in top_rows:
             seq += 1
+            top_ids.append(rid)
             top_samples.append(
                 ScopedAnonymousSample(
                     employee_label=f"员工 #{seq}",
-                    department_name=str(r[1]),
-                    total_score=_round_half_up(float(r[2]), 2),
-                    rank=int(r[3]),
-                    department_rank=int(r[4]),
+                    department_name=str(dname),
+                    total_score=_round_half_up(float(tscore), 2),
+                    rank=int(rank_val),
+                    department_rank=int(dept_rank_val),
                 )
             )
-        remaining = filtered_rows[safe_limit:]
-        if remaining:
-            bottom_slice = list(reversed(remaining[-safe_limit:]))
-            for r in bottom_slice:
+        if participant_count > len(top_ids):
+            bottom_where = list(base_where)
+            if top_ids:
+                bottom_where.append(AssessmentResult.id.notin_(tuple(top_ids)))
+            bottom_rows = (
+                await tenant_session.execute(
+                    select(
+                        AssessmentResult.department_name,
+                        AssessmentResult.total_score,
+                        AssessmentResult.rank,
+                        AssessmentResult.department_rank,
+                    )
+                    .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
+                    .where(*bottom_where)
+                    .order_by(
+                        AssessmentResult.total_score.asc(),
+                        AssessmentResult.rank.desc(),
+                        AssessmentResult.id.desc(),
+                    )
+                    .limit(safe_limit)
+                )
+            ).all()
+            for dname, tscore, rank_val, dept_rank_val in bottom_rows:
                 seq += 1
                 bottom_samples.append(
                     ScopedAnonymousSample(
                         employee_label=f"员工 #{seq}",
-                        department_name=str(r[1]),
-                        total_score=_round_half_up(float(r[2]), 2),
-                        rank=int(r[3]),
-                        department_rank=int(r[4]),
+                        department_name=str(dname),
+                        total_score=_round_half_up(float(tscore), 2),
+                        rank=int(rank_val),
+                        department_rank=int(dept_rank_val),
                     )
                 )
 
@@ -2327,6 +2381,83 @@ async def summarize_scoped_assessment_results(
         top_samples=tuple(top_samples),
         bottom_samples=tuple(bottom_samples),
     )
+
+
+async def _resolve_published_formula_for_explain(
+    tenant_session: AsyncSession,
+    *,
+    scheme_id: UUID,
+    clean_month: str | None,
+    result_scope_expr: ColumnElement[bool],
+) -> AssessmentFormulaVersion | None:
+    """定位某方案对应的已发布公式版本：若指定月份且有可见当前批次则优先用批次所依据版本，否则取最新已发布版本。"""
+    if clean_month is not None:
+        batch_formula_id = (
+            await tenant_session.execute(
+                select(AssessmentRunBatch.formula_version_id)
+                .join(AssessmentResult, AssessmentResult.batch_id == AssessmentRunBatch.id)
+                .where(
+                    AssessmentRunBatch.scheme_id == scheme_id,
+                    AssessmentRunBatch.assessment_month == clean_month,
+                    AssessmentRunBatch.status == AssessmentRunBatchStatus.SUCCEEDED.value,
+                    AssessmentRunBatch.is_current.is_(True),
+                    result_scope_expr,
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if batch_formula_id is not None:
+            found = await tenant_session.get(AssessmentFormulaVersion, batch_formula_id)
+            if found is not None:
+                return found
+        return (
+            await tenant_session.execute(
+                select(AssessmentFormulaVersion)
+                .where(
+                    AssessmentFormulaVersion.scheme_id == scheme_id,
+                    AssessmentFormulaVersion.status == AssessmentFormulaVersionStatus.PUBLISHED.value,
+                    AssessmentFormulaVersion.effective_month <= clean_month,
+                )
+                .order_by(
+                    AssessmentFormulaVersion.effective_month.desc(),
+                    AssessmentFormulaVersion.version_no.desc(),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+    return (
+        await tenant_session.execute(
+            select(AssessmentFormulaVersion)
+            .where(
+                AssessmentFormulaVersion.scheme_id == scheme_id,
+                AssessmentFormulaVersion.status == AssessmentFormulaVersionStatus.PUBLISHED.value,
+            )
+            .order_by(
+                AssessmentFormulaVersion.effective_month.desc(),
+                AssessmentFormulaVersion.version_no.desc(),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+def _match_metric_in_formula(
+    formula_def: FormulaDefinition,
+    indicator_key: str,
+) -> tuple[MetricDefinition | None, bool]:
+    """在公式定义中按编码或名称匹配指标，返回 (命中的指标, 是否为精确匹配)。"""
+    for metric in formula_def.metrics:
+        if metric.code.lower() == indicator_key or metric.name.lower() == indicator_key:
+            return metric, True
+    fuzzy_metrics = [
+        metric
+        for metric in formula_def.metrics
+        if indicator_key in metric.name.lower() or indicator_key in metric.code.lower()
+    ]
+    if len(fuzzy_metrics) == 1:
+        return fuzzy_metrics[0], False
+    return None, False
 
 
 # 不注册为 AI 工具：只读 AI 工具 assessment_indicator_explain 的底层受限规则解释服务（零员工个人数据）。
@@ -2388,93 +2519,82 @@ async def explain_scoped_assessment_indicator(
         raise AppError(ErrorCode.NOT_FOUND, "当前范围内暂无已发布公式的考核方案")
 
     scheme_candidates = [(sid, str(scode), str(sname)) for sid, scode, sname in visible_schemes]
+    clean_month = assessment_month.strip() if assessment_month is not None and assessment_month.strip() else None
+    clean_indicator = indicator.strip()
+    ind_key = clean_indicator.lower()
+
+    target_scheme_code: str
+    target_scheme_name: str
+    formula_ver: AssessmentFormulaVersion | None
+    formula_def: FormulaDefinition | None
+    matched_metric: MetricDefinition | None
+
     if scheme is not None and scheme.strip():
         matched_scheme = _match_scheme_candidate(scheme, scheme_candidates)
         if matched_scheme is None:
             raise AppError(ErrorCode.NOT_FOUND, "考核方案不存在或不在当前可见范围内")
         target_scheme_id, target_scheme_code, target_scheme_name = matched_scheme
-    else:
-        target_scheme_id, target_scheme_code, target_scheme_name = scheme_candidates[0]
-
-    # 定位目标公式版本：若指定月份且有可见当前批次则优先用批次所依据版本，否则按生效月 <= 指定月取最新已发布版本
-    formula_ver: AssessmentFormulaVersion | None = None
-    clean_month = assessment_month.strip() if assessment_month is not None and assessment_month.strip() else None
-    if clean_month is not None:
-        batch_formula_id = (
-            await tenant_session.execute(
-                select(AssessmentRunBatch.formula_version_id)
-                .join(AssessmentResult, AssessmentResult.batch_id == AssessmentRunBatch.id)
-                .where(
-                    AssessmentRunBatch.scheme_id == target_scheme_id,
-                    AssessmentRunBatch.assessment_month == clean_month,
-                    AssessmentRunBatch.status == AssessmentRunBatchStatus.SUCCEEDED.value,
-                    AssessmentRunBatch.is_current.is_(True),
-                    result_scope_expr,
-                )
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        if batch_formula_id is not None:
-            formula_ver = await tenant_session.get(AssessmentFormulaVersion, batch_formula_id)
-        if formula_ver is None:
-            formula_ver = (
-                await tenant_session.execute(
-                    select(AssessmentFormulaVersion)
-                    .where(
-                        AssessmentFormulaVersion.scheme_id == target_scheme_id,
-                        AssessmentFormulaVersion.status == AssessmentFormulaVersionStatus.PUBLISHED.value,
-                        AssessmentFormulaVersion.effective_month <= clean_month,
-                    )
-                    .order_by(
-                        AssessmentFormulaVersion.effective_month.desc(),
-                        AssessmentFormulaVersion.version_no.desc(),
-                    )
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-    else:
-        formula_ver = (
-            await tenant_session.execute(
-                select(AssessmentFormulaVersion)
-                .where(
-                    AssessmentFormulaVersion.scheme_id == target_scheme_id,
-                    AssessmentFormulaVersion.status == AssessmentFormulaVersionStatus.PUBLISHED.value,
-                )
-                .order_by(
-                    AssessmentFormulaVersion.effective_month.desc(),
-                    AssessmentFormulaVersion.version_no.desc(),
-                )
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-
-    if formula_ver is None:
-        raise AppError(ErrorCode.NOT_FOUND, "未找到该方案对应的已发布公式版本")
-
-    formula_def = _parse_formula_definition_safe(formula_ver.formula_definition)
-    if formula_def is None or not formula_def.metrics:
-        raise AppError(ErrorCode.NOT_FOUND, "已发布公式版本缺少有效指标定义")
-
-    # 在公式指标中按编码或中文名匹配目标指标
-    ind_key = indicator.strip().lower()
-    matched_metric: MetricDefinition | None = None
-    for metric in formula_def.metrics:
-        if metric.code.lower() == ind_key or metric.name.lower() == ind_key:
-            matched_metric = metric
-            break
-    if matched_metric is None:
-        fuzzy_metrics = [
-            metric for metric in formula_def.metrics if ind_key in metric.name.lower() or ind_key in metric.code.lower()
-        ]
-        if len(fuzzy_metrics) == 1:
-            matched_metric = fuzzy_metrics[0]
-
-    if matched_metric is None:
-        available = "、".join(f"{m.name}（{m.code}）" for m in formula_def.metrics)
-        raise AppError(
-            ErrorCode.VALIDATION_FAILED,
-            f"方案「{target_scheme_name}」中未找到指标「{indicator.strip()}」，可选指标：{available}",
+        formula_ver = await _resolve_published_formula_for_explain(
+            tenant_session,
+            scheme_id=target_scheme_id,
+            clean_month=clean_month,
+            result_scope_expr=result_scope_expr,
         )
+        if formula_ver is None:
+            raise AppError(ErrorCode.NOT_FOUND, "未找到该方案对应的已发布公式版本")
+        formula_def = _parse_formula_definition(formula_ver.formula_definition)
+        if formula_def is None or not formula_def.metrics:
+            raise AppError(ErrorCode.NOT_FOUND, "已发布公式版本缺少有效指标定义")
+        matched_metric, _is_exact = _match_metric_in_formula(formula_def, ind_key)
+        if matched_metric is None:
+            available = "、".join(f"{m.name}（{m.code}）" for m in formula_def.metrics)
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"方案「{target_scheme_name}」中未找到指标「{clean_indicator}」，可选指标：{available}",
+            )
+    else:
+        # 未指定方案时遍历全部可见方案及其适用已发布公式版本，避免仅检索按名称排序的首个方案
+        all_matches: list[tuple[str, str, AssessmentFormulaVersion, FormulaDefinition, MetricDefinition, bool]] = []
+        any_formula_found = False
+        available_summary: list[str] = []
+        for cand_id, cand_code, cand_name in scheme_candidates:
+            cand_ver = await _resolve_published_formula_for_explain(
+                tenant_session,
+                scheme_id=cand_id,
+                clean_month=clean_month,
+                result_scope_expr=result_scope_expr,
+            )
+            if cand_ver is None:
+                continue
+            cand_def = _parse_formula_definition(cand_ver.formula_definition)
+            if cand_def is None or not cand_def.metrics:
+                continue
+            any_formula_found = True
+            cand_metrics_text = "、".join(f"{m.name}（{m.code}）" for m in cand_def.metrics)
+            available_summary.append(f"「{cand_name}」：{cand_metrics_text}")
+            cand_metric, is_exact = _match_metric_in_formula(cand_def, ind_key)
+            if cand_metric is not None:
+                all_matches.append((cand_code, cand_name, cand_ver, cand_def, cand_metric, is_exact))
+
+        if not any_formula_found:
+            raise AppError(ErrorCode.NOT_FOUND, "未找到该月份对应的已发布公式版本")
+
+        exact_matches = [m for m in all_matches if m[5]]
+        effective_matches = exact_matches if exact_matches else all_matches
+
+        if len(effective_matches) > 1:
+            scheme_names_text = "、".join(f"「{m[1]}（{m[0]}）」" for m in effective_matches)
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"多个可见考核方案中均存在指标「{clean_indicator}」：{scheme_names_text}，请指定具体考核方案名称或编码后重试",
+            )
+        if not effective_matches:
+            avail_part = f"，当前可见方案指标：{'；'.join(available_summary)}" if available_summary else ""
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"在全部可见考核方案中未找到指标「{clean_indicator}」{avail_part}",
+            )
+        target_scheme_code, target_scheme_name, formula_ver, formula_def, matched_metric, _ = effective_matches[0]
 
     input_by_col = {inp.column_name: inp for inp in formula_def.inputs}
     input_labels = {inp.column_name: inp.label for inp in formula_def.inputs}
@@ -2489,7 +2609,7 @@ async def explain_scoped_assessment_indicator(
             required=input_by_col[col].required if col in input_by_col else True,
         )
         for col in matched_metric.input_columns
-        if col.lower() not in _IDENTITY_INPUT_KEYS
+        if col.lower() not in IDENTITY_INPUT_COLUMNS
     )
 
     step_explanations = tuple(
@@ -2531,6 +2651,7 @@ __all__ = [
     "ASSESSMENT_RESULT_EXPORT_DATA_SOURCE",
     "ASSESSMENT_RESULT_EXPORT_SOURCE_KEY",
     "ASSESSMENT_RESULT_EXPORT_TASK_KIND",
+    "IDENTITY_INPUT_COLUMNS",
     "AssessmentResultExportDataSource",
     "ScopedAnonymousSample",
     "ScopedAssessmentIndicatorExplanation",

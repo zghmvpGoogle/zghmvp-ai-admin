@@ -164,6 +164,7 @@ _SAMPLE_VERSION = AssessmentFormulaVersionItem(
     trial_summary=None,
     extraction_error=None,
     published_at=None,
+    published_by_name=None,
     published_approval_id=None,
     pending_approval_id=None,
     row_version=1,
@@ -992,6 +993,7 @@ async def list_assessment_formula_versions(
     scheme_id: Annotated[UUID, Path(description="考核方案编号")],
     ctx: TenantContextDep,
     tenant_session: TenantReadSession,
+    platform_session: PlatformSessionDep,
     effective_month: Annotated[str | None, Query(max_length=7, description="按生效月份 YYYY-MM 筛选")] = None,
 ) -> AssessmentFormulaVersionListResponse:
     return await service.list_formula_versions(
@@ -999,6 +1001,7 @@ async def list_assessment_formula_versions(
         tenant_session,
         scheme_id=scheme_id,
         effective_month=effective_month,
+        platform_session=platform_session,
     )
 
 
@@ -1046,8 +1049,15 @@ async def get_assessment_formula_version(
     version_id: Annotated[UUID, Path(description="公式版本编号")],
     ctx: TenantContextDep,
     tenant_session: TenantReadSession,
+    platform_session: PlatformSessionDep,
 ) -> AssessmentFormulaVersionItem:
-    return await service.get_formula_version(ctx, tenant_session, scheme_id=scheme_id, version_id=version_id)
+    return await service.get_formula_version(
+        ctx,
+        tenant_session,
+        scheme_id=scheme_id,
+        version_id=version_id,
+        platform_session=platform_session,
+    )
 
 
 @router.post(

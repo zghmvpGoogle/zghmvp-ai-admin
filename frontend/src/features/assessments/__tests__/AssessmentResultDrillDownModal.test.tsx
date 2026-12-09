@@ -71,7 +71,7 @@ function makeTenantSession(): CurrentSessionResponse {
       },
     },
     menus: [{ key: 'tenant.assessment.results', title: '考核结果', path: '/assessment/results' }],
-    permissions: ['assessment:result:read'],
+    permissions: ['assessment:result:read', 'ai:assistant:use'],
   }
 }
 
@@ -251,7 +251,7 @@ afterAll(() => {
 })
 
 describe('AssessmentResultDrillDownModal 得分下钻居中弹窗', () => {
-  it('加载中展示骨架屏，加载完成后展示完整逐指标明细、中文步骤、公式与快照追溯及 #218 AI 摘要槽位', async () => {
+  it('加载中展示骨架屏，加载完成后展示完整逐指标明细、中文步骤、公式与快照追溯及内置 <AiSummary> 按钮', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()
     let resolveFetch: (() => void) | null = null
@@ -269,12 +269,7 @@ describe('AssessmentResultDrillDownModal 得分下钻居中弹窗', () => {
 
     render(
       <QueryClientProvider client={queryClient}>
-        <AssessmentResultDrillDownModal
-          resultId={RESULT_ID}
-          sessionManager={manager}
-          aiSummarySlot={(detail) => <button type="button">AI 摘要（{detail.employee_no}）</button>}
-          onClose={onClose}
-        />
+        <AssessmentResultDrillDownModal resultId={RESULT_ID} sessionManager={manager} onClose={onClose} />
       </QueryClientProvider>,
     )
 
@@ -295,8 +290,8 @@ describe('AssessmentResultDrillDownModal 得分下钻居中弹窗', () => {
     expect(within(dialog).getByText('138****0101')).toBeInTheDocument()
     expect(within(dialog).getByText('脱敏')).toBeInTheDocument()
 
-    // #218 AI 摘要预留槽位
-    expect(within(dialog).getByRole('button', { name: 'AI 摘要（E101）' })).toBeInTheDocument()
+    // 内置 <AiSummary> 触发按钮
+    expect(within(dialog).getByTestId('ai-summary-trigger-assessments.result')).toBeInTheDocument()
 
     // 逐指标明细：原始值、达成率、未封顶得分、最终得分、权重、加权分、封顶提示、中文计算步骤、原文出处
     expect(within(dialog).getByText('销售业绩达成')).toBeInTheDocument()

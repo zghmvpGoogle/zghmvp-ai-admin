@@ -202,7 +202,7 @@ afterAll(() => {
 })
 
 describe('考核结果页 <AiFilter> 与下钻弹窗 <AiSummary> 集成 (#218)', () => {
-  it('结果页内置 <AiFilter> 将自然语言条件解析并应用到 URL 搜索参数，缺少 ai:assistant:use 时隐藏', async () => {
+  it('结果页内置 <AiFilter> 不外发 keyword、回填草稿筛选栏而不自动查询，用户核对点击查询后应用条件', async () => {
     const user = userEvent.setup()
     let capturedRequest: Record<string, unknown> | null = null
     const appliedSearches: AssessmentResultsSearchParams[] = []
@@ -240,7 +240,7 @@ describe('考核结果页 <AiFilter> 与下钻弹窗 <AiSummary> 集成 (#218)',
     render(
       <QueryClientProvider client={queryClient}>
         <AssessmentResultsPage
-          search={{ page: 1, page_size: 20 }}
+          search={{ page: 1, page_size: 20, keyword: '张三 E1001' }}
           sessionManager={manager}
           onSearchChange={(next) => {
             appliedSearches.push(next)
@@ -266,8 +266,19 @@ describe('考核结果页 <AiFilter> 与下钻弹窗 <AiSummary> 集成 (#218)',
       page_key: 'assessments.results',
       query: '销售一部 80 分以下的人',
     })
+    const sentFilter = (capturedRequest as { current_filter?: Record<string, unknown> } | null)?.current_filter
+    expect(sentFilter).toBeDefined()
+    expect(sentFilter).not.toHaveProperty('keyword')
 
+    // 点击「回填到筛选栏」仅回填草稿条件，绝不自动触发查询
     await user.click(screen.getByTestId('ai-filter-apply-btn'))
+    await waitFor(() => {
+      expect(screen.queryByTestId('ai-filter-dialog')).not.toBeInTheDocument()
+    })
+    expect(appliedSearches).toHaveLength(0)
+
+    // 用户核对后点击「查询」才提交结构化筛选参数（含 AI 建议的排序）
+    await user.click(screen.getByRole('button', { name: '查询' }))
 
     await waitFor(() => {
       expect(appliedSearches).toHaveLength(1)

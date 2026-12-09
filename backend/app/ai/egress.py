@@ -117,6 +117,13 @@ TOOL_FORBIDDEN_EGRESS_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyTy
     }
 )
 
+# 页面级外发纵深防线：考核结果列表筛选严禁将历史 keyword（员工姓名/工号）外发至外部模型
+PAGE_FORBIDDEN_EGRESS_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
+    {
+        "assessments.results": frozenset({"keyword"}) | _ASSESSMENT_TOOL_FORBIDDEN_KEYS,
+    }
+)
+
 # ADR 0014 §7.2 及 v2 考核方案提取可外发字段白名单（未登记字段一律删除）
 EGRESS_WHITELIST: Final[Mapping[AiScene, frozenset[str]]] = MappingProxyType(
     {
@@ -456,6 +463,9 @@ def project_for_egress(
     if extra_forbidden_keys:
         forbidden = forbidden | extra_forbidden_keys
     raw = payload.model_dump(mode="json") if isinstance(payload, BaseModel) else dict(payload)
+    page_key = raw.get("page_key")
+    if isinstance(page_key, str) and page_key in PAGE_FORBIDDEN_EGRESS_KEYS:
+        forbidden = forbidden | PAGE_FORBIDDEN_EGRESS_KEYS[page_key]
     result = _project_value(raw, allowed_keys=allowed, forbidden_keys=forbidden)
     assert isinstance(result, dict)
     return result
@@ -702,6 +712,7 @@ def count_message_chars(messages: Sequence[ModelMessage]) -> int:
 __all__ = [
     "EGRESS_WHITELIST",
     "FORBIDDEN_EGRESS_KEYS",
+    "PAGE_FORBIDDEN_EGRESS_KEYS",
     "TOOL_FORBIDDEN_EGRESS_KEYS",
     "count_message_chars",
     "filter_for_egress",

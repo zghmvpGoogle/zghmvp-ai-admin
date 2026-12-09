@@ -809,6 +809,7 @@ def test_assessment_formula_6step_lifecycle_approval_immutability_and_revision(
                 assert v1_pub["status"] == "published"
                 assert v1_pub["published_at"] is not None
                 assert v1_pub["published_approval_id"] == approval_ok["approval_id"]
+                assert v1_pub["published_by_name"] == "王芳"
 
                 # 验证平台 + 租户双写审计
                 async def _assert_dual_audit() -> None:
@@ -992,6 +993,71 @@ def test_assessment_formula_6step_lifecycle_approval_immutability_and_revision(
                 ).json()
                 assert v2_final["status"] == "published"
                 assert v1_final["status"] == "superseded"
+                assert v2_final["published_by_name"] == "王芳"
+                assert v1_final["published_by_name"] == "王芳"
+
+                # 验证列表接口返回 published 与 superseded 版本的真实发布人（批准人），
+                # 且不依赖 approval:request:read 权限
+                versions_list_body = client.get(
+                    f"/api/v1/tenant/assessments/schemes/{scheme_id}/versions",
+                    headers=_auth(admin1_tok),
+                ).json()
+                by_ver_id = {it["id"]: it for it in versions_list_body["items"]}
+                assert by_ver_id[str(v2_id)]["published_by_name"] == "王芳"
+                assert by_ver_id[str(v1_id)]["published_by_name"] == "王芳"
+
+                r_readonly_role = client.post(
+                    "/api/v1/tenant/roles",
+                    headers=_auth(admin1_tok),
+                    json={
+                        "code": "scheme_viewer_no_approval",
+                        "name": "仅方案查看者",
+                        "permission_codes": ["assessment:scheme:read"],
+                        "data_scope": {"type": "all"},
+                    },
+                )
+                assert r_readonly_role.status_code == 201, r_readonly_role.text
+                viewer_user = sample.accounts["赵磊"]
+                viewer_emp_id = str(viewer_user.employee_ids_by_tenant["A"])
+                r_assign_viewer = client.post(
+                    "/api/v1/tenant/roles/assignments",
+                    headers=_auth(admin1_tok),
+                    json={
+                        "employee_id": viewer_emp_id,
+                        "role_id": r_readonly_role.json()["role_id"],
+                        "department_id": str(ta.departments["root"]),
+                    },
+                )
+                assert r_assign_viewer.status_code == 201, r_assign_viewer.text
+                r_grant_viewer = client.put(
+                    f"/api/v1/tenant/assessments/schemes/{scheme_id}/collaborators",
+                    headers=_auth(admin1_tok),
+                    json={
+                        "grants": [
+                            {
+                                "grantee_type": "employee",
+                                "grantee_id": viewer_emp_id,
+                                "access_level": "read",
+                            }
+                        ]
+                    },
+                )
+                assert r_grant_viewer.status_code == 200, r_grant_viewer.text
+                viewer_tok = _login_tenant(client, username=viewer_user.username, tenant_id=ta.tenant_id)
+                viewer_versions = client.get(
+                    f"/api/v1/tenant/assessments/schemes/{scheme_id}/versions",
+                    headers=_auth(viewer_tok),
+                )
+                assert viewer_versions.status_code == 200, viewer_versions.text
+                viewer_by_id = {it["id"]: it for it in viewer_versions.json()["items"]}
+                assert viewer_by_id[str(v2_id)]["published_by_name"] == "王芳"
+                assert viewer_by_id[str(v1_id)]["published_by_name"] == "王芳"
+                viewer_v1_detail = client.get(
+                    f"/api/v1/tenant/assessments/schemes/{scheme_id}/versions/{v1_id}",
+                    headers=_auth(viewer_tok),
+                )
+                assert viewer_v1_detail.status_code == 200, viewer_v1_detail.text
+                assert viewer_v1_detail.json()["published_by_name"] == "王芳"
                 r_edit_sup = client.patch(
                     f"/api/v1/tenant/assessments/schemes/{scheme_id}/versions/{v1_id}",
                     headers=_auth(admin1_tok),

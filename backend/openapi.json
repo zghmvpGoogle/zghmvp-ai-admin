@@ -30988,6 +30988,7 @@
                       "trial_summary": null,
                       "extraction_error": null,
                       "published_at": null,
+                      "published_by_name": null,
                       "published_approval_id": null,
                       "pending_approval_id": null,
                       "row_version": 1,
@@ -31091,6 +31092,7 @@
                   "trial_summary": null,
                   "extraction_error": null,
                   "published_at": null,
+                  "published_by_name": null,
                   "published_approval_id": null,
                   "pending_approval_id": null,
                   "row_version": 1,
@@ -31210,6 +31212,7 @@
                   "trial_summary": null,
                   "extraction_error": null,
                   "published_at": null,
+                  "published_by_name": null,
                   "published_approval_id": null,
                   "pending_approval_id": null,
                   "row_version": 1,
@@ -31322,6 +31325,7 @@
                   "trial_summary": null,
                   "extraction_error": null,
                   "published_at": null,
+                  "published_by_name": null,
                   "published_approval_id": null,
                   "pending_approval_id": null,
                   "row_version": 1,
@@ -31732,6 +31736,7 @@
                   "trial_summary": null,
                   "extraction_error": null,
                   "published_at": null,
+                  "published_by_name": null,
                   "published_approval_id": null,
                   "pending_approval_id": null,
                   "row_version": 1,
@@ -32231,6 +32236,7 @@
                   "trial_summary": null,
                   "extraction_error": null,
                   "published_at": null,
+                  "published_by_name": null,
                   "published_approval_id": null,
                   "pending_approval_id": null,
                   "row_version": 1,
@@ -41450,6 +41456,17 @@
               }
             ],
             "title": "Published At"
+          },
+          "published_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By Name"
           },
           "published_approval_id": {
             "anyOf": [
