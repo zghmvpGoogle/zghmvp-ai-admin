@@ -126,13 +126,6 @@
       "source": "vercel/streamdown",
       "sourceType": "github"
     },
-    "ui-ux-pro-max": {
-      "commit": "0cc7527f7ab6308c7049d548f4e12e4ab58c09bb",
-      "computedHash": "1278bb1015513bf76eead72ee7ef477a810a79e150dfc1f28bc99449294c2654",
-      "skillPath": ".claude/skills/ui-ux-pro-max/SKILL.md",
-      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
-      "sourceType": "github"
-    },
     "variant": {
       "commit": "672ae44ace6aaed65b86cbb1e2fd6fbea0e79578",
       "computedHash": "9e37b7199cbb585cf6019cd66ee4dfa4abcf5ce27948fe0ccdcc98ca3705fa38",

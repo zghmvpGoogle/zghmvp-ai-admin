@@ -46,9 +46,8 @@ Before editing files for a substantial task:
 
 ## 设计类技能使用约定
 
-仓库安装了两套设计类项目技能（完整清单与版本见 [docs/agents/dev-environment.md](../docs/agents/dev-environment.md)），使用时遵守以下分工与边界：
+仓库安装了 `jakubkrehel/skills` 设计类项目技能（完整清单与版本见 [docs/agents/dev-environment.md](../docs/agents/dev-environment.md)），使用时遵守以下分工与边界：
 
-- **`ui-ux-pro-max`（全局基线参考）**：仅在确立或调整全局 Design System（Token、配色、字体、图表色板、UX 基线）时运行本地脚本检索参考（在仓库根目录执行 `python3 .agents/skills/ui-ux-pro-max/scripts/search.py`）。视觉与主题定型后写入 [DESIGN.md](./DESIGN.md) 与主题变量，日常业务页面一律以项目规范为准，不在单页开发时重新生成风格，避免页面间风格漂移。
 - **`jakubkrehel/skills`（日常打磨与评审）**：用于日常 B 端后台页面与组件实现后的细节打磨和回归检查，重点覆盖布局密度（`better-layout`）、排版层次与数字对齐（`better-typography`）、语义色与对比度（`better-colors`）、微交互（`better-motion`）、键盘与 WCAG 2.2 可访问性（`better-accessibility`）、中文确认卡/表单态/错误与空态文案（`better-writing`）、表面与图标细节（`better-ui`），以及整屏审计（`better-interface`）与手动触发的 `/interface-review`、`/break`、`/state-machine`、`/variant`。
 - **防冲突与技术栈红线**：上述技能仅作为视觉、交互与评审参考，**不得覆盖**本项目已确立的技术栈与架构约束——包括 HeroUI v3 + React Aria 组件与语义类、TanStack（Router / Query / Table / Virtual）、AI SDK 及后端确认凭证写操作、Orval 接口契约、权限与脱敏规则、简体中文与 `lib/format.ts`、以及禁止私自引入 shadcn/ui、Radix UI、GSAP 等未批准依赖。
 

@@ -124,7 +124,6 @@ test('规则文件与技能目录完整、无失效软链、适配四客户端',
     'react-aria',
     'state-machine',
     'streamdown',
-    'ui-ux-pro-max',
     'variant',
   ]
 
@@ -163,7 +162,6 @@ test('规则文件与技能目录完整、无失效软链、适配四客户端',
   for (const rel of [
     'docs/licenses/README.md',
     'docs/licenses/jakubkrehel-skills.LICENSE',
-    'docs/licenses/ui-ux-pro-max-skill.LICENSE',
   ]) {
     assert.ok(existsSync(path.join(ROOT, rel)), `缺少第三方许可文件 ${rel}`)
   }
