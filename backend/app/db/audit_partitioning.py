@@ -1,7 +1,7 @@
 """审计表分区、独立属主角色（zghmvp_audit_owner / zghmvp_app_runtime）与维护函数共用辅助模块。
 
 供 platform 与 tenant 两套迁移树及 env.py 共同调用：
-- 集群级角色幂等创建（带事务咨询锁，防并发建库冲突）；
+- 集群级角色幂等创建（跨库并发安全：吸收并发 CREATE ROLE / GRANT 的重复冲突后复核）；
 - audit_owner_context() 临时授予 → 转移属主 → 立即撤销；
 - Asia/Shanghai 自然月边界计算与分区名判定；
 - SECURITY DEFINER 分区维护函数 DDL（硬编码 180 天与自然 6 个月双下限）。
@@ -20,9 +20,6 @@ AUDIT_OWNER_ROLE: Final[str] = "zghmvp_audit_owner"
 APP_RUNTIME_ROLE: Final[str] = "zghmvp_app_runtime"
 AUDIT_TIMEZONE: Final[str] = "Asia/Shanghai"
 SHANGHAI_TZ: Final[ZoneInfo] = ZoneInfo(AUDIT_TIMEZONE)
-
-# 集群级角色幂等创建咨询锁键（固定 int64，防多测试库并行迁移触发 pg_roles 并发冲突）
-_AUDIT_ROLE_BOOTSTRAP_LOCK_KEY: Final[int] = 70550101
 
 PLATFORM_AUDIT_PARENT: Final[str] = "platform_audit_logs"
 TENANT_AUDIT_ROOT: Final[str] = "tenant_audit_events"
@@ -48,29 +45,57 @@ def is_audit_partition_table_name(table_name: str | None) -> bool:
     )
 
 
+def _member_of_sql(role: str) -> str:
+    """生成“当前用户是否为指定角色直接成员”的 SQL 条件（pg_auth_members 为集群共享目录）。"""
+    return f"""EXISTS (
+                    SELECT 1
+                    FROM pg_auth_members m
+                    JOIN pg_roles r ON r.oid = m.roleid
+                    JOIN pg_roles u ON u.oid = m.member
+                    WHERE r.rolname = '{role}' AND u.rolname = current_user
+                )"""
+
+
 def ensure_audit_cluster_roles(conn: Connection) -> None:
-    """在集群咨询锁下幂等创建 zghmvp_audit_owner 与 zghmvp_app_runtime，并将当前迁移用户加入运行组。"""
+    """幂等创建 zghmvp_audit_owner 与 zghmvp_app_runtime，并将当前迁移用户加入运行组（跨库并发安全）。
+
+    角色与成员关系是集群级共享目录，而咨询锁按数据库隔离，不同库上并发执行的迁移无法靠库内锁互斥（#223）。
+    因此每一步都按“先查 → 执行 → 吸收并发重复冲突（duplicate_object / unique_violation）→ 复核”处理：
+    另一迁移事务抢先创建同名角色或同一成员关系时，本事务等待其提交后得到重复冲突，复核确认目标状态已存在即视为成功；
+    复核仍不存在（对方回滚）时重新抛出原错误，不掩盖真实失败。
+    """
     conn.execute(
         text(
             f"""
             DO $$
             BEGIN
-                PERFORM pg_advisory_xact_lock({_AUDIT_ROLE_BOOTSTRAP_LOCK_KEY});
-                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{AUDIT_OWNER_ROLE}') THEN
-                    CREATE ROLE {AUDIT_OWNER_ROLE} NOLOGIN;
-                END IF;
-                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{APP_RUNTIME_ROLE}') THEN
-                    CREATE ROLE {APP_RUNTIME_ROLE} NOLOGIN;
-                END IF;
-                IF NOT EXISTS (
-                    SELECT 1
-                    FROM pg_auth_members m
-                    JOIN pg_roles r ON r.oid = m.roleid
-                    JOIN pg_roles u ON u.oid = m.member
-                    WHERE r.rolname = '{APP_RUNTIME_ROLE}' AND u.rolname = current_user
-                ) THEN
-                    EXECUTE format('GRANT {APP_RUNTIME_ROLE} TO %I', current_user);
-                END IF;
+                BEGIN
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{AUDIT_OWNER_ROLE}') THEN
+                        CREATE ROLE {AUDIT_OWNER_ROLE} NOLOGIN;
+                    END IF;
+                EXCEPTION WHEN duplicate_object OR unique_violation THEN
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{AUDIT_OWNER_ROLE}') THEN
+                        RAISE;
+                    END IF;
+                END;
+                BEGIN
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{APP_RUNTIME_ROLE}') THEN
+                        CREATE ROLE {APP_RUNTIME_ROLE} NOLOGIN;
+                    END IF;
+                EXCEPTION WHEN duplicate_object OR unique_violation THEN
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{APP_RUNTIME_ROLE}') THEN
+                        RAISE;
+                    END IF;
+                END;
+                BEGIN
+                    IF NOT {_member_of_sql(APP_RUNTIME_ROLE)} THEN
+                        EXECUTE format('GRANT {APP_RUNTIME_ROLE} TO %I', current_user);
+                    END IF;
+                EXCEPTION WHEN unique_violation THEN
+                    IF NOT {_member_of_sql(APP_RUNTIME_ROLE)} THEN
+                        RAISE;
+                    END IF;
+                END;
             END
             $$;
             """
@@ -80,27 +105,38 @@ def ensure_audit_cluster_roles(conn: Connection) -> None:
 
 @contextmanager
 def audit_owner_context(conn: Connection) -> Generator[None]:
-    """迁移辅助上下文：临时授予当前迁移账号 zghmvp_audit_owner（WITH SET TRUE），退出时立即撤销。"""
+    """迁移辅助上下文：临时授予当前迁移账号 zghmvp_audit_owner（WITH SET TRUE），退出时撤销本次授予。
+
+    授予步骤同样跨库并发安全：并发迁移已持有同一成员关系导致重复冲突时，复核成员关系已存在即视为已是成员，
+    退出时不撤销他人授予的成员关系；复核不存在时重新抛出原错误。
+    """
     ensure_audit_cluster_roles(conn)
-    already_member = bool(
-        conn.execute(
-            text(
-                f"""
-                SELECT EXISTS (
-                    SELECT 1
-                    FROM pg_auth_members m
-                    JOIN pg_roles r ON r.oid = m.roleid
-                    JOIN pg_roles u ON u.oid = m.member
-                    WHERE r.rolname = '{AUDIT_OWNER_ROLE}' AND u.rolname = current_user
-                )
+    conn.execute(
+        text(
+            f"""
+                DO $$
+                BEGIN
+                    IF {_member_of_sql(AUDIT_OWNER_ROLE)} THEN
+                        PERFORM set_config('zghmvp.audit_owner_granted', 'false', true);
+                        RETURN;
+                    END IF;
+                    BEGIN
+                        EXECUTE format('GRANT {AUDIT_OWNER_ROLE} TO %I WITH SET TRUE', current_user);
+                        PERFORM set_config('zghmvp.audit_owner_granted', 'true', true);
+                    EXCEPTION WHEN unique_violation THEN
+                        IF NOT {_member_of_sql(AUDIT_OWNER_ROLE)} THEN
+                            RAISE;
+                        END IF;
+                        PERFORM set_config('zghmvp.audit_owner_granted', 'false', true);
+                    END;
+                END
+                $$;
                 """
-            )
-        ).scalar_one()
+        )
     )
-    current_role = str(conn.execute(text("SELECT current_user")).scalar_one())
-    quoted_user = '"' + current_role.replace('"', '""') + '"'
-    if not already_member:
-        conn.execute(text(f"GRANT {AUDIT_OWNER_ROLE} TO {quoted_user} WITH SET TRUE"))
+    granted_here = bool(
+        conn.execute(text("SELECT current_setting('zghmvp.audit_owner_granted') = 'true'")).scalar_one()
+    )
     conn.execute(
         text(
             f"""
@@ -119,8 +155,8 @@ def audit_owner_context(conn: Connection) -> Generator[None]:
     except BaseException:
         raise
     else:
-        if not already_member:
-            conn.execute(text(f"REVOKE {AUDIT_OWNER_ROLE} FROM {quoted_user}"))
+        if granted_here:
+            conn.execute(text(f"REVOKE {AUDIT_OWNER_ROLE} FROM CURRENT_USER"))
 
 
 def shanghai_month_start(dt: datetime) -> tuple[int, int]:
