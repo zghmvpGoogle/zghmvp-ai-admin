@@ -82,6 +82,7 @@ describe('首屏包体积与代码分割门禁 (E-08)', () => {
         sources: [
           'src/main.tsx',
           'node_modules/.pnpm/@tiptap+core/node_modules/@tiptap/core/index.js',
+          'node_modules/.pnpm/echarts@6.1.0/node_modules/echarts/core.js',
           'src/api/generated/zod/users/users.zod.ts',
           'src/features/users/components/UsersPage.tsx',
         ],
@@ -90,6 +91,7 @@ describe('首屏包体积与代码分割门禁 (E-08)', () => {
     )
     expect(report.ok).toBe(false)
     expect(report.violations.some((msg) => msg.includes('@tiptap/'))).toBe(true)
+    expect(report.violations.some((msg) => msg.includes('echarts'))).toBe(true)
     expect(report.violations.some((msg) => msg.includes('src/api/generated/zod/'))).toBe(true)
     expect(report.violations.some((msg) => msg.includes('UsersPage.tsx'))).toBe(true)
   })

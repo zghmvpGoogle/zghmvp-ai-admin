@@ -50,6 +50,8 @@ export const DEFAULT_BUNDLE_BUDGET: BundleBudgetConfig = {
     '@tanstack/table-core',
     '@tanstack/react-virtual',
     '@internationalized/date',
+    'echarts',
+    'zrender',
     'src/api/generated/zod/',
     'src/features/users/components/UsersPage.tsx',
     'src/features/announcements/components/AnnouncementEditorPage.tsx',
