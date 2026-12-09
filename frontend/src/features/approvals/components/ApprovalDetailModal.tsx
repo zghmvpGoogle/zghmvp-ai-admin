@@ -1,9 +1,15 @@
 import { Alert, AlertDialog, Button, Modal, Spinner, TextArea } from '@heroui/react'
-import { Check, CheckCircle2, Copy, Download, ShieldAlert, Terminal, Undo2, XCircle } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import { useRouter } from '@tanstack/react-router'
+import { Check, CheckCircle2, Copy, Download, ExternalLink, ShieldAlert, Terminal, Undo2, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import { useStore } from 'zustand'
 
 import { ApprovalAction, ApprovalMode, ApprovalStatus, type ApprovalDetail } from '@/api/generated/model'
+import {
+  getGetAssessmentFormulaVersionQueryKey,
+  getListAssessmentFormulaVersionsQueryKey,
+} from '@/api/generated/react-query/assessments/assessments'
 import { FormField } from '@/components/common/FormField'
 import { ProChip } from '@/components/common/ProChip'
 import {
@@ -31,7 +37,7 @@ import {
   resolveApprovalError,
   resolveCannotApproveReason,
 } from '@/features/approvals/utils/approval-helpers'
-import { EMPTY_DISPLAY, formatDateTime, formatRemainingDuration } from '@/lib/format'
+import { EMPTY_DISPLAY, formatDateTime, formatNumber, formatRemainingDuration } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
 export interface ApprovalDetailModalProps {
@@ -73,6 +79,8 @@ export function ApprovalDetailModal({
   onChanged,
   onRefreshNeeded,
 }: ApprovalDetailModalProps) {
+  const router = useRouter()
+  const queryClient = useQueryClient()
   const currentAccountId = useStore(sessionManager.store, (state) => state.session?.account.account_id ?? null)
 
   const platformDetailQuery = usePlatformApprovalDetailQuery(approvalId, {
@@ -128,6 +136,28 @@ export function ApprovalDetailModal({
     }
   }
 
+  const invalidateFormulaQueriesIfApplicable = (target: ApprovalDetail) => {
+    if (target.action !== ApprovalAction.publish_assessment_formula) {
+      return
+    }
+    const snap = target.target_snapshot as Record<string, unknown>
+    const payload = target.payload as Record<string, unknown>
+    const schemeId =
+      (typeof snap.scheme_id === 'string' && snap.scheme_id) ||
+      (typeof payload.scheme_id === 'string' && payload.scheme_id) ||
+      null
+    const versionId =
+      (typeof snap.formula_version_id === 'string' && snap.formula_version_id) ||
+      (typeof payload.formula_version_id === 'string' && payload.formula_version_id) ||
+      null
+    if (schemeId) {
+      void queryClient.invalidateQueries({ queryKey: getListAssessmentFormulaVersionsQueryKey(schemeId) })
+      if (versionId) {
+        void queryClient.invalidateQueries({ queryKey: getGetAssessmentFormulaVersionQueryKey(schemeId, versionId) })
+      }
+    }
+  }
+
   const handleExecuteDecision = async () => {
     if (!detail || !confirmAction) {
       return
@@ -155,6 +185,7 @@ export function ApprovalDetailModal({
               ? `审批已通过但执行失败：${res.data.failure_reason ?? '前置条件未满足'}`
               : '已批准高危审批单并完成执行'
           onChanged(msg, res.data)
+          invalidateFormulaQueriesIfApplicable(res.data)
           void detailQuery.refetch()
         }
         return
@@ -175,6 +206,7 @@ export function ApprovalDetailModal({
           setConfirmAction(null)
           setComment('')
           onChanged('已驳回该高危审批单', res.data)
+          invalidateFormulaQueriesIfApplicable(res.data)
           void detailQuery.refetch()
         }
         return
@@ -194,6 +226,7 @@ export function ApprovalDetailModal({
         setConfirmAction(null)
         setComment('')
         onChanged('已撤回该高危审批单', res.data)
+        invalidateFormulaQueriesIfApplicable(res.data)
         void detailQuery.refetch()
       }
     } catch (error) {
@@ -474,6 +507,83 @@ export function ApprovalDetailModal({
                       </Alert.Content>
                     </Alert>
                   ) : null}
+
+                  {detail.action === ApprovalAction.publish_assessment_formula
+                    ? (() => {
+                        const snap = detail.target_snapshot as Record<string, unknown>
+                        const payload = detail.payload as Record<string, unknown>
+                        const schemeName = typeof snap.scheme_name === 'string' ? snap.scheme_name : EMPTY_DISPLAY
+                        const schemeCode = typeof snap.scheme_code === 'string' ? snap.scheme_code : ''
+                        const effectiveMonth =
+                          typeof snap.effective_month === 'string' ? snap.effective_month : EMPTY_DISPLAY
+                        const versionNo = typeof snap.version_no === 'number' ? snap.version_no : null
+                        const defHash =
+                          (typeof snap.definition_hash === 'string' && snap.definition_hash) ||
+                          (typeof payload.expected_definition_hash === 'string' && payload.expected_definition_hash) ||
+                          null
+                        const schemeId =
+                          (typeof snap.scheme_id === 'string' && snap.scheme_id) ||
+                          (typeof payload.scheme_id === 'string' && payload.scheme_id) ||
+                          null
+                        const formulaVersionId =
+                          (typeof snap.formula_version_id === 'string' && snap.formula_version_id) ||
+                          (typeof payload.formula_version_id === 'string' && payload.formula_version_id) ||
+                          null
+
+                        return (
+                          <section
+                            aria-label="考核公式发布快照"
+                            data-testid="approval-formula-snapshot"
+                            className="flex flex-col gap-2"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <h3 className="text-sm font-semibold text-foreground">考核公式发布快照</h3>
+                              {surface === 'tenant' && schemeId && formulaVersionId ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onPress={() => {
+                                    onClose()
+                                    void router.navigate({
+                                      to: '/assessment/schemes/$schemeId/versions/$versionId',
+                                      params: { schemeId, versionId: formulaVersionId },
+                                    })
+                                  }}
+                                >
+                                  <ExternalLink className="size-3.5" aria-hidden="true" />
+                                  打开公式工作台
+                                </Button>
+                              ) : null}
+                            </div>
+                            <div className="grid grid-cols-1 gap-3 rounded-md border border-separator bg-surface-secondary p-3.5 text-xs sm:grid-cols-2">
+                              <div>
+                                <span className="text-muted">考核方案</span>
+                                <p className="mt-0.5 font-medium text-foreground">
+                                  {schemeName}
+                                  {schemeCode ? (
+                                    <span className="ml-1 font-mono text-muted">({schemeCode})</span>
+                                  ) : null}
+                                </p>
+                              </div>
+                              <div>
+                                <span className="text-muted">生效月份与公式版本</span>
+                                <p className="mt-0.5 font-mono font-medium text-foreground tabular-nums">
+                                  {effectiveMonth}
+                                  {versionNo !== null ? ` v${formatNumber(versionNo)}` : ''}
+                                </p>
+                              </div>
+                              {defHash ? (
+                                <div className="sm:col-span-2">
+                                  <span className="text-muted">锁定公式定义摘要（防篡改校验）</span>
+                                  <p className="mt-0.5 font-mono text-[11px] break-all text-foreground">{defHash}</p>
+                                </div>
+                              ) : null}
+                            </div>
+                          </section>
+                        )
+                      })()
+                    : null}
 
                   {detail.action === ApprovalAction.tenant_full_export &&
                   detail.status === ApprovalStatus.executed &&

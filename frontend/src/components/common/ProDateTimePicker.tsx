@@ -588,6 +588,8 @@ export interface ProMonthPickerProps {
   value: string
   onChange: (value: string) => void
   disabled?: boolean
+  clearable?: boolean
+  placeholder?: string
   size?: 'sm' | 'md'
   className?: string
   'aria-label'?: string
@@ -607,16 +609,29 @@ function parseYearMonth(raw: string): { year: number; month: number } {
   return { year: current.year, month: current.month }
 }
 
+function isValidYearMonth(raw: string): boolean {
+  const match = /^(\d{4})-(\d{2})$/.exec(raw.trim())
+  if (!match?.[1] || !match[2]) {
+    return false
+  }
+  const year = Number.parseInt(match[1], 10)
+  const month = Number.parseInt(match[2], 10)
+  return year >= 1970 && year <= 2100 && month >= 1 && month <= 12
+}
+
 export function ProMonthPicker({
   id,
   value,
   onChange,
   disabled = false,
+  clearable = false,
+  placeholder = '全部月份',
   size = 'md',
   className = '',
   'aria-label': ariaLabel = '选择统计月份',
   'data-testid': testId,
 }: ProMonthPickerProps) {
+  const hasValue = isValidYearMonth(value)
   const parsed = useMemo(() => parseYearMonth(value), [value])
   const [isOpen, setIsOpen] = useState(false)
   const [viewYear, setViewYear] = useState(parsed.year)
@@ -643,9 +658,13 @@ export function ProMonthPicker({
         data-value={value}
         className={`inline-flex items-center justify-between gap-2 rounded-md border border-border bg-surface font-normal text-foreground tabular-nums ${sizeClass} ${className}`.trim()}
       >
-        <span>
-          {parsed.year}年{pad2(parsed.month)}月
-        </span>
+        {clearable && !hasValue ? (
+          <span className="text-muted">{placeholder}</span>
+        ) : (
+          <span>
+            {parsed.year}年{pad2(parsed.month)}月
+          </span>
+        )}
         <CalendarIcon className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
       </Button>
 
@@ -683,7 +702,7 @@ export function ProMonthPicker({
 
           <div className="grid grid-cols-3 gap-1.5 p-2.5">
             {MONTHS.map((month) => {
-              const isSelected = viewYear === parsed.year && month === parsed.month
+              const isSelected = (!clearable || hasValue) && viewYear === parsed.year && month === parsed.month
               const isCurrent = viewYear === currentShanghai.year && month === currentShanghai.month
               return (
                 <button
@@ -707,7 +726,22 @@ export function ProMonthPicker({
             })}
           </div>
 
-          <div className="flex items-center justify-end border-t border-separator px-2.5 py-1.5">
+          <div className="flex items-center justify-between border-t border-separator px-2.5 py-1.5">
+            {clearable && hasValue ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onPress={() => {
+                  onChange('')
+                  setIsOpen(false)
+                }}
+              >
+                清空
+              </Button>
+            ) : (
+              <span />
+            )}
             <Button
               type="button"
               size="sm"

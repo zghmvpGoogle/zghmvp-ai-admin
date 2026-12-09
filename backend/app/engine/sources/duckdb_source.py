@@ -9,23 +9,39 @@
 
 from __future__ import annotations
 
+import math
 import re
+import threading
+import time
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Final
+from uuid import UUID
 
 import duckdb
 import polars as pl
 import psycopg
+from psycopg import errors as psycopg_errors
 from psycopg import sql as pg_sql
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-from app.engine.formulas.models import IDENTIFIER_PATTERN
+from app.engine.formulas.models import EFFECTIVE_MONTH_PATTERN, IDENTIFIER_PATTERN
+
+FETCH_MONTH_PARAM_NAME: Final[str] = "effective_month"
+FETCH_MONTH_PLACEHOLDER: Final[str] = f"${FETCH_MONTH_PARAM_NAME}"
+MAX_FETCH_SQL_LENGTH: Final[int] = 20_000
+MAX_FETCH_PREVIEW_LIMIT: Final[int] = 200
+# 单张白名单表整表读入内存的行数上限：业务库按“每员工每月一行”组织，超限说明表未按月归档或 SQL 引用了明细大表，
+# 直接拒绝而不是把 worker 内存打满（取数预览与正式计算共用）
+MAX_SOURCE_TABLE_ROWS: Final[int] = 500_000
 
 _IDENTIFIER_RE: Final[re.Pattern[str]] = re.compile(IDENTIFIER_PATTERN)
+_EFFECTIVE_MONTH_RE: Final[re.Pattern[str]] = re.compile(EFFECTIVE_MONTH_PATTERN)
 _DOLLAR_QUOTE_RE: Final[re.Pattern[str]] = re.compile(r"\$[A-Za-z_0-9]*\$")
+_NAMED_PARAM_RE: Final[re.Pattern[str]] = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)\b")
+_POSITIONAL_PARAM_RE: Final[re.Pattern[str]] = re.compile(r"\$([0-9]+)\b")
 _READONLY_START_RE: Final[re.Pattern[str]] = re.compile(r"^(?:select|with)\b")
 _RESERVED_INTERNAL_DB_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^(?:tenant|zghmvp_restore)_[a-z0-9_]+$")
 _INTERNAL_SENTINEL_TABLES: Final[frozenset[str]] = frozenset(
@@ -94,6 +110,32 @@ _PG_OID_TO_POLARS_DTYPE: Final[dict[int, pl.DataType]] = {
 
 class DuckDBSourceError(ValueError):
     """沙箱 DuckDB 聚合或只读业务库提取失败时抛出的业务异常（消息为简体中文）。"""
+
+
+class DuckDBQueryTimeoutError(DuckDBSourceError):
+    """沙箱 DuckDB 或外部只读业务库查询超过限定时长时抛出的业务异常。"""
+
+
+class FetchPreviewColumn(BaseModel):
+    """取数预览结果单列元数据。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(description="列名")
+    data_type: str = Field(description="逻辑数据类型描述")
+
+
+class FetchPreviewExecutionResult(BaseModel):
+    """取数预览执行结果（包含列清单、截断后样例行与耗时）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    columns: list[FetchPreviewColumn] = Field(description="返回列清单（保持 SQL 输出顺序）")
+    rows: list[dict[str, JsonValue]] = Field(description="前若干行预览记录")
+    returned_row_count: int = Field(ge=0, description="本次返回的行数")
+    limit: int = Field(ge=1, description="本次生效的行数上限")
+    truncated: bool = Field(description="结果集是否因超过行数上限而被截断")
+    elapsed_ms: int = Field(ge=0, description="取数查询耗时（毫秒）")
 
 
 class PgTableExtractSpec(BaseModel):
@@ -236,6 +278,32 @@ def _validate_readonly_aggregation_sql(raw_sql: str) -> tuple[str, str]:
     return cleaned.rstrip(";").strip(), normalized_tail
 
 
+def validate_readonly_fetch_sql(raw_sql: str) -> tuple[str, str]:
+    """校验方案只读取数 SQL：复用只读单语句校验，并限制命名参数仅允许 $effective_month。"""
+    if not isinstance(raw_sql, str) or "\x00" in raw_sql:
+        raise DuckDBSourceError("取数 SQL 不能包含非法空字符")
+    if len(raw_sql.strip()) > MAX_FETCH_SQL_LENGTH:
+        raise DuckDBSourceError(f"取数 SQL 长度不能超过 {MAX_FETCH_SQL_LENGTH} 个字符")
+
+    safe_sql, lexed_sql = _validate_readonly_aggregation_sql(raw_sql)
+
+    if _POSITIONAL_PARAM_RE.search(lexed_sql) is not None:
+        raise DuckDBSourceError(
+            f"取数 SQL 不支持位置参数，请使用命名月份参数 {FETCH_MONTH_PLACEHOLDER}（格式 YYYY-MM）"
+        )
+
+    unknown_params = sorted(
+        {f"${name}" for name in _NAMED_PARAM_RE.findall(lexed_sql) if name != FETCH_MONTH_PARAM_NAME}
+    )
+    if unknown_params:
+        joined = "、".join(unknown_params)
+        raise DuckDBSourceError(
+            f"取数 SQL 包含未支持的命名参数（{joined}），仅支持月份参数 {FETCH_MONTH_PLACEHOLDER}（格式 YYYY-MM）"
+        )
+
+    return safe_sql, lexed_sql
+
+
 @contextmanager
 def open_sandboxed_duckdb() -> Generator[duckdb.DuckDBPyConnection]:
     """打开内存态、禁外部访问的沙箱 DuckDB 连接（零宿主机文件访问、零联网扩展加载）。"""
@@ -368,7 +436,12 @@ def extract_tables_from_readonly_pg(
             cur.execute(query)
             description = cur.description or ()
             col_oids = [int(description[idx].type_code) if idx < len(description) else None for idx in range(len(cols))]
-            raw_rows = cur.fetchall()
+            raw_rows = cur.fetchmany(MAX_SOURCE_TABLE_ROWS + 1)
+        if len(raw_rows) > MAX_SOURCE_TABLE_ROWS:
+            raise DuckDBSourceError(
+                f"业务库白名单表「{table_name}」超过单表读取上限 {MAX_SOURCE_TABLE_ROWS} 行，"
+                "请在业务库按月份归档历史数据或改用按月汇总表后再取数"
+            )
 
         series_list = [
             _build_column_series(col, [row[idx] for row in raw_rows], col_oids[idx]) for idx, col in enumerate(cols)
@@ -426,3 +499,280 @@ def extract_and_aggregate(
         raise DuckDBSourceError(f"沙箱安全策略拦截了外部访问操作：{exc}") from None
     except duckdb.Error as exc:
         raise DuckDBSourceError(f"DuckDB 聚合查询执行失败：{exc}") from None
+
+
+def _to_json_value(value: object) -> JsonValue:
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, Decimal):
+        numeric = float(value)
+        return numeric if math.isfinite(numeric) else None
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, list):
+        return [_to_json_value(item) for item in value]
+    if isinstance(value, dict):
+        return {str(k): _to_json_value(v) for k, v in value.items()}
+    return str(value)
+
+
+def _discover_referenced_pg_table_specs(
+    pg_conn: psycopg.Connection[tuple[object, ...]],
+    *,
+    schema_name: str,
+    allowed_tables: Sequence[str],
+    lexed_sql: str,
+) -> list[PgTableExtractSpec]:
+    """根据 SQL 中引用的白名单表名，从只读 PG 的 information_schema.columns 探测其列清单。"""
+    safe_schema = _assert_safe_identifier(schema_name, label="Schema 名称")
+    normalized_allowed = list(dict.fromkeys(_assert_safe_identifier(t, label="白名单表名") for t in allowed_tables))
+    if not normalized_allowed:
+        raise DuckDBSourceError("所选业务数据源未配置白名单表，无法执行取数")
+
+    referenced_tables = [
+        tbl for tbl in normalized_allowed if re.search(rf"\b{re.escape(tbl)}\b", lexed_sql, re.IGNORECASE) is not None
+    ]
+    if not referenced_tables:
+        return []
+
+    with pg_conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT table_name, column_name
+            FROM information_schema.columns
+            WHERE table_schema = %s
+              AND table_name = ANY(%s)
+            ORDER BY table_name ASC, ordinal_position ASC
+            """,
+            (safe_schema, referenced_tables),
+        )
+        cols_by_table: dict[str, list[str]] = {tbl: [] for tbl in referenced_tables}
+        for tbl_name, col_name in cur.fetchall():
+            tbl_key = str(tbl_name)
+            col_key = str(col_name)
+            if tbl_key in cols_by_table and _IDENTIFIER_RE.fullmatch(col_key) is not None:
+                cols_by_table[tbl_key].append(col_key)
+
+    return [
+        PgTableExtractSpec(table_name=tbl, columns=cols_by_table[tbl])
+        for tbl in referenced_tables
+        if cols_by_table[tbl]
+    ]
+
+
+def execute_readonly_fetch_preview(
+    *,
+    fetch_sql: str,
+    effective_month: str,
+    limit: int = 50,
+    timeout_seconds: float = 10.0,
+    tables: Mapping[str, pl.DataFrame] | None = None,
+    pg_conn: psycopg.Connection[tuple[object, ...]] | None = None,
+    schema_name: str = "public",
+    allowed_tables: Sequence[str] = (),
+) -> FetchPreviewExecutionResult:
+    """在零外网沙箱 DuckDB 中按月份执行方案取数预览，强制行数上限与超时中断。"""
+    if _EFFECTIVE_MONTH_RE.fullmatch(effective_month) is None:
+        raise DuckDBSourceError("考核月份格式无效，须为 YYYY-MM（例如 2026-10）")
+    if limit < 1 or limit > MAX_FETCH_PREVIEW_LIMIT:
+        raise DuckDBSourceError(f"预览行数上限必须在 1 到 {MAX_FETCH_PREVIEW_LIMIT} 之间")
+    if timeout_seconds <= 0:
+        raise DuckDBSourceError("查询超时时间必须大于 0 秒")
+
+    safe_sql, lexed_sql = validate_readonly_fetch_sql(fetch_sql)
+    started = time.perf_counter()
+    deadline = started + timeout_seconds
+    registered_frames: dict[str, pl.DataFrame] = {}
+    safe_schema = _assert_safe_identifier(schema_name, label="Schema 名称")
+
+    if pg_conn is not None:
+        _assert_readonly_external_pg_connection(pg_conn)
+        try:
+            specs = _discover_referenced_pg_table_specs(
+                pg_conn,
+                schema_name=safe_schema,
+                allowed_tables=allowed_tables,
+                lexed_sql=lexed_sql,
+            )
+            if specs:
+                pg_frames = extract_tables_from_readonly_pg(
+                    pg_conn,
+                    schema_name=safe_schema,
+                    allowed_tables=allowed_tables,
+                    table_specs=specs,
+                )
+                registered_frames.update(pg_frames)
+        except DuckDBSourceError:
+            raise
+        except psycopg_errors.QueryCanceled:
+            raise DuckDBQueryTimeoutError(
+                f"取数查询在业务库执行超时（超过 {timeout_seconds:g} 秒），请优化 SQL 或缩小数据范围"
+            ) from None
+        except psycopg.Error as exc:
+            raise DuckDBSourceError(f"读取业务库白名单表失败：{exc}") from None
+
+    if tables is not None:
+        for view_name, frame in tables.items():
+            safe_view = _assert_safe_identifier(view_name, label="注册视图名")
+            registered_frames[safe_view] = frame
+
+    remaining = deadline - time.perf_counter()
+    if remaining <= 0:
+        raise DuckDBQueryTimeoutError(f"取数查询执行超时（超过 {timeout_seconds:g} 秒），请优化 SQL 或缩小数据范围")
+
+    used_params: dict[str, object] = (
+        {FETCH_MONTH_PARAM_NAME: effective_month}
+        if re.search(rf"\${re.escape(FETCH_MONTH_PARAM_NAME)}\b", lexed_sql) is not None
+        else {}
+    )
+
+    try:
+        with open_sandboxed_duckdb() as con:
+            if safe_schema not in ("main", "temp") and registered_frames:
+                con.execute(f'CREATE SCHEMA IF NOT EXISTS "{safe_schema}"')
+            for view_name, frame in registered_frames.items():
+                con.register(view_name, _ArrowStreamAdapter(frame))
+                if safe_schema not in ("main", "temp"):
+                    con.execute(f'CREATE VIEW "{safe_schema}"."{view_name}" AS SELECT * FROM "{view_name}"')
+
+            timer = threading.Timer(remaining, con.interrupt)
+            timer.daemon = True
+            timer.start()
+            try:
+                relation = con.sql(safe_sql, params=used_params) if used_params else con.sql(safe_sql)
+                if relation is None:
+                    raise DuckDBSourceError("取数 SQL 未返回查询结果集")
+                limited_rel = relation.limit(limit + 1)
+                df = pl.DataFrame(limited_rel)
+            finally:
+                timer.cancel()
+    except DuckDBSourceError:
+        raise
+    except duckdb.InterruptException:
+        raise DuckDBQueryTimeoutError(
+            f"取数查询执行超时（超过 {timeout_seconds:g} 秒），请优化 SQL 或缩小数据范围"
+        ) from None
+    except duckdb.PermissionException as exc:
+        raise DuckDBSourceError(f"沙箱安全策略拦截了外部访问操作：{exc}") from None
+    except duckdb.CatalogException as exc:
+        if pg_conn is not None:
+            raise DuckDBSourceError(f"取数 SQL 引用的表或列不存在，或目标表未在数据源白名单中：{exc}") from None
+        raise DuckDBSourceError(f"取数 SQL 引用的表或列不存在：{exc}") from None
+    except duckdb.Error as exc:
+        raise DuckDBSourceError(f"取数 SQL 执行失败：{exc}") from None
+
+    truncated = df.height > limit
+    preview_df = df.head(limit)
+    elapsed_ms = max(0, int((time.perf_counter() - started) * 1000))
+    columns = [FetchPreviewColumn(name=col, data_type=str(dtype)) for col, dtype in preview_df.schema.items()]
+    rows = [{k: _to_json_value(v) for k, v in row.items()} for row in preview_df.to_dicts()]
+    return FetchPreviewExecutionResult(
+        columns=columns,
+        rows=rows,
+        returned_row_count=len(rows),
+        limit=limit,
+        truncated=truncated,
+        elapsed_ms=elapsed_ms,
+    )
+
+
+def execute_readonly_fetch_full(
+    *,
+    fetch_sql: str,
+    effective_month: str,
+    timeout_seconds: float = 120.0,
+    tables: Mapping[str, pl.DataFrame] | None = None,
+    pg_conn: psycopg.Connection[tuple[object, ...]] | None = None,
+    schema_name: str = "public",
+    allowed_tables: Sequence[str] = (),
+) -> pl.DataFrame:
+    """在零外网沙箱 DuckDB 中按月份全量执行方案只读取数 SQL（无预览截断，供月度正式计算写输入快照）。"""
+    if _EFFECTIVE_MONTH_RE.fullmatch(effective_month) is None:
+        raise DuckDBSourceError("考核月份格式无效，须为 YYYY-MM（例如 2026-10）")
+    if timeout_seconds <= 0:
+        raise DuckDBSourceError("查询超时时间必须大于 0 秒")
+
+    safe_sql, lexed_sql = validate_readonly_fetch_sql(fetch_sql)
+    started = time.perf_counter()
+    deadline = started + timeout_seconds
+    registered_frames: dict[str, pl.DataFrame] = {}
+    safe_schema = _assert_safe_identifier(schema_name, label="Schema 名称")
+
+    if pg_conn is not None:
+        _assert_readonly_external_pg_connection(pg_conn)
+        try:
+            specs = _discover_referenced_pg_table_specs(
+                pg_conn,
+                schema_name=safe_schema,
+                allowed_tables=allowed_tables,
+                lexed_sql=lexed_sql,
+            )
+            if specs:
+                pg_frames = extract_tables_from_readonly_pg(
+                    pg_conn,
+                    schema_name=safe_schema,
+                    allowed_tables=allowed_tables,
+                    table_specs=specs,
+                )
+                registered_frames.update(pg_frames)
+        except DuckDBSourceError:
+            raise
+        except psycopg_errors.QueryCanceled:
+            raise DuckDBQueryTimeoutError(
+                f"取数查询在业务库执行超时（超过 {timeout_seconds:g} 秒），请优化 SQL 或缩小数据范围"
+            ) from None
+        except psycopg.Error as exc:
+            raise DuckDBSourceError(f"读取业务库白名单表失败：{exc}") from None
+
+    if tables is not None:
+        for view_name, frame in tables.items():
+            safe_view = _assert_safe_identifier(view_name, label="注册视图名")
+            registered_frames[safe_view] = frame
+
+    remaining = deadline - time.perf_counter()
+    if remaining <= 0:
+        raise DuckDBQueryTimeoutError(f"取数查询执行超时（超过 {timeout_seconds:g} 秒），请优化 SQL 或缩小数据范围")
+
+    used_params: dict[str, object] = (
+        {FETCH_MONTH_PARAM_NAME: effective_month}
+        if re.search(rf"\${re.escape(FETCH_MONTH_PARAM_NAME)}\b", lexed_sql) is not None
+        else {}
+    )
+
+    try:
+        with open_sandboxed_duckdb() as con:
+            if safe_schema not in ("main", "temp") and registered_frames:
+                con.execute(f'CREATE SCHEMA IF NOT EXISTS "{safe_schema}"')
+            for view_name, frame in registered_frames.items():
+                con.register(view_name, _ArrowStreamAdapter(frame))
+                if safe_schema not in ("main", "temp"):
+                    con.execute(f'CREATE VIEW "{safe_schema}"."{view_name}" AS SELECT * FROM "{view_name}"')
+
+            timer = threading.Timer(remaining, con.interrupt)
+            timer.daemon = True
+            timer.start()
+            try:
+                relation = con.sql(safe_sql, params=used_params) if used_params else con.sql(safe_sql)
+                if relation is None:
+                    raise DuckDBSourceError("取数 SQL 未返回查询结果集")
+                return pl.DataFrame(relation)
+            finally:
+                timer.cancel()
+    except DuckDBSourceError:
+        raise
+    except duckdb.InterruptException:
+        raise DuckDBQueryTimeoutError(
+            f"取数查询执行超时（超过 {timeout_seconds:g} 秒），请优化 SQL 或缩小数据范围"
+        ) from None
+    except duckdb.PermissionException as exc:
+        raise DuckDBSourceError(f"沙箱安全策略拦截了外部访问操作：{exc}") from None
+    except duckdb.CatalogException as exc:
+        if pg_conn is not None:
+            raise DuckDBSourceError(f"取数 SQL 引用的表或列不存在，或目标表未在数据源白名单中：{exc}") from None
+        raise DuckDBSourceError(f"取数 SQL 引用的表或列不存在：{exc}") from None
+    except duckdb.Error as exc:
+        raise DuckDBSourceError(f"取数 SQL 执行失败：{exc}") from None

@@ -15,6 +15,9 @@ export interface AiFilterProps {
   pageKey: string
   currentFilter?: Record<string, unknown>
   requiredPermission?: string
+  placeholder?: string
+  helperText?: string
+  applyLabel?: string
   sessionManager?: SessionManager
   onApply: (filter: Record<string, unknown>) => void
   formatFilterEntry?: (key: string, value: unknown) => { label: string; value: string } | null
@@ -27,6 +30,12 @@ const DEFAULT_FILTER_LABELS: Readonly<Record<string, string>> = {
   member_status: '成员状态',
   role_id: '角色',
   sort: '排序',
+  scheme_id: '考核方案',
+  assessment_month: '考核月份',
+  min_score: '最低分',
+  max_score: '最高分',
+  sort_by: '排序字段',
+  sort_order: '排序方向',
 }
 
 function defaultFormatEntry(key: string, value: unknown): { label: string; value: string } | null {
@@ -50,6 +59,9 @@ export function AiFilter({
   pageKey,
   currentFilter = {},
   requiredPermission = 'user:employee:read',
+  placeholder = '例如：查找销售一部所有在职员工',
+  helperText = '用自然语言描述筛选意图，系统将在您当前可见部门与权限范围内生成筛选建议。回填后不会自动触发查询。',
+  applyLabel = '回填到筛选栏',
   sessionManager = defaultSessionManager,
   onApply,
   formatFilterEntry,
@@ -151,9 +163,7 @@ export function AiFilter({
             </Modal.Header>
 
             <Modal.Body className="flex flex-col gap-3 py-4">
-              <p className="text-xs text-muted">
-                用自然语言描述筛选意图，系统将在您当前可见部门与权限范围内生成筛选建议。回填后不会自动触发查询。
-              </p>
+              <p className="text-xs text-muted">{helperText}</p>
 
               <div className="flex items-center gap-2">
                 <Input
@@ -172,7 +182,7 @@ export function AiFilter({
                     isComposingRef.current = false
                   }}
                   onKeyDown={handleKeyDown}
-                  placeholder="例如：查找销售一部所有在职员工"
+                  placeholder={placeholder}
                   className="flex-1 text-xs"
                 />
                 <Button
@@ -276,7 +286,7 @@ export function AiFilter({
                 }}
               >
                 <Check className="size-3.5" aria-hidden="true" />
-                回填到筛选栏
+                {applyLabel}
               </Button>
             </Modal.Footer>
           </Modal.Dialog>

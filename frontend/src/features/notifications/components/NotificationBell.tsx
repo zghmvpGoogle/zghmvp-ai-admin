@@ -83,7 +83,7 @@ export function NotificationBell({ workspace, sessionManager = defaultSessionMan
           variant="ghost"
           aria-label={triggerAriaLabel}
           data-testid="notification-bell-trigger"
-          className="gap-1.5"
+          className="min-w-8 gap-1.5 px-1.5 sm:px-2.5"
         >
           <Bell className="size-4" aria-hidden="true" />
           <span className="hidden lg:inline">消息</span>

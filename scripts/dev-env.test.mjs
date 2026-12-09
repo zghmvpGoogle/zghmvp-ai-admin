@@ -105,6 +105,7 @@ test('四客户端 MCP 配置语法有效且版本完全一致', () => {
 test('规则文件与技能目录完整、无失效软链、适配四客户端', () => {
   const expectedSkills = [
     'ai-sdk',
+    'attach-db',
     'better-accessibility',
     'better-colors',
     'better-interface',
@@ -116,12 +117,16 @@ test('规则文件与技能目录完整、无失效软链、适配四客户端',
     'break',
     'build-design',
     'building-pydantic-ai-agents',
+    'convert-file',
+    'duckdb-docs',
     'explain-interface',
     'heroui-react',
     'heroui-theming',
     'interface-review',
     'polars',
+    'query',
     'react-aria',
+    'read-file',
     'state-machine',
     'streamdown',
     'variant',
@@ -161,6 +166,7 @@ test('规则文件与技能目录完整、无失效软链、适配四客户端',
 
   for (const rel of [
     'docs/licenses/README.md',
+    'docs/licenses/duckdb-skills.LICENSE',
     'docs/licenses/jakubkrehel-skills.LICENSE',
   ]) {
     assert.ok(existsSync(path.join(ROOT, rel)), `缺少第三方许可文件 ${rel}`)

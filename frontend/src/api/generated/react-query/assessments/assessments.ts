@@ -26,25 +26,45 @@ import type {
 import type {
   ApprovalDetail,
   AssessmentCollaboratorsResponse,
+  AssessmentDashboardOptionsResponse,
+  AssessmentDashboardResponse,
   AssessmentFormulaVersionItem,
   AssessmentFormulaVersionListResponse,
+  AssessmentResultDetail,
+  AssessmentResultListResponse,
+  AssessmentResultOptionsResponse,
+  AssessmentRunBatchDetail,
+  AssessmentRunBatchListResponse,
+  AssessmentRunSchemeOptionsResponse,
+  AssessmentSchemeFetchConfigResponse,
   AssessmentSchemeItem,
   AssessmentSchemeListResponse,
   ConfirmFormulaMetricsRequest,
+  CreateAssessmentResultExportRequest,
   CreateAssessmentSchemeRequest,
   CreateFormulaRevisionRequest,
   CreateFormulaVersionRequest,
   DiffAssessmentFormulaVersionParams,
   ErrorResponse,
+  ExportJobResponse,
   FormulaDiffResponse,
+  GetAssessmentDashboardParams,
+  LaunchAssessmentRunRequest,
+  ListAssessmentDashboardOptionsParams,
   ListAssessmentFormulaVersionsParams,
+  ListAssessmentResultOptionsParams,
+  ListAssessmentResultsParams,
+  ListAssessmentRunsParams,
   ListAssessmentSchemesParams,
+  PreviewAssessmentFetchRequest,
+  PreviewAssessmentFetchResponse,
   RequestFormulaPublishRequest,
   TrialRunFormulaRequest,
   TrialRunFormulaResponse,
   TriggerFormulaExtractionRequest,
   TriggerFormulaExtractionResponse,
   UpdateAssessmentCollaboratorsRequest,
+  UpdateAssessmentSchemeFetchConfigRequest,
   UpdateAssessmentSchemeRequest,
   UpdateFormulaDraftRequest
 } from '../../model';
@@ -771,6 +791,347 @@ export const useUpdateAssessmentSchemeCollaborators = <TError = ErrorResponse,
         TContext
       > => {
       return useMutation(getUpdateAssessmentSchemeCollaboratorsMutationOptions(options), queryClient);
+    }
+    export type getAssessmentSchemeFetchConfigResponse200 = {
+  data: AssessmentSchemeFetchConfigResponse
+  status: 200
+}
+
+export type getAssessmentSchemeFetchConfigResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type getAssessmentSchemeFetchConfigResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 404>
+}
+
+export type getAssessmentSchemeFetchConfigResponseSuccess = (getAssessmentSchemeFetchConfigResponse200) & {
+  headers: Headers;
+};
+export type getAssessmentSchemeFetchConfigResponseError = (getAssessmentSchemeFetchConfigResponse404 | getAssessmentSchemeFetchConfigResponseDefault) & {
+  headers: Headers;
+};
+
+export type getAssessmentSchemeFetchConfigResponse = (getAssessmentSchemeFetchConfigResponseSuccess | getAssessmentSchemeFetchConfigResponseError)
+
+export const getGetAssessmentSchemeFetchConfigUrl = (schemeId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/assessments/schemes/${schemeId}/fetch-config`
+}
+
+/**
+ * @summary 查看考核方案级取数配置与公式必填列提示
+ */
+export const getAssessmentSchemeFetchConfig = async (schemeId: string, options?: RequestInit): Promise<getAssessmentSchemeFetchConfigResponse> => {
+
+  return apiFetch<getAssessmentSchemeFetchConfigResponse>(getGetAssessmentSchemeFetchConfigUrl(schemeId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAssessmentSchemeFetchConfigQueryKey = (schemeId: string,) => {
+    return [
+    `/api/v1/tenant/assessments/schemes/${schemeId}/fetch-config`
+    ] as const;
+    }
+
+
+export const getGetAssessmentSchemeFetchConfigQueryOptions = <TData = Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError = ErrorResponse>(schemeId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAssessmentSchemeFetchConfigQueryKey(schemeId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>> = ({ signal }) => getAssessmentSchemeFetchConfig(schemeId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: schemeId !== null && schemeId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAssessmentSchemeFetchConfigQueryResult = NonNullable<Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>>
+export type GetAssessmentSchemeFetchConfigQueryError = ErrorResponse
+
+
+/** @summary 查看考核方案级取数配置与公式必填列提示 */
+export function useGetAssessmentSchemeFetchConfig<TData = Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError = ErrorResponse>(
+ schemeId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>,
+          TError,
+          Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看考核方案级取数配置与公式必填列提示 */
+export function useGetAssessmentSchemeFetchConfig<TData = Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError = ErrorResponse>(
+ schemeId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>,
+          TError,
+          Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看考核方案级取数配置与公式必填列提示 */
+export function useGetAssessmentSchemeFetchConfig<TData = Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError = ErrorResponse>(
+ schemeId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看考核方案级取数配置与公式必填列提示 */
+export function useGetAssessmentSchemeFetchConfig<TData = Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError = ErrorResponse>(
+ schemeId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAssessmentSchemeFetchConfigQueryOptions(schemeId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type updateAssessmentSchemeFetchConfigResponse200 = {
+  data: AssessmentSchemeFetchConfigResponse
+  status: 200
+}
+
+export type updateAssessmentSchemeFetchConfigResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type updateAssessmentSchemeFetchConfigResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type updateAssessmentSchemeFetchConfigResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type updateAssessmentSchemeFetchConfigResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type updateAssessmentSchemeFetchConfigResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 409 | 422>
+}
+
+export type updateAssessmentSchemeFetchConfigResponseSuccess = (updateAssessmentSchemeFetchConfigResponse200) & {
+  headers: Headers;
+};
+export type updateAssessmentSchemeFetchConfigResponseError = (updateAssessmentSchemeFetchConfigResponse403 | updateAssessmentSchemeFetchConfigResponse404 | updateAssessmentSchemeFetchConfigResponse409 | updateAssessmentSchemeFetchConfigResponse422 | updateAssessmentSchemeFetchConfigResponseDefault) & {
+  headers: Headers;
+};
+
+export type updateAssessmentSchemeFetchConfigResponse = (updateAssessmentSchemeFetchConfigResponseSuccess | updateAssessmentSchemeFetchConfigResponseError)
+
+export const getUpdateAssessmentSchemeFetchConfigUrl = (schemeId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/assessments/schemes/${schemeId}/fetch-config`
+}
+
+/**
+ * @summary 保存或更新考核方案级取数配置（只读 SQL 校验、乐观锁与审计）
+ */
+export const updateAssessmentSchemeFetchConfig = async (schemeId: string,
+    updateAssessmentSchemeFetchConfigRequest: UpdateAssessmentSchemeFetchConfigRequest, options?: RequestInit): Promise<updateAssessmentSchemeFetchConfigResponse> => {
+
+  return apiFetch<updateAssessmentSchemeFetchConfigResponse>(getUpdateAssessmentSchemeFetchConfigUrl(schemeId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(updateAssessmentSchemeFetchConfigRequest)
+  }
+);}
+
+
+
+
+
+export const getUpdateAssessmentSchemeFetchConfigMutationKey = () => ['updateAssessmentSchemeFetchConfig'] as const;
+
+export const getUpdateAssessmentSchemeFetchConfigMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAssessmentSchemeFetchConfig>>, TError,UpdateAssessmentSchemeFetchConfigMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof updateAssessmentSchemeFetchConfig>>, TError,UpdateAssessmentSchemeFetchConfigMutationVariables, TContext> => {
+
+const mutationKey = getUpdateAssessmentSchemeFetchConfigMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateAssessmentSchemeFetchConfig>>, UpdateAssessmentSchemeFetchConfigMutationVariables> = (props) => {
+          const {schemeId,data} = props ?? {};
+
+          return  updateAssessmentSchemeFetchConfig(schemeId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateAssessmentSchemeFetchConfigMutationResult = NonNullable<Awaited<ReturnType<typeof updateAssessmentSchemeFetchConfig>>>
+    export type UpdateAssessmentSchemeFetchConfigMutationBody = UpdateAssessmentSchemeFetchConfigRequest
+    export type UpdateAssessmentSchemeFetchConfigMutationError = ErrorResponse
+    export type UpdateAssessmentSchemeFetchConfigMutationVariables = {schemeId: string;data: UpdateAssessmentSchemeFetchConfigRequest}
+
+    /** @summary 保存或更新考核方案级取数配置（只读 SQL 校验、乐观锁与审计） */
+export const useUpdateAssessmentSchemeFetchConfig = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAssessmentSchemeFetchConfig>>, TError,UpdateAssessmentSchemeFetchConfigMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateAssessmentSchemeFetchConfig>>,
+        TError,
+        UpdateAssessmentSchemeFetchConfigMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateAssessmentSchemeFetchConfigMutationOptions(options), queryClient);
+    }
+    export type previewAssessmentSchemeFetchResponse200 = {
+  data: PreviewAssessmentFetchResponse
+  status: 200
+}
+
+export type previewAssessmentSchemeFetchResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type previewAssessmentSchemeFetchResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type previewAssessmentSchemeFetchResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type previewAssessmentSchemeFetchResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 422>
+}
+
+export type previewAssessmentSchemeFetchResponseSuccess = (previewAssessmentSchemeFetchResponse200) & {
+  headers: Headers;
+};
+export type previewAssessmentSchemeFetchResponseError = (previewAssessmentSchemeFetchResponse403 | previewAssessmentSchemeFetchResponse404 | previewAssessmentSchemeFetchResponse422 | previewAssessmentSchemeFetchResponseDefault) & {
+  headers: Headers;
+};
+
+export type previewAssessmentSchemeFetchResponse = (previewAssessmentSchemeFetchResponseSuccess | previewAssessmentSchemeFetchResponseError)
+
+export const getPreviewAssessmentSchemeFetchUrl = (schemeId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/assessments/schemes/${schemeId}/fetch-preview`
+}
+
+/**
+ * @summary 按月份执行考核方案只读取数预览（限行、限时并校验必填列）
+ */
+export const previewAssessmentSchemeFetch = async (schemeId: string,
+    previewAssessmentFetchRequest: PreviewAssessmentFetchRequest, options?: RequestInit): Promise<previewAssessmentSchemeFetchResponse> => {
+
+  return apiFetch<previewAssessmentSchemeFetchResponse>(getPreviewAssessmentSchemeFetchUrl(schemeId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(previewAssessmentFetchRequest)
+  }
+);}
+
+
+
+
+
+export const getPreviewAssessmentSchemeFetchMutationKey = () => ['previewAssessmentSchemeFetch'] as const;
+
+export const getPreviewAssessmentSchemeFetchMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewAssessmentSchemeFetch>>, TError,PreviewAssessmentSchemeFetchMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof previewAssessmentSchemeFetch>>, TError,PreviewAssessmentSchemeFetchMutationVariables, TContext> => {
+
+const mutationKey = getPreviewAssessmentSchemeFetchMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewAssessmentSchemeFetch>>, PreviewAssessmentSchemeFetchMutationVariables> = (props) => {
+          const {schemeId,data} = props ?? {};
+
+          return  previewAssessmentSchemeFetch(schemeId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PreviewAssessmentSchemeFetchMutationResult = NonNullable<Awaited<ReturnType<typeof previewAssessmentSchemeFetch>>>
+    export type PreviewAssessmentSchemeFetchMutationBody = PreviewAssessmentFetchRequest
+    export type PreviewAssessmentSchemeFetchMutationError = ErrorResponse
+    export type PreviewAssessmentSchemeFetchMutationVariables = {schemeId: string;data: PreviewAssessmentFetchRequest}
+
+    /** @summary 按月份执行考核方案只读取数预览（限行、限时并校验必填列） */
+export const usePreviewAssessmentSchemeFetch = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewAssessmentSchemeFetch>>, TError,PreviewAssessmentSchemeFetchMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof previewAssessmentSchemeFetch>>,
+        TError,
+        PreviewAssessmentSchemeFetchMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPreviewAssessmentSchemeFetchMutationOptions(options), queryClient);
     }
     export type listAssessmentFormulaVersionsResponse200 = {
   data: AssessmentFormulaVersionListResponse
@@ -1944,3 +2305,1623 @@ export const useCreateAssessmentFormulaRevision = <TError = ErrorResponse,
       > => {
       return useMutation(getCreateAssessmentFormulaRevisionMutationOptions(options), queryClient);
     }
+    export type listAssessmentRunSchemeOptionsResponse200 = {
+  data: AssessmentRunSchemeOptionsResponse
+  status: 200
+}
+
+export type listAssessmentRunSchemeOptionsResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type listAssessmentRunSchemeOptionsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 403>
+}
+
+export type listAssessmentRunSchemeOptionsResponseSuccess = (listAssessmentRunSchemeOptionsResponse200) & {
+  headers: Headers;
+};
+export type listAssessmentRunSchemeOptionsResponseError = (listAssessmentRunSchemeOptionsResponse403 | listAssessmentRunSchemeOptionsResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAssessmentRunSchemeOptionsResponse = (listAssessmentRunSchemeOptionsResponseSuccess | listAssessmentRunSchemeOptionsResponseError)
+
+export const getListAssessmentRunSchemeOptionsUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/assessments/runs/scheme-options`
+}
+
+/**
+ * @summary 查询可用于发起计算与筛选的考核方案选项清单
+ */
+export const listAssessmentRunSchemeOptions = async ( options?: RequestInit): Promise<listAssessmentRunSchemeOptionsResponse> => {
+
+  return apiFetch<listAssessmentRunSchemeOptionsResponse>(getListAssessmentRunSchemeOptionsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAssessmentRunSchemeOptionsQueryKey = () => {
+    return [
+    `/api/v1/tenant/assessments/runs/scheme-options`
+    ] as const;
+    }
+
+
+export const getListAssessmentRunSchemeOptionsQueryOptions = <TData = Awaited<ReturnType<typeof listAssessmentRunSchemeOptions>>, TError = ErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentRunSchemeOptions>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAssessmentRunSchemeOptionsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAssessmentRunSchemeOptions>>> = ({ signal }) => listAssessmentRunSchemeOptions({ signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAssessmentRunSchemeOptions>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAssessmentRunSchemeOptionsQueryResult = NonNullable<Awaited<ReturnType<typeof listAssessmentRunSchemeOptions>>>
+export type ListAssessmentRunSchemeOptionsQueryError = ErrorResponse
+
+
+/** @summary 查询可用于发起计算与筛选的考核方案选项清单 */
+export function useListAssessmentRunSchemeOptions<TData = Awaited<ReturnType<typeof listAssessmentRunSchemeOptions>>, TError = ErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentRunSchemeOptions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAssessmentRunSchemeOptions>>,
+          TError,
+          Awaited<ReturnType<typeof listAssessmentRunSchemeOptions>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询可用于发起计算与筛选的考核方案选项清单 */
+export function useListAssessmentRunSchemeOptions<TData = Awaited<ReturnType<typeof listAssessmentRunSchemeOptions>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentRunSchemeOptions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAssessmentRunSchemeOptions>>,
+          TError,
+          Awaited<ReturnType<typeof listAssessmentRunSchemeOptions>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询可用于发起计算与筛选的考核方案选项清单 */
+export function useListAssessmentRunSchemeOptions<TData = Awaited<ReturnType<typeof listAssessmentRunSchemeOptions>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentRunSchemeOptions>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询可用于发起计算与筛选的考核方案选项清单 */
+export function useListAssessmentRunSchemeOptions<TData = Awaited<ReturnType<typeof listAssessmentRunSchemeOptions>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentRunSchemeOptions>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAssessmentRunSchemeOptionsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type listAssessmentRunsResponse200 = {
+  data: AssessmentRunBatchListResponse
+  status: 200
+}
+
+export type listAssessmentRunsResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type listAssessmentRunsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 403>
+}
+
+export type listAssessmentRunsResponseSuccess = (listAssessmentRunsResponse200) & {
+  headers: Headers;
+};
+export type listAssessmentRunsResponseError = (listAssessmentRunsResponse403 | listAssessmentRunsResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAssessmentRunsResponse = (listAssessmentRunsResponseSuccess | listAssessmentRunsResponseError)
+
+export const getListAssessmentRunsUrl = (params?: ListAssessmentRunsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/assessments/runs?${stringifiedParams}` : `/api/v1/tenant/assessments/runs`
+}
+
+/**
+ * @summary 分页查询月度考核计算批次列表（含实时阶段进度与问题计数）
+ */
+export const listAssessmentRuns = async (params?: ListAssessmentRunsParams, options?: RequestInit): Promise<listAssessmentRunsResponse> => {
+
+  return apiFetch<listAssessmentRunsResponse>(getListAssessmentRunsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAssessmentRunsQueryKey = (params?: ListAssessmentRunsParams,) => {
+    return [
+    `/api/v1/tenant/assessments/runs`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAssessmentRunsQueryOptions = <TData = Awaited<ReturnType<typeof listAssessmentRuns>>, TError = ErrorResponse>(params?: ListAssessmentRunsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentRuns>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAssessmentRunsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAssessmentRuns>>> = ({ signal }) => listAssessmentRuns(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAssessmentRuns>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAssessmentRunsQueryResult = NonNullable<Awaited<ReturnType<typeof listAssessmentRuns>>>
+export type ListAssessmentRunsQueryError = ErrorResponse
+
+
+/** @summary 分页查询月度考核计算批次列表（含实时阶段进度与问题计数） */
+export function useListAssessmentRuns<TData = Awaited<ReturnType<typeof listAssessmentRuns>>, TError = ErrorResponse>(
+ params: undefined |  ListAssessmentRunsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentRuns>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAssessmentRuns>>,
+          TError,
+          Awaited<ReturnType<typeof listAssessmentRuns>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 分页查询月度考核计算批次列表（含实时阶段进度与问题计数） */
+export function useListAssessmentRuns<TData = Awaited<ReturnType<typeof listAssessmentRuns>>, TError = ErrorResponse>(
+ params?: ListAssessmentRunsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentRuns>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAssessmentRuns>>,
+          TError,
+          Awaited<ReturnType<typeof listAssessmentRuns>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 分页查询月度考核计算批次列表（含实时阶段进度与问题计数） */
+export function useListAssessmentRuns<TData = Awaited<ReturnType<typeof listAssessmentRuns>>, TError = ErrorResponse>(
+ params?: ListAssessmentRunsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentRuns>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 分页查询月度考核计算批次列表（含实时阶段进度与问题计数） */
+export function useListAssessmentRuns<TData = Awaited<ReturnType<typeof listAssessmentRuns>>, TError = ErrorResponse>(
+ params?: ListAssessmentRunsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentRuns>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAssessmentRunsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type launchAssessmentRunResponse202 = {
+  data: AssessmentRunBatchDetail
+  status: 202
+}
+
+export type launchAssessmentRunResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type launchAssessmentRunResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type launchAssessmentRunResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type launchAssessmentRunResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 202 | 403 | 404 | 409>
+}
+
+export type launchAssessmentRunResponseSuccess = (launchAssessmentRunResponse202) & {
+  headers: Headers;
+};
+export type launchAssessmentRunResponseError = (launchAssessmentRunResponse403 | launchAssessmentRunResponse404 | launchAssessmentRunResponse409 | launchAssessmentRunResponseDefault) & {
+  headers: Headers;
+};
+
+export type launchAssessmentRunResponse = (launchAssessmentRunResponseSuccess | launchAssessmentRunResponseError)
+
+export const getLaunchAssessmentRunUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/assessments/runs`
+}
+
+/**
+ * @summary 发起月度考核正式计算（经租户发件箱投递异步取数、快照与校验任务）
+ */
+export const launchAssessmentRun = async (launchAssessmentRunRequest: LaunchAssessmentRunRequest, options?: RequestInit): Promise<launchAssessmentRunResponse> => {
+
+  return apiFetch<launchAssessmentRunResponse>(getLaunchAssessmentRunUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(launchAssessmentRunRequest)
+  }
+);}
+
+
+
+
+
+export const getLaunchAssessmentRunMutationKey = () => ['launchAssessmentRun'] as const;
+
+export const getLaunchAssessmentRunMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof launchAssessmentRun>>, TError,LaunchAssessmentRunMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof launchAssessmentRun>>, TError,LaunchAssessmentRunMutationVariables, TContext> => {
+
+const mutationKey = getLaunchAssessmentRunMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof launchAssessmentRun>>, LaunchAssessmentRunMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  launchAssessmentRun(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type LaunchAssessmentRunMutationResult = NonNullable<Awaited<ReturnType<typeof launchAssessmentRun>>>
+    export type LaunchAssessmentRunMutationBody = LaunchAssessmentRunRequest
+    export type LaunchAssessmentRunMutationError = ErrorResponse
+    export type LaunchAssessmentRunMutationVariables = {data: LaunchAssessmentRunRequest}
+
+    /** @summary 发起月度考核正式计算（经租户发件箱投递异步取数、快照与校验任务） */
+export const useLaunchAssessmentRun = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof launchAssessmentRun>>, TError,LaunchAssessmentRunMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof launchAssessmentRun>>,
+        TError,
+        LaunchAssessmentRunMutationVariables,
+        TContext
+      > => {
+      return useMutation(getLaunchAssessmentRunMutationOptions(options), queryClient);
+    }
+    export type getAssessmentRunResponse200 = {
+  data: AssessmentRunBatchDetail
+  status: 200
+}
+
+export type getAssessmentRunResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type getAssessmentRunResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type getAssessmentRunResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404>
+}
+
+export type getAssessmentRunResponseSuccess = (getAssessmentRunResponse200) & {
+  headers: Headers;
+};
+export type getAssessmentRunResponseError = (getAssessmentRunResponse403 | getAssessmentRunResponse404 | getAssessmentRunResponseDefault) & {
+  headers: Headers;
+};
+
+export type getAssessmentRunResponse = (getAssessmentRunResponseSuccess | getAssessmentRunResponseError)
+
+export const getGetAssessmentRunUrl = (batchId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/assessments/runs/${batchId}`
+}
+
+/**
+ * @summary 查看单个计算批次详情、各阶段耗时、快照校验值与结构化问题清单
+ */
+export const getAssessmentRun = async (batchId: string, options?: RequestInit): Promise<getAssessmentRunResponse> => {
+
+  return apiFetch<getAssessmentRunResponse>(getGetAssessmentRunUrl(batchId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAssessmentRunQueryKey = (batchId: string,) => {
+    return [
+    `/api/v1/tenant/assessments/runs/${batchId}`
+    ] as const;
+    }
+
+
+export const getGetAssessmentRunQueryOptions = <TData = Awaited<ReturnType<typeof getAssessmentRun>>, TError = ErrorResponse>(batchId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentRun>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAssessmentRunQueryKey(batchId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAssessmentRun>>> = ({ signal }) => getAssessmentRun(batchId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: batchId !== null && batchId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssessmentRun>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAssessmentRunQueryResult = NonNullable<Awaited<ReturnType<typeof getAssessmentRun>>>
+export type GetAssessmentRunQueryError = ErrorResponse
+
+
+/** @summary 查看单个计算批次详情、各阶段耗时、快照校验值与结构化问题清单 */
+export function useGetAssessmentRun<TData = Awaited<ReturnType<typeof getAssessmentRun>>, TError = ErrorResponse>(
+ batchId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentRun>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAssessmentRun>>,
+          TError,
+          Awaited<ReturnType<typeof getAssessmentRun>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看单个计算批次详情、各阶段耗时、快照校验值与结构化问题清单 */
+export function useGetAssessmentRun<TData = Awaited<ReturnType<typeof getAssessmentRun>>, TError = ErrorResponse>(
+ batchId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentRun>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAssessmentRun>>,
+          TError,
+          Awaited<ReturnType<typeof getAssessmentRun>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看单个计算批次详情、各阶段耗时、快照校验值与结构化问题清单 */
+export function useGetAssessmentRun<TData = Awaited<ReturnType<typeof getAssessmentRun>>, TError = ErrorResponse>(
+ batchId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentRun>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看单个计算批次详情、各阶段耗时、快照校验值与结构化问题清单 */
+export function useGetAssessmentRun<TData = Awaited<ReturnType<typeof getAssessmentRun>>, TError = ErrorResponse>(
+ batchId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentRun>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAssessmentRunQueryOptions(batchId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type listAssessmentResultOptionsResponse200 = {
+  data: AssessmentResultOptionsResponse
+  status: 200
+}
+
+export type listAssessmentResultOptionsResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type listAssessmentResultOptionsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 403>
+}
+
+export type listAssessmentResultOptionsResponseSuccess = (listAssessmentResultOptionsResponse200) & {
+  headers: Headers;
+};
+export type listAssessmentResultOptionsResponseError = (listAssessmentResultOptionsResponse403 | listAssessmentResultOptionsResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAssessmentResultOptionsResponse = (listAssessmentResultOptionsResponseSuccess | listAssessmentResultOptionsResponseError)
+
+export const getListAssessmentResultOptionsUrl = (params?: ListAssessmentResultOptionsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/assessments/results/options?${stringifiedParams}` : `/api/v1/tenant/assessments/results/options`
+}
+
+/**
+ * @summary 查询考核结果页筛选联动选项（数据范围内可见方案、月份、成功批次与固化部门）
+ */
+export const listAssessmentResultOptions = async (params?: ListAssessmentResultOptionsParams, options?: RequestInit): Promise<listAssessmentResultOptionsResponse> => {
+
+  return apiFetch<listAssessmentResultOptionsResponse>(getListAssessmentResultOptionsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAssessmentResultOptionsQueryKey = (params?: ListAssessmentResultOptionsParams,) => {
+    return [
+    `/api/v1/tenant/assessments/results/options`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAssessmentResultOptionsQueryOptions = <TData = Awaited<ReturnType<typeof listAssessmentResultOptions>>, TError = ErrorResponse>(params?: ListAssessmentResultOptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentResultOptions>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAssessmentResultOptionsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAssessmentResultOptions>>> = ({ signal }) => listAssessmentResultOptions(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAssessmentResultOptions>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAssessmentResultOptionsQueryResult = NonNullable<Awaited<ReturnType<typeof listAssessmentResultOptions>>>
+export type ListAssessmentResultOptionsQueryError = ErrorResponse
+
+
+/** @summary 查询考核结果页筛选联动选项（数据范围内可见方案、月份、成功批次与固化部门） */
+export function useListAssessmentResultOptions<TData = Awaited<ReturnType<typeof listAssessmentResultOptions>>, TError = ErrorResponse>(
+ params: undefined |  ListAssessmentResultOptionsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentResultOptions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAssessmentResultOptions>>,
+          TError,
+          Awaited<ReturnType<typeof listAssessmentResultOptions>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询考核结果页筛选联动选项（数据范围内可见方案、月份、成功批次与固化部门） */
+export function useListAssessmentResultOptions<TData = Awaited<ReturnType<typeof listAssessmentResultOptions>>, TError = ErrorResponse>(
+ params?: ListAssessmentResultOptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentResultOptions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAssessmentResultOptions>>,
+          TError,
+          Awaited<ReturnType<typeof listAssessmentResultOptions>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询考核结果页筛选联动选项（数据范围内可见方案、月份、成功批次与固化部门） */
+export function useListAssessmentResultOptions<TData = Awaited<ReturnType<typeof listAssessmentResultOptions>>, TError = ErrorResponse>(
+ params?: ListAssessmentResultOptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentResultOptions>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询考核结果页筛选联动选项（数据范围内可见方案、月份、成功批次与固化部门） */
+export function useListAssessmentResultOptions<TData = Awaited<ReturnType<typeof listAssessmentResultOptions>>, TError = ErrorResponse>(
+ params?: ListAssessmentResultOptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentResultOptions>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAssessmentResultOptionsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type listAssessmentResultsResponse200 = {
+  data: AssessmentResultListResponse
+  status: 200
+}
+
+export type listAssessmentResultsResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type listAssessmentResultsResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type listAssessmentResultsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 422>
+}
+
+export type listAssessmentResultsResponseSuccess = (listAssessmentResultsResponse200) & {
+  headers: Headers;
+};
+export type listAssessmentResultsResponseError = (listAssessmentResultsResponse403 | listAssessmentResultsResponse422 | listAssessmentResultsResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAssessmentResultsResponse = (listAssessmentResultsResponseSuccess | listAssessmentResultsResponseError)
+
+export const getListAssessmentResultsUrl = (params?: ListAssessmentResultsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/assessments/results?${stringifiedParams}` : `/api/v1/tenant/assessments/results`
+}
+
+/**
+ * @summary 服务端分页查询月度考核结果（默认当前生效批次，可切换历史批次，经固化部门数据范围与字段策略过滤）
+ */
+export const listAssessmentResults = async (params?: ListAssessmentResultsParams, options?: RequestInit): Promise<listAssessmentResultsResponse> => {
+
+  return apiFetch<listAssessmentResultsResponse>(getListAssessmentResultsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAssessmentResultsQueryKey = (params?: ListAssessmentResultsParams,) => {
+    return [
+    `/api/v1/tenant/assessments/results`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAssessmentResultsQueryOptions = <TData = Awaited<ReturnType<typeof listAssessmentResults>>, TError = ErrorResponse>(params?: ListAssessmentResultsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentResults>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAssessmentResultsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAssessmentResults>>> = ({ signal }) => listAssessmentResults(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAssessmentResults>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAssessmentResultsQueryResult = NonNullable<Awaited<ReturnType<typeof listAssessmentResults>>>
+export type ListAssessmentResultsQueryError = ErrorResponse
+
+
+/** @summary 服务端分页查询月度考核结果（默认当前生效批次，可切换历史批次，经固化部门数据范围与字段策略过滤） */
+export function useListAssessmentResults<TData = Awaited<ReturnType<typeof listAssessmentResults>>, TError = ErrorResponse>(
+ params: undefined |  ListAssessmentResultsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentResults>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAssessmentResults>>,
+          TError,
+          Awaited<ReturnType<typeof listAssessmentResults>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 服务端分页查询月度考核结果（默认当前生效批次，可切换历史批次，经固化部门数据范围与字段策略过滤） */
+export function useListAssessmentResults<TData = Awaited<ReturnType<typeof listAssessmentResults>>, TError = ErrorResponse>(
+ params?: ListAssessmentResultsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentResults>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAssessmentResults>>,
+          TError,
+          Awaited<ReturnType<typeof listAssessmentResults>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 服务端分页查询月度考核结果（默认当前生效批次，可切换历史批次，经固化部门数据范围与字段策略过滤） */
+export function useListAssessmentResults<TData = Awaited<ReturnType<typeof listAssessmentResults>>, TError = ErrorResponse>(
+ params?: ListAssessmentResultsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentResults>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 服务端分页查询月度考核结果（默认当前生效批次，可切换历史批次，经固化部门数据范围与字段策略过滤） */
+export function useListAssessmentResults<TData = Awaited<ReturnType<typeof listAssessmentResults>>, TError = ErrorResponse>(
+ params?: ListAssessmentResultsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentResults>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAssessmentResultsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type createAssessmentResultExportResponse201 = {
+  data: ExportJobResponse
+  status: 201
+}
+
+export type createAssessmentResultExportResponse202 = {
+  data: ExportJobResponse
+  status: 202
+}
+
+export type createAssessmentResultExportResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type createAssessmentResultExportResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type createAssessmentResultExportResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 201 | 202 | 403 | 422>
+}
+
+export type createAssessmentResultExportResponseSuccess = (createAssessmentResultExportResponse201 | createAssessmentResultExportResponse202) & {
+  headers: Headers;
+};
+export type createAssessmentResultExportResponseError = (createAssessmentResultExportResponse403 | createAssessmentResultExportResponse422 | createAssessmentResultExportResponseDefault) & {
+  headers: Headers;
+};
+
+export type createAssessmentResultExportResponse = (createAssessmentResultExportResponseSuccess | createAssessmentResultExportResponseError)
+
+export const getCreateAssessmentResultExportUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/assessments/results/exports`
+}
+
+/**
+ * @summary 发起月度考核结果正式导出（同步返回 201，异步发件箱排队返回 202）
+ */
+export const createAssessmentResultExport = async (createAssessmentResultExportRequest: CreateAssessmentResultExportRequest, options?: RequestInit): Promise<createAssessmentResultExportResponse> => {
+
+  return apiFetch<createAssessmentResultExportResponse>(getCreateAssessmentResultExportUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(createAssessmentResultExportRequest)
+  }
+);}
+
+
+
+
+
+export const getCreateAssessmentResultExportMutationKey = () => ['createAssessmentResultExport'] as const;
+
+export const getCreateAssessmentResultExportMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAssessmentResultExport>>, TError,CreateAssessmentResultExportMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof createAssessmentResultExport>>, TError,CreateAssessmentResultExportMutationVariables, TContext> => {
+
+const mutationKey = getCreateAssessmentResultExportMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createAssessmentResultExport>>, CreateAssessmentResultExportMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createAssessmentResultExport(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateAssessmentResultExportMutationResult = NonNullable<Awaited<ReturnType<typeof createAssessmentResultExport>>>
+    export type CreateAssessmentResultExportMutationBody = CreateAssessmentResultExportRequest
+    export type CreateAssessmentResultExportMutationError = ErrorResponse
+    export type CreateAssessmentResultExportMutationVariables = {data: CreateAssessmentResultExportRequest}
+
+    /** @summary 发起月度考核结果正式导出（同步返回 201，异步发件箱排队返回 202） */
+export const useCreateAssessmentResultExport = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAssessmentResultExport>>, TError,CreateAssessmentResultExportMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createAssessmentResultExport>>,
+        TError,
+        CreateAssessmentResultExportMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateAssessmentResultExportMutationOptions(options), queryClient);
+    }
+    export type getAssessmentResultExportResponse200 = {
+  data: ExportJobResponse
+  status: 200
+}
+
+export type getAssessmentResultExportResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type getAssessmentResultExportResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type getAssessmentResultExportResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404>
+}
+
+export type getAssessmentResultExportResponseSuccess = (getAssessmentResultExportResponse200) & {
+  headers: Headers;
+};
+export type getAssessmentResultExportResponseError = (getAssessmentResultExportResponse403 | getAssessmentResultExportResponse404 | getAssessmentResultExportResponseDefault) & {
+  headers: Headers;
+};
+
+export type getAssessmentResultExportResponse = (getAssessmentResultExportResponseSuccess | getAssessmentResultExportResponseError)
+
+export const getGetAssessmentResultExportUrl = (exportId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/assessments/results/exports/${exportId}`
+}
+
+/**
+ * @summary 查询本人发起的考核结果导出任务状态
+ */
+export const getAssessmentResultExport = async (exportId: string, options?: RequestInit): Promise<getAssessmentResultExportResponse> => {
+
+  return apiFetch<getAssessmentResultExportResponse>(getGetAssessmentResultExportUrl(exportId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAssessmentResultExportQueryKey = (exportId: string,) => {
+    return [
+    `/api/v1/tenant/assessments/results/exports/${exportId}`
+    ] as const;
+    }
+
+
+export const getGetAssessmentResultExportQueryOptions = <TData = Awaited<ReturnType<typeof getAssessmentResultExport>>, TError = ErrorResponse>(exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentResultExport>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAssessmentResultExportQueryKey(exportId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAssessmentResultExport>>> = ({ signal }) => getAssessmentResultExport(exportId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: exportId !== null && exportId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssessmentResultExport>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAssessmentResultExportQueryResult = NonNullable<Awaited<ReturnType<typeof getAssessmentResultExport>>>
+export type GetAssessmentResultExportQueryError = ErrorResponse
+
+
+/** @summary 查询本人发起的考核结果导出任务状态 */
+export function useGetAssessmentResultExport<TData = Awaited<ReturnType<typeof getAssessmentResultExport>>, TError = ErrorResponse>(
+ exportId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentResultExport>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAssessmentResultExport>>,
+          TError,
+          Awaited<ReturnType<typeof getAssessmentResultExport>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询本人发起的考核结果导出任务状态 */
+export function useGetAssessmentResultExport<TData = Awaited<ReturnType<typeof getAssessmentResultExport>>, TError = ErrorResponse>(
+ exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentResultExport>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAssessmentResultExport>>,
+          TError,
+          Awaited<ReturnType<typeof getAssessmentResultExport>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询本人发起的考核结果导出任务状态 */
+export function useGetAssessmentResultExport<TData = Awaited<ReturnType<typeof getAssessmentResultExport>>, TError = ErrorResponse>(
+ exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentResultExport>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询本人发起的考核结果导出任务状态 */
+export function useGetAssessmentResultExport<TData = Awaited<ReturnType<typeof getAssessmentResultExport>>, TError = ErrorResponse>(
+ exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentResultExport>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAssessmentResultExportQueryOptions(exportId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type retryAssessmentResultExportResponse202 = {
+  data: ExportJobResponse
+  status: 202
+}
+
+export type retryAssessmentResultExportResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type retryAssessmentResultExportResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type retryAssessmentResultExportResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type retryAssessmentResultExportResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 202 | 403 | 404 | 409>
+}
+
+export type retryAssessmentResultExportResponseSuccess = (retryAssessmentResultExportResponse202) & {
+  headers: Headers;
+};
+export type retryAssessmentResultExportResponseError = (retryAssessmentResultExportResponse403 | retryAssessmentResultExportResponse404 | retryAssessmentResultExportResponse409 | retryAssessmentResultExportResponseDefault) & {
+  headers: Headers;
+};
+
+export type retryAssessmentResultExportResponse = (retryAssessmentResultExportResponseSuccess | retryAssessmentResultExportResponseError)
+
+export const getRetryAssessmentResultExportUrl = (exportId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/assessments/results/exports/${exportId}/retry`
+}
+
+/**
+ * @summary 手动重试失败且可重试的考核结果异步导出任务
+ */
+export const retryAssessmentResultExport = async (exportId: string, options?: RequestInit): Promise<retryAssessmentResultExportResponse> => {
+
+  return apiFetch<retryAssessmentResultExportResponse>(getRetryAssessmentResultExportUrl(exportId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRetryAssessmentResultExportMutationKey = () => ['retryAssessmentResultExport'] as const;
+
+export const getRetryAssessmentResultExportMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retryAssessmentResultExport>>, TError,RetryAssessmentResultExportMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof retryAssessmentResultExport>>, TError,RetryAssessmentResultExportMutationVariables, TContext> => {
+
+const mutationKey = getRetryAssessmentResultExportMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof retryAssessmentResultExport>>, RetryAssessmentResultExportMutationVariables> = (props) => {
+          const {exportId} = props ?? {};
+
+          return  retryAssessmentResultExport(exportId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RetryAssessmentResultExportMutationResult = NonNullable<Awaited<ReturnType<typeof retryAssessmentResultExport>>>
+
+    export type RetryAssessmentResultExportMutationError = ErrorResponse
+    export type RetryAssessmentResultExportMutationVariables = {exportId: string}
+
+    /** @summary 手动重试失败且可重试的考核结果异步导出任务 */
+export const useRetryAssessmentResultExport = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retryAssessmentResultExport>>, TError,RetryAssessmentResultExportMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof retryAssessmentResultExport>>,
+        TError,
+        RetryAssessmentResultExportMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRetryAssessmentResultExportMutationOptions(options), queryClient);
+    }
+    export type downloadAssessmentResultExportResponse200 = {
+  data: Blob
+  status: 200
+}
+
+export type downloadAssessmentResultExportResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type downloadAssessmentResultExportResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type downloadAssessmentResultExportResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type downloadAssessmentResultExportResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 409>
+}
+
+export type downloadAssessmentResultExportResponseSuccess = (downloadAssessmentResultExportResponse200) & {
+  headers: Headers;
+};
+export type downloadAssessmentResultExportResponseError = (downloadAssessmentResultExportResponse403 | downloadAssessmentResultExportResponse404 | downloadAssessmentResultExportResponse409 | downloadAssessmentResultExportResponseDefault) & {
+  headers: Headers;
+};
+
+export type downloadAssessmentResultExportResponse = (downloadAssessmentResultExportResponseSuccess | downloadAssessmentResultExportResponseError)
+
+export const getDownloadAssessmentResultExportUrl = (exportId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/assessments/results/exports/${exportId}/file`
+}
+
+/**
+ * @summary 逐行对称复核当前授权并下载考核结果导出 .xlsx 文件
+ */
+export const downloadAssessmentResultExport = async (exportId: string, options?: RequestInit): Promise<downloadAssessmentResultExportResponse> => {
+
+  return apiFetch<downloadAssessmentResultExportResponse>(getDownloadAssessmentResultExportUrl(exportId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getDownloadAssessmentResultExportQueryKey = (exportId: string,) => {
+    return [
+    `/api/v1/tenant/assessments/results/exports/${exportId}/file`
+    ] as const;
+    }
+
+
+export const getDownloadAssessmentResultExportQueryOptions = <TData = Awaited<ReturnType<typeof downloadAssessmentResultExport>>, TError = ErrorResponse>(exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAssessmentResultExport>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getDownloadAssessmentResultExportQueryKey(exportId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof downloadAssessmentResultExport>>> = ({ signal }) => downloadAssessmentResultExport(exportId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: exportId !== null && exportId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof downloadAssessmentResultExport>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type DownloadAssessmentResultExportQueryResult = NonNullable<Awaited<ReturnType<typeof downloadAssessmentResultExport>>>
+export type DownloadAssessmentResultExportQueryError = ErrorResponse
+
+
+/** @summary 逐行对称复核当前授权并下载考核结果导出 .xlsx 文件 */
+export function useDownloadAssessmentResultExport<TData = Awaited<ReturnType<typeof downloadAssessmentResultExport>>, TError = ErrorResponse>(
+ exportId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAssessmentResultExport>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof downloadAssessmentResultExport>>,
+          TError,
+          Awaited<ReturnType<typeof downloadAssessmentResultExport>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 逐行对称复核当前授权并下载考核结果导出 .xlsx 文件 */
+export function useDownloadAssessmentResultExport<TData = Awaited<ReturnType<typeof downloadAssessmentResultExport>>, TError = ErrorResponse>(
+ exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAssessmentResultExport>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof downloadAssessmentResultExport>>,
+          TError,
+          Awaited<ReturnType<typeof downloadAssessmentResultExport>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 逐行对称复核当前授权并下载考核结果导出 .xlsx 文件 */
+export function useDownloadAssessmentResultExport<TData = Awaited<ReturnType<typeof downloadAssessmentResultExport>>, TError = ErrorResponse>(
+ exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAssessmentResultExport>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 逐行对称复核当前授权并下载考核结果导出 .xlsx 文件 */
+export function useDownloadAssessmentResultExport<TData = Awaited<ReturnType<typeof downloadAssessmentResultExport>>, TError = ErrorResponse>(
+ exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAssessmentResultExport>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getDownloadAssessmentResultExportQueryOptions(exportId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type getAssessmentResultDetailResponse200 = {
+  data: AssessmentResultDetail
+  status: 200
+}
+
+export type getAssessmentResultDetailResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type getAssessmentResultDetailResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type getAssessmentResultDetailResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404>
+}
+
+export type getAssessmentResultDetailResponseSuccess = (getAssessmentResultDetailResponse200) & {
+  headers: Headers;
+};
+export type getAssessmentResultDetailResponseError = (getAssessmentResultDetailResponse403 | getAssessmentResultDetailResponse404 | getAssessmentResultDetailResponseDefault) & {
+  headers: Headers;
+};
+
+export type getAssessmentResultDetailResponse = (getAssessmentResultDetailResponseSuccess | getAssessmentResultDetailResponseError)
+
+export const getGetAssessmentResultDetailUrl = (resultId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/assessments/results/${resultId}`
+}
+
+/**
+ * @summary 查看单条月度考核结果得分下钻明细（逐指标计算步骤、公式版本与输入快照，受数据范围与字段策略约束）
+ */
+export const getAssessmentResultDetail = async (resultId: string, options?: RequestInit): Promise<getAssessmentResultDetailResponse> => {
+
+  return apiFetch<getAssessmentResultDetailResponse>(getGetAssessmentResultDetailUrl(resultId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAssessmentResultDetailQueryKey = (resultId: string,) => {
+    return [
+    `/api/v1/tenant/assessments/results/${resultId}`
+    ] as const;
+    }
+
+
+export const getGetAssessmentResultDetailQueryOptions = <TData = Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError = ErrorResponse>(resultId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAssessmentResultDetailQueryKey(resultId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAssessmentResultDetail>>> = ({ signal }) => getAssessmentResultDetail(resultId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: resultId !== null && resultId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAssessmentResultDetailQueryResult = NonNullable<Awaited<ReturnType<typeof getAssessmentResultDetail>>>
+export type GetAssessmentResultDetailQueryError = ErrorResponse
+
+
+/** @summary 查看单条月度考核结果得分下钻明细（逐指标计算步骤、公式版本与输入快照，受数据范围与字段策略约束） */
+export function useGetAssessmentResultDetail<TData = Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError = ErrorResponse>(
+ resultId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAssessmentResultDetail>>,
+          TError,
+          Awaited<ReturnType<typeof getAssessmentResultDetail>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看单条月度考核结果得分下钻明细（逐指标计算步骤、公式版本与输入快照，受数据范围与字段策略约束） */
+export function useGetAssessmentResultDetail<TData = Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError = ErrorResponse>(
+ resultId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAssessmentResultDetail>>,
+          TError,
+          Awaited<ReturnType<typeof getAssessmentResultDetail>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看单条月度考核结果得分下钻明细（逐指标计算步骤、公式版本与输入快照，受数据范围与字段策略约束） */
+export function useGetAssessmentResultDetail<TData = Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError = ErrorResponse>(
+ resultId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看单条月度考核结果得分下钻明细（逐指标计算步骤、公式版本与输入快照，受数据范围与字段策略约束） */
+export function useGetAssessmentResultDetail<TData = Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError = ErrorResponse>(
+ resultId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentResultDetail>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAssessmentResultDetailQueryOptions(resultId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type listAssessmentDashboardOptionsResponse200 = {
+  data: AssessmentDashboardOptionsResponse
+  status: 200
+}
+
+export type listAssessmentDashboardOptionsResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type listAssessmentDashboardOptionsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 403>
+}
+
+export type listAssessmentDashboardOptionsResponseSuccess = (listAssessmentDashboardOptionsResponse200) & {
+  headers: Headers;
+};
+export type listAssessmentDashboardOptionsResponseError = (listAssessmentDashboardOptionsResponse403 | listAssessmentDashboardOptionsResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAssessmentDashboardOptionsResponse = (listAssessmentDashboardOptionsResponseSuccess | listAssessmentDashboardOptionsResponseError)
+
+export const getListAssessmentDashboardOptionsUrl = (params?: ListAssessmentDashboardOptionsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/assessments/dashboard/options?${stringifiedParams}` : `/api/v1/tenant/assessments/dashboard/options`
+}
+
+/**
+ * @summary 查询考核看板可选方案与月份联动选项（受 assessment:dashboard:read 与数据范围过滤）
+ */
+export const listAssessmentDashboardOptions = async (params?: ListAssessmentDashboardOptionsParams, options?: RequestInit): Promise<listAssessmentDashboardOptionsResponse> => {
+
+  return apiFetch<listAssessmentDashboardOptionsResponse>(getListAssessmentDashboardOptionsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAssessmentDashboardOptionsQueryKey = (params?: ListAssessmentDashboardOptionsParams,) => {
+    return [
+    `/api/v1/tenant/assessments/dashboard/options`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAssessmentDashboardOptionsQueryOptions = <TData = Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError = ErrorResponse>(params?: ListAssessmentDashboardOptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAssessmentDashboardOptionsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAssessmentDashboardOptions>>> = ({ signal }) => listAssessmentDashboardOptions(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAssessmentDashboardOptionsQueryResult = NonNullable<Awaited<ReturnType<typeof listAssessmentDashboardOptions>>>
+export type ListAssessmentDashboardOptionsQueryError = ErrorResponse
+
+
+/** @summary 查询考核看板可选方案与月份联动选项（受 assessment:dashboard:read 与数据范围过滤） */
+export function useListAssessmentDashboardOptions<TData = Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError = ErrorResponse>(
+ params: undefined |  ListAssessmentDashboardOptionsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAssessmentDashboardOptions>>,
+          TError,
+          Awaited<ReturnType<typeof listAssessmentDashboardOptions>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询考核看板可选方案与月份联动选项（受 assessment:dashboard:read 与数据范围过滤） */
+export function useListAssessmentDashboardOptions<TData = Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError = ErrorResponse>(
+ params?: ListAssessmentDashboardOptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAssessmentDashboardOptions>>,
+          TError,
+          Awaited<ReturnType<typeof listAssessmentDashboardOptions>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询考核看板可选方案与月份联动选项（受 assessment:dashboard:read 与数据范围过滤） */
+export function useListAssessmentDashboardOptions<TData = Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError = ErrorResponse>(
+ params?: ListAssessmentDashboardOptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询考核看板可选方案与月份联动选项（受 assessment:dashboard:read 与数据范围过滤） */
+export function useListAssessmentDashboardOptions<TData = Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError = ErrorResponse>(
+ params?: ListAssessmentDashboardOptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAssessmentDashboardOptionsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type getAssessmentDashboardResponse200 = {
+  data: AssessmentDashboardResponse
+  status: 200
+}
+
+export type getAssessmentDashboardResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type getAssessmentDashboardResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 403>
+}
+
+export type getAssessmentDashboardResponseSuccess = (getAssessmentDashboardResponse200) & {
+  headers: Headers;
+};
+export type getAssessmentDashboardResponseError = (getAssessmentDashboardResponse403 | getAssessmentDashboardResponseDefault) & {
+  headers: Headers;
+};
+
+export type getAssessmentDashboardResponse = (getAssessmentDashboardResponseSuccess | getAssessmentDashboardResponseError)
+
+export const getGetAssessmentDashboardUrl = (params?: GetAssessmentDashboardParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/assessments/dashboard?${stringifiedParams}` : `/api/v1/tenant/assessments/dashboard`
+}
+
+/**
+ * @summary 聚合查询考核看板 KPI 汇总、环比增量、得分分布、固化部门平均分对比与近 12 个月趋势
+ */
+export const getAssessmentDashboard = async (params?: GetAssessmentDashboardParams, options?: RequestInit): Promise<getAssessmentDashboardResponse> => {
+
+  return apiFetch<getAssessmentDashboardResponse>(getGetAssessmentDashboardUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAssessmentDashboardQueryKey = (params?: GetAssessmentDashboardParams,) => {
+    return [
+    `/api/v1/tenant/assessments/dashboard`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetAssessmentDashboardQueryOptions = <TData = Awaited<ReturnType<typeof getAssessmentDashboard>>, TError = ErrorResponse>(params?: GetAssessmentDashboardParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentDashboard>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAssessmentDashboardQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAssessmentDashboard>>> = ({ signal }) => getAssessmentDashboard(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssessmentDashboard>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAssessmentDashboardQueryResult = NonNullable<Awaited<ReturnType<typeof getAssessmentDashboard>>>
+export type GetAssessmentDashboardQueryError = ErrorResponse
+
+
+/** @summary 聚合查询考核看板 KPI 汇总、环比增量、得分分布、固化部门平均分对比与近 12 个月趋势 */
+export function useGetAssessmentDashboard<TData = Awaited<ReturnType<typeof getAssessmentDashboard>>, TError = ErrorResponse>(
+ params: undefined |  GetAssessmentDashboardParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentDashboard>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAssessmentDashboard>>,
+          TError,
+          Awaited<ReturnType<typeof getAssessmentDashboard>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 聚合查询考核看板 KPI 汇总、环比增量、得分分布、固化部门平均分对比与近 12 个月趋势 */
+export function useGetAssessmentDashboard<TData = Awaited<ReturnType<typeof getAssessmentDashboard>>, TError = ErrorResponse>(
+ params?: GetAssessmentDashboardParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentDashboard>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAssessmentDashboard>>,
+          TError,
+          Awaited<ReturnType<typeof getAssessmentDashboard>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 聚合查询考核看板 KPI 汇总、环比增量、得分分布、固化部门平均分对比与近 12 个月趋势 */
+export function useGetAssessmentDashboard<TData = Awaited<ReturnType<typeof getAssessmentDashboard>>, TError = ErrorResponse>(
+ params?: GetAssessmentDashboardParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentDashboard>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 聚合查询考核看板 KPI 汇总、环比增量、得分分布、固化部门平均分对比与近 12 个月趋势 */
+export function useGetAssessmentDashboard<TData = Awaited<ReturnType<typeof getAssessmentDashboard>>, TError = ErrorResponse>(
+ params?: GetAssessmentDashboardParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentDashboard>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAssessmentDashboardQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+

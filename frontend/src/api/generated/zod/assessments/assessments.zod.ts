@@ -295,6 +295,217 @@ export const UpdateAssessmentSchemeCollaboratorsDefaultResponse = zod.object({
 })
 
 /**
+ * @summary 查看考核方案级取数配置与公式必填列提示
+ */
+export const GetAssessmentSchemeFetchConfigParams = zod.object({
+  "scheme_id": zod.uuid().describe('考核方案编号')
+})
+
+export const getAssessmentSchemeFetchConfig200ResponseMonthParameterNameDefault = `$effective_month`;
+export const getAssessmentSchemeFetchConfig200ResponseSchemeVersionMin = 1;
+
+export const getAssessmentSchemeFetchConfig200ResponseKeyColumnDefault = `employee_no`;
+export const getAssessmentSchemeFetchConfig200ResponseRequiredColumnsItemIsKeyColumnDefault = false;
+
+export const GetAssessmentSchemeFetchConfig200Response = zod.object({
+  "scheme_id": zod.uuid().describe('考核方案编号'),
+  "configured": zod.boolean().describe('是否已保存取数配置'),
+  "data_source_id": zod.union([zod.uuid(),zod.null()]).optional().describe('已保存的取数业务数据源编号'),
+  "effective_data_source_id": zod.union([zod.uuid(),zod.null()]).optional().describe('默认建议使用的业务数据源编号（已保存数据源优先，否则回退方案默认数据源）'),
+  "data_source_code": zod.union([zod.string(),zod.null()]).optional().describe('当前取数数据源编码'),
+  "data_source_name": zod.union([zod.string(),zod.null()]).optional().describe('当前取数数据源名称'),
+  "fetch_sql": zod.union([zod.string(),zod.null()]).optional().describe('已保存的只读取数 SQL'),
+  "month_parameter_name": zod.string().default(getAssessmentSchemeFetchConfig200ResponseMonthParameterNameDefault).describe('取数 SQL 约定的考核月份命名参数占位符（固定为 $effective_month，格式 YYYY-MM）'),
+  "scheme_version": zod.int().min(getAssessmentSchemeFetchConfig200ResponseSchemeVersionMin).describe('考核方案当前乐观锁版本号'),
+  "can_edit": zod.boolean().describe('当前账号是否可修改该方案的取数配置'),
+  "updated_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('取数配置最近更新时间'),
+  "updated_by_employee_id": zod.union([zod.uuid(),zod.null()]).optional().describe('取数配置最近修改人员工编号'),
+  "latest_published_formula_version_id": zod.union([zod.uuid(),zod.null()]).optional().describe('当前方案最新已发布公式版本编号（供核对必填输入列）'),
+  "latest_published_effective_month": zod.union([zod.string(),zod.null()]).optional().describe('最新已发布公式版本的生效月份（YYYY-MM）'),
+  "latest_published_version_no": zod.union([zod.int(),zod.null()]).optional().describe('最新已发布公式版本号'),
+  "key_column": zod.string().default(getAssessmentSchemeFetchConfig200ResponseKeyColumnDefault).describe('校验规则要求的员工工号列名'),
+  "required_columns": zod.array(zod.object({
+  "column_name": zod.string().describe('要求返回的列名'),
+  "label": zod.string().describe('字段中文名称'),
+  "data_type": zod.string().describe('期望逻辑类型'),
+  "is_key_column": zod.boolean().default(getAssessmentSchemeFetchConfig200ResponseRequiredColumnsItemIsKeyColumnDefault).describe('是否为公式校验规则中的员工工号主键列')
+}).describe('方案取数结果必须包含的列元数据提示。')).optional().describe('取数 SQL 必须返回的工号列与已发布公式必填输入列清单')
+}).describe('考核方案级取数配置视图（包含月份参数约定与最新已发布公式必填列提示）。')
+
+export const GetAssessmentSchemeFetchConfig404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const GetAssessmentSchemeFetchConfigDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 保存或更新考核方案级取数配置（只读 SQL 校验、乐观锁与审计）
+ */
+export const UpdateAssessmentSchemeFetchConfigParams = zod.object({
+  "scheme_id": zod.uuid().describe('考核方案编号')
+})
+
+export const updateAssessmentSchemeFetchConfigBodyExpectedVersionMin = 1;
+
+export const updateAssessmentSchemeFetchConfigBodyFetchSqlMin = 1;
+export const updateAssessmentSchemeFetchConfigBodyFetchSqlMax = 20000;
+
+
+
+export const UpdateAssessmentSchemeFetchConfigBody = zod.object({
+  "expected_version": zod.int().min(updateAssessmentSchemeFetchConfigBodyExpectedVersionMin).describe('考核方案乐观锁版本号'),
+  "data_source_id": zod.uuid().describe('取数使用的只读业务数据源编号'),
+  "fetch_sql": zod.string().min(updateAssessmentSchemeFetchConfigBodyFetchSqlMin).max(updateAssessmentSchemeFetchConfigBodyFetchSqlMax).describe('只读取数 SQL（仅允许单条 SELECT/WITH，月份参数为 $effective_month，格式 YYYY-MM）')
+}).describe('保存或更新考核方案级取数配置请求体（乐观锁 + 只读 SQL 校验）。')
+
+export const updateAssessmentSchemeFetchConfig200ResponseMonthParameterNameDefault = `$effective_month`;
+export const updateAssessmentSchemeFetchConfig200ResponseSchemeVersionMin = 1;
+
+export const updateAssessmentSchemeFetchConfig200ResponseKeyColumnDefault = `employee_no`;
+export const updateAssessmentSchemeFetchConfig200ResponseRequiredColumnsItemIsKeyColumnDefault = false;
+
+export const UpdateAssessmentSchemeFetchConfig200Response = zod.object({
+  "scheme_id": zod.uuid().describe('考核方案编号'),
+  "configured": zod.boolean().describe('是否已保存取数配置'),
+  "data_source_id": zod.union([zod.uuid(),zod.null()]).optional().describe('已保存的取数业务数据源编号'),
+  "effective_data_source_id": zod.union([zod.uuid(),zod.null()]).optional().describe('默认建议使用的业务数据源编号（已保存数据源优先，否则回退方案默认数据源）'),
+  "data_source_code": zod.union([zod.string(),zod.null()]).optional().describe('当前取数数据源编码'),
+  "data_source_name": zod.union([zod.string(),zod.null()]).optional().describe('当前取数数据源名称'),
+  "fetch_sql": zod.union([zod.string(),zod.null()]).optional().describe('已保存的只读取数 SQL'),
+  "month_parameter_name": zod.string().default(updateAssessmentSchemeFetchConfig200ResponseMonthParameterNameDefault).describe('取数 SQL 约定的考核月份命名参数占位符（固定为 $effective_month，格式 YYYY-MM）'),
+  "scheme_version": zod.int().min(updateAssessmentSchemeFetchConfig200ResponseSchemeVersionMin).describe('考核方案当前乐观锁版本号'),
+  "can_edit": zod.boolean().describe('当前账号是否可修改该方案的取数配置'),
+  "updated_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('取数配置最近更新时间'),
+  "updated_by_employee_id": zod.union([zod.uuid(),zod.null()]).optional().describe('取数配置最近修改人员工编号'),
+  "latest_published_formula_version_id": zod.union([zod.uuid(),zod.null()]).optional().describe('当前方案最新已发布公式版本编号（供核对必填输入列）'),
+  "latest_published_effective_month": zod.union([zod.string(),zod.null()]).optional().describe('最新已发布公式版本的生效月份（YYYY-MM）'),
+  "latest_published_version_no": zod.union([zod.int(),zod.null()]).optional().describe('最新已发布公式版本号'),
+  "key_column": zod.string().default(updateAssessmentSchemeFetchConfig200ResponseKeyColumnDefault).describe('校验规则要求的员工工号列名'),
+  "required_columns": zod.array(zod.object({
+  "column_name": zod.string().describe('要求返回的列名'),
+  "label": zod.string().describe('字段中文名称'),
+  "data_type": zod.string().describe('期望逻辑类型'),
+  "is_key_column": zod.boolean().default(updateAssessmentSchemeFetchConfig200ResponseRequiredColumnsItemIsKeyColumnDefault).describe('是否为公式校验规则中的员工工号主键列')
+}).describe('方案取数结果必须包含的列元数据提示。')).optional().describe('取数 SQL 必须返回的工号列与已发布公式必填输入列清单')
+}).describe('考核方案级取数配置视图（包含月份参数约定与最新已发布公式必填列提示）。')
+
+export const UpdateAssessmentSchemeFetchConfig403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const UpdateAssessmentSchemeFetchConfig404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const UpdateAssessmentSchemeFetchConfig409Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const UpdateAssessmentSchemeFetchConfig422Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const UpdateAssessmentSchemeFetchConfigDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 按月份执行考核方案只读取数预览（限行、限时并校验必填列）
+ */
+export const PreviewAssessmentSchemeFetchParams = zod.object({
+  "scheme_id": zod.uuid().describe('考核方案编号')
+})
+
+export const previewAssessmentSchemeFetchBodyEffectiveMonthRegExp = new RegExp('^\\d{4}-(0[1-9]|1[0-2])$');
+export const previewAssessmentSchemeFetchBodyFetchSqlOneMax = 20000;
+
+export const previewAssessmentSchemeFetchBodyLimitDefault = 50;
+export const previewAssessmentSchemeFetchBodyLimitMin = 1;
+export const previewAssessmentSchemeFetchBodyLimitMax = 200;
+
+export const previewAssessmentSchemeFetchBodyTimeoutSecondsDefault = 10;
+export const previewAssessmentSchemeFetchBodyTimeoutSecondsMin = 1;
+export const previewAssessmentSchemeFetchBodyTimeoutSecondsMax = 30;
+
+
+
+export const PreviewAssessmentSchemeFetchBody = zod.object({
+  "effective_month": zod.string().regex(previewAssessmentSchemeFetchBodyEffectiveMonthRegExp).describe('预览考核月份（YYYY-MM）'),
+  "data_source_id": zod.union([zod.uuid(),zod.null()]).optional().describe('可选临时覆盖业务数据源编号（用于保存前试跑，仅具编辑权成员可用）'),
+  "fetch_sql": zod.union([zod.string().max(previewAssessmentSchemeFetchBodyFetchSqlOneMax),zod.null()]).optional().describe('可选临时覆盖只读取数 SQL（用于保存前试跑，仅具编辑权成员可用）'),
+  "limit": zod.int().min(previewAssessmentSchemeFetchBodyLimitMin).max(previewAssessmentSchemeFetchBodyLimitMax).default(previewAssessmentSchemeFetchBodyLimitDefault).describe('最多返回预览行数（默认 50，上限 200）'),
+  "timeout_seconds": zod.int().min(previewAssessmentSchemeFetchBodyTimeoutSecondsMin).max(previewAssessmentSchemeFetchBodyTimeoutSecondsMax).default(previewAssessmentSchemeFetchBodyTimeoutSecondsDefault).describe('取数查询超时上限（秒，默认 10，上限 30）')
+}).describe('按月份执行考核方案取数预览请求体（支持限行与超时；临时覆盖数据源/SQL 仅限具编辑权成员）。')
+
+export const previewAssessmentSchemeFetch200ResponseReturnedRowCountMin = 0;
+
+export const previewAssessmentSchemeFetch200ResponseLimitMin = 1;
+
+export const previewAssessmentSchemeFetch200ResponseElapsedMsMin = 0;
+
+
+
+export const PreviewAssessmentSchemeFetch200Response = zod.object({
+  "scheme_id": zod.uuid().describe('考核方案编号'),
+  "data_source_id": zod.uuid().describe('本次预览使用的业务数据源编号'),
+  "effective_month": zod.string().describe('本次预览的考核月份（YYYY-MM）'),
+  "columns": zod.array(zod.object({
+  "name": zod.string().describe('列名'),
+  "data_type": zod.string().describe('逻辑数据类型描述')
+}).describe('取数预览结果单列元数据。')).describe('SQL 返回的列清单（含列名与数据类型）'),
+  "rows": zod.array(zod.record(zod.string(), zod.unknown())).describe('前若干行预览数据记录'),
+  "returned_row_count": zod.int().min(previewAssessmentSchemeFetch200ResponseReturnedRowCountMin).describe('本次返回的行数'),
+  "limit": zod.int().min(previewAssessmentSchemeFetch200ResponseLimitMin).describe('本次生效的行数上限'),
+  "truncated": zod.boolean().describe('源结果集是否超过行数上限而被截断'),
+  "elapsed_ms": zod.int().min(previewAssessmentSchemeFetch200ResponseElapsedMsMin).describe('本次预览查询耗时（毫秒）'),
+  "key_column": zod.string().describe('本次核验的员工工号主键列名'),
+  "checked_formula_version_id": zod.union([zod.uuid(),zod.null()]).optional().describe('本次核验所依据的已发布公式版本编号（生效月份不晚于预览月份的最新已发布版本）'),
+  "checked_formula_effective_month": zod.union([zod.string(),zod.null()]).optional().describe('所依据已发布公式的生效月份'),
+  "checked_formula_version_no": zod.union([zod.int(),zod.null()]).optional().describe('所依据已发布公式的版本号'),
+  "required_columns": zod.array(zod.string()).optional().describe('本次已核验通过的必填列名清单')
+}).describe('按月份执行考核方案取数预览响应（列清单、样例行与公式必填列核验结果）。')
+
+export const PreviewAssessmentSchemeFetch403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const PreviewAssessmentSchemeFetch404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const PreviewAssessmentSchemeFetch422Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const PreviewAssessmentSchemeFetchDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
  * @summary 查询考核方案下的月度公式版本清单
  */
 export const ListAssessmentFormulaVersionsParams = zod.object({
@@ -490,6 +701,7 @@ export const ListAssessmentFormulaVersions200Response = zod.object({
   "trial_summary": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional(),
   "extraction_error": zod.union([zod.string(),zod.null()]).optional(),
   "published_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "published_by_name": zod.union([zod.string(),zod.null()]).optional(),
   "published_approval_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "pending_approval_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "row_version": zod.int(),
@@ -856,6 +1068,7 @@ export const CreateAssessmentFormulaVersion201Response = zod.object({
   "trial_summary": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional(),
   "extraction_error": zod.union([zod.string(),zod.null()]).optional(),
   "published_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "published_by_name": zod.union([zod.string(),zod.null()]).optional(),
   "published_approval_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "pending_approval_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "row_version": zod.int(),
@@ -1067,6 +1280,7 @@ export const GetAssessmentFormulaVersion200Response = zod.object({
   "trial_summary": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional(),
   "extraction_error": zod.union([zod.string(),zod.null()]).optional(),
   "published_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "published_by_name": zod.union([zod.string(),zod.null()]).optional(),
   "published_approval_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "pending_approval_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "row_version": zod.int(),
@@ -1432,6 +1646,7 @@ export const UpdateAssessmentFormulaDraft200Response = zod.object({
   "trial_summary": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional(),
   "extraction_error": zod.union([zod.string(),zod.null()]).optional(),
   "published_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "published_by_name": zod.union([zod.string(),zod.null()]).optional(),
   "published_approval_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "pending_approval_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "row_version": zod.int(),
@@ -1772,6 +1987,7 @@ export const ConfirmAssessmentFormulaMetrics200Response = zod.object({
   "trial_summary": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional(),
   "extraction_error": zod.union([zod.string(),zod.null()]).optional(),
   "published_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "published_by_name": zod.union([zod.string(),zod.null()]).optional(),
   "published_approval_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "pending_approval_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "row_version": zod.int(),
@@ -2207,6 +2423,7 @@ export const CreateAssessmentFormulaRevision201Response = zod.object({
   "trial_summary": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional(),
   "extraction_error": zod.union([zod.string(),zod.null()]).optional(),
   "published_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "published_by_name": zod.union([zod.string(),zod.null()]).optional(),
   "published_approval_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "pending_approval_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "row_version": zod.int(),
@@ -2234,6 +2451,919 @@ export const CreateAssessmentFormulaRevision409Response = zod.object({
 })
 
 export const CreateAssessmentFormulaRevisionDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查询可用于发起计算与筛选的考核方案选项清单
+ */
+export const ListAssessmentRunSchemeOptions200Response = zod.object({
+  "items": zod.array(zod.object({
+  "id": zod.uuid().describe('考核方案编号'),
+  "code": zod.string().describe('考核方案编码'),
+  "name": zod.string().describe('考核方案名称'),
+  "status": zod.enum(['active', 'archived']).describe('方案状态'),
+  "fetch_configured": zod.boolean().describe('是否已配置取数数据源与只读 SQL'),
+  "latest_published_effective_month": zod.union([zod.string(),zod.null()]).optional().describe('最新已发布公式生效月份（YYYY-MM）'),
+  "latest_published_version_no": zod.union([zod.int(),zod.null()]).optional().describe('最新已发布公式版本号')
+}).describe('计算批次页与发起计算弹窗可用的考核方案选项。'))
+}).describe('发起计算与筛选可用的考核方案选项清单。')
+
+export const ListAssessmentRunSchemeOptions403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const ListAssessmentRunSchemeOptionsDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 分页查询月度考核计算批次列表（含实时阶段进度与问题计数）
+ */
+export const listAssessmentRunsQueryAssessmentMonthOneRegExp = new RegExp('^\\d{4}-(0[1-9]|1[0-2])$');
+export const listAssessmentRunsQueryPageDefault = 1;
+export const listAssessmentRunsQueryPageMin = 1;
+
+export const listAssessmentRunsQueryPageSizeDefault = 20;
+export const listAssessmentRunsQueryPageSizeMin = 1;
+export const listAssessmentRunsQueryPageSizeMax = 200;
+
+
+
+export const ListAssessmentRunsQueryParams = zod.object({
+  "scheme_id": zod.union([zod.uuid(),zod.null()]).optional().describe('按考核方案编号筛选'),
+  "assessment_month": zod.union([zod.string().regex(listAssessmentRunsQueryAssessmentMonthOneRegExp),zod.null()]).optional().describe('按考核月份 YYYY-MM 筛选'),
+  "status": zod.union([zod.enum(['queued', 'fetching', 'validating', 'calculating', 'succeeded', 'failed']).describe('月度考核正式计算批次状态机。'),zod.null()]).optional().describe('按计算状态筛选'),
+  "page": zod.int().min(listAssessmentRunsQueryPageMin).default(listAssessmentRunsQueryPageDefault).describe('页码'),
+  "page_size": zod.int().min(listAssessmentRunsQueryPageSizeMin).max(listAssessmentRunsQueryPageSizeMax).default(listAssessmentRunsQueryPageSizeDefault).describe('每页条数')
+})
+
+export const listAssessmentRuns200ResponseItemsItemFormulaVersionNoMin = 1;
+
+export const listAssessmentRuns200ResponseItemsItemInputRowCountOneMin = 0;
+
+export const listAssessmentRuns200ResponseItemsItemIssueCountMin = 0;
+
+export const listAssessmentRuns200ResponseItemsItemProgressCurrentDefault = 0;
+export const listAssessmentRuns200ResponseItemsItemProgressCurrentMin = 0;
+
+export const listAssessmentRuns200ResponseItemsItemProgressTotalDefault = 4;
+export const listAssessmentRuns200ResponseItemsItemProgressTotalMin = 1;
+
+export const listAssessmentRuns200ResponseTotalMin = 0;
+
+export const listAssessmentRuns200ResponsePageMin = 1;
+
+export const listAssessmentRuns200ResponsePageSizeMin = 1;
+
+
+
+export const ListAssessmentRuns200Response = zod.object({
+  "items": zod.array(zod.object({
+  "id": zod.uuid().describe('计算批次编号'),
+  "scheme_id": zod.uuid().describe('所属考核方案编号'),
+  "scheme_code": zod.string().describe('考核方案编码'),
+  "scheme_name": zod.string().describe('考核方案名称'),
+  "assessment_month": zod.string().describe('计算考核月份（YYYY-MM）'),
+  "formula_version_id": zod.uuid().describe('所用已发布公式版本编号'),
+  "formula_effective_month": zod.string().describe('所用公式版本生效月份（YYYY-MM）'),
+  "formula_version_no": zod.int().min(listAssessmentRuns200ResponseItemsItemFormulaVersionNoMin).describe('所用公式版本号'),
+  "status": zod.enum(['queued', 'fetching', 'validating', 'calculating', 'succeeded', 'failed']).describe('计算批次状态'),
+  "is_current": zod.boolean().describe('是否为当前生效批次'),
+  "input_row_count": zod.union([zod.int().min(listAssessmentRuns200ResponseItemsItemInputRowCountOneMin),zod.null()]).optional().describe('输入快照行数'),
+  "input_snapshot_sha256": zod.union([zod.string(),zod.null()]).optional().describe('输入快照 SHA-256 摘要'),
+  "issue_count": zod.int().min(listAssessmentRuns200ResponseItemsItemIssueCountMin).describe('校验或失败问题条数'),
+  "error_message": zod.union([zod.string(),zod.null()]).optional().describe('失败中文摘要说明'),
+  "stage_timings_ms": zod.record(zod.string(), zod.int()).optional().describe('各执行阶段耗时（毫秒）'),
+  "initiated_by_employee_id": zod.uuid().describe('发起人员工编号'),
+  "initiator_name": zod.string().describe('发起人显示姓名'),
+  "task_business_op_id": zod.uuid().describe('关联异步任务操作编号'),
+  "progress_current": zod.int().min(listAssessmentRuns200ResponseItemsItemProgressCurrentMin).default(listAssessmentRuns200ResponseItemsItemProgressCurrentDefault).describe('当前阶段进度值'),
+  "progress_total": zod.int().min(listAssessmentRuns200ResponseItemsItemProgressTotalMin).default(listAssessmentRuns200ResponseItemsItemProgressTotalDefault).describe('总阶段进度值'),
+  "stage_label": zod.union([zod.string(),zod.null()]).optional().describe('当前阶段中文描述'),
+  "started_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('后台开始执行时间'),
+  "completed_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('完成或失败时间'),
+  "created_at": zod.iso.datetime({"offset":true}).describe('批次发起时间'),
+  "updated_at": zod.iso.datetime({"offset":true}).describe('最近更新时间')
+}).describe('月度考核计算批次列表条目视图。')),
+  "total": zod.int().min(listAssessmentRuns200ResponseTotalMin),
+  "page": zod.int().min(listAssessmentRuns200ResponsePageMin),
+  "page_size": zod.int().min(listAssessmentRuns200ResponsePageSizeMin)
+}).describe('月度考核计算批次分页列表响应。')
+
+export const ListAssessmentRuns403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const ListAssessmentRunsDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 发起月度考核正式计算（经租户发件箱投递异步取数、快照与校验任务）
+ */
+export const launchAssessmentRunBodyAssessmentMonthRegExp = new RegExp('^\\d{4}-(0[1-9]|1[0-2])$');
+
+
+export const LaunchAssessmentRunBody = zod.object({
+  "scheme_id": zod.uuid().describe('考核方案编号'),
+  "assessment_month": zod.string().regex(launchAssessmentRunBodyAssessmentMonthRegExp).describe('考核月份（YYYY-MM）')
+}).describe('发起月度考核正式计算请求体。')
+
+export const launchAssessmentRun202ResponseFormulaVersionNoMin = 1;
+
+export const launchAssessmentRun202ResponseInputRowCountOneMin = 0;
+
+export const launchAssessmentRun202ResponseIssueCountMin = 0;
+
+export const launchAssessmentRun202ResponseProgressCurrentDefault = 0;
+export const launchAssessmentRun202ResponseProgressCurrentMin = 0;
+
+export const launchAssessmentRun202ResponseProgressTotalDefault = 4;
+export const launchAssessmentRun202ResponseProgressTotalMin = 1;
+
+export const launchAssessmentRun202ResponseValidationIssuesItemAffectedCountDefault = 0;
+export const launchAssessmentRun202ResponseValidationIssuesItemAffectedCountMin = 0;
+
+
+
+export const LaunchAssessmentRun202Response = zod.object({
+  "id": zod.uuid().describe('计算批次编号'),
+  "scheme_id": zod.uuid().describe('所属考核方案编号'),
+  "scheme_code": zod.string().describe('考核方案编码'),
+  "scheme_name": zod.string().describe('考核方案名称'),
+  "assessment_month": zod.string().describe('计算考核月份（YYYY-MM）'),
+  "formula_version_id": zod.uuid().describe('所用已发布公式版本编号'),
+  "formula_effective_month": zod.string().describe('所用公式版本生效月份（YYYY-MM）'),
+  "formula_version_no": zod.int().min(launchAssessmentRun202ResponseFormulaVersionNoMin).describe('所用公式版本号'),
+  "status": zod.enum(['queued', 'fetching', 'validating', 'calculating', 'succeeded', 'failed']).describe('计算批次状态'),
+  "is_current": zod.boolean().describe('是否为当前生效批次'),
+  "input_row_count": zod.union([zod.int().min(launchAssessmentRun202ResponseInputRowCountOneMin),zod.null()]).optional().describe('输入快照行数'),
+  "input_snapshot_sha256": zod.union([zod.string(),zod.null()]).optional().describe('输入快照 SHA-256 摘要'),
+  "issue_count": zod.int().min(launchAssessmentRun202ResponseIssueCountMin).describe('校验或失败问题条数'),
+  "error_message": zod.union([zod.string(),zod.null()]).optional().describe('失败中文摘要说明'),
+  "stage_timings_ms": zod.record(zod.string(), zod.int()).optional().describe('各执行阶段耗时（毫秒）'),
+  "initiated_by_employee_id": zod.uuid().describe('发起人员工编号'),
+  "initiator_name": zod.string().describe('发起人显示姓名'),
+  "task_business_op_id": zod.uuid().describe('关联异步任务操作编号'),
+  "progress_current": zod.int().min(launchAssessmentRun202ResponseProgressCurrentMin).default(launchAssessmentRun202ResponseProgressCurrentDefault).describe('当前阶段进度值'),
+  "progress_total": zod.int().min(launchAssessmentRun202ResponseProgressTotalMin).default(launchAssessmentRun202ResponseProgressTotalDefault).describe('总阶段进度值'),
+  "stage_label": zod.union([zod.string(),zod.null()]).optional().describe('当前阶段中文描述'),
+  "started_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('后台开始执行时间'),
+  "completed_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('完成或失败时间'),
+  "created_at": zod.iso.datetime({"offset":true}).describe('批次发起时间'),
+  "updated_at": zod.iso.datetime({"offset":true}).describe('最近更新时间'),
+  "fetch_config_snapshot": zod.object({
+  "data_source_id": zod.uuid().describe('业务数据源编号'),
+  "data_source_code": zod.string().describe('业务数据源编码'),
+  "data_source_name": zod.string().describe('业务数据源名称'),
+  "fetch_sql": zod.string().describe('只读取数 SQL 快照'),
+  "fetch_sql_sha256": zod.string().describe('取数 SQL SHA-256 摘要')
+}).describe('发起时固化的取数配置快照'),
+  "input_snapshot_storage_key": zod.union([zod.string(),zod.null()]).optional().describe('租户命名空间内输入快照存储键'),
+  "validation_issues": zod.array(zod.object({
+  "dimension": zod.enum(['schema', 'value_bounds', 'duplicate_key', 'mom_drift', 'employee_match']).describe('命中的校验维度'),
+  "code": zod.string().describe('稳定机器问题码'),
+  "column": zod.union([zod.string(),zod.null()]).optional().describe('涉及的列名'),
+  "message": zod.string().describe('面向数据清洗员的简体中文问题说明'),
+  "affected_count": zod.int().min(launchAssessmentRun202ResponseValidationIssuesItemAffectedCountMin).default(launchAssessmentRun202ResponseValidationIssuesItemAffectedCountDefault).describe('受影响行数或差异计数'),
+  "sample_keys": zod.array(zod.string()).optional().describe('受影响员工工号样例（最多 5 条）')
+}).describe('单条结构化中文数据校验问题。')).optional().describe('结构化中文输入校验与计算问题清单')
+}).describe('月度考核计算批次详情视图（含取数快照、输入快照路径与完整结构化校验问题清单）。')
+
+export const LaunchAssessmentRun403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const LaunchAssessmentRun404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const LaunchAssessmentRun409Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const LaunchAssessmentRunDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查看单个计算批次详情、各阶段耗时、快照校验值与结构化问题清单
+ */
+export const GetAssessmentRunParams = zod.object({
+  "batch_id": zod.uuid().describe('计算批次编号')
+})
+
+export const getAssessmentRun200ResponseFormulaVersionNoMin = 1;
+
+export const getAssessmentRun200ResponseInputRowCountOneMin = 0;
+
+export const getAssessmentRun200ResponseIssueCountMin = 0;
+
+export const getAssessmentRun200ResponseProgressCurrentDefault = 0;
+export const getAssessmentRun200ResponseProgressCurrentMin = 0;
+
+export const getAssessmentRun200ResponseProgressTotalDefault = 4;
+export const getAssessmentRun200ResponseProgressTotalMin = 1;
+
+export const getAssessmentRun200ResponseValidationIssuesItemAffectedCountDefault = 0;
+export const getAssessmentRun200ResponseValidationIssuesItemAffectedCountMin = 0;
+
+
+
+export const GetAssessmentRun200Response = zod.object({
+  "id": zod.uuid().describe('计算批次编号'),
+  "scheme_id": zod.uuid().describe('所属考核方案编号'),
+  "scheme_code": zod.string().describe('考核方案编码'),
+  "scheme_name": zod.string().describe('考核方案名称'),
+  "assessment_month": zod.string().describe('计算考核月份（YYYY-MM）'),
+  "formula_version_id": zod.uuid().describe('所用已发布公式版本编号'),
+  "formula_effective_month": zod.string().describe('所用公式版本生效月份（YYYY-MM）'),
+  "formula_version_no": zod.int().min(getAssessmentRun200ResponseFormulaVersionNoMin).describe('所用公式版本号'),
+  "status": zod.enum(['queued', 'fetching', 'validating', 'calculating', 'succeeded', 'failed']).describe('计算批次状态'),
+  "is_current": zod.boolean().describe('是否为当前生效批次'),
+  "input_row_count": zod.union([zod.int().min(getAssessmentRun200ResponseInputRowCountOneMin),zod.null()]).optional().describe('输入快照行数'),
+  "input_snapshot_sha256": zod.union([zod.string(),zod.null()]).optional().describe('输入快照 SHA-256 摘要'),
+  "issue_count": zod.int().min(getAssessmentRun200ResponseIssueCountMin).describe('校验或失败问题条数'),
+  "error_message": zod.union([zod.string(),zod.null()]).optional().describe('失败中文摘要说明'),
+  "stage_timings_ms": zod.record(zod.string(), zod.int()).optional().describe('各执行阶段耗时（毫秒）'),
+  "initiated_by_employee_id": zod.uuid().describe('发起人员工编号'),
+  "initiator_name": zod.string().describe('发起人显示姓名'),
+  "task_business_op_id": zod.uuid().describe('关联异步任务操作编号'),
+  "progress_current": zod.int().min(getAssessmentRun200ResponseProgressCurrentMin).default(getAssessmentRun200ResponseProgressCurrentDefault).describe('当前阶段进度值'),
+  "progress_total": zod.int().min(getAssessmentRun200ResponseProgressTotalMin).default(getAssessmentRun200ResponseProgressTotalDefault).describe('总阶段进度值'),
+  "stage_label": zod.union([zod.string(),zod.null()]).optional().describe('当前阶段中文描述'),
+  "started_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('后台开始执行时间'),
+  "completed_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('完成或失败时间'),
+  "created_at": zod.iso.datetime({"offset":true}).describe('批次发起时间'),
+  "updated_at": zod.iso.datetime({"offset":true}).describe('最近更新时间'),
+  "fetch_config_snapshot": zod.object({
+  "data_source_id": zod.uuid().describe('业务数据源编号'),
+  "data_source_code": zod.string().describe('业务数据源编码'),
+  "data_source_name": zod.string().describe('业务数据源名称'),
+  "fetch_sql": zod.string().describe('只读取数 SQL 快照'),
+  "fetch_sql_sha256": zod.string().describe('取数 SQL SHA-256 摘要')
+}).describe('发起时固化的取数配置快照'),
+  "input_snapshot_storage_key": zod.union([zod.string(),zod.null()]).optional().describe('租户命名空间内输入快照存储键'),
+  "validation_issues": zod.array(zod.object({
+  "dimension": zod.enum(['schema', 'value_bounds', 'duplicate_key', 'mom_drift', 'employee_match']).describe('命中的校验维度'),
+  "code": zod.string().describe('稳定机器问题码'),
+  "column": zod.union([zod.string(),zod.null()]).optional().describe('涉及的列名'),
+  "message": zod.string().describe('面向数据清洗员的简体中文问题说明'),
+  "affected_count": zod.int().min(getAssessmentRun200ResponseValidationIssuesItemAffectedCountMin).default(getAssessmentRun200ResponseValidationIssuesItemAffectedCountDefault).describe('受影响行数或差异计数'),
+  "sample_keys": zod.array(zod.string()).optional().describe('受影响员工工号样例（最多 5 条）')
+}).describe('单条结构化中文数据校验问题。')).optional().describe('结构化中文输入校验与计算问题清单')
+}).describe('月度考核计算批次详情视图（含取数快照、输入快照路径与完整结构化校验问题清单）。')
+
+export const GetAssessmentRun403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const GetAssessmentRun404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const GetAssessmentRunDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查询考核结果页筛选联动选项（数据范围内可见方案、月份、成功批次与固化部门）
+ */
+export const listAssessmentResultOptionsQueryAssessmentMonthOneRegExp = new RegExp('^\\d{4}-(0[1-9]|1[0-2])$');
+
+
+export const ListAssessmentResultOptionsQueryParams = zod.object({
+  "scheme_id": zod.union([zod.uuid(),zod.null()]).optional().describe('按考核方案编号联动筛选'),
+  "assessment_month": zod.union([zod.string().regex(listAssessmentResultOptionsQueryAssessmentMonthOneRegExp),zod.null()]).optional().describe('按考核月份 YYYY-MM 联动筛选')
+})
+
+export const listAssessmentResultOptions200ResponseBatchesItemFormulaVersionNoMin = 1;
+
+export const listAssessmentResultOptions200ResponseBatchesItemVisibleRowCountMin = 0;
+
+
+
+export const ListAssessmentResultOptions200Response = zod.object({
+  "schemes": zod.array(zod.object({
+  "id": zod.uuid().describe('考核方案编号'),
+  "code": zod.string().describe('考核方案编码'),
+  "name": zod.string().describe('考核方案名称')
+}).describe('考核结果页可选考核方案选项（仅含调用人数据范围内有可见结果的方案）。')).optional().describe('可选考核方案清单'),
+  "months": zod.array(zod.string()).optional().describe('可选考核月份清单（YYYY-MM 降序）'),
+  "batches": zod.array(zod.object({
+  "id": zod.uuid().describe('计算批次编号'),
+  "scheme_id": zod.uuid().describe('所属考核方案编号'),
+  "scheme_code": zod.string().describe('考核方案编码'),
+  "scheme_name": zod.string().describe('考核方案名称'),
+  "assessment_month": zod.string().describe('考核月份（YYYY-MM）'),
+  "formula_version_id": zod.uuid().describe('所用公式版本编号'),
+  "formula_effective_month": zod.string().describe('公式生效月份（YYYY-MM）'),
+  "formula_version_no": zod.int().min(listAssessmentResultOptions200ResponseBatchesItemFormulaVersionNoMin).describe('公式版本号'),
+  "is_current": zod.boolean().describe('是否为当前生效批次'),
+  "visible_row_count": zod.int().min(listAssessmentResultOptions200ResponseBatchesItemVisibleRowCountMin).describe('当前调用人数据范围内可见的结果人数'),
+  "completed_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('计算完成时间'),
+  "created_at": zod.iso.datetime({"offset":true}).describe('批次创建时间')
+}).describe('考核结果页可选计算批次选项（用于当前生效批次与历史批次切换）。')).optional().describe('可选成功计算批次清单'),
+  "departments": zod.array(zod.object({
+  "department_id": zod.uuid().describe('计算时固化的部门编号'),
+  "department_name": zod.string().describe('计算时固化的部门名称')
+}).describe('考核结果页可选固化部门选项（仅含调用人数据范围内有可见结果的部门）。')).optional().describe('可选固化部门清单')
+}).describe('考核结果查询页筛选联动选项（受 assessment:result:read 与数据范围过滤）。')
+
+export const ListAssessmentResultOptions403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const ListAssessmentResultOptionsDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 服务端分页查询月度考核结果（默认当前生效批次，可切换历史批次，经固化部门数据范围与字段策略过滤）
+ */
+export const listAssessmentResultsQueryAssessmentMonthOneRegExp = new RegExp('^\\d{4}-(0[1-9]|1[0-2])$');
+export const listAssessmentResultsQueryKeywordOneMax = 64;
+
+export const listAssessmentResultsQuerySortByDefault = `rank`;
+export const listAssessmentResultsQuerySortOrderDefault = `asc`;
+export const listAssessmentResultsQueryPageDefault = 1;
+export const listAssessmentResultsQueryPageMin = 1;
+
+export const listAssessmentResultsQueryPageSizeDefault = 20;
+export const listAssessmentResultsQueryPageSizeMin = 1;
+export const listAssessmentResultsQueryPageSizeMax = 200;
+
+
+
+export const ListAssessmentResultsQueryParams = zod.object({
+  "scheme_id": zod.union([zod.uuid(),zod.null()]).optional().describe('按考核方案编号筛选'),
+  "assessment_month": zod.union([zod.string().regex(listAssessmentResultsQueryAssessmentMonthOneRegExp),zod.null()]).optional().describe('按考核月份 YYYY-MM 筛选'),
+  "batch_id": zod.union([zod.uuid(),zod.null()]).optional().describe('可选指定历史成功批次编号（不传则查当前生效批次）'),
+  "department_id": zod.union([zod.uuid(),zod.null()]).optional().describe('按计算时固化的部门编号筛选'),
+  "keyword": zod.union([zod.string().max(listAssessmentResultsQueryKeywordOneMax),zod.null()]).optional().describe('按固化员工姓名或工号关键字筛选'),
+  "min_score": zod.union([zod.number(),zod.null()]).optional().describe('综合总分下限（含）'),
+  "max_score": zod.union([zod.number(),zod.null()]).optional().describe('综合总分上限（含）'),
+  "sort_by": zod.enum(['rank', 'total_score', 'employee_no', 'employee_name']).default(listAssessmentResultsQuerySortByDefault).describe('排序字段：rank / total_score / employee_no / employee_name'),
+  "sort_order": zod.enum(['asc', 'desc']).default(listAssessmentResultsQuerySortOrderDefault).describe('排序方向：asc / desc'),
+  "page": zod.int().min(listAssessmentResultsQueryPageMin).default(listAssessmentResultsQueryPageDefault).describe('页码'),
+  "page_size": zod.int().min(listAssessmentResultsQueryPageSizeMin).max(listAssessmentResultsQueryPageSizeMax).default(listAssessmentResultsQueryPageSizeDefault).describe('每页条数')
+})
+
+export const listAssessmentResults200ResponseItemsItemFormulaVersionNoMin = 1;
+
+export const listAssessmentResults200ResponseItemsItemRankMin = 1;
+
+export const listAssessmentResults200ResponseItemsItemDepartmentRankMin = 1;
+
+export const listAssessmentResults200ResponseItemsItemMetricCountMin = 0;
+
+export const listAssessmentResults200ResponseTotalMin = 0;
+
+export const listAssessmentResults200ResponsePageMin = 1;
+
+export const listAssessmentResults200ResponsePageSizeMin = 1;
+
+export const listAssessmentResults200ResponseActiveBatchOneFormulaVersionNoMin = 1;
+
+
+
+export const ListAssessmentResults200Response = zod.object({
+  "items": zod.array(zod.object({
+  "id": zod.uuid().describe('考核结果记录编号'),
+  "batch_id": zod.uuid().describe('所属计算批次编号'),
+  "is_current_batch": zod.boolean().describe('所属批次是否为当前生效批次'),
+  "scheme_id": zod.uuid().describe('所属考核方案编号'),
+  "scheme_code": zod.string().describe('考核方案编码'),
+  "scheme_name": zod.string().describe('考核方案名称'),
+  "assessment_month": zod.string().describe('考核月份（YYYY-MM）'),
+  "formula_version_id": zod.uuid().describe('所用已发布公式版本编号'),
+  "formula_effective_month": zod.string().describe('所用公式生效月份（YYYY-MM）'),
+  "formula_version_no": zod.int().min(listAssessmentResults200ResponseItemsItemFormulaVersionNoMin).describe('所用公式版本号'),
+  "employee_id": zod.uuid().describe('员工编号'),
+  "employee_no": zod.string().describe('计算时固化的员工工号'),
+  "employee_name": zod.string().describe('计算时固化的员工姓名'),
+  "employee_phone": zod.union([zod.string(),zod.null()]).optional().describe('员工手机号（按固化部门域经统一字段策略处理：明文/脱敏/隐藏）'),
+  "employee_phone_level": zod.enum(['plain', 'mask', 'hide']).describe('手机号字段策略生效级别（plain / mask / hide）'),
+  "department_id": zod.uuid().describe('计算时固化的主部门编号（用于数据范围判定）'),
+  "department_name": zod.string().describe('计算时固化的主部门名称'),
+  "total_score": zod.number().describe('综合总分'),
+  "rank": zod.int().min(listAssessmentResults200ResponseItemsItemRankMin).describe('批次内全员排名'),
+  "department_rank": zod.int().min(listAssessmentResults200ResponseItemsItemDepartmentRankMin).describe('批次内固化部门排名'),
+  "metric_count": zod.int().min(listAssessmentResults200ResponseItemsItemMetricCountMin).describe('参评指标数量'),
+  "metric_summaries": zod.array(zod.object({
+  "metric_code": zod.string().describe('指标编码'),
+  "metric_name": zod.string().describe('指标中文名称'),
+  "final_metric_score": zod.number().describe('最终分项得分'),
+  "weight": zod.number().describe('指标权重'),
+  "weighted_score": zod.number().describe('加权得分')
+}).describe('单条考核结果中单个指标的摘要得分（完整原始值与计算过程由 #215 得分下钻接口提供）。')).optional().describe('逐指标摘要得分清单'),
+  "recent_trend": zod.array(zod.object({
+  "assessment_month": zod.string().describe('考核月份（YYYY-MM）'),
+  "total_score": zod.number().describe('该月当前生效批次综合总分')
+}).describe('员工单月考核得分趋势点（按当前生效批次与调用人数据范围严格过滤）。')).optional().describe('该员工在同一方案下截至当前月份的近 6 个月当前生效批次得分序列（按月升序，逐月受数据范围过滤）'),
+  "calculated_at": zod.iso.datetime({"offset":true}).describe('结果计算落库时间')
+}).describe('单条月度考核结果列表视图（员工姓名、工号与部门均取计算时固化快照，敏感字段经统一字段策略处理）。')),
+  "total": zod.int().min(listAssessmentResults200ResponseTotalMin),
+  "page": zod.int().min(listAssessmentResults200ResponsePageMin),
+  "page_size": zod.int().min(listAssessmentResults200ResponsePageSizeMin),
+  "active_batch": zod.union([zod.object({
+  "id": zod.uuid().describe('计算批次编号'),
+  "scheme_id": zod.uuid().describe('所属考核方案编号'),
+  "scheme_code": zod.string().describe('考核方案编码'),
+  "scheme_name": zod.string().describe('考核方案名称'),
+  "assessment_month": zod.string().describe('考核月份（YYYY-MM）'),
+  "formula_version_id": zod.uuid().describe('所用已发布公式版本编号'),
+  "formula_effective_month": zod.string().describe('公式生效月份（YYYY-MM）'),
+  "formula_version_no": zod.int().min(listAssessmentResults200ResponseActiveBatchOneFormulaVersionNoMin).describe('公式版本号'),
+  "is_current": zod.boolean().describe('是否为该方案该月份当前生效批次'),
+  "completed_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('计算完成时间'),
+  "created_at": zod.iso.datetime({"offset":true}).describe('批次创建时间')
+}).describe('结果查询命中的计算批次摘要元数据。'),zod.null()]).optional().describe('当前查询锁定或默认命中的单一批次摘要（跨多批次或无可见数据时为空）')
+}).describe('月度考核结果分页查询响应。')
+
+export const ListAssessmentResults403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const ListAssessmentResults422Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const ListAssessmentResultsDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 发起月度考核结果正式导出（同步返回 201，异步发件箱排队返回 202）
+ */
+export const createAssessmentResultExportBodyQueryAssessmentMonthOneRegExp = new RegExp('^\\d{4}-(0[1-9]|1[0-2])$');
+export const createAssessmentResultExportBodyQueryKeywordOneMax = 64;
+
+export const createAssessmentResultExportBodyQuerySortByDefault = `rank`;
+export const createAssessmentResultExportBodyQuerySortOrderDefault = `asc`;
+export const createAssessmentResultExportBodyQueryPageDefault = 1;
+export const createAssessmentResultExportBodyQueryPageMin = 1;
+
+export const createAssessmentResultExportBodyQueryPageSizeDefault = 20;
+export const createAssessmentResultExportBodyQueryPageSizeMin = 1;
+export const createAssessmentResultExportBodyQueryPageSizeMax = 200;
+
+
+
+export const CreateAssessmentResultExportBody = zod.object({
+  "scope": zod.enum(['current_page', 'all_filtered', 'tenant_archive']).describe('导出范围：current_page（当前页中同时具导出权的行）或 all_filtered（当前筛选全部同时具导出权的行）'),
+  "query": zod.object({
+  "scheme_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "assessment_month": zod.union([zod.string().regex(createAssessmentResultExportBodyQueryAssessmentMonthOneRegExp),zod.null()]).optional(),
+  "batch_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "department_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "keyword": zod.union([zod.string().max(createAssessmentResultExportBodyQueryKeywordOneMax),zod.null()]).optional(),
+  "min_score": zod.union([zod.number(),zod.null()]).optional(),
+  "max_score": zod.union([zod.number(),zod.null()]).optional(),
+  "sort_by": zod.enum(['rank', 'total_score', 'employee_no', 'employee_name']).default(createAssessmentResultExportBodyQuerySortByDefault),
+  "sort_order": zod.enum(['asc', 'desc']).default(createAssessmentResultExportBodyQuerySortOrderDefault),
+  "page": zod.int().min(createAssessmentResultExportBodyQueryPageMin).default(createAssessmentResultExportBodyQueryPageDefault),
+  "page_size": zod.int().min(createAssessmentResultExportBodyQueryPageSizeMin).max(createAssessmentResultExportBodyQueryPageSizeMax).default(createAssessmentResultExportBodyQueryPageSizeDefault)
+}).optional().describe('与 listAssessmentResults 完全相同的筛选、排序、page 与 page_size 参数')
+}).describe('发起月度考核结果正式导出请求体（筛选、排序与分页参数与结果列表完全同源）。')
+
+export const createAssessmentResultExport201ResponseRowCountOneMin = 0;
+
+
+
+export const CreateAssessmentResultExport201Response = zod.object({
+  "export_id": zod.uuid().describe('导出任务编号'),
+  "scope": zod.enum(['current_page', 'all_filtered', 'tenant_archive']).describe('导出范围：current_page（当前页）或 all_filtered（当前筛选全部）'),
+  "status": zod.enum(['queued', 'running', 'ready', 'empty', 'failed']).describe('任务状态：queued / running / ready / empty / failed'),
+  "row_count": zod.union([zod.int().min(createAssessmentResultExport201ResponseRowCountOneMin),zod.null()]).optional().describe('符合导出资格的数据行数'),
+  "file_name": zod.union([zod.string(),zod.null()]).optional().describe('下载展示中文文件名（如 员工列表_20261205.xlsx）'),
+  "created_at": zod.iso.datetime({"offset":true}).describe('导出发起时间（UTC）'),
+  "finished_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('导出完成或失败时间（UTC）'),
+  "expires_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('导出文件到期失效时间（UTC）'),
+  "error_message": zod.union([zod.string(),zod.null()]).optional().describe('失败中文原因（不含内部文件路径）')
+}).describe('正式导出任务状态响应模型（供创建导出、轮询进度共用）。')
+
+export const createAssessmentResultExport202ResponseRowCountOneMin = 0;
+
+
+
+export const CreateAssessmentResultExport202Response = zod.object({
+  "export_id": zod.uuid().describe('导出任务编号'),
+  "scope": zod.enum(['current_page', 'all_filtered', 'tenant_archive']).describe('导出范围：current_page（当前页）或 all_filtered（当前筛选全部）'),
+  "status": zod.enum(['queued', 'running', 'ready', 'empty', 'failed']).describe('任务状态：queued / running / ready / empty / failed'),
+  "row_count": zod.union([zod.int().min(createAssessmentResultExport202ResponseRowCountOneMin),zod.null()]).optional().describe('符合导出资格的数据行数'),
+  "file_name": zod.union([zod.string(),zod.null()]).optional().describe('下载展示中文文件名（如 员工列表_20261205.xlsx）'),
+  "created_at": zod.iso.datetime({"offset":true}).describe('导出发起时间（UTC）'),
+  "finished_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('导出完成或失败时间（UTC）'),
+  "expires_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('导出文件到期失效时间（UTC）'),
+  "error_message": zod.union([zod.string(),zod.null()]).optional().describe('失败中文原因（不含内部文件路径）')
+}).describe('正式导出任务状态响应模型（供创建导出、轮询进度共用）。')
+
+export const CreateAssessmentResultExport403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const CreateAssessmentResultExport422Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const CreateAssessmentResultExportDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查询本人发起的考核结果导出任务状态
+ */
+export const GetAssessmentResultExportParams = zod.object({
+  "export_id": zod.uuid().describe('导出任务编号')
+})
+
+export const getAssessmentResultExport200ResponseRowCountOneMin = 0;
+
+
+
+export const GetAssessmentResultExport200Response = zod.object({
+  "export_id": zod.uuid().describe('导出任务编号'),
+  "scope": zod.enum(['current_page', 'all_filtered', 'tenant_archive']).describe('导出范围：current_page（当前页）或 all_filtered（当前筛选全部）'),
+  "status": zod.enum(['queued', 'running', 'ready', 'empty', 'failed']).describe('任务状态：queued / running / ready / empty / failed'),
+  "row_count": zod.union([zod.int().min(getAssessmentResultExport200ResponseRowCountOneMin),zod.null()]).optional().describe('符合导出资格的数据行数'),
+  "file_name": zod.union([zod.string(),zod.null()]).optional().describe('下载展示中文文件名（如 员工列表_20261205.xlsx）'),
+  "created_at": zod.iso.datetime({"offset":true}).describe('导出发起时间（UTC）'),
+  "finished_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('导出完成或失败时间（UTC）'),
+  "expires_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('导出文件到期失效时间（UTC）'),
+  "error_message": zod.union([zod.string(),zod.null()]).optional().describe('失败中文原因（不含内部文件路径）')
+}).describe('正式导出任务状态响应模型（供创建导出、轮询进度共用）。')
+
+export const GetAssessmentResultExport403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const GetAssessmentResultExport404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const GetAssessmentResultExportDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 手动重试失败且可重试的考核结果异步导出任务
+ */
+export const RetryAssessmentResultExportParams = zod.object({
+  "export_id": zod.uuid().describe('导出任务编号')
+})
+
+export const retryAssessmentResultExport202ResponseRowCountOneMin = 0;
+
+
+
+export const RetryAssessmentResultExport202Response = zod.object({
+  "export_id": zod.uuid().describe('导出任务编号'),
+  "scope": zod.enum(['current_page', 'all_filtered', 'tenant_archive']).describe('导出范围：current_page（当前页）或 all_filtered（当前筛选全部）'),
+  "status": zod.enum(['queued', 'running', 'ready', 'empty', 'failed']).describe('任务状态：queued / running / ready / empty / failed'),
+  "row_count": zod.union([zod.int().min(retryAssessmentResultExport202ResponseRowCountOneMin),zod.null()]).optional().describe('符合导出资格的数据行数'),
+  "file_name": zod.union([zod.string(),zod.null()]).optional().describe('下载展示中文文件名（如 员工列表_20261205.xlsx）'),
+  "created_at": zod.iso.datetime({"offset":true}).describe('导出发起时间（UTC）'),
+  "finished_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('导出完成或失败时间（UTC）'),
+  "expires_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('导出文件到期失效时间（UTC）'),
+  "error_message": zod.union([zod.string(),zod.null()]).optional().describe('失败中文原因（不含内部文件路径）')
+}).describe('正式导出任务状态响应模型（供创建导出、轮询进度共用）。')
+
+export const RetryAssessmentResultExport403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const RetryAssessmentResultExport404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const RetryAssessmentResultExport409Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const RetryAssessmentResultExportDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 逐行对称复核当前授权并下载考核结果导出 .xlsx 文件
+ */
+export const DownloadAssessmentResultExportParams = zod.object({
+  "export_id": zod.uuid().describe('导出任务编号')
+})
+
+export const DownloadAssessmentResultExport200Response = zod.unknown()
+
+export const DownloadAssessmentResultExport403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const DownloadAssessmentResultExport404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const DownloadAssessmentResultExport409Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const DownloadAssessmentResultExportDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查看单条月度考核结果得分下钻明细（逐指标计算步骤、公式版本与输入快照，受数据范围与字段策略约束）
+ */
+export const GetAssessmentResultDetailParams = zod.object({
+  "result_id": zod.uuid().describe('考核结果记录编号')
+})
+
+export const getAssessmentResultDetail200ResponseRankMin = 1;
+
+export const getAssessmentResultDetail200ResponseDepartmentRankMin = 1;
+
+export const getAssessmentResultDetail200ResponseFormulaVersionVersionNoMin = 1;
+
+export const getAssessmentResultDetail200ResponseFormulaVersionPrecisionScaleDefault = 2;
+export const getAssessmentResultDetail200ResponseFormulaVersionPrecisionScaleMin = 0;
+export const getAssessmentResultDetail200ResponseFormulaVersionPrecisionScaleMax = 6;
+
+export const getAssessmentResultDetail200ResponseFormulaVersionNormalizeWeightsDefault = false;
+export const getAssessmentResultDetail200ResponseInputSnapshotInputRowCountOneMin = 0;
+
+export const getAssessmentResultDetail200ResponseMetricsItemCalculationStepsItemStepNoMin = 1;
+
+
+
+export const GetAssessmentResultDetail200Response = zod.object({
+  "id": zod.uuid().describe('考核结果记录编号'),
+  "batch_id": zod.uuid().describe('所属计算批次编号'),
+  "is_current_batch": zod.boolean().describe('所属批次是否为当前生效批次'),
+  "scheme_id": zod.uuid().describe('所属考核方案编号'),
+  "scheme_code": zod.string().describe('考核方案编码'),
+  "scheme_name": zod.string().describe('考核方案名称'),
+  "assessment_month": zod.string().describe('考核月份（YYYY-MM）'),
+  "employee_id": zod.uuid().describe('员工编号'),
+  "employee_no": zod.string().describe('计算时固化的员工工号'),
+  "employee_name": zod.string().describe('计算时固化的员工姓名'),
+  "employee_phone": zod.union([zod.string(),zod.null()]).optional().describe('员工手机号（按固化部门域经统一字段策略处理：明文/脱敏/隐藏）'),
+  "employee_phone_level": zod.enum(['plain', 'mask', 'hide']).describe('手机号字段策略生效级别（plain / mask / hide）'),
+  "department_id": zod.uuid().describe('计算时固化的主部门编号（用于数据范围判定）'),
+  "department_name": zod.string().describe('计算时固化的主部门名称'),
+  "total_score": zod.number().describe('综合总分'),
+  "rank": zod.int().min(getAssessmentResultDetail200ResponseRankMin).describe('批次内全员排名'),
+  "department_rank": zod.int().min(getAssessmentResultDetail200ResponseDepartmentRankMin).describe('批次内固化部门排名'),
+  "calculated_at": zod.iso.datetime({"offset":true}).describe('结果计算落库时间'),
+  "batch_completed_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('计算批次完成时间'),
+  "formula_version": zod.object({
+  "formula_version_id": zod.uuid().describe('公式版本编号'),
+  "version_no": zod.int().min(getAssessmentResultDetail200ResponseFormulaVersionVersionNoMin).describe('公式版本号'),
+  "effective_month": zod.string().describe('公式生效月份（YYYY-MM）'),
+  "published_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('公式审批发布时间'),
+  "formula_sha256": zod.union([zod.string(),zod.null()]).optional().describe('公式定义规范化 SHA-256 摘要'),
+  "formula_name": zod.union([zod.string(),zod.null()]).optional().describe('公式定义名称'),
+  "precision_scale": zod.int().min(getAssessmentResultDetail200ResponseFormulaVersionPrecisionScaleMin).max(getAssessmentResultDetail200ResponseFormulaVersionPrecisionScaleMax).default(getAssessmentResultDetail200ResponseFormulaVersionPrecisionScaleDefault).describe('小数保留位数'),
+  "normalize_weights": zod.boolean().default(getAssessmentResultDetail200ResponseFormulaVersionNormalizeWeightsDefault).describe('总分汇总是否按权重之和归一化'),
+  "min_total_score": zod.union([zod.number(),zod.null()]).optional().describe('总分保底值（未设时为空）'),
+  "max_total_score": zod.union([zod.number(),zod.null()]).optional().describe('总分封顶值（未设时为空）')
+}).describe('所用公式版本追溯信息'),
+  "input_snapshot": zod.object({
+  "input_snapshot_storage_key": zod.union([zod.string(),zod.null()]).optional().describe('租户命名空间内输入快照存储键'),
+  "input_snapshot_sha256": zod.union([zod.string(),zod.null()]).optional().describe('输入快照 Parquet SHA-256 校验摘要'),
+  "input_row_count": zod.union([zod.int().min(getAssessmentResultDetail200ResponseInputSnapshotInputRowCountOneMin),zod.null()]).optional().describe('输入快照总行数')
+}).describe('输入快照追溯信息'),
+  "metrics": zod.array(zod.object({
+  "metric_code": zod.string().describe('指标编码'),
+  "metric_name": zod.string().describe('指标中文名称'),
+  "raw_values": zod.record(zod.string(), zod.union([zod.number(),zod.int(),zod.string(),zod.null()])).optional().describe('该指标关联的原始输入字段键值映射'),
+  "raw_inputs": zod.array(zod.object({
+  "column_name": zod.string().describe('输入宽表列名'),
+  "label": zod.string().describe('字段中文展示名称（取自公式 inputs 声明，缺失时回退列名）'),
+  "value": zod.union([zod.number(),zod.int(),zod.string(),zod.null()]).optional().describe('计算时快照中的原始输入值')
+}).describe('指标关联的单个原始输入字段与中文展示名称。')).optional().describe('带中文标签的原始输入值有序清单'),
+  "achievement_rate": zod.union([zod.number(),zod.null()]).optional().describe('中间达成率或占比（未涉及时为空）'),
+  "unclamped_score": zod.number().describe('封顶保底裁剪前的得分'),
+  "final_metric_score": zod.number().describe('应用全部算子并按精度舍入后的最终分项得分'),
+  "weight": zod.number().describe('该指标权重'),
+  "weighted_score": zod.number().describe('该指标贡献的加权得分'),
+  "source_excerpt": zod.union([zod.string(),zod.null()]).optional().describe('考核方案原文出处摘录'),
+  "calculation_steps": zod.array(zod.object({
+  "step_no": zod.int().min(getAssessmentResultDetail200ResponseMetricsItemCalculationStepsItemStepNoMin).describe('步骤序号（从 1 开始）'),
+  "op": zod.string().describe('算子类型（ratio / achievement_rate / piecewise_score / cap_floor / adjustment / custom）'),
+  "op_label": zod.string().describe('算子中文名称'),
+  "description": zod.string().describe('包含实际输入与中间结果的可读简体中文计算说明'),
+  "input_value": zod.union([zod.number(),zod.null()]).optional().describe('本步输入数值（首步基于原始列计算时为空）'),
+  "output_value": zod.union([zod.number(),zod.null()]).optional().describe('本步输出数值（无法本地重放自定义算子时为空）')
+}).describe('指标单个算子计算步骤的中文过程说明与中间结果。')).optional().describe('逐算子中文计算步骤说明清单')
+}).describe('单条考核结果中单个指标的完整下钻明细（原始值、达成率、未封顶得分、最终得分、权重、加权分与中文计算步骤）。')).optional().describe('逐指标下钻明细与中文计算步骤清单')
+}).describe('单条月度考核结果得分下钻明细（逐指标计算步骤、公式版本与输入快照追溯；受数据范围与字段策略约束）。')
+
+export const GetAssessmentResultDetail403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const GetAssessmentResultDetail404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const GetAssessmentResultDetailDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查询考核看板可选方案与月份联动选项（受 assessment:dashboard:read 与数据范围过滤）
+ */
+export const ListAssessmentDashboardOptionsQueryParams = zod.object({
+  "scheme_id": zod.union([zod.uuid(),zod.null()]).optional().describe('按考核方案编号联动筛选可选月份')
+})
+
+export const ListAssessmentDashboardOptions200Response = zod.object({
+  "schemes": zod.array(zod.object({
+  "id": zod.uuid().describe('考核方案编号'),
+  "code": zod.string().describe('考核方案编码'),
+  "name": zod.string().describe('考核方案名称')
+}).describe('考核结果页可选考核方案选项（仅含调用人数据范围内有可见结果的方案）。')).optional().describe('可选考核方案清单'),
+  "months": zod.array(zod.string()).optional().describe('可选考核月份清单（YYYY-MM 降序）'),
+  "default_scheme_id": zod.union([zod.uuid(),zod.null()]).optional().describe('默认推荐选中的考核方案编号'),
+  "default_month": zod.union([zod.string(),zod.null()]).optional().describe('默认推荐选中的最新考核月份（YYYY-MM）')
+}).describe('考核看板筛选联动选项（受 assessment:dashboard:read 与数据范围过滤）。')
+
+export const ListAssessmentDashboardOptions403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const ListAssessmentDashboardOptionsDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 聚合查询考核看板 KPI 汇总、环比增量、得分分布、固化部门平均分对比与近 12 个月趋势
+ */
+export const getAssessmentDashboardQueryAssessmentMonthOneRegExp = new RegExp('^\\d{4}-(0[1-9]|1[0-2])$');
+
+
+export const GetAssessmentDashboardQueryParams = zod.object({
+  "scheme_id": zod.union([zod.uuid(),zod.null()]).optional().describe('考核方案编号（省略时自动选取数据范围内最新有数据的方案）'),
+  "assessment_month": zod.union([zod.string().regex(getAssessmentDashboardQueryAssessmentMonthOneRegExp),zod.null()]).optional().describe('考核月份 YYYY-MM（省略时自动选取该方案最新有当前生效数据的月份）')
+})
+
+export const getAssessmentDashboard200ResponseBatchOneFormulaVersionNoMin = 1;
+
+export const getAssessmentDashboard200ResponseKpiParticipantCountMin = 0;
+
+export const getAssessmentDashboard200ResponseKpiPreviousParticipantCountOneMin = 0;
+
+export const getAssessmentDashboard200ResponseScoreDistributionItemCountMin = 0;
+
+export const getAssessmentDashboard200ResponseScoreDistributionItemRatioMin = 0;
+export const getAssessmentDashboard200ResponseScoreDistributionItemRatioMax = 1;
+
+export const getAssessmentDashboard200ResponseDepartmentAveragesItemParticipantCountMin = 0;
+
+export const getAssessmentDashboard200ResponseMonthlyTrendItemParticipantCountMin = 0;
+
+
+
+export const GetAssessmentDashboard200Response = zod.object({
+  "has_data": zod.boolean().describe('所选方案与月份在调用人数据范围内是否存在当前生效批次数据'),
+  "scheme_id": zod.union([zod.uuid(),zod.null()]).optional().describe('考核方案编号'),
+  "scheme_code": zod.union([zod.string(),zod.null()]).optional().describe('考核方案编码'),
+  "scheme_name": zod.union([zod.string(),zod.null()]).optional().describe('考核方案名称'),
+  "assessment_month": zod.union([zod.string(),zod.null()]).optional().describe('考核月份（YYYY-MM）'),
+  "batch": zod.union([zod.object({
+  "id": zod.uuid().describe('计算批次编号'),
+  "scheme_id": zod.uuid().describe('所属考核方案编号'),
+  "scheme_code": zod.string().describe('考核方案编码'),
+  "scheme_name": zod.string().describe('考核方案名称'),
+  "assessment_month": zod.string().describe('考核月份（YYYY-MM）'),
+  "formula_version_id": zod.uuid().describe('所用已发布公式版本编号'),
+  "formula_effective_month": zod.string().describe('公式生效月份（YYYY-MM）'),
+  "formula_version_no": zod.int().min(getAssessmentDashboard200ResponseBatchOneFormulaVersionNoMin).describe('公式版本号'),
+  "is_current": zod.boolean().describe('是否为该方案该月份当前生效批次'),
+  "completed_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('计算完成时间'),
+  "created_at": zod.iso.datetime({"offset":true}).describe('批次创建时间')
+}).describe('结果查询命中的计算批次摘要元数据。'),zod.null()]).optional().describe('当月命中的当前生效计算批次摘要'),
+  "kpi": zod.object({
+  "participant_count": zod.int().min(getAssessmentDashboard200ResponseKpiParticipantCountMin).describe('参评人数'),
+  "avg_score": zod.union([zod.number(),zod.null()]).optional().describe('平均分'),
+  "median_score": zod.union([zod.number(),zod.null()]).optional().describe('中位数'),
+  "max_score": zod.union([zod.number(),zod.null()]).optional().describe('最高分'),
+  "min_score": zod.union([zod.number(),zod.null()]).optional().describe('最低分'),
+  "previous_month": zod.union([zod.string(),zod.null()]).optional().describe('环比对照的上月月份（YYYY-MM）'),
+  "previous_participant_count": zod.union([zod.int().min(getAssessmentDashboard200ResponseKpiPreviousParticipantCountOneMin),zod.null()]).optional().describe('上月参评人数'),
+  "participant_count_delta": zod.union([zod.int(),zod.null()]).optional().describe('参评人数较上月变化'),
+  "previous_avg_score": zod.union([zod.number(),zod.null()]).optional().describe('上月平均分'),
+  "avg_score_delta": zod.union([zod.number(),zod.null()]).optional().describe('平均分较上月变化'),
+  "previous_median_score": zod.union([zod.number(),zod.null()]).optional().describe('上月中位数'),
+  "median_score_delta": zod.union([zod.number(),zod.null()]).optional().describe('中位数较上月变化'),
+  "previous_max_score": zod.union([zod.number(),zod.null()]).optional().describe('上月最高分'),
+  "max_score_delta": zod.union([zod.number(),zod.null()]).optional().describe('最高分较上月变化'),
+  "previous_min_score": zod.union([zod.number(),zod.null()]).optional().describe('上月最低分'),
+  "min_score_delta": zod.union([zod.number(),zod.null()]).optional().describe('最低分较上月变化')
+}).describe('核心指标汇总与较上月环比增量'),
+  "score_distribution": zod.array(zod.object({
+  "key": zod.enum(['lt_10', '10_19', '20_29', '30_39', '40_49', '50_59', '60_69', '70_79', '80_89', '90_100', 'gt_100']).describe('分档稳定标识'),
+  "label": zod.string().describe('分档中文展示标签'),
+  "min_score": zod.union([zod.number(),zod.null()]).optional().describe('区间下界（不含或含见档位口径，首档为空）'),
+  "max_score": zod.union([zod.number(),zod.null()]).optional().describe('区间上界（末档为空）'),
+  "count": zod.int().min(getAssessmentDashboard200ResponseScoreDistributionItemCountMin).describe('落入该分档的参评人数'),
+  "ratio": zod.number().min(getAssessmentDashboard200ResponseScoreDistributionItemRatioMin).max(getAssessmentDashboard200ResponseScoreDistributionItemRatioMax).describe('该分档人数占当月参评总人数比例（0~1）')
+}).describe('得分分布 10 分一档统计桶（<60 / 60–69 / 70–79 / 80–89 / 90–100 / >100，完整无间隙覆盖全部实数得分）。')).optional().describe('得分分布（每 10 分一档，无数据时为空列表）'),
+  "department_averages": zod.array(zod.object({
+  "department_id": zod.uuid().describe('计算时固化的部门编号'),
+  "department_name": zod.string().describe('计算时固化的部门名称'),
+  "participant_count": zod.int().min(getAssessmentDashboard200ResponseDepartmentAveragesItemParticipantCountMin).describe('该部门参评人数'),
+  "avg_score": zod.number().describe('该部门平均分'),
+  "max_score": zod.number().describe('该部门最高分'),
+  "min_score": zod.number().describe('该部门最低分')
+}).describe('固化部门平均分对比条目（按平均分降序）。')).optional().describe('各固化部门平均分对比（按平均分降序，无数据时为空列表）'),
+  "monthly_trend": zod.array(zod.object({
+  "assessment_month": zod.string().describe('考核月份（YYYY-MM）'),
+  "avg_score": zod.number().describe('当月平均分'),
+  "median_score": zod.number().describe('当月中位数'),
+  "participant_count": zod.int().min(getAssessmentDashboard200ResponseMonthlyTrendItemParticipantCountMin).describe('当月参评人数')
+}).describe('近 12 个月方案平均分趋势节点（逐月严格按调用人数据范围与当前生效批次计算）。')).optional().describe('截至当前月份近 12 个月平均分趋势（按月升序，无数据时为空列表）')
+}).describe('考核看板聚合响应（KPI 汇总与环比、得分分布、部门平均分对比、近 12 个月趋势）。')
+
+export const GetAssessmentDashboard403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const GetAssessmentDashboardDefaultResponse = zod.object({
   "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'ASSESSMENT_STATE_CONFLICT', 'VALIDATION_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
   "message": zod.string().describe('中文提示，可直接展示给用户'),
   "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')

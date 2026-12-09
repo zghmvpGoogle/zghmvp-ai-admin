@@ -97,6 +97,7 @@ __all__ = [
     "get_my_task",
     "get_platform_task_job_state",
     "get_task_kind_descriptor",
+    "is_platform_task_job_abandoned",
     "list_my_tasks",
     "list_platform_tasks",
     "list_registered_task_kinds",
@@ -529,6 +530,71 @@ async def get_platform_task_job_state(
         return PlatformTaskJobState(raw_status)
     except ValueError:
         raise RuntimeError(f"未知的队列作业状态：{raw_status!r}") from None
+
+
+async def is_platform_task_job_abandoned(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID | None,
+    business_op_id: UUID,
+    task_name: str,
+    heartbeat_stale_seconds: int,
+) -> bool:
+    """判定派发登记对应的队列作业是否已放弃执行（供业务层回收卡在进行中的业务记录）。
+
+    放弃判定：作业已达终态（failed / aborted / cancelled / succeeded，含维护重试用尽），
+    或作业处于 doing / aborting 但领取它的 worker 已被清理或心跳超过 heartbeat_stale_seconds 秒（进程崩溃、被强杀）。
+    尚未转交（无登记或无作业）与 todo（排队或等待维护重试）均视为仍在推进，返回 False。
+    """
+    from app.db.platform.task_dispatches import TaskDispatch
+
+    if isinstance(heartbeat_stale_seconds, bool) or heartbeat_stale_seconds < 1:
+        raise ValueError("worker 心跳超时秒数 heartbeat_stale_seconds 必须为正整数")
+    tenant_filter = TaskDispatch.tenant_id.is_(None) if tenant_id is None else TaskDispatch.tenant_id == tenant_id
+    job_id = await platform_session.scalar(
+        select(TaskDispatch.procrastinate_job_id).where(
+            tenant_filter,
+            TaskDispatch.business_op_id == business_op_id,
+            TaskDispatch.task_name == normalize_task_name(task_name),
+        )
+    )
+    if job_id is None:
+        return False
+
+    row = (
+        await platform_session.execute(
+            text(
+                """
+                SELECT
+                    j.status::text AS status,
+                    (
+                        w.id IS NULL
+                        OR w.last_heartbeat < NOW() - make_interval(secs => :stale_seconds)
+                    ) AS worker_lost
+                FROM procrastinate_jobs AS j
+                LEFT JOIN procrastinate_workers AS w ON w.id = j.worker_id
+                WHERE j.id = :job_id
+                """
+            ),
+            {"job_id": job_id, "stale_seconds": heartbeat_stale_seconds},
+        )
+    ).one_or_none()
+    if row is None:
+        raise RuntimeError(f"任务派发登记引用的队列作业 {job_id} 不存在")
+    try:
+        state = PlatformTaskJobState(str(row.status))
+    except ValueError:
+        raise RuntimeError(f"未知的队列作业状态：{row.status!r}") from None
+    if state in (
+        PlatformTaskJobState.FAILED,
+        PlatformTaskJobState.ABORTED,
+        PlatformTaskJobState.CANCELLED,
+        PlatformTaskJobState.SUCCEEDED,
+    ):
+        return True
+    if state in (PlatformTaskJobState.DOING, PlatformTaskJobState.ABORTING):
+        return bool(row.worker_lost)
+    return False
 
 
 async def enqueue_tenant_task(

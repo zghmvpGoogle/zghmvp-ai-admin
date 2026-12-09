@@ -16,6 +16,10 @@ import {
   useListTenantTasks,
 } from '@/api/generated/react-query/tasks/tasks'
 import { getListPendingAnnouncementsQueryKey } from '@/api/generated/react-query/announcements/announcements'
+import {
+  downloadAssessmentResultExport,
+  retryAssessmentResultExport,
+} from '@/api/generated/react-query/assessments/assessments'
 import { retryTenantProvisioning } from '@/api/generated/react-query/tenants/tenants'
 import { downloadEmployeeExport, retryEmployeeExport } from '@/api/generated/react-query/users/users'
 import { hasPermission } from '@/components/common/Can'
@@ -128,6 +132,9 @@ export function useRetryTaskMutation() {
       if (retryOperation === 'retryEmployeeExport') {
         return retryEmployeeExport(subjectId)
       }
+      if (retryOperation === 'retryAssessmentResultExport') {
+        return retryAssessmentResultExport(subjectId)
+      }
       if (retryOperation === 'retryTenantProvisioning') {
         return retryTenantProvisioning(subjectId)
       }
@@ -141,8 +148,19 @@ export function useDownloadTaskExportMutation(
 ) {
   return useMutation({
     mutationKey: ['taskCenterDownloadExport'] as const,
-    mutationFn: async ({ exportId, fallbackName }: { exportId: string; fallbackName?: string }) => {
-      const response = await downloadEmployeeExport(exportId)
+    mutationFn: async ({
+      exportId,
+      kind,
+      fallbackName,
+    }: {
+      exportId: string
+      kind?: string
+      fallbackName?: string
+    }) => {
+      const response =
+        kind === 'assessments.export_results'
+          ? await downloadAssessmentResultExport(exportId)
+          : await downloadEmployeeExport(exportId)
       if (response.status !== 200) {
         throw new Error('下载导出产物失败')
       }

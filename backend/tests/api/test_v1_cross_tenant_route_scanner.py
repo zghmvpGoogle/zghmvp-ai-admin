@@ -51,6 +51,7 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "announcement_id",
         "approval_id",
         "assignment_id",
+        "batch_id",
         "campaign_id",
         "confirmation_id",
         "conversation_id",
@@ -66,6 +67,7 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "key_id",
         "part_number",
         "provider_code",
+        "result_id",
         "role_id",
         "rule_id",
         "scene",
@@ -184,6 +186,7 @@ def _build_minimal_payload(
     tb_emp = tenant_b_ids["employee_id"]
     tb_role = tenant_b_ids["role_id"]
     tb_file = tenant_b_ids["file_id"]
+    tb_ds = tenant_b_ids["data_source_id"]
 
     custom: dict[str, dict[str, Any]] = {
         # 含对象引用的跨租户探测载荷
@@ -319,6 +322,16 @@ def _build_minimal_payload(
             "expected_version": 1,
             "name": "跨租户篡改考核方案",
         },
+        "updateAssessmentSchemeFetchConfig": {
+            "expected_version": 1,
+            "data_source_id": tb_ds,
+            "fetch_sql": "SELECT employee_no FROM monthly_sales WHERE effective_month = $effective_month",
+        },
+        "previewAssessmentSchemeFetch": {
+            "effective_month": "2026-10",
+            "limit": 10,
+            "timeout_seconds": 5,
+        },
         "updateAssessmentSchemeCollaborators": {
             "grants": [{"grantee_type": "employee", "grantee_id": tb_emp, "access_level": "read"}],
         },
@@ -386,6 +399,10 @@ def _build_minimal_payload(
             "reason": "跨租户探测发布申请",
         },
         "createAssessmentFormulaRevision": {},
+        "launchAssessmentRun": {
+            "scheme_id": tenant_b_ids["scheme_id"],
+            "assessment_month": "2026-12",
+        },
     }
     if op_id in custom:
         return custom[op_id]
@@ -611,6 +628,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     "announcement_id": tb_ann_id,
                     "approval_id": str(uuid4()),
                     "assignment_id": str(uuid4()),
+                    "batch_id": str(uuid4()),
                     "campaign_id": tb_campaign_id,
                     "confirmation_id": str(uuid4()),
                     "conversation_id": tb_conv_id,
@@ -626,6 +644,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     "key_id": tb_key_id,
                     "part_number": "1",
                     "provider_code": "deepseek",
+                    "result_id": str(uuid4()),
                     "role_id": tb_role_id,
                     "rule_id": str(uuid4()),
                     "scene": "chat_assistant",

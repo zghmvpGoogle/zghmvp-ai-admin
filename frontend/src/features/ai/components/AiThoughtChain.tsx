@@ -1,6 +1,7 @@
 import { Button, Disclosure } from '@heroui/react'
 import { useState } from 'react'
 
+import { renderAssessmentToolOutputCard } from '@/features/ai/components/AiAssessmentToolCards'
 import { AI_TOOL_TITLES } from '@/features/ai/constants'
 import { EMPTY_DISPLAY, formatNumber } from '@/lib/format'
 
@@ -85,9 +86,13 @@ function formatCompactCellValue(key: string, value: unknown): string {
   return EMPTY_DISPLAY
 }
 
-function renderToolOutputSummary(output: unknown) {
+function renderToolOutputSummary(toolName: string, output: unknown) {
   if (output === null || output === undefined) {
     return <p className="text-xs text-muted">暂无返回结果</p>
+  }
+  const assessmentCard = renderAssessmentToolOutputCard(toolName, output)
+  if (assessmentCard !== null) {
+    return assessmentCard
   }
   if (typeof output === 'string') {
     return <p className="text-xs break-words text-foreground">{output}</p>
@@ -246,7 +251,7 @@ export function AiThoughtChain({ steps }: AiThoughtChainProps) {
                   {step.status === 'error' || step.status === 'denied' ? (
                     <p className="text-xs text-danger">{step.errorText || '工具执行未通过或已拒绝'}</p>
                   ) : step.status === 'completed' ? (
-                    renderToolOutputSummary(step.output)
+                    renderToolOutputSummary(step.toolName, step.output)
                   ) : (
                     <p className="text-xs text-muted">正在安全查询受限数据…</p>
                   )}

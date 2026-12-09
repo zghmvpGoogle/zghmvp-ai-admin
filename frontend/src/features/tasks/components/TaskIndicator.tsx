@@ -60,7 +60,7 @@ export function TaskIndicator({ workspace, sessionManager = defaultSessionManage
           variant="ghost"
           aria-label={triggerAriaLabel}
           data-testid="task-indicator-trigger"
-          className="gap-1.5"
+          className="min-w-8 gap-1.5 px-1.5 sm:px-2.5"
         >
           <ListChecks className="size-4" aria-hidden="true" />
           <span className="hidden lg:inline">任务</span>

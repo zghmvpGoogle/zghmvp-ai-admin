@@ -916,6 +916,20 @@ def test_r1_blockers_ssrf_password_redirect_pg_oid_and_conn_self_check(
                 assert agg_empty.height == 0
                 assert agg_empty.schema["total_sales"] == pl.Float64
 
+                # 单表读取上限：超过上限直接拒绝，不把整表读入内存（115 行 > 临时上限 100 行）
+                import app.engine.sources.duckdb_source as duckdb_source_mod
+
+                original_cap = duckdb_source_mod.MAX_SOURCE_TABLE_ROWS
+                monkeypatch.setattr(duckdb_source_mod, "MAX_SOURCE_TABLE_ROWS", 100)
+                with pytest.raises(DuckDBSourceError, match="超过单表读取上限 100 行"):
+                    extract_tables_from_readonly_pg(
+                        ro_conn,
+                        schema_name="public",
+                        allowed_tables=["sparse_sales"],
+                        table_specs=[PgTableExtractSpec(table_name="sparse_sales", columns=["employee_no"])],
+                    )
+                monkeypatch.setattr(duckdb_source_mod, "MAX_SOURCE_TABLE_ROWS", original_cap)
+
             # Blocker 4：非只读 pg_conn 直接传入 extract_tables_from_readonly_pg 必须被自检拦截
             with (
                 psycopg.connect(admin_biz_dsn, autocommit=True) as rw_conn,

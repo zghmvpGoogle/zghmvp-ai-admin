@@ -16,7 +16,7 @@ import { sessionManager as defaultSessionManager, type SessionManager } from '@/
 export type AiSummaryTargetProp = { readonly list_query: Record<string, unknown> } | { readonly record_id: string }
 
 export interface AiSummaryProps {
-  pageKey: 'users.employees' | 'users.employee'
+  pageKey: 'users.employees' | 'users.employee' | 'assessments.result'
   target: AiSummaryTargetProp
   requiredPermission?: string
   label?: string
@@ -159,7 +159,11 @@ export function AiSummary({
               ) : result ? (
                 <div data-testid={`ai-summary-content-${pageKey}`} className="flex flex-col gap-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-separator bg-surface-secondary px-3 py-2 text-xs text-muted">
-                    <span>服务端已按当前用户权限重取数据并剔除手机号等敏感字段</span>
+                    <span>
+                      {pageKey === 'assessments.result'
+                        ? '服务端已按当前用户数据范围重取数据，已剔除工号、姓名与手机号并以匿名序号代替'
+                        : '服务端已按当前用户权限重取数据并剔除手机号等敏感字段'}
+                    </span>
                     <span className="font-medium text-foreground tabular-nums">
                       纳入摘要：{formatNumber(result.record_count)} 条记录
                     </span>

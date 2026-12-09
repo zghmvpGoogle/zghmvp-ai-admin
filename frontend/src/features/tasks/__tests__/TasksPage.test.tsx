@@ -645,4 +645,137 @@ describe('TasksPage 与顶栏 TaskIndicator', () => {
     sseStream.close()
     manager.dispose()
   })
+
+  it('租户任务中心支持考核结果异步导出任务（assessments.export_results）下载与手动重试', async () => {
+    const user = userEvent.setup()
+    const sseStream = createControllableSseStream()
+    const assessmentDoneId = '00000000-0000-4000-8000-000000000981'
+    const assessmentFailedId = '00000000-0000-4000-8000-000000000982'
+    let downloadCalled = false
+    let retryCalled = false
+
+    const assessmentTasks: TaskItem[] = [
+      {
+        task_id: '00000000-0000-4000-8000-000000000881',
+        kind: 'assessments.export_results',
+        kind_label: '考核结果导出',
+        title: '导出考核结果',
+        status: TaskStatus.succeeded,
+        progress: { done: 2500, total: 2500, percent: 100 },
+        stage_label: '导出已完成',
+        error_message: null,
+        retryable: false,
+        retry_operation: null,
+        result_action: {
+          type: TaskResultActionType.download_export,
+          subject_id: assessmentDoneId,
+        },
+        subject_type: 'export_job',
+        subject_id: assessmentDoneId,
+        initiator: {
+          account_id: '00000000-0000-4000-8000-000000000010',
+          display_name: '华东总监',
+        },
+        run_no: 1,
+        attempts: 1,
+        state_version: 3,
+        created_at: '2026-12-11T10:00:00Z',
+        started_at: '2026-12-11T10:00:01Z',
+        finished_at: '2026-12-11T10:00:10Z',
+      },
+      {
+        task_id: '00000000-0000-4000-8000-000000000882',
+        kind: 'assessments.export_results',
+        kind_label: '考核结果导出',
+        title: '导出考核结果（失败重跑）',
+        status: TaskStatus.failed,
+        progress: { done: 0, total: 2500, percent: 0 },
+        stage_label: '生成失败',
+        error_message: '系统繁忙，请稍后重试',
+        retryable: true,
+        retry_operation: 'retryAssessmentResultExport',
+        result_action: null,
+        subject_type: 'export_job',
+        subject_id: assessmentFailedId,
+        initiator: {
+          account_id: '00000000-0000-4000-8000-000000000010',
+          display_name: '华东总监',
+        },
+        run_no: 1,
+        attempts: 1,
+        state_version: 2,
+        created_at: '2026-12-11T09:50:00Z',
+        started_at: '2026-12-11T09:50:01Z',
+        finished_at: '2026-12-11T09:50:05Z',
+      },
+    ]
+
+    server.use(
+      http.post('*/api/v1/session/refresh', () =>
+        HttpResponse.json({
+          access_token: 'tenant-access-token',
+          expires_in: 900,
+          session_type: SessionType.tenant,
+          session_version: 2,
+          tenant_id: TENANT_ID,
+          password_change_required: false,
+        }),
+      ),
+      http.get('*/api/v1/session/me', () =>
+        HttpResponse.json(makeTenantSession(['assessment:result:read', 'assessment:result:export'])),
+      ),
+      http.get('*/api/v1/me/tasks', () =>
+        HttpResponse.json({
+          items: assessmentTasks,
+          total: 2,
+          page: 1,
+          page_size: 20,
+        }),
+      ),
+      http.get(`*/api/v1/tenant/assessments/results/exports/${assessmentDoneId}/file`, () => {
+        downloadCalled = true
+        return new HttpResponse(new Uint8Array([80, 75, 3, 4]), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition':
+              'attachment; filename="assessment_results.xlsx"; filename*=UTF-8\'\'%E8%80%83%E6%A0%B8%E7%BB%93%E6%9E%9C_%E5%BC%82%E6%AD%A5.xlsx',
+          },
+        })
+      }),
+      http.post(`*/api/v1/tenant/assessments/results/exports/${assessmentFailedId}/retry`, () => {
+        retryCalled = true
+        return HttpResponse.json(
+          {
+            export_id: assessmentFailedId,
+            scope: 'all_filtered',
+            status: 'queued',
+            row_count: 2500,
+            file_name: null,
+            created_at: '2026-12-11T09:50:00Z',
+            finished_at: null,
+            expires_at: null,
+            error_message: null,
+          },
+          { status: 202 },
+        )
+      }),
+    )
+
+    const { manager } = mountTasksApp('/tasks', sseStream)
+
+    expect(await screen.findByText('导出考核结果')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '下载结果' }))
+    expect(await screen.findByText('已开始下载文件「考核结果_异步.xlsx」')).toBeInTheDocument()
+    expect(downloadCalled).toBe(true)
+
+    await user.click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() => {
+      expect(retryCalled).toBe(true)
+    })
+    expect(await screen.findByText('已重新提交任务「导出考核结果（失败重跑）」，进度将实时更新')).toBeInTheDocument()
+
+    sseStream.close()
+    manager.dispose()
+  })
 })

@@ -1,0 +1,133 @@
+{
+  "formula_code": "monthly_sales_kpi",
+  "version": 3,
+  "name": "2026 年 12 月销售月度考核方案（年末冲刺三指标版）",
+  "effective_month": "2026-12",
+  "precision_scale": 2,
+  "rounding_mode": "half_up",
+  "inputs": [
+    {"column_name": "employee_no", "label": "员工工号", "data_type": "string", "required": true, "allow_null": false},
+    {"column_name": "department_code", "label": "部门编码", "data_type": "string", "required": true, "allow_null": false},
+    {"column_name": "sales_actual", "label": "实际销售额", "data_type": "float", "required": true, "allow_null": false, "min_value": 0.0},
+    {"column_name": "sales_target", "label": "目标销售额", "data_type": "float", "required": true, "allow_null": false, "min_value": 0.0},
+    {"column_name": "bonus_points", "label": "奖惩加减分", "data_type": "float", "required": true, "allow_null": true, "min_value": -50.0, "max_value": 50.0},
+    {"column_name": "collected_amount", "label": "回款金额", "data_type": "float", "required": true, "allow_null": false, "min_value": 0.0},
+    {"column_name": "billed_amount", "label": "开票金额", "data_type": "float", "required": true, "allow_null": false, "min_value": 0.0},
+    {"column_name": "defect_actual", "label": "实际客诉缺陷件数", "data_type": "float", "required": true, "allow_null": false, "min_value": 0.0},
+    {"column_name": "defect_target", "label": "目标客诉缺陷上限", "data_type": "float", "required": true, "allow_null": false, "min_value": 0.0}
+  ],
+  "validation": {
+    "key_column": "employee_no",
+    "department_column": "department_code",
+    "max_headcount_drift_ratio": 0.3,
+    "metric_sum_drift_thresholds": {
+      "sales_actual": 0.5
+    }
+  },
+  "metrics": [
+    {
+      "code": "sales_achievement",
+      "name": "销售业绩达成",
+      "weight": 0.5,
+      "input_columns": ["sales_actual", "sales_target", "bonus_points"],
+      "source_excerpt": "12 月销售业绩权重 50%，按实际/目标线性插值（0-80% 得 0-60 分，80%-100% 得 60-100 分，100%-140% 得 100-120 分），叠加奖惩分后保底 0 分、封顶 120 分。",
+      "steps": [
+        {
+          "op": "achievement_rate",
+          "actual_column": "sales_actual",
+          "target_column": "sales_target",
+          "direction": "higher_is_better",
+          "zero_target_fallback": 0.0
+        },
+        {
+          "op": "piecewise_score",
+          "mode": "linear",
+          "default_score": 0.0,
+          "bands": [
+            {"min_value": 0.0, "max_value": 0.8, "include_min": true, "include_max": false, "score": 0.0, "end_score": 60.0},
+            {"min_value": 0.8, "max_value": 1.0, "include_min": true, "include_max": false, "score": 60.0, "end_score": 100.0},
+            {"min_value": 1.0, "max_value": 1.4, "include_min": true, "include_max": true, "score": 100.0, "end_score": 120.0},
+            {"min_value": 1.4, "max_value": null, "include_min": false, "include_max": false, "score": 120.0}
+          ]
+        },
+        {
+          "op": "adjustment",
+          "column": "bonus_points",
+          "operation": "add",
+          "null_fill": 0.0
+        },
+        {
+          "op": "cap_floor",
+          "min_score": 0.0,
+          "max_score": 120.0
+        }
+      ]
+    },
+    {
+      "code": "collection_ratio",
+      "name": "回款占比得分",
+      "weight": 0.3,
+      "input_columns": ["collected_amount", "billed_amount"],
+      "source_excerpt": "12 月回款占比权重 30%，四档阶梯计分：>=95% 得 100 分，85%-95% 得 85 分，70%-85% 得 70 分，70% 以下得 50 分。",
+      "steps": [
+        {
+          "op": "ratio",
+          "numerator_column": "collected_amount",
+          "denominator_column": "billed_amount",
+          "zero_denominator_fallback": 0.0
+        },
+        {
+          "op": "piecewise_score",
+          "mode": "step",
+          "default_score": 50.0,
+          "bands": [
+            {"min_value": 0.95, "max_value": null, "include_min": true, "include_max": false, "score": 100.0},
+            {"min_value": 0.85, "max_value": 0.95, "include_min": true, "include_max": false, "score": 85.0},
+            {"min_value": 0.70, "max_value": 0.85, "include_min": true, "include_max": false, "score": 70.0},
+            {"min_value": null, "max_value": 0.70, "include_min": false, "include_max": false, "score": 50.0}
+          ]
+        }
+      ]
+    },
+    {
+      "code": "defect_control",
+      "name": "客诉缺陷控制",
+      "weight": 0.2,
+      "input_columns": ["defect_actual", "defect_target"],
+      "source_excerpt": "12 月客诉缺陷控制权重 20%，逆向指标：零缺陷按 1.5 倍达成率记满分 100 分，其余按目标上限/实际缺陷四档计分，保底 40 分、封顶 100 分。",
+      "steps": [
+        {
+          "op": "achievement_rate",
+          "actual_column": "defect_actual",
+          "target_column": "defect_target",
+          "direction": "lower_is_better",
+          "zero_target_fallback": 0.0,
+          "zero_actual_lower_is_better_fallback": 1.5
+        },
+        {
+          "op": "piecewise_score",
+          "mode": "step",
+          "default_score": 40.0,
+          "bands": [
+            {"min_value": 1.2, "max_value": null, "include_min": true, "include_max": false, "score": 100.0},
+            {"min_value": 1.0, "max_value": 1.2, "include_min": true, "include_max": false, "score": 90.0},
+            {"min_value": 0.7, "max_value": 1.0, "include_min": true, "include_max": false, "score": 70.0},
+            {"min_value": null, "max_value": 0.7, "include_min": false, "include_max": false, "score": 40.0}
+          ]
+        },
+        {
+          "op": "cap_floor",
+          "min_score": 40.0,
+          "max_score": 100.0
+        }
+      ]
+    }
+  ],
+  "total_score": {
+    "normalize_weights": false,
+    "min_total_score": 0.0,
+    "max_total_score": 120.0,
+    "rank_method": "min",
+    "tie_breaker_columns": ["employee_no"]
+  }
+}

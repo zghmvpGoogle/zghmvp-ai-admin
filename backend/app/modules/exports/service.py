@@ -109,17 +109,24 @@ class ExportRowRecord:
 
 @dataclass(frozen=True, slots=True)
 class ExportObjectLiveState:
-    """下载逐行对称复核时批量查询返回的业务对象当前存在性与所属部门域。"""
+    """下载逐行对称复核时批量查询返回的业务对象当前存在性、所属部门域与归属员工编号。
+
+    owner_employee_id 必填：无“本人”归属语义的业务对象（如考核结果）显式传 None，使“仅本人”范围恒不命中。
+    """
 
     object_id: UUID
     domain_id: UUID
+    owner_employee_id: UUID | None
 
 
 class ExportDataSource[Q](Protocol):
-    """正式导出数据源协议（由具体业务模块如 users.service 实现，严禁复制列表筛选逻辑）。"""
+    """正式导出数据源协议（由各业务模块实现，严禁复制列表筛选逻辑）。"""
 
     @property
     def source_key(self) -> str: ...
+
+    @property
+    def task_kind(self) -> str: ...
 
     @property
     def read_permission(self) -> str: ...
@@ -672,7 +679,7 @@ async def create_export[Q](
             ),
             business_op_id=business_op_id,
             meta=TaskCenterMeta(
-                kind=EXPORT_GENERATE_TASK_NAME,
+                kind=source.task_kind,
                 title=f"导出{source.default_file_stem}",
                 initiator_account_id=fresh_ctx.account_id,
                 initiator_employee_id=fresh_ctx.employee_id,
@@ -1002,16 +1009,17 @@ async def download_export_file[Q](
                 stale_reason = "rows_changed"
                 break
             cur_domain_id = live_obj.domain_id
+            owner_emp_id = live_obj.owner_employee_id
             if not authorize_record(
                 fresh_ctx,
                 source.read_permission,
                 domain_id=cur_domain_id,
-                owner_employee_id=snap.object_id,
+                owner_employee_id=owner_emp_id,
             ) or not authorize_record(
                 fresh_ctx,
                 source.export_permission,
                 domain_id=cur_domain_id,
-                owner_employee_id=snap.object_id,
+                owner_employee_id=owner_emp_id,
             ):
                 stale_reason = "authorization_changed"
                 break
@@ -1023,7 +1031,7 @@ async def download_export_file[Q](
                     fresh_ctx,
                     fkey,
                     domain_id=cur_domain_id,
-                    owner_employee_id=snap.object_id,
+                    owner_employee_id=owner_emp_id,
                 )
                 if not is_field_level_at_least(cur_level, snap_level):
                     field_degraded = True
@@ -1629,7 +1637,7 @@ async def create_archive_export(
         ),
         business_op_id=business_op_id,
         meta=TaskCenterMeta(
-            kind=EXPORT_GENERATE_TASK_NAME,
+            kind=source.task_kind,
             title=f"全量归档导出{source.default_file_stem}",
             initiator_account_id=initiator_account_id,
             initiator_employee_id=initiator_employee_id,

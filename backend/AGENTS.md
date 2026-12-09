@@ -37,6 +37,7 @@
 
 - Pydantic AI：技能 `building-pydantic-ai-agents`；https://pydantic.dev/docs/ai/llms.txt 、https://pydantic.dev/docs/ai/llms-full.txt
 - Polars：技能 `polars`
+- DuckDB：技能 `duckdb-docs`、`query`、`read-file`、`attach-db`、`convert-file`（来自 `duckdb/duckdb-skills`）；https://duckdb.org/llms.txt
 - Procrastinate：无官方 AI 文档，先查 https://procrastinate.readthedocs.io
 - PyCasbin：只通过 app/auth/ 的封装调用；官方文档 https://casbin.org
 

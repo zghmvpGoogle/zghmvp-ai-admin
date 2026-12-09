@@ -56,8 +56,17 @@ from app.db.platform.tenants import (
     TenantMembershipStatus,
     TenantProvisioningStep,
 )
+from app.db.tenant.assessments import (
+    AssessmentFormulaVersion,
+    AssessmentFormulaVersionStatus,
+    AssessmentResult,
+    AssessmentRunBatch,
+    AssessmentRunBatchStatus,
+    AssessmentScheme,
+)
 from app.db.tenant.audit import TenantAuditEvent
 from app.db.tenant.config import TenantConfigOverride
+from app.db.tenant.data_sources import TenantDataSource
 from app.db.tenant.departments import Department
 from app.db.tenant.dictionaries import DictionaryItem, DictionaryType
 from app.db.tenant.employees import Employee, EmployeeDepartment, EmployeeType
@@ -436,12 +445,20 @@ def _managed_temp_db_name(raw_admin_url: str) -> Generator[tuple[str, str]]:
         yield db_name, db_url
     finally:
         _cleanup_registered_tenant_dbs_for_platform(raw_admin_url, db_name)
+        biz_db = dev_env.demo_biz_database_name(db_name)
+        biz_role = dev_env.demo_biz_role_name(db_name)
         with psycopg.connect(admin_dsn, autocommit=True) as conn:
+            drop_database_force(conn, biz_db)
             drop_database_force(conn, db_name)
+            with suppress(psycopg.Error), conn.cursor() as cur:
+                cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(biz_role)))
             with conn.cursor() as cur:
-                cur.execute("SELECT datname FROM pg_catalog.pg_database WHERE datname = %s", (db_name,))
+                cur.execute(
+                    "SELECT datname FROM pg_catalog.pg_database WHERE datname IN (%s, %s)",
+                    (db_name, biz_db),
+                )
                 remaining = cur.fetchall()
-            assert remaining == [], f"测试临时库 {db_name} 清理后仍有残留"
+            assert remaining == [], f"测试临时库 {db_name}/{biz_db} 清理后仍有残留"
 
 
 @contextmanager
@@ -661,7 +678,7 @@ def test_setup_first_run_creates_owned_db_migrates_seeds_and_allows_real_login(
                         system_emps = [e for e in emps if e.employee_type == EmployeeType.SYSTEM.value]
                         member_emps = [e for e in emps if e.employee_type == EmployeeType.MEMBER.value]
                         assert len(system_emps) == 1
-                        assert len(member_emps) == (11 if expected_code == "alpha" else 3)
+                        assert len(member_emps) == (14 if expected_code == "alpha" else 3)
                         admin_role = (
                             await t_sess.execute(select(Role).where(Role.code == "tenant_admin"))
                         ).scalar_one()
@@ -823,7 +840,7 @@ def test_setup_repeat_preserves_changed_password_and_case_insensitive_seed_idemp
             try:
                 async with factory() as session:
                     account_count = (await session.execute(select(func.count(PlatformAccount.id)))).scalar_one()
-                    assert account_count == 12
+                    assert account_count == 15
                     account = (
                         await session.execute(select(PlatformAccount).where(PlatformAccount.username == "admin"))
                     ).scalar_one()
@@ -1957,7 +1974,7 @@ def test_concurrent_reset_and_foreign_setup_serialized_by_pg_advisory_lock(
                 try:
                     async with factory() as session:
                         count = (await session.execute(select(func.count(PlatformAccount.id)))).scalar_one()
-                        assert count == 12
+                        assert count == 15
                 finally:
                     await engine.dispose()
 
@@ -2092,7 +2109,7 @@ def test_dual_pg18_instances_same_db_name_rejects_omitted_port_pgport_and_routin
             cur.execute("CREATE TABLE _inst_a_sentinel (val TEXT NOT NULL)")
             cur.execute("INSERT INTO _inst_a_sentinel VALUES ('a-intact')")
             cur.execute("SELECT COUNT(*) FROM platform_accounts")
-            assert cur.fetchone() == (12,)
+            assert cur.fetchone() == (15,)
             cur.execute("SELECT version_num FROM alembic_version ORDER BY version_num")
             before_versions_a = [row[0] for row in cur.fetchall()]
             assert before_versions_a
@@ -2176,7 +2193,7 @@ def test_dual_pg18_instances_same_db_name_rejects_omitted_port_pgport_and_routin
             cur.execute("SELECT val FROM _inst_a_sentinel")
             assert cur.fetchall() == [("a-intact",)]
             cur.execute("SELECT COUNT(*) FROM platform_accounts")
-            assert cur.fetchone() == (12,)
+            assert cur.fetchone() == (15,)
             cur.execute("SELECT version_num FROM alembic_version ORDER BY version_num")
             after_versions_a = [row[0] for row in cur.fetchall()]
             assert after_versions_a == before_versions_a
@@ -2675,6 +2692,16 @@ def test_static_guard_no_hardcoded_secrets_no_fstring_ddl_and_strict_env_whiteli
     assert "create_employee" in called_names
     assert "create_role_assignment" in called_names
     assert "create_deny_rule" in called_names
+    assert "create_data_source" in called_names
+    assert "create_scheme" in called_names
+    assert "create_formula_version" in called_names
+    assert "confirm_formula_metrics" in called_names
+    assert "trial_run_formula" in called_names
+    assert "request_formula_publish" in called_names
+    assert "approve_tenant_approval" in called_names
+    assert "update_scheme_fetch_config" in called_names
+    assert "launch_assessment_run" in called_names
+    assert "transfer_employee" in called_names
     for forbidden_orm in (
         "PlatformAccount",
         "PlatformAdmin",
@@ -2687,6 +2714,11 @@ def test_static_guard_no_hardcoded_secrets_no_fstring_ddl_and_strict_env_whiteli
         "Employee",
         "EmployeeRoleAssignment",
         "EmployeeDenyRule",
+        "TenantDataSource",
+        "AssessmentScheme",
+        "AssessmentFormulaVersion",
+        "AssessmentRunBatch",
+        "AssessmentResult",
     ):
         assert forbidden_orm not in called_names, f"禁止绕过服务层直接构造 ORM 模型 {forbidden_orm}"
 
@@ -3307,7 +3339,7 @@ def test_setup_seeds_golden_sample_via_services_allows_subject_logins_and_repeat
             "chen_jing",
         }
         all_pwds = list(_INITIAL_PWD_RE.findall(out_text))
-        assert len(all_pwds) == 12
+        assert len(all_pwds) == 15
 
         async def _verify_golden_structures() -> tuple[str, str, int, int, int]:
             p_engine = create_platform_engine(db_url)
@@ -3343,6 +3375,8 @@ def test_setup_seeds_golden_sample_via_services_allows_subject_logins_and_repeat
                             "hidden_viewer",
                             "tenant_auditor",
                             "announcement_publisher",
+                            "assessment_manager",
+                            "assessment_specialist",
                         }
                         emps_a = {
                             str(e.employee_no): e
@@ -3740,3 +3774,243 @@ def test_setup_seeds_s5a_auditor_and_basic_plan_permissions_idempotently(
         _, _, role_perms_2, assign_count_2 = asyncio.run(_inspect_s5a_seed())
         assert role_perms_2 == role_perms
         assert assign_count_2 == 1
+
+
+def test_setup_seeds_v2_two_month_assessment_demo_idempotently_with_transfer_isolation(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """#219 开发种子校验：双月业务库、已发布公式、取数配置、双月结果、调岗固化隔离、部门范围经理及幂等/重置闭环。"""
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-v2-assess-seed")
+    enc_key = generate_encryption_key()
+
+    with _managed_temp_db_name(platform_admin_url) as (db_name, db_url):
+        env = _base_dev_env(_explicit_pg_url(platform_admin_url), db_url)
+        env["CONFIG_ENCRYPTION_KEY"] = enc_key
+        out_1, err_1 = io.StringIO(), io.StringIO()
+        code_1 = dev_env.main(
+            ["setup"],
+            env=env,
+            app_env_files=None,
+            local_env_files=None,
+            worktree_path=wt_dir,
+            worktree_git_dir=git_dir,
+            stdout=out_1,
+            stderr=err_1,
+        )
+        assert code_1 == 0, err_1.getvalue()
+        out_text = out_1.getvalue()
+        assert "已初始化 v2 双月考核示例开发数据" in out_text
+        assert "v2 考核示例账号 assess_mgr_s1" in out_text
+        assert "v2 考核示例账号 assess_mgr_s2" in out_text
+        assert "v2 考核示例账号 assess_transfer" in out_text
+
+        v2_pwd_re = re.compile(r"v2 考核示例账号 (\S+)（[^）]+）初始密码（仅显示一次，首次登录必须修改）：(\S+)")
+        v2_pwds = dict(v2_pwd_re.findall(out_text))
+        assert set(v2_pwds) == {"assess_mgr_s1", "assess_mgr_s2", "assess_transfer"}
+
+        async def _inspect_v2_seed() -> tuple[str, str, int, int, int]:
+            p_engine = create_platform_engine(db_url)
+            p_factory = create_platform_session_factory(p_engine)
+            try:
+                async with p_factory() as p_sess:
+                    alpha = (await p_sess.execute(select(Tenant).where(Tenant.code == "alpha"))).scalar_one()
+                    alpha_id = str(alpha.id)
+                    alpha_db = alpha.database_name
+            finally:
+                await p_engine.dispose()
+
+            t_engine = create_platform_engine(_db_url_for(platform_admin_url, alpha_db))
+            t_factory = create_platform_session_factory(t_engine)
+            try:
+                async with t_factory() as t_sess:
+                    ds = (
+                        await t_sess.execute(
+                            select(TenantDataSource).where(
+                                TenantDataSource.code == dev_env.V2_ASSESSMENT_DATA_SOURCE_CODE
+                            )
+                        )
+                    ).scalar_one()
+                    assert ds.last_test_ok is True
+                    assert ds.database_name == dev_env.demo_biz_database_name(db_name)
+                    assert dev_env.V2_ASSESSMENT_BIZ_TABLE in ds.allowed_tables
+
+                    scheme = (
+                        await t_sess.execute(
+                            select(AssessmentScheme).where(AssessmentScheme.code == dev_env.V2_ASSESSMENT_SCHEME_CODE)
+                        )
+                    ).scalar_one()
+                    assert scheme.fetch_data_source_id == ds.id
+                    assert scheme.fetch_sql is not None
+                    assert "$effective_month" in scheme.fetch_sql
+
+                    published_vers = list(
+                        (
+                            await t_sess.execute(
+                                select(AssessmentFormulaVersion).where(
+                                    AssessmentFormulaVersion.scheme_id == scheme.id,
+                                    AssessmentFormulaVersion.status == AssessmentFormulaVersionStatus.PUBLISHED.value,
+                                )
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    assert len(published_vers) == 1
+
+                    batches = list(
+                        (
+                            await t_sess.execute(
+                                select(AssessmentRunBatch).where(
+                                    AssessmentRunBatch.scheme_id == scheme.id,
+                                    AssessmentRunBatch.status == AssessmentRunBatchStatus.SUCCEEDED.value,
+                                    AssessmentRunBatch.is_current.is_(True),
+                                )
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    assert {b.assessment_month for b in batches} == {
+                        dev_env.V2_ASSESSMENT_MONTH_1,
+                        dev_env.V2_ASSESSMENT_MONTH_2,
+                    }
+                    total_results = int((await t_sess.execute(select(func.count(AssessmentResult.id)))).scalar_one())
+                    assert total_results == 12
+                    return alpha_id, str(scheme.id), len(published_vers), len(batches), total_results
+            finally:
+                await t_engine.dispose()
+
+        alpha_tid, scheme_id, _pub_cnt, _batch_cnt, result_cnt_1 = asyncio.run(_inspect_v2_seed())
+
+        # 通过真实 HTTP 接口验证两个不同部门范围的经理（assess_mgr_s1 / assess_mgr_s2）的结果隔离与调岗固化
+        app_settings = Settings(
+            platform_database_url=SecretStr(db_url),
+            token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(enc_key),
+            app_env=AppEnv.DEVELOPMENT,
+            file_storage_root=(wt_dir / ".dev-data" / "storage").resolve(),
+        )
+        mgr_s1_new_pwd = f"MgrS1#{secrets.token_urlsafe(10)}9!"
+        mgr_s2_new_pwd = f"MgrS2#{secrets.token_urlsafe(10)}9!"
+
+        def _login_enter_alpha(client: TestClient, username: str, init_pwd: str, new_pwd: str) -> str:
+            r_login = client.post("/api/v1/session/login", json={"login": username, "password": init_pwd})
+            assert r_login.status_code == 200
+            tok = r_login.json()["access_token"]
+            r_pwd = client.post(
+                "/api/v1/session/password",
+                headers={"Authorization": f"Bearer {tok}"},
+                json={
+                    "current_password": init_pwd,
+                    "new_password": new_pwd,
+                    "new_password_confirm": new_pwd,
+                },
+            )
+            assert r_pwd.status_code == 200
+            tok_pending = r_pwd.json()["access_token"]
+            r_enter = client.post(
+                "/api/v1/session/tenant",
+                headers={"Authorization": f"Bearer {tok_pending}"},
+                json={"tenant_id": alpha_tid},
+            )
+            assert r_enter.status_code == 200
+            return str(r_enter.json()["access_token"])
+
+        with TestClient(create_app(settings=app_settings)) as client:
+            tok_s1 = _login_enter_alpha(client, "assess_mgr_s1", v2_pwds["assess_mgr_s1"], mgr_s1_new_pwd)
+            tok_s2 = _login_enter_alpha(client, "assess_mgr_s2", v2_pwds["assess_mgr_s2"], mgr_s2_new_pwd)
+
+            # 销售一部经理：2026-10 见 R1 / SUBJ_ZM / V2_TRANSFER；2026-11 仅见 R1 / SUBJ_ZM（调岗后不可见 V2_TRANSFER）
+            r_s1_m1 = client.get(
+                "/api/v1/tenant/assessments/results",
+                params={"scheme_id": scheme_id, "assessment_month": dev_env.V2_ASSESSMENT_MONTH_1},
+                headers={"Authorization": f"Bearer {tok_s1}"},
+            )
+            assert r_s1_m1.status_code == 200
+            assert {it["employee_no"] for it in r_s1_m1.json()["items"]} == {"R1", "SUBJ_ZM", "V2_TRANSFER"}
+
+            r_s1_m2 = client.get(
+                "/api/v1/tenant/assessments/results",
+                params={"scheme_id": scheme_id, "assessment_month": dev_env.V2_ASSESSMENT_MONTH_2},
+                headers={"Authorization": f"Bearer {tok_s1}"},
+            )
+            assert r_s1_m2.status_code == 200
+            assert {it["employee_no"] for it in r_s1_m2.json()["items"]} == {"R1", "SUBJ_ZM"}
+
+            # 销售二部经理：2026-10 仅见 R2 / SUBJ_ZL（调岗前不可见 V2_TRANSFER）；2026-11 见 V2_TRANSFER / R2 / SUBJ_ZL
+            r_s2_m1 = client.get(
+                "/api/v1/tenant/assessments/results",
+                params={"scheme_id": scheme_id, "assessment_month": dev_env.V2_ASSESSMENT_MONTH_1},
+                headers={"Authorization": f"Bearer {tok_s2}"},
+            )
+            assert r_s2_m1.status_code == 200
+            assert {it["employee_no"] for it in r_s2_m1.json()["items"]} == {"R2", "SUBJ_ZL"}
+
+            r_s2_m2 = client.get(
+                "/api/v1/tenant/assessments/results",
+                params={"scheme_id": scheme_id, "assessment_month": dev_env.V2_ASSESSMENT_MONTH_2},
+                headers={"Authorization": f"Bearer {tok_s2}"},
+            )
+            assert r_s2_m2.status_code == 200
+            assert {it["employee_no"] for it in r_s2_m2.json()["items"]} == {"V2_TRANSFER", "R2", "SUBJ_ZL"}
+
+            # 看板接口返回按部门范围聚合的 KPI 与双月趋势
+            r_dash_s1 = client.get(
+                "/api/v1/tenant/assessments/dashboard",
+                params={"scheme_id": scheme_id, "assessment_month": dev_env.V2_ASSESSMENT_MONTH_2},
+                headers={"Authorization": f"Bearer {tok_s1}"},
+            )
+            assert r_dash_s1.status_code == 200
+            dash_s1 = r_dash_s1.json()
+            assert dash_s1["has_data"] is True
+            assert dash_s1["kpi"]["participant_count"] == 2
+            assert len(dash_s1["monthly_trend"]) == 2
+
+        # 重复 setup 严格幂等且保留经理已改密码
+        out_2, err_2 = io.StringIO(), io.StringIO()
+        code_2 = dev_env.main(
+            ["setup"],
+            env=env,
+            app_env_files=None,
+            local_env_files=None,
+            worktree_path=wt_dir,
+            worktree_git_dir=git_dir,
+            stdout=out_2,
+            stderr=err_2,
+        )
+        assert code_2 == 0, err_2.getvalue()
+        assert "v2 双月考核示例开发数据已存在，已跳过" in out_2.getvalue()
+        assert _INITIAL_PWD_RE.search(out_2.getvalue()) is None
+
+        _, _, pub_cnt_2, batch_cnt_2, result_cnt_2 = asyncio.run(_inspect_v2_seed())
+        assert pub_cnt_2 == 1
+        assert batch_cnt_2 == 2
+        assert result_cnt_2 == result_cnt_1
+
+        with TestClient(create_app(settings=app_settings)) as client2:
+            r_relogin = client2.post(
+                "/api/v1/session/login",
+                json={"login": "assess_mgr_s1", "password": mgr_s1_new_pwd},
+            )
+            assert r_relogin.status_code == 200
+            assert r_relogin.json()["next_step"] == "tenant_selection"
+
+        # reset 后重建示例业务库与双月结果无残留异常
+        out_3, err_3 = io.StringIO(), io.StringIO()
+        code_3 = dev_env.main(
+            ["reset"],
+            env=env,
+            app_env_files=None,
+            local_env_files=None,
+            worktree_path=wt_dir,
+            worktree_git_dir=git_dir,
+            stdout=out_3,
+            stderr=err_3,
+        )
+        assert code_3 == 0, err_3.getvalue()
+        assert "已初始化 v2 双月考核示例开发数据" in out_3.getvalue()
+        _, _, pub_cnt_3, batch_cnt_3, result_cnt_3 = asyncio.run(_inspect_v2_seed())
+        assert pub_cnt_3 == 1
+        assert batch_cnt_3 == 2
+        assert result_cnt_3 == 12

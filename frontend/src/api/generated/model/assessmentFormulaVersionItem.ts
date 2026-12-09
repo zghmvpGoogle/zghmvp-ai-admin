@@ -30,6 +30,7 @@ export interface AssessmentFormulaVersionItem {
   trial_summary?: AssessmentFormulaVersionItemTrialSummary;
   extraction_error?: string | null;
   published_at?: string | null;
+  published_by_name?: string | null;
   published_approval_id?: string | null;
   pending_approval_id?: string | null;
   row_version: number;

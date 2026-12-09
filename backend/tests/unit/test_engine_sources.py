@@ -9,12 +9,15 @@ import pytest
 from app.engine.formulas import FormulaDefinition
 from app.engine.runner import run_assessment
 from app.engine.sources import (
+    DuckDBQueryTimeoutError,
     DuckDBSourceError,
     MonthlyBaselineSummary,
     SnapshotIntegrityError,
     ValidationDimension,
+    execute_readonly_fetch_preview,
     extract_and_aggregate,
     validate_assessment_input,
+    validate_readonly_fetch_sql,
     verify_and_scan_parquet,
     write_parquet_snapshot,
 )
@@ -233,3 +236,136 @@ def test_parquet_snapshot_sha256_detects_tampering(tmp_path: Path) -> None:
 
     with pytest.raises(SnapshotIntegrityError, match="校验值不匹配"):
         run_assessment(formula, snap_path, expected_sha256=archived.sha256)
+
+
+def test_validate_readonly_fetch_sql_rejects_unknown_params_and_non_readonly() -> None:
+    """校验方案取数 SQL 仅放行单条 SELECT/WITH 及 $effective_month 命名参数。"""
+    safe_sql, _ = validate_readonly_fetch_sql(
+        "SELECT employee_no, sales_actual FROM monthly_sales WHERE effective_month = $effective_month;"
+    )
+    assert safe_sql.startswith("SELECT employee_no")
+    assert not safe_sql.endswith(";")
+
+    for bad_sql, pattern in (
+        ("DELETE FROM monthly_sales", "SELECT 或 WITH"),
+        ("UPDATE monthly_sales SET sales_actual = 0", "SELECT 或 WITH"),
+        ("SELECT 1; DROP TABLE monthly_sales", "分号|禁止"),
+        ("SELECT * FROM monthly_sales WHERE m = $assessment_month", "未支持的命名参数"),
+        ("SELECT * FROM monthly_sales WHERE m = $1", "位置参数"),
+        ("SELECT $$abc$$", "美元引号"),
+        ("   ", "不能为空"),
+    ):
+        with pytest.raises(DuckDBSourceError, match=pattern):
+            validate_readonly_fetch_sql(bad_sql)
+
+
+def test_execute_readonly_fetch_preview_limit_truncation_and_timeout() -> None:
+    """验证取数预览支持 $effective_month 参数绑定、行数截断标记、空集列清单与超时中断。"""
+    sales_df = pl.DataFrame(
+        {
+            "employee_no": ["E101", "E102", "E103", "E104"],
+            "effective_month": ["2026-10", "2026-10", "2026-10", "2026-11"],
+            "sales_actual": [100.0, 200.0, 300.0, 400.0],
+        }
+    )
+
+    preview = execute_readonly_fetch_preview(
+        fetch_sql=(
+            "SELECT employee_no, sales_actual FROM monthly_sales "
+            "WHERE effective_month = $effective_month ORDER BY employee_no ASC"
+        ),
+        effective_month="2026-10",
+        limit=2,
+        timeout_seconds=5.0,
+        tables={"monthly_sales": sales_df},
+    )
+    assert [c.name for c in preview.columns] == ["employee_no", "sales_actual"]
+    assert preview.returned_row_count == 2
+    assert preview.limit == 2
+    assert preview.truncated is True
+    assert preview.rows == [
+        {"employee_no": "E101", "sales_actual": 100.0},
+        {"employee_no": "E102", "sales_actual": 200.0},
+    ]
+
+    # 无匹配行时仍准确返回列清单且不截断
+    empty_preview = execute_readonly_fetch_preview(
+        fetch_sql="SELECT employee_no, sales_actual FROM monthly_sales WHERE effective_month = $effective_month",
+        effective_month="2099-01",
+        limit=10,
+        timeout_seconds=5.0,
+        tables={"monthly_sales": sales_df},
+    )
+    assert [c.name for c in empty_preview.columns] == ["employee_no", "sales_actual"]
+    assert empty_preview.returned_row_count == 0
+    assert empty_preview.truncated is False
+    assert empty_preview.rows == []
+
+    # 超时查询必须被 DuckDB interrupt 精确中断并抛出 DuckDBQueryTimeoutError
+    with pytest.raises(DuckDBQueryTimeoutError, match="超时"):
+        execute_readonly_fetch_preview(
+            fetch_sql=(
+                "SELECT 'E101' AS employee_no, COUNT(*) AS cnt "
+                "FROM range(1000000000) a CROSS JOIN range(100) b "
+                "WHERE $effective_month = '2026-10'"
+            ),
+            effective_month="2026-10",
+            limit=10,
+            timeout_seconds=0.15,
+            tables={"monthly_sales": sales_df},
+        )
+
+
+def test_validator_catches_unmatched_employee_nos() -> None:
+    """第五维校验：工号对不上本租户系统成员员工时，逐一列出对不上的工号并停止计算。"""
+    formula = _load_oct_formula()
+    df = pl.DataFrame(
+        {
+            "employee_no": ["E001", "E999", "E888"],
+            "department_code": ["SALES", "SALES", "SALES"],
+            "sales_actual": [100.0, 110.0, 90.0],
+            "sales_target": [100.0, 100.0, 100.0],
+            "collected_amount": [95.0, 95.0, 95.0],
+            "billed_amount": [100.0, 100.0, 100.0],
+            "bonus_points": [0.0, 0.0, 0.0],
+        }
+    )
+    report = validate_assessment_input(df, formula, active_employee_nos=["E001"])
+    assert report.ok is False
+    emp_issues = [i for i in report.issues if i.dimension is ValidationDimension.EMPLOYEE_MATCH]
+    assert len(emp_issues) == 1
+    assert emp_issues[0].code == "unmatched_employee_no"
+    assert emp_issues[0].column == "employee_no"
+    assert emp_issues[0].affected_count == 2
+    assert emp_issues[0].sample_keys == ["E888", "E999"]
+    assert "E888" in emp_issues[0].message
+    assert "E999" in emp_issues[0].message
+
+    ok_report = validate_assessment_input(df, formula, active_employee_nos=["E001", "E888", "E999"])
+    assert ok_report.ok is True
+    assert ok_report.issues == []
+
+
+def test_validator_catches_blank_and_whitespace_padded_employee_nos() -> None:
+    """回归校验：空白字符串、仅空格与含首尾空格的工号必须在阶段 2 被 EMPLOYEE_MATCH 拦下，不得流入阶段 3。"""
+    formula = _load_oct_formula()
+    df = pl.DataFrame(
+        {
+            "employee_no": ["E001", " E001 ", "", "   "],
+            "department_code": ["SALES", "SALES", "SALES", "SALES"],
+            "sales_actual": [100.0, 110.0, 90.0, 80.0],
+            "sales_target": [100.0, 100.0, 100.0, 100.0],
+            "collected_amount": [95.0, 95.0, 95.0, 95.0],
+            "billed_amount": [100.0, 100.0, 100.0, 100.0],
+            "bonus_points": [0.0, 0.0, 0.0, 0.0],
+        }
+    )
+    report = validate_assessment_input(df, formula, active_employee_nos=["E001"])
+    assert report.ok is False
+    emp_issues = [i for i in report.issues if i.dimension is ValidationDimension.EMPLOYEE_MATCH]
+    assert len(emp_issues) == 1
+    assert emp_issues[0].code == "unmatched_employee_no"
+    assert emp_issues[0].affected_count == 3
+    assert set(emp_issues[0].sample_keys) == {"", "   ", " E001 "}
+    assert "空白工号" in emp_issues[0].message
+    assert "含首尾空白" in emp_issues[0].message

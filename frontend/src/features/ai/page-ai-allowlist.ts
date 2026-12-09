@@ -15,6 +15,8 @@ export const PAGE_AI_ALLOWED_IMPORTERS: readonly string[] = [
   'features/users/components/UsersPage.tsx',
   'features/users/components/EmployeeDetailModal.tsx',
   'features/announcements/components/AnnouncementEditorPage.tsx',
+  'features/assessments/components/AssessmentResultsPage.tsx',
+  'features/assessments/components/AssessmentResultDrillDownModal.tsx',
 ] as const
 
 export const GLOBAL_AI_SIDEBAR_COMPONENT_NAMES = ['AiAssistantSidebar', 'AiAssistantToggleButton'] as const

@@ -29,6 +29,7 @@ class TemplateCode(StrEnum):
     OPS_ALERT_WARNING = "ops.alert_warning"
     OPS_ALERT_RESOLVED = "ops.alert_resolved"
     ACCESS_REVIEW_STARTED = "access_review.started"
+    ASSESSMENT_RUN_FAILED = "assessment_run.failed"
 
 
 class TaskSucceededVariables(BaseModel):
@@ -94,6 +95,17 @@ class AccessReviewStartedVariables(BaseModel):
     period_code: str = Field(min_length=1, max_length=32)
     campaign_title: str = Field(min_length=1, max_length=120)
     total_items: int = Field(ge=0)
+
+
+class AssessmentRunFailedVariables(BaseModel):
+    """assessment_run.failed 模板变量模型。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    scheme_name: str = Field(min_length=1, max_length=120)
+    assessment_month: str = Field(min_length=7, max_length=7)
+    issue_count: int = Field(ge=0)
+    error_summary: str = Field(min_length=1, max_length=500)
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +188,17 @@ _REGISTERED_TEMPLATES: Final[tuple[TemplateDeclaration, ...]] = (
         variables_model=AccessReviewStartedVariables,
         link_target=LinkTarget.ACCESS_REVIEWS_DETAIL,
     ),
+    TemplateDeclaration(
+        code=TemplateCode.ASSESSMENT_RUN_FAILED,
+        level=NotificationLevel.IMPORTANT,
+        title="月度考核计算失败：{scheme_name}（{assessment_month}）",
+        body=(
+            "方案「{scheme_name}」{assessment_month} 月度考核计算未通过（共 {issue_count} 项问题）："
+            "{error_summary}。请前往计算批次详情查看问题清单并通知数据清洗人员修正后重新发起计算。"
+        ),
+        variables_model=AssessmentRunFailedVariables,
+        link_target=LinkTarget.ASSESSMENT_RUNS_DETAIL,
+    ),
 )
 
 
@@ -228,6 +251,7 @@ __all__ = [
     "AccessReviewStartedVariables",
     "ApprovalDecidedVariables",
     "ApprovalPendingVariables",
+    "AssessmentRunFailedVariables",
     "OpsAlertResolvedVariables",
     "OpsAlertVariables",
     "TaskFailedVariables",

@@ -180,6 +180,22 @@ for _builtin_kind in (
         default_visibility=TaskVisibility.LISTED,
         progress_total_known=True,
     ),
+    TaskKindDescriptor(
+        kind="assessments.run_monthly_calculation",
+        kind_label="月度考核计算",
+        workspace=TaskWorkspace.TENANT,
+        default_visibility=TaskVisibility.LISTED,
+        progress_total_known=True,
+    ),
+    TaskKindDescriptor(
+        kind="assessments.export_results",
+        kind_label="考核结果导出",
+        workspace=TaskWorkspace.TENANT,
+        default_visibility=TaskVisibility.LISTED,
+        progress_total_known=True,
+        retry_operation="retryAssessmentResultExport",
+        result_action_type="download_export",
+    ),
 ):
     register_task_kind(_builtin_kind)
 
@@ -437,13 +453,16 @@ async def report_progress(
     force: bool = False,
     clock: UtcClock = _utc_now,
 ) -> bool:
-    """按节流规则（500 行 / >=5% / 阶段变化）上报任务进度；若命中节流则跳过写库返回 False。"""
+    """按节流规则（500 行 / >=5% / 阶段变化）上报任务进度；若命中节流或记录已终态则跳过写库返回 False。"""
     dispatch = await _find_dispatch_for_update(
         platform_session,
         tenant_id=tenant_id,
         business_op_id=business_op_id,
     )
     if dispatch is None:
+        return False
+    # 终态单调不可逆：已成功或已失败（含被业务层回收）的记录不再回退为执行中
+    if dispatch.status in (TaskStatus.SUCCEEDED.value, TaskStatus.FAILED.value):
         return False
     effective_done = max(0, done)
     effective_total = dispatch.progress_total if total is None else max(0, total)
@@ -672,14 +691,20 @@ async def mark_failed(
     stage_label: str | None = None,
     clock: UtcClock = _utc_now,
     tenant_session: AsyncSession | None = None,
+    only_if_unfinished: bool = False,
 ) -> TaskDispatch | None:
-    """标记任务失败（区分可手动重试与不可重试；调用方须提供安全中文提示，不得外泄异常堆栈）。"""
+    """标记任务失败（区分可手动重试与不可重试；调用方须提供安全中文提示，不得外泄异常堆栈）。
+
+    only_if_unfinished=True 时仅在记录仍为排队或执行中时标记，已终态记录原样返回 None（不重复发终态通知）。
+    """
     dispatch = await _find_dispatch_for_update(
         platform_session,
         tenant_id=tenant_id,
         business_op_id=business_op_id,
     )
     if dispatch is None:
+        return None
+    if only_if_unfinished and dispatch.status not in (TaskStatus.QUEUED.value, TaskStatus.RUNNING.value):
         return None
     now = clock()
     clean_message = error_message.strip() or SAFE_TECHNICAL_FAILURE_MESSAGE

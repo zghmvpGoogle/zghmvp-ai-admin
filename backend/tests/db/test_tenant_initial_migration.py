@@ -94,6 +94,8 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "assessment_schemes",
         "assessment_formula_versions",
         "assessment_formula_metric_confirmations",
+        "assessment_run_batches",
+        "assessment_results",
         "employees",
         "employee_departments",
         "departments",

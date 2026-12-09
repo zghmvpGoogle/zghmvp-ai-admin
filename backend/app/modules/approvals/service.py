@@ -250,6 +250,43 @@ async def is_approval_ended(
     return _effective_status(row, now=now) is not ApprovalStatus.PENDING
 
 
+# 不注册为 AI 工具：供考核公式版本历史查询批量解析已执行发布审批单的真实批准人姓名，不暴露给 AI 智能体。
+async def resolve_approval_approver_names(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    approval_ids: Sequence[UUID],
+) -> dict[UUID, str]:
+    """批量解析租户已执行公式发布审批单的批准人显示姓名（不依赖调用人具备 approval:request:read 权限）。"""
+    unique_ids = tuple(dict.fromkeys(approval_ids))
+    if not unique_ids:
+        return {}
+    rows = (
+        await platform_session.execute(
+            select(
+                HighRiskApproval.id,
+                PlatformAccount.display_name,
+                PlatformAccount.username,
+            )
+            .join(PlatformAccount, PlatformAccount.id == HighRiskApproval.approver_account_id)
+            .where(
+                HighRiskApproval.id.in_(unique_ids),
+                HighRiskApproval.tenant_id == tenant_id,
+                HighRiskApproval.action == ApprovalAction.PUBLISH_ASSESSMENT_FORMULA.value,
+                HighRiskApproval.status == ApprovalStatus.EXECUTED.value,
+            )
+        )
+    ).all()
+    resolved: dict[UUID, str] = {}
+    for approval_id, display_name, username in rows:
+        label = (str(display_name).strip() if display_name is not None else "") or (
+            str(username).strip() if username is not None else ""
+        )
+        if label:
+            resolved[approval_id] = label
+    return resolved
+
+
 async def _unlock_formula_if_applicable(
     tenant_session: AsyncSession | None,
     approval: HighRiskApproval,
@@ -2903,4 +2940,5 @@ __all__ = [
     "list_tenant_approvals",
     "reject_platform_approval",
     "reject_tenant_approval",
+    "resolve_approval_approver_names",
 ]

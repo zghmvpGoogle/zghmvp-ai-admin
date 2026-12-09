@@ -19,7 +19,9 @@ from app.modules.announcements.schemas import (
 )
 from app.modules.assessments.schemas import (
     ASSESSMENT_EXTRACT_FORMULA_TASK_NAME,
+    ASSESSMENT_RUN_EXECUTE_TASK_NAME,
     AssessmentExtractFormulaPayload,
+    AssessmentRunExecutePayload,
 )
 from app.modules.audit.schemas import (
     AUDIT_PLATFORM_RETENTION_TASK_NAME,
@@ -140,6 +142,13 @@ ASSESSMENT_EXTRACT_FORMULA_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY
     queue=DEFAULT_QUEUE,
 )
 
+# 月度考核正式计算异步任务契约（v2 #213）
+ASSESSMENT_RUN_EXECUTE_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
+    name=ASSESSMENT_RUN_EXECUTE_TASK_NAME,
+    payload_models={1: AssessmentRunExecutePayload},
+    queue=DEFAULT_QUEUE,
+)
+
 __all__ = [
     "ACCESS_REVIEW_QUARTERLY_SWEEP_CONTRACT",
     "ACCESS_REVIEW_QUARTERLY_SWEEP_TASK_NAME",
@@ -149,6 +158,8 @@ __all__ = [
     "ANNOUNCEMENT_PUBLISH_TASK_NAME",
     "ASSESSMENT_EXTRACT_FORMULA_CONTRACT",
     "ASSESSMENT_EXTRACT_FORMULA_TASK_NAME",
+    "ASSESSMENT_RUN_EXECUTE_CONTRACT",
+    "ASSESSMENT_RUN_EXECUTE_TASK_NAME",
     "AUDIT_PLATFORM_RETENTION_CONTRACT",
     "AUDIT_PLATFORM_RETENTION_TASK_NAME",
     "EXPORT_GENERATE_CONTRACT",
@@ -172,6 +183,7 @@ __all__ = [
     "AiReleaseStaleReservationsPayload",
     "AnnouncementPublishPayload",
     "AssessmentExtractFormulaPayload",
+    "AssessmentRunExecutePayload",
     "ExportGeneratePayload",
     "PeriodicAccessReviewPayload",
     "PeriodicOpsPayload",
